@@ -259,6 +259,101 @@ describe('the menu’s counts', () => {
   });
 });
 
+// AFS-226 (ADR-0040 §4): the dot where something waits for you.
+describe('the menu’s dot', () => {
+  it('marks what waits for you, still until something new comes, and says ", new" while it ripples', async () => {
+    const t0 = '2026-11-29T08:00:00.000Z';
+    const t1 = '2026-11-29T09:00:00.000Z';
+    let inbox: object = {
+      count: 3,
+      counts: { approval: 1, failed: 2 },
+      newest: { approval: t0, failed: t1 },
+      items: [],
+    };
+    let waiting: unknown[] = [{ gate: { id: 'g1' }, run: { id: 'r1' }, mayDecide: true }];
+    routes = {
+      ...as(dana),
+      'GET /approvals': () => ({ body: waiting }),
+      'GET /inbox': () => ({ body: inbox }),
+    };
+    window.history.replaceState(null, '', '/library');
+    render(<App />);
+    const work = await screen.findByRole('navigation', { name: 'Work' });
+    const dotOf = (name: RegExp) =>
+      within(work).getByRole('link', { name }).querySelector('.menu-dot')?.getAttribute('data-dot');
+    // Never looked at Inbox or Approvals in this browser: the dots are there, still.
+    await waitFor(() => expect(dotOf(/^Approvals/)).toBe('still'));
+    expect(dotOf(/^Inbox/)).toBe('still');
+    expect(within(work).getByRole('link', { name: 'Approvals, 1 waiting for you' })).toBeTruthy();
+    expect(within(work).getByRole('link', { name: 'Inbox, 3 need you' })).toBeTruthy();
+    // The dot is not read out: the link's name says it.
+    expect(work.querySelector('.menu-dot')?.getAttribute('aria-hidden')).toBe('true');
+    // On a phone the menu button carries it while the menu is closed.
+    const toggle = screen.getByRole('button', { name: 'Menu' });
+    expect(toggle.querySelector('.menu-dot')).not.toBeNull();
+
+    // Inbox opened (or Approvals): what waits is seen.
+    await act(async () => navigate('/'));
+    await waitFor(() => expect(window.localStorage.getItem('afs.menu.seen.dana')).toBe(t0));
+    await act(async () => navigate('/library'));
+    // A new approval comes: the dots ripple, and the links say so.
+    waiting = [...waiting, { gate: { id: 'g2' }, run: { id: 'r2' }, mayDecide: true }];
+    inbox = { ...inbox, count: 4, counts: { approval: 2, failed: 2 }, newest: { approval: t1 } };
+    await act(async () => window.dispatchEvent(new Event(APPROVALS_CHANGED)));
+    await waitFor(() => expect(dotOf(/^Approvals/)).toBe('new'));
+    expect(dotOf(/^Inbox/)).toBe('new');
+    expect(
+      within(work).getByRole('link', { name: 'Approvals, 2 waiting for you, new' }),
+    ).toBeTruthy();
+    expect(toggle.querySelector('.menu-dot')?.getAttribute('data-dot')).toBe('new');
+
+    // Failed runs, drafts and the certificate count, but wait for no one: no dot.
+    waiting = [];
+    inbox = { count: 2, counts: { failed: 2 }, newest: { failed: t1 }, items: [] };
+    await act(async () => window.dispatchEvent(new Event(APPROVALS_CHANGED)));
+    await waitFor(() =>
+      expect(within(work).getByRole('link', { name: /^Inbox/ }).textContent).toBe('Inbox2'),
+    );
+    expect(work.querySelector('.menu-dot')).toBeNull();
+    expect(toggle.querySelector('.menu-dot')).toBeNull();
+  });
+
+  it('is still without storage, and never there for a paused run of someone else', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('closed');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('closed');
+    });
+    routes = {
+      ...as(dana),
+      'GET /inbox': () => ({
+        body: {
+          count: 1,
+          counts: { paused: 1 },
+          newest: { paused: '2099-01-01T00:00:00.000Z' },
+          items: [],
+        },
+      }),
+    };
+    render(<App />);
+    const work = await screen.findByRole('navigation', { name: 'Work' });
+    await waitFor(() =>
+      expect(
+        within(work)
+          .getByRole('link', { name: /^Inbox/ })
+          .querySelector('.menu-dot')
+          ?.getAttribute('data-dot'),
+      ).toBe('still'),
+    );
+    expect(
+      within(work)
+        .getByRole('link', { name: /^Approvals/ })
+        .querySelector('.menu-dot'),
+    ).toBeNull();
+  });
+});
+
 describe('the Server page', () => {
   it('says how each part of the server stands, with its page; for administrators only', async () => {
     routes = {

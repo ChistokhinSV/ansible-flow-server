@@ -579,6 +579,67 @@ for (const [width, height] of SIZES)
     expect(found, `the inbox at ${width}px`).toEqual([]);
   });
 
+// AFS-226 (ADR-0040 §4): the dot on the menu: on the icon's corner in the open menu and in the
+// folded rail, and on the menu button of a phone. Inside its item, inside the window.
+for (const [width, how] of [
+  [1440, 'open'],
+  [1024, 'folded'],
+  [1440, 'folded'],
+  [390, 'phone'],
+] as const)
+  test(`the menu's dot ${how} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
+    await page.addInitScript(
+      ([folded]) => {
+        try {
+          window.localStorage.setItem('afs.menu.folded', folded ? '1' : '0');
+          // Seen an hour ago: what came since ripples.
+          window.localStorage.setItem(
+            'afs.menu.seen.dana',
+            new Date(Date.now() - 3_600_000).toISOString(),
+          );
+        } catch {
+          // Without storage the dot is still: still there.
+        }
+      },
+      [how === 'folded'],
+    );
+    await seededInbox(page, true);
+    await page.goto(stack.base + (stack.pages?.runs ?? '/runs'));
+    await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
+    const holder =
+      how === 'phone'
+        ? page.locator('.menu-toggle')
+        : page.locator(how === 'folded' ? '.rail-item' : '.side-body a').filter({
+            has: page.locator('.menu-dot'),
+          });
+    const dot = holder.locator('.menu-dot').first();
+    await expect(dot).toBeVisible({ timeout: 45_000 });
+    await expect(dot).toHaveAttribute('data-dot', 'new');
+    await page.waitForTimeout(600);
+    const found = await page.evaluate(look);
+    const d = await dot.boundingBox();
+    const h = await holder.first().boundingBox();
+    if (!d || d.x < 0 || d.y < 0 || d.x + d.width > width) found.push('the dot is off the window');
+    // On the item's corner: within a few pixels of its box.
+    if (d && h && (d.x < h.x - 4 || d.y < h.y - 4 || d.x > h.x + h.width || d.y > h.y + h.height))
+      found.push(`the dot is not on its item: ${JSON.stringify(d)} by ${JSON.stringify(h)}`);
+    // Not over the count, in the rail.
+    if (how === 'folded') {
+      const count = await holder.first().locator('.rail-count').boundingBox();
+      if (
+        d &&
+        count &&
+        d.x < count.x + count.width &&
+        count.x < d.x + d.width &&
+        d.y < count.y + count.height &&
+        count.y < d.y + d.height
+      )
+        found.push('the dot lies over the count');
+    }
+    expect(found, `the dot ${how} at ${width}px`).toEqual([]);
+  });
+
 // AFS-277: a flow's page names the flow once: its title. Not again as the breadcrumb's last part,
 // nor on the canvas's own top bar in the frame, which keeps the flow's key and version. A canvas
 // opened on a page of its own has nothing else naming the flow, and keeps the name.

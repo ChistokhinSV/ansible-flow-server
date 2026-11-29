@@ -441,6 +441,46 @@ const keepWorkspace = (key: string) => {
   }
 };
 
+/**
+ * AFS-226 (ADR-0040 §4): when this person last opened Inbox or Approvals, in this browser: the
+ * newest waiting item's time then (the server's clock, as the items' times are). What waits since
+ * is new, and its dot ripples. Without it (no storage) the dot is still.
+ */
+export const SEEN = 'afs.menu.seen';
+const keptSeen = (login: string): string | undefined => {
+  try {
+    return window.localStorage.getItem(`${SEEN}.${login}`) ?? undefined;
+  } catch {
+    return undefined;
+  }
+};
+const keepSeen = (login: string, at: string) => {
+  try {
+    window.localStorage.setItem(`${SEEN}.${login}`, at);
+  } catch {
+    // Not kept: the dot stays still.
+  }
+};
+/** The newest of some times (ISO), or undefined. */
+const newestOf = (times: (string | undefined)[]) =>
+  times.reduce<string | undefined>((a, t) => (t && (!a || t > a) ? t : a), undefined);
+
+/**
+ * AFS-226: the dot on a menu item: something waits for you; `stamp` (the newest item's time)
+ * starts its ripple again when something newer comes. Hidden from screen readers: the link's
+ * name says it.
+ */
+function MenuDot({ dot }: { dot: NonNullable<MenuLink['dot']> }) {
+  return (
+    <span
+      key={dot.stamp}
+      className={dot.fresh ? 'menu-dot fresh' : 'menu-dot'}
+      data-dot={dot.fresh ? 'new' : 'still'}
+      aria-hidden="true"
+    />
+  );
+}
+
 /** A name's initials: the rail's mark for a workspace, and the account's. */
 const initials = (name: string) =>
   name
@@ -475,7 +515,13 @@ interface MenuLink {
   count?: number;
   /** What the count is, in words ("2 waiting for you"). */
   counted?: string;
+  /** AFS-226: something waits for you; `fresh` since you last looked (it ripples). */
+  dot?: { fresh: boolean; stamp: string } | undefined;
 }
+
+/** AFS-226: a counted link's name: "Approvals, 1 waiting for you", and ", new" while it ripples. */
+const linkName = (i: MenuLink) =>
+  i.count ? `${i.label}, ${i.counted}${i.dot?.fresh ? ', new' : ''}` : i.label;
 
 /**
  * The side menu (AFS-274, ADR-0039 §10): Work (across every workspace you may see), Build (in the
@@ -610,6 +656,25 @@ function Side({
 
   const waiting = approvals.data?.filter((a) => a.mayDecide).length ?? 0;
   const needs = inbox.data?.count ?? 0;
+  // AFS-226 (ADR-0040 §4): a dot where something waits for you: an approval you may decide, a
+  // run of yours paused. Failed runs, drafts and the certificate count, but wait for no one.
+  const counts = inbox.data?.counts;
+  const newest = inbox.data?.newest;
+  const [seen, setSeen] = useState(() => keptSeen(me.login));
+  const looking = path === '/' || path === '/approvals';
+  const latest = newestOf([newest?.approval, newest?.paused]);
+  // Opening Inbox or Approvals is seeing what waits (and what comes while it is open).
+  useEffect(() => {
+    if (!looking || !inbox.data) return;
+    const at = newestOf([latest, seen]) ?? new Date().toISOString();
+    if (at === seen) return;
+    keepSeen(me.login, at);
+    setSeen(at);
+  }, [looking, inbox.data, latest, seen, me.login]);
+  const dotOf = (waits: boolean, newer: string | undefined): MenuLink['dot'] =>
+    waits ? { fresh: !!seen && !!newer && newer > seen, stamp: newer ?? '' } : undefined;
+  const inboxDot = dotOf(!!(counts?.approval || counts?.paused), latest);
+  const approvalsDot = dotOf(waiting > 0, newest?.approval);
   const ws = current ? `/w/${current.key}` : '';
   const works: MenuLink[] = actionOnly
     ? [
@@ -628,6 +693,7 @@ function Side({
           current: path === '/',
           count: needs,
           counted: `${needs} ${needs === 1 ? 'needs' : 'need'} you`,
+          dot: inboxDot,
         },
         { to: '/runs', icon: 'runs', label: 'Runs', current: /^\/runs(\/|$)/.test(path) },
         {
@@ -637,6 +703,7 @@ function Side({
           current: path === '/approvals',
           count: waiting,
           counted: `${waiting} waiting for you`,
+          dot: approvalsDot,
         },
         ...(reach?.actions
           ? [
@@ -774,11 +841,12 @@ function Side({
         key={i.to}
         to={i.to}
         className="rail-item"
-        aria-label={i.count ? `${i.label}, ${i.counted}` : i.label}
+        aria-label={linkName(i)}
         title={i.count ? `${i.label}: ${i.counted}` : i.label}
         aria-current={page(i.current)}
       >
         <Icon name={i.icon} />
+        {i.dot && <MenuDot dot={i.dot} />}
         {!!i.count && (
           <span className="count rail-count" aria-hidden="true" data-count={i.icon}>
             {i.count}
@@ -862,8 +930,14 @@ function Side({
   }
 
   const link = (i: MenuLink) => (
-    <Link key={i.to} to={i.to} aria-current={page(i.current)}>
+    <Link
+      key={i.to}
+      to={i.to}
+      aria-current={page(i.current)}
+      {...(i.count ? { 'aria-label': linkName(i) } : {})}
+    >
       <Icon name={i.icon} />
+      {i.dot && <MenuDot dot={i.dot} />}
       <span className="side-text">{i.label}</span>
       {!!i.count && (
         <span className="count" title={i.counted} data-count={i.icon}>
@@ -888,6 +962,15 @@ function Side({
           onClick={() => setOpen(!open)}
         >
           {open ? 'Close menu' : 'Menu'}
+          {/* AFS-226: on a phone the dot shows on the menu button while the menu is closed. */}
+          {!open && (inboxDot ?? approvalsDot) && (
+            <MenuDot
+              dot={{
+                fresh: !!(inboxDot?.fresh || approvalsDot?.fresh),
+                stamp: newestOf([inboxDot?.stamp, approvalsDot?.stamp]) ?? '',
+              }}
+            />
+          )}
         </button>
       </div>
       <div className="side-body" id="side-menu">

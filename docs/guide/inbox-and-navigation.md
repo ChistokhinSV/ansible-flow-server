@@ -25,6 +25,13 @@ to a compact icon rail with **«** at the bottom; on phones it collapses into **
 - **Govern** (administrators): **Access** (for the selected workspace), **Audit log**, **People**
   (users, service accounts and groups) and **Server** (live overview linking Sign-in, Secret
   providers, Server certificate, Notifications, Event streaming and Default image).
+- **The dot**: **Inbox** gets a small dot when an approval waits for you or a run of yours is paused,
+  and **Approvals** when an approval waits for you. Failed runs, drafts and the certificate notice
+  are counted but get no dot: they wait for no one. The dot ripples three times when something new
+  arrives since you last opened Inbox or Approvals (this browser remembers when), then stays still
+  while it waits; with reduced motion it never ripples. In the folded menu it sits on the icon; on a
+  phone it is on the **Menu** button as well. Screen readers do not read the dot: the link says
+  "Approvals, 1 waiting for you", and ", new" while it ripples.
 - **Account menu** (your name at the bottom): **Profile**, **Access tokens**, **Theme** (dark,
   light, or follow device — the flow canvas adopts the page's palette automatically), **Help** and
   **Sign out**.

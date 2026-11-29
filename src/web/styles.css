@@ -5094,6 +5094,73 @@ button.rail-item:hover:not(:disabled) {
   font-size: 10px;
   line-height: 15px;
 }
+/* AFS-226 (ADR-0040 §4): a dot where something waits for you. It ripples (two rings, 1.6 s,
+   three times) when something new comes, then stays still; with reduced motion it is always still. */
+:root {
+  --menu-dot: #ff7a59;
+}
+:root[data-theme="light"] {
+  --menu-dot: #d9481f;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --menu-dot: #d9481f;
+  }
+}
+.side-body a,
+.menu-toggle {
+  position: relative;
+}
+.menu-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--menu-dot);
+  pointer-events: none;
+}
+.menu-dot.fresh::before,
+.menu-dot.fresh::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--menu-dot);
+  opacity: 0;
+  animation: menu-ripple 1.6s ease-out 3;
+}
+.menu-dot.fresh::after {
+  animation-delay: 0.8s;
+}
+@keyframes menu-ripple {
+  from {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  to {
+    transform: scale(3.2);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-dot.fresh::before,
+  .menu-dot.fresh::after {
+    display: none;
+  }
+}
+/* On the icon's corner: top right in the open menu; top left in the rail, where the count is. */
+.side-body a > .menu-dot {
+  left: 23px;
+  top: 5px;
+}
+.rail-item > .menu-dot {
+  left: 7px;
+  top: 7px;
+}
+.menu-toggle > .menu-dot {
+  right: -3px;
+  top: -3px;
+}
 .rail-menu-list {
   position: fixed;
   left: 54px;
