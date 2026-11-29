@@ -1,7 +1,7 @@
 # ADR-0040: 1.3: authoring on the web
 
-- Status: proposed (2026-11-29, epic AFS-220, design for the product owner's review; no product
-  code yet). The mock-ups are in `docs/design/1.3/`. The acceptance scenarios are in the KB under
+- Status: accepted (2026-11-29, epic AFS-220; the product owner took every proposal below, see
+  "Decisions of the product owner", and added section 8, marking inbox items read). The mock-ups are in `docs/design/1.3/`. The acceptance scenarios are in the KB under
   the roadmap ("1.3 Authoring on the web: user scenarios").
 - Builds on: ADR-0012 (the viewer), ADR-0034 (editing in the pages), ADR-0036 and ADR-0037
   (actions and their links), ADR-0038 (Run again, per-host outcome), ADR-0039 (Control Room 3,
@@ -396,8 +396,9 @@ module (`awx_import`) can come later on the same routes.
   you", and gains ", new" while it ripples.
 
 **Data and API:** no new route. `GET /api/v1/inbox` gains `counts` (by kind) and `newest` (the
-newest item's time, by kind), both additive. "Seen" is the time the person last opened Inbox or
-Approvals. It is kept in the browser (`localStorage`, in try/catch). Without it, the dot is still.
+newest item's time, by kind), both additive, counting unread items only (section 8). "Seen" is the
+time the person last opened Inbox or Approvals. It is kept in the browser (`localStorage`, in
+try/catch). Without it, the dot is still.
 The menu keeps its reads: every 30 s, on a page change, and on a decision.
 
 **Options considered:** a dot that ripples for as long as anything waits (it nags on a page left
@@ -524,6 +525,46 @@ and the run. The configuration and the run also get their usual entries.
 **MCP and the collection:** nothing in 1.3. Agents already have `run_check` and `run_launch` for
 an existing configuration.
 
+### 8. Inbox items marked read (AFS-299)
+
+Added by the product owner on review. Today a failed or lost run stays in "Needs you" for 7 days
+unless a later run of its configuration starts, and nothing takes it, the certificate notice or an
+old draft away, so the count never goes down.
+
+**What people see:**
+
+- **Opening a failed or lost run's page** marks its item read: it leaves "Needs you" and the count
+  at once.
+- **Informational items** (failed, lost, the certificate notice, drafts) have a checkbox each, and
+  one **Mark read** button above the list, with a select-all checkbox, marks the chosen ones read.
+  There are no buttons on the rows, so the list stays quiet. **Mark read** says how many ("Mark 3
+  read") and is disabled with none chosen.
+- **Items that need an action** (an approval for you, your paused run) have no checkbox: they leave
+  when decided or continued, as today.
+- A new failure of the same configuration is a new item. The certificate notice comes back when
+  fewer days are left than when it was read (read at 30 days, back at 7 and at 1).
+- The menu count and the dot (section 4) count unread items only.
+- Checkboxes are labelled with the item's title for screen readers; at 390 px the button stays at
+  the top of the list.
+
+**Data and API:** a table `inbox_read` (person, kind, item id, read at; one row per item, kept 30
+days after the item would have left anyway). `POST /api/v1/inbox/read {items: [{kind, id}]}`
+(signed in, own items only; ids that are not the person's items are ignored). Opening a run's page
+calls it for that run's failed item. `GET /api/v1/inbox` leaves read items out, and `counts` count
+unread ones. Audit: none (a person's own reading). MCP: the `inbox` tool (section 6) lists unread
+items. Migration: `0044_inbox_read`.
+
+## Decisions of the product owner (2026-11-29)
+
+Every proposal under "Open questions" below was accepted as proposed: static YAML and INI only;
+dynamic inventories read-only; MCP lists inventories but does not change them; save to library
+leaves playbooks and roles in place and marks those steps draft; rw on the library project's
+workspace may save; AWX imports always land on a new branch; AWX credentials are mapped to existing
+ones or left for later; AWX inventories are mapped to repository files; rw on the workspace may
+import; imported schedules are made turned off; the dot ripples for something new, then stays
+still; action host inputs start empty; a first check run may start without a credential, saying
+hosts may be unreachable. Section 8 was added.
+
 ## Designer-side changes
 
 The canvas and inventory code live in the designer. These come first, then a designer release
@@ -617,7 +658,7 @@ the dot (`app.tsx`) before the inventory tab (`pages.tsx`).
 - The debugger's later items (set a variable, Step Into and Out), and AFD-392 (MCP run and debug
   tools in the designer), which is research with its own record.
 
-## Open questions for the product owner
+## Open questions for the product owner (answered: see "Decisions of the product owner")
 
 1. **Inventory formats:** the tab changes static YAML and INI files, the designer's set. Is that
    enough for 1.3, or must TOML inventories or `.yaml` files with `plugin:` (constructed, for
