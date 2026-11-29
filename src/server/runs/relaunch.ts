@@ -35,6 +35,7 @@ import {
   stepIds,
   type ViewOfHosts,
 } from './hostSets';
+import { putBackWords, runOutcomes } from './outcomes';
 import {
   ACTIVE,
   stepAsked as askedOf,
@@ -206,7 +207,12 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         view?.summary?.hosts?.length || view?.step?.stopped?.hosts?.length
           ? await setsOf(run, view, nodes)
           : undefined;
-      const line = sets && outcomeLine(sets);
+      // AFS-213: and the hosts a rollback put back as they were, also when the run still failed.
+      const back = sets
+        ? putBackWords(await runOutcomes({ git: deps.git, queue }, run, view))
+        : undefined;
+      const said = sets && outcomeLine(sets);
+      const line = said && back ? `${said}. ${back}` : (said ?? back);
       const offer: RelaunchOffer = {
         ...(sets ? { sets } : {}),
         ...(line ? { line } : {}),

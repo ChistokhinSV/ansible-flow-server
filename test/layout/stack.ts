@@ -490,6 +490,8 @@ async function seed(
     debugRun: `/runs/${debugged.id}`,
     // AFS-292: a debug run that ended, its workbench under the run's header.
     debugEnded: `/runs/${debugEnded.id}`,
+    // AFS-213: a check run that went well: its hosts line by line, and what comes next.
+    checkRun: `/runs/${checked.id}`,
     runs: '/runs',
     approvals: '/approvals',
     credentials: '/w/network/-/credentials',

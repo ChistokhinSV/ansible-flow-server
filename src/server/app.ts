@@ -42,6 +42,7 @@ import { registerVars } from './projects/varsRoutes';
 import { ProjectWatch } from './projects/watch';
 import type { CatalogState } from './runs/catalogs';
 import type { RunHub } from './runs/hub';
+import { registerRunHosts } from './runs/outcomes';
 import type { RunQueue } from './runs/queue';
 import { registerRelaunch } from './runs/relaunch';
 import { registerRuns } from './runs/routes';
@@ -257,6 +258,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         queue: deps.runs,
         ...(deps.stepTimeoutMinutes ? { stepTimeoutMinutes: deps.stepTimeoutMinutes } : {}),
       });
+    // AFS-213: one plain line per host of a run that ended.
+    if (deps.runs) registerRunHosts(app, { git: deps.projects.git, queue: deps.runs });
     // AFS-175: actions: approved launches for people who do not read flows.
     registerActions(app, {
       db: deps.database.db,

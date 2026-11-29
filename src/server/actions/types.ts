@@ -264,6 +264,16 @@ export interface ActionProgress {
   runPage?: string;
   /** May run the action again (the form's address). */
   again?: string;
+  /** AFS-213: once it ended, how each host went (the first 200), and how many more there are. */
+  hosts?: {
+    name: string;
+    outcome: string;
+    ok: boolean;
+    step?: { key: string; title: string };
+    putBack: boolean;
+    error?: string;
+  }[];
+  hostsMore?: number;
 }
 
 /**

@@ -922,6 +922,14 @@ export const ROUTES: Record<string, RouteDoc> = {
   )(
     "What Run again offers: the run's hosts in sets (failed, unreachable, stopped, handled, notOk) with the step each went wrong at, the outcome line, what a host limit changes in the flow (`risks`), and its approvals",
   ),
+  'GET /api/v1/runs/:id/hosts': S(
+    'Runs',
+    'signed in',
+    R,
+  )(
+    "How each host of a run that ended went, one line per host (`page`, 500 a page): `outcome` changed, not changed, went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `putBack` when a rollback step put it back as it was; `error` the first failed task's message, masked, at most 300 characters. Empty while the run goes",
+    json(ANSWERS.runHosts),
+  ),
   'POST /api/v1/runs/:id/relaunch': S(
     'Runs',
     'administrators',
@@ -1532,6 +1540,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/watches': 'ro',
   'PUT /api/v1/projects/:id/watches': 'operator',
   'GET /api/v1/runs/:id/relaunch': 'ro',
+  'GET /api/v1/runs/:id/hosts': 'ro',
   // AFS-240: another branch or commit than its configuration names, a dev run, and a debug run
   // need rw on the flow: checked by the handler.
   'POST /api/v1/runs/:id/relaunch': 'operator',

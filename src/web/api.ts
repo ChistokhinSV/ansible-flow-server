@@ -206,7 +206,7 @@ export const setSignedOutHandler = (handler: () => void) => {
 /** The lists of projects being asked for, by workspace, until they are answered. */
 const projectsAsked = new Map<string, Promise<Project[]>>();
 
-async function call<T>(
+export async function call<T>(
   method: string,
   path: string,
   body?: unknown,

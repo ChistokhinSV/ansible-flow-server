@@ -79,6 +79,19 @@ export function runLine(run: Run): ActionRunLine {
   };
 }
 
+/**
+ * AFS-213: a reason without Ansible's exit code: "1 of 4 hosts failed at Pre-checks (Ansible ended
+ * with code 2: one or more hosts failed)" is "1 of 4 hosts failed at Pre-checks" to who runs an
+ * action. A reason that is only the code keeps what the code means.
+ */
+export function withoutCodes(text: string): string {
+  const cut = text
+    .replace(/\s*\((?:[^()]*?: )?Ansible ended (?:with code \d+|without an exit code)[^()]*\)/g, '')
+    .replace(/^Ansible ended (?:with code \d+|without an exit code)(?::\s*)?/, '')
+    .trim();
+  return cut || 'It stopped on an error';
+}
+
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 const list = (names: readonly string[]) =>
   names.length <= 1
@@ -189,10 +202,11 @@ export function progressOf(p: ProgressInput): ActionProgress {
         ? `${decided.node.title} was rejected${who ? ` by ${who}` : ''}${decided.comment ? `: ${decided.comment}` : ''}`
         : `Nobody decided ${decided.node.title} in time`;
   } else if (run.state === 'failed' || run.state === 'lost')
-    failed =
+    failed = withoutCodes(
       view?.summary && doc
         ? failedWhy(view, doc.nodes, view.rc, view.error ?? run.error)
-        : (run.error ?? 'It stopped on an error');
+        : (run.error ?? 'It stopped on an error'),
+    );
 
   const step = steps.findIndex((s) => s.state === 'running');
   const headline = ((): string => {

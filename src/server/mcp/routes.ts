@@ -24,6 +24,7 @@ import { serverMeta } from '../meta';
 import { ProjectFlows } from '../projects/flows';
 import type { Git } from '../projects/git';
 import { type RunCursor, runCursor } from '../runs/cursor';
+import { type HostOutcomeLine, outcomeWords } from '../runs/outcomes';
 import { READ_TOOLS, ServerFlowIO } from './flowIO';
 import { MCP_CALL, MCP_HEADER } from './mark';
 
@@ -157,7 +158,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_status',
     title: 'Run status',
     description:
-      "How a run stands: its state, why it failed, its approvals, hosts per step, and what it gave back (the flow's outputs, per host)",
+      "How a run stands: its state, why it failed, its approvals, how each host went once it ended (changed, not changed, failed at a step and put back as it was, unreachable, not reached, with the first error), hosts per step, and what it gave back (the flow's outputs, per host)",
     readOnly: true,
     inputSchema: object({ run: str('The run id') }, ['run']),
   },
@@ -590,6 +591,10 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         if (r.status !== 200) return refused(r);
         const approvals = await get(`/api/v1/runs/${id}/approvals`);
         const view = await get(`/api/v1/runs/${id}/view`);
+        // AFS-213: how each host went, in the run page's words.
+        const hosts = await get(`/api/v1/runs/${id}/hosts`);
+        const lines =
+          hosts.status === 200 ? (hosts.json as { hosts: HostOutcomeLine[] }).hosts : [];
         const summary = (
           view.json as
             | {
@@ -613,6 +618,18 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                   mayDecide: g.mayDecide,
                 }))
               : [],
+          ...(lines.length
+            ? {
+                hosts: lines.map((l) => ({
+                  name: l.name,
+                  said: outcomeWords(l),
+                  outcome: l.outcome,
+                  ...(l.step ? { step: l.step.key } : {}),
+                  putBack: l.putBack,
+                  ...(l.error ? { error: l.error } : {}),
+                })),
+              }
+            : {}),
           ...(summary?.nodes ? { steps: summary.nodes } : {}),
           // AFS-117: what the run gave back (its flow's outputs), per host.
           ...(summary?.outputs ? { outputs: summary.outputs } : {}),

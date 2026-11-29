@@ -747,4 +747,57 @@ for (const width of [390, 1024, 1440] as const)
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     expect(found, `the Save to Library dialog at ${width}px`).toEqual([]);
+
+// AFS-213 (ADR-0040 §5): one plain line per host in the run's Details, a put-back host with a long
+// error among them, and what comes after a check run that went well. The lines are answered here,
+// so the page does not depend on a real engine's run.
+const OUTCOMES = [
+  { name: 'sw-edge-01', outcome: 'changed', ok: true, putBack: false },
+  { name: 'sw-edge-02', outcome: 'not changed', ok: true, putBack: false },
+  {
+    name: `${LONG_NAME}-04`,
+    outcome: 'failed',
+    ok: false,
+    putBack: true,
+    step: { key: 'apply', title: 'Apply config' },
+    error: `VLAN 120 is used by port-channel 4 on ${LONG_NAME}: remove it there first`,
+  },
+  {
+    name: 'sw-edge-05',
+    outcome: 'failed',
+    ok: false,
+    putBack: false,
+    step: { key: 'apply', title: 'Apply config' },
+    error: 'Timeout waiting for the prompt',
+  },
+  {
+    name: 'fw-01',
+    outcome: 'unreachable',
+    ok: false,
+    putBack: false,
+    error: 'Connection refused on 192.0.2.30:22',
+  },
+  { name: 'fw-02', outcome: 'not reached', ok: false, putBack: false },
+];
+for (const [width, height] of SIZES)
+  test(`a run's host lines at ${width}px${height === 720 ? ` x ${height}` : ''}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.route('**/api/v1/runs/*/hosts', (route) =>
+      route.fulfill({ json: { hosts: OUTCOMES, total: OUTCOMES.length, page: 1 } }),
+    );
+    await page.goto(stack.base + (stack.pages?.checkRun ?? '/runs'));
+    await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
+    const lines = page.locator('[data-host-outcomes]');
+    await expect(lines).toBeAttached({ timeout: 45_000 });
+    await expect(page.locator('[data-after-check]')).toBeAttached();
+    await expect(lines.locator('[data-put-back]')).toHaveCount(1);
+    await page.waitForTimeout(600);
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: join(shots, `host-lines-${width}x${height}.png`) });
+    }
+    const found = await page.evaluate(look);
+    expect(found, `the host lines at ${width}px`).toEqual([]);
   });

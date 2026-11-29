@@ -50,6 +50,25 @@ const textMap = { type: 'object', additionalProperties: str } as const;
 const of = (...items: string[]) => ({ type: 'string', enum: items });
 const listOf = (items: JsonSchema) => ({ type: 'array', items });
 const PLACE = obj({ id: str, key: str, name: str });
+/** AFS-213: how one host of a run that ended went. */
+const HOST_OUTCOME = obj(
+  {
+    name: str,
+    outcome: of(
+      'changed',
+      'not changed',
+      'went well',
+      'failed',
+      'unreachable',
+      'stopped',
+      'not reached',
+    ),
+    ok: bool,
+    putBack: bool,
+  },
+  { step: obj({ key: str, title: str }), error: str },
+  'How one host of the run went',
+);
 const INBOX_KINDS = ['approval', 'paused', 'failed', 'draft', 'certificate', 'request'];
 
 /** An object: the fields it always has, and those it may have. */
@@ -708,6 +727,8 @@ export const SCHEMAS = {
       failed: str,
       runPage: str,
       again: str,
+      hosts: listOf(HOST_OUTCOME),
+      hostsMore: int,
     },
     'How a run of an action goes, in words',
   ),
@@ -725,6 +746,11 @@ export const ANSWERS = {
   ),
   runView: open(obj({}, {}, "The run as the canvas shows it (the designer's run view)")),
   watches: obj({ exprs: listOf(str) }, {}, "Your watch expressions on a flow (the web debugger's)"),
+  runHosts: obj(
+    { hosts: listOf(HOST_OUTCOME), total: int, page: int },
+    { next: int, going: bool },
+    'How each host of a run went, one line per host',
+  ),
   pausePoints: obj(
     {
       points: {
