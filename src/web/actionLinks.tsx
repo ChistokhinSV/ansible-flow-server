@@ -134,7 +134,11 @@ export function ActionLinkPage({ id }: { id: string }) {
         <ActionFormView
           id={id}
           form={f}
-          start={l.values}
+          // AFS-215: a value the link gives wrong (a group for a one-host input) starts empty,
+          // with the reason under its field: the person picks again.
+          start={Object.fromEntries(
+            Object.entries(l.values).map(([n, v]) => [n, problems[n] ? '' : v]),
+          )}
           {...(only ? { only } : {})}
           problems={problems}
           from={{ link: true, reply: l.reply }}

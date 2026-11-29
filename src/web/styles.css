@@ -2781,6 +2781,93 @@ fieldset.name-chips {
   min-width: 0;
 }
 
+/* AFS-215 (ADR-0040 §5): a host input's picker: the picks as chips with a count, a search, and
+   the hosts and groups it allows in a short list that scrolls. */
+.host-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.host-picker > legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.host-picker .picked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+.host-picker .chip {
+  cursor: default;
+  gap: 4px;
+  padding: 3px 4px 3px 10px;
+  overflow-wrap: anywhere;
+}
+.host-picker .chip-x {
+  min-height: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  line-height: 1;
+}
+.host-picker .chip-x:hover {
+  background: var(--panel);
+  color: var(--fg);
+}
+.picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: 14rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.picker-list button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.picker-list button:hover:not(:disabled),
+.picker-list button.on {
+  background: var(--raised);
+}
+.picker-list button.on {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.picker-list button:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.picker-list .pick-name {
+  min-width: 0;
+}
+.picker-list > li.muted {
+  padding: 4px 8px;
+}
+
 /* AFS-101: a date range of a filter row stays together when the row wraps. */
 .range {
   display: inline-flex;
@@ -5094,6 +5181,107 @@ button.rail-item:hover:not(:disabled) {
   font-size: 10px;
   line-height: 15px;
 }
+/* AFS-201 (ADR-0040 §5): an action's Values: what it asks, then what it runs with. */
+.action-values .values-head {
+  margin: 1rem 0 0.4rem;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.action-values .values-asked .badge {
+  margin-right: 4px;
+}
+/* A name and its words in two columns, each row's pair in the grid's own two columns. */
+.action-values .facts > div {
+  display: contents;
+}
+.action-values .facts dt {
+  max-width: 14rem;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .action-values .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .action-values .facts dd + dt {
+    margin-top: 0.4rem;
+  }
+}
+.action-values [data-secret] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* AFS-226 (ADR-0040 §4): a dot where something waits for you. It ripples (two rings, 1.6 s,
+   three times) when something new comes, then stays still; with reduced motion it is always still. */
+:root {
+  --menu-dot: #ff7a59;
+}
+:root[data-theme="light"] {
+  --menu-dot: #d9481f;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --menu-dot: #d9481f;
+  }
+}
+.side-body a,
+.menu-toggle {
+  position: relative;
+}
+.menu-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--menu-dot);
+  pointer-events: none;
+}
+.menu-dot.fresh::before,
+.menu-dot.fresh::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--menu-dot);
+  opacity: 0;
+  animation: menu-ripple 1.6s ease-out 3;
+}
+.menu-dot.fresh::after {
+  animation-delay: 0.8s;
+}
+@keyframes menu-ripple {
+  from {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  to {
+    transform: scale(3.2);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-dot.fresh::before,
+  .menu-dot.fresh::after {
+    display: none;
+  }
+}
+/* On the icon's corner: top right in the open menu; top left in the rail, where the count is. */
+.side-body a > .menu-dot {
+  left: 23px;
+  top: 5px;
+}
+.rail-item > .menu-dot {
+  left: 7px;
+  top: 7px;
+}
+.menu-toggle > .menu-dot {
+  right: -3px;
+  top: -3px;
+}
 .rail-menu-list {
   position: fixed;
   left: 54px;
@@ -5497,6 +5685,36 @@ button.primary.real:hover:not(:disabled) {
 .inbox-items > li + li {
   border-top: 1px solid var(--line);
 }
+/* AFS-299: a checkbox before the items that may be marked read; the others keep its room. */
+.inbox-items.picks > li {
+  grid-template-columns: 16px auto minmax(0, 1fr) auto;
+}
+.inbox-pick {
+  display: inline-flex;
+  align-items: center;
+}
+.inbox-pick input {
+  margin: 0;
+}
+.inbox-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.inbox-bar .choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.inbox-bar button {
+  min-height: 1.75rem;
+  padding: 0.15rem 0.7rem;
+  font-size: 13px;
+}
 /* What waits for your decision is the first thing to do: it is tinted, as before (AFS-101). */
 .inbox-items > li[data-kind="approval"] {
   background: var(--warn-bg);
@@ -5571,6 +5789,12 @@ button.primary.real:hover:not(:disabled) {
   .inbox-verbs {
     grid-column: 2;
     justify-content: flex-start;
+  }
+  .inbox-items.picks > li {
+    grid-template-columns: 16px auto minmax(0, 1fr);
+  }
+  .inbox-items.picks .inbox-verbs {
+    grid-column: 3;
   }
   .inbox-numbers {
     grid-template-columns: repeat(2, minmax(0, 1fr));

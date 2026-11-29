@@ -1,8 +1,16 @@
 // The run pages with the server played by the test: the list, and one run following its
 // stream (record, output, end), with Stop and Run again.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Run } from '../../src/web/api';
+import { INBOX_CHANGED, type Run } from '../../src/web/api';
 import { App } from '../../src/web/app';
 import {
   againWords,
@@ -12,6 +20,7 @@ import {
   RunWords,
   StateBadge,
   stoppedWhen,
+  useMarkFailedRead,
 } from '../../src/web/runs';
 import { formatTime } from '../../src/web/ui';
 import { stepTitle, stopQuestion } from '../../src/web/viewerRuns';
@@ -1531,5 +1540,38 @@ describe('AFS-269: states and modes', () => {
     expect(checkHead?.querySelector('.mode-badge')?.getAttribute('title')).toMatch(
       /Ansible's check mode/,
     );
+  });
+});
+
+// AFS-299 (ADR-0040 §8): opening one's own failed or lost run is reading its inbox item.
+describe('a failed run opened', () => {
+  it('marks its inbox item read once, only for its own failed or lost run', async () => {
+    const posted: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      posted.push(`${init.method} ${url.replace('/api/v1', '')} ${String(init.body)}`);
+      return { ok: true, status: 200, json: async () => ({ read: 1, ignored: 0 }) } as Response;
+    });
+    const told = vi.fn();
+    window.addEventListener(INBOX_CHANGED, told);
+    const hook = renderHook(
+      ({ state, mine }: { state: string; mine: boolean }) => useMarkFailedRead('r7', state, mine),
+      { initialProps: { state: 'running', mine: true } },
+    );
+    expect(posted).toEqual([]);
+    hook.rerender({ state: 'failed', mine: true });
+    await waitFor(() =>
+      expect(posted).toEqual(['POST /inbox/read {"items":[{"kind":"failed","id":"r7"}]}']),
+    );
+    // The menu's count is told to read again.
+    await waitFor(() => expect(told).toHaveBeenCalledTimes(1));
+    hook.rerender({ state: 'failed', mine: true });
+    expect(posted).toHaveLength(1);
+    // Someone else's failed run, or a run that went well, is not marked.
+    renderHook(() => useMarkFailedRead('r8', 'failed', false));
+    renderHook(() => useMarkFailedRead('r9', 'succeeded', true));
+    renderHook(() => useMarkFailedRead('r10', 'lost', true));
+    await waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toContain('"id":"r10"');
+    window.removeEventListener(INBOX_CHANGED, told);
   });
 });

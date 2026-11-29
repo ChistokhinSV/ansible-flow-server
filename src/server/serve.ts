@@ -22,6 +22,7 @@ import { instanceId } from './db/settings';
 import { Environments } from './environments/environments';
 import { galaxyClient } from './environments/galaxy';
 import { serverDefault } from './environments/serverDefault';
+import { pruneInboxReads } from './inbox/read';
 import { flowAt } from './launch/configs';
 import { pruneDevBundles } from './launch/dev';
 import type { Logger } from './log';
@@ -515,6 +516,15 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
             if (n) log.info({ notifications: n }, 'Removed notifications past their keeping');
           },
           (e) => log.error({ err: e }, 'Removing old notifications failed'),
+        ),
+      );
+      // AFS-299: inbox items marked read, a while after they would have left anyway.
+      track(
+        pruneInboxReads(database.db).then(
+          (n) => {
+            if (n) log.debug({ rows: n }, 'Removed inbox read marks past their keeping');
+          },
+          (e) => log.error({ err: e }, 'Removing old inbox read marks failed'),
         ),
       );
       track(

@@ -12,6 +12,7 @@ import { summarizeFlow } from '../flows';
 import type { Git } from '../projects/git';
 import type { RunQueue } from '../runs/queue';
 import type { CertificateInfo } from '../tls/types';
+import { certificateRead, type Reads, readKey, readsOf } from './read';
 import type {
   Inbox,
   InboxDay,
@@ -54,6 +55,8 @@ export interface Asker {
   /** The start of the asker's day. */
   since: Date;
   now?: Date;
+  /** AFS-299: list the items the asker marked read too (marked `read`); they never count. */
+  withRead?: boolean;
 }
 
 interface Place {
@@ -105,6 +108,8 @@ export async function inboxFor(
     return config && who.granted.has(config) ? { place, asRunner: true } : undefined;
   };
   const items: InboxItem[] = [];
+  // AFS-299: what the asker marked read leaves the list and the counts, unless asked for.
+  const reads = await readsOf(db, who.id);
 
   // Approvals the asker may decide, as on the Approvals page.
   const approvals = await deps.approvals.waiting(request);
@@ -117,6 +122,7 @@ export async function inboxFor(
     const by = a.requestedByName ?? a.requestedBy;
     items.push({
       kind: 'approval',
+      id: a.gate.id,
       ...place,
       title: `${a.gate.node.title}: ${a.run.flow.name} #${a.run.number} waits for your decision`,
       since: a.gate.createdAt,
@@ -203,6 +209,7 @@ export async function inboxFor(
     const deciders = approvals.find((a) => a.run.id === r.id)?.gate.deciders;
     items.push({
       kind: 'request',
+      id: r.id,
       ...reached.place,
       title: `Your run ${r.flow_name} #${r.number} waits for a decision${
         deciders?.length ? ` by ${deciders.join(' or ')}` : ''
@@ -242,6 +249,7 @@ export async function inboxFor(
     const operator = atLeast(levelOn(reached.place, r.flow_file) || undefined, 'operator');
     items.push({
       kind: 'paused',
+      id: r.id,
       ...reached.place,
       title: `Your run ${r.flow_name} #${r.number} is paused before ${r.step_paused}`,
       since: pause?.since ?? r.created_at,
@@ -253,17 +261,23 @@ export async function inboxFor(
       },
     });
   }
-  items.push(...(await failedOf(db, who, now, reach, levelOn, runOf)));
+  items.push(...(await failedOf(db, who, now, reach, levelOn, runOf, reads)));
 
   // Drafts the asker changed and nobody saved, and whether their flow moved on since.
-  const drafts = await draftsOf(deps, who, places, levelOn);
+  const drafts = await draftsOf(deps, who, places, levelOn, reads);
   items.push(...drafts.items);
 
-  // The server's certificate, to its administrators, when it ends soon.
+  // The server's certificate, to its administrators, when it ends soon. Read, it comes back when
+  // fewer days are left (read.ts).
   const info = who.admin && !who.only ? deps.certificate?.() : undefined;
-  if (info && info.daysLeft <= CERTIFICATE_DAYS)
+  const certificateWasRead =
+    !!info &&
+    certificateRead(info.notAfter, info.daysLeft, reads.get(readKey('certificate', info.notAfter)));
+  if (info && info.daysLeft <= CERTIFICATE_DAYS && (!certificateWasRead || who.withRead))
     items.push({
       kind: 'certificate',
+      id: info.notAfter,
+      ...(certificateWasRead ? { read: true as const } : {}),
       title:
         info.daysLeft <= 0
           ? 'The server certificate has ended'
@@ -279,9 +293,24 @@ export async function inboxFor(
   items.sort(
     (a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || a.since.localeCompare(b.since),
   );
+  // Every unread item counts, also those past the most a kind lists (drafts are counted apart:
+  // only the first few are read).
+  const unread = items.filter((i) => !i.read && i.kind !== 'draft');
+  const counts: Partial<Record<InboxKind, number>> = {};
+  const newest: Partial<Record<InboxKind, string>> = {};
+  for (const i of unread) {
+    counts[i.kind] = (counts[i.kind] ?? 0) + 1;
+    if (!newest[i.kind] || i.since > (newest[i.kind] as string)) newest[i.kind] = i.since;
+  }
+  if (drafts.unread) {
+    counts.draft = drafts.unread;
+    const latest = drafts.items.find((i) => !i.read)?.since;
+    if (latest) newest.draft = latest;
+  }
   return {
-    // Every item counts, also those past the most a kind lists (drafts are read for those listed).
-    count: items.filter((i) => i.kind !== 'request').length + drafts.total - drafts.items.length,
+    count: unread.filter((i) => i.kind !== 'request').length + drafts.unread,
+    counts,
+    newest,
     items: trimmed(items),
     today: await dayOf(db, who, places, who.since),
     week: await weekOf(db, who, places, now),
@@ -327,6 +356,7 @@ async function failedOf(
     },
     asRunner?: true,
   ) => InboxRun,
+  reads: Reads,
 ): Promise<InboxItem[]> {
   const failed = await db
     .selectFrom('run')
@@ -389,11 +419,17 @@ async function failedOf(
     if ((latest.get(key) ?? '') > r.created_at) continue;
     const reached = reach(r.project_id, r.flow_file, r.config_id);
     if (!reached) continue;
+    // AFS-299: read (its page was opened, or Mark read): out, unless the read ones are asked for.
+    // Another failure of the same configuration is another run, so another item.
+    const read = reads.has(readKey('failed', r.id));
+    if (read && !who.withRead) continue;
     const run = runOf(r, reached.asRunner);
     const operator = atLeast(levelOn(reached.place, r.flow_file) || undefined, 'operator');
     const lost = r.state === 'lost';
     out.push({
       kind: 'failed',
+      id: r.id,
+      ...(read ? { read: true as const } : {}),
       ...reached.place,
       title: `Your run ${r.flow_name} #${r.number} ${lost ? 'was lost' : 'failed'}`,
       since: r.ended_at ?? r.created_at,
@@ -460,13 +496,17 @@ function changedFiles(git: Git, project: string, from: string, to: string): Prom
   return files;
 }
 
-/** The drafts the asker may still finish, the newest first: all counted, the first few listed. */
+/**
+ * The drafts the asker may still finish, the newest first: the unread counted, the first few
+ * listed. AFS-299: a draft marked read is read until it changes again.
+ */
 async function draftsOf(
   deps: InboxDeps,
   who: Asker,
   places: Map<string, Place>,
   levelOn: (place: Place, file: string) => Level | undefined,
-): Promise<{ items: InboxItem[]; total: number }> {
+  reads: Reads,
+): Promise<{ items: InboxItem[]; unread: number }> {
   const { db } = deps;
   const drafts = await db
     .selectFrom('flow_draft')
@@ -496,10 +536,14 @@ async function draftsOf(
   // out before the list is cut, so drafts they lost rw on never hide those they may finish.
   const theirs = drafts.flatMap((d) => {
     const place = places.get(d.project_id);
-    return place && atLeast(levelOn(place, d.file), 'rw') ? [{ ...d, place }] : [];
+    if (!place || !atLeast(levelOn(place, d.file), 'rw')) return [];
+    const readAt = reads.get(readKey('draft', d.id));
+    const read = !!readAt && readAt >= d.updated_at;
+    return read && !who.withRead ? [] : [{ ...d, place, read }];
   });
+  const unread = theirs.filter((d) => !d.read).length;
   const shown = theirs.slice(0, MOST);
-  if (!shown.length) return { items: [], total: theirs.length };
+  if (!shown.length) return { items: [], unread };
   const ids = shown.map((d) => d.id);
   const [others, texts, behind] = await Promise.all([
     db
@@ -524,6 +568,8 @@ async function draftsOf(
     const moved = behind[i] ?? false;
     return {
       kind: 'draft',
+      id: d.id,
+      ...(d.read ? { read: true as const } : {}),
       ...d.place,
       title: moved
         ? `Your draft of ${flow} is not saved, and the flow changed since it began`
@@ -539,7 +585,7 @@ async function draftsOf(
       },
     };
   });
-  return { items, total: theirs.length };
+  return { items, unread };
 }
 
 function flowName(file: string, text: string): string {

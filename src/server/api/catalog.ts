@@ -944,8 +944,17 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     'self',
   )(
-    "What needs you now, in every workspace you may see: approvals you may decide, your paused and failed runs, your drafts nobody saved, the certificate's end for administrators, and your runs that wait for someone else's decision. Each item names its workspace and the verbs you may use there. With the day's numbers (`since`: the start of your day, at most 7 days back; else the last 24 hours), the last 7 days', and the server's runners. `?workspace=<key>`: of that workspace only",
+    "What needs you now, in every workspace you may see: approvals you may decide, your paused and failed runs, your drafts nobody saved, the certificate's end for administrators, and your runs that wait for someone else's decision. Each item names its workspace and the verbs you may use there. With the day's numbers (`since`: the start of your day, at most 7 days back; else the last 24 hours), the last 7 days', and the server's runners. `?workspace=<key>`: of that workspace only. Items you marked read are left out, and never counted; `?read=1` lists them too, marked `read`. `counts` and `newest`: the unread items by kind, and when the newest of each began to wait",
     one('Inbox'),
+  ),
+  // AFS-299: one's own items; a token made for one workspace marks that workspace's only.
+  'POST /api/v1/inbox/read': S(
+    'Inbox',
+    'signed in',
+    'self',
+  )(
+    'Mark your inbox items read: `items`, each `{kind, id}` as the inbox lists them. Only items that wait for no one are marked (a failed or lost run of yours, your draft, the certificate notice); approvals and paused runs leave when decided or continued. Read items leave the inbox and its counts; a draft comes back when it changes, the certificate notice when fewer days are left. Not audited',
+    one('InboxRead'),
   ),
   // AFS-274: across workspaces, as the Work pages are; a token made for one workspace is narrowed
   // to it by the route itself.

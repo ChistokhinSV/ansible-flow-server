@@ -860,6 +860,17 @@ export function hostProblem(
   if (!inventory.dynamic && !inventory.cut && unknown !== undefined)
     return at(`${unknown.slice(0, 60)} is not a host or group of the inventory`);
   if (!field.max) return undefined;
+  // AFS-215: a one-host input never takes a group, of whatever size: the person picks the host.
+  if (field.max === 1) {
+    const group = names(text).find((n) => n === 'all' || inventory.groups[n]);
+    if (group !== undefined) {
+      const size = hostsOf(group, inventory).hosts.length;
+      return {
+        field: field.name,
+        message: `${field.label} takes one host; ${group.slice(0, 60)} is a group of ${size}`,
+      };
+    }
+  }
   const pattern = got.patterns[0];
   if (pattern !== undefined)
     return at(

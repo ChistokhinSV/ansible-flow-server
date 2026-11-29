@@ -8,6 +8,7 @@ import type { LaunchField } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/server/app';
+import { listAudit } from '../../src/server/audit/store';
 import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
@@ -579,6 +580,16 @@ for (const [name, config] of databases) {
         body: { mode: 'real' },
       });
       expect(changed.json()).toMatchObject({ mode: 'real', inputs: { retries: 2 } });
+      // AFS-201: start values changed (an action's Values save here): the audit names the inputs
+      // changed, never their values.
+      const values = await call('PATCH', `/api/v1/launch-configs/${id}`, {
+        cookie: admin,
+        body: { inputs: { retries: '7', devices: 'fw-edge-01' } },
+      });
+      expect(values.statusCode, values.body).toBe(200);
+      const entry = (await listAudit(database.db, { action: 'launch-config.change' })).entries[0];
+      expect(entry?.detail).toEqual({ changed: ['inputs'], inputs: ['devices', 'retries'] });
+      expect(JSON.stringify(entry)).not.toContain('fw-edge-01');
       expect(
         (await call('DELETE', `/api/v1/launch-configs/${id}`, { cookie: member })).statusCode,
       ).toBe(403);

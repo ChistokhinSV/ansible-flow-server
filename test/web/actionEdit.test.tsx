@@ -83,7 +83,14 @@ const linkAnswer = (query: string) => {
   };
 };
 
-const pageRoutes = (mayManage: boolean) => ({
+const pageRoutes = (mayManage: boolean, level = mayManage ? 'rw' : 'ro') => ({
+  // AFS-201: the configuration's start values, and whether this person may change them.
+  'GET /launch-configs/c1': () => ({
+    body: { id: 'c1', project: 'p1', flowFile: 'restart.flow.yaml', inputs: { wait_s: 30 } },
+  }),
+  'GET /projects/p1/access': () => ({
+    body: { admin: false, workspace: level, approve: false, flows: {} },
+  }),
   'GET /session': () => ({ body: wanda }),
   'GET /workspaces': () => ({ body: [{ key: 'net', name: 'Network' }] }),
   'GET /workspaces/net/projects': () => ({ body: [{ key: 'core', name: 'Core network' }] }),
@@ -120,10 +127,23 @@ describe("an action's own page", () => {
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
     expect(crumbs.textContent).toContain('Edge restart');
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
-    // The inputs it does not ask run with the configuration's values; a secret is never shown.
-    await screen.findByText('Runs with');
-    expect(document.body.textContent).toContain('wait_s = 30');
-    expect(document.body.textContent).toContain("(secret, the configuration's)");
+    // AFS-201: Values, every input: what it asks, then what it runs with, changed in place.
+    const values = (await screen.findByRole('heading', { name: 'Values' })).closest(
+      'section',
+    ) as HTMLElement;
+    expect(values.textContent).toContain(
+      'These values are also the start values of the launch configuration Edge restart',
+    );
+    expect(values.textContent).toContain('Switch (devices)');
+    expect(values.textContent).toContain('A ticket number is enough.');
+    expect(
+      ((await screen.findByRole('textbox', { name: /^wait_s/ })) as HTMLInputElement).value,
+    ).toBe('30');
+    // A secret is never kept in a configuration: said, never asked for here.
+    expect(values.querySelector('[data-secret="api_token"]')?.textContent).toContain(
+      'Never kept in a launch configuration',
+    );
+    expect(document.body.textContent).not.toContain('Runs with');
     expect(screen.getByRole('heading', { name: 'Who may run it' })).toBeTruthy();
     expect(screen.getByText('Links from NetBox and Zabbix')).toBeTruthy();
 
@@ -143,6 +163,52 @@ describe("an action's own page", () => {
     );
     // Nothing ran: only the link's own question was asked.
     expect(asked.some((a) => a.key.startsWith('POST /actions'))).toBe(false);
+  });
+
+  it("AFS-201: changes the values it does not ask, saved as the configuration's start values", async () => {
+    const patched: unknown[] = [];
+    routes = {
+      ...pageRoutes(true),
+      'GET /actions/c1/link': () => ({ body: linkAnswer('') }),
+      'PATCH /launch-configs/c1': (body) => {
+        patched.push(body);
+        return { body: { id: 'c1', project: 'p1', flowFile: 'restart.flow.yaml', inputs: body } };
+      },
+    };
+    window.history.replaceState(null, '', '/actions/c1/edit');
+    render(<App />);
+    const wait = (await screen.findByRole('textbox', { name: /^wait_s/ })) as HTMLInputElement;
+    const save = screen.getByRole('button', { name: 'Save values' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(wait, { target: { value: '45' } });
+    expect(save.disabled).toBe(false);
+    // Discard puts it back.
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(wait.value).toBe('30');
+    fireEvent.change(wait, { target: { value: '45' } });
+    fireEvent.click(save);
+    await vi.waitFor(() => expect(patched).toEqual([{ inputs: { wait_s: '45' } }]));
+    expect(await screen.findByText(/Saved: the action and its launch configuration/)).toBeTruthy();
+    // A value refused is said at its field.
+    routes['PATCH /launch-configs/c1'] = () => ({
+      status: 400,
+      body: { error: 'invalid', message: 'wait_s: a whole number', field: 'wait_s' },
+    });
+    fireEvent.change(wait, { target: { value: 'soon' } });
+    fireEvent.click(save);
+    expect(await screen.findByText('wait_s: a whole number')).toBeTruthy();
+  });
+
+  it('AFS-201: the values are read only without rw on the flow', async () => {
+    routes = pageRoutes(true, 'operator');
+    window.history.replaceState(null, '', '/actions/c1/edit');
+    render(<App />);
+    expect(
+      await screen.findByText(/Changing them needs rw on the flow restart.flow.yaml/),
+    ).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: /^wait_s/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save values' })).toBeNull();
+    expect(document.body.textContent).toContain('30');
   });
 
   it("AFS-296: the menu's workspace switcher shows the action's workspace", async () => {

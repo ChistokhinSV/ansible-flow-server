@@ -9,6 +9,23 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-299 (ADR-0040 §8): the inbox items a person marked read (a failed or lost run, a draft,
+  // the certificate notice), one row each, so that "Needs you" and its count go down. Kept on the
+  // server, so it holds on every device. The retention job removes a row a while after its item
+  // would have left the inbox anyway.
+  '0043_inbox_read': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('inbox_read')
+        .addColumn('user_id', 'text', (c) => c.notNull())
+        .addColumn('kind', 'text', (c) => c.notNull())
+        .addColumn('item_id', 'text', (c) => c.notNull())
+        .addColumn('read_at', 'text', (c) => c.notNull())
+        .addPrimaryKeyConstraint('inbox_read_pk', ['user_id', 'kind', 'item_id'])
+        .execute();
+      await db.schema.createIndex('inbox_read_at').on('inbox_read').columns(['read_at']).execute();
+    },
+  },
   // AFS-271: an approval that waits names the last check run of its run's launch configuration
   // (approvals/gates.ts evidenceOf), on every read of the approvals: by configuration, mode and
   // when it was launched, not a scan of every run.

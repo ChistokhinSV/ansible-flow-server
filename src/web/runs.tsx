@@ -1353,6 +1353,19 @@ function RunMoreMenu({ id }: { id: string }) {
  * over it, the side bar (Run and Debug for a debug run, Details: approvals, hosts, outputs, what
  * ran), the bottom panel (Debug Console, Terminal, Problems) and the status line.
  */
+/**
+ * AFS-299: a failed or lost run of one's own, opened, is its inbox item read (once per page). The
+ * server ignores a run that is not the person's.
+ */
+export function useMarkFailedRead(id: string, state: string | undefined, mine: boolean): void {
+  const marked = useRef<string>(undefined);
+  useEffect(() => {
+    if (!mine || (state !== 'failed' && state !== 'lost') || marked.current === id) return;
+    marked.current = id;
+    api.markInboxRead([{ kind: 'failed', id }]).catch(() => undefined);
+  }, [id, state, mine]);
+}
+
 export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeChoice }) {
   const fed = useRunFeed(id);
   const { output, missing, error, setError, setRun, setView } = fed;
@@ -1394,6 +1407,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   // AFS-193: a run that stops waiting (decided, stopped, timed out) changes the sidebar's count of
   // approvals: it looks again, not only on its timer.
   const state = run?.state;
+  // AFS-299: opening one's own failed or lost run is reading its inbox item: it leaves "Needs you".
+  useMarkFailedRead(id, state, run ? run.requestedBy.login === me.login : false);
   const wasWaiting = useRef(false);
   useEffect(() => {
     if (wasWaiting.current && state !== 'waiting')

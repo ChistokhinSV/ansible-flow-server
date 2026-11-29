@@ -10,7 +10,8 @@ Once signed in, the side menu organizes everything into three groups plus your a
 to a compact icon rail with **«** at the bottom; on phones it collapses into **Menu**):
 
 - **Work** (spans _every_ workspace you can see):
-  - **Inbox** (`/`): your daily triage home, badged with how many items need you.
+  - **Inbox** (`/`): your daily triage home, badged with how many items need you and you have not
+    marked read.
   - **Runs** (`/runs`): all runs across workspaces, filterable by workspace, state, project, launch
     configuration and **Mine**.
   - **Approvals** (`/approvals`): gates waiting for a decision, badged with your pending count.
@@ -24,6 +25,13 @@ to a compact icon rail with **«** at the bottom; on phones it collapses into **
 - **Govern** (administrators): **Access** (for the selected workspace), **Audit log**, **People**
   (users, service accounts and groups) and **Server** (live overview linking Sign-in, Secret
   providers, Server certificate, Notifications, Event streaming and Default image).
+- **The dot**: **Inbox** gets a small dot when an approval waits for you or a run of yours is paused,
+  and **Approvals** when an approval waits for you. Failed runs, drafts and the certificate notice
+  are counted but get no dot: they wait for no one. The dot ripples three times when something new
+  arrives since you last opened Inbox or Approvals (this browser remembers when), then stays still
+  while it waits; with reduced motion it never ripples. In the folded menu it sits on the icon; on a
+  phone it is on the **Menu** button as well. Screen readers do not read the dot: the link says
+  "Approvals, 1 waiting for you", and ", new" while it ripples.
 - **Account menu** (your name at the bottom): **Profile**, **Access tokens**, **Theme** (dark,
   light, or follow device — the flow canvas adopts the page's palette automatically), **Help** and
   **Sign out**.
@@ -42,6 +50,21 @@ top right to narrow to one workspace via `?workspace=<key>`):
   - **Unsaved drafts** you edited (**Open draft**, noting co-editors and whether the branch moved).
   - **Expiring server certificate** within 30 days, for administrators (**Replace**).
 - **Waiting for others**, **Running now**, **Launch again** shortcuts, and **Latest runs**.
+
+### Marking items read
+
+Failed runs, drafts and the certificate notice wait for no one, so they can be marked read. Read
+items leave **Needs you** and the menu's count at once, on every device you sign in on.
+
+- **Opening a failed or lost run's page** marks its item read.
+- Each of these items has a checkbox. Pick some, or **Select all** above the list, then
+  **Mark 3 read** (the button says how many; with none picked it is greyed out). The checkboxes
+  are named by the item's title for screen readers.
+- Approvals for you and your paused runs have no checkbox: they leave when they are decided or
+  continued.
+- A new failure of the same launch configuration is a new item. A draft comes back when someone
+  changes it again. The certificate notice comes back when fewer days are left than when you read
+  it: read at 30 days, it is back at 7 and at 1.
 
 ![A run page in the light theme](images/run-light.png)
 
@@ -67,5 +90,5 @@ top right to narrow to one workspace via `?workspace=<key>`):
 | `Ctrl+B` / `Ctrl+J` | Toggle left side bar / bottom panel on run and debug pages          |
 | `Esc`               | Close open menu, dialog or full-screen canvas                       |
 
-The [API reference](/docs/api) lists `/api/v1/inbox`, `/api/v1/search` and every other call with who
-may make it.
+The [API reference](/docs/api) lists `/api/v1/inbox`, `/api/v1/inbox/read`, `/api/v1/search` and
+every other call with who may make it.

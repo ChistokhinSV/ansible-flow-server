@@ -7,7 +7,8 @@
 //     flow_reference) on the server's projects (flowIO.ts);
 //   - the server's: projects, launch configurations, check and launch, runs (status, output, stop,
 //     list, run again: all hosts or the ones that did not go well, AFS-240), approvals (list; decide only with a token that allows it), step-by-step runs
-//     (run_launch's step; run_step only with a token that allows run control, AFS-177).
+//     (run_launch's step; run_step only with a token that allows run control, AFS-177), and the
+//     inbox: what needs the token's owner now (AFS-276).
 // The server's tools call the server's own API in-process with the caller's token: the same access
 // checks, the same limits of a token made for one workspace, the same audit entries (source mcp).
 import { runTool } from '@ansible-flow/core/ai/handlers';
@@ -17,6 +18,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { Access } from '../access/grants';
 import type { Schema } from '../db/schema';
+import type { Inbox, InboxItem, InboxVerb } from '../inbox/types';
 import { serverMeta } from '../meta';
 import { ProjectFlows } from '../projects/flows';
 import type { Git } from '../projects/git';
@@ -33,6 +35,7 @@ A run is launched from a launch configuration (launch_config_list): run_check sa
 run_relaunch runs a run again: the same commit, inputs and credentials, all its hosts or only those that did not go well (hosts: "not-ok"), in check mode if asked; its approvals are asked again. run_status says how each host went.
 A run launched with step: true pauses before each step until someone says Step, Continue or Stop on its page; run_step says it for an agent, and run_inspect reads a paused debug run's variables and evaluates expressions there, only with a token made to allow run control and when the user has told you to.
 A run of a flow with approvals waits at each until a person decides (approval_list). Approvals stay with people: approval_decide works only with a token made to allow it, and only for someone allowed to decide.
+inbox says what needs the token's owner now: approvals they may decide, their paused and failed runs, their unsaved drafts, each with its link and what they may do.
 You act as the token's owner: you see and do only what they may.`;
 
 interface ServerTool {
@@ -263,6 +266,23 @@ export const SERVER_TOOLS: ServerTool[] = [
     readOnly: true,
     inputSchema: object({}),
   },
+  // AFS-276 (ADR-0040 §6): GET /api/v1/inbox, in words a model can act on.
+  {
+    name: 'inbox',
+    title: 'What needs you',
+    description:
+      "What needs the token's owner now, in every workspace they may see (a token made for one workspace: that one): approvals they may decide, their paused runs, their failed or lost runs of the last 7 days that nothing ran after, drafts they changed that nobody saved, and for administrators a certificate that ends within 30 days; then their runs that wait for someone else's decision. One line each: the workspace, what it is, its link, and what they may do there (an approval names its step and who decides). Items they marked read are left out unless read is true",
+    readOnly: true,
+    inputSchema: object({
+      workspace: str(
+        "Only this workspace: its key (as project_list's <workspace>/<project> has it)",
+      ),
+      since: str(
+        "The start of the day the numbers count from, an ISO time at most 7 days back; by default the start of the server's day",
+      ),
+      read: { type: 'boolean', description: 'List the items marked read too, said as read' },
+    }),
+  },
   {
     name: 'approval_decide',
     title: 'Decide an approval',
@@ -284,6 +304,93 @@ export const SERVER_TOOLS: ServerTool[] = [
 export interface McpDeps {
   db: Kysely<Schema>;
   git: Git;
+  /** The address people open (AFS_PUBLIC_URL), for the inbox's links; else the request's. */
+  publicUrl?: string;
+}
+
+/** AFS-276: what each verb of an inbox item is, said for a model (and the tool that does it). */
+const VERB_WORDS: Record<InboxVerb, string> = {
+  review: 'review and decide it (on its page, or approval_decide with a token that allows it)',
+  open: 'open it',
+  step: 'step (run_step with a token that allows run control)',
+  continue: 'continue (run_step)',
+  runAgain: 'run it again (run_relaunch)',
+  openDraft: 'open the draft (in the web editor)',
+  replace: 'replace the certificate',
+};
+
+/** AFS-276: where an inbox item is opened, as a path of the pages. */
+function itemPath(item: InboxItem): string {
+  if (item.kind === 'certificate') return '/admin/certificate';
+  if (item.kind === 'draft' && item.draft && item.workspace && item.project)
+    return `/w/${encodeURIComponent(item.workspace.key)}/${encodeURIComponent(item.project.key)}/flow/${item.draft.file}?edit=1`;
+  if (item.run)
+    return item.run.asRunner
+      ? `/actions/runs/${encodeURIComponent(item.run.id)}`
+      : `/runs/${encodeURIComponent(item.run.id)}`;
+  return '/';
+}
+
+/** AFS-276: an inbox item in one line: where, what, its link, what the asker may do. */
+export function inboxLine(item: InboxItem, origin: string): string {
+  const run = item.run;
+  const named = run ? `${run.flow.name} #${run.number} (run ${run.id}, ${run.mode})` : '';
+  let what: string;
+  switch (item.kind) {
+    case 'approval': {
+      const a = item.approval;
+      what = `Approval at step "${a?.step}" of ${named}, launched by ${a?.requestedBy}; ${
+        a?.deciders?.length ? `who decides: ${a.deciders.join(', ')}` : 'you may decide it'
+      }`;
+      break;
+    }
+    case 'request':
+      what = `Your run ${named} waits for a decision at "${item.approval?.step}"${
+        item.approval?.deciders?.length ? ` by ${item.approval.deciders.join(' or ')}` : ''
+      }`;
+      break;
+    case 'paused':
+      what = `Your run ${named} is paused before "${item.pause?.before}"${
+        run?.debug ? ' (a debug run)' : ''
+      }${item.pause?.stopsAt ? `; it stops by itself at ${item.pause.stopsAt}` : ''}`;
+      break;
+    case 'failed': {
+      const f = item.failure;
+      what = `Your run ${named} ${f?.lost ? 'was lost' : 'failed'}${f?.error ? `: ${f.error}` : ''}${
+        f?.hosts ? ` (${f.hosts.failed} of ${f.hosts.total} hosts failed)` : ''
+      }`;
+      break;
+    }
+    case 'draft':
+      what = `Your draft of ${item.draft?.flow} (${item.draft?.file}) is not saved${
+        item.draft?.behind ? '; the flow changed since it began' : ''
+      }${item.draft?.others.length ? `; ${item.draft.others.join(', ')} edited it too` : ''}`;
+      break;
+    default:
+      what = `${item.title}${item.certificate ? ` (${item.certificate.names.join(', ')})` : ''}`;
+  }
+  const where = item.workspace ? item.workspace.key : 'the server';
+  return `- [${where}] ${item.read ? '(read) ' : ''}${what}. ${origin}${itemPath(item)} · since ${item.since}. You may: ${item.verbs.map((v) => VERB_WORDS[v]).join('; ')}.`;
+}
+
+/** AFS-276: the inbox in words: what needs you, then your runs that wait for others. */
+export function inboxText(inbox: Inbox, origin: string): string {
+  const needs = inbox.items.filter((i) => i.kind !== 'request');
+  const others = inbox.items.filter((i) => i.kind === 'request');
+  const kinds = Object.entries(inbox.counts ?? {})
+    .filter(([k, n]) => k !== 'request' && n)
+    .map(([k, n]) => `${n} ${k}`);
+  const lines = [
+    inbox.count
+      ? `${inbox.count} ${inbox.count === 1 ? 'item needs' : 'items need'} you (${kinds.join(', ')}).`
+      : 'Nothing needs you.',
+    ...needs.map((i) => inboxLine(i, origin)),
+  ];
+  if (needs.length < inbox.count)
+    lines.push(`(${inbox.count - needs.length} more not listed: the newest 20 of each kind are.)`);
+  if (others.length)
+    lines.push('Your runs that wait for someone else:', ...others.map((i) => inboxLine(i, origin)));
+  return lines.join('\n');
 }
 
 type Answer = { text: string; isError?: boolean };
@@ -631,6 +738,21 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         );
         if (r.status !== 200) return refused(r);
         return { text: JSON.stringify(r.json) };
+      },
+      // AFS-276: the inbox, as GET /api/v1/inbox answers it for the token: the same scoping.
+      inbox: async ({ workspace, since, read }) => {
+        // The start of the server's day, unless asked: the API's day numbers count from it.
+        const day = new Date();
+        day.setHours(0, 0, 0, 0);
+        const query = new URLSearchParams({
+          since: typeof since === 'string' && since ? since : day.toISOString(),
+          ...(typeof workspace === 'string' && workspace ? { workspace } : {}),
+          ...(read === true ? { read: '1' } : {}),
+        });
+        const r = await get(`/api/v1/inbox?${query}`);
+        if (r.status !== 200) return refused(r);
+        const origin = deps.publicUrl ?? `${request.protocol}://${request.host}`;
+        return { text: inboxText(r.json as Inbox, origin) };
       },
       approval_decide: async ({ run, node, decision, comment }) => {
         if (!token?.mcpApprovals)

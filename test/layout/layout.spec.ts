@@ -6,7 +6,7 @@
 // covered (by a button column that stays in place).
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import type { Stack } from './stack';
 
 const stack = JSON.parse(process.env.AFS_LAYOUT_STACK ?? '{}') as Omit<Stack, 'stop'>;
@@ -178,6 +178,15 @@ for (const [width, height] of SIZES)
       const canvas = page.frameLocator('iframe.flow-frame').locator('.afd-center');
       // Attached, not visible: squeezed to no width is what is looked for.
       if (name.startsWith('flow')) await expect(canvas).toBeAttached({ timeout: 45_000 });
+      // AFS-201: the action's Values come after its configuration and the access are read: the
+      // fields that change them are looked at too.
+      if (name === 'actionEdit')
+        await expect(page.locator('.action-values .actions')).toBeVisible({ timeout: 45_000 });
+      // AFS-215: the action's form picks its hosts from a list: looked at once it is read.
+      if (name === 'action' || name === 'actionLink')
+        await expect(page.locator('.host-picker .picker-list button').first()).toBeVisible({
+          timeout: 45_000,
+        });
       // Lists and chips that come after the first answer.
       await page.waitForTimeout(600);
       if (shots) {
@@ -459,6 +468,186 @@ for (const [width, height] of [
         found.push(`the ${menu} menu is not inside the window: ${JSON.stringify(box)}`);
       expect(found, `${menu} menu at ${width}px`).toEqual([]);
     });
+
+/**
+ * AFS-299, AFS-226: the inbox as the server would answer it, with items that may be marked read
+ * (long names), and an approval for you that came after `seen`. Real pages, but what is in the
+ * inbox does not depend on which run pages the other tests opened (opening a failed run reads it).
+ */
+async function seededInbox(page: Page, fresh = false) {
+  // Answered here, not fetched and changed: two browsers fetching through their routes at once
+  // stalled for a minute on this machine.
+  await page.route('**/api/v1/inbox?*', async (route) => {
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const place = {
+      workspace: { id: 'w', key: 'network', name: 'Network' },
+      project: { id: 'p', key: 'hello', name: 'Hello' },
+    };
+    const flow = { file: 'flows/hello.flow.yaml', name: `${LONG_NAME} change` };
+    const run = (id: string, number: number) => ({ id, number, flow, mode: 'real' });
+    const zero = (keys: string[]) => Object.fromEntries(keys.map((k) => [k, 0]));
+    await route.fulfill({
+      json: {
+        count: 4,
+        counts: { approval: 1, paused: 1, failed: 1, draft: 1 },
+        newest: { approval: fresh ? new Date().toISOString() : at, paused: at },
+        items: [
+          {
+            kind: 'approval',
+            id: 'layout-gate',
+            ...place,
+            title: `Change approval: ${flow.name} #40 waits for your decision`,
+            since: at,
+            verbs: ['review'],
+            run: run('layout-approval', 40),
+            approval: { gate: 'layout-gate', step: 'Change approval', requestedBy: 'omar' },
+          },
+          {
+            kind: 'paused',
+            id: 'layout-paused',
+            ...place,
+            title: `Your run ${flow.name} #42 is paused before Apply config`,
+            since: at,
+            verbs: ['open', 'step', 'continue'],
+            run: run('layout-paused', 42),
+            pause: { before: 'Apply config' },
+          },
+          {
+            kind: 'failed',
+            id: 'layout-failed',
+            ...place,
+            title: `Your run ${flow.name} #41 failed`,
+            since: at,
+            verbs: ['open', 'runAgain'],
+            run: run('layout-failed', 41),
+            failure: {
+              error: `${LONG_NAME}: connection timed out`,
+              hosts: { total: 4, failed: 1 },
+            },
+          },
+          {
+            kind: 'draft',
+            id: 'layout-draft',
+            ...place,
+            title: `Your draft of ${flow.name} is not saved`,
+            since: at,
+            verbs: ['openDraft'],
+            draft: {
+              id: 'layout-draft',
+              file: flow.file,
+              flow: flow.name,
+              others: [],
+              behind: true,
+            },
+          },
+        ],
+        today: {
+          ...zero(['real', 'check', 'succeeded', 'failed', 'rejected', 'cancelled', 'going']),
+          ...zero(['waiting', 'paused', 'pausedDebug']),
+          runs: 0,
+        },
+        week: { ended: 0, succeeded: 0 },
+        runners: { busy: 0, slots: 4, queued: 0 },
+      },
+    });
+  });
+}
+const LONG_NAME = 'edge-switch-firmware-baseline-for-the-berlin-and-hamburg-sites';
+
+// AFS-299 (ADR-0040 §8): the inbox with a checkbox on each item that may be marked read, and one
+// Mark read with Select all above the list, at its top on a phone too.
+for (const [width, height] of SIZES)
+  test(`the inbox with checkboxes at ${width}px${height === 720 ? ` x ${height}` : ''}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await seededInbox(page);
+    await page.goto(`${stack.base}/`);
+    const bar = page.locator('.inbox-bar');
+    await expect(bar).toBeVisible({ timeout: 45_000 });
+    await page.waitForTimeout(600);
+    const found = await page.evaluate(look);
+    const mark = page.getByRole('button', { name: /^Mark/ });
+    const first = page.locator('.inbox-items.picks > li').first();
+    const [b, m, f] = [
+      await bar.boundingBox(),
+      await mark.boundingBox(),
+      await first.boundingBox(),
+    ];
+    if (!b || !m || !f || b.y + b.height > f.y + 1) found.push('Mark read is not above the list');
+    if (m && (m.x < 0 || m.x + m.width > width)) found.push('Mark read is off the window');
+    const boxes = page.locator('.inbox-items.picks .inbox-pick input');
+    if ((await boxes.count()) < 2) found.push('no checkboxes on the items that may be read');
+    for (const box of await boxes.all()) {
+      const r = await box.boundingBox();
+      if (!r || r.width < 10 || r.x < 0 || r.x + r.width > width)
+        found.push(`a checkbox is squeezed or off the window: ${JSON.stringify(r)}`);
+    }
+    await page.getByRole('checkbox', { name: 'Select all' }).check();
+    await expect(mark).toHaveText(/^Mark \d+ read$/);
+    expect(found, `the inbox at ${width}px`).toEqual([]);
+  });
+
+// AFS-226 (ADR-0040 §4): the dot on the menu: on the icon's corner in the open menu and in the
+// folded rail, and on the menu button of a phone. Inside its item, inside the window.
+for (const [width, how] of [
+  [1440, 'open'],
+  [1024, 'folded'],
+  [1440, 'folded'],
+  [390, 'phone'],
+] as const)
+  test(`the menu's dot ${how} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
+    await page.addInitScript(
+      ([folded]) => {
+        try {
+          window.localStorage.setItem('afs.menu.folded', folded ? '1' : '0');
+          // Seen an hour ago: what came since ripples.
+          window.localStorage.setItem(
+            'afs.menu.seen.dana',
+            new Date(Date.now() - 3_600_000).toISOString(),
+          );
+        } catch {
+          // Without storage the dot is still: still there.
+        }
+      },
+      [how === 'folded'],
+    );
+    await seededInbox(page, true);
+    await page.goto(stack.base + (stack.pages?.runs ?? '/runs'));
+    await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
+    const holder =
+      how === 'phone'
+        ? page.locator('.menu-toggle')
+        : page.locator(how === 'folded' ? '.rail-item' : '.side-body a').filter({
+            has: page.locator('.menu-dot'),
+          });
+    const dot = holder.locator('.menu-dot').first();
+    await expect(dot).toBeVisible({ timeout: 45_000 });
+    await expect(dot).toHaveAttribute('data-dot', 'new');
+    await page.waitForTimeout(600);
+    const found = await page.evaluate(look);
+    const d = await dot.boundingBox();
+    const h = await holder.first().boundingBox();
+    if (!d || d.x < 0 || d.y < 0 || d.x + d.width > width) found.push('the dot is off the window');
+    // On the item's corner: within a few pixels of its box.
+    if (d && h && (d.x < h.x - 4 || d.y < h.y - 4 || d.x > h.x + h.width || d.y > h.y + h.height))
+      found.push(`the dot is not on its item: ${JSON.stringify(d)} by ${JSON.stringify(h)}`);
+    // Not over the count, in the rail.
+    if (how === 'folded') {
+      const count = await holder.first().locator('.rail-count').boundingBox();
+      if (
+        d &&
+        count &&
+        d.x < count.x + count.width &&
+        count.x < d.x + d.width &&
+        d.y < count.y + count.height &&
+        count.y < d.y + d.height
+      )
+        found.push('the dot lies over the count');
+    }
+    expect(found, `the dot ${how} at ${width}px`).toEqual([]);
+  });
 
 // AFS-277: a flow's page names the flow once: its title. Not again as the breadcrumb's last part,
 // nor on the canvas's own top bar in the frame, which keeps the flow's key and version. A canvas

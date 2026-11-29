@@ -2,7 +2,7 @@
 // page (cards), an action's short form (only what it asks, what will happen in words, Run), and
 // the plain progress view of a run of it. No canvas, no YAML, no Ansible words. And the action's
 // settings, links and grants (AFS-201: on its own page, /actions/<id>/edit).
-import { type FormEvent, useEffect, useId, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'react';
 import { actionEditAddress } from '../server/actions/types';
 import { ActionLinks, ValueLink } from './actionLinks';
 import {
@@ -20,7 +20,7 @@ import {
 import { ask } from './confirm';
 import { midnight, runAddress } from './home';
 import { holdUnsaved, Link, navigate, useSearch } from './router';
-import { StateBadge } from './runs';
+import { StateBadge, useMarkFailedRead } from './runs';
 import {
   ago,
   Labelled,
@@ -76,6 +76,12 @@ export function valueWords(field: ActionField, value: string, count?: number): s
   if (field.type !== 'host_list' || count === undefined || count === names(value).length)
     return value;
   return `${value} (${count === 1 ? 'one host' : `${count} hosts`})`;
+}
+
+/** AFS-215: a host list in the confirm: "Switch on 1 host: sw-edge-02". */
+export function hostsLine(label: string, value: string, count?: number): string {
+  const n = count ?? names(value).length;
+  return `${label} on ${n === 1 ? '1 host' : `${n} hosts`}: ${names(value).join(', ')}`;
 }
 
 /** AFS-207: how many hosts a host list's value names, from the group sizes the form read. */
@@ -185,6 +191,183 @@ interface Picks {
   /** Hosts per group: a name with a size is a group. */
   sizes?: Record<string, number>;
   why?: string;
+  /** AFS-215: a dynamic source finds hosts when it runs: other names may be typed. */
+  dynamic?: boolean;
+}
+
+/** AFS-215: how many names the picker lists at once; a search narrows the rest. */
+const PICKER_MOST = 50;
+
+/**
+ * AFS-215 (ADR-0040 §5): a host input's picker. A searchable list of the hosts and groups the
+ * action allows (a group marked, with its size), each pick a chip, and how many it takes. A
+ * one-host input shows groups but does not take them. Names come from the inventory only, unless
+ * a dynamic source (or an inventory that cannot be read) leaves them to the run to check.
+ */
+function HostPicker({
+  field,
+  value,
+  onChange,
+  problem,
+  hosts,
+  hint,
+}: {
+  field: ActionField;
+  value: string;
+  onChange(value: string): void;
+  problem?: string | undefined;
+  hosts: Picks | 'reading' | undefined;
+  hint: string;
+}) {
+  const id = useId();
+  const [query, setQuery] = useState('');
+  const one = field.max === 1;
+  const picked = names(value);
+  const p = hosts && hosts !== 'reading' ? hosts : undefined;
+  const all = p?.names ?? [];
+  const sizes = p?.sizes ?? {};
+  // Free names: a source that finds hosts when it runs, or nothing to pick from.
+  const free = !!p && (!!p.dynamic || (!all.length && !!p.why));
+  const typed = query.trim();
+  const q = typed.toLowerCase();
+  const matching = all.filter((n) => !q || n.toLowerCase().includes(q));
+  const shown = matching.slice(0, PICKER_MOST);
+  const takesGroup = (n: string) => !(one && sizes[n] !== undefined);
+  const offerTyped =
+    free && !!typed && !/[\s,]/.test(typed) && !all.includes(typed) && !picked.includes(typed);
+  const pick = (n: string) => {
+    if (!takesGroup(n)) return;
+    if (picked.includes(n)) onChange(picked.filter((x) => x !== n).join(', '));
+    else onChange(one ? n : [...picked, n].join(', '));
+    setQuery('');
+  };
+  const counter = field.max
+    ? `${picked.length} of ${field.max}`
+    : `${picked.length} ${picked.length === 1 ? 'host or group' : 'hosts or groups'} picked`;
+  const described = [`${id}-count`, hint && `${id}-hint`, problem && `${id}-problem`]
+    .filter(Boolean)
+    .join(' ');
+  return (
+    <fieldset
+      className={`field host-picker${problem ? ' invalid' : ''}`}
+      aria-describedby={described}
+      data-picker={field.name}
+    >
+      <legend>
+        {field.label}
+        {!field.required && <span className="muted"> (optional)</span>}
+      </legend>
+      <div className="picked">
+        {picked.map((n) => (
+          <span key={n} className="chip on" data-picked={n}>
+            {n}
+            {sizes[n] !== undefined && <span className="chip-size"> · group of {sizes[n]}</span>}
+            <button
+              type="button"
+              className="chip-x"
+              aria-label={`Take out ${n}`}
+              title={`Take out ${n}`}
+              onClick={() => onChange(picked.filter((x) => x !== n).join(', '))}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        <span className="muted small" id={`${id}-count`} aria-live="polite">
+          {counter}
+        </span>
+      </div>
+      <input
+        type="search"
+        autoComplete="off"
+        spellCheck={false}
+        aria-label={`Search the hosts and groups for ${field.label}`}
+        placeholder={free ? 'Search, or type a name' : 'Search hosts and groups'}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && query) {
+            e.preventDefault();
+            setQuery('');
+          }
+          if (e.key !== 'Enter') return;
+          // Enter picks the only match, or the name typed: it never runs the form from here.
+          e.preventDefault();
+          const takeable = matching.filter(takesGroup);
+          if (offerTyped && !takeable.length) pick(typed);
+          else if (takeable.length === 1) pick(takeable[0] as string);
+        }}
+      />
+      {hosts === 'reading' ? (
+        <small className="muted">Reading the names you can pick…</small>
+      ) : (
+        <ul className="picker-list" aria-label={`Hosts and groups for ${field.label}`}>
+          {offerTyped && (
+            <li>
+              <button type="button" onClick={() => pick(typed)}>
+                Add {typed} <span className="muted">· checked when the run starts</span>
+              </button>
+            </li>
+          )}
+          {shown.map((n) => {
+            const size = sizes[n];
+            const on = picked.includes(n);
+            const groupOnly = !takesGroup(n);
+            return (
+              <li key={n}>
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  disabled={groupOnly}
+                  className={on ? 'on' : undefined}
+                  {...(size !== undefined
+                    ? {
+                        'aria-label': `${n}: group of ${size === 1 ? 'one host' : `${size} hosts`}${groupOnly ? ': pick one host' : ''}`,
+                      }
+                    : {})}
+                  onClick={() => pick(n)}
+                >
+                  <span className="pick-name">{n}</span>
+                  {size !== undefined && (
+                    <span className="muted">
+                      {' '}
+                      · {groupOnly ? 'a group' : 'group'},{' '}
+                      {size === 1 ? 'one host' : `${size} hosts`}
+                      {groupOnly ? ': pick one host' : ''}
+                    </span>
+                  )}
+                  {on && <span className="badge ok">picked</span>}
+                </button>
+              </li>
+            );
+          })}
+          {!shown.length && !offerTyped && (
+            <li className="muted small">
+              {q ? `No host or group matches ${typed}.` : (p?.why ?? 'Nothing to pick.')}
+            </li>
+          )}
+        </ul>
+      )}
+      {matching.length > shown.length && (
+        <small className="muted">
+          {matching.length - shown.length} more: search to narrow the list.
+        </small>
+      )}
+      {(hint || free) && (
+        <small className="muted" id={`${id}-hint`}>
+          {hint}
+          {free
+            ? `${hint ? ' ' : ''}${p?.dynamic ? 'Names the inventory finds when it runs may be typed: they are checked when the run starts.' : `${p?.why ?? ''}.`}`
+            : ''}
+        </small>
+      )}
+      {problem && (
+        <small className="bad-text" id={`${id}-problem`} role="alert">
+          {problem}
+        </small>
+      )}
+    </fieldset>
+  );
 }
 
 function ActionInput({
@@ -208,7 +391,6 @@ function ActionInput({
   );
   const many = field.type === 'host_list';
   const one = field.max === 1;
-  const picks = field.choices ?? (hosts && hosts !== 'reading' ? hosts.names : []);
   const sizes = hosts && hosts !== 'reading' ? hosts.sizes : undefined;
   // AFS-207: how many it takes, said with the help line.
   const hint = [
@@ -238,6 +420,18 @@ function ActionInput({
       </button>
     );
   };
+  // AFS-215: a host input without choices is picked from the inventory, not typed.
+  if (many && !field.choices?.length)
+    return (
+      <HostPicker
+        field={field}
+        value={value}
+        onChange={onChange}
+        problem={problem}
+        hosts={hosts}
+        hint={hint}
+      />
+    );
   if (many && field.choices?.length)
     return (
       <fieldset className={`field pick${problem ? ' invalid' : ''}`} aria-describedby={undefined}>
@@ -276,33 +470,15 @@ function ActionInput({
             <option value="false">No</option>
           </select>
         ) : (
-          <>
-            <input
-              {...props}
-              name={field.name}
-              type="text"
-              autoComplete="off"
-              spellCheck={false}
-              value={value}
-              onChange={(e) => onChange(e.target.value)}
-            />
-            {many && (
-              <div className="group-slot">
-                {hosts === 'reading' ? (
-                  <small className="muted">Reading the names you can pick…</small>
-                ) : picks.length ? (
-                  <fieldset className="name-chips" aria-label={`Pick for ${field.label}`}>
-                    <small className="muted">{one ? 'Pick one:' : 'Pick:'}</small>
-                    {picks.map((n) => chip(n))}
-                  </fieldset>
-                ) : hosts?.why ? (
-                  <small className="muted">
-                    {hosts.why}. {one ? 'Type one name.' : 'Separate names with commas.'}
-                  </small>
-                ) : null}
-              </div>
-            )}
-          </>
+          <input
+            {...props}
+            name={field.name}
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+          />
         )
       }
     </Labelled>
@@ -375,6 +551,7 @@ function picksFor(
     names: [...data.groups, ...data.hosts],
     ...(data.sizes ? { sizes: data.sizes } : {}),
     ...(data.why ? { why: data.why } : {}),
+    ...(data.dynamic ? { dynamic: true } : {}),
   };
 }
 
@@ -474,8 +651,13 @@ export function ActionFormView({
           );
       }
       if (f.confirm) {
+        // AFS-215: a host list names its hosts and how many: "Switch on 1 host: sw-edge-02".
         const chosen = f.fields
-          .map((x) => `${x.label}: ${valueWords(x, values[x.name] ?? '', counts?.[x.name])}`)
+          .map((x) =>
+            x.type === 'host_list' && values[x.name]?.trim()
+              ? hostsLine(x.label, values[x.name] as string, counts?.[x.name])
+              : `${x.label}: ${valueWords(x, values[x.name] ?? '', counts?.[x.name])}`,
+          )
           .join('; ');
         // AFS-207: the question repeats whether it changes things.
         const how = f.mode === 'real' ? 'for real' : 'as a check';
@@ -634,6 +816,8 @@ function useProgress(run: string) {
 export function ActionRunPage({ run }: { run: string }) {
   const progress = useProgress(run);
   const p = progress.data;
+  // AFS-299: who only runs the action opens their failed run here: its inbox item is read.
+  useMarkFailedRead(run, p?.run.state, !!p);
   if (!p) return <Loading state={progress} />;
   const ended = !['queued', 'running', 'waiting'].includes(p.run.state);
   return (
@@ -793,6 +977,7 @@ export function ConfigActionSection({
   inputs,
   workspace,
   onChange,
+  values,
 }: {
   config: string;
   name: string;
@@ -802,6 +987,8 @@ export function ConfigActionSection({
   workspace?: string;
   /** AFS-254: told when the action is saved or removed (the page's heading names it). */
   onChange?: () => void;
+  /** AFS-201: the action's Values, shown under its Settings once it is an action. */
+  values?: (action: Action) => ReactNode;
 }) {
   const id = useId();
   // AFS-254: typing not saved yet is asked about before the page is left, as on other forms.
@@ -929,8 +1116,6 @@ export function ConfigActionSection({
 
   if (!state.data) return <Loading state={state} />;
   if (!manage && !action) return null;
-  // AFS-201: the values the inputs it does not ask run with (the configuration's).
-  const fixed = inputs.filter((i) => !action?.asked.some((a) => a.name === i.name));
   const hostList = (n: string) => inputs.find((i) => i.name === n)?.type === 'host_list';
   /** A host list's line under Hosts: what narrows it, or how many it takes, or its start. */
   const hostLine = (a: Action['asked'][number]) =>
@@ -977,26 +1162,6 @@ export function ConfigActionSection({
                   : 'nothing'}
               </dd>
             </div>
-            {fixed.length > 0 && (
-              <div>
-                <dt>Runs with</dt>
-                <dd>
-                  {fixed.map((i, n) => (
-                    <span key={i.name}>
-                      {n > 0 && ', '}
-                      <code>{i.name}</code>{' '}
-                      {i.secret ? (
-                        <span className="muted">(secret, the configuration's)</span>
-                      ) : i.text ? (
-                        `= ${i.text.length > 60 ? `${i.text.slice(0, 60)}…` : i.text}`
-                      ) : (
-                        <span className="muted">(empty)</span>
-                      )}
-                    </span>
-                  ))}
-                </dd>
-              </div>
-            )}
             <div>
               <dt>Runs</dt>
               <dd>
@@ -1310,6 +1475,8 @@ export function ConfigActionSection({
           </form>
         )}
       </section>
+      {/* AFS-201 (ADR-0040 §5): every input's value, changed in place (Runs with, before). */}
+      {action && !editing && values?.(action)}
       {action && manage && (
         <section className="panel" aria-labelledby={`${id}-links`}>
           <h2 id={`${id}-links`}>Links</h2>

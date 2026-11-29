@@ -345,6 +345,12 @@ const workspacesChanged = <T>(answer: T): T => {
   window.dispatchEvent(new Event(WORKSPACES_CHANGED));
   return answer;
 };
+/** AFS-299: items were marked read: the menu's count reads the inbox again. */
+export const INBOX_CHANGED = 'afs-inbox-changed';
+const inboxChanged = <T>(answer: T): T => {
+  window.dispatchEvent(new Event(INBOX_CHANGED));
+  return answer;
+};
 
 export const api = {
   meta: () => call<Meta>('GET', '/meta'),
@@ -935,6 +941,12 @@ export const api = {
         since: since.toISOString(),
       })}`,
     ),
+  /**
+   * AFS-299: marks your inbox items read (a failed or lost run, a draft, the certificate notice);
+   * the others are left as they are.
+   */
+  markInboxRead: (items: { kind: InboxItem['kind']; id: string }[]) =>
+    call<{ read: number; ignored: number }>('POST', '/inbox/read', { items }).then(inboxChanged),
   /** AFS-133: the newest decided approvals this person may see. */
   decidedApprovals: (workspace?: string) =>
     call<WaitingApproval[]>(

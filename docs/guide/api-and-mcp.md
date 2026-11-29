@@ -24,7 +24,11 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.
 - **Live streams**: follow runs (`GET /api/v1/runs/<id>/events`), action progress and collaborative
   drafts over Server-Sent Events (`text/event-stream`).
-- **Inbox**: `GET /api/v1/inbox` returns everything needing attention across visible workspaces.
+- **Inbox**: `GET /api/v1/inbox` returns everything needing attention across visible workspaces,
+  without the items you marked read (`?read=1` lists them too, marked `read`). Each item has a
+  `kind` and an `id`; `POST /api/v1/inbox/read` with `{"items": [{"kind": "failed", "id": "<run>"}]}`
+  marks failed or lost runs, drafts and the certificate notice read. Approvals and paused runs
+  leave when they are decided or continued.
 
 ## Agents (MCP)
 
@@ -40,6 +44,20 @@ calls enforce the token owner's permissions (and optional workspace scope) and l
 | `run_list`, `run_status`, `run_output`, `run_stop`                              | Monitor runs, read masked output, or cancel                                              |
 | `approval_list`, `approval_decide`                                              | List waiting gates; deciding requires a token minted with `mcpApprovals`                 |
 | `run_step`, `run_inspect`                                                       | Drive step/debug runs and inspect paused variables; requires `mcpRunControl`             |
+| `inbox`                                                                         | What needs the token's owner now, one line per item with its link and what they may do   |
+
+`inbox` answers what the **Inbox** page shows: approvals the owner may decide (with the step and
+who decides), their paused runs, their failed or lost runs of the last 7 days, their unsaved
+drafts, and for administrators a certificate that ends within 30 days; then their runs that wait
+for someone else. Items they marked read are left out unless `read` is true. `workspace` (a key)
+narrows it to one workspace; a token made for one workspace sees only that one, and another key is
+refused as out of scope. `since` is the start of the day the numbers count from (at most 7 days
+back; by default the start of the server's day). Any token may call it, a read-only one too. A
+line looks like this:
+
+```text
+- [network] Approval at step "Change approval" of Edge baseline #12 (run 0f3c…, real), launched by dana; you may decide it. https://flows.example.com/runs/0f3c… · since 2026-11-29T09:12:00.000Z. You may: review and decide it (on its page, or approval_decide with a token that allows it).
+```
 
 ### Agent configuration examples
 

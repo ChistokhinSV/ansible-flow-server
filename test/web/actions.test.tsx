@@ -287,7 +287,7 @@ describe('actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     await waitFor(() => expect(confirm).toHaveBeenCalled());
     expect(confirm.mock.calls[0]?.[0]).toMatch(
-      /Run "Restart the edge switch" for real now\? Switch: sw-edge-02/,
+      /Run "Restart the edge switch" for real now\? Switch on 1 host: sw-edge-02/,
     );
     await waitFor(() =>
       expect(asked.find((a) => a.key === 'POST /actions/c1/run')?.body).toEqual({
@@ -298,23 +298,135 @@ describe('actions', () => {
     expect(window.location.pathname).toBe('/actions/runs/r1');
   });
 
-  it('AFS-207: a group is checked before the confirm; one host replaces another', async () => {
+  // AFS-215 (ADR-0040 §5): the host picker.
+  const pickerForm = (field: object) => ({
+    ...form,
+    fields: [
+      {
+        name: 'devices',
+        label: 'Switch',
+        type: 'host_list',
+        required: true,
+        hosts: true,
+        text: '',
+        ...field,
+      },
+    ],
+  });
+  const picker = () => screen.getByRole('group', { name: 'Switch' });
+
+  it('AFS-215: a one-host input is picked from the inventory: groups shown but not taken, 1 of 1, the confirm names it', async () => {
     const confirm = vi.fn((_question: string) => true);
     vi.stubGlobal('confirm', confirm);
-    const one = {
-      ...form,
-      fields: [
-        {
-          name: 'devices',
-          label: 'Switch',
-          type: 'host_list',
-          required: true,
-          hosts: true,
-          max: 1,
-          text: '',
+    const one = pickerForm({ max: 1 });
+    routes = {
+      ...actionOnly(),
+      'GET /actions/c1': () => ({ body: one }),
+      'GET /actions/c1/hosts': () => ({
+        body: {
+          hosts: ['sw-edge-01', 'sw-edge-02', 'sw-core-01'],
+          groups: ['edge'],
+          sizes: { edge: 2 },
         },
-      ],
+      }),
+      'GET /actions/c1/link?devices=sw-edge-02': () => ({
+        body: {
+          form: one,
+          values: { devices: 'sw-edge-02' },
+          given: ['devices'],
+          missing: [],
+          problems: [],
+          ready: true,
+          counts: { devices: 1 },
+        },
+      }),
+      'POST /actions/c1/run': () => ({
+        status: 201,
+        body: { id: 'r1', number: 12, state: 'queued', progress: '/actions/runs/r1' },
+      }),
+      'GET /actions/runs/r1': () => ({ body: progress() }),
     };
+    window.history.replaceState(null, '', '/actions/c1');
+    render(<App />);
+    expect(await screen.findByText(/It takes one host\./)).toBeTruthy();
+    // It starts empty: nothing picked, and no free text to type a list into.
+    expect(within(picker()).getByText('0 of 1')).toBeTruthy();
+    expect(within(picker()).queryByRole('textbox')).toBeNull();
+    // A group is marked, with its size, and cannot be taken for one host.
+    const group = (await within(picker()).findByRole('button', {
+      name: 'edge: group of 2 hosts: pick one host',
+    })) as HTMLButtonElement;
+    expect(group.disabled).toBe(true);
+    expect(group.textContent).toContain('a group, 2 hosts: pick one host');
+    // A search narrows the list; Enter takes the only match.
+    const search = within(picker()).getByRole('searchbox', {
+      name: 'Search the hosts and groups for Switch',
+    });
+    fireEvent.change(search, { target: { value: 'core' } });
+    expect(within(picker()).queryByRole('button', { name: 'sw-edge-01' })).toBeNull();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(within(picker()).getByText('1 of 1')).toBeTruthy();
+    expect(picker().querySelector('[data-picked]')?.getAttribute('data-picked')).toBe('sw-core-01');
+    // Another pick takes its place; the cross takes it out.
+    fireEvent.click(within(picker()).getByRole('button', { name: 'sw-edge-01' }));
+    expect(picker().querySelector('[data-picked]')?.getAttribute('data-picked')).toBe('sw-edge-01');
+    fireEvent.click(within(picker()).getByRole('button', { name: 'Take out sw-edge-01' }));
+    expect(within(picker()).getByText('0 of 1')).toBeTruthy();
+    fireEvent.click(within(picker()).getByRole('button', { name: 'sw-edge-02' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(confirm.mock.calls[0]?.[0]).toContain('Switch on 1 host: sw-edge-02.');
+    await waitFor(() =>
+      expect(asked.find((a) => a.key === 'POST /actions/c1/run')?.body).toEqual({
+        inputs: { devices: 'sw-edge-02' },
+      }),
+    );
+  });
+
+  it('AFS-215: up to N takes groups and hosts; a name outside the inventory cannot be typed, unless a dynamic source finds hosts', async () => {
+    const many = pickerForm({ max: 3 });
+    let dynamic = false;
+    routes = {
+      ...actionOnly(),
+      'GET /actions/c1': () => ({ body: many }),
+      'GET /actions/c1/hosts': () => ({
+        body: {
+          hosts: ['sw-edge-01', 'sw-edge-02'],
+          groups: ['edge'],
+          sizes: { edge: 2 },
+          ...(dynamic ? { dynamic: true } : {}),
+        },
+      }),
+    };
+    window.history.replaceState(null, '', '/actions/c1');
+    const { unmount } = render(<App />);
+    const group = (await within(await screen.findByRole('group', { name: 'Switch' })).findByRole(
+      'button',
+      { name: 'edge: group of 2 hosts' },
+    )) as HTMLButtonElement;
+    expect(group.disabled).toBe(false);
+    fireEvent.click(group);
+    fireEvent.click(within(picker()).getByRole('button', { name: 'sw-edge-01' }));
+    expect(within(picker()).getByText('2 of 3')).toBeTruthy();
+    const search = within(picker()).getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'fw-99' } });
+    expect(within(picker()).getByText('No host or group matches fw-99.')).toBeTruthy();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(within(picker()).getByText('2 of 3')).toBeTruthy();
+    unmount();
+
+    dynamic = true;
+    render(<App />);
+    const later = within(await screen.findByRole('group', { name: 'Switch' }));
+    await later.findByRole('button', { name: 'sw-edge-01' });
+    fireEvent.change(later.getByRole('searchbox'), { target: { value: 'fw-99' } });
+    fireEvent.click(later.getByRole('button', { name: /^Add fw-99/ }));
+    expect(picker().querySelector('[data-picked]')?.getAttribute('data-picked')).toBe('fw-99');
+    expect(picker().textContent).toContain('checked when the run starts');
+  });
+
+  it('AFS-215: a link that gives a group for a one-host input: the field starts empty, the reason under it', async () => {
+    const one = pickerForm({ max: 1 });
     routes = {
       ...actionOnly(),
       'GET /actions/c1': () => ({ body: one }),
@@ -327,30 +439,16 @@ describe('actions', () => {
           values: { devices: 'edge' },
           given: ['devices'],
           missing: [],
-          problems: [
-            {
-              field: 'devices',
-              message:
-                'Switch: edge is 2 hosts (sw-edge-01, sw-edge-02): this action takes one host. Pick one.',
-            },
-          ],
+          problems: [{ field: 'devices', message: 'Switch takes one host; edge is a group of 2' }],
           ready: false,
         },
       }),
     };
-    window.history.replaceState(null, '', '/actions/c1');
+    window.history.replaceState(null, '', '/a/c1?devices=edge');
     render(<App />);
-    expect(await screen.findByText(/It takes one host\./)).toBeTruthy();
-    // A group says it is one, and its size.
-    const group = await screen.findByRole('button', { name: 'edge: group of 2 hosts' });
-    fireEvent.click(screen.getByRole('button', { name: 'sw-edge-01' }));
-    fireEvent.click(screen.getByRole('button', { name: 'sw-edge-02' }));
-    expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('sw-edge-02');
-    fireEvent.click(group);
-    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-    expect(await screen.findByText(/edge is 2 hosts/)).toBeTruthy();
-    expect(confirm).not.toHaveBeenCalled();
-    expect(asked.some((a) => a.key === 'POST /actions/c1/run')).toBe(false);
+    expect(await screen.findByText('Switch takes one host; edge is a group of 2')).toBeTruthy();
+    expect(within(picker()).getByText('0 of 1')).toBeTruthy();
+    expect(picker().querySelector('[data-picked]')).toBeNull();
   });
 
   it('AFS-207: the same values a moment ago: asked, and No opens that run', async () => {

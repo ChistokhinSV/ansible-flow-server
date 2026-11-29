@@ -18,6 +18,7 @@ import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import type { Inbox, InboxItem } from '../../src/server/inbox/inbox';
 import { inboxFor } from '../../src/server/inbox/inbox';
+import { markRead, pruneInboxReads } from '../../src/server/inbox/read';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
@@ -95,6 +96,15 @@ for (const [name, config] of databases) {
         carried: {},
       });
       return run;
+    };
+    const read = async (who: string, items: { kind: string; id: string }[]) => {
+      const reply = await app.inject({
+        method: 'POST',
+        url: '/api/v1/inbox/read',
+        headers: { authorization: `Bearer ${tokens[who]}` },
+        payload: { items },
+      });
+      return { status: reply.statusCode, body: reply.json() as { read: number; ignored: number } };
     };
     const inbox = async (who: string, query = '') => {
       const reply = await app.inject({
@@ -505,6 +515,176 @@ for (const [name, config] of databases) {
         queued: await count('queued'),
       });
       expect(body.runners.busy).toBe(2);
+    });
+
+    // AFS-299 (ADR-0040 §8): items marked read.
+    it('a failed run marked read leaves the list and the counts; a new failure is a new item', async () => {
+      const run = await failed('lab', 'rita');
+      const before = await inbox('rita', '?workspace=lab');
+      const item = before.body.items.find((i) => i.kind === 'failed');
+      expect(item).toMatchObject({ id: run.id, run: { id: run.id } });
+      expect(before.body.counts.failed).toBe(1);
+      expect(before.body.newest.failed).toBe(item?.since);
+      // Opening its page asks this; so does Mark read.
+      expect(await read('rita', [{ kind: 'failed', id: run.id }])).toEqual({
+        status: 200,
+        body: { read: 1, ignored: 0 },
+      });
+      const after = await inbox('rita', '?workspace=lab');
+      expect(after.body.items.some((i) => i.kind === 'failed')).toBe(false);
+      expect(after.body.count).toBe(before.body.count - 1);
+      expect(after.body.counts.failed).toBeUndefined();
+      // Asked for, the read ones are listed too, marked, and never counted.
+      const all = await inbox('rita', '?workspace=lab&read=1');
+      expect(all.body.items.find((i) => i.kind === 'failed')).toMatchObject({
+        id: run.id,
+        read: true,
+      });
+      expect(all.body.count).toBe(after.body.count);
+      // The same configuration fails again: that run is a new item.
+      const again = await failed('lab', 'rita');
+      expect(
+        (await inbox('rita', '?workspace=lab')).body.items
+          .filter((i) => i.kind === 'failed')
+          .map((i) => i.id),
+      ).toEqual([again.id]);
+    });
+
+    it('marks only your own items, of the token’s workspace, and only those that wait for no one', async () => {
+      // Each the newest of its configuration: a later run would take the other's place.
+      const mine = await failed('net', 'rita');
+      const dana = await failed('lab', 'dana');
+      const lab = (await inbox('rita', '?workspace=lab')).body.items;
+      const paused = lab.find((i) => i.kind === 'paused');
+      const request = lab.find((i) => i.kind === 'request');
+      // dana's failed run, rita's own paused run and her run at an approval: none is taken.
+      expect(
+        await read('rita', [
+          { kind: 'failed', id: dana.id },
+          { kind: 'paused', id: paused?.id as string },
+          { kind: 'request', id: request?.id as string },
+          { kind: 'draft', id: 'd1' },
+          { kind: 'certificate', id: '2026-01-01T00:00:00.000Z' },
+        ]),
+      ).toEqual({ status: 200, body: { read: 0, ignored: 5 } });
+      expect((await inbox('dana', '?workspace=lab')).body.items.map((i) => i.id)).toContain(
+        dana.id,
+      );
+      expect((await inbox('rita', '?workspace=lab')).body.items.map((i) => i.kind)).toEqual(
+        expect.arrayContaining(['paused', 'request']),
+      );
+      // A token made for lab does not reach her failed run in net.
+      expect((await read('ritaLab', [{ kind: 'failed', id: mine.id }])).body).toEqual({
+        read: 0,
+        ignored: 1,
+      });
+      expect((await inbox('rita', '?workspace=net')).body.items.map((i) => i.id)).toContain(
+        mine.id,
+      );
+      // Read state is a person's: no one else's inbox changes.
+      expect((await read('rita', [{ kind: 'failed', id: mine.id }])).body.read).toBe(1);
+      expect((await inbox('dana', '?workspace=lab')).body.items.map((i) => i.id)).toContain(
+        dana.id,
+      );
+      expect((await read('rita', [{ kind: 'nothing', id: 'x' }])).body).toEqual({
+        read: 0,
+        ignored: 1,
+      });
+      // Signed in, always.
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/api/v1/inbox/read',
+            payload: { items: [] },
+          })
+        ).statusCode,
+      ).toBe(401);
+    });
+
+    it('a draft read is read for that person until it changes again', async () => {
+      const draftOf = async (who: string) =>
+        (await inbox(who, '?workspace=lab')).body.items.find((i) => i.kind === 'draft');
+      expect(await draftOf('mia')).toBeDefined();
+      expect((await read('mia', [{ kind: 'draft', id: 'd1' }])).body.read).toBe(1);
+      expect(await draftOf('mia')).toBeUndefined();
+      // dana edited it too: hers is still there.
+      expect(await draftOf('dana')).toMatchObject({ id: 'd1' });
+      // Someone changes it: it is back.
+      await db()
+        .updateTable('flow_draft')
+        .set({ updated_at: new Date(Date.now() + 60_000).toISOString() })
+        .where('id', '=', 'd1')
+        .execute();
+      expect(await draftOf('mia')).toMatchObject({ id: 'd1' });
+    });
+
+    it('the certificate notice comes back when fewer days are left than when it was read', async () => {
+      const request = {} as FastifyRequest;
+      const end = Date.parse('2027-03-01T00:00:00.000Z');
+      const day = 86_400_000;
+      let left = 30;
+      const certificate = () => ({
+        subject: 'flows.example.com',
+        issuer: 'Example CA',
+        names: ['flows.example.com'],
+        notBefore: '2026-01-01T00:00:00.000Z',
+        notAfter: new Date(end).toISOString(),
+        daysLeft: left,
+        selfSigned: false,
+        fingerprint: 'AA:BB',
+        chain: 1,
+      });
+      const deps = { db: db(), queue, approvals: { waiting: async () => [] }, certificate };
+      const dana = async () =>
+        (
+          await inboxFor(deps, request, {
+            id: ids.dana as string,
+            login: 'dana',
+            admin: true,
+            access: await Access.of(db(), { id: ids.dana as string, admin: true }),
+            granted: new Set<string>(),
+            since: new Date(Date.now() - 3_600_000),
+          })
+        ).items.some((i) => i.kind === 'certificate');
+      expect(await dana()).toBe(true);
+      // Read with 30 days left.
+      await markRead(
+        db(),
+        ids.dana as string,
+        [{ kind: 'certificate', id: new Date(end).toISOString() }],
+        new Date(end - 30 * day),
+      );
+      expect(await dana()).toBe(false);
+      left = 12;
+      expect(await dana()).toBe(false);
+      left = 7;
+      expect(await dana()).toBe(true);
+      // Read again at 7: back at 1.
+      await markRead(
+        db(),
+        ids.dana as string,
+        [{ kind: 'certificate', id: new Date(end).toISOString() }],
+        new Date(end - 7 * day),
+      );
+      expect(await dana()).toBe(false);
+      left = 1;
+      expect(await dana()).toBe(true);
+    });
+
+    it('keeps a read mark 30 days past when its item would have left', async () => {
+      const at = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000);
+      await markRead(db(), ids.omar as string, [{ kind: 'failed', id: 'old-run' }], at(40));
+      await markRead(db(), ids.omar as string, [{ kind: 'failed', id: 'recent-run' }], at(20));
+      await markRead(db(), ids.omar as string, [{ kind: 'draft', id: 'gone-draft' }], at(31));
+      await markRead(db(), ids.omar as string, [{ kind: 'draft', id: 'd1' }], at(31));
+      await pruneInboxReads(db());
+      const left = await db()
+        .selectFrom('inbox_read')
+        .select('item_id')
+        .where('user_id', '=', ids.omar as string)
+        .execute();
+      expect(left.map((r) => r.item_id).sort()).toEqual(['d1', 'recent-run']);
     });
   });
 }
