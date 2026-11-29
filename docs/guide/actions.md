@@ -21,7 +21,8 @@ configuration's ID):
   supply them via [credentials](credentials.md)).
   - Constrain inputs with comma-separated **Choices**, or restrict a host list to **Only hosts of
     group** (choices and a group cannot be combined) and cap **How many hosts** (_one host_, _up to
-    N_, or _any number_). Asked host lists start empty unless you set **Starts with**.
+    N_, or _any number_). Asked host lists start empty unless you set **Starts with**: the launch
+    configuration's start value never fills them in.
 - **Values** (under Settings, once it is an action): every input of the flow in one list. What the
   action asks is shown as runners see it (label, help, choices, group, how many hosts). What it
   does not ask runs with the launch configuration's start values, and you change them right here,
@@ -43,6 +44,19 @@ configuration's ID):
 Runners open **Work › Actions**, fill the short form, review **What will happen** (mode, step titles
 and any approvals ahead), and press **Run** (identical submissions within 30 seconds ask before
 running twice).
+
+A host input is picked, not typed. Its picker lists the hosts and groups the action allows (only
+the group's hosts when it is narrowed to a group), with a search box (**Enter** takes the only
+match, **Esc** clears it). Groups are marked with their size ("edge · group, 12 hosts"). Each pick
+becomes a chip with **×** to take it out, and a counter says how many it takes ("1 of 1"):
+
+- An input that takes **one host** shows groups but does not take them ("a group, 12 hosts: pick one
+  host"); a second pick takes the place of the first.
+- Names must be in the inventory. When the inventory has a dynamic source (or cannot be read), a
+  name it does not list can be added: it is checked when the run starts.
+- A link that gives a group for a one-host input is not right: the form opens with that field empty
+  and the reason under it ("Switch takes one host; edge is a group of 12").
+- The confirmation names the hosts: "Switch on 1 host: sw-edge-02".
 
 ![Step-by-step progress of an action run](images/action-progress.png)
 

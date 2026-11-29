@@ -182,6 +182,11 @@ for (const [width, height] of SIZES)
       // fields that change them are looked at too.
       if (name === 'actionEdit')
         await expect(page.locator('.action-values .actions')).toBeVisible({ timeout: 45_000 });
+      // AFS-215: the action's form picks its hosts from a list: looked at once it is read.
+      if (name === 'action' || name === 'actionLink')
+        await expect(page.locator('.host-picker .picker-list button').first()).toBeVisible({
+          timeout: 45_000,
+        });
       // Lists and chips that come after the first answer.
       await page.waitForTimeout(600);
       if (shots) {

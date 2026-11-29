@@ -91,8 +91,15 @@ describe('host lists of an action (AFS-207)', () => {
       'sw-core-01',
     ]);
     expect(hostProblem(one, 'sw-edge-02', inventory)).toBeUndefined();
-    expect(hostProblem(one, 'edge', inventory)?.message).toMatch(
-      /^Switch: edge is 4 hosts \(sw-edge-01, .*\): this action takes one host/,
+    // AFS-215: a group for a one-host input is said as one, whatever its size.
+    expect(hostProblem(one, 'edge', inventory)?.message).toBe(
+      'Switch takes one host; edge is a group of 4',
+    );
+    expect(hostProblem(one, 'core', inventory)?.message).toBe(
+      'Switch takes one host; core is a group of 1',
+    );
+    expect(hostProblem({ ...one, max: 2 }, 'edge', inventory)?.message).toMatch(
+      /^Switch: edge is 4 hosts \(sw-edge-01, .*\): this action takes at most 2 hosts/,
     );
     expect(hostProblem({ ...one, max: 2 }, 'sw-edge-01, core', inventory)).toBeUndefined();
     expect(hostProblem(one, 'sw-edge-*', inventory)?.message).toMatch(/not a pattern/);
@@ -648,8 +655,9 @@ for (const [name, config] of databases) {
       });
       const group = await call('mia', 'GET', `/api/v1/actions/${other}/link?devices=edge`);
       expect(group.body.ready).toBe(false);
-      expect((group.body.problems as { message: string }[])[0]?.message).toMatch(
-        /Switch: edge is 2 hosts .*one host/,
+      // AFS-215: "not right" in the link's words: a one-host input given a group.
+      expect((group.body.problems as { message: string }[])[0]?.message).toBe(
+        'Switch takes one host; edge is a group of 2',
       );
       const right = await call('mia', 'GET', `/api/v1/actions/${other}/link?devices=sw-edge-01`);
       expect(right.body).toMatchObject({ ready: true, counts: { devices: 1 } });
