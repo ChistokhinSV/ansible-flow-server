@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>First check run</title>
+<script>
+const theme = new URLSearchParams(location.search).get('theme');
+if (theme) document.documentElement.dataset.theme = theme;
+</script>
+<style>
+:root, :root[data-theme="dark"] {
+  --bg:#12171e; --side:#0f141a; --panel:#171d25; --raised:#1c242e; --button:#252f3b;
+  --border:#262f3b; --line:#1f2731; --input-bg:#12171e; --input-border:#2e3846; --fg:#e8ecf1;
+  --muted:#9aa4b2; --faint:#8792a1; --accent:#3ccfb8; --accent-fg:#06231f; --link:#7de3d3;
+  --ok:#6ee7a8; --ok-bg:#16251f; --warn:#f2c673; --warn-bg:#2a2312; --bad:#f7a39b; --bad-bg:#2b1c1d;
+  --code-bg:#0b0f14; --shadow:0 24px 60px rgba(0,0,0,.45); --dot:#ff7a59; --node:#1a212a;
+  --wire:#2c6f63; --scrim:rgba(5,8,12,.62);
+}
+:root[data-theme="light"] {
+  --bg:#f6f7f9; --side:#eceff3; --panel:#fff; --raised:#e1e6ec; --button:#e3e8ee; --border:#d5dbe2;
+  --line:#e2e6eb; --input-bg:#fff; --input-border:#c3cbd5; --fg:#151a21; --muted:#56606d;
+  --faint:#636e7c; --accent:#0b7a6b; --accent-fg:#fff; --link:#0b6d60; --ok:#17734a; --ok-bg:#e3f4ea;
+  --warn:#8a5a00; --warn-bg:#fbf1dc; --bad:#b3261e; --bad-bg:#fbe7e5; --code-bg:#eef1f4;
+  --shadow:0 18px 40px rgba(20,30,40,.18); --dot:#d9481f; --node:#fff; --wire:#7fb8ad;
+  --scrim:rgba(30,40,50,.35);
+}
+* { box-sizing:border-box; }
+html, body { margin:0; }
+body { background:var(--bg); color:var(--fg); font:14px/1.45 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; }
+code, .mono { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12.5px; }
+a { color:var(--link); text-decoration:none; }
+.app { display:flex; min-height:100vh; }
+.side { width:224px; flex:none; background:var(--side); border-right:1px solid var(--border); padding:14px 10px; }
+.brand { font-weight:600; margin:2px 8px 14px; display:flex; gap:8px; align-items:center; }
+.brand i { width:18px; height:18px; border-radius:5px; background:var(--accent); display:inline-block; }
+.grp { color:var(--faint); font-size:11px; text-transform:uppercase; letter-spacing:.06em; margin:14px 8px 4px; }
+.item { display:flex; align-items:center; gap:9px; padding:5px 8px; border-radius:6px; color:var(--fg); position:relative; }
+.item.on { background:var(--raised); }
+.item .ic { width:15px; height:15px; border:1.6px solid var(--muted); border-radius:4px; flex:none; }
+.item .n { margin-left:auto; color:var(--muted); font-size:12px; }
+.switch { margin:4px 6px; padding:6px 8px; border:1px solid var(--border); border-radius:6px; display:flex; justify-content:space-between; color:var(--muted); }
+.main { flex:1; min-width:0; display:flex; flex-direction:column; }
+.top { height:48px; border-bottom:1px solid var(--border); display:flex; align-items:center; gap:10px; padding:0 16px; }
+.top .search { flex:1; max-width:420px; height:30px; border:1px solid var(--input-border); background:var(--input-bg); border-radius:6px; color:var(--faint); padding:5px 10px; font-size:13px; }
+.burger { display:none; width:32px; height:32px; border:1px solid var(--border); border-radius:6px; position:relative; background:transparent; padding:0; }
+.burger::before { content:""; position:absolute; left:8px; right:8px; top:10px; height:10px; border-top:2px solid var(--fg); border-bottom:2px solid var(--fg); }
+.burger::after { content:""; position:absolute; left:8px; right:8px; top:15px; border-top:2px solid var(--fg); }
+.page { padding:18px 24px 90px; }
+.crumb { color:var(--muted); font-size:13px; }
+h1 { font-size:21px; margin:2px 0 10px; font-weight:600; }
+h2 { font-size:15px; margin:0 0 8px; font-weight:600; }
+h3 { font-size:13px; margin:12px 0 6px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+.tabs { display:flex; gap:2px; border-bottom:1px solid var(--border); margin-bottom:14px; overflow-x:auto; }
+.tabs span { padding:7px 12px; color:var(--muted); white-space:nowrap; }
+.tabs span.on { color:var(--fg); box-shadow:inset 0 -2px 0 var(--accent); }
+.panel { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:14px; }
+.row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+.btn { display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 12px; border-radius:6px; background:var(--button); border:1px solid var(--border); color:var(--fg); font-size:13px; white-space:nowrap; }
+.btn.p { background:var(--accent); color:var(--accent-fg); border-color:transparent; font-weight:600; }
+.btn.q { background:transparent; }
+.btn.dis { opacity:.45; }
+.field { display:flex; flex-direction:column; gap:4px; margin:0 0 12px; }
+.field .lab { font-size:12.5px; color:var(--muted); }
+.input { min-height:32px; border:1px solid var(--input-border); background:var(--input-bg); border-radius:6px; padding:6px 10px; color:var(--fg); }
+.help { color:var(--faint); font-size:12.5px; }
+.badge { display:inline-block; font-size:11.5px; padding:0 7px; border-radius:10px; border:1px solid var(--border); color:var(--muted); line-height:18px; white-space:nowrap; }
+.badge.ro { border-style:dashed; }
+.badge.ok { color:var(--ok); border-color:var(--ok); }
+.badge.warn { color:var(--warn); border-color:var(--warn); }
+.badge.check { border-style:dashed; color:var(--accent); border-color:var(--accent); }
+.note { border-left:3px solid var(--warn); background:var(--warn-bg); padding:8px 10px; border-radius:4px; font-size:13px; margin:8px 0; }
+.note.info { border-left-color:var(--accent); background:var(--raised); }
+.note.bad { border-left-color:var(--bad); background:var(--bad-bg); }
+table { width:100%; border-collapse:collapse; font-size:13px; }
+th { text-align:left; color:var(--muted); font-weight:500; font-size:12px; padding:6px 8px; border-bottom:1px solid var(--border); }
+td { padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+.muted { color:var(--muted); }
+.faint { color:var(--faint); }
+.mask { color:var(--faint); font-style:italic; }
+.steps { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 16px; }
+.steps span { padding:4px 10px; border-radius:14px; border:1px solid var(--border); color:var(--muted); font-size:12.5px; }
+.steps span.on { border-color:var(--accent); color:var(--fg); }
+.steps span.done { color:var(--ok); }
+.bar { position:fixed; left:224px; right:0; bottom:0; background:var(--raised); border-top:1px solid var(--border); padding:10px 24px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.scrim { position:fixed; inset:0; background:var(--scrim); }
+.dialog { position:fixed; top:64px; left:50%; transform:translateX(-50%); width:600px; max-width:calc(100% - 32px); max-height:calc(100vh - 90px); overflow:auto; background:var(--panel); border:1px solid var(--border); border-radius:10px; box-shadow:var(--shadow); padding:18px; }
+.sheet { position:fixed; top:48px; right:0; bottom:0; width:440px; background:var(--panel); border-left:1px solid var(--border); box-shadow:var(--shadow); padding:18px; overflow:auto; }
+.menu { position:absolute; background:var(--panel); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow); padding:4px; min-width:220px; font-size:13px; z-index:3; }
+.menu div { padding:6px 10px; border-radius:5px; }
+.menu div.hi { background:var(--raised); outline:1px solid var(--accent); }
+.menu hr { border:0; border-top:1px solid var(--border); margin:4px 0; }
+.chip { display:inline-flex; gap:6px; align-items:center; background:var(--raised); border:1px solid var(--border); border-radius:12px; padding:1px 8px; font-size:12.5px; }
+.cols { display:grid; grid-template-columns:320px 1fr; gap:14px; }
+.cols.act { grid-template-columns:1fr 360px; }
+.tree div { padding:3px 6px; border-radius:5px; display:flex; gap:6px; align-items:center; }
+.tree div.on { background:var(--raised); outline:1px solid var(--accent); }
+.tree .g { font-weight:600; }
+.tree .i1 { padding-left:20px; } .tree .i2 { padding-left:36px; }
+.tri { color:var(--faint); width:10px; display:inline-block; }
+.canvas { position:relative; height:520px; background:radial-gradient(var(--line) 1px, transparent 1px) 0 0/18px 18px; border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+.node { position:absolute; background:var(--node); border:1px solid var(--border); border-radius:8px; padding:8px 10px; font-size:12.5px; width:170px; }
+.node.sub { border:1.5px solid var(--accent); }
+.node small { display:block; color:var(--faint); font-size:11px; }
+.wire { position:absolute; height:2px; background:var(--wire); }
+.dot { position:absolute; width:8px; height:8px; border-radius:50%; background:var(--dot); }
+.dot::before, .dot::after { content:""; position:absolute; inset:0; border-radius:50%; border:2px solid var(--dot); animation:ripple 1.6s ease-out infinite; }
+.dot::after { animation-delay:.8s; }
+.dot.still::before, .dot.still::after { display:none; }
+@keyframes ripple { from { transform:scale(1); opacity:.8; } to { transform:scale(3.2); opacity:0; } }
+@media (prefers-reduced-motion: reduce) { .dot::before, .dot::after { display:none; } }
+.only-phone { display:none; }
+@media (max-width: 760px) {
+  .side { display:none; }
+  .burger { display:block; }
+  .page { padding:14px 16px 110px; }
+  .cols, .cols.act { grid-template-columns:1fr; }
+  .bar { position:sticky; left:0; margin:14px -16px -110px; padding:10px 16px; }
+  .dialog { top:0; left:0; transform:none; width:100%; max-width:100%; height:100%; max-height:100%; border-radius:0; }
+  .sheet { width:100%; top:0; }
+  .hide-phone { display:none; }
+  .only-phone { display:block; }
+  table.stack thead { display:none; }
+  table.stack tr { display:block; border-bottom:1px solid var(--line); padding:6px 0; }
+  table.stack td { display:block; border:0; padding:2px 4px; }
+  .canvas { height:360px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+<nav class="side" aria-label="Menu">
+<div class="brand"><i></i>Ansible Flow Server</div>
+<div class="grp">Work</div>
+<a class="item" href="./"><span class="ic"></span>Inbox<span class="n">3</span></a><a class="item" href="./"><span class="ic"></span>Runs</a><a class="item" href="./"><span class="ic"></span>Approvals<span class="n">1</span></a><a class="item" href="./"><span class="ic"></span>Actions</a>
+<div class="grp">Build</div>
+<div class="switch"><span>network</span><span>&#9662;</span></div>
+<a class="item on" href="./"><span class="ic"></span>Projects</a><a class="item" href="./"><span class="ic"></span>Library</a><a class="item" href="./"><span class="ic"></span>Environments</a><a class="item" href="./"><span class="ic"></span>Credentials</a>
+<div class="grp">Govern</div>
+<a class="item" href="./"><span class="ic"></span>Access</a><a class="item" href="./"><span class="ic"></span>Audit log</a><a class="item" href="./"><span class="ic"></span>People</a><a class="item" href="./"><span class="ic"></span>Server</a>
+<div style="margin-top:18px" class="item"><span class="ic" style="border-radius:50%"></span>Dana Whitfield</div>
+</nav>
+<div class="main">
+<header class="top"><button type="button" class="burger" aria-label="Menu" title="Menu"></button>
+<div class="search">Search flows, runs, hosts&hellip;</div></header>
+<main class="page">
+
+<div class="crumb">network &rsaquo; edge</div><h1>edge</h1>
+<div class="tabs"><span>Overview</span><span>Runs</span><span class="on">Files</span><span>Inventory</span><span>History</span><span>Branches</span><span>Settings</span></div>
+<section class="panel" style="padding:0;position:relative">
+<table>
+ <thead><tr><th>Name</th><th class="hide-phone">Size</th><th></th></tr></thead>
+ <tbody>
+  <tr><td>inventories/</td><td class="hide-phone"></td><td></td></tr>
+  <tr><td>roles/</td><td class="hide-phone"></td><td></td></tr>
+  <tr><td>collections/</td><td class="hide-phone"></td><td></td></tr>
+  <tr><td>ansible.cfg</td><td class="hide-phone muted">212 B</td><td></td></tr>
+  <tr><td><b>site.yml</b> <span class="badge">playbook</span></td><td class="hide-phone muted">1.4 KB</td><td style="text-align:right">&hellip;</td></tr>
+  <tr><td>backup.yml <span class="badge">playbook</span></td><td class="hide-phone muted">0.8 KB</td><td style="text-align:right">&hellip;</td></tr>
+ </tbody>
+</table>
+</section>
+</main>
+</div>
+</div>
+
+<aside class="sheet" role="dialog" aria-label="Make a flow and check it">
+ <h2>Make a flow from site.yml and check it</h2>
+ <div class="field"><span class="lab">Flow name</span><div class="input">Site</div><span class="help">File: <span class="mono">flows/site/site.flow.yaml</span></span></div>
+ <div class="field"><span class="lab">Inventory</span><div class="input">inventories/lab.yml &#9662;</div><span class="help">The repository's only inventory.</span></div>
+ <div class="field"><span class="lab">Credentials</span><div class="input">edge-ssh (SSH key) &#9662;</div><span class="help">None is allowed: hosts that need a password or key will be unreachable.</span></div>
+ <div class="field"><span class="lab">Image</span><div class="input">Network EE (the workspace's environment)</div></div>
+ <div class="note info">Makes one commit on <b>main</b>, the launch configuration <b>Site (check)</b>, and starts a <b>check run</b>. Nothing on the hosts changes, except tasks marked <span class="mono">check_mode: false</span>.</div>
+ <div class="row" style="justify-content:flex-end;margin-top:10px"><span class="btn q">Cancel</span><span class="btn p">Make it and check</span></div>
+</aside>
+</body>
+</html>
