@@ -5697,7 +5697,7 @@ a.button.quiet:hover {
 }
 /* AFS-289: room for the longest result with its status ("refused 401", "failed 500"). */
 .audit-table .c-result {
-  width: 7rem;
+  width: 8rem;
 }
 .audit-table .c-detail {
   width: 22%;
