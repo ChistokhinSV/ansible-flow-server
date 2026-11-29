@@ -81,7 +81,8 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
 
 Administrators can mark a project as a **library** on its **Settings** tab (**Make it a library**).
 All subflows in that project then appear under **Build › Library** for anyone with at least Read
-(`ro`) access to the library's workspace.
+(`ro`) access to the library's workspace. A library project that offers no subflow yet is listed
+there too, saying so.
 
 - While editing a flow (in the browser or in VS Code connected to this server), click **Insert
   Shared Subflow…** to copy a library subflow into your flow, pinned to its version and commit.

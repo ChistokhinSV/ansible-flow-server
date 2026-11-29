@@ -41,11 +41,16 @@ function byProject(subflows: LibrarySubflow[]): [string, LibrarySubflow[]][] {
 export function LibraryPage({ admin = false }: { admin?: boolean }) {
   const listed = useLoad(() => api.library(), []);
   const subflows = listed.data?.subflows ?? [];
+  // AFS-289: a library project that offers nothing yet is listed too, saying why it is empty.
+  const offering = new Set(subflows.map((s) => `${s.workspace}/${s.project}`));
+  const empty = (listed.data?.projects ?? []).filter(
+    (p) => !offering.has(`${p.workspace}/${p.project}`),
+  );
   return (
     <>
       <PageHead help="edit-flows.md#flow-library" title="Library" />
       <Loading state={listed} />
-      {listed.data && !subflows.length && (
+      {listed.data && !subflows.length && !empty.length && (
         <p className="empty">
           {/* AFS-194: how to make one is said to who can (an administrator), not to everyone. */}
           {admin
@@ -53,6 +58,22 @@ export function LibraryPage({ admin = false }: { admin?: boolean }) {
             : 'No library yet, or none you may read.'}
         </p>
       )}
+      {empty.map((p) => (
+        <section
+          className="panel"
+          key={`${p.workspace}/${p.project}`}
+          aria-labelledby={`lib-${p.workspace}/${p.project}`}
+          data-library-empty
+        >
+          <h2 id={`lib-${p.workspace}/${p.project}`}>
+            <Link to={`/w/${p.workspace}/${p.project}`}>{`${p.workspace}/${p.project}`}</Link>
+          </h2>
+          <p className="muted">
+            A library with no subflow yet: each subflow of its flows (a group of steps) is offered
+            here once committed.
+          </p>
+        </section>
+      ))}
       {byProject(subflows).map(([project, list]) => {
         const [workspace, key] = project.split('/');
         return (

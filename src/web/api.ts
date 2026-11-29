@@ -76,7 +76,7 @@ import type {
 import type { Branch } from '../server/projects/branches';
 import type { FileChange, FileEntry } from '../server/projects/files';
 import type { FlowList, FlowSummary } from '../server/projects/flows';
-import type { LibrarySubflow } from '../server/projects/library';
+import type { LibraryProject, LibrarySubflow } from '../server/projects/library';
 import type { Project, Push, Workspace } from '../server/projects/store';
 import type { LastRun } from '../server/runs/cursor';
 import type { DebugPause } from '../server/runs/debugStore';
@@ -616,7 +616,9 @@ export const api = {
       }`,
     ),
   /** AFS-79: the subflows of the server's library you may read. */
-  library: () => call<{ subflows: LibrarySubflow[] }>('GET', '/library/subflows'),
+  /** AFS-289: `projects` is left out by a server before it. */
+  library: () =>
+    call<{ subflows: LibrarySubflow[]; projects?: LibraryProject[] }>('GET', '/library/subflows'),
   /** AFS-79: one library subflow as it is now, to copy. */
   librarySubflow: (from: string) =>
     call<LibrarySubflow & { node: Record<string, unknown> }>(

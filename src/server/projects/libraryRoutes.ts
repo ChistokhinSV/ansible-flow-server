@@ -20,7 +20,8 @@ export function registerLibrary(
 
   app.get('/api/v1/library/subflows', async (request, reply) => {
     if (!signedIn(request, reply)) return reply;
-    return { subflows: await library.list(await mayRead(request)) };
+    const may = await mayRead(request);
+    return { subflows: await library.list(may), projects: await library.projects(may) };
   });
 
   app.get<{ Querystring: { from: string } }>(

@@ -24,6 +24,10 @@ Projects › Add project**):
     has **no Files tab and no New flow button** — push the initial commit to the upstream repository
     with Git first, then let the server poll or click **Look at the source now**.
 
+On a project's **Overview**, flows that share a title also show their file paths, so they can be
+told apart. Administrators rename a project or change its description under **Settings › Name and
+branch**.
+
 The project's status badge shows **up to date**, **not read yet**, **empty**, or **cannot be read**
 (runs continue using the last fetched commit until fixed on **Settings › Look at the source now**).
 

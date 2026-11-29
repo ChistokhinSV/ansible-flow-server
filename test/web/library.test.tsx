@@ -103,6 +103,20 @@ describe('the flow library in the pages', () => {
     expect(screen.getByText(/version 4 at 0a1b2c3d4e5f/)).toBeTruthy();
   });
 
+  it('AFS-289: a library project with no subflow yet is listed, not "No library yet"', async () => {
+    routes['GET /library/subflows'] = () => ({
+      body: {
+        subflows: [],
+        projects: [{ workspace: 'platform', project: 'blocks', name: 'Blocks' }],
+      },
+    });
+    window.history.replaceState(null, '', '/library');
+    render(<App />);
+    expect(await screen.findByRole('link', { name: 'platform/blocks' })).toBeTruthy();
+    expect(screen.getByText(/A library with no subflow yet/)).toBeTruthy();
+    expect(screen.queryByText(/No library yet/)).toBeNull();
+  });
+
   it("a flow's copies: one behind the library is updated in the draft", async () => {
     render(<LibraryCopies project={project} file={draft.file} editing={draft} />);
     expect(await screen.findByText('library has version 4')).toBeTruthy();

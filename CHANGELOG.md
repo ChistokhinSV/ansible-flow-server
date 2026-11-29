@@ -59,6 +59,7 @@ Carries Ansible Flow Designer 1.2.0-rc.7.
 - On a launch configuration's **Launch** tab, **Pause before the first step** sits beside **Debug**, the only button it changes.
 - Search finds **Help**, the **User guide** and **Access tokens**, and lists what is named by what you typed first ("sw" no longer starts with My account).
 - Where you are told to ask an administrator, they are named; "Runs start from a launch configuration" links to where those are.
+- A project's flows that share a title show their file paths. **Library** lists a library project that offers no subflow yet, saying so, instead of "No library yet"; `GET /api/v1/library/subflows` gives those projects as `projects`.
 
 ### Fixed
 

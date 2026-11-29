@@ -892,6 +892,43 @@ describe('signed in', () => {
     expect(calls.filter((c) => c.includes('/pushes'))).toEqual([]);
   });
 
+  it('AFS-289: flows of the same title show their paths on the project', async () => {
+    const flow = (file: string, name: string) => ({
+      file,
+      ok: true,
+      key: file.replace(/^.*\/|\.flow\.yaml$/g, ''),
+      name,
+      version: 1,
+      format: 2,
+      steps: 3,
+      errors: 0,
+      warnings: 0,
+    });
+    routes = {
+      ...signedInAs(dana),
+      'GET /projects/p1/flows': () => ({
+        body: {
+          commit: edge.commit,
+          flows: [
+            flow('flows/site-a/baseline.flow.yaml', 'Baseline'),
+            flow('flows/site-b/baseline.flow.yaml', 'Baseline'),
+            flow('flows/os-upgrade.flow.yaml', 'OS upgrade'),
+          ],
+        },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/network/edge');
+    render(<App />);
+    const flows = (await screen.findByRole('heading', { name: 'Flows' })).closest(
+      'section',
+    ) as HTMLElement;
+    await within(flows).findByText('OS upgrade');
+    expect(within(flows).getByText('flows/site-a/baseline.flow.yaml')).toBeTruthy();
+    expect(within(flows).getByText('flows/site-b/baseline.flow.yaml')).toBeTruthy();
+    // A title of its own needs no path.
+    expect(within(flows).queryByText('flows/os-upgrade.flow.yaml')).toBeNull();
+  });
+
   it('AFS-289: who to ask is named where access is missing', async () => {
     const file = 'flows/os-upgrade.flow.yaml';
     routes = {
