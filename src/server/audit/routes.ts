@@ -219,6 +219,8 @@ export const READS = new Set([
   'POST /api/v1/projects/:id/flows/catalog',
   // AFS-183: the repository's variables, read for the canvas: nothing is kept but a cache.
   'POST /api/v1/projects/:id/vars',
+  // AFS-299: a person's own reading of their inbox (ADR-0040 §8: not audited).
+  'POST /api/v1/inbox/read',
 ]);
 
 const CHANGES = ['POST', 'PUT', 'PATCH', 'DELETE'];

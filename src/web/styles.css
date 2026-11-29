@@ -5497,6 +5497,36 @@ button.primary.real:hover:not(:disabled) {
 .inbox-items > li + li {
   border-top: 1px solid var(--line);
 }
+/* AFS-299: a checkbox before the items that may be marked read; the others keep its room. */
+.inbox-items.picks > li {
+  grid-template-columns: 16px auto minmax(0, 1fr) auto;
+}
+.inbox-pick {
+  display: inline-flex;
+  align-items: center;
+}
+.inbox-pick input {
+  margin: 0;
+}
+.inbox-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.inbox-bar .choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.inbox-bar button {
+  min-height: 1.75rem;
+  padding: 0.15rem 0.7rem;
+  font-size: 13px;
+}
 /* What waits for your decision is the first thing to do: it is tinted, as before (AFS-101). */
 .inbox-items > li[data-kind="approval"] {
   background: var(--warn-bg);
@@ -5571,6 +5601,12 @@ button.primary.real:hover:not(:disabled) {
   .inbox-verbs {
     grid-column: 2;
     justify-content: flex-start;
+  }
+  .inbox-items.picks > li {
+    grid-template-columns: 16px auto minmax(0, 1fr);
+  }
+  .inbox-items.picks .inbox-verbs {
+    grid-column: 3;
   }
   .inbox-numbers {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -692,6 +692,16 @@ export interface DebugWatchTable {
   updated_at: IsoTime;
 }
 
+/** AFS-299: an inbox item a person marked read (ADR-0040 §8). */
+export interface InboxReadTable {
+  user_id: string;
+  /** The item's kind: failed (a lost run too), draft or certificate. */
+  kind: string;
+  /** A run's or a draft's id; the certificate's end (notAfter), so a new certificate is new. */
+  item_id: string;
+  read_at: IsoTime;
+}
+
 /** AFS-179: an answer a debug run's pause gave the debugger (scopes, watch), masked, kept. */
 export interface RunDebugTable {
   id: string;
@@ -771,6 +781,7 @@ export interface Schema {
   pause_point: PausePointTable;
   run_debug: RunDebugTable;
   debug_watch: DebugWatchTable;
+  inbox_read: InboxReadTable;
   flow_draft: FlowDraftTable;
   flow_draft_edit: FlowDraftEditTable;
   dev_bundle: DevBundleTable;

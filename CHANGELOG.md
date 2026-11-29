@@ -8,10 +8,13 @@ Carries Ansible Flow Designer 1.2.1-rc.1.
 
 ### Added
 
+- Inbox items that wait for no one (a failed or lost run of yours, your unsaved draft, the certificate notice) can be marked read: each has a checkbox, and one **Mark read** button above the list, with **Select all**, says how many it marks. Opening a failed or lost run's page marks it read. Read items leave **Needs you** and the menu's count on every device; a draft comes back when it changes again, and the certificate notice when fewer days are left than when it was read. Approvals and paused runs still leave when they are decided or continued.
+- The API: `POST /api/v1/inbox/read`, and `GET /api/v1/inbox` gains `id` on each item, `counts` and `newest` of the unread items by kind, and `?read=1` to list the read ones too.
 - The guide says how a run checks the SSH host keys of the hosts it manages (a run keeps no known hosts from one run to the next), how to give it the keys to trust (a known hosts file in the repository named in the inventory, the execution environment image, or the project's `ansible.cfg`), and why turning the check off is for labs only. Its page on runs links there from the "Host key verification failed" failure.
 
 ### Fixed
 
+- The inbox's count never went down: a failed run stayed in "Needs you" for 7 days unless its launch configuration ran again, and a draft or the certificate notice stayed until saved or replaced. Items marked read now leave it.
 - On a run's page and an action's settings page, the menu's workspace switcher showed the first workspace instead of the one the run or action belongs to; it shows theirs, as the breadcrumb does.
 - A debug run stopped while paused where hosts could not be reached said "4 hosts failed" in its status line; it says they were unreachable, as the run's head does.
 - A step-by-step run's bar counted pause points that only log a message among the pause points Continue runs on to; they never pause, so they are left out, and with only those it says Continue runs to the end.

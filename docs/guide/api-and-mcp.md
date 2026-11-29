@@ -24,7 +24,11 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.
 - **Live streams**: follow runs (`GET /api/v1/runs/<id>/events`), action progress and collaborative
   drafts over Server-Sent Events (`text/event-stream`).
-- **Inbox**: `GET /api/v1/inbox` returns everything needing attention across visible workspaces.
+- **Inbox**: `GET /api/v1/inbox` returns everything needing attention across visible workspaces,
+  without the items you marked read (`?read=1` lists them too, marked `read`). Each item has a
+  `kind` and an `id`; `POST /api/v1/inbox/read` with `{"items": [{"kind": "failed", "id": "<run>"}]}`
+  marks failed or lost runs, drafts and the certificate notice read. Approvals and paused runs
+  leave when they are decided or continued.
 
 ## Agents (MCP)
 

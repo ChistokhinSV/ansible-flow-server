@@ -53,6 +53,7 @@ const inbox = (items: object[], more: object = {}) => ({
 const ITEMS = [
   {
     kind: 'approval',
+    id: 'g1',
     workspace: net,
     project: { id: 'p1', key: 'edge', name: 'Edge' },
     title: 'Change approval: Firewall firmware upgrade #3 waits for your decision',
@@ -63,6 +64,7 @@ const ITEMS = [
   },
   {
     kind: 'paused',
+    id: 'r5',
     workspace: lab,
     project: { id: 'p2', key: 'core', name: 'Core' },
     title: 'Your run Firewall firmware upgrade #5 is paused before Push baseline',
@@ -76,6 +78,7 @@ const ITEMS = [
   },
   {
     kind: 'failed',
+    id: 'r7',
     workspace: lab,
     project: { id: 'p2', key: 'core', name: 'Core' },
     title: 'Your run Firewall firmware upgrade #7 failed',
@@ -86,6 +89,7 @@ const ITEMS = [
   },
   {
     kind: 'certificate',
+    id: 'cert-end',
     title: 'The server certificate ends in 12 days',
     since: minutesAgo(60),
     verbs: ['replace'],
@@ -93,6 +97,7 @@ const ITEMS = [
   },
   {
     kind: 'draft',
+    id: 'd1',
     workspace: lab,
     project: { id: 'p2', key: 'core', name: 'Core' },
     title: 'Your draft of Firewall firmware upgrade is not saved',
@@ -108,6 +113,7 @@ const ITEMS = [
   },
   {
     kind: 'request',
+    id: 'r8',
     workspace: net,
     project: { id: 'p1', key: 'edge', name: 'Edge' },
     title: 'Your run Firewall firmware upgrade #8 waits for a decision by omar',
@@ -276,6 +282,74 @@ describe('home, the inbox', () => {
     ).toBeTruthy();
     expect(within(build).getByRole('link', { name: 'Projects' }).getAttribute('href')).toBe(
       '/w/net',
+    );
+  });
+
+  // AFS-299 (ADR-0040 §8): checkboxes on what waits for no one, one Mark read above the list.
+  it('marks the items that wait for no one read: a checkbox each, one Mark read with select all', async () => {
+    const marked: unknown[] = [];
+    let shown = ITEMS;
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({ body: inbox(shown) }),
+      'POST /inbox/read': (body) => {
+        marked.push(body);
+        const gone = new Set(
+          (body as { items: { kind: string; id: string }[] }).items.map((i) => `${i.kind} ${i.id}`),
+        );
+        shown = ITEMS.filter((i) => !gone.has(`${i.kind} ${i.id}`));
+        return { body: { read: gone.size, ignored: 0 } };
+      },
+    };
+    render(<App />);
+    const needs = (await screen.findByRole('heading', { name: /^Needs you/ })).closest(
+      'section',
+    ) as HTMLElement;
+    await within(needs).findByRole('checkbox', { name: ITEMS[2]?.title as string });
+    // An approval and a paused run need an action: no checkbox; the others are labelled by title.
+    const boxes = within(needs)
+      .getAllByRole('checkbox')
+      .map((b) => b.getAttribute('aria-label') ?? b.parentElement?.textContent);
+    expect(boxes).toEqual([
+      'Select all',
+      'Your run Firewall firmware upgrade #7 failed',
+      'The server certificate ends in 12 days',
+      'Your draft of Firewall firmware upgrade is not saved',
+    ]);
+    // No buttons on the rows for it: one above the list, which says how many.
+    const mark = within(needs).getByRole('button', { name: 'Mark read' }) as HTMLButtonElement;
+    expect(mark.disabled).toBe(true);
+    fireEvent.click(within(needs).getByRole('checkbox', { name: ITEMS[2]?.title as string }));
+    expect(mark.textContent).toBe('Mark 1 read');
+    fireEvent.click(within(needs).getByRole('checkbox', { name: 'Select all' }));
+    expect(mark.textContent).toBe('Mark 3 read');
+    fireEvent.click(mark);
+    await vi.waitFor(() =>
+      expect(marked).toEqual([
+        {
+          items: [
+            { kind: 'failed', id: 'r7' },
+            { kind: 'certificate', id: 'cert-end' },
+            { kind: 'draft', id: 'd1' },
+          ],
+        },
+      ]),
+    );
+    // The list and the menu's count go down at once.
+    await vi.waitFor(() =>
+      expect(
+        [...needs.querySelectorAll('.inbox-items:not(.quiet) > li')].map((li) =>
+          li.getAttribute('data-kind'),
+        ),
+      ).toEqual(['approval', 'paused']),
+    );
+    expect(within(needs).queryByRole('button', { name: /^Mark/ })).toBeNull();
+    const work = screen.getByRole('navigation', { name: 'Work' });
+    await waitFor(() =>
+      expect(within(work).getByRole('link', { name: /^Inbox/ }).textContent).toBe('Inbox2'),
     );
   });
 

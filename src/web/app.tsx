@@ -16,7 +16,14 @@ import { Account } from './account';
 import { ActionEditPage } from './actionEdit';
 import { ActionLinkPage } from './actionLinks';
 import { ActionPage, ActionRunPage, ActionsPage } from './actions';
-import { ApiError, api, setSignedOutHandler, type User, WORKSPACES_CHANGED } from './api';
+import {
+  ApiError,
+  api,
+  INBOX_CHANGED,
+  setSignedOutHandler,
+  type User,
+  WORKSPACES_CHANGED,
+} from './api';
 import { ApiDocs } from './apiPage';
 import { APPROVALS_CHANGED, ApprovalsPage } from './approvals';
 import { AuditPage } from './audit';
@@ -532,6 +539,8 @@ function Side({
     const timer = setInterval(soon, 30_000);
     // AFS-133: a decision made on any page counts at once.
     window.addEventListener(APPROVALS_CHANGED, soon);
+    // AFS-299: and items marked read (Home's Mark read, a failed run's page opened).
+    window.addEventListener(INBOX_CHANGED, soon);
     // AFS-146: and one made on a run's canvas (the designer's frame says so).
     const fromFrame = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
@@ -541,6 +550,7 @@ function Side({
     return () => {
       clearInterval(timer);
       window.removeEventListener(APPROVALS_CHANGED, soon);
+      window.removeEventListener(INBOX_CHANGED, soon);
       window.removeEventListener('message', fromFrame);
     };
   }, [soon]);

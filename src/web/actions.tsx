@@ -20,7 +20,7 @@ import {
 import { ask } from './confirm';
 import { midnight, runAddress } from './home';
 import { holdUnsaved, Link, navigate, useSearch } from './router';
-import { StateBadge } from './runs';
+import { StateBadge, useMarkFailedRead } from './runs';
 import {
   ago,
   Labelled,
@@ -634,6 +634,8 @@ function useProgress(run: string) {
 export function ActionRunPage({ run }: { run: string }) {
   const progress = useProgress(run);
   const p = progress.data;
+  // AFS-299: who only runs the action opens their failed run here: its inbox item is read.
+  useMarkFailedRead(run, p?.run.state, !!p);
   if (!p) return <Loading state={progress} />;
   const ended = !['queued', 'running', 'waiting'].includes(p.run.state);
   return (

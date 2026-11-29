@@ -50,6 +50,7 @@ const textMap = { type: 'object', additionalProperties: str } as const;
 const of = (...items: string[]) => ({ type: 'string', enum: items });
 const listOf = (items: JsonSchema) => ({ type: 'array', items });
 const PLACE = obj({ id: str, key: str, name: str });
+const INBOX_KINDS = ['approval', 'paused', 'failed', 'draft', 'certificate', 'request'];
 
 /** An object: the fields it always has, and those it may have. */
 export function obj(
@@ -370,6 +371,11 @@ export const SCHEMAS = {
         obj(
           {
             kind: of('approval', 'paused', 'failed', 'draft', 'certificate', 'request'),
+            id: {
+              ...str,
+              description:
+                "The item's id within its kind (a run's, a draft's, an approval's gate, the certificate's end): with the kind, what POST /inbox/read takes",
+            },
             title: str,
             since: time,
             verbs: {
@@ -381,6 +387,7 @@ export const SCHEMAS = {
             },
           },
           {
+            read: { ...bool, description: 'Marked read (listed only with ?read=1)' },
             workspace: { ...PLACE, description: 'Absent: about the whole server' },
             project: PLACE,
             run: obj(
@@ -427,9 +434,29 @@ export const SCHEMAS = {
       ),
       week: obj({ ended: int, succeeded: int }),
       runners: obj({ busy: int, slots: int, queued: int }),
+      counts: {
+        ...obj({}, Object.fromEntries(INBOX_KINDS.map((k) => [k, int]))),
+        description: 'AFS-226: the unread items by kind',
+      },
+      newest: {
+        ...obj({}, Object.fromEntries(INBOX_KINDS.map((k) => [k, time]))),
+        description: 'AFS-226: when the newest unread item of each kind began to wait',
+      },
     },
     {},
     "What needs you now, across the workspaces you may see, and the day's numbers",
+  ),
+  // AFS-299: what POST /inbox/read did.
+  InboxRead: obj(
+    {
+      read: { ...int, description: 'How many items are marked read' },
+      ignored: {
+        ...int,
+        description: 'How many were left as they are: not yours, or not an item that may be read',
+      },
+    },
+    {},
+    'Inbox items marked read',
   ),
   WaitingApproval: obj(
     {

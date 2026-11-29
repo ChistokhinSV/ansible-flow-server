@@ -28,7 +28,14 @@ const WORKSPACES = [
 ] as const;
 
 /** People and everything that hangs off them, children first. */
-const PEOPLE = ['api_token', 'session', 'group_member', 'user_group', 'user_account'] as const;
+const PEOPLE = [
+  'inbox_read',
+  'api_token',
+  'session',
+  'group_member',
+  'user_group',
+  'user_account',
+] as const;
 
 export async function emptyWorkspaces(db: Kysely<Schema>): Promise<void> {
   for (const table of WORKSPACES) await db.deleteFrom(table).execute();

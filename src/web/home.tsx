@@ -3,7 +3,7 @@
 // launch again and the latest runs. It spans every workspace they may see (it does not follow the
 // menu's workspace); `?workspace=<key>` narrows it to one.
 // AFS-85: and what this person launched lately, one step from launching it again.
-import { Fragment, type ReactNode, useEffect, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { launchesAny, useMyAccess } from './access';
 import { api, type InboxItem, type InboxVerb, type Run, type User, type Workspace } from './api';
 import { launchAddress } from './launch';
@@ -245,7 +245,21 @@ const VERB_WORDS: Record<InboxVerb, string> = {
   replace: 'Replace',
 };
 
-function InboxRow({ item, onDone }: { item: InboxItem; onDone: () => void }) {
+/** AFS-299: items that wait for no one: they may be marked read. */
+export const readable = (item: InboxItem) =>
+  item.kind === 'failed' || item.kind === 'draft' || item.kind === 'certificate';
+const pickKey = (item: InboxItem) => `${item.kind} ${item.id}`;
+
+function InboxRow({
+  item,
+  onDone,
+  pick,
+}: {
+  item: InboxItem;
+  onDone: () => void;
+  /** AFS-299: the row's checkbox, for an item that may be marked read; absent: none. */
+  pick?: { on: boolean; set(on: boolean): void } | undefined;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const { what, facts } = itemWords(item);
@@ -303,6 +317,18 @@ function InboxRow({ item, onDone }: { item: InboxItem; onDone: () => void }) {
       : item.verbs;
   return (
     <li data-kind={item.kind}>
+      {pick !== undefined && (
+        <span className="inbox-pick">
+          {readable(item) && (
+            <input
+              type="checkbox"
+              checked={pick.on}
+              aria-label={item.title}
+              onChange={(e) => pick.set(e.target.checked)}
+            />
+          )}
+        </span>
+      )}
       <span className="inbox-glyph" data-kind={item.kind}>
         <KindGlyph item={item} />
       </span>
@@ -349,6 +375,37 @@ export function Home({ me }: { me: User }) {
   const box = inbox.data;
   const today = box?.today;
   const needs = box?.items.filter((i) => i.kind !== 'request') ?? [];
+  // AFS-299 (ADR-0040 §8): items that wait for no one are picked and marked read together.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [marking, setMarking] = useState(false);
+  const [markError, setMarkError] = useState<string>();
+  const canRead = needs.filter(readable);
+  const toRead = canRead.filter((i) => picked.has(pickKey(i)));
+  const all = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (all.current)
+      all.current.indeterminate = toRead.length > 0 && toRead.length < canRead.length;
+  });
+  const pickOne = (item: InboxItem, on: boolean) => {
+    const next = new Set(picked);
+    if (on) next.add(pickKey(item));
+    else next.delete(pickKey(item));
+    setPicked(next);
+  };
+  const markRead = async () => {
+    if (!toRead.length || marking) return;
+    setMarking(true);
+    setMarkError(undefined);
+    try {
+      await api.markInboxRead(toRead.map((i) => ({ kind: i.kind, id: i.id })));
+      setPicked(new Set());
+      inbox.reload();
+    } catch (e) {
+      setMarkError((e as Error).message);
+    } finally {
+      setMarking(false);
+    }
+  };
   const requests = box?.items.filter((i) => i.kind === 'request') ?? [];
   // AFS-249: debug runs are said as debug runs, not "step by step".
   const pausedWords = !today
@@ -548,15 +605,53 @@ export function Home({ me }: { me: User }) {
             ) : box && !needs.length ? (
               <p className="empty">Nothing needs you.</p>
             ) : (
-              <ul className="inbox-items">
-                {needs.map((item) => (
-                  <InboxRow
-                    key={`${item.kind}:${item.run?.id ?? item.draft?.id ?? item.title}`}
-                    item={item}
-                    onDone={inbox.reload}
-                  />
-                ))}
-              </ul>
+              <>
+                {/* AFS-299: one Mark read above the list; the rows keep only a checkbox. */}
+                {canRead.length > 0 && (
+                  <div className="inbox-bar">
+                    <label className="choice">
+                      <input
+                        ref={all}
+                        type="checkbox"
+                        checked={toRead.length === canRead.length}
+                        onChange={(e) =>
+                          setPicked(new Set(e.target.checked ? canRead.map(pickKey) : []))
+                        }
+                      />
+                      Select all
+                    </label>
+                    <button
+                      type="button"
+                      disabled={!toRead.length || marking}
+                      onClick={() => void markRead()}
+                    >
+                      {toRead.length ? `Mark ${toRead.length} read` : 'Mark read'}
+                    </button>
+                    {markError && (
+                      <span className="bad-text" role="alert">
+                        {markError}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <ul className={canRead.length ? 'inbox-items picks' : 'inbox-items'}>
+                  {needs.map((item) => (
+                    <InboxRow
+                      key={`${item.kind}:${item.id}`}
+                      item={item}
+                      onDone={inbox.reload}
+                      pick={
+                        canRead.length
+                          ? {
+                              on: picked.has(pickKey(item)),
+                              set: (on) => pickOne(item, on),
+                            }
+                          : undefined
+                      }
+                    />
+                  ))}
+                </ul>
+              </>
             )}
             {/* AFS-144: your own runs held at a gate for someone else are said too. */}
             {requests.length > 0 && (

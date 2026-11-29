@@ -1,17 +1,22 @@
-// AFS-212: `GET /api/v1/inbox`, what needs the asker now (inbox.ts).
+// AFS-212: `GET /api/v1/inbox`, what needs the asker now (inbox.ts). AFS-299:
+// `POST /api/v1/inbox/read`, items marked read (read.ts).
 import type { FastifyInstance } from 'fastify';
 import { Access, accessOf } from '../access/grants';
 import { grantedActions } from '../actions/store';
 import { signedIn } from '../auth/guards';
 import { getWorkspace } from '../projects/store';
 import { type InboxDeps, inboxFor } from './inbox';
+import { isReadable, markRead } from './read';
+
+/** The most items one Mark read takes (the list shows at most 20 of each kind). */
+const MOST_READ = 200;
 
 const DAY_MS = 86_400_000;
 /** How far back `since` may go. */
 const SINCE_DAYS = 7;
 
 export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
-  app.get<{ Querystring: { workspace?: string; since?: string } }>(
+  app.get<{ Querystring: { workspace?: string; since?: string; read?: '0' | '1' } }>(
     '/api/v1/inbox',
     {
       schema: {
@@ -21,6 +26,8 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
           properties: {
             workspace: { type: 'string', minLength: 1, maxLength: 100 },
             since: { type: 'string', format: 'date-time' },
+            // AFS-299: 1 lists the items marked read too, marked `read`.
+            read: { type: 'string', enum: ['0', '1'] },
           },
         },
       },
@@ -70,7 +77,91 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
         ...(only ? { only } : {}),
         since,
         now,
+        ...(request.query.read === '1' ? { withRead: true } : {}),
       });
+    },
+  );
+
+  // AFS-299 (ADR-0040 §8): marks the asker's own items read. Only items that wait for no one (a
+  // failed or lost run, a draft, the certificate notice) and that are the asker's: anything else
+  // is left as it is, and said in `ignored`. A person's own reading is not audited.
+  app.post<{ Body: { items: { kind: string; id: string }[] } }>(
+    '/api/v1/inbox/read',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['items'],
+          properties: {
+            items: {
+              type: 'array',
+              maxItems: MOST_READ,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['kind', 'id'],
+                properties: {
+                  kind: { type: 'string', minLength: 1, maxLength: 20 },
+                  id: { type: 'string', minLength: 1, maxLength: 100 },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      const scoped = me.token?.workspace;
+      const asked = request.body.items.filter((i) => isReadable(i.kind));
+      const ids = (kind: string) => [
+        ...new Set(asked.filter((i) => i.kind === kind).map((i) => i.id)),
+      ];
+      const own: { kind: string; id: string }[] = [];
+      // The asker's own failed or lost runs (of the token's workspace, for a token made for one).
+      const runs = ids('failed');
+      if (runs.length) {
+        let query = deps.db
+          .selectFrom('run')
+          .innerJoin('project', 'project.id', 'run.project_id')
+          .select('run.id')
+          .where('run.id', 'in', runs)
+          .where('run.requested_by', '=', me.id)
+          .where('run.state', 'in', ['failed', 'lost']);
+        if (scoped) query = query.where('project.workspace_id', '=', scoped);
+        for (const r of await query.execute()) own.push({ kind: 'failed', id: r.id });
+      }
+      // Drafts the asker changed.
+      const drafts = ids('draft');
+      if (drafts.length) {
+        let query = deps.db
+          .selectFrom('flow_draft')
+          .innerJoin('project', 'project.id', 'flow_draft.project_id')
+          .select('flow_draft.id')
+          .where('flow_draft.id', 'in', drafts)
+          .where(
+            'flow_draft.id',
+            'in',
+            deps.db
+              .selectFrom('flow_draft_edit')
+              .select('flow_draft_edit.draft_id')
+              .where('flow_draft_edit.user_id', '=', me.id),
+          );
+        if (scoped) query = query.where('project.workspace_id', '=', scoped);
+        for (const d of await query.execute()) own.push({ kind: 'draft', id: d.id });
+      }
+      // The certificate's notice is its administrators', and of no one workspace.
+      const info = me.admin && !scoped ? deps.certificate?.() : undefined;
+      if (info && ids('certificate').includes(info.notAfter))
+        own.push({ kind: 'certificate', id: info.notAfter });
+      await markRead(deps.db, me.id, own);
+      const taken = new Set(own.map((i) => `${i.kind} ${i.id}`));
+      return {
+        read: own.length,
+        ignored: request.body.items.filter((i) => !taken.has(`${i.kind} ${i.id}`)).length,
+      };
     },
   );
 }

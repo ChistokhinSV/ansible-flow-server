@@ -359,7 +359,7 @@ the branch is made at the source, as Branches does.
 - the read routes (templates, previews) are audited as reads of an external system:
   `project.awx-read`, with the host and the count.
 
-**Migration:** `0043_awx_import`, one table `awx_import`: id, project, workspace, by, at, state
+**Migration:** `0044_awx_import` (`0043` went to `inbox_read`, section 8, built first), one table `awx_import`: id, project, workspace, by, at, state
 (`preview`, `imported`), source kind and label, AWX host, branch, commit, and `items_json` (each
 template's kind, id, name, flow path, configuration id and schedule ids). It stores no secrets.
 Previews older than a day are deleted by the retention job.
@@ -552,7 +552,7 @@ days after the item would have left anyway). `POST /api/v1/inbox/read {items: [{
 (signed in, own items only; ids that are not the person's items are ignored). Opening a run's page
 calls it for that run's failed item. `GET /api/v1/inbox` leaves read items out, and `counts` count
 unread ones. Audit: none (a person's own reading). MCP: the `inbox` tool (section 6) lists unread
-items. Migration: `0044_inbox_read`.
+items. Migration: `0043_inbox_read` (it took the next free number, so the AWX import is `0044_awx_import`).
 
 ## Decisions of the product owner (2026-11-29)
 
@@ -629,7 +629,7 @@ the dot (`app.tsx`) before the inventory tab (`pages.tsx`).
 
 ## Migrations
 
-- `0043_awx_import` (section 3). Nothing else: the library, inventory, first check and actions
+- `0043_inbox_read` (section 8) and `0044_awx_import` (section 3). Nothing else: the library, inventory, first check and actions
   write to git or to existing tables, and the dot keeps its "seen" time in the browser.
 
 ## Risks

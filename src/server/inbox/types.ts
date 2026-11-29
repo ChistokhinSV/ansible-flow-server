@@ -31,6 +31,13 @@ export interface InboxRun {
 
 export interface InboxItem {
   kind: InboxKind;
+  /**
+   * AFS-299: the item's id within its kind: a run's or a draft's id, an approval's gate, the
+   * certificate's end. With the kind it names the item to mark read.
+   */
+  id: string;
+  /** AFS-299: marked read (listed only when the read ones are asked for). */
+  read?: true;
   /** Absent: about the whole server (the certificate). */
   workspace?: InboxPlace;
   project?: InboxPlace;
@@ -72,8 +79,14 @@ export interface InboxDay {
 }
 
 export interface Inbox {
-  /** How many items need the asker: every item but their own runs that wait for others. */
+  /**
+   * How many items need the asker: every unread item but their own runs that wait for others.
+   */
   count: number;
+  /** AFS-226: the unread items by kind (their own runs that wait for others too). */
+  counts: Partial<Record<InboxKind, number>>;
+  /** AFS-226: when the newest unread item of each kind began to wait. */
+  newest: Partial<Record<InboxKind, string>>;
   items: InboxItem[];
   /** The runs made since the start of the asker's day (`since`), of what they may see. */
   today: InboxDay;
