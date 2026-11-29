@@ -937,6 +937,35 @@ describe('a run', () => {
     expect(document.activeElement).toBe(terminal);
   });
 
+  it("AFS-296: the menu's workspace switcher shows the run's workspace, not the first", async () => {
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      'GET /runs/r1': () => ({ body: run }),
+      ...places,
+      // The run's workspace is the second: the switcher showed the first before.
+      'GET /workspaces': () => ({
+        body: [
+          { id: 'w0', key: 'lab', name: 'Lab', projects: 0 },
+          { id: 'w1', key: 'netops', name: 'Network operations', projects: 1 },
+        ],
+      }),
+      'GET /workspaces/lab/projects': () => ({ body: [] }),
+      'GET /projects/p1/launch-configs': () => ({ body: [] }),
+    };
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    await within(crumbs).findByRole('link', { name: 'Network operations' });
+    await screen.findByRole('button', { name: 'Workspace: Network operations, change' });
+    expect(
+      within(screen.getByRole('navigation', { name: 'Build' }))
+        .getByRole('link', { name: 'Projects' })
+        .getAttribute('href'),
+    ).toBe('/w/netops');
+    // Kept as the one last on, as a workspace's own page keeps it.
+    expect(window.localStorage.getItem('afs.workspace')).toBe('netops');
+  });
+
   it('leaves out what it cannot place: a configuration that is gone, a project out of sight', async () => {
     routes = {
       'GET /session': () => ({ body: omar }),

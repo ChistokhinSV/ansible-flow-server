@@ -145,6 +145,24 @@ describe("an action's own page", () => {
     expect(asked.some((a) => a.key.startsWith('POST /actions'))).toBe(false);
   });
 
+  it("AFS-296: the menu's workspace switcher shows the action's workspace", async () => {
+    routes = {
+      ...pageRoutes(false),
+      'GET /workspaces': () => ({
+        body: [
+          { key: 'lab', name: 'Lab' },
+          { key: 'net', name: 'Network' },
+        ],
+      }),
+    };
+    // No workspace kept from a page before: the first would be shown.
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/actions/c1/edit');
+    render(<App />);
+    expect(await screen.findByRole('heading', { level: 1, name: action.title })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Workspace: Network, change' })).toBeTruthy();
+  });
+
   it('says a wrong value at its field, as the form would', async () => {
     routes = {
       ...pageRoutes(true),
