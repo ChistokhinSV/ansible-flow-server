@@ -13,7 +13,7 @@
 // notification (once the person allowed them), and a phone shows the Debug tab.
 // The canvas (viewer.ts, in its frame) and the page talk by postMessage:
 //   canvas → page: afs-canvas-ready, afs-node-selected {node}, afs-points {points, failures},
-//                  afs-debug-key {key, shift}
+//                  afs-debug-key {key, shift}, afs-canvas-dialog {open} (AFS-286)
 //   page → canvas: afs-host-toolbar {on}, afs-host {host}, afs-reveal {node},
 //                  afs-set-points {points, failures}
 import type { FailureFilters, PausePoint, PointSpec } from '@ansible-flow/core/run/step';
@@ -60,6 +60,8 @@ export interface WorkbenchState {
   panel: PanelTab;
   /** Shows a tab of the panel, unfolding the panel. */
   setPanel(tab: PanelTab): void;
+  /** AFS-284: picks the panel's tab the page opens on, leaving the panel folded if it was. */
+  pickPanel(tab: PanelTab): void;
   /** AFS-266: the panel folded to its tab strip. */
   panelOpen: boolean;
   setPanelOpen(open: boolean): void;
@@ -122,12 +124,41 @@ export function useWorkbenchState(debug: boolean): WorkbenchState {
     setSideOpen,
     panel,
     setPanel,
+    pickPanel: setPanelTab,
     panelOpen,
     setPanelOpen,
     tab,
     setTab,
   };
 }
+
+/**
+ * AFS-284: a terminal's output follows its end while it grows, unless the reader scrolled up; and
+ * lands on its end when it comes into sight (a hidden box has no height to scroll). Returns what
+ * the output's scroll event calls.
+ */
+export function useFollowEnd(
+  ref: { current: HTMLElement | null },
+  output: unknown,
+  inSight: boolean,
+): (e: { currentTarget: HTMLElement }) => void {
+  const follow = useRef(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: when the output grows or shows
+  useEffect(() => {
+    const el = ref.current;
+    if (el && inSight && follow.current) el.scrollTop = el.scrollHeight;
+  }, [output, inSight]);
+  return useCallback((e) => {
+    const el = e.currentTarget;
+    // A box out of sight scrolls to 0: that is not the reader scrolling up.
+    if (!el.clientHeight) return;
+    follow.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+  }, []);
+}
+
+/** Whether the panel's Terminal is what is in sight (a phone: its Console tab). */
+export const terminalInSight = (wb: WorkbenchState, phone: boolean) =>
+  wb.panel === 'terminal' && (phone ? wb.tab === 'panel' : wb.panelOpen);
 
 /** A run's pause points as the canvas has them: the ids, with the settings of those that have some. */
 export function pointsOf(
@@ -229,6 +260,8 @@ export function DebugWorkbench({
   const continueRef = useRef<HTMLButtonElement>(null);
   const [told, setTold] = useState<{ points: PointSpec[]; failures?: FailureFilters }>();
   const [selected, setSelected] = useState<string>();
+  // AFS-286: a dialog open on the canvas: the floating toolbar steps aside until it closes.
+  const [canvasDialog, setCanvasDialog] = useState(false);
   const points = told?.points ?? pointsOf(step, run);
   const failures = told ? told.failures : run.step?.failures;
   const names = useStepNames(run, debug && mayDrive && points.length > 0);
@@ -258,8 +291,12 @@ export function DebugWorkbench({
         failures?: FailureFilters;
         key?: string;
         shift?: boolean;
+        open?: boolean;
       } | null;
-      if (data?.type === 'afs-canvas-ready') tellToolbar();
+      if (data?.type === 'afs-canvas-ready') {
+        tellToolbar();
+        setCanvasDialog(false);
+      } else if (data?.type === 'afs-canvas-dialog') setCanvasDialog(!!data.open);
       else if (data?.type === 'afs-node-selected') setSelected(data.node ?? undefined);
       else if (data?.type === 'afs-points' && Array.isArray(data.points))
         setTold({ points: data.points, ...(data.failures ? { failures: data.failures } : {}) });
@@ -327,6 +364,19 @@ export function DebugWorkbench({
     return () => document.removeEventListener('keydown', onKey);
   }, [active, debug, hasViews]);
 
+  // AFS-288: someone who may only watch another person's debug run has one sentence in Run and
+  // Debug and nothing to evaluate: the side bar folds (not kept) and the panel shows the Terminal.
+  const reader = debug && going && !mayDrive;
+  const folded = useRef<string | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per run watched
+  useEffect(() => {
+    if (!reader || folded.current === run.id) return;
+    folded.current = run.id;
+    state.setSideOpen(false);
+    state.pickPanel('terminal');
+    if (phone) state.setTab('panel');
+  }, [reader, run.id]);
+
   // At a new pause: the side bar on Variables, the host marked on the canvas, the focus on Continue.
   const pauseId = s.pause?.id;
   const seen = useRef<string | undefined>(undefined);
@@ -383,7 +433,8 @@ export function DebugWorkbench({
   const view = views.some((v) => v.id === state.side) ? state.side : views[0]?.id;
   const sideShown = phone ? state.tab === 'side' : state.sideOpen && !!view;
   const panelTabs: { id: PanelTab; label: string }[] = [
-    ...(debug ? [{ id: 'console' as const, label: 'Debug Console' }] : []),
+    // AFS-288: only who drives the run evaluates in it.
+    ...(debug && mayDrive ? [{ id: 'console' as const, label: 'Debug Console' }] : []),
     { id: 'terminal', label: 'Terminal' },
     ...(problems ? [{ id: 'problems' as const, label: 'Problems' }] : []),
   ];
@@ -550,7 +601,9 @@ export function DebugWorkbench({
             {...(phone ? { role: 'tabpanel', 'aria-labelledby': 'wb-tab-flow' } : {})}
           >
             {canvas}
-            {debug && tools && !phone && <FloatingBar>{debugBar}</FloatingBar>}
+            {debug && tools && !phone && (
+              <FloatingBar hidden={canvasDialog}>{debugBar}</FloatingBar>
+            )}
           </section>
           {active && !phone && panelOpen && (
             <Splitter
@@ -598,7 +651,7 @@ export function DebugWorkbench({
                   )
                 }
               />
-              {debug && (
+              {debug && mayDrive && (
                 <div
                   className="wb-panel-body"
                   id="wb-panel-console"
@@ -606,17 +659,11 @@ export function DebugWorkbench({
                   aria-labelledby="wb-panel-tab-console"
                   hidden={!panelOpen || panel !== 'console'}
                 >
-                  {mayDrive ? (
-                    <ConsoleView s={s} />
-                  ) : (
-                    <p className="muted small wb-empty">
-                      Only {launcher} or an administrator evaluates in this run.
-                    </p>
-                  )}
+                  <ConsoleView s={s} />
                 </div>
               )}
               <div
-                className="wb-panel-body"
+                className="wb-panel-body wb-terminal"
                 id="wb-panel-terminal"
                 role="tabpanel"
                 aria-labelledby="wb-panel-tab-terminal"
@@ -740,11 +787,11 @@ function keptOffset(): number {
 }
 
 /**
- * AFS-266: the debug toolbar floats over the top centre of the canvas, under the canvas's own top
- * bar, as VS Code's does over the editor. Its grip drags it sideways (a step it covers comes out
+ * AFS-266: the debug toolbar floats over the top centre of the canvas, as VS Code's does over the
+ * editor. AFS-286: in the row of the canvas's own top bar, so it covers no step. Its grip drags it sideways (a step it covers comes out
  * from under it); where it was left is kept in this browser. A double click on the grip centres it.
  */
-function FloatingBar({ children }: { children: ReactNode }) {
+function FloatingBar({ children, hidden }: { children: ReactNode; hidden?: boolean }) {
   const [offset, setOffset] = useState(keptOffset);
   const box = useRef<HTMLDivElement>(null);
   const place = (next: number) => {
@@ -782,6 +829,7 @@ function FloatingBar({ children }: { children: ReactNode }) {
       className="wb-float"
       ref={box}
       style={{ '--wb-float-x': `${offset}px` } as CSSProperties}
+      hidden={hidden}
       data-debug-float
     >
       <span

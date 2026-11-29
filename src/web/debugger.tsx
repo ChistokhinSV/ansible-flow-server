@@ -224,8 +224,9 @@ export function entryText(e: VarEntry | InspectAnswer): string {
 const NOT_CLOSED = 'Not a complete expression: a bracket or a quote is not closed';
 
 /**
- * AFS-249: the run's refusal and error words as Evaluate says them: "lookups are not allowed in
- * Evaluate"; an expression left open is said so, not by the closing braces the run added.
+ * AFS-249: the run's refusal and error words as the Debug Console and Watch say them: "lookups are
+ * not allowed in the debugger"; an expression left open is said so, not by the closing braces the
+ * run added. AFS-288: "the debugger", not "Evaluate": no control is called that.
  */
 export function evalWords(error: string): string {
   const said = error.trim();
@@ -233,9 +234,9 @@ export function evalWords(error: string): string {
     /^(lookup|query|q)(\(\))? is not allowed\b/i.test(said) ||
     /\blookups? (are|is) not allowed/i.test(said)
   )
-    return 'lookups are not allowed in Evaluate';
+    return 'lookups are not allowed in the debugger';
   if (/^Write an expression without/i.test(said))
-    return 'Evaluate takes an expression: {% %} statements are not allowed';
+    return 'The debugger takes an expression: {% %} statements are not allowed';
   const open = /^Not a Jinja expression: ([\s\S]*)$/.exec(said);
   if (open) {
     const why = open[1] ?? '';
@@ -244,7 +245,9 @@ export function evalWords(error: string): string {
     return `Not a Jinja expression: ${why}`;
   }
   if (/^an? (bracket|quote|brace) \(.{1,3}\) is not closed/i.test(said)) return NOT_CLOSED;
-  return said.replace(/ while debugging(: it can read or run things)?/, ' in Evaluate');
+  return said
+    .replace(/ while debugging(: it can read or run things)?/, ' in the debugger')
+    .replace(/ in Evaluate\b/, ' in the debugger');
 }
 
 /**
@@ -259,7 +262,7 @@ export function answerText(a: InspectAnswer): { text: string; bad?: boolean } {
   if (a.error && syntaxError(a.error)) return { text: evalWords(a.error), bad: true };
   if (a.refused)
     return {
-      text: `Refused: ${a.error ? evalWords(a.error) : 'not allowed in Evaluate'}`,
+      text: `Refused: ${a.error ? evalWords(a.error) : 'not allowed in the debugger'}`,
       bad: true,
     };
   if (a.timeout) return { text: 'Took longer than 2 s: stopped', bad: true };
@@ -303,17 +306,34 @@ const listed = (scope: VarScope, path: readonly unknown[], items: VarEntry[]) =>
 
 type Ask = (op: InspectOp, args: InspectArgs) => Promise<InspectAnswer | undefined>;
 
+/**
+ * AFS-288: the scopes and variables opened in Variables, by scope and path, per run: they stay
+ * open from one pause to the next (Step, Continue), as in VS Code, and are read again there.
+ */
+const openedKept = new Map<string, Set<string>>();
+export const openedIn = (run: string): Set<string> => {
+  const had = openedKept.get(run);
+  if (had) return had;
+  const set = new Set<string>();
+  openedKept.set(run, set);
+  return set;
+};
+const openKey = (scope: VarScope, path: readonly (string | number)[]) =>
+  [scope, ...path.map(String)].join('\u0000');
+
 /** One variable, its items read when it is opened. */
 function VarRow({
   entry,
   scope,
   path,
   inspect,
+  opened,
 }: {
   entry: VarEntry;
   scope: VarScope;
   path: (string | number)[];
   inspect: Ask;
+  opened?: Set<string> | undefined;
 }) {
   if (!isContainer(entry) || entry.masked || !entry.count)
     return (
@@ -332,6 +352,7 @@ function VarRow({
         scope={scope}
         path={[...path, entry.name]}
         inspect={inspect}
+        opened={opened}
       />
     </li>
   );
@@ -345,6 +366,7 @@ function Items({
   path,
   inspect,
   first,
+  opened,
 }: {
   label: string;
   summary?: string;
@@ -352,21 +374,41 @@ function Items({
   path: (string | number)[];
   inspect: Ask;
   first?: VarEntry[];
+  /** AFS-288: what is open, kept for the next pause; none: each starts closed. */
+  opened?: Set<string> | undefined;
 }) {
   const [items, setItems] = useState<VarEntry[] | undefined>(first);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string>();
+  const key = openKey(scope, path);
+  const [openAtFirst] = useState(() => !!opened?.has(key));
+  // One first read, however many times the browser says the box opened.
+  const asked = useRef(false);
   const read = async (start: number) => {
+    if (!start) {
+      if (asked.current) return;
+      asked.current = true;
+    }
     const a = await inspect('vars', { scope, path, start, count: PAGE });
+    if (!a || a.error) asked.current = false;
     if (!a) return;
     if (a.error) return setError(a.error);
     setItems((had) => [...(start ? (had ?? []) : []), ...(a.children ?? [])]);
     setMore(!!a.more);
   };
+  // AFS-288: open since an earlier pause: read at once (a details drawn open says no toggle).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when drawn
+  useEffect(() => {
+    if (openAtFirst && !items) void read(0);
+  }, []);
   return (
     <details
+      open={openAtFirst || undefined}
       onToggle={(e) => {
-        if ((e.currentTarget as HTMLDetailsElement).open && !items) void read(0);
+        const open = (e.currentTarget as HTMLDetailsElement).open;
+        if (open) opened?.add(key);
+        else opened?.delete(key);
+        if (open && !items) void read(0);
       }}
     >
       <summary>
@@ -384,7 +426,14 @@ function Items({
             </li>
           )}
           {listed(scope, path, items).map((e) => (
-            <VarRow key={String(e.name)} entry={e} scope={scope} path={path} inspect={inspect} />
+            <VarRow
+              key={String(e.name)}
+              entry={e}
+              scope={scope}
+              path={path}
+              inspect={inspect}
+              opened={opened}
+            />
           ))}
         </ul>
       )}
@@ -829,6 +878,7 @@ export function VariablesView({ s }: { s: DebugSession }) {
           scope={scope.id}
           path={[]}
           inspect={s.forHost}
+          opened={openedIn(s.run.id)}
         />
       ))}
     </div>
@@ -842,10 +892,8 @@ export function VariablesView({ s }: { s: DebugSession }) {
  */
 export function WatchView({ s }: { s: DebugSession }) {
   const [text, setText] = useState('');
+  // AFS-288: a comparison stays open from one pause to the next, with that pause's values.
   const [comparing, setComparing] = useState<string>();
-  const pauseId = s.pause?.id;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: closed at each pause
-  useEffect(() => setComparing(undefined), [pauseId]);
   return (
     <div className="debug-watch" data-debug-watch>
       {s.watches.length === 0 && (
@@ -1021,7 +1069,7 @@ export function PointsView({
       </fieldset>
       {listed.length === 0 && (
         <p className="muted small wb-empty">
-          No pause point. Right-click a step on the canvas to add one.
+          No pause point. Add Pause Point in a step's menu on the canvas adds one.
         </p>
       )}
       <ul className="wb-point-list">
@@ -1136,7 +1184,9 @@ export function ConsoleView({ s }: { s: DebugSession }) {
         </div>
       ) : (
         <p className="muted small wb-empty">
-          {s.pause ? (s.pause.why ?? 'This run cannot evaluate') : 'Evaluate works at a pause.'}
+          {s.pause
+            ? (s.pause.why ?? 'This run cannot evaluate')
+            : 'The Debug Console evaluates at a pause.'}
         </p>
       )}
     </div>
@@ -1200,13 +1250,13 @@ export function DebugToolbar({
       {drives &&
         button('step', 'Step', {
           key: 'F10',
-          tip: 'Step over',
+          tip: 'Step to the next step',
           ...(paused ? {} : { off: 'Step (F10): the run is going, Step answers its next pause' }),
         })}
       {drives &&
         s.pause?.kind === 'failure' &&
         button('retry', 'Retry', {
-          tip: `Retry the step (like Restart Frame): runs ${s.title} again on ${failedHosts.join(', ')}. Changes on hosts are not undone.`,
+          tip: `Retry the step: runs ${s.title} again on ${failedHosts.join(', ')}. Changes on hosts are not undone.`,
           ...(s.pause.retryRefused ? { off: s.pause.retryRefused } : {}),
         })}
       {drives && button('stop', 'Stop', { key: 'Shift+F5' })}

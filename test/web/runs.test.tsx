@@ -6,6 +6,7 @@ import type { Run } from '../../src/web/api';
 import { App } from '../../src/web/app';
 import {
   againWords,
+  endedWhy,
   failureWords,
   limitWords,
   RunWords,
@@ -15,6 +16,7 @@ import {
 import { formatTime } from '../../src/web/ui';
 import { stepTitle, stopQuestion } from '../../src/web/viewerRuns';
 
+const NL = String.fromCharCode(10);
 const dana = { id: 'u1', login: 'dana', name: 'Dana Whitfield', admin: true, groups: [] };
 const omar = { id: 'u2', login: 'omar', name: 'Omar Haddad', admin: false, groups: [] };
 const run = {
@@ -381,6 +383,189 @@ describe('a run', () => {
     expect(document.querySelector('.run-notes')).toBeNull();
     expect(screen.getByText('failed', { selector: '.badge' })).toBeTruthy();
     expect(stream.closed).toBe(true);
+  });
+
+  it('AFS-284: the Terminal follows the end of a growing output, in the box that scrolls', async () => {
+    // jsdom lays nothing out: a box is as tall as its lines say, and shows 100 px of it.
+    const tall = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    const shows = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return (this.textContent?.split(NL).length ?? 0) * 20;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get: () => 100,
+    });
+    try {
+      routes = { 'GET /session': () => ({ body: omar }), 'GET /runs/r1': () => ({ body: run }) };
+      window.history.replaceState(null, '', '/runs/r1');
+      render(<App />);
+      await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
+      const stream = FakeStream.last as FakeStream;
+      const lines = (n: number, from: number) =>
+        Array.from({ length: n }, (_, i) => `ok ${from + i}${NL}`).join('');
+      stream.emit('output', { text: lines(20, 0), next: 1 });
+      const pre = (await waitFor(() => {
+        const found = document.querySelector('#wb-panel-terminal pre.output');
+        expect(found).toBeTruthy();
+        return found;
+      })) as HTMLPreElement;
+      // The panel's body does not scroll: the output does, so the sideways bar stays in sight.
+      expect(pre.closest('.wb-panel-body')?.classList.contains('wb-terminal')).toBe(true);
+      await waitFor(() => expect(pre.scrollTop).toBe(pre.scrollHeight));
+      stream.emit('output', { text: lines(20, 20), next: 2 });
+      await waitFor(() => expect(pre.textContent).toContain('ok 39'));
+      expect(pre.scrollTop).toBe(pre.scrollHeight);
+      // Scrolled up, it stays where the reader is; back at the end, it follows again.
+      pre.scrollTop = 40;
+      fireEvent.scroll(pre);
+      stream.emit('output', { text: lines(5, 40), next: 3 });
+      await waitFor(() => expect(pre.textContent).toContain('ok 44'));
+      expect(pre.scrollTop).toBe(40);
+      pre.scrollTop = pre.scrollHeight - 100;
+      fireEvent.scroll(pre);
+      stream.emit('output', { text: lines(5, 45), next: 4 });
+      await waitFor(() => expect(pre.textContent).toContain('ok 49'));
+      expect(pre.scrollTop).toBe(pre.scrollHeight);
+    } finally {
+      if (tall) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', tall);
+      if (shows) Object.defineProperty(HTMLElement.prototype, 'clientHeight', shows);
+    }
+  });
+
+  it('AFS-284: an ended failed run opens on Problems, says its outcome once, and its Terminal lands on the end', async () => {
+    const tall = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    const shows = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.textContent ? 800 : 0;
+      },
+    });
+    // A box out of sight has no height; in sight, 100 px.
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.closest('[hidden]') ? 0 : 100;
+      },
+    });
+    try {
+      routes = {
+        'GET /session': () => ({ body: omar }),
+        'GET /runs/r1': () => ({
+          body: {
+            ...run,
+            targets: ['fw-01', 'sw-edge-01'],
+            hosts: 2,
+            failed: 1,
+            state: 'failed',
+            endedAt: '2026-11-13T12:03:02.000Z',
+            error:
+              '1 of 2 hosts failed at Push baseline (Ansible ended with code 2: one or more hosts failed)',
+          },
+        }),
+        'GET /runs/r1/relaunch': () => ({
+          body: {
+            line: '1 of 2 hosts did not go well: 1 failed at Push baseline',
+            sets: {
+              total: 2,
+              failed: [
+                {
+                  host: 'fw-01',
+                  node: 'n1',
+                  title: 'Push baseline',
+                  task: 'Push baseline',
+                  msg: 'Timed out',
+                },
+              ],
+              unreachable: [],
+              stopped: [],
+              handled: [],
+              notOk: ['fw-01'],
+            },
+            risks: [],
+            approvals: [],
+          },
+        }),
+        'GET /runs/r1/view': () => ({
+          body: {
+            id: 'r1',
+            mode: 'real',
+            state: 'done',
+            startedAt: run.startedAt,
+            summary: {
+              nodes: {},
+              outcome: {},
+              failures: [],
+              unreachable: ['fw-01'],
+              hosts: ['fw-01', 'sw-edge-01'],
+              stoppedEarly: false,
+              problems: {
+                n1: { 'fw-01': { task: 'Push baseline', status: 'unreachable', msg: 'Timed out' } },
+              },
+            },
+          },
+        }),
+      };
+      window.history.replaceState(null, '', '/runs/r1');
+      render(<App />);
+      const problems = await screen.findByRole('tab', { name: 'Problems 1' });
+      await waitFor(() => expect(problems.getAttribute('aria-selected')).toBe('true'));
+      expect(screen.getByRole('heading', { name: 'Why fw-01 was not reached' })).toBeTruthy();
+      // One line: how the hosts went, then only what it does not say (how Ansible ended).
+      await waitFor(() =>
+        expect(document.querySelector('[data-outcome]')?.textContent).toBe(
+          '1 of 2 hosts did not go well: 1 failed at Push baseline · Ansible ended with code 2: one or more hosts failed',
+        ),
+      );
+      // The hosts are listed once: What ran names no targets that are the same hosts.
+      const facts = screen
+        .getByRole('heading', { name: 'What ran' })
+        .closest('section') as HTMLElement;
+      expect(within(facts).queryByText('Targets')).toBeNull();
+      expect(within(facts).getByText('Image')).toBeTruthy();
+      // The Terminal, shown, is at its end (the recap), not at the playbook's first line.
+      (FakeStream.last as FakeStream).emit('output', {
+        text: `PLAY [baseline]${NL}PLAY RECAP${NL}`,
+        next: 1,
+      });
+      await waitFor(() =>
+        expect(document.querySelector('#wb-panel-terminal pre.output')).toBeTruthy(),
+      );
+      const pre = document.querySelector('#wb-panel-terminal pre.output') as HTMLPreElement;
+      expect(pre.scrollTop).toBe(0);
+      fireEvent.click(screen.getByRole('tab', { name: 'Terminal' }));
+      await waitFor(() => expect(pre.scrollTop).toBe(800));
+    } finally {
+      if (tall) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', tall);
+      if (shows) Object.defineProperty(HTMLElement.prototype, 'clientHeight', shows);
+    }
+  });
+
+  it('AFS-284: why a run ended leaves out what the line of how its hosts went says', () => {
+    const line = '2 of 4 hosts did not go well: 2 failed at Push baseline';
+    expect(
+      endedWhy(
+        line,
+        '2 of 4 hosts failed at Push baseline (Ansible ended with code 2: one or more hosts failed)',
+      ),
+    ).toBe('Ansible ended with code 2: one or more hosts failed');
+    expect(
+      endedWhy(
+        line,
+        '1 of 4 hosts failed at Push baseline, 1 could not be reached (sw-edge-01) (Ansible ended with code 4: a host could not be reached)',
+      ),
+    ).toBe('Ansible ended with code 4: a host could not be reached');
+    expect(endedWhy(line, '2 of 4 hosts failed at Push baseline')).toBe('');
+    expect(endedWhy(line, 'Stopped by Dana Whitfield during Push baseline')).toBe(
+      'Stopped by Dana Whitfield during Push baseline',
+    );
+    expect(endedWhy(undefined, '2 of 4 hosts failed at Push baseline')).toBe(
+      '2 of 4 hosts failed at Push baseline',
+    );
   });
 
   it('an administrator stops a run, and runs an ended one again', async () => {
@@ -1118,6 +1303,32 @@ describe('a debug run', () => {
     render(<App />);
     expect(await screen.findByText('debug run')).toBeTruthy();
     expect(screen.queryByText('step by step')).toBeNull();
+  });
+
+  it('AFS-288: an ended debug run opens on its Terminal, with no Restart beside Run again', async () => {
+    phone(false);
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /runs/r1': () => ({
+        body: { ...debugRun, state: 'succeeded', endedAt: '2026-11-13T12:03:02.000Z' },
+      }),
+      'GET /runs/r1/view': () => ({
+        body: { state: 'done', step: { every: false, points: [], pauses: 2, debug: true } },
+      }),
+    };
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Terminal' }).getAttribute('aria-selected')).toBe(
+        'true',
+      ),
+    );
+    expect(screen.getByRole('button', { name: /Run again/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull();
+    expect(document.querySelector('[data-debug-reason]')?.textContent).toContain(
+      'The run went well',
+    );
   });
 
   it('at a failure pause the header says after the step, as the reason line does', async () => {

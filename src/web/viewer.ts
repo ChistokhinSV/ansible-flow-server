@@ -61,6 +61,27 @@ const fed = params.get('feed') === '1' && window.parent !== window;
 const tellPage = (message: { type: string } & Record<string, unknown>) => {
   if (window.parent !== window) window.parent.postMessage(message, window.location.origin);
 };
+/**
+ * AFS-286: the page hears when the canvas shows a dialog (Edit Pause Point…, Add Node) and when it
+ * closes, so the debug toolbar floating over the frame does not lie over the dialog.
+ */
+const CANVAS_DIALOG = '.afd-modal, [role="dialog"][aria-modal="true"], dialog[open]';
+let dialogShown = false;
+const watchDialogs = () => {
+  if (typeof MutationObserver === 'undefined') return;
+  const look = () => {
+    const open = !!document.querySelector(CANVAS_DIALOG);
+    if (open === dialogShown) return;
+    dialogShown = open;
+    tellPage({ type: 'afs-canvas-dialog', open });
+  };
+  new MutationObserver(look).observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['open', 'aria-modal'],
+  });
+};
 /** AFS-265: the page's workbench has the step buttons (designer: config.hostToolbar). */
 let hostToolbar = false;
 // AFS-277: in a page's frame the page's title names the flow; the canvas need not (viewer.css).
@@ -591,6 +612,7 @@ async function start(): Promise<void> {
     sendConfig();
     configSent = true;
     tellPage({ type: 'afs-canvas-ready' });
+    watchDialogs();
     void get(
       `/api/v1/projects/${encodeURIComponent(project)}/approvers?path=${encodeURIComponent(path)}`,
     ).then(

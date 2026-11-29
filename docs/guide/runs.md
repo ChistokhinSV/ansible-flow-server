@@ -61,7 +61,11 @@ Queued runs execute up to `AFS_MAX_RUNS` (default `4`) across the server and
 - **Workbench**: the **canvas** updates live as hosts move along wires; **Details** (`Ctrl+B`) lists
   approvals, hosts (problem hosts first), flow outputs and what ran (including `skippedTargets` not
   present in the inventory); the bottom panel (`Ctrl+J`) streams **Terminal** output (secrets
-  masked) and **Problems**.
+  masked) and **Problems**. The Terminal follows the end of the output until you scroll up, and
+  follows again once you scroll back to the end. A failed run opened after it ended shows
+  **Problems** first; its Terminal opens at the end of the output.
+- **How it ended**: one line under the title says how the hosts went and, after it, only what that
+  line does not say (how Ansible ended, why it was stopped).
 - **SSH keys with a passphrase**: unlocked into an `ssh-agent` inside the run container, so the
   execution environment image **must contain `openssh-client`**. A wrong passphrase fails the run
   with `"The SSH key could not be unlocked"`.

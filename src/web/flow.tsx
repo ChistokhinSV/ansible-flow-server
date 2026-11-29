@@ -15,6 +15,7 @@ import {
   type Run,
 } from './api';
 import { ask } from './confirm';
+import { useNarrow } from './debugger';
 import { changeWords, subjectOf } from './draftWords';
 import { FlowFileActions, FlowFileMenu } from './flowFiles';
 import { MissingProject } from './help';
@@ -39,7 +40,14 @@ import {
   useLoad,
   WorkspaceName,
 } from './ui';
-import { DebugWorkbench, NO_RUN, useWorkbenchState } from './workbench';
+import {
+  DebugWorkbench,
+  NO_RUN,
+  PHONE,
+  terminalInSight,
+  useFollowEnd,
+  useWorkbenchState,
+} from './workbench';
 
 /**
  * One flow on the designer's canvas, read-only. The designer is a page of its own
@@ -456,6 +464,42 @@ export function FlowPage({
     !at &&
     closed !== shownRun.id &&
     (startedHere.has(shownRun.id) || (runGoing && drivesShown));
+  // AFS-287: a canvas loaded again while a debug run is in place here (after Stop editing, in
+  // another theme) starts with no run: it is shown the run again, which it then asks the page for.
+  const showAgain = useRef<string | undefined>(undefined);
+  showAgain.current = inPlace ? shownRun?.id : undefined;
+  useEffect(() => {
+    const heard = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const from = frame()?.contentWindow;
+      if (!from || event.source !== from) return;
+      const data = event.data as { type?: string } | null;
+      const id = showAgain.current;
+      if (data?.type === 'afs-canvas-ready' && id) tellFrame(frame(), { type: 'afs-show-run', id });
+    };
+    window.addEventListener('message', heard);
+    return () => window.removeEventListener('message', heard);
+  }, [frame]);
+  /**
+   * AFS-287: Edit while the debug run here is paused asks first: the canvas shows the draft, and
+   * the run waits until it is driven again.
+   */
+  const pausedHere = inPlace && runGoing && !!(fed.step ?? fed.view?.step)?.paused;
+  const editAsked = async () => {
+    if (
+      pausedHere &&
+      !(await ask(
+        'Edit the flow while the debug run is paused? The run keeps waiting at its pause; the canvas shows the draft until you stop editing, then the run again.',
+        { yes: 'Edit' },
+      ))
+    )
+      return;
+    void edit();
+  };
+  // AFS-284: the debug run's output follows its end, as on the run's page.
+  const outputBox = useRef<HTMLPreElement>(null);
+  const phone = useNarrow(PHONE);
+  const onOutputScroll = useFollowEnd(outputBox, fed.output, inPlace && terminalInSight(wb, phone));
   /** Restart: the debug run again (its commit, inputs and pause points), followed here. */
   const restart =
     shownRun && !runGoing && mayStopShown
@@ -505,7 +549,7 @@ export function FlowPage({
               type="button"
               // AFS-160: a flow with no step yet is there to be edited: Edit comes first.
               className={flow?.ok && flow.steps === 0 ? 'primary' : undefined}
-              onClick={() => void edit()}
+              onClick={() => void editAsked()}
             >
               {waiting?.editors.length ? 'Open the draft' : 'Edit'}
             </button>
@@ -799,7 +843,7 @@ export function FlowPage({
             }
             terminal={
               fed.output ? (
-                <pre className="output wb-output">
+                <pre ref={outputBox} className="output wb-output" onScroll={onOutputScroll}>
                   <AnsiText text={decidedOutcomes(quietEndOrigins(fed.output))} />
                 </pre>
               ) : (

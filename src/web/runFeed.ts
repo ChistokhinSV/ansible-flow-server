@@ -163,15 +163,28 @@ export function useFrameForward(
     if (!asked) return;
     const source = own?.id === asked ? own : adopt ? undefined : new Feed(asked);
     if (!source) return;
-    const stop = source.listen((kind, data) => {
+    const post = (kind: FeedKind, data: unknown) => {
       if (kind === 'output') return;
       frame()?.contentWindow?.postMessage(
         { type: 'afs-run-event', id: asked, kind, data },
         window.location.origin,
       );
-    }, true);
+    };
+    const stop = source.listen(post, true);
+    // AFS-287: a canvas loaded again (after editing, in another theme) that asks for the same run
+    // gets what was heard so far again: it starts with nothing.
+    const again = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const from = frame()?.contentWindow;
+      if (!from || event.source !== from) return;
+      const data = event.data as { type?: string; id?: string } | null;
+      if (data?.type === 'afs-watch-run' && data.id === asked)
+        source.listen((kind, said) => post(kind, said), true)();
+    };
+    window.addEventListener('message', again);
     return () => {
       stop();
+      window.removeEventListener('message', again);
       if (source !== own) source.close();
     };
   }, [asked, own, adopt, frame]);
