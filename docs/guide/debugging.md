@@ -10,7 +10,9 @@ place. It runs on the same debug engine as
 ## Start a debug run
 
 - Click **Debug** beside **Launch** on a launch configuration's **Launch** tab.
-- Choose **Run ▾ › Debug…** on a flow's canvas (debugs right in place on the flow page).
+- Choose **Run ▾ › Debug…** on a flow's canvas (debugs right in place on the flow page). **Edit**
+  while that run is paused asks first: the run keeps waiting, the canvas shows the draft, and after
+  **Stop editing** it shows the run again.
 - Choose **Run again ▾ › Debug this failure…** on a failed run's page to step into the failing step
   on the hosts that did not go well — in **Check** mode by default, or as a **Real** run (asks
   first, names the hosts, and re-asks any approvals).

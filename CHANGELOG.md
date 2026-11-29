@@ -58,6 +58,7 @@ Carries Ansible Flow Designer 1.2.0-rc.7.
 
 ### Fixed
 
+- On a flow's page, **Edit** during a paused debug run and then **Stop editing** left the canvas showing no run, offering **Run a Check** again, while the run still waited. The canvas now shows the run again, and **Edit** asks first while the run is paused.
 - The debug toolbar covered the Start step and the title of the canvas's **Edit Pause Point…** dialog. It now sits in the row of the canvas's top bar and steps aside while a dialog is open there. In full screen, **Exit full screen** no longer covers the status line that says why the run paused.
 - A run's Terminal did not scroll: a live run did not follow its output, and the sideways scrollbar of long lines was out of sight under all of it. It now follows the end until you scroll up, and a failed run opened after it ended shows its Problems first, with its Terminal at the end of the output.
 - The line of how a run ended said the failed hosts twice; it now says them once, then how Ansible ended. The page no longer scrolls a little once that line comes, so the status line stays in sight. A run's Details list its image on a line of its own, and its targets only when they are not the hosts listed above.

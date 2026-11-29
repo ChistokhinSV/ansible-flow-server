@@ -668,4 +668,119 @@ describe("a debug run on the flow's page", () => {
     );
     expect(FakeStream.all).toHaveLength(1);
   });
+  it('AFS-287: Edit at a pause asks first, and the canvas after Stop editing shows the run again', async () => {
+    width(1440);
+    FakeStream.all = [];
+    vi.stubGlobal('EventSource', FakeStream);
+    const project = {
+      id: 'p1',
+      workspace: 'w1',
+      key: 'edge',
+      name: 'Edge',
+      gitRef: 'main',
+      commit: run.commit,
+      sync: { state: 'ok' },
+    };
+    const draft = {
+      id: 'd1',
+      project: 'p1',
+      file: FILE,
+      baseCommit: run.commit,
+      revision: 0,
+      createdAt: '2026-11-26T10:01:00.000Z',
+      updatedAt: '2026-11-26T10:01:00.000Z',
+      editors: [{ id: 'u1', login: 'dana', name: 'Dana Whitfield' }],
+    };
+    const routes: Record<string, unknown> = {
+      'GET /workspaces/net/projects': [project],
+      'GET /projects/p1/flows': { flows: [{ file: FILE, name: 'Edge baseline', ok: true }] },
+      'GET /projects/p1/drafts': [],
+      'GET /projects/p1/launch-configs': [],
+      'GET /projects/p1/access': {
+        admin: false,
+        workspace: 'rw',
+        approve: false,
+        flows: { [FILE]: 'rw' },
+      },
+      'GET /runs/r1': run,
+      'GET /projects/p1/watches?path=flows%2Fedge-baseline.flow.yaml': { exprs: [] },
+      'POST /projects/p1/drafts?path=flows%2Fedge-baseline.flow.yaml': draft,
+      'POST /drafts/d1/leave': { dropped: false },
+    };
+    const opened: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+      if (key.startsWith('POST /projects/p1/drafts')) opened.push(key);
+      const body = key.startsWith('GET /runs?') ? [] : routes[key];
+      return {
+        ok: body !== undefined,
+        status: body !== undefined ? 200 : 404,
+        json: async () => body ?? { message: 'no' },
+      } as Response;
+    });
+    render(
+      <FlowPage me={{ login: 'dana' }} workspace="net" project="edge" file={FILE} theme="dark" />,
+    );
+    const canvasNow = () => screen.getByTitle(/on the designer's canvas/) as HTMLIFrameElement;
+    await screen.findByTitle(/on the designer's canvas/);
+    const fromCanvas = (frameWindow: Window, data: Record<string, unknown>) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data,
+            origin: window.location.origin,
+            source: frameWindow,
+          }),
+        );
+      });
+    const first = canvasNow().contentWindow as Window;
+    vi.spyOn(first, 'postMessage').mockImplementation(() => undefined);
+    fromCanvas(first, { type: 'afs-run-started', id: 'r1' });
+    fromCanvas(first, { type: 'afs-watch-run', id: 'r1' });
+    await waitFor(() => expect(FakeStream.all).toHaveLength(1));
+    const stream = FakeStream.all[0] as FakeStream;
+    act(() => {
+      stream.emit('run', run);
+      stream.emit('view', { state: 'running', step: paused });
+    });
+    expect(await screen.findByRole('toolbar', { name: 'Debug' })).toBeTruthy();
+
+    // Edit at the pause asks first; No keeps the debugger as it is.
+    const asked: string[] = [];
+    let answer = false;
+    vi.stubGlobal('confirm', (question: string) => {
+      asked.push(question);
+      return answer;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toContain('while the debug run is paused');
+    expect(opened).toEqual([]);
+    answer = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await screen.findByRole('button', { name: 'Stop editing' });
+    expect(opened).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop editing' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop editing' })).toBeNull());
+
+    // The canvas is a new page: once ready it is shown the run, and asking for it gets its events.
+    const again = canvasNow();
+    expect(again.getAttribute('src')).toContain('&feed=1');
+    const sent: Record<string, unknown>[] = [];
+    vi.spyOn(again.contentWindow as Window, 'postMessage').mockImplementation((m: unknown) => {
+      sent.push(m as Record<string, unknown>);
+    });
+    fromCanvas(again.contentWindow as Window, { type: 'afs-canvas-ready' });
+    expect(sent).toContainEqual({ type: 'afs-show-run', id: 'r1' });
+    fromCanvas(again.contentWindow as Window, { type: 'afs-watch-run', id: 'r1' });
+    await waitFor(() =>
+      expect(sent.filter((m) => m.type === 'afs-run-event').map((m) => m.kind)).toEqual([
+        'run',
+        'view',
+      ]),
+    );
+    // Still one stream of the run for the page (the other is the project's, while editing).
+    expect(FakeStream.all.filter((f) => f.url.includes('/runs/'))).toHaveLength(1);
+    expect(screen.getByRole('toolbar', { name: 'Debug' })).toBeTruthy();
+  });
 });
