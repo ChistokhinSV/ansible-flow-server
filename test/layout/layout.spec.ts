@@ -260,6 +260,33 @@ for (const [width, height] of SIZES)
           const side = await page.locator('.wb-side').boundingBox();
           if (!frame || (side && side.x > frame.x))
             found.push('the side bar is not left of the canvas');
+          // AFS-286: the floating debug toolbar covers no step, and none of the canvas's top bar
+          // controls (it sits in that bar's row, between its flow chip and its menu).
+          const bar = await page.locator('[data-debug-float]').boundingBox();
+          const canvas = page.frameLocator('iframe.flow-frame');
+          await expect(canvas.locator('.react-flow__node').first()).toBeVisible({
+            timeout: 45_000,
+          });
+          const under = [
+            ...(await canvas.locator('.react-flow__node').all()),
+            ...(await canvas.locator('.afd-topbar :is(button, a, .afd-chip)').all()),
+          ];
+          for (const item of under) {
+            const box = await item.boundingBox();
+            if (
+              bar &&
+              box &&
+              box.width > 0 &&
+              bar.x < box.x + box.width &&
+              box.x < bar.x + bar.width &&
+              bar.y < box.y + box.height &&
+              box.y < bar.y + bar.height
+            )
+              found.push(
+                `the debug toolbar lies over ${(await item.textContent())?.trim().slice(0, 30) || 'a control'} on the canvas`,
+              );
+          }
+          if (!bar) found.push('no floating debug toolbar');
         }
       }
       expect(found, `${path} at ${width}px`).toEqual([]);

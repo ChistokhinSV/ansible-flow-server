@@ -438,6 +438,31 @@ describe('AFS-266: the toolbar over the canvas', () => {
     );
   });
 
+  it('AFS-286: steps aside while the canvas shows a dialog, and is back when it closes', () => {
+    width(1440);
+    render(<Bench step={paused} />);
+    const say = (data: Record<string, unknown>) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data,
+            origin: window.location.origin,
+            source: frame.contentWindow,
+          }),
+        );
+      });
+    const float = document.querySelector('[data-debug-float]') as HTMLElement;
+    expect(float.hidden).toBe(false);
+    say({ type: 'afs-canvas-dialog', open: true });
+    expect(float.hidden).toBe(true);
+    say({ type: 'afs-canvas-dialog', open: false });
+    expect(float.hidden).toBe(false);
+    // A canvas loaded again has no dialog open.
+    say({ type: 'afs-canvas-dialog', open: true });
+    say({ type: 'afs-canvas-ready' });
+    expect(float.hidden).toBe(false);
+  });
+
   it('has Retry at a failure pause only', () => {
     width(1440);
     render(<Bench step={{ ...paused, paused: { ...pause, kind: 'point', failed: [] } }} />);

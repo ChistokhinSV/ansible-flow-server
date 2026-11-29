@@ -2983,6 +2983,26 @@ dialog.run-again-dialog h2 {
 .flow-stage:fullscreen {
   border-radius: 0;
 }
+/* AFS-286: with the debugger open, Exit full screen sits at the end of the status line, which
+   keeps room for it, instead of over the line that says why the run paused. */
+.flow-stage:fullscreen:has(.workbench:not(.wb-off)) .fullscreen-bar {
+  left: auto;
+  right: 0;
+  bottom: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.flow-stage:fullscreen:has(.workbench:not(.wb-off)) .fullscreen-bar button {
+  min-height: 0;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 20px;
+}
+.flow-stage:fullscreen .workbench:not(.wb-off) .wb-status {
+  padding-right: 128px;
+}
 /* AFS-148: under an open picker the canvas steps back (the picker floated over the side panel). */
 .library-pick-backdrop {
   position: absolute;
@@ -4591,9 +4611,11 @@ fieldset.copy-link h4 {
    icons only; the side bar folds to its activity bar, the panel to its tab strip. In the side bar
    and the panel: 13px words, 12px code, rows of about 22px, section heads of 11px capitals,
    fields of 26px, a tab strip of 30px. */
+/* AFS-286: in the row of the canvas's own top bar (its flow chip on the left, its menu on the
+   right), not over the first row of steps; hidden while the canvas shows a dialog. */
 .wb-float {
   position: absolute;
-  top: 44px;
+  top: 2px;
   left: 50%;
   z-index: 7;
   transform: translateX(calc(-50% + var(--wb-float-x, 0px)));

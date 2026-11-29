@@ -13,7 +13,7 @@
 // notification (once the person allowed them), and a phone shows the Debug tab.
 // The canvas (viewer.ts, in its frame) and the page talk by postMessage:
 //   canvas → page: afs-canvas-ready, afs-node-selected {node}, afs-points {points, failures},
-//                  afs-debug-key {key, shift}
+//                  afs-debug-key {key, shift}, afs-canvas-dialog {open} (AFS-286)
 //   page → canvas: afs-host-toolbar {on}, afs-host {host}, afs-reveal {node},
 //                  afs-set-points {points, failures}
 import type { FailureFilters, PausePoint, PointSpec } from '@ansible-flow/core/run/step';
@@ -260,6 +260,8 @@ export function DebugWorkbench({
   const continueRef = useRef<HTMLButtonElement>(null);
   const [told, setTold] = useState<{ points: PointSpec[]; failures?: FailureFilters }>();
   const [selected, setSelected] = useState<string>();
+  // AFS-286: a dialog open on the canvas: the floating toolbar steps aside until it closes.
+  const [canvasDialog, setCanvasDialog] = useState(false);
   const points = told?.points ?? pointsOf(step, run);
   const failures = told ? told.failures : run.step?.failures;
   const names = useStepNames(run, debug && mayDrive && points.length > 0);
@@ -289,8 +291,12 @@ export function DebugWorkbench({
         failures?: FailureFilters;
         key?: string;
         shift?: boolean;
+        open?: boolean;
       } | null;
-      if (data?.type === 'afs-canvas-ready') tellToolbar();
+      if (data?.type === 'afs-canvas-ready') {
+        tellToolbar();
+        setCanvasDialog(false);
+      } else if (data?.type === 'afs-canvas-dialog') setCanvasDialog(!!data.open);
       else if (data?.type === 'afs-node-selected') setSelected(data.node ?? undefined);
       else if (data?.type === 'afs-points' && Array.isArray(data.points))
         setTold({ points: data.points, ...(data.failures ? { failures: data.failures } : {}) });
@@ -581,7 +587,9 @@ export function DebugWorkbench({
             {...(phone ? { role: 'tabpanel', 'aria-labelledby': 'wb-tab-flow' } : {})}
           >
             {canvas}
-            {debug && tools && !phone && <FloatingBar>{debugBar}</FloatingBar>}
+            {debug && tools && !phone && (
+              <FloatingBar hidden={canvasDialog}>{debugBar}</FloatingBar>
+            )}
           </section>
           {active && !phone && panelOpen && (
             <Splitter
@@ -771,11 +779,11 @@ function keptOffset(): number {
 }
 
 /**
- * AFS-266: the debug toolbar floats over the top centre of the canvas, under the canvas's own top
- * bar, as VS Code's does over the editor. Its grip drags it sideways (a step it covers comes out
+ * AFS-266: the debug toolbar floats over the top centre of the canvas, as VS Code's does over the
+ * editor. AFS-286: in the row of the canvas's own top bar, so it covers no step. Its grip drags it sideways (a step it covers comes out
  * from under it); where it was left is kept in this browser. A double click on the grip centres it.
  */
-function FloatingBar({ children }: { children: ReactNode }) {
+function FloatingBar({ children, hidden }: { children: ReactNode; hidden?: boolean }) {
   const [offset, setOffset] = useState(keptOffset);
   const box = useRef<HTMLDivElement>(null);
   const place = (next: number) => {
@@ -813,6 +821,7 @@ function FloatingBar({ children }: { children: ReactNode }) {
       className="wb-float"
       ref={box}
       style={{ '--wb-float-x': `${offset}px` } as CSSProperties}
+      hidden={hidden}
       data-debug-float
     >
       <span

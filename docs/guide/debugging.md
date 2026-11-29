@@ -40,8 +40,11 @@ a running debug page updates that run from its next step.
 When a debug run starts, the workbench opens around the canvas (or switches to **Flow · Debug ·
 Console** tabs on a phone):
 
-- **Floating toolbar** (drag by `⋮⋮`): **Continue / Pause** (`F5` or `F8`), **Step** (`F10`),
-  **Retry** (at a failure pause), **Stop** (`Shift+F5`), and **Restart** once ended.
+- **Floating toolbar** (drag sideways by `⋮⋮`), in the row of the canvas's top bar so it covers
+  no step: **Continue / Pause** (`F5` or `F8`), **Step** (`F10`), **Retry** (at a failure pause),
+  **Stop** (`Shift+F5`), and **Restart** once ended. It steps aside while a dialog is open on the
+  canvas, such as **Edit Pause Point…**. In full screen, **Exit full screen** sits at the end of
+  the status line.
 - **Left side bar (`Run and Debug`, `Ctrl+B` / `Ctrl+Shift+D`)**:
   - **Variables**: inspect the selected host's **Step inputs**, **Host variables** (inventory,
     `set_fact`, registered results), **Flow data** (extra vars) and **Facts** (loaded on demand;
