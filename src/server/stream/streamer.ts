@@ -682,6 +682,9 @@ export class Streamer {
       await retrySinkNow(this.o.db, sink.id);
       this.wake();
     }
+    // A test that reaches it ends a failing spell, one a failed test began too: otherwise the
+    // page kept saying failing and stream.failing was sent 15 minutes after the receiver was fixed.
+    if (result.ok && sink.status.failingSince) await sinkSucceeded(this.o.db, sink.id);
     return result;
   }
 

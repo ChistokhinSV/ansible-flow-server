@@ -30,6 +30,7 @@ import {
   traceIdOf,
 } from '../../src/server/stream/otlp';
 import {
+  claimFailingNotice,
   createSink,
   enforceBounds,
   enqueueDeliveries,
@@ -1201,6 +1202,37 @@ for (const [name, config] of databases) {
         expect(status?.nextTryAt).toBeUndefined();
       } finally {
         await streamer.stop();
+      }
+    });
+
+    it('AFS-289: a test that reaches it after a failed one ends the failing, so nobody is told it fails', async () => {
+      await clear();
+      const rx = await receiver();
+      const streamer = new Streamer({
+        db: db(),
+        key,
+        log,
+        version: '1.2.0',
+        hostname: 'flows-01',
+        everyMs: 60_000,
+      });
+      try {
+        const s = await createSink(db(), key, {
+          name: 'Lab',
+          type: 'syslog',
+          syslog: { host: '127.0.0.1', port: 1, transport: 'tcp' },
+        });
+        expect(await streamer.test(s.id, 'dana')).toMatchObject({ ok: false });
+        await updateSink(db(), key, s.id, {
+          syslog: { host: '127.0.0.1', port: rx.port, transport: 'tcp' },
+        });
+        expect(await streamer.test(s.id, 'dana')).toMatchObject({ ok: true });
+        const status = (await getSink(db(), s.id))?.status;
+        expect(status?.failingSince).toBeUndefined();
+        expect(await claimFailingNotice(db(), s.id, 0)).toBeUndefined();
+      } finally {
+        await streamer.stop();
+        rx.close();
       }
     });
 
