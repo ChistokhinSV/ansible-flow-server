@@ -4563,6 +4563,10 @@ details.test-box {
   flex: 1 1 100%;
   padding-left: 26px;
 }
+/* AFS-288: Edit at the row's end, beside the step's name. */
+.wb-point-edit {
+  margin-left: auto;
+}
 .wb-row-button {
   min-height: 0;
   padding: 2px;

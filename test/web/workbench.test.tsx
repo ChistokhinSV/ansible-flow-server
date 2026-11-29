@@ -319,6 +319,19 @@ describe('the views and the canvas', () => {
     expect(posted.at(-1)).toEqual({ type: 'afs-reveal', node: VALIDATE });
   });
 
+  it('AFS-288: Edit beside a point asks the canvas for its dialog, by the step id; a cleared one has none', () => {
+    width(1440);
+    render(<Bench step={paused} />);
+    const points = screen.getByRole('heading', { name: 'Pause points' }).closest('details');
+    const view = within(points as HTMLElement);
+    const edit = view.getByRole('button', { name: 'Edit pause point at A step' });
+    expect(edit.getAttribute('title')).toBe('Edit pause point');
+    fireEvent.click(edit);
+    expect(posted.at(-1)).toEqual({ type: 'afs-edit-point', node: VALIDATE });
+    fireEvent.click(view.getByRole('checkbox', { name: 'Pause at A step' }));
+    expect(view.queryByRole('button', { name: 'Edit pause point at A step' })).toBeNull();
+  });
+
   it('hears the canvas: the step chosen, the points it has, and F5 from inside the frame', async () => {
     width(1440);
     render(<Bench step={paused} />);

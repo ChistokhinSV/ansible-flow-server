@@ -58,8 +58,9 @@ Console** tabs on a phone):
     all paused hosts by value (it stays open at the next pause).
   - **Hosts**: all hosts held at the pause (failed or matching first). Selecting one updates
     Variables, Watch, Debug Console and canvas highlights.
-  - **Pause points**: manage active points and failure filters. To change a point's settings, use
-    **Edit Pause Point…** in the step's menu on the canvas.
+  - **Pause points**: manage active points and failure filters. Clear a point's box to turn it off
+    (it stays listed, to turn back on), click its name to show the step on the canvas, and click
+    **Edit** (the pencil at the row's end) to open **Edit Pause Point…** for it on the canvas.
 - **Bottom panel (`Ctrl+J`)**:
   - **Debug Console**: evaluate read-only Jinja expressions (`Enter`, `Shift+Enter` for newline, `↑`
     for history; `2` s limit; `lookup`/`query` and vault filters are refused). Log point lines appear
