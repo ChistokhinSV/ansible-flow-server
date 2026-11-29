@@ -451,12 +451,15 @@ open all day), a badge only (that exists, and is easy to miss), and a browser no
   - "sw-edge-05: unreachable";
   - "not reached", for a host the run never got to.
 - Past 20 hosts, the lines are grouped by outcome, with counts, and each group opens.
-- **"Put back as it was"** is said only when the host passed a step whose purpose is rollback
-  (`purpose: rollback` in format 2, `handler: rollback` in format 1) and went well there, and then
-  ended at an end that is not a failure. The flow says what a rollback is; the server does not
-  guess. Such a host is "handled" in ADR-0038's host sets, so it counts as going well, and the
-  outcome line names it apart: "2 of 6 hosts did not go well: 1 failed at Apply config, 1
-  unreachable. 1 was put back as it was".
+- **"Put back as it was"** is said when the host passed a step whose purpose is rollback
+  (`purpose: rollback` in format 2, `handler: rollback` in format 1) and went well there, whatever
+  end it reaches after. The flow says what a rollback is; the server does not guess. The product
+  owner chose this on 2026-11-29 (designer AFD-397), because the standard Rollback pattern goes on
+  to a Failed end: such a host stays failed and the run still fails, but its line reads "failed at
+  Apply config, put back as it was". Only a host a rollback took to an end that is not a failure
+  is "handled" in ADR-0038's host sets and counts as going well; the outcome line names put-back
+  hosts apart either way: "2 of 6 hosts did not go well: 1 failed at Apply config, 1 unreachable.
+  1 was put back as it was".
 - **The first error in plain words:** the first failed task's message for that host, masked and
   cut at 300 characters, with **Show in the output**, which opens the Terminal panel at that
   line.
