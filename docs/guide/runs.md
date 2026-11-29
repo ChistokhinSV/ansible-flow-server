@@ -69,6 +69,9 @@ Queued runs execute up to `AFS_MAX_RUNS` (default `4`) across the server and
 - **SSH keys with a passphrase**: unlocked into an `ssh-agent` inside the run container, so the
   execution environment image **must contain `openssh-client`**. A wrong passphrase fails the run
   with `"The SSH key could not be unlocked"`.
+- **`Host key verification failed`**: the run's hosts are checked against known host keys, and a
+  run keeps none between runs. See
+  [Host keys of the hosts a run manages](credentials.md#host-keys-of-the-hosts-a-run-manages).
 - **Stop**: cancels a queued run at once, and stops a running flow immediately on the worker (or at
   the worker's next lease heartbeat), recording who stopped it and during which step. Runs exceeding
   `AFS_RUN_TIMEOUT_MINUTES` (`240`) stop automatically.

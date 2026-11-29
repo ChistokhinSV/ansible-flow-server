@@ -6,6 +6,10 @@ All notable changes to Ansible Flow Server.
 
 Carries Ansible Flow Designer 1.2.1-rc.1.
 
+### Added
+
+- The guide says how a run checks the SSH host keys of the hosts it manages (a run keeps no known hosts from one run to the next), how to give it the keys to trust (a known hosts file in the repository named in the inventory, the execution environment image, or the project's `ansible.cfg`), and why turning the check off is for labs only. Its page on runs links there from the "Host key verification failed" failure.
+
 ### Fixed
 
 - On a run's page and an action's settings page, the menu's workspace switcher showed the first workspace instead of the one the run or action belongs to; it shows theirs, as the breadcrumb does.
