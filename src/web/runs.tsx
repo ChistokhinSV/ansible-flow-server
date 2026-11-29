@@ -24,6 +24,7 @@ import { DebugKept, useNarrow } from './debugger';
 import { environmentAddress } from './environments';
 import { Missing } from './help';
 import { decidedOutcomes, quietEndOrigins } from './outputText';
+import { usePageWorkspace } from './pageWorkspace';
 import { Link, navigate, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
@@ -1356,6 +1357,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     async () => (projectId && flowFile ? belongs(projectId, flowFile, configId) : null),
     [projectId, flowFile, configId],
   ).data;
+  // AFS-296: the menu's workspace switcher shows the run's workspace, as the breadcrumb does.
+  usePageWorkspace(where?.workspace);
   // AFS-214: once the run has ended, how its hosts went and what Run again offers.
   const over = !!run && !ACTIVE.includes(run.state);
   const offer = useLoad(
@@ -1943,6 +1946,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           mayDrive={debugDriver}
           mayStop={mayAct}
           launcher={by}
+          hostProblems={view?.summary?.problems}
           state={wb}
           frame={frame}
           sizeKey="run"

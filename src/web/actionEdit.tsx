@@ -4,6 +4,7 @@
 // configuration's Settings keep one line that leads here.
 import { ActionRefused, actionEditAddress, ConfigActionSection, sentence } from './actions';
 import { ApiError, api } from './api';
+import { usePageWorkspace } from './pageWorkspace';
 import { Link } from './router';
 import { Breadcrumb, Loading, PageHead, ProjectName, useLoad, WorkspaceName } from './ui';
 
@@ -23,6 +24,8 @@ export function ActionEditPage({ id }: { id: string }) {
       }),
     [id],
   );
+  // AFS-296: the menu's workspace switcher shows the action's workspace, as the breadcrumb does.
+  usePageWorkspace(state.data?.place?.workspaceKey);
   if (state.error) return <ActionRefused message={state.error} />;
   const data = state.data;
   if (!data) return <Loading state={state} />;

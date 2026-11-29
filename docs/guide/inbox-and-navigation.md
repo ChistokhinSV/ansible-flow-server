@@ -18,7 +18,9 @@ to a compact icon rail with **«** at the bottom; on phones it collapses into **
     access see **Actions** as their entire menu).
 - **Build** (scoped to the **workspace switcher** at the top of the group): **Projects**,
   **Library** (shared subflows across all readable workspaces), **Environments** and
-  **Credentials**. Switching workspaces keeps you on the same tab in the newly selected workspace.
+  **Credentials**. The switcher shows the workspace of the page you are on (a run's page and an
+  action's settings count as their workspace's), else the one you picked last. Switching workspaces
+  keeps you on the same tab in the newly selected workspace.
 - **Govern** (administrators): **Access** (for the selected workspace), **Audit log**, **People**
   (users, service accounts and groups) and **Server** (live overview linking Sign-in, Secret
   providers, Server certificate, Notifications, Event streaming and Default image).

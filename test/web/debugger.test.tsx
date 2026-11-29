@@ -17,6 +17,7 @@ import {
   reasonLine,
   shownValue,
   stoppedLine,
+  unreachableAt,
 } from '../../src/web/debugger';
 import type { ShownStep } from '../../src/web/stepBar';
 import { DebugWorkbench, useWorkbenchState } from '../../src/web/workbench';
@@ -189,6 +190,46 @@ describe('words', () => {
 });
 
 describe('the panel', () => {
+  it('AFS-297: stopped at an unreachable pause, the status line says unreachable', async () => {
+    const lost = {
+      ...pause,
+      hosts: ['fw-01', 'fw-02'],
+      failed: [
+        { host: 'fw-01', task: 'Ping', msg: 'timed out', unreachable: true },
+        { host: 'fw-02', task: 'Ping', msg: 'timed out', unreachable: true },
+      ],
+    };
+    const props = {
+      mayDrive: true,
+      launcher: 'Dana',
+      onRun: () => undefined,
+      onError: () => undefined,
+    };
+    const shown = render(<DebugPanel {...props} run={run} step={{ ...step, paused: lost }} />);
+    expect(screen.getByRole('status').textContent).toContain('2 of 2 hosts unreachable');
+    // Stop: the engine names the hosts it stopped after the step by name only.
+    const stopped = {
+      ...step,
+      paused: undefined,
+      stopped: {
+        node: APPLY,
+        hosts: ['fw-01', 'fw-02'],
+        reason: 'driver',
+        after: true,
+        failed: ['fw-01', 'fw-02'],
+      },
+    } as unknown as ShownStep;
+    shown.rerender(
+      <DebugPanel {...props} run={{ ...run, state: 'cancelled' } as Run} step={stopped} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toContain(
+        'Stopped after Apply config · 2 hosts unreachable',
+      ),
+    );
+    expect(screen.getByRole('status').textContent).not.toContain('failed');
+  });
+
   it('drives a failure pause: Retry warns, scopes open lazily, watch compares, Ctrl+Enter evaluates', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(
@@ -318,6 +359,38 @@ describe('AFS-249: the panel words', () => {
     ).toBe('Stopped after Push baseline · 1 host failed, 3 stopped after it');
     expect(stoppedLine({ node: APPLY, hosts: ['a', 'b'], reason: 'timeout' }, 'Validate')).toBe(
       'Stopped before Validate · 2 hosts (nobody answered the pause)',
+    );
+  });
+
+  it('AFS-297: a run stopped at an unreachable pause says unreachable, not failed', () => {
+    const stopped = {
+      node: APPLY,
+      hosts: ['fw-01', 'fw-02', 'sw-edge-01', 'sw-edge-02'],
+      reason: 'driver' as const,
+      after: true,
+      failed: ['fw-01', 'fw-02', 'sw-edge-01', 'sw-edge-02'],
+    };
+    // The engine names the hosts by name only: the pause before said they were unreachable.
+    const paused = new Map([[APPLY, new Set(stopped.hosts)]]);
+    expect(stoppedLine(stopped, 'Check the host answers', unreachableAt(APPLY, paused))).toBe(
+      'Stopped after Check the host answers · 4 hosts unreachable',
+    );
+    // A page opened after the stop has only the run's view of each host's problem at the step.
+    const problems = {
+      [APPLY]: {
+        'fw-01': { status: 'unreachable' },
+        'fw-02': { status: 'failed' },
+        'sw-edge-01': { status: 'unreachable' },
+      },
+    };
+    expect(
+      stoppedLine(
+        { ...stopped, failed: ['fw-01', 'fw-02', 'sw-edge-01'] },
+        'Check the host answers',
+        unreachableAt(APPLY, new Map(), problems),
+      ),
+    ).toBe(
+      'Stopped after Check the host answers · 1 host failed, 2 unreachable, 1 stopped after it',
     );
   });
 

@@ -2,6 +2,14 @@
 
 All notable changes to Ansible Flow Server.
 
+## Unreleased
+
+### Fixed
+
+- On a run's page and an action's settings page, the menu's workspace switcher showed the first workspace instead of the one the run or action belongs to; it shows theirs, as the breadcrumb does.
+- A debug run stopped while paused where hosts could not be reached said "4 hosts failed" in its status line; it says they were unreachable, as the run's head does.
+- A step-by-step run's bar counted pause points that only log a message among the pause points Continue runs on to; they never pause, so they are left out, and with only those it says Continue runs to the end.
+
 ## 1.2.0 — A debugger, secret providers, event streaming, and pages arranged as an inbox and a workbench
 
 Carries Ansible Flow Designer 1.2.0.

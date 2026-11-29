@@ -33,6 +33,7 @@ import { LaunchConfigEdit, LaunchConfigPage } from './launch';
 import { LibraryPage } from './library';
 import { NotificationsPage } from './notifications';
 import { AdminOnly, NotFound, ProjectPage, Workspace, Workspaces } from './pages';
+import { useSaidWorkspace } from './pageWorkspace';
 import { GroupPage, PeoplePage, UserPage } from './people';
 import { Link, match, navigate, usePath } from './router';
 import { RunPage, RunsPage } from './runs';
@@ -546,8 +547,10 @@ function Side({
     firstPath.current = '';
     soon();
   }, [path]);
+  // AFS-296: a page outside /w/ (a run's, an action's settings) says the workspace it belongs to.
+  const said = useSaidWorkspace();
   // A workspace made or renamed since: the list reads again when one it lacks is opened.
-  const here = /^\/w\/([^/]+)/.exec(path)?.[1];
+  const here = /^\/w\/([^/]+)/.exec(path)?.[1] ?? said;
   const known = workspaces.data?.some((w) => w.key === here);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reads again only for a new workspace
   useEffect(() => {
