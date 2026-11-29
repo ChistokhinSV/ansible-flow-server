@@ -178,6 +178,10 @@ for (const [width, height] of SIZES)
       const canvas = page.frameLocator('iframe.flow-frame').locator('.afd-center');
       // Attached, not visible: squeezed to no width is what is looked for.
       if (name.startsWith('flow')) await expect(canvas).toBeAttached({ timeout: 45_000 });
+      // AFS-201: the action's Values come after its configuration and the access are read: the
+      // fields that change them are looked at too.
+      if (name === 'actionEdit')
+        await expect(page.locator('.action-values .actions')).toBeVisible({ timeout: 45_000 });
       // Lists and chips that come after the first answer.
       await page.waitForTimeout(600);
       if (shots) {

@@ -2,7 +2,7 @@
 // page (cards), an action's short form (only what it asks, what will happen in words, Run), and
 // the plain progress view of a run of it. No canvas, no YAML, no Ansible words. And the action's
 // settings, links and grants (AFS-201: on its own page, /actions/<id>/edit).
-import { type FormEvent, useEffect, useId, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'react';
 import { actionEditAddress } from '../server/actions/types';
 import { ActionLinks, ValueLink } from './actionLinks';
 import {
@@ -795,6 +795,7 @@ export function ConfigActionSection({
   inputs,
   workspace,
   onChange,
+  values,
 }: {
   config: string;
   name: string;
@@ -804,6 +805,8 @@ export function ConfigActionSection({
   workspace?: string;
   /** AFS-254: told when the action is saved or removed (the page's heading names it). */
   onChange?: () => void;
+  /** AFS-201: the action's Values, shown under its Settings once it is an action. */
+  values?: (action: Action) => ReactNode;
 }) {
   const id = useId();
   // AFS-254: typing not saved yet is asked about before the page is left, as on other forms.
@@ -931,8 +934,6 @@ export function ConfigActionSection({
 
   if (!state.data) return <Loading state={state} />;
   if (!manage && !action) return null;
-  // AFS-201: the values the inputs it does not ask run with (the configuration's).
-  const fixed = inputs.filter((i) => !action?.asked.some((a) => a.name === i.name));
   const hostList = (n: string) => inputs.find((i) => i.name === n)?.type === 'host_list';
   /** A host list's line under Hosts: what narrows it, or how many it takes, or its start. */
   const hostLine = (a: Action['asked'][number]) =>
@@ -979,26 +980,6 @@ export function ConfigActionSection({
                   : 'nothing'}
               </dd>
             </div>
-            {fixed.length > 0 && (
-              <div>
-                <dt>Runs with</dt>
-                <dd>
-                  {fixed.map((i, n) => (
-                    <span key={i.name}>
-                      {n > 0 && ', '}
-                      <code>{i.name}</code>{' '}
-                      {i.secret ? (
-                        <span className="muted">(secret, the configuration's)</span>
-                      ) : i.text ? (
-                        `= ${i.text.length > 60 ? `${i.text.slice(0, 60)}…` : i.text}`
-                      ) : (
-                        <span className="muted">(empty)</span>
-                      )}
-                    </span>
-                  ))}
-                </dd>
-              </div>
-            )}
             <div>
               <dt>Runs</dt>
               <dd>
@@ -1312,6 +1293,8 @@ export function ConfigActionSection({
           </form>
         )}
       </section>
+      {/* AFS-201 (ADR-0040 §5): every input's value, changed in place (Runs with, before). */}
+      {action && !editing && values?.(action)}
       {action && manage && (
         <section className="panel" aria-labelledby={`${id}-links`}>
           <h2 id={`${id}-links`}>Links</h2>

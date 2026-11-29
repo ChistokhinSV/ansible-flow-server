@@ -3,6 +3,7 @@
 // too), who may run it. Changed by rw on its workspace; who may see its flow reads them. The launch
 // configuration's Settings keep one line that leads here.
 import { ActionRefused, actionEditAddress, ConfigActionSection, sentence } from './actions';
+import { ActionValues } from './actionValues';
 import { ApiError, api } from './api';
 import { usePageWorkspace } from './pageWorkspace';
 import { Link } from './router';
@@ -80,6 +81,15 @@ export function ActionEditPage({ id }: { id: string }) {
           inputs={form.data?.fields ?? []}
           workspace={place.workspaceKey}
           onChange={state.reload}
+          values={(a) => (
+            <ActionValues
+              config={id}
+              configName={place.configName}
+              configPage={configAddress(place.workspaceKey, place.projectKey, id)}
+              action={a}
+              inputs={form.data?.fields ?? []}
+            />
+          )}
         />
       )}
       {!form.data && !form.error && <Loading state={form} />}

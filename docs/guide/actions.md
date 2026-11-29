@@ -22,6 +22,14 @@ configuration's ID):
   - Constrain inputs with comma-separated **Choices**, or restrict a host list to **Only hosts of
     group** (choices and a group cannot be combined) and cap **How many hosts** (_one host_, _up to
     N_, or _any number_). Asked host lists start empty unless you set **Starts with**.
+- **Values** (under Settings, once it is an action): every input of the flow in one list. What the
+  action asks is shown as runners see it (label, help, choices, group, how many hosts). What it
+  does not ask runs with the launch configuration's start values, and you change them right here,
+  with the same fields as the launch form, then **Save values** (or **Discard**). They are one set
+  of values in two places: saving here changes the configuration's start values too. Changing them
+  needs `rw` on the flow; otherwise the list is read-only. A secret input is never kept in a launch
+  configuration: the list says so, and a [credential](credentials.md) gives it. The audit log names
+  the inputs changed, never their values.
 - **Mode and confirmation**: fix whether the action runs as **Check** or **Real**, and whether
   **Run** asks to confirm first. Actions never run step by step, while [approvals](approvals.md) in
   the flow still wait for authorized approvers as usual.

@@ -5094,6 +5094,40 @@ button.rail-item:hover:not(:disabled) {
   font-size: 10px;
   line-height: 15px;
 }
+/* AFS-201 (ADR-0040 §5): an action's Values: what it asks, then what it runs with. */
+.action-values .values-head {
+  margin: 1rem 0 0.4rem;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.action-values .values-asked .badge {
+  margin-right: 4px;
+}
+/* A name and its words in two columns, each row's pair in the grid's own two columns. */
+.action-values .facts > div {
+  display: contents;
+}
+.action-values .facts dt {
+  max-width: 14rem;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .action-values .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .action-values .facts dd + dt {
+    margin-top: 0.4rem;
+  }
+}
+.action-values [data-secret] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 /* AFS-226 (ADR-0040 §4): a dot where something waits for you. It ripples (two rings, 1.6 s,
    three times) when something new comes, then stays still; with reduced motion it is always still. */
 :root {

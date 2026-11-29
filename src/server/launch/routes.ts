@@ -337,7 +337,19 @@ export function registerLaunch(
       // AFS-187: a refused change names the fields it asked to change, not every field sent.
       request.auditDetail = { changed: changedKeys(request.body, before, request.body) };
       const changed = await configs.update(request.params.id, request.body);
-      request.auditDetail = { changed: changedKeys(request.body, before, changed) };
+      // AFS-201: which start values changed, by input name (an action's Values save here too);
+      // never their values.
+      const inputs = request.body.inputs
+        ? changedKeys(
+            { ...before?.inputs, ...changed.inputs },
+            before?.inputs ?? {},
+            changed.inputs,
+          ).sort()
+        : [];
+      request.auditDetail = {
+        changed: changedKeys(request.body, before, changed),
+        ...(inputs.length ? { inputs } : {}),
+      };
       request.log.info(
         { by: me.login, config: changed.name, changed: Object.keys(request.body) },
         'Launch configuration changed',
