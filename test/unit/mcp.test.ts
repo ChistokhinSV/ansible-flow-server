@@ -336,6 +336,104 @@ for (const [name, config] of databases) {
       expect(entry).toMatchObject({ source: 'mcp', actor: { login: 'omar' } });
     });
 
+    // AFS-276 (ADR-0040 §6): what needs the token's owner, as GET /api/v1/inbox says it.
+    it('inbox: what needs each person, with links and what they may do, within the token’s workspace', async () => {
+      const names = (t: { tools: { name: string; annotations?: { readOnlyHint?: boolean } }[] }) =>
+        t.tools.find((x) => x.name === 'inbox');
+      // Listed for every token, a read-only one too, and said to change nothing.
+      expect(names(await (await agent(tokens.omarReads as string)).listTools())).toMatchObject({
+        annotations: { readOnlyHint: true },
+      });
+      // dana's run waits at an approval omar may decide.
+      const dana = await agent(tokens.dana as string);
+      const { run } = await json(dana, 'run_launch', { config: configId });
+      let job = await queue.claim('w');
+      while (job && job.run.id !== run) job = await queue.claim('w');
+      await queue.wait(run, job?.token as string);
+      await openGate(db(), {
+        run,
+        node: {
+          id: '01JCRBN0000000000000000003',
+          key: 'change-approval',
+          title: 'Approve the change',
+        },
+        segment: 'start',
+        carried: {},
+      });
+      const omar = await call(await agent(tokens.omarReads as string), 'inbox');
+      expect(omar.isError).toBe(false);
+      expect(omar.text).toMatch(/^1 item needs you \(1 approval\)\./);
+      const line = omar.text.split('\n').find((l) => l.includes(run)) ?? '';
+      expect(line).toContain('[net] Approval at step "Approve the change"');
+      expect(line).toContain('launched by dana');
+      expect(line).toContain(`${url}/runs/${run}`);
+      expect(line).toContain('You may: review and decide it');
+      // dana launched it: hers waits for someone else, said apart and not counted.
+      const hers = (await call(dana, 'inbox')).text;
+      expect(hers).toContain('Your runs that wait for someone else:');
+      expect(hers).toContain(`[net] Your run Engine test · approval segments #`);
+
+      // rita reads net: her failed run there is hers to open, not to run again.
+      const row = await db()
+        .selectFrom('run')
+        .selectAll()
+        .where('id', '=', run)
+        .executeTakeFirstOrThrow();
+      const at = new Date().toISOString();
+      await db()
+        .insertInto('run')
+        .values({
+          ...row,
+          id: 'mcp-rita-failed',
+          number: 9001,
+          config_id: null,
+          config_name: null,
+          flow_file: 'flows/other.flow.yaml',
+          flow_name: 'Other change',
+          requested_by: ids.rita as string,
+          requested_login: 'rita',
+          state: 'failed',
+          error: 'fw-edge-01 did not answer',
+          created_at: at,
+          updated_at: at,
+          ended_at: at,
+        })
+        .execute();
+      const rita = await agent(tokens.rita as string);
+      const failed = (await call(rita, 'inbox', { workspace: 'net' })).text;
+      expect(failed).toContain(
+        '[net] Your run Other change #9001 (run mcp-rita-failed, check) failed: fw-edge-01 did not answer.',
+      );
+      expect(failed).toContain(`${url}/runs/mcp-rita-failed`);
+      expect(failed).toMatch(/You may: open it\.$/m);
+      // Marked read, it is left out; asked for, it is said as read.
+      await fetch(`${url}/api/v1/inbox/read`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${tokens.rita}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ items: [{ kind: 'failed', id: 'mcp-rita-failed' }] }),
+      });
+      expect((await call(rita, 'inbox')).text).toBe('Nothing needs you.');
+      expect((await call(rita, 'inbox', { read: true })).text).toContain(
+        '(read) Your run Other change',
+      );
+
+      // A token made for lab: lab only. Another key is out of its scope; an unknown one is not there.
+      const ritaLab = await agent(tokens.ritaLab as string);
+      expect((await call(ritaLab, 'inbox', { read: true })).text).toBe('Nothing needs you.');
+      expect(await call(ritaLab, 'inbox', { workspace: 'net' })).toEqual({
+        isError: true,
+        text: 'Refused (403): This token is for one workspace: it cannot reach this',
+      });
+      expect(await call(rita, 'inbox', { workspace: 'nowhere' })).toEqual({
+        isError: true,
+        text: 'Refused (404): There is no workspace nowhere',
+      });
+      // The API's rule for since: at most 7 days back.
+      const old = await call(rita, 'inbox', { since: '2000-01-01T00:00:00Z' });
+      expect(old).toMatchObject({ isError: true });
+      expect(old.text).toContain('since is at most 7 days back');
+    });
+
     it('a request from outside cannot pass for the MCP tools', async () => {
       await fetch(`${url}/api/v1/runs?limit=1`, {
         headers: { authorization: `Bearer ${tokens.dana}`, 'x-afs-mcp': 'guessed' },

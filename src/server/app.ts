@@ -259,7 +259,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   if (deps.projects) registerAccess(app, { db: deps.database.db });
   // AFS-24: agents, over MCP.
-  if (deps.projects) registerMcp(app, { db: deps.database.db, git: deps.projects.git });
+  if (deps.projects)
+    registerMcp(app, {
+      db: deps.database.db,
+      git: deps.projects.git,
+      ...(deps.publicUrl ? { publicUrl: deps.publicUrl } : {}),
+    });
   if (deps.masterKey) {
     registerCredentials(app, { db: deps.database.db, key: deps.masterKey });
     // AFS-241: secret providers credentials read their secret parts from.
