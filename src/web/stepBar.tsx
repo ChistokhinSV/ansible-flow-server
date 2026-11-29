@@ -2,7 +2,14 @@
 // small): where it is paused and how many hosts wait, and Step, Continue, Pause, Stop.
 // AFS-205: the same bar as the canvas's: "Running X…" with Pause once it goes on, the hosts that
 // wait, the pause points and whose they are, who may go on, keys (F10, F8), and the focus kept.
-import { pointNode, type RunStep, type StepCommand } from '@ansible-flow/core/run/step';
+import { pointHow } from '@ansible-flow/core/run/debug';
+import {
+  type PausePoint,
+  type PointSpec,
+  pointNode,
+  type RunStep,
+  type StepCommand,
+} from '@ansible-flow/core/run/step';
 import { useEffect, useRef, useState } from 'react';
 import { api, type Run } from './api';
 import { ask } from './confirm';
@@ -89,6 +96,20 @@ export function pointWords(
   return by && by !== run.requestedBy.login
     ? `a pause point set by ${by}`
     : `${launcher}'s pause point`;
+}
+
+/**
+ * AFS-298: the pause points that pause the run, by node id: a log point writes its message and
+ * never pauses, so it is left out (the view's points with their settings, else the record's).
+ */
+export function pausingPoints(
+  run: Pick<Run, 'step'>,
+  step: Pick<ShownStep, 'points' | 'settings'> | undefined,
+): string[] {
+  const specs: PointSpec[] = step?.points?.length
+    ? step.points.map((id) => (step.settings ?? []).find((p: PausePoint) => p.node === id) ?? id)
+    : (run.step?.points ?? []);
+  return specs.filter((p) => pointHow(p) !== 'log').map(pointNode);
 }
 
 export function RunStepBar({
@@ -185,7 +206,7 @@ export function RunStepBar({
   );
   const pause = step?.paused;
   const point = pointWords(run, step, launcher);
-  const pointIds = (step?.points?.length ? step.points : (run.step?.points ?? [])).map(pointNode);
+  const pointIds = pausingPoints(run, step);
   const points = pointIds.length;
   // AFS-258: the pause points still ahead: paused at the only one, Continue runs to the end.
   const ahead = pointIds.filter((id) => id !== pause?.node).length;
