@@ -47,7 +47,9 @@ top right to narrow to one workspace via `?workspace=<key>`):
 
 - **Quick search** (`/` or `Ctrl+K`, works even when the flow canvas is focused): jump to
   workspaces, projects, flows, launch configurations, runs (including `#12` by number),
-  environments, actions, settings pages, and (for administrators) people and groups.
+  environments, actions, settings pages, **Help**, the **User guide**, **Access tokens**, and (for
+  administrators) people and groups. Results whose name starts with or contains what you typed come
+  first, before those that match only by other words.
 - **Contextual help**: click **Help** (or **?** on compact headers) on any page to open its guide
   section in a new tab. Everything in `/help/guide/` and `/docs/api` is served locally by the server
   with no internet dependency; external links note where they open.

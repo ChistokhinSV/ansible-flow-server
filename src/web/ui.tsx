@@ -60,6 +60,16 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
 }
 
 /** What a page shows while it has nothing yet, or instead of it when loading failed. */
+/**
+ * AFS-289 (AFS-152): "ask an administrator", with who they are: the first three by name, as
+ * Home says it. Nothing while they are read, or when there are none to name.
+ */
+export function AdminNames() {
+  const mine = useLoad(api.myAccess, []);
+  const names = mine.data?.administrators ?? [];
+  return names.length ? <span data-admin-names> ({names.slice(0, 3).join(', ')})</span> : null;
+}
+
 export function Loading({
   state,
 }: {

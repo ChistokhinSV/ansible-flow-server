@@ -20,6 +20,14 @@ const PAGES: { title: string; words: string; to: string; admin?: boolean }[] = [
     words: 'my account profile email password tokens settings',
     to: '/account',
   },
+  // AFS-289: the tokens page, Help and the guide are found by their names too.
+  {
+    title: 'Access tokens',
+    words: 'access tokens api token mcp automation',
+    to: '/account/tokens',
+  },
+  { title: 'Help', words: 'help documentation how to', to: '/help' },
+  { title: 'User guide', words: 'guide user documentation manual docs', to: '/help/guide' },
   { title: 'API reference', words: 'api reference openapi docs', to: '/docs/api' },
   {
     title: 'People and groups',
@@ -83,6 +91,26 @@ export function pagesFor(question: string, admin: boolean): Hit[] {
   ).map((p) => ({ kind: 'page' as const, title: p.title, detail: 'page', to: p.to }));
 }
 
+/**
+ * AFS-289: what is named by the question comes first: a title that starts with it, then one that
+ * has its words, then what only matches by other words ("sw" lists sw-edge-01 before My account,
+ * whose words have "password"). The order within each is kept.
+ */
+export function ranked(question: string, hits: Hit[]): Hit[] {
+  const q = question.toLowerCase();
+  const ws = q.split(/\s+/).filter(Boolean);
+  const rank = (h: Hit) => {
+    const title = h.title.toLowerCase();
+    if (title.startsWith(q)) return 0;
+    if (ws.every((w) => title.includes(w))) return 1;
+    return 2;
+  };
+  return hits
+    .map((h, i) => ({ h, i, r: rank(h) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.h);
+}
+
 export function SearchBox({ me }: { me: User }) {
   const [q, setQ] = useState('');
   const [answer, setAnswer] = useState<{ q: string; hits: Hit[] }>({ q: '', hits: [] });
@@ -143,13 +171,16 @@ export function SearchBox({ me }: { me: User }) {
       api.search(question).then(
         (found) => {
           if (!current) return;
-          setAnswer({ q: question, hits: [...pagesFor(question, me.admin), ...found] });
+          setAnswer({
+            q: question,
+            hits: ranked(question, [...pagesFor(question, me.admin), ...found]),
+          });
           setActive(-1);
           setBusy(false);
         },
         () => {
           if (!current) return;
-          setAnswer({ q: question, hits: pagesFor(question, me.admin) });
+          setAnswer({ q: question, hits: ranked(question, pagesFor(question, me.admin)) });
           setBusy(false);
         },
       );

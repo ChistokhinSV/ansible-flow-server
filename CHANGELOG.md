@@ -57,6 +57,8 @@ Carries Ansible Flow Designer 1.2.0-rc.7.
 - A run's page is quieter: its header has the run, Run again and a **More** menu (All runs, the output as text). What ran, its inputs, hosts, outputs and approvals are in the **Details** view of the side bar, the output in the panel's **Terminal**, and why a host failed in **Problems**. On a phone the page has the tabs Flow, Details (or Debug) and Output (or Console).
 - A run's approval card says the run's inputs, as the Approvals page does, and says when an approval has no time limit. Who may not decide reads that only people given **Approve** on the flow or its workspace decide it; a rejection says the hosts "do not go on".
 - On a launch configuration's **Launch** tab, **Pause before the first step** sits beside **Debug**, the only button it changes.
+- Search finds **Help**, the **User guide** and **Access tokens**, and lists what is named by what you typed first ("sw" no longer starts with My account).
+- Where you are told to ask an administrator, they are named; "Runs start from a launch configuration" links to where those are.
 
 ### Fixed
 
@@ -173,6 +175,8 @@ Carries Ansible Flow Designer 1.2.0-rc.7.
 - **Server**: the **Default image** row, when no environment is the default, links to the guide and says how to choose one.
 - An environment's collection search shows its results counted, in a box of their own that scrolls and closes.
 - **Secret providers**: the **Test the provider** fields line up, and **Test** keeps its distance from **Change** and **Remove**.
+- Deleting a workspace takes it out of the menu's workspace switcher at once.
+- Your name at the foot of the menu has room to show in full (it was cut as "Dana Whit…").
 
 ### Changed
 

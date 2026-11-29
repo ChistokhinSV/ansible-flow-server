@@ -892,6 +892,35 @@ describe('signed in', () => {
     expect(calls.filter((c) => c.includes('/pushes'))).toEqual([]);
   });
 
+  it('AFS-289: who to ask is named where access is missing', async () => {
+    const file = 'flows/os-upgrade.flow.yaml';
+    routes = {
+      ...signedInAs(omar),
+      'GET /workspaces/network/projects': () => ({ body: [{ ...edge, gitUrl: undefined }] }),
+      'GET /projects/p1/access': () => ({
+        body: {
+          admin: false,
+          workspace: null,
+          approve: false,
+          flows: { [file]: 'ro' },
+          flowOnly: true,
+        },
+      }),
+      'GET /session/access': () => ({
+        body: { admin: false, administrators: ['Dana Whitfield'], workspaces: [] },
+      }),
+      'GET /projects/p1/flows': () => ({
+        body: { commit: edge.commit, flows: [{ file, key: 'os-upgrade', name: 'OS upgrade' }] },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/network/edge/branches');
+    render(<App />);
+    const said = await screen.findByText(/You see only the flows you were given here/);
+    await waitFor(() =>
+      expect(said.textContent).toMatch(/ask an administrator \(Dana Whitfield\) for it/),
+    );
+  });
+
   it('a workspace tab typed without its dash goes to the tab (AFS-206)', async () => {
     routes = { ...signedInAs(dana) };
     window.history.replaceState(null, '', '/w/network/access');

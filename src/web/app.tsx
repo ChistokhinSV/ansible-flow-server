@@ -16,7 +16,7 @@ import { Account } from './account';
 import { ActionEditPage } from './actionEdit';
 import { ActionLinkPage } from './actionLinks';
 import { ActionPage, ActionRunPage, ActionsPage } from './actions';
-import { ApiError, api, setSignedOutHandler, type User } from './api';
+import { ApiError, api, setSignedOutHandler, type User, WORKSPACES_CHANGED } from './api';
 import { ApiDocs } from './apiPage';
 import { APPROVALS_CHANGED, ApprovalsPage } from './approvals';
 import { AuditPage } from './audit';
@@ -553,6 +553,12 @@ function Side({
   useEffect(() => {
     if (here && workspaces.data && !known) workspaces.reload();
   }, [here]);
+  // AFS-289: and when one is made or deleted on a page.
+  useEffect(() => {
+    const again = () => workspaces.reload();
+    window.addEventListener(WORKSPACES_CHANGED, again);
+    return () => window.removeEventListener(WORKSPACES_CHANGED, again);
+  }, [workspaces.reload]);
   // The menu folds away on a phone once a page is picked.
   // biome-ignore lint/correctness/useExhaustiveDependencies: closes on every new page
   useEffect(() => setOpen(false), [path]);

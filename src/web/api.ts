@@ -336,6 +336,16 @@ export interface RunsFilter {
   before?: string;
 }
 
+/**
+ * AFS-289: a workspace made or deleted here: the menu's workspace switcher reads its list again
+ * (it read it again only for a workspace it did not know, so a deleted one stayed in it).
+ */
+export const WORKSPACES_CHANGED = 'afs-workspaces-changed';
+const workspacesChanged = <T>(answer: T): T => {
+  window.dispatchEvent(new Event(WORKSPACES_CHANGED));
+  return answer;
+};
+
 export const api = {
   meta: () => call<Meta>('GET', '/meta'),
   setupNeeded: () => call<{ needed: boolean }>('GET', '/setup'),
@@ -362,7 +372,7 @@ export const api = {
       `/workspaces/${encodeURIComponent(key)}`,
     ),
   addWorkspace: (input: { key: string; name: string; description?: string }) =>
-    call<Workspace>('POST', '/workspaces', input),
+    call<Workspace>('POST', '/workspaces', input).then(workspacesChanged),
   projects: (workspace: string) => {
     // AFS-195: a page and its breadcrumb ask at the same moment: one request, one answer (and
     // one refusal in the console for a project not shared).
@@ -743,7 +753,8 @@ export const api = {
     call<void>('DELETE', `/launch-configs/${encodeURIComponent(id)}`),
   /** AFS-100: administrators delete a project (refused while its runs go) or an empty workspace. */
   deleteProject: (id: string) => call<void>('DELETE', `/projects/${encodeURIComponent(id)}`),
-  deleteWorkspace: (id: string) => call<void>('DELETE', `/workspaces/${encodeURIComponent(id)}`),
+  deleteWorkspace: (id: string) =>
+    call<void>('DELETE', `/workspaces/${encodeURIComponent(id)}`).then(workspacesChanged),
   launchForm: (id: string, query: { mode?: string; ref?: string; commit?: string } = {}) =>
     call<LaunchForm>('GET', `/launch-configs/${encodeURIComponent(id)}/form?${queryOf(query)}`),
   checkLaunch: (id: string, request: LaunchRequest) =>

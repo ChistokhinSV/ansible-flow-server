@@ -3,6 +3,7 @@
 // Access in that workspace; the Server page; and an action-only person's menu.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../src/web/api';
 import { App } from '../../src/web/app';
 import { APPROVALS_CHANGED } from '../../src/web/approvals';
 import { navigate } from '../../src/web/router';
@@ -103,6 +104,29 @@ describe('the side menu', () => {
     expect(
       await screen.findByRole('button', { name: 'Workspace: Network team, change' }),
     ).toBeTruthy();
+  });
+
+  it('AFS-289: a workspace deleted leaves the switcher at once', async () => {
+    let list = [net, lab];
+    routes = {
+      ...as(dana),
+      'GET /workspaces': () => ({ body: list }),
+      'DELETE /workspaces/w2': () => {
+        list = [net];
+        return { status: 204 };
+      },
+    };
+    window.localStorage.setItem('afs.workspace', 'lab');
+    window.history.replaceState(null, '', '/workspaces');
+    render(<App />);
+    await screen.findByRole('button', { name: 'Workspace: Lab, change' });
+    await act(async () => {
+      await api.deleteWorkspace('w2');
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Workspace: Network team, change' }));
+    const items = within(await screen.findByRole('menu')).getAllByRole('menuitemradio');
+    expect(items.map((i) => i.textContent)).not.toContain('Lab');
+    expect(items.some((i) => /Lab/.test(i.textContent ?? ''))).toBe(false);
   });
 
   it('a workspace page sets the switcher, and Govern’s Access follows it', async () => {

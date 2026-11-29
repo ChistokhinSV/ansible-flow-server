@@ -30,6 +30,7 @@ import { LaunchConfigsSection } from './launch';
 import { Link, navigate } from './router';
 import { RunList, RunWords } from './runs';
 import {
+  AdminNames,
   Breadcrumb,
   Copyable,
   Field,
@@ -101,9 +102,14 @@ export function Workspaces({ me }: { me: User }) {
       <Loading state={list} />
       {list.data?.length === 0 && (
         <p className="empty">
-          {me.admin
-            ? 'No workspace yet. Add the first one.'
-            : 'You have no access to a workspace yet: ask an administrator for it.'}
+          {me.admin ? (
+            'No workspace yet. Add the first one.'
+          ) : (
+            <>
+              You have no access to a workspace yet: ask an administrator
+              <AdminNames /> for it.
+            </>
+          )}
         </p>
       )}
       <ul className="cards">
@@ -1677,7 +1683,7 @@ export function ProjectPage({
         <p className="empty">
           You see only the flows you were given here and their runs. The project's files, history,
           branches and settings are for who has access to the whole workspace: ask an administrator
-          for it.
+          <AdminNames /> for it.
         </p>
       )}
 
@@ -1764,9 +1770,15 @@ export function ProjectPage({
           {runs.data?.length === 0 && (
             <p className="empty">
               {/* AFS-152: where runs start, only to who may start one. */}
-              {launchesInProject(access)
-                ? 'No run yet. Runs start from a launch configuration.'
-                : 'No run yet.'}
+              {/* AFS-289: and where those are, a link. */}
+              {launchesInProject(access) ? (
+                <>
+                  No run yet. Runs start from a{' '}
+                  <Link to={`/w/${workspace}/${key}`}>launch configuration</Link> on the Overview.
+                </>
+              ) : (
+                'No run yet.'
+              )}
             </p>
           )}
           {!!runs.data?.length && <RunList runs={runs.data} me={me} />}

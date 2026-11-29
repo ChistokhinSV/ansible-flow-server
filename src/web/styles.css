@@ -5984,7 +5984,13 @@ button.switcher[aria-expanded="true"] {
   background: var(--button);
 }
 .side-end button.account-button {
+  gap: 8px;
   padding: 7px 8px;
+}
+/* AFS-289: the name has the chevron's room ("Dana Whit…" had 82 px): the button opens a menu all
+   the same (it says so to a screen reader), as its title says in full. */
+.side-end button.account-button > .icon {
+  display: none;
 }
 button.switcher > .icon,
 button.account-button > .icon {

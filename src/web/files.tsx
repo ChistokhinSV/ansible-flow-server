@@ -12,6 +12,7 @@ import { ProjectStatus } from './pages';
 import { Link, navigate } from './router';
 import { kindOf, type ThemeChoice } from './theme';
 import {
+  AdminNames,
   Breadcrumb,
   Loading,
   messageOf,
@@ -890,7 +891,8 @@ export function FilesPage({
         />
         <p className="empty">
           You see only the flows you were given here and their runs. The project's files are for who
-          has access to the whole workspace: ask an administrator for it.
+          has access to the whole workspace: ask an administrator
+          <AdminNames /> for it.
         </p>
       </>
     );

@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
+import { pagesFor, ranked } from '../../src/web/search';
 import { formatTime } from '../../src/web/ui';
 
 const dana = { id: 'u1', login: 'dana', name: 'Dana Whitfield', admin: true, groups: [] };
@@ -135,6 +136,30 @@ describe('the search field', () => {
     // One letter asks nothing.
     fireEvent.change(theirs, { target: { value: 'h' } });
     expect(asked.some((a) => a === 'GET /search?q=h')).toBe(false);
+  });
+});
+
+describe('what search finds first (AFS-289)', () => {
+  it('finds Help, the guide and Access tokens by name', () => {
+    const titles = (q: string) => pagesFor(q, false).map((h) => h.title);
+    expect(titles('help')).toContain('Help');
+    expect(titles('guide')).toEqual(['User guide']);
+    expect(titles('tokens')).toContain('Access tokens');
+  });
+
+  it('puts what the question names before what only matches other words', () => {
+    const hits = [
+      ...pagesFor('sw', false),
+      { kind: 'project', title: 'Edge switches', detail: 'Network', to: '/w/net/edge' },
+      { kind: 'flow', title: 'sw-edge-01 baseline', detail: 'Network / Edge', to: '/x' },
+    ];
+    // My account matches by its words (password), not by its title.
+    expect(hits[0]?.title).toBe('My account');
+    expect(ranked('sw', hits as never).map((h) => h.title)).toEqual([
+      'sw-edge-01 baseline',
+      'Edge switches',
+      'My account',
+    ]);
   });
 });
 

@@ -27,7 +27,17 @@ import {
 import { api, type Credential } from './api';
 import { ask } from './confirm';
 import { Link } from './router';
-import { Field, Form, Labelled, Loading, messageOf, refuse, Scroll, useLoad } from './ui';
+import {
+  AdminNames,
+  Field,
+  Form,
+  Labelled,
+  Loading,
+  messageOf,
+  refuse,
+  Scroll,
+  useLoad,
+} from './ui';
 
 /** AFS-169: the kinds' names, as the launch form and the server's messages say them. */
 export const KIND_LABEL = KIND_NAME;
@@ -718,7 +728,14 @@ export function WorkspaceCredentials({ workspace, admin }: { workspace: string; 
       {/* AFS-135: who can change that, for whoever reads it. */}
       {list.data?.length === 0 && (
         <p className="empty">
-          No credential yet.{admin ? '' : ' An administrator adds the credentials of a workspace.'}
+          No credential yet.
+          {!admin && (
+            <>
+              {' '}
+              An administrator
+              <AdminNames /> adds the credentials of a workspace.
+            </>
+          )}
         </p>
       )}
       {!!list.data?.length && (

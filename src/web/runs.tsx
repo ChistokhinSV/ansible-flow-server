@@ -672,17 +672,23 @@ export function RunsPage({ me }: { me: User }) {
       {(!fresh || list.error) && <Loading state={list} />}
       {fresh && rows?.length === 0 && !nowhere && (
         <p className="empty">
-          {mine || config || q
-            ? 'No run for these choices.'
-            : state && project
-              ? 'No run of this project in this state.'
-              : state
-                ? 'No run in this state.'
-                : project
-                  ? 'No run of this project yet.'
-                  : launchesAny(myAccess.data)
-                    ? 'No run yet. Runs start from a launch configuration of a project.'
-                    : 'No run yet.'}
+          {mine || config || q ? (
+            'No run for these choices.'
+          ) : state && project ? (
+            'No run of this project in this state.'
+          ) : state ? (
+            'No run in this state.'
+          ) : project ? (
+            'No run of this project yet.'
+          ) : launchesAny(myAccess.data) ? (
+            // AFS-289: the projects, a link.
+            <>
+              No run yet. Runs start from a launch configuration of a{' '}
+              <Link to="/workspaces">project</Link>.
+            </>
+          ) : (
+            'No run yet.'
+          )}
           {/* AFS-144: a way back from choices that leave nothing. */}
           {(state || workspace || project || mine || q) && (
             <>
