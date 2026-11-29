@@ -60,6 +60,8 @@ export interface WorkbenchState {
   panel: PanelTab;
   /** Shows a tab of the panel, unfolding the panel. */
   setPanel(tab: PanelTab): void;
+  /** AFS-284: picks the panel's tab the page opens on, leaving the panel folded if it was. */
+  pickPanel(tab: PanelTab): void;
   /** AFS-266: the panel folded to its tab strip. */
   panelOpen: boolean;
   setPanelOpen(open: boolean): void;
@@ -122,12 +124,41 @@ export function useWorkbenchState(debug: boolean): WorkbenchState {
     setSideOpen,
     panel,
     setPanel,
+    pickPanel: setPanelTab,
     panelOpen,
     setPanelOpen,
     tab,
     setTab,
   };
 }
+
+/**
+ * AFS-284: a terminal's output follows its end while it grows, unless the reader scrolled up; and
+ * lands on its end when it comes into sight (a hidden box has no height to scroll). Returns what
+ * the output's scroll event calls.
+ */
+export function useFollowEnd(
+  ref: { current: HTMLElement | null },
+  output: unknown,
+  inSight: boolean,
+): (e: { currentTarget: HTMLElement }) => void {
+  const follow = useRef(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: when the output grows or shows
+  useEffect(() => {
+    const el = ref.current;
+    if (el && inSight && follow.current) el.scrollTop = el.scrollHeight;
+  }, [output, inSight]);
+  return useCallback((e) => {
+    const el = e.currentTarget;
+    // A box out of sight scrolls to 0: that is not the reader scrolling up.
+    if (!el.clientHeight) return;
+    follow.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+  }, []);
+}
+
+/** Whether the panel's Terminal is what is in sight (a phone: its Console tab). */
+export const terminalInSight = (wb: WorkbenchState, phone: boolean) =>
+  wb.panel === 'terminal' && (phone ? wb.tab === 'panel' : wb.panelOpen);
 
 /** A run's pause points as the canvas has them: the ids, with the settings of those that have some. */
 export function pointsOf(
@@ -616,7 +647,7 @@ export function DebugWorkbench({
                 </div>
               )}
               <div
-                className="wb-panel-body"
+                className="wb-panel-body wb-terminal"
                 id="wb-panel-terminal"
                 role="tabpanel"
                 aria-labelledby="wb-panel-tab-terminal"

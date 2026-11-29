@@ -20,7 +20,7 @@ import {
 } from './api';
 import { APPROVALS_CHANGED, RunApprovals } from './approvals';
 import { ask } from './confirm';
-import { DebugKept } from './debugger';
+import { DebugKept, useNarrow } from './debugger';
 import { environmentAddress } from './environments';
 import { Missing } from './help';
 import { decidedOutcomes, quietEndOrigins } from './outputText';
@@ -44,7 +44,13 @@ import {
   WorkspaceName,
 } from './ui';
 import { stopQuestion } from './viewerRuns';
-import { DebugWorkbench, useWorkbenchState } from './workbench';
+import {
+  DebugWorkbench,
+  PHONE,
+  terminalInSight,
+  useFollowEnd,
+  useWorkbenchState,
+} from './workbench';
 
 export const ACTIVE = ['queued', 'running', 'waiting'];
 /**
@@ -802,6 +808,22 @@ export function plainWhy(text: string): string {
 }
 
 /**
+ * AFS-284: why a run ended, after the line of how its hosts went ("2 of 4 hosts did not go well: 2
+ * failed at Push baseline"). A run whose hosts failed says so in its error too ("2 of 4 hosts
+ * failed at Push baseline (Ansible ended with code 2: …)"): only what the line does not say stays,
+ * how Ansible ended.
+ */
+export function endedWhy(line: string | undefined, error: string): string {
+  if (!line) return error;
+  const hosts =
+    /^\d+ of \d+ hosts? (?:failed|could not be reached)\b.*?(?:\((Ansible ended with code .*)\))?$/s.exec(
+      error,
+    );
+  if (!hosts) return error;
+  return hosts[1] ?? '';
+}
+
+/**
  * AFS-193: Ansible's reason for a failed task, in words. A task its failed_when condition failed
  * has no message of its own: Ansible says "Unknown error"; the designer's callback says the
  * condition since 1.0.2 (older runs keep Ansible's words, explained).
@@ -1316,7 +1338,6 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const shown = useMemo(() => decidedOutcomes(quietEndOrigins(output)), [output]);
   const [busy, setBusy] = useState(false);
   const pre = useRef<HTMLPreElement>(null);
-  const follow = useRef(true);
   const below = useRef<HTMLElement>(null);
   const frameEl = useRef<HTMLIFrameElement>(null);
   const frame = useCallback(() => frameEl.current, []);
@@ -1351,7 +1372,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   // AFS-193: the workbench fits the window under whatever is above it (a notice of why the run
   // ended, targets left out): the canvas's zoom controls and the status line stay in sight.
   const body = useRef<HTMLDivElement>(null);
-  const notes = `${run?.error ?? ''}|${error ?? ''}|${run?.skippedTargets?.length ?? 0}`;
+  // AFS-284: and when the line of how the hosts went comes, after the run.
+  const notes = `${run?.error ?? ''}|${error ?? ''}|${run?.skippedTargets?.length ?? 0}|${offer?.line ?? ''}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the notes change
   useLayoutEffect(() => {
     const el = body.current;
@@ -1390,12 +1412,40 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     };
   }, [id, started, going, run?.state]);
 
-  // The output follows its end unless the reader scrolled up.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the output grows
+  // The output follows its end unless the reader scrolled up (AFS-284: the output is the box
+  // that scrolls, and it lands on its end when the Terminal comes into sight).
+  const phone = useNarrow(PHONE);
+  const onOutputScroll = useFollowEnd(pre, output, terminalInSight(wb, phone));
+
+  // AFS-284, AFS-288: a run opened after it ended opens its panel on what says how it ended: a
+  // failed run's Problems, a debug run's Terminal (its Debug Console evaluates only at a pause). A
+  // run watched to its end keeps the tab the person has.
+  const problemsFound = useMemo(
+    () =>
+      run && view
+        ? hostLines(view, run.state, run.decidedAgainst, offer?.sets).some((l) => l.why)
+        : false,
+    [run, view, offer?.sets],
+  );
+  const watchedGoing = useRef(new Set<string>());
+  if (run && !over) watchedGoing.current.add(id);
+  const opened = useRef<string>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per run, as what it needs comes
   useEffect(() => {
-    const el = pre.current;
-    if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [output]);
+    if (!run || !over || watchedGoing.current.has(id)) return;
+    if (run.state === 'failed' && problemsFound) {
+      if (opened.current === `${id}:problems`) return;
+      opened.current = `${id}:problems`;
+      wb.pickPanel('problems');
+    } else if (
+      debugRun &&
+      opened.current !== `${id}:problems` &&
+      opened.current !== `${id}:terminal`
+    ) {
+      opened.current = `${id}:terminal`;
+      wb.pickPanel('terminal');
+    }
+  }, [id, !!run, over, run?.state, problemsFound, debugRun]);
 
   // AFS-96: Show Terminal on the canvas of this page opens the panel's Terminal (the canvas asks,
   // in its frame); from elsewhere it opens this page at #output. The output is marked for a moment,
@@ -1509,7 +1559,14 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   // AFS-258: a run paused before its first step counts the hosts waiting there.
   const hostCount = lines.length || ((step ?? view?.step)?.paused?.hosts.length ?? 0);
   const whys = lines.filter((l) => l.why);
+  const listed = new Set(lines.map((l) => l.host));
+  const sameHosts =
+    !run.skippedTargets?.length &&
+    run.targets.length === listed.size &&
+    run.targets.every((t) => listed.has(t));
   const by = personOf(run.requestedBy);
+  // AFS-284: why it ended, less what the line of how its hosts went says already.
+  const why = run.error ? endedWhy(offer?.line, run.error) : '';
   // AFS-177: a step-by-step run going: paused where, and Step, Continue, Pause, Stop.
   const stepBar = !!run.step && going && run.state === 'running' && !!run.startedAt;
   // AFS-179: a debug run going has the debug toolbar and views; its launcher and administrators
@@ -1572,16 +1629,21 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           <dd>{run.number}</dd>
           <dt>Mode</dt>
           <dd>{run.mode}</dd>
-          <dt>Hosts</dt>
-          <dd>
-            {run.targets.join(', ') || 'none'}
-            {!!run.skippedTargets?.length && (
-              <span className="warn-text">
-                {' '}
-                (not in the inventory: {run.skippedTargets.join(', ')})
-              </span>
-            )}
-          </dd>
+          {/* AFS-284: the targets, unless they are the hosts listed above already. */}
+          {!sameHosts && (
+            <>
+              <dt>Targets</dt>
+              <dd>
+                {run.targets.join(', ') || 'none'}
+                {!!run.skippedTargets?.length && (
+                  <span className="warn-text">
+                    {' '}
+                    (not in the inventory: {run.skippedTargets.join(', ')})
+                  </span>
+                )}
+              </dd>
+            </>
+          )}
           <dt>Limit</dt>
           <dd data-limit>{limitWords(run) ?? (run.limit ? <code>{run.limit}</code> : 'none')}</dd>
           <dt>Inventory</dt>
@@ -1599,15 +1661,18 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
             ) : (
               'none'
             )}
+          </dd>
+          {/* AFS-284: the image on a line of its own: "none · an image" read as no image. */}
+          <dt>Image</dt>
+          <dd>
             {run.eeImage ? (
               <>
-                {' '}
-                · <code>{run.eeImage}</code>
+                <code>{run.eeImage}</code>
                 {/* AFS-163: the image came from the server's default, not the configuration. */}
                 {run.serverDefault && <span className="muted"> (the server's default)</span>}
               </>
             ) : (
-              <span className="muted"> · the server's default image</span>
+              <span className="muted">the server's default</span>
             )}
           </dd>
           <dt>Credentials</dt>
@@ -1659,14 +1724,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
         </h2>
       </div>
       {output ? (
-        <pre
-          ref={pre}
-          className="output"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            follow.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
-          }}
-        >
+        <pre ref={pre} className="output" onScroll={onOutputScroll}>
           <AnsiText text={shown} />
         </pre>
       ) : (
@@ -1829,16 +1887,16 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
                   {offer.line}
                 </span>
               )}
-              {offer?.line && run.error ? ' · ' : null}
-              {run.error && (
+              {offer?.line && why ? ' · ' : null}
+              {why && (
                 <span
                   className={run.state === 'cancelled' ? undefined : 'bad-text'}
                   role="status"
                   data-run-error
                 >
                   {run.state === 'cancelled'
-                    ? stoppedWhen(plainWhy(run.error), run.endedAt)
-                    : plainWhy(run.error)}
+                    ? stoppedWhen(plainWhy(why), run.endedAt)
+                    : plainWhy(why)}
                 </span>
               )}
             </p>

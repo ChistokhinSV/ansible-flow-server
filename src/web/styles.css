@@ -4332,6 +4332,27 @@ fieldset.copy-link h4 {
   max-height: none;
   margin: 0;
 }
+/* AFS-284: the Terminal's output is its only scroller, so following its end moves what is in
+   sight, and the sideways scrollbar of long lines stays at the bottom of the panel. */
+.wb-panel-body.wb-terminal {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.wb-terminal > .run-output {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.wb-terminal > .run-output > .section-head {
+  margin: 0;
+}
+.wb-terminal .output {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
 .wb-tabs {
   flex: none;
   display: flex;

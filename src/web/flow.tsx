@@ -15,6 +15,7 @@ import {
   type Run,
 } from './api';
 import { ask } from './confirm';
+import { useNarrow } from './debugger';
 import { changeWords, subjectOf } from './draftWords';
 import { FlowFileActions, FlowFileMenu } from './flowFiles';
 import { MissingProject } from './help';
@@ -39,7 +40,14 @@ import {
   useLoad,
   WorkspaceName,
 } from './ui';
-import { DebugWorkbench, NO_RUN, useWorkbenchState } from './workbench';
+import {
+  DebugWorkbench,
+  NO_RUN,
+  PHONE,
+  terminalInSight,
+  useFollowEnd,
+  useWorkbenchState,
+} from './workbench';
 
 /**
  * One flow on the designer's canvas, read-only. The designer is a page of its own
@@ -456,6 +464,10 @@ export function FlowPage({
     !at &&
     closed !== shownRun.id &&
     (startedHere.has(shownRun.id) || (runGoing && drivesShown));
+  // AFS-284: the debug run's output follows its end, as on the run's page.
+  const outputBox = useRef<HTMLPreElement>(null);
+  const phone = useNarrow(PHONE);
+  const onOutputScroll = useFollowEnd(outputBox, fed.output, inPlace && terminalInSight(wb, phone));
   /** Restart: the debug run again (its commit, inputs and pause points), followed here. */
   const restart =
     shownRun && !runGoing && mayStopShown
@@ -799,7 +811,7 @@ export function FlowPage({
             }
             terminal={
               fed.output ? (
-                <pre className="output wb-output">
+                <pre ref={outputBox} className="output wb-output" onScroll={onOutputScroll}>
                   <AnsiText text={decidedOutcomes(quietEndOrigins(fed.output))} />
                 </pre>
               ) : (
