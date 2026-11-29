@@ -4,6 +4,8 @@ All notable changes to Ansible Flow Server.
 
 ## Unreleased
 
+Carries Ansible Flow Designer 1.2.1-rc.1.
+
 ### Fixed
 
 - On a run's page and an action's settings page, the menu's workspace switcher showed the first workspace instead of the one the run or action belongs to; it shows theirs, as the breadcrumb does.
