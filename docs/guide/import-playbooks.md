@@ -26,6 +26,37 @@ Your existing repository layout works as-is: runs automatically load the project
 `roles/`, `templates/`, root `group_vars/` and `host_vars/`, `library/`, `module_utils/` and custom
 filter/lookup/action plugins.
 
+## From a playbook to its first check run
+
+The shortest way from a playbook to a run: on the project's **Files** tab, open the playbook and
+press **Make a flow and check it** (an empty project's **Overview** offers it for each of its
+playbooks too). It needs rw on the workspace.
+
+A sheet asks only what it cannot guess:
+
+- **Flow name**: from the playbook (`site.yml` is _Site_). The file is
+  `flows/<key>/<key>.flow.yaml`; a key that is taken gets `-2`.
+- **Inventory**: the one `ansible.cfg` names, else the repository's only inventory, preselected;
+  with several, you pick one. With none, the sheet links to **Inventory › New inventory** and stops
+  there.
+- **Credentials**: the workspace's SSH key and login credentials, or **None**. None is allowed:
+  hosts that need a password or key will be unreachable.
+- **Image**: the workspace's environment when it has exactly one, else the server's default, named.
+
+**Make it and check** then does it all in one press: it imports the playbook as the importer below
+does, commits the flow (one commit, you its author), makes the launch configuration
+_Site (check)_ in Check mode, starts a check run, and opens the run. If something after the commit
+cannot be done (an input the flow needs a value for, say), the sheet says what was made and what is
+left, with a link to finish it. Check mode changes nothing on the hosts, except tasks marked
+`check_mode: false`.
+
+Runs search the repository's top-level `roles/` and `collections/` folders, so a standard layout
+needs no `ansible.cfg` for them; an `ansible.cfg` that names its own paths still wins.
+
+**The first launch configuration of a flow** (its **Add a launch configuration**) starts as the
+project's newest one, and says so: "Same as Site (check): inventory, credentials, image". **Start
+empty** clears those fields.
+
 ## Import an Ansible playbook
 
 Once your playbooks are committed to the project:

@@ -746,6 +746,34 @@ export const ANSWERS = {
   ),
   runView: open(obj({}, {}, "The run as the canvas shows it (the designer's run view)")),
   watches: obj({ exprs: listOf(str) }, {}, "Your watch expressions on a flow (the web debugger's)"),
+  firstCheckOffer: obj(
+    {
+      branch: str,
+      commit: str,
+      playbooks: strings,
+      inventories: strings,
+      credentials: listOf(obj({ id: str, name: str, kind: str })),
+      environments: listOf(obj({ id: str, name: str })),
+      defaultImage: str,
+      flows: strings,
+    },
+    { cfgInventory: str },
+    'What a first check run of a playbook offers',
+  ),
+  firstCheck: obj(
+    {
+      flow: obj({ file: str, key: str, name: str, steps: int, notes: strings }),
+      commit: str,
+      branch: str,
+    },
+    {
+      config: obj({ id: str, name: str }),
+      run: obj({ id: str, number: int }),
+      left: strings,
+      noCredential: bool,
+    },
+    'What a first check made, and what it left',
+  ),
   runHosts: obj(
     { hosts: listOf(HOST_OUTCOME), total: int, page: int },
     { next: int, going: bool },

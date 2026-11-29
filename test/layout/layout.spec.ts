@@ -801,3 +801,29 @@ for (const [width, height] of SIZES)
     const found = await page.evaluate(look);
     expect(found, `the host lines at ${width}px`).toEqual([]);
   });
+
+// AFS-217 (ADR-0040 §7): a playbook's view offers Make a flow and check it; its sheet at the
+// window's side (the whole width on a phone) asks the name, the inventory, credentials and image.
+for (const [width, height] of SIZES)
+  test(`the first-check sheet at ${width}px${height === 720 ? ` x ${height}` : ''}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${stack.base}/w/network/edge/files?path=site.yml`);
+    const offer = page.locator('[data-first-check]');
+    await expect(offer).toBeVisible({ timeout: 45_000 });
+    await offer.click();
+    const sheet = page.locator('dialog.fc-sheet');
+    await expect(sheet).toBeVisible();
+    await expect(sheet.locator('[data-first-check-go]')).toBeVisible();
+    await page.waitForTimeout(300);
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: join(shots, `first-check-${width}x${height}.png`) });
+    }
+    const found = await page.evaluate(look);
+    const box = await sheet.boundingBox();
+    if (!box || box.x < -1 || box.x + box.width > width + 1)
+      found.push(`the sheet is off the window: ${JSON.stringify(box)}`);
+    expect(found, `the first-check sheet at ${width}px`).toEqual([]);
+  });

@@ -72,6 +72,9 @@ export const ACTIONS: Record<string, Action> = {
     id: at(),
     self: true,
   },
+
+  // AFS-217: a playbook to a flow, a launch configuration and a check run, in one press.
+  'POST /api/v1/projects/:id/first-check': { action: 'project.first-check', id: at() },
   'POST /api/v1/drafts/:id/save': { action: 'draft.save', id: at() },
   // AFS-202: a preview changes nothing: the route records its own entry when it saves.
   'POST /api/v1/drafts/:id/save-to-library': { action: 'library.save', id: at(), self: true },

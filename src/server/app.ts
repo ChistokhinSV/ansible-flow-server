@@ -18,6 +18,8 @@ import { registerStartFrom } from './drafts/startFromRoutes';
 import { registerFlowChecks } from './environments/checkRoutes';
 import type { Environments } from './environments/environments';
 import { registerEnvironments } from './environments/routes';
+import { DEFAULT_EE_IMAGE, serverDefault } from './environments/serverDefault';
+import { registerFirstCheck } from './firstCheck/routes';
 import { registerInbox } from './inbox/routes';
 import { registerInventory } from './inventory/routes';
 import { LaunchConfigs } from './launch/configs';
@@ -258,6 +260,20 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         queue: deps.runs,
         ...(deps.stepTimeoutMinutes ? { stepTimeoutMinutes: deps.stepTimeoutMinutes } : {}),
       });
+    // AFS-217: from a playbook to the first check run in one press.
+    registerFirstCheck(app, {
+      db: deps.database.db,
+      git: deps.projects.git,
+      sync: deps.projects.sync,
+      ...(deps.runs ? { queue: deps.runs } : {}),
+      defaultImage: async () =>
+        (
+          await serverDefault(
+            deps.database.db,
+            deps.environments?.configuredImage ?? DEFAULT_EE_IMAGE,
+          )
+        ).image,
+    });
     // AFS-213: one plain line per host of a run that ended.
     if (deps.runs) registerRunHosts(app, { git: deps.projects.git, queue: deps.runs });
     // AFS-175: actions: approved launches for people who do not read flows.

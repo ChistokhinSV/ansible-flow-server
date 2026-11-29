@@ -922,6 +922,22 @@ export const ROUTES: Record<string, RouteDoc> = {
   )(
     "What Run again offers: the run's hosts in sets (failed, unreachable, stopped, handled, notOk) with the step each went wrong at, the outcome line, what a host limit changes in the flow (`risks`), and its approvals",
   ),
+  'GET /api/v1/projects/:id/first-check': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "What a first check run of a playbook offers on a branch (`branch`, else the project's): the branch's playbooks, the repository's inventories (`cfgInventory`: the one ansible.cfg names), the workspace's machine credentials and environments, the image a run gets without one, and the flow files there are",
+    json(ANSWERS.firstCheckOffer),
+  ),
+  'POST /api/v1/projects/:id/first-check': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    'From a playbook to its first check run in one press: imports `playbook`, commits flows/<key>/<key>.flow.yaml on `branch` (one commit, you its author; a key that is taken gets -2), makes the launch configuration "<name> (check)" in Check mode with `inventory`, `credentials` (none is allowed: hosts that need one are unreachable) and `environment`, and queues a check run. What fails after the commit is said in `left`, with what was made. 404 for a file that is not a playbook of the branch',
+    json(ANSWERS.firstCheck, 201),
+  ),
   'GET /api/v1/runs/:id/hosts': S(
     'Runs',
     'signed in',
@@ -1541,6 +1557,9 @@ const NEEDS: Record<string, Who> = {
   'PUT /api/v1/projects/:id/watches': 'operator',
   'GET /api/v1/runs/:id/relaunch': 'ro',
   'GET /api/v1/runs/:id/hosts': 'ro',
+  // AFS-217: a first check writes a commit and makes a launch configuration.
+  'GET /api/v1/projects/:id/first-check': 'rw on the workspace',
+  'POST /api/v1/projects/:id/first-check': 'rw on the workspace',
   // AFS-240: another branch or commit than its configuration names, a dev run, and a debug run
   // need rw on the flow: checked by the handler.
   'POST /api/v1/runs/:id/relaunch': 'operator',
