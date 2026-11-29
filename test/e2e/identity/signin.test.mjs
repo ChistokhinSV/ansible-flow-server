@@ -189,8 +189,11 @@ test('OIDC: sign-in gives the mapped groups and administrator', async () => {
 
 test('OIDC: a group added by hand stays; what the provider stops saying is taken back', async () => {
   const sam = await userId('sam.reyes');
-  await userId('lee.okafor');
+  const lee = await userId('lee.okafor');
   await api('PUT', `/api/v1/groups/${made.groups['e2e-by-hand']}/members`, { users: [sam] });
+  // AFS-283: saving a mapped group's members by hand keeps them the provider's, so the provider
+  // can still take them back below.
+  await api('PUT', `/api/v1/groups/${made.groups['e2e-net-ops']}/members`, { users: [sam, lee] });
   const p = await api('GET', `/api/v1/admin/oidc-providers/${made.provider}`);
   await api('PATCH', `/api/v1/admin/oidc-providers/${made.provider}`, {
     mappings: p.mappings.filter((m) => m.value !== 'net-ops'),
