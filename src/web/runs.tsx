@@ -1578,7 +1578,11 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
 
   const details = (
     <div className="run-side" data-run-details>
-      <RunApprovals run={run.id} changed={`${run.state}|${run.attempts}|${run.endedAt ?? ''}`} />
+      <RunApprovals
+        run={run.id}
+        changed={`${run.state}|${run.attempts}|${run.endedAt ?? ''}`}
+        inputs={run.inputs}
+      />
       <Hosts run={run.id} lines={lines} />
       {view?.summary?.outputs || view?.summary?.outputsTooLarge ? (
         <Outputs summary={view.summary} />

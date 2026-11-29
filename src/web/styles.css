@@ -4047,6 +4047,16 @@ fieldset.copy-link h4 {
 .launch-step-options {
   margin: 0 0 0.5rem 1.5rem;
 }
+/* AFS-289: Debug and its "Pause before the first step" tick are one item of the actions row. */
+.launch-debug {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.launch-debug .launch-step {
+  font-size: 0.9rem;
+}
 .launch-step-wait {
   align-items: center;
   flex-wrap: wrap;

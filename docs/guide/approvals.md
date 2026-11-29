@@ -29,7 +29,8 @@ Before you decide, each gate shows what happens next:
 - **If rejected**: where hosts route instead (`Not approved`).
 - **If nobody decides (`settings.timeout`)**: when an approval step configures `settings.timeout`
   and nobody decides in time, the gate times out and sends waiting hosts through its **`timeout`
-  port, or through `rejected` when `timeout` is not wired**.
+  port, or through `rejected` when `timeout` is not wired**. A gate with no timeout says it has no
+  time limit and waits until someone decides.
 - **Evidence**: the latest completed **Check** run of the same launch configuration that had ended
   before this run was launched (how it went, when, and whether at the same commit).
 

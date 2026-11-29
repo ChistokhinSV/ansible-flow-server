@@ -1848,24 +1848,6 @@ export function LaunchConfigPage({
                         </label>
                       </fieldset>
                     )}
-                    {/* AFS-264: Debug's tick, as in the designer's Debug dialog. */}
-                    {mayDebug && (
-                      <label className="inline launch-step">
-                        <input
-                          type="checkbox"
-                          checked={firstStep}
-                          data-launch-first-step
-                          aria-describedby="launch-first-step-help"
-                          onChange={(e) => setFirstStep(e.target.checked)}
-                        />
-                        Pause before the first step
-                        <span className="muted small" id="launch-first-step-help">
-                          {' '}
-                          For Debug: pauses at pause points and host failures, showing host
-                          variables.
-                        </span>
-                      </label>
-                    )}
                   </>
                 )}
                 {error &&
@@ -1913,16 +1895,32 @@ export function LaunchConfigPage({
                   )}
                   {/* AFS-179: Debug beside Launch: a debug run, for rw (or operator where the
                     workspace lets operators debug). */}
+                  {/* AFS-289: Debug's tick (AFS-264, as in the designer's Debug dialog) sits with
+                    Debug, the only button it changes, not with Launch. */}
                   {mayLaunch && mayDebug && (
-                    <button
-                      type="button"
-                      data-launch-debug
-                      title="A debug run: pauses at your pause points and where a host fails, and shows each host's variables there (F5 Continue, F10 Step)"
-                      onClick={() => void launch(true)}
-                      disabled={!!busy || !form.data}
-                    >
-                      {busy === 'debug' ? 'Starting…' : 'Debug'}
-                    </button>
+                    <span className="launch-debug">
+                      <button
+                        type="button"
+                        data-launch-debug
+                        title="A debug run: pauses at your pause points and where a host fails, and shows each host's variables there (F5 Continue, F10 Step)"
+                        onClick={() => void launch(true)}
+                        disabled={!!busy || !form.data}
+                      >
+                        {busy === 'debug' ? 'Starting…' : 'Debug'}
+                      </button>
+                      <label
+                        className="inline launch-step"
+                        title="For Debug only: also pause before step 1, not only at pause points and host failures"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={firstStep}
+                          data-launch-first-step
+                          onChange={(e) => setFirstStep(e.target.checked)}
+                        />
+                        Pause before the first step
+                      </label>
+                    </span>
                   )}
                   <button
                     type={mayLaunch ? 'button' : 'submit'}

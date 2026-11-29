@@ -57,7 +57,7 @@ function DecideForm({
         <p>
           {asking === 'approved'
             ? `Approve "${title}"? The hosts waiting here go on to ${next?.approved ? `"${next.approved}"` : 'the next steps'}.`
-            : `Reject "${title}"? The hosts waiting here ${next?.rejected ? `go to "${next.rejected}"` : 'take the rejected path'}, not on to the change.`}
+            : `Reject "${title}"? The hosts waiting here ${next?.rejected ? `go to "${next.rejected}"` : 'take the rejected path'} and do not go on.`}
         </p>
         {/* AFS-146: what will be kept with the decision stays in sight while it is confirmed. */}
         {comment.trim() ? (
@@ -152,14 +152,15 @@ function Consequences({ gate }: { gate: Gate }) {
       <dd>
         {gate.next?.rejected ? `The hosts go to "${gate.next.rejected}"` : 'The hosts do not go on'}
       </dd>
-      {gate.deadline && (
-        <>
-          <dt>If nobody decides</dt>
-          <dd>
-            At <Time at={gate.deadline} /> it times out
-            {atTimeout ? ` and the hosts go to "${atTimeout}"` : ''}
-          </dd>
-        </>
+      <dt>If nobody decides</dt>
+      {gate.deadline ? (
+        <dd>
+          At <Time at={gate.deadline} /> it times out
+          {atTimeout ? ` and the hosts go to "${atTimeout}"` : ''}
+        </dd>
+      ) : (
+        // AFS-289: no timeout is said too, not left for the reader to guess from a missing line.
+        <dd data-gate-no-timeout>It waits until someone decides: it has no time limit</dd>
       )}
       {gate.evidence && (
         <>
@@ -295,7 +296,16 @@ function GateCard({
 }
 
 /** A run's approvals, on its page; read again whenever the run changes. */
-export function RunApprovals({ run, changed }: { run: string; changed: string }) {
+export function RunApprovals({
+  run,
+  changed,
+  inputs,
+}: {
+  run: string;
+  changed: string;
+  /** AFS-289: the run's inputs, said on the card as the inbox says them (they sit lower down). */
+  inputs?: Record<string, unknown> | undefined;
+}) {
   const gates = useLoad(() => api.runApprovals(run), [run, changed]);
   if (!gates.data?.length) return null;
   // One that waits is the tinted thing on the run's page (AFS-64).
@@ -304,6 +314,7 @@ export function RunApprovals({ run, changed }: { run: string; changed: string })
   return (
     <section className={waiting ? 'panel decision' : 'panel'} aria-labelledby="run-approvals">
       <h2 id="run-approvals">{yours ? 'Your approval' : 'Approvals'}</h2>
+      {waiting && <InputsLine inputs={inputs} />}
       {gates.data.map((g) => (
         <GateCard
           key={g.id}

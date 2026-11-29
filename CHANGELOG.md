@@ -55,6 +55,8 @@ Carries Ansible Flow Designer 1.2.0-rc.7.
 - The side bar folds to its activity bar (its open view's icon, Ctrl+B, Ctrl+Shift+D) and the panel to its tabs (Ctrl+J, or the chevron by its tabs); the browser keeps what you folded.
 - The side menu folds to a rail of icons on a wide screen (« at its end): Workspaces and Administration become menus of their pages, Approvals keeps its count, and the browser keeps the choice.
 - A run's page is quieter: its header has the run, Run again and a **More** menu (All runs, the output as text). What ran, its inputs, hosts, outputs and approvals are in the **Details** view of the side bar, the output in the panel's **Terminal**, and why a host failed in **Problems**. On a phone the page has the tabs Flow, Details (or Debug) and Output (or Console).
+- A run's approval card says the run's inputs, as the Approvals page does, and says when an approval has no time limit. Who may not decide reads that only people given **Approve** on the flow or its workspace decide it; a rejection says the hosts "do not go on".
+- On a launch configuration's **Launch** tab, **Pause before the first step** sits beside **Debug**, the only button it changes.
 
 ### Fixed
 

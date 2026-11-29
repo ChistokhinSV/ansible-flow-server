@@ -9,7 +9,8 @@ place. It runs on the same debug engine as
 
 ## Start a debug run
 
-- Click **Debug** beside **Launch** on a launch configuration's **Launch** tab.
+- Click **Debug** beside **Launch** on a launch configuration's **Launch** tab. The **Pause before
+  the first step** tick beside **Debug** also pauses before step 1 (ticked at first).
 - Choose **Run ▾ › Debug…** on a flow's canvas (debugs right in place on the flow page). **Edit**
   while that run is paused asks first: the run keeps waiting, the canvas shows the draft, and after
   **Stop editing** it shows the run again.
