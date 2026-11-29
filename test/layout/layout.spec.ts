@@ -138,6 +138,28 @@ function look() {
       out.push(`a danger zone's title is not in its border's red: ${name(z)}`);
   }
 
+  // AFS-289: what is cut where it should show whole: a badge in a table cell ("refused 401" in the
+  // audit log's Result), the name at the foot of the menu.
+  for (const b of document.querySelectorAll('main td .badge')) {
+    if (!vis(b)) continue;
+    const cell = b.closest('td') as Element;
+    const edge =
+      cell.getBoundingClientRect().right -
+      (Number.parseFloat(getComputedStyle(cell).paddingRight) || 0);
+    if (b.getBoundingClientRect().right > edge + 1 || b.scrollWidth > b.clientWidth + 1)
+      out.push(`a badge is cut: ${name(b)}`);
+  }
+  for (const n of document.querySelectorAll('.side-end .menu-name')) {
+    if (vis(n) && n.scrollWidth > n.clientWidth + 1)
+      out.push(`the name at the foot of the menu is cut: ${name(n)}`);
+  }
+  // AFS-289: a setting's name in the guide stays on one line (it broke as AFS_EE_IMA / GE).
+  for (const c of document.querySelectorAll('main .guide td:first-child code')) {
+    if (!vis(c) || !/^AFS_\w+$/.test(c.textContent ?? '')) continue;
+    const line = Number.parseFloat(getComputedStyle(c).lineHeight) || 20;
+    if (c.getBoundingClientRect().height > line * 1.5)
+      out.push(`a setting's name breaks: ${name(c)}`);
+  }
   return [...new Set(out)];
 }
 

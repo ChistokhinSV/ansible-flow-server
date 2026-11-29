@@ -30,6 +30,7 @@ import { LaunchConfigsSection } from './launch';
 import { Link, navigate } from './router';
 import { RunList, RunWords } from './runs';
 import {
+  AdminNames,
   Breadcrumb,
   Copyable,
   Field,
@@ -101,9 +102,14 @@ export function Workspaces({ me }: { me: User }) {
       <Loading state={list} />
       {list.data?.length === 0 && (
         <p className="empty">
-          {me.admin
-            ? 'No workspace yet. Add the first one.'
-            : 'You have no access to a workspace yet: ask an administrator for it.'}
+          {me.admin ? (
+            'No workspace yet. Add the first one.'
+          ) : (
+            <>
+              You have no access to a workspace yet: ask an administrator
+              <AdminNames /> for it.
+            </>
+          )}
         </p>
       )}
       <ul className="cards">
@@ -1515,6 +1521,10 @@ export function ProjectPage({
     async () => (id ? api.flows(id) : ({ flows: [] } as FlowList)),
     [id, project?.commit],
   );
+  // AFS-289: how many flows have each title (flows of the same title show their paths).
+  const titles = new Map<string, number>();
+  for (const f of flows.data?.flows ?? [])
+    titles.set(titleOf(f), (titles.get(titleOf(f)) ?? 0) + 1);
   const [news, setNews] = useState<FlowChanges>();
   // AFS-75: the branch moves while the page is open: the list follows, and says which flows
   // changed and who changed them.
@@ -1677,7 +1687,7 @@ export function ProjectPage({
         <p className="empty">
           You see only the flows you were given here and their runs. The project's files, history,
           branches and settings are for who has access to the whole workspace: ask an administrator
-          for it.
+          <AdminNames /> for it.
         </p>
       )}
 
@@ -1739,7 +1749,11 @@ export function ProjectPage({
             <ul className="rows">
               {flows.data?.flows.map((flow) => (
                 <li key={flow.file}>
-                  <FlowRow flow={flow} to={flowAddress(workspace, key, flow.file)} />
+                  <FlowRow
+                    flow={flow}
+                    to={flowAddress(workspace, key, flow.file)}
+                    sameTitle={(titles.get(titleOf(flow)) ?? 0) > 1}
+                  />
                 </li>
               ))}
             </ul>
@@ -1764,9 +1778,15 @@ export function ProjectPage({
           {runs.data?.length === 0 && (
             <p className="empty">
               {/* AFS-152: where runs start, only to who may start one. */}
-              {launchesInProject(access)
-                ? 'No run yet. Runs start from a launch configuration.'
-                : 'No run yet.'}
+              {/* AFS-289: and where those are, a link. */}
+              {launchesInProject(access) ? (
+                <>
+                  No run yet. Runs start from a{' '}
+                  <Link to={`/w/${workspace}/${key}`}>launch configuration</Link> on the Overview.
+                </>
+              ) : (
+                'No run yet.'
+              )}
             </p>
           )}
           {!!runs.data?.length && <RunList runs={runs.data} me={me} />}
@@ -1932,7 +1952,19 @@ export const flowAddress = (workspace: string, project: string, file: string) =>
     .map(encodeURIComponent)
     .join('/')}`;
 
-function FlowRow({ flow, to }: { flow: FlowSummary; to: string }) {
+/** The title a flow is listed by. */
+const titleOf = (flow: FlowSummary) => flow.name ?? flow.key ?? flow.file;
+
+function FlowRow({
+  flow,
+  to,
+  sameTitle = false,
+}: {
+  flow: FlowSummary;
+  to: string;
+  /** AFS-289: another flow of the project has this title: its path tells them apart. */
+  sameTitle?: boolean;
+}) {
   if (!flow.ok)
     return (
       <div className="row">
@@ -1948,7 +1980,8 @@ function FlowRow({ flow, to }: { flow: FlowSummary; to: string }) {
   return (
     <div className="row">
       <Link to={to} className="row-main" title={flow.file}>
-        <strong>{flow.name ?? flow.key ?? flow.file}</strong>
+        <strong>{titleOf(flow)}</strong>
+        {sameTitle && <span className="mono small flow-path"> {flow.file}</span>}
         <span className="muted">
           {flow.version !== undefined ? ` · version ${flow.version}` : ''} · {flow.steps ?? 0}{' '}
           {flow.steps === 1 ? 'step' : 'steps'}

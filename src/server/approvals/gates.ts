@@ -450,7 +450,8 @@ export function whyNot(
 ): string | undefined {
   if (!who.user.admin) {
     if (!who.access.approves(run.workspace, run.project, run.flowFile))
-      return 'Deciding approvals here needs the approve grant';
+      // AFS-289: in the Access page's words, not the API's ("grant").
+      return 'Only people given Approve on this flow or its workspace decide its approvals';
     if (gate.approvers.length) {
       const names = new Set([who.user.login, ...who.user.groups].map((n) => n.toLowerCase()));
       if (!gate.approvers.some((a) => names.has(a.toLowerCase())))

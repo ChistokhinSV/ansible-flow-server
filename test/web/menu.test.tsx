@@ -3,6 +3,7 @@
 // Access in that workspace; the Server page; and an action-only person's menu.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../src/web/api';
 import { App } from '../../src/web/app';
 import { APPROVALS_CHANGED } from '../../src/web/approvals';
 import { navigate } from '../../src/web/router';
@@ -103,6 +104,29 @@ describe('the side menu', () => {
     expect(
       await screen.findByRole('button', { name: 'Workspace: Network team, change' }),
     ).toBeTruthy();
+  });
+
+  it('AFS-289: a workspace deleted leaves the switcher at once', async () => {
+    let list = [net, lab];
+    routes = {
+      ...as(dana),
+      'GET /workspaces': () => ({ body: list }),
+      'DELETE /workspaces/w2': () => {
+        list = [net];
+        return { status: 204 };
+      },
+    };
+    window.localStorage.setItem('afs.workspace', 'lab');
+    window.history.replaceState(null, '', '/workspaces');
+    render(<App />);
+    await screen.findByRole('button', { name: 'Workspace: Lab, change' });
+    await act(async () => {
+      await api.deleteWorkspace('w2');
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Workspace: Network team, change' }));
+    const items = within(await screen.findByRole('menu')).getAllByRole('menuitemradio');
+    expect(items.map((i) => i.textContent)).not.toContain('Lab');
+    expect(items.some((i) => /Lab/.test(i.textContent ?? ''))).toBe(false);
   });
 
   it('a workspace page sets the switcher, and Govern’s Access follows it', async () => {
@@ -291,6 +315,28 @@ describe('the Server page', () => {
     ]);
   });
 
+  it('AFS-289: a default image no environment gives links to the guide and says how to choose one', async () => {
+    routes = {
+      ...as(dana),
+      'GET /default-environment': () => ({
+        body: { image: 'registry.example.com/ee:0', configured: 'registry.example.com/ee:0' },
+      }),
+    };
+    window.history.replaceState(null, '', '/admin/server');
+    render(<App />);
+    const table = await screen.findByRole('table');
+    const row = [...table.querySelectorAll('tbody tr')].find(
+      (r) => r.querySelector('td')?.textContent === 'Default image',
+    ) as HTMLElement;
+    expect(within(row).getByRole('link', { name: 'Default image' }).getAttribute('href')).toBe(
+      '/help/guide/environments.md#default-image-and-awx-export',
+    );
+    await waitFor(() => expect(row.querySelector('[data-default-image-hint]')).not.toBeNull());
+    expect(row.textContent).toMatch(
+      /registry\.example\.com\/ee:0 \(the server's setting AFS_EE_IMAGE/,
+    );
+  });
+
   it('tells a part still read from one whose call failed', async () => {
     routes = {
       ...as(dana),
@@ -353,5 +399,69 @@ describe('Event streaming form fold', () => {
     // Editing the field clears the refusal without closing the fold.
     fireEvent.change(backlog, { target: { value: '500' } });
     expect(fold.open).toBe(true);
+  });
+});
+
+describe('Event streaming Test', () => {
+  it('AFS-289: says it is testing, takes no second press, and reads the destination again after', async () => {
+    const sink = (status: object) => ({
+      id: 's1',
+      name: 'SIEM',
+      type: 'syslog',
+      enabled: true,
+      audit: true,
+      runs: true,
+      syslog: { host: 'siem.example.com', port: 6514, transport: 'tls' },
+      maxBacklog: 100000,
+      maxAgeDays: 7,
+      status: { backlog: 0, dropped: 0, ...status },
+      createdAt: '2026-11-13T10:00:00.000Z',
+      updatedAt: '2026-11-13T10:00:00.000Z',
+    });
+    let failed = false;
+    let tests = 0;
+    let answer: (a: Answer) => void = () => undefined;
+    routes = {
+      ...as(dana),
+      'GET /admin/streams': () => ({
+        body: [
+          sink(
+            failed
+              ? {
+                  failingSince: '2026-11-13T10:05:00.000Z',
+                  lastError: 'Test: Nothing listens at siem.example.com:6514',
+                  lastErrorAt: '2026-11-13T10:05:00.000Z',
+                }
+              : {},
+          ),
+        ],
+      }),
+      'POST /admin/streams/s1/test': () => {
+        tests += 1;
+        return new Promise<Answer>((done) => {
+          answer = done;
+        });
+      },
+    };
+    window.history.replaceState(null, '', '/admin/streams');
+    render(<App />);
+    const test = await screen.findByRole('button', { name: 'Test' });
+    fireEvent.click(test);
+    const busy = await screen.findByRole('button', { name: 'Testing…' });
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(busy);
+    expect(tests).toBe(1);
+    failed = true;
+    await act(async () => {
+      answer({
+        body: { ok: false, message: 'Not sent: Nothing listens at siem.example.com:6514' },
+      });
+    });
+    await screen.findByText(/Test: Not sent: Nothing listens/);
+    await screen.findByText('failing');
+    expect(screen.getByText('Test: Nothing listens at siem.example.com:6514')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Test' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
   });
 });

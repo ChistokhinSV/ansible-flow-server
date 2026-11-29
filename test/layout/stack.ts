@@ -388,6 +388,12 @@ async function seed(
     project: hello.id,
     flow,
   });
+  // AFS-289: a refused sign-in, so the audit log has a result with its status ("refused 401").
+  await fetch(`${base}/api/v1/session`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ login: 'mia', password: 'not-her-password' }),
+  });
   const actionRun = await call('POST', `/actions/${edgeConfig.id}/run`, {
     inputs: { devices: 'sw-edge-01', site: 'Berlin' },
   });
@@ -427,6 +433,12 @@ async function seed(
     apiDocs: '/docs/api',
     // AFS-155: the guide the server serves, a page with a wide table.
     guide: '/help/guide/README.md',
+    // AFS-289: a guide page whose tables start with setting names (AFS_EE_IMAGE), and admin pages
+    // the round-3 exploration found cut or out of line.
+    guideConfig: '/help/guide/configuration.md',
+    server: '/admin/server',
+    streams: '/admin/streams',
+    secretProviders: '/admin/secret-providers',
     // AFS-162: settings that end with a danger zone.
     projectSettings: '/w/network/hello/settings',
     launchSettings: `/w/network/hello/launch/${config.id}/settings`,

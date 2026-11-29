@@ -401,7 +401,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     'server',
   )(
-    "The subflows the server's library projects offer, of the libraries whose workspace you may read: source (afs://…), title, flow, version and commit",
+    "The subflows the server's library projects offer, of the libraries whose workspace you may read: source (afs://…), title, flow, version and commit; and `projects`, those library projects, also one that offers no subflow yet",
     json(ANSWERS.librarySubflows),
   ),
   'GET /api/v1/library/subflow': S(

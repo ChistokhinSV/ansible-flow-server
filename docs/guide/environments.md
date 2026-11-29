@@ -12,7 +12,8 @@ Environments**, editors (`rw` on the workspace) manage two kinds of environments
     the image on the container engine, indexes its installed collections, and keeps the newest
     builds (`3` by default).
   - Use **Add a collection** to search Galaxy (or your private hub), or **Add an empty row** when
-    working offline with pinned versions.
+    working offline with pinned versions. The results are counted in a box of their own, which
+    scrolls and closes.
 - **Existing image**: point at a container image tag (`registry.example.com/ee/network:2`). Each
   **Pull** fetches and indexes its collections; private registries authenticate with a workspace
   `registry` [credential](credentials.md) on the launch configuration.

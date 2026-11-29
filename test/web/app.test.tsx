@@ -353,9 +353,11 @@ describe('signed in', () => {
     );
     expect(screen.queryByText(/^git clone/)).toBeNull();
     fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
-    expect(
-      await screen.findByText(`git clone ${window.location.origin}/git/network/edge.git`),
-    ).toBeTruthy();
+    const clone = await screen.findByText(
+      `git clone ${window.location.origin}/git/network/edge.git`,
+    );
+    // AFS-289: it may break after each "/" (at phone width), never inside "edge.git".
+    expect(clone.innerHTML).toContain('network/<wbr>edge.git');
     expect(window.location.pathname).toBe('/w/network/edge/settings');
     fireEvent.click(screen.getByRole('link', { name: /^Branches/ }));
     const branches = (await screen.findByRole('heading', { name: 'Branches' })).closest(
@@ -888,6 +890,72 @@ describe('signed in', () => {
     await screen.findByText(/You see only the flows you were given here/);
     expect(screen.queryByText('Try NTP pools')).toBeNull();
     expect(calls.filter((c) => c.includes('/pushes'))).toEqual([]);
+  });
+
+  it('AFS-289: flows of the same title show their paths on the project', async () => {
+    const flow = (file: string, name: string) => ({
+      file,
+      ok: true,
+      key: file.replace(/^.*\/|\.flow\.yaml$/g, ''),
+      name,
+      version: 1,
+      format: 2,
+      steps: 3,
+      errors: 0,
+      warnings: 0,
+    });
+    routes = {
+      ...signedInAs(dana),
+      'GET /projects/p1/flows': () => ({
+        body: {
+          commit: edge.commit,
+          flows: [
+            flow('flows/site-a/baseline.flow.yaml', 'Baseline'),
+            flow('flows/site-b/baseline.flow.yaml', 'Baseline'),
+            flow('flows/os-upgrade.flow.yaml', 'OS upgrade'),
+          ],
+        },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/network/edge');
+    render(<App />);
+    const flows = (await screen.findByRole('heading', { name: 'Flows' })).closest(
+      'section',
+    ) as HTMLElement;
+    await within(flows).findByText('OS upgrade');
+    expect(within(flows).getByText('flows/site-a/baseline.flow.yaml')).toBeTruthy();
+    expect(within(flows).getByText('flows/site-b/baseline.flow.yaml')).toBeTruthy();
+    // A title of its own needs no path.
+    expect(within(flows).queryByText('flows/os-upgrade.flow.yaml')).toBeNull();
+  });
+
+  it('AFS-289: who to ask is named where access is missing', async () => {
+    const file = 'flows/os-upgrade.flow.yaml';
+    routes = {
+      ...signedInAs(omar),
+      'GET /workspaces/network/projects': () => ({ body: [{ ...edge, gitUrl: undefined }] }),
+      'GET /projects/p1/access': () => ({
+        body: {
+          admin: false,
+          workspace: null,
+          approve: false,
+          flows: { [file]: 'ro' },
+          flowOnly: true,
+        },
+      }),
+      'GET /session/access': () => ({
+        body: { admin: false, administrators: ['Dana Whitfield'], workspaces: [] },
+      }),
+      'GET /projects/p1/flows': () => ({
+        body: { commit: edge.commit, flows: [{ file, key: 'os-upgrade', name: 'OS upgrade' }] },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/network/edge/branches');
+    render(<App />);
+    const said = await screen.findByText(/You see only the flows you were given here/);
+    await waitFor(() =>
+      expect(said.textContent).toMatch(/ask an administrator \(Dana Whitfield\) for it/),
+    );
   });
 
   it('a workspace tab typed without its dash goes to the tab (AFS-206)', async () => {

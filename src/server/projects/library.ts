@@ -34,6 +34,13 @@ export interface LibrarySubflow {
   commit: string;
 }
 
+/** AFS-289: a library project, also one that offers no subflow yet. */
+export interface LibraryProject {
+  workspace: string;
+  project: string;
+  name: string;
+}
+
 interface Offered extends LibrarySubflow {
   /** The library project's id and workspace id, for access. */
   projectId: string;
@@ -141,6 +148,23 @@ export class Library {
       const { projectId: _p, workspaceId: _w, ...shown } = entry;
       return shown;
     });
+  }
+
+  /**
+   * AFS-289: the library projects the person may read, by workspace and project key, so a library
+   * with no subflow yet is said as one, not as no library at all.
+   */
+  async projects(may: (workspaceId: string) => boolean): Promise<LibraryProject[]> {
+    const out: LibraryProject[] = [];
+    for (const w of await listWorkspaces(this.deps.db)) {
+      if (!may(w.id)) continue;
+      for (const project of await listProjects(this.deps.db, w.id))
+        if (project.library)
+          out.push({ workspace: w.key, project: project.key, name: project.name });
+    }
+    return out.sort((a, b) =>
+      `${a.workspace}/${a.project}` < `${b.workspace}/${b.project}` ? -1 : 1,
+    );
   }
 
   /** One subflow as the library has it now; undefined when it is not offered to this person. */

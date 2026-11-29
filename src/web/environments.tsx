@@ -18,6 +18,7 @@ import {
   Field,
   Fold,
   Form,
+  Icon,
   Labelled,
   Loading,
   messageOf,
@@ -1058,18 +1059,36 @@ function CollectionSearch({
       {found && found.length > 0 && offered.length === 0 && (
         <p className="muted">Every collection found is in the spec already.</p>
       )}
+      {/* AFS-289: the results in a box of their own, counted, that closes; a long list no longer
+          pushes the spec down the page. */}
       {offered.length > 0 && (
-        <ul className="found" aria-label="Collections found">
-          {offered.map((c) => (
-            <li key={c.name}>
-              <button type="button" onClick={() => onAdd(c.name)} aria-label={`Add ${c.name}`}>
-                Add
-              </button>{' '}
-              <code>{c.name}</code> {c.version}
-              {c.description && <span className="muted"> · {c.description}</span>}
-            </li>
-          ))}
-        </ul>
+        <div className="found-box" data-collections-found>
+          <p className="found-head">
+            <span role="status">
+              {offered.length} {offered.length === 1 ? 'collection' : 'collections'} found
+            </span>
+            <button
+              type="button"
+              className="quiet icon-button"
+              aria-label="Close the collections found"
+              title="Close the collections found"
+              onClick={() => setFound(undefined)}
+            >
+              <Icon name="close" />
+            </button>
+          </p>
+          <ul className="found" aria-label="Collections found">
+            {offered.map((c) => (
+              <li key={c.name}>
+                <button type="button" onClick={() => onAdd(c.name)} aria-label={`Add ${c.name}`}>
+                  Add
+                </button>{' '}
+                <code>{c.name}</code> {c.version}
+                {c.description && <span className="muted"> · {c.description}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   );

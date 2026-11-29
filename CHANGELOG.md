@@ -55,6 +55,11 @@ Carries Ansible Flow Designer 1.2.0-rc.7.
 - The side bar folds to its activity bar (its open view's icon, Ctrl+B, Ctrl+Shift+D) and the panel to its tabs (Ctrl+J, or the chevron by its tabs); the browser keeps what you folded.
 - The side menu folds to a rail of icons on a wide screen (« at its end): Workspaces and Administration become menus of their pages, Approvals keeps its count, and the browser keeps the choice.
 - A run's page is quieter: its header has the run, Run again and a **More** menu (All runs, the output as text). What ran, its inputs, hosts, outputs and approvals are in the **Details** view of the side bar, the output in the panel's **Terminal**, and why a host failed in **Problems**. On a phone the page has the tabs Flow, Details (or Debug) and Output (or Console).
+- A run's approval card says the run's inputs, as the Approvals page does, and says when an approval has no time limit. Who may not decide reads that only people given **Approve** on the flow or its workspace decide it; a rejection says the hosts "do not go on".
+- On a launch configuration's **Launch** tab, **Pause before the first step** sits beside **Debug**, the only button it changes.
+- Search finds **Help**, the **User guide** and **Access tokens**, and lists what is named by what you typed first ("sw" no longer starts with My account).
+- Where you are told to ask an administrator, they are named; "Runs start from a launch configuration" links to where those are.
+- A project's flows that share a title show their file paths. **Library** lists a library project that offers no subflow yet, saying so, instead of "No library yet"; `GET /api/v1/library/subflows` gives those projects as `projects`.
 
 ### Fixed
 
@@ -165,6 +170,14 @@ Carries Ansible Flow Designer 1.2.0-rc.7.
 - The API reference no longer shows a sample value under the session cookie, keeps the answer of **Test Request** in sight in its frame, heads each address with a few words (the rest, with its code, below), opens the operation a link names and keeps the one shown in the page's address, no longer hides the last item of its side list under "Powered by Scalar", names the address of **Send** without a double slash, shows the Operations box in the page's colours, and leaves Scalar's cookie warning and a cancelled request out of the browser console.
 - The API reference says that stopping a run that has already ended is refused (409).
 - A flow's read-only page now says who an approval with an empty **Approvers** asks, as the edit page does.
+- **Event streaming**: **Test** says **Testing…** and cannot be pressed again until the answer comes; a test that fails now shows on the destination's **Status** and **Last error**.
+- The audit log's **Result** column shows a whole "refused 401" or "failed 500".
+- The user guide no longer breaks setting names such as `AFS_EE_IMAGE` in the middle; a `git clone` command on a phone breaks after a `/`, not inside a word.
+- **Server**: the **Default image** row, when no environment is the default, links to the guide and says how to choose one.
+- An environment's collection search shows its results counted, in a box of their own that scrolls and closes.
+- **Secret providers**: the **Test the provider** fields line up, and **Test** keeps its distance from **Change** and **Remove**.
+- Deleting a workspace takes it out of the menu's workspace switcher at once.
+- Your name at the foot of the menu has room to show in full (it was cut as "Dana Whit…").
 
 ### Changed
 

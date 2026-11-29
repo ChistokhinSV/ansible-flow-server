@@ -579,9 +579,14 @@ export function Home({ me }: { me: User }) {
             {runs.data && here.length === 0 && (
               <p className="empty">
                 {/* AFS-152: where runs start, only to who may start one. */}
-                {launchesAny(myAccess.data)
-                  ? 'No run yet. Runs start from a launch configuration of a project.'
-                  : 'No run yet.'}
+                {launchesAny(myAccess.data) ? (
+                  <>
+                    No run yet. Runs start from a launch configuration of a{' '}
+                    <Link to="/workspaces">project</Link>.
+                  </>
+                ) : (
+                  'No run yet.'
+                )}
               </p>
             )}
             {here.length > 0 && (

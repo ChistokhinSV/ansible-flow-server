@@ -368,7 +368,7 @@ describe('approvals', () => {
       target: { value: 'No NOC slot' },
     });
     fireEvent.click(within(yours).getByRole('button', { name: 'Reject…' }));
-    expect(within(yours).getByText(/go to "Not approved", not on to the change/)).toBeTruthy();
+    expect(within(yours).getByText(/go to "Not approved" and do not go on/)).toBeTruthy();
     expect(within(yours).getByText('No NOC slot')).toBeTruthy();
     expect(within(yours).getByRole('button', { name: 'Keep waiting' }).className).toBe('neutral');
   });
@@ -423,5 +423,45 @@ describe('approvals', () => {
     // AFS-146: people by name.
     expect(within(section).getByText('Omar Haddad')).toBeTruthy();
     expect(within(section).queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  it("AFS-289: a run's page says the inputs on a waiting card, and that it has no time limit", async () => {
+    const run = {
+      id: 'r1',
+      number: 7,
+      project: 'p1',
+      commit: '9f2c1e7ab3d45c60e8a1f2b3c4d5e6f708192a3b',
+      flow: {
+        file: 'flows/upgrade.flow.yaml',
+        key: 'upgrade',
+        name: 'Firewall upgrade',
+        version: 1,
+      },
+      mode: 'real',
+      inputs: { target_version: '7.4.2', password: '***' },
+      targets: [],
+      credentials: [],
+      state: 'running',
+      requestedBy: { id: 'u1', login: 'dana' },
+      createdAt: '2026-11-13T10:00:00.000Z',
+      attempts: 1,
+      cancelRequested: false,
+    };
+    const { deadline: _, ...open } = gate();
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      'GET /runs/r1': () => ({ body: run }),
+      'GET /runs/r1/approvals': () => ({ body: [{ ...open, mayDecide: true }] }),
+    };
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    const section = (await screen.findByRole('heading', { name: 'Your approval' })).closest(
+      'section',
+    ) as HTMLElement;
+    expect(within(section).getByText(/Inputs:/).textContent).toBe(
+      'Inputs: target_version = 7.4.2, password = ***',
+    );
+    expect(within(section).getByText('If nobody decides')).toBeTruthy();
+    expect(within(section).getByText(/it has no time limit/)).toBeTruthy();
   });
 });

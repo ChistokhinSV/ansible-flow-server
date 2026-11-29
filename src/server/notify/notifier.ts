@@ -502,8 +502,8 @@ export class Notifier {
         gate.status === 'approved'
           ? `The run goes on with the approved hosts${next ? `, to "${next}"` : ''}.`
           : next
-            ? `The hosts that waited go to "${next}", not on to the change.`
-            : 'The hosts that waited go where the flow sends them, not on to the change.',
+            ? `The hosts that waited go to "${next}" and do not go on.`
+            : 'The hosts that waited go where the flow sends them and do not go on.',
         ...(link ? [link] : []),
       ];
       const message: Message = {
