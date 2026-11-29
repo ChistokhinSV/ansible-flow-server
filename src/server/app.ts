@@ -19,6 +19,7 @@ import { registerFlowChecks } from './environments/checkRoutes';
 import type { Environments } from './environments/environments';
 import { registerEnvironments } from './environments/routes';
 import { registerInbox } from './inbox/routes';
+import { registerInventory } from './inventory/routes';
 import { LaunchConfigs } from './launch/configs';
 import { type InventoryReader, registerLaunch } from './launch/routes';
 import type { Logger } from './log';
@@ -202,6 +203,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     // AFS-78: the project's files in the pages.
     registerFiles(app, { db: deps.database.db, ...deps.projects });
     registerVars(app, { db: deps.database.db, git: deps.projects.git, vars });
+    // AFS-225: the project's inventory, read and changed with the designer's code.
+    registerInventory(app, { db: deps.database.db, ...deps.projects });
     // AFS-123: the project's history: its commits, one commit's files, a flow at a commit.
     registerHistory(app, { db: deps.database.db, git: deps.projects.git });
     // AFS-79: the flow library: library projects' subflows, offered to every project.

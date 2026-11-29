@@ -438,6 +438,21 @@ export const ROUTES: Record<string, RouteDoc> = {
   )(
     'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base`. Configurations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`)',
   ),
+  // AFS-225 (ADR-0040 §1): the inventory editor.
+  'GET /api/v1/projects/:id/inventory': S(
+    'Inventory',
+    'signed in',
+    P,
+  )(
+    "The project's inventory at a commit (?commit=, default the branch's newest; ?inventory= another one than ansible.cfg names): its sources (and whether each can be changed here, else why), groups as a tree, hosts with their groups, variables with the file and line each is written at (values of vaulted and secret-looking names masked), problems, and `inventories`, the files to choose from; ?host= reads one host's variables of a large inventory",
+  ),
+  'POST /api/v1/projects/:id/inventory/changes': S(
+    'Inventory',
+    'signed in',
+    P,
+  )(
+    "Change the inventory: the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var with `where`, remove_var), all or none, at `base`, as one commit by you (`create` makes a new YAML inventory first). With `preview`: the diff per file (masked), the lines saying each change and the inventory as it would be; nothing is written. 409 when the branch changed the same files since `base`; 422 with the reason for an op that cannot be done (`choose`: the files a new group could go to)",
+  ),
   'GET /api/v1/projects/:id/drafts': S(
     'Editing',
     'signed in',
@@ -1431,6 +1446,8 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/files/history': 'ro',
   'POST /api/v1/projects/:id/vars': 'ro',
   'POST /api/v1/projects/:id/files': 'rw on the workspace',
+  'GET /api/v1/projects/:id/inventory': 'ro',
+  'POST /api/v1/projects/:id/inventory/changes': 'rw on the workspace',
   'POST /api/v1/projects/:id/sync': 'rw on the workspace',
   'GET /api/v1/projects/:id/host-key': 'ro',
   'POST /api/v1/projects/:id/branches': 'rw on the workspace',

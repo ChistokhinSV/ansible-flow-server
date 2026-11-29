@@ -45,6 +45,7 @@ calls enforce the token owner's permissions (and optional workspace scope) and l
 | `approval_list`, `approval_decide`                                              | List waiting gates; deciding requires a token minted with `mcpApprovals`                 |
 | `run_step`, `run_inspect`                                                       | Drive step/debug runs and inspect paused variables; requires `mcpRunControl`             |
 | `inbox`                                                                         | What needs the token's owner now, one line per item with its link and what they may do   |
+| `inventory`                                                                     | A project's [inventory](inventory.md) as its files have it, masked; list only            |
 
 `inbox` answers what the **Inbox** page shows: approvals the owner may decide (with the step and
 who decides), their paused runs, their failed or lost runs of the last 7 days, their unsaved

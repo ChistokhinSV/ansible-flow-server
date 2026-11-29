@@ -1248,3 +1248,6 @@ export interface FlowAtCommit extends CommitSummary {
   onBranch?: boolean;
   branches?: string[];
 }
+
+/** Calls the server's API, for pages that keep their own routes beside `api` (AFS-225, AFS-202). */
+export { call as apiCall };

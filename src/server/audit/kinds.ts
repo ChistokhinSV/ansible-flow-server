@@ -100,6 +100,7 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'project.hook-remove': 'removed a push hook',
   'project.hook-set': 'set up a push hook',
   'project.host-key-forget': 'forgot an SSH host key',
+  'project.inventory-change': 'changed the inventory',
   'project.pause-points': 'set pause points',
   'project.watches': 'set watches',
   'project.start': 'started a project',

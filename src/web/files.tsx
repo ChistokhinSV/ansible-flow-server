@@ -933,9 +933,12 @@ export function FilesPage({
           { key: '', label: 'Overview' },
           { key: 'runs', label: 'Runs' },
           { key: 'files', label: 'Files' },
-          // AFS-123: as on the project's other tabs.
+          // AFS-123: as on the project's other tabs (AFS-225: the inventory too).
           ...(project.commit && (me.admin || atLeast(access?.workspace ?? null, 'ro'))
-            ? [{ key: 'history', label: 'History' }]
+            ? [
+                { key: 'inventory', label: 'Inventory' },
+                { key: 'history', label: 'History' },
+              ]
             : []),
           {
             key: 'branches',

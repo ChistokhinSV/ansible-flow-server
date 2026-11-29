@@ -24,6 +24,7 @@ Start with the tasks you use every day:
 | Guide                                                      | What it covers                                                                               |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | [Workspaces, projects and Git](workspaces-and-projects.md) | Hosted and mirrored Git repositories, editing project files, commit history and branches     |
+| [The inventory of a project](inventory.md)                 | Groups, hosts and variables as the files have them, changed in the pages as one commit       |
 | [Execution environments](environments.md)                  | Container images for runs, built from Ansible collections or pulled from a registry          |
 | [Credentials](credentials.md)                              | SSH keys, passwords, vault passwords and tokens, encrypted with the master key               |
 | [Approvals](approvals.md)                                  | Approval gates that pause real runs until an allowed approver decides                        |

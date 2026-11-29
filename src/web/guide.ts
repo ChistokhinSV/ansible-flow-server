@@ -57,6 +57,12 @@ export const GUIDE_PAGES: { title: string; page: string; about: string }[][] = [
         'Hosted and mirrored Git repositories, editing project files, commit history and branches',
     },
     {
+      title: 'The inventory of a project',
+      page: 'inventory.md',
+      about:
+        'Groups, hosts and variables as the files have them, changed in the pages as one commit',
+    },
+    {
       title: 'Execution environments',
       page: 'environments.md',
       about: 'Container images for runs, built from Ansible collections or pulled from a registry',

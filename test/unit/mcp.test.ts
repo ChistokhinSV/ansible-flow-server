@@ -434,6 +434,20 @@ for (const [name, config] of databases) {
       expect(old.text).toContain('since is at most 7 days back');
     });
 
+    it('inventory: lists a project it may read, never edits (AFS-225)', async () => {
+      const rita = await agent(tokens.rita as string);
+      const tool = (await rita.listTools()).tools.find((t) => t.name === 'inventory');
+      expect(tool?.annotations?.readOnlyHint).toBe(true);
+      expect(JSON.stringify(tool?.inputSchema)).not.toContain('ops');
+      const listed = await call(rita, 'inventory', { project: 'net/edge', host: 'fw-edge-01' });
+      expect(listed.isError).toBe(false);
+      expect(listed.text).toContain('fw-edge-01');
+      const ritaLab = await agent(tokens.ritaLab as string);
+      expect(await call(ritaLab, 'inventory', { project: project.id })).toMatchObject({
+        isError: true,
+      });
+    });
+
     it('a request from outside cannot pass for the MCP tools', async () => {
       await fetch(`${url}/api/v1/runs?limit=1`, {
         headers: { authorization: `Bearer ${tokens.dana}`, 'x-afs-mcp': 'guessed' },

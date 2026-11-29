@@ -386,6 +386,53 @@ async function seed(
     confirm: true,
   });
   await call('POST', `/launch-configs/${edgeConfig.id}/action/grants`, { user: 'mia' });
+  // AFS-225: an inventory with groups, a range, variables beside it, a secret-looking name and a
+  // dynamic source, for the Inventory tab. Long names find the rows that grow sideways.
+  const edgeNow = await call('GET', `/projects/${edge.id}/files`);
+  await call('POST', `/projects/${edge.id}/files`, {
+    base: edgeNow.commit,
+    message: 'Add the lab inventory',
+    changes: [
+      {
+        op: 'write',
+        path: 'inventories/lab.yml',
+        text: [
+          '# The lab: edge switches and the core',
+          'all:',
+          '  children:',
+          '    edge:',
+          '      hosts:',
+          '        sw-edge-01:',
+          '          ansible_host: 192.0.2.11',
+          '          snmp_password: not-a-real-one',
+          '        sw-edge-02:',
+          '          ansible_host: 192.0.2.12',
+          `        sw-edge-${LONG.slice(0, 60)}:`,
+          '      vars:',
+          '        ntp_server: 192.0.2.1',
+          '    core:',
+          '      hosts:',
+          '        fw-01:',
+          '        core-01:',
+          '    site_a:',
+          '      children:',
+          '        edge:',
+          '',
+        ].join('\n'),
+      },
+      {
+        op: 'write',
+        path: 'inventories/host_vars/sw-edge-01.yml',
+        text: `vlan_id: 120\ndescription: ${LONG}\ninterfaces: [Gi0/1, Gi0/2, Gi0/3]\n`,
+      },
+      { op: 'write', path: 'inventories/group_vars/edge.yml', text: 'aaa_server: 192.0.2.5\n' },
+      {
+        op: 'write',
+        path: 'inventories/netbox.yml',
+        text: 'plugin: netbox.netbox.nb_inventory\napi_endpoint: https://netbox.example.com\n',
+      },
+    ],
+  });
   // AFS-273: the Access matrix: a group with a level, someone with a long name who reads and
   // approves, and a grant on one flow (an exception) for the group's member.
   const ops = await call('POST', '/groups', { name: 'network-ops' });
@@ -473,6 +520,8 @@ async function seed(
     // AFS-176: a link to the action: every value given (a confirm page), and one left out (a form).
     actionConfirm: `/a/${edgeConfig.id}?devices=sw-edge-01&site=Berlin`,
     actionLink: `/a/${edgeConfig.id}?site=Berlin`,
+    // AFS-225: the Inventory tab, a host picked (its variables, a masked one, where each is).
+    inventory: '/w/network/edge/inventory?inventory=inventories/lab.yml',
   };
 }
 

@@ -1596,6 +1596,8 @@ export function ProjectPage({
     // Everything else in the repository (AFS-78) is a page of its own.
     // AFS-159: an empty project the server hosts takes files before its first flow too.
     ...(project.commit || (project.hosted && mayPush) ? [{ key: 'files', label: 'Files' }] : []),
+    // AFS-225: the inventory, for who may read the files, once there is a commit.
+    ...(project.commit && mayReadFiles ? [{ key: 'inventory', label: 'Inventory' }] : []),
     // AFS-123: the commits of the project, for who may read its files.
     ...(project.commit && mayReadFiles ? [{ key: 'history', label: 'History' }] : []),
     {
