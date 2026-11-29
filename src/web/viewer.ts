@@ -37,6 +37,7 @@ import { editDraft, openWebLink } from './viewerDraft';
 import { askName, askYes, chooseConfig, launcher } from './viewerLaunch';
 import { type PastFacts, showPast } from './viewerPast';
 import {
+  followRunPoints,
   going,
   pastRunOf,
   type RunRecord,
@@ -194,7 +195,7 @@ export function withPoint(
 /** What a run's view says, as far as this page reads it. */
 type RunViewSeen = {
   summary?: { running?: string };
-  step?: { debug?: boolean };
+  step?: { debug?: boolean; points?: string[]; settings?: PausePoint[] };
   approvals?: Record<string, { status: string; mayDecide?: boolean }>;
 } & Record<string, unknown>;
 
@@ -317,6 +318,18 @@ async function start(): Promise<void> {
   let runPoints: PointSpec[] | undefined;
   /** AFS-179: a run's page of a debug run: its points take settings and filters. */
   let runDebug = false;
+  /** AFS-293: the points of the run shown while it goes, when this person drives it. */
+  const runPointsNow = followRunPoints();
+  /** AFS-293: the flow's page shows a run's points now, not this person's own list. */
+  let showsRunPoints = false;
+  /** AFS-293: who signed in, for the flow's page: their own run's points are the run's. */
+  const meAsked: Promise<string | undefined> =
+    stepping && !runId
+      ? get('/api/v1/session').then(
+          (r) => (r.ok ? (r.data?.login as string | undefined) : undefined),
+          () => undefined,
+        )
+      : Promise.resolve(undefined);
 
   const listeners = new Set<(message: HostMessage) => void>();
   // The designer expects answers after its own call returns, as from a real host.
@@ -387,13 +400,40 @@ async function start(): Promise<void> {
     shown = id;
     stream?.close();
     stream = undefined;
+    runPointsNow.reset();
+    leaveRunPoints();
     // AFS-139: the run's record (the events send it first) says where it ran and how it stands.
     let record = known.find((r) => r.id === id);
     let ended = !!record && !going(record.state);
     const onRun = (data: unknown) => {
       record = data as RunRecord;
     };
+    /**
+     * AFS-293: a step-by-step run's pause points are the run's while it goes: shown as it has them
+     * now, on its page and on the flow's page (for its launcher), on the canvas and in the
+     * workbench. A point added on either page reaches the other with the run's next view.
+     */
+    const followPoints = async (step: RunViewSeen['step']) => {
+      const me = runId ? undefined : await meAsked;
+      const drives = runId ? stepping : !!me && record?.requestedBy?.login === me;
+      if (shown !== id || ended) return;
+      const now = runPointsNow.next(
+        record,
+        step?.points
+          ? { points: step.points, ...(step.settings ? { settings: step.settings } : {}) }
+          : undefined,
+        drives,
+      );
+      if (!now) return;
+      points = now;
+      if (runId) runPoints = now;
+      else showsRunPoints = true;
+      const filters = record?.step?.failures;
+      if (record?.step?.debug && filters) failures = filters;
+      showPoints();
+    };
     const onView = (seen: RunViewSeen) => {
+      if (stepping && !past) void followPoints(seen.step);
       lastRunning = seen?.summary?.running;
       // AFS-205: a reader (who may not go on) is told who may.
       const who =
@@ -424,6 +464,8 @@ async function start(): Promise<void> {
         void runs();
         runsChanged();
       }
+      // AFS-293: the flow's page goes back to this person's own points, which a new run gets.
+      if (shown === id) leaveRunPoints();
     };
     if (fed) {
       feeding = {
@@ -513,6 +555,28 @@ async function start(): Promise<void> {
     const latest = runToShow(known, me?.ok ? (me.data?.login as string | undefined) : undefined);
     if (latest && !shown) showRun(latest.id, !going(latest.state));
   };
+
+  /** AFS-177: this person's own pause points on the flow, as the server keeps them. */
+  function ownPoints(): void {
+    void get(
+      `/api/v1/projects/${encodeURIComponent(project)}/pause-points?path=${encodeURIComponent(path)}`,
+    ).then(
+      (reply) => {
+        // AFS-293: not over the points of a run shown since it was asked.
+        if (!reply.ok || showsRunPoints) return;
+        points = (reply.data?.points as PointSpec[] | undefined) ?? [];
+        failures = reply.data?.failures as FailureFilters | undefined;
+        showPoints();
+      },
+      () => undefined,
+    );
+  }
+  /** AFS-293: the flow's page stops showing a run's points: this person's own again. */
+  function leaveRunPoints(): void {
+    if (!showsRunPoints) return;
+    showsRunPoints = false;
+    ownPoints();
+  }
 
   /** The pause points on the canvas, and in the page's workbench (AFS-265). */
   const showPoints = () => {
@@ -647,18 +711,7 @@ async function start(): Promise<void> {
         },
         () => undefined,
       );
-    else if (stepping)
-      void get(
-        `/api/v1/projects/${encodeURIComponent(project)}/pause-points?path=${encodeURIComponent(path)}`,
-      ).then(
-        (reply) => {
-          if (!reply.ok) return;
-          points = (reply.data?.points as PointSpec[] | undefined) ?? [];
-          failures = reply.data?.failures as FailureFilters | undefined;
-          showPoints();
-        },
-        () => undefined,
-      );
+    else if (stepping) ownPoints();
     send({ type: 'catalogStatus', status: { state: 'idle' } });
     send({ type: 'snapshot', snapshot: flow.data.snapshot });
     // AFS-164: the step a link names (an error on it): selected, its level open.

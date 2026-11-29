@@ -1,7 +1,13 @@
 // The flow's runs as the canvas's Run panel gets them (AFS-139): a run still going says so, not
 // "did not finish"; a run of the server says where it ran, not "Local skeleton run".
 import { describe, expect, it } from 'vitest';
-import { going, pastRunOf, type RunRecord, runnerOf } from '../../src/web/viewerRuns';
+import {
+  followRunPoints,
+  going,
+  pastRunOf,
+  type RunRecord,
+  runnerOf,
+} from '../../src/web/viewerRuns';
 
 const run = (over: Partial<RunRecord>): RunRecord => ({
   id: 'r5',
@@ -67,5 +73,42 @@ describe('the runs of a flow on the canvas', () => {
       flowInputs: { site: 'lab', api_token: '***' },
     });
     expect(runnerOf(run({}))).not.toHaveProperty('flowInputs');
+  });
+});
+
+// AFS-293: a debug run had a pause point at Backup config added on its page; the flow's page that
+// showed the same run said "No pause point". Both now show the run's points while it goes.
+describe('the pause points of a run a page watches (AFS-293)', () => {
+  const backup = '01JBACKUPCONFIG0000000000';
+  const verify = '01JVERIFYCONFIG0000000000';
+  const goes = { state: 'running' };
+
+  it("are the run's points as it has them now, with their settings", () => {
+    const follow = followRunPoints();
+    expect(
+      follow.next(
+        goes,
+        { points: [backup, verify], settings: [{ node: verify, condition: 'vlan_id == 210' }] },
+        true,
+      ),
+    ).toEqual([backup, { node: verify, condition: 'vlan_id == 210' }]);
+  });
+
+  it('come again only when the run changed them, so a change on the page is not undone', () => {
+    const follow = followRunPoints();
+    expect(follow.next(goes, { points: [] }, true)).toEqual([]);
+    // The page added a point; views from before the run took it still say none.
+    expect(follow.next(goes, { points: [] }, true)).toBeUndefined();
+    // A point added on the run's page reaches the flow's page with the run's next view.
+    expect(follow.next(goes, { points: [backup] }, true)).toEqual([backup]);
+    follow.reset();
+    expect(follow.next(goes, { points: [backup] }, true)).toEqual([backup]);
+  });
+
+  it('are not taken from a run that ended, a run someone else drives, or one not step by step', () => {
+    const follow = followRunPoints();
+    expect(follow.next({ state: 'succeeded' }, { points: [backup] }, true)).toBeUndefined();
+    expect(follow.next(goes, { points: [backup] }, false)).toBeUndefined();
+    expect(follow.next(goes, undefined, true)).toBeUndefined();
   });
 });

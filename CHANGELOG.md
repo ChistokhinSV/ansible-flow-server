@@ -63,6 +63,7 @@ Carries Ansible Flow Designer 1.2.0-rc.8.
 
 ### Fixed
 
+- A debug run shown on the flow's page listed your own pause points, not the run's: a point added on the run's page was missing there. While a step-by-step run you launched goes, both pages now show the points the run has, and the flow's page shows yours again once it ends.
 - The debugger's **Pause points** list could only turn a point off or on: changing its condition, its count of arrivals or its log message meant finding the step on the canvas. An **Edit** button beside each point now opens **Edit Pause Point…** for it.
 - A debug run that had ended said "Running" and the step's name in its status line; it now says how it ended. Opened after its end, it shows its Terminal (or Problems when it failed) instead of an empty Debug Console, and a run's page offers **Run again ▾** without a second **Restart** over the canvas.
 - In the debugger, scopes opened in **Variables** and a **Compare across hosts** closed at every **Step** or **Continue**; they now stay open at the next pause.
