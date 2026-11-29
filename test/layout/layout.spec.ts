@@ -314,6 +314,60 @@ for (const [width, height] of SIZES)
       expect(found, `${path} at ${width}px`).toEqual([]);
     });
 
+// AFS-292: a run's workbench fills the window under the page's header, no more: the page does not
+// scroll down, and the status line (the only place a pause reason is said) is whole in the window,
+// a laptop's 1024 x 768 too. A debug run paused at a failure, one that ended, and the paused one
+// in place on the flow's page.
+const RUN_SIZES = [
+  [1440, 900],
+  [1280, 720],
+  [1024, 768],
+  [1024, 900],
+] as const;
+for (const [width, height] of RUN_SIZES)
+  for (const name of ['debugRun', 'debugEnded', 'flowDebug'] as const)
+    test(`${name}: the workbench fits the window at ${width} x ${height}`, async ({ page }) => {
+      const inPlace = name === 'flowDebug';
+      const path = stack.pages?.[inPlace ? 'flow' : name];
+      expect(path, `the stack has a ${name} page`).toBeTruthy();
+      await page.setViewportSize({ width, height });
+      await page.goto(stack.base + path);
+      await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
+      if (inPlace) {
+        // The flow's page shows its newest run; the canvas is asked for the paused debug run, as
+        // its run list does, and the page opens its workbench in place.
+        await expect(page.frameLocator('iframe.flow-frame').locator('.afd-center')).toBeAttached({
+          timeout: 45_000,
+        });
+        const id = stack.pages?.debugRun?.split('/').at(-1);
+        await page.waitForTimeout(1500);
+        await page.evaluate((run) => {
+          const frame = document.querySelector<HTMLIFrameElement>('iframe.flow-frame');
+          frame?.contentWindow?.postMessage({ type: 'afs-show-run', id: run }, location.origin);
+        }, id);
+      }
+      const status = page.locator('[data-debug-status]');
+      await expect(status).toBeVisible({ timeout: 45_000 });
+      // Lines that come after the first answer (how the hosts went).
+      await page.waitForTimeout(600);
+      const found: string[] = [];
+      const over = await page.evaluate(
+        () => document.documentElement.scrollHeight - window.innerHeight,
+      );
+      if (over > 1) found.push(`the page scrolls ${over}px down`);
+      const box = await status.boundingBox();
+      if (!box || box.y < 0 || box.y + box.height > height + 0.5)
+        found.push(
+          `the status line is not whole in the window: ${JSON.stringify(box)} in ${height}px`,
+        );
+      // Exactly: no empty band under the status line either.
+      else if (box.y + box.height < height - 2)
+        found.push(
+          `the status line ends ${Math.round(height - box.y - box.height)}px above the window's bottom`,
+        );
+      expect(found, `${name} at ${width} x ${height}`).toEqual([]);
+    });
+
 // AFS-169: the first change to a file brings Changes not saved without moving the editor.
 test('files: a change does not move the editor', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
