@@ -34,15 +34,26 @@ export function stopsIn(pause: { since: number; timeout: number }, nowMs: number
   return left >= 120 ? `${Math.round(left / 60)} min` : `${left} s`;
 }
 
+const GOING = ['queued', 'running', 'waiting'];
+/** AFS-288: how an ended run went, in the status line (the badge's words). */
+const ENDED: Record<string, string> = {
+  succeeded: 'The run went well',
+  failed: 'The run failed',
+  cancelled: 'The run was stopped',
+  lost: 'The run was lost',
+};
+
 /**
  * The line a step-by-step run shows: paused before which step (by its path: the run's record
  * names a step inside a subflow as "Pre-checks › Read device status"), or the step running now.
  */
 export function stepLine(
-  run: Pick<Run, 'pausedBefore'>,
+  run: Pick<Run, 'pausedBefore'> & Partial<Pick<Run, 'state'>>,
   step: ShownStep | undefined,
   nowMs: number,
 ): string {
+  // AFS-288: a run that ended says so; its last view still names the step that was running.
+  if (run.state && !GOING.includes(run.state)) return ENDED[run.state] ?? 'The run ended';
   const pause = step?.paused;
   if (pause)
     return `Paused before ${run.pausedBefore || stepName(pause.play) || 'the next step'} · ${hostsOf(

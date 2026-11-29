@@ -364,6 +364,19 @@ export function DebugWorkbench({
     return () => document.removeEventListener('keydown', onKey);
   }, [active, debug, hasViews]);
 
+  // AFS-288: someone who may only watch another person's debug run has one sentence in Run and
+  // Debug and nothing to evaluate: the side bar folds (not kept) and the panel shows the Terminal.
+  const reader = debug && going && !mayDrive;
+  const folded = useRef<string | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per run watched
+  useEffect(() => {
+    if (!reader || folded.current === run.id) return;
+    folded.current = run.id;
+    state.setSideOpen(false);
+    state.pickPanel('terminal');
+    if (phone) state.setTab('panel');
+  }, [reader, run.id]);
+
   // At a new pause: the side bar on Variables, the host marked on the canvas, the focus on Continue.
   const pauseId = s.pause?.id;
   const seen = useRef<string | undefined>(undefined);
@@ -420,7 +433,8 @@ export function DebugWorkbench({
   const view = views.some((v) => v.id === state.side) ? state.side : views[0]?.id;
   const sideShown = phone ? state.tab === 'side' : state.sideOpen && !!view;
   const panelTabs: { id: PanelTab; label: string }[] = [
-    ...(debug ? [{ id: 'console' as const, label: 'Debug Console' }] : []),
+    // AFS-288: only who drives the run evaluates in it.
+    ...(debug && mayDrive ? [{ id: 'console' as const, label: 'Debug Console' }] : []),
     { id: 'terminal', label: 'Terminal' },
     ...(problems ? [{ id: 'problems' as const, label: 'Problems' }] : []),
   ];
@@ -637,7 +651,7 @@ export function DebugWorkbench({
                   )
                 }
               />
-              {debug && (
+              {debug && mayDrive && (
                 <div
                   className="wb-panel-body"
                   id="wb-panel-console"
@@ -645,13 +659,7 @@ export function DebugWorkbench({
                   aria-labelledby="wb-panel-tab-console"
                   hidden={!panelOpen || panel !== 'console'}
                 >
-                  {mayDrive ? (
-                    <ConsoleView s={s} />
-                  ) : (
-                    <p className="muted small wb-empty">
-                      Only {launcher} or an administrator evaluates in this run.
-                    </p>
-                  )}
+                  <ConsoleView s={s} />
                 </div>
               )}
               <div

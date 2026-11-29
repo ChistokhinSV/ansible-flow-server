@@ -425,8 +425,8 @@ describe('AFS-266: the toolbar over the canvas', () => {
     expect(bar.textContent?.trim()).toBe('');
     expect(buttons.map((b) => b.getAttribute('title'))).toEqual([
       'Continue (F5)',
-      'Step over (F10)',
-      'Retry the step (like Restart Frame): runs Push baseline again on sw-edge-02. Changes on hosts are not undone.',
+      'Step to the next step (F10)',
+      'Retry the step: runs Push baseline again on sw-edge-02. Changes on hosts are not undone.',
       'Stop (Shift+F5)',
     ]);
     // Over the canvas, not in a row above it; the reason is said once, in the status line.
@@ -782,5 +782,68 @@ describe("a debug run on the flow's page", () => {
     // Still one stream of the run for the page (the other is the project's, while editing).
     expect(FakeStream.all.filter((f) => f.url.includes('/runs/'))).toHaveLength(1);
     expect(screen.getByRole('toolbar', { name: 'Debug' })).toBeTruthy();
+  });
+});
+
+/** AFS-288: a debug run that ended, its last view naming the step that was running. */
+function Ended() {
+  const state = useWorkbenchState(true);
+  return (
+    <DebugWorkbench
+      run={{ ...run, state: 'failed' } as Run}
+      step={{ ...running, running: { play: '[say] Say hello' } } as unknown as ShownStep}
+      debug
+      going={false}
+      mayDrive
+      launcher="Dana"
+      state={state}
+      frame={() => frame}
+      canvas={<div data-canvas />}
+      terminal={<p>No output.</p>}
+      sizeKey="test"
+      onRun={() => undefined}
+      onError={() => undefined}
+    />
+  );
+}
+
+describe('AFS-288: the debugger from one pause to the next, after the end, and for readers', () => {
+  it('scopes opened in Variables stay open after Step, read again at the new pause', async () => {
+    width(1440);
+    const { rerender } = render(<Bench step={paused} />);
+    await screen.findByText('Step inputs');
+    const inputs = () => screen.getByText('Step inputs').closest('details') as HTMLDetailsElement;
+    expect(inputs().open).toBe(false);
+    inputs().open = true;
+    fireEvent(inputs(), new Event('toggle'));
+    await waitFor(() => expect(asked.filter((a) => a.op === 'vars')).toHaveLength(1));
+    // Step: the run pauses again, and the scope is drawn again, open.
+    const next = { ...paused, pauses: 2, paused: { ...pause, id: 'p-2' } } as ShownStep;
+    rerender(<Bench step={next} />);
+    await waitFor(() => expect(asked.filter((a) => a.op === 'scopes')).toHaveLength(2));
+    await screen.findByText('Step inputs');
+    expect(inputs().open).toBe(true);
+    await waitFor(() => expect(asked.filter((a) => a.op === 'vars')).toHaveLength(2));
+  });
+
+  it('an ended debug run says how it ended, not the step that was running', () => {
+    width(1440);
+    render(<Ended />);
+    const line = screen.getByRole('status').textContent ?? '';
+    expect(line).toContain('The run failed');
+    expect(line).not.toContain('Running');
+  });
+
+  it("someone who may only watch another person's paused run gets the Terminal, not an empty side bar", async () => {
+    width(1440);
+    window.localStorage.clear();
+    render(<Bench step={paused} mayDrive={false} />);
+    await waitFor(() => expect(document.getElementById('wb-side')?.hidden).toBe(true));
+    expect(screen.queryByRole('tab', { name: 'Debug Console' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Terminal' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    // The fold is not kept: the person's own debug runs open the side bar as before.
+    expect(window.localStorage.getItem('afs.workbench.sideFolded')).toBeNull();
   });
 });

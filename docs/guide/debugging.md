@@ -44,25 +44,30 @@ Console** tabs on a phone):
 
 - **Floating toolbar** (drag sideways by `⋮⋮`), in the row of the canvas's top bar so it covers
   no step: **Continue / Pause** (`F5` or `F8`), **Step** (`F10`), **Retry** (at a failure pause),
-  **Stop** (`Shift+F5`), and **Restart** once ended. It steps aside while a dialog is open on the
+  **Stop** (`Shift+F5`), and, on the flow's page, **Restart** once ended (a run's page has
+  **Run again ▾** instead). It steps aside while a dialog is open on the
   canvas, such as **Edit Pause Point…**. In full screen, **Exit full screen** sits at the end of
   the status line.
 - **Left side bar (`Run and Debug`, `Ctrl+B` / `Ctrl+Shift+D`)**:
   - **Variables**: inspect the selected host's **Step inputs**, **Host variables** (inventory,
     `set_fact`, registered results), **Flow data** (extra vars) and **Facts** (loaded on demand;
-    values above `64` KB are truncated with their size noted).
+    values above `64` KB are truncated with their size noted). What you open stays open at the
+    next pause (after **Step** or **Continue**), read again there.
   - **Watch**: type a Jinja expression and press `Enter`; click the compare icon on a row to group
-    all paused hosts by value.
+    all paused hosts by value (it stays open at the next pause).
   - **Hosts**: all hosts held at the pause (failed or matching first). Selecting one updates
     Variables, Watch, Debug Console and canvas highlights.
-  - **Pause points**: manage active points and failure filters.
+  - **Pause points**: manage active points and failure filters. To change a point's settings, use
+    **Edit Pause Point…** in the step's menu on the canvas.
 - **Bottom panel (`Ctrl+J`)**:
   - **Debug Console**: evaluate read-only Jinja expressions (`Enter`, `Shift+Enter` for newline, `↑`
     for history; `2` s limit; `lookup`/`query` and vault filters are refused). Log point lines appear
     above it.
   - **Terminal** and **Problems**: full Ansible output and per-host failure messages.
 - **Status line**: states why and where the run paused, who paused it, auto-stop countdown, and
-  **Notify me at pauses** for background browser notifications.
+  **Notify me at pauses** for background browser notifications. Once the run ended, it says how.
+
+A debug run opened after it ended shows its **Terminal**, or **Problems** when it failed.
 
 **Retry** re-runs the failed step on the hosts that failed (asking first, because partial changes
 from the failed attempt are not rolled back). Rolling subflows and failures outside a step's rescue
@@ -76,11 +81,12 @@ cannot retry in place — use **Run again** instead.
   derived from them (base64, JSON, case changes, substrings) are masked before leaving the runner,
   showing the reason rather than value or length. **One case is not caught**: a plain-text secret
   stored under a harmless variable name that appears in no credential, Vault or `no_log` task will
-  show in Variables/Evaluate (though the server still strips known credential values from terminal
+  show in Variables, Watch or the Debug Console (though the server still strips known credential values from terminal
   output as a second layer).
 - **Who sees what**: only the person who launched the debug run and administrators can drive it, see
-  variables or read pause conditions and log-point messages (other readers see the canvas and pause
-  status only; Operators can still press **Stop**). Every inspection query is recorded in the
+  variables or read pause conditions and log-point messages. Others see the canvas, the status line
+  and the Terminal (the side bar starts folded for them, and they have no Debug Console); operators
+  can still press **Stop**. Every inspection query is recorded in the
   [audit log](audit.md) (`run.debug.inspect`, expression only, never the value).
 - **After the run**: masked snapshots of opened scopes, watches and log points (up to `1` MB) stay
   under **What the pauses showed** until the run is deleted.

@@ -1573,13 +1573,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   // drive it and see variables, others the reason line.
   const debugging = stepBar && debugRun;
   const debugDriver = me.admin || run.requestedBy.login === me.login;
-  const restart =
-    mayAct && !going && debugRun
-      ? async () => {
-          if (again.confirm && !(await ask(again.confirm, { yes: again.yes }))) return;
-          void relaunch();
-        }
-      : undefined;
+  // AFS-288: an ended debug run is run again from Run again ▾ in the head, not from a Restart
+  // floating over the canvas beside it.
 
   const details = (
     <div className="run-side" data-run-details>
@@ -1968,7 +1963,6 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               {hostCount > 0 && ` · ${hostCount} ${hostCount === 1 ? 'host' : 'hosts'}`}
             </>
           }
-          onRestart={restart ? () => void restart() : undefined}
           onRun={setRun}
           onError={setError}
         />

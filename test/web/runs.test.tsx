@@ -1305,6 +1305,32 @@ describe('a debug run', () => {
     expect(screen.queryByText('step by step')).toBeNull();
   });
 
+  it('AFS-288: an ended debug run opens on its Terminal, with no Restart beside Run again', async () => {
+    phone(false);
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /runs/r1': () => ({
+        body: { ...debugRun, state: 'succeeded', endedAt: '2026-11-13T12:03:02.000Z' },
+      }),
+      'GET /runs/r1/view': () => ({
+        body: { state: 'done', step: { every: false, points: [], pauses: 2, debug: true } },
+      }),
+    };
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Terminal' }).getAttribute('aria-selected')).toBe(
+        'true',
+      ),
+    );
+    expect(screen.getByRole('button', { name: /Run again/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull();
+    expect(document.querySelector('[data-debug-reason]')?.textContent).toContain(
+      'The run went well',
+    );
+  });
+
   it('at a failure pause the header says after the step, as the reason line does', async () => {
     phone(false);
     routes = {

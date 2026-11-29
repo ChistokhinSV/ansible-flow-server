@@ -168,7 +168,7 @@ describe('words', () => {
       '{"a":"masked: vault","b":1}',
     );
     expect(answerText({ refused: true, error: 'lookups are not allowed in Evaluate' }).text).toBe(
-      'Refused: lookups are not allowed in Evaluate',
+      'Refused: lookups are not allowed in the debugger',
     );
     expect(answerText({ timeout: true }).text).toContain('longer than 2 s');
     expect(bare('{{ vlan_id }}')).toBe('vlan_id');
@@ -205,7 +205,7 @@ describe('the panel', () => {
     // AFS-266: the warning is Retry's tooltip, not a line of its own.
     expect(screen.queryByText(/Changes on hosts are not undone/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Retry' }).getAttribute('title')).toBe(
-      'Retry the step (like Restart Frame): runs Apply config again on edge-02. Changes on hosts are not undone.',
+      'Retry the step: runs Apply config again on edge-02. Changes on hosts are not undone.',
     );
     // The Hosts view starts at the failed host, and the failure is said.
     const hosts = screen.getByRole('list', { name: 'Hosts at the pause' });
@@ -254,7 +254,7 @@ describe('the panel', () => {
     fireEvent.change(box, { target: { value: "lookup('pipe', 'id')" } });
     fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
     expect((await screen.findByText(/^Refused:/)).textContent).toBe(
-      'Refused: lookups are not allowed in Evaluate',
+      'Refused: lookups are not allowed in the debugger',
     );
     // Retry asks first, then reaches the run.
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -355,7 +355,7 @@ describe('AFS-249: the panel words', () => {
         refused: true,
         error: 'lookup() is not allowed while debugging: it can read or run things',
       }).text,
-    ).toBe('Refused: lookups are not allowed in Evaluate');
+    ).toBe('Refused: lookups are not allowed in the debugger');
     expect(
       answerText({ refused: true, error: "Not a Jinja expression: unexpected '}'" }).text,
     ).toBe('Not a complete expression: a bracket or a quote is not closed');
@@ -369,7 +369,7 @@ describe('AFS-249: the panel words', () => {
     expect(
       answerText({ refused: true, error: 'The password filter is not allowed while debugging' })
         .text,
-    ).toBe('Refused: The password filter is not allowed in Evaluate');
+    ).toBe('Refused: The password filter is not allowed in the debugger');
     // Braces typed on one side only go, so the run is not told about braces.
     expect(bare('{{ foo(')).toBe('foo(');
     expect(bare('foo }}')).toBe('foo');
