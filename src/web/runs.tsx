@@ -1946,6 +1946,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           mayDrive={debugDriver}
           mayStop={mayAct}
           launcher={by}
+          hostProblems={view?.summary?.problems}
           state={wb}
           frame={frame}
           sizeKey="run"

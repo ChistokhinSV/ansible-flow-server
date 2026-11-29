@@ -183,6 +183,7 @@ export function DebugWorkbench({
   mayDrive,
   mayStop = false,
   launcher,
+  hostProblems,
   state,
   canvas,
   frame,
@@ -214,6 +215,8 @@ export function DebugWorkbench({
   mayDrive: boolean;
   mayStop?: boolean;
   launcher: string;
+  /** AFS-297: the run's view of where hosts went wrong, per step and host. */
+  hostProblems?: Readonly<Record<string, Readonly<Record<string, { status: string }>>>> | undefined;
   state: WorkbenchState;
   /** The canvas: its frame stays put whatever the workbench shows around it. */
   canvas: ReactNode;
@@ -251,6 +254,7 @@ export function DebugWorkbench({
     mayDrive: debug && mayDrive,
     mayStop: debug && mayStop,
     launcher,
+    problems: hostProblems,
     onRun,
     onError,
   });

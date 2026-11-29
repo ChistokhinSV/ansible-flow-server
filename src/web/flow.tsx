@@ -824,6 +824,7 @@ export function FlowPage({
             mayDrive={drivesShown}
             mayStop={mayStopShown}
             launcher={shownRun ? personOf(shownRun.requestedBy) : ''}
+            hostProblems={fed.view?.summary?.problems}
             state={wb}
             frame={frame}
             sizeKey="flow"

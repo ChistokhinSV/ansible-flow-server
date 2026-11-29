@@ -110,22 +110,47 @@ export type StoppedAt = {
   hosts: string[];
   reason: 'driver' | 'timeout';
   after?: boolean;
-  failed?: (string | { host: string })[];
+  failed?: (string | { host: string; unreachable?: boolean })[];
 };
 
-/** "Stopped after Push baseline · 1 host failed, 3 stopped after it" (or "before X · 4 hosts"). */
-export function stoppedLine(stopped: StoppedAt, title: string): string {
+/**
+ * "Stopped after Push baseline · 1 host failed, 3 stopped after it" (or "before X · 4 hosts").
+ * AFS-297: a host that could not be reached is said so, not failed: the engine names it among the
+ * failed ones only by name, so `unreachable` says which (from the pause before, or the run's view).
+ */
+export function stoppedLine(
+  stopped: StoppedAt,
+  title: string,
+  unreachable: Iterable<string> = [],
+): string {
+  const out = new Set(unreachable);
+  for (const f of stopped.failed ?? []) if (typeof f !== 'string' && f.unreachable) out.add(f.host);
   const failed = (stopped.failed ?? []).map((f) => (typeof f === 'string' ? f : f.host));
   const by = stopped.reason === 'timeout' ? ' (nobody answered the pause)' : '';
   if (stopped.after) {
     const rest = stopped.hosts.filter((h) => !failed.includes(h));
+    const lost = failed.filter((h) => out.has(h)).length;
+    const bad = failed.length - lost;
     const parts = [
-      ...(failed.length ? [`${plural(failed.length, 'host')} failed`] : []),
+      ...(bad ? [`${plural(bad, 'host')} failed`] : []),
+      ...(lost ? [bad ? `${lost} unreachable` : `${plural(lost, 'host')} unreachable`] : []),
       ...(rest.length ? [`${rest.length} stopped after it`] : []),
     ];
     return `Stopped after ${title}${parts.length ? ` · ${parts.join(', ')}` : ''}${by}`;
   }
   return `Stopped before ${title} · ${plural(stopped.hosts.length, 'host')}${by}`;
+}
+
+/** AFS-297: the hosts that could not be reached at a step, as its pauses and the run's view say. */
+export function unreachableAt(
+  node: string,
+  paused: ReadonlyMap<string, ReadonlySet<string>>,
+  problems?: Readonly<Record<string, Readonly<Record<string, { status: string }>>>>,
+): string[] {
+  const viewed = Object.entries(problems?.[node] ?? {})
+    .filter(([, p]) => p.status === 'unreachable')
+    .map(([host]) => host);
+  return [...new Set([...(paused.get(node) ?? []), ...viewed])];
 }
 
 /** The host the picker starts at: the first failed, else the first matching, else the first. */
@@ -611,6 +636,7 @@ export function useDebugSession({
   mayDrive,
   mayStop = false,
   launcher,
+  problems,
   onRun,
   onError,
 }: {
@@ -621,6 +647,11 @@ export function useDebugSession({
   /** AFS-253: an operator of the flow, who may Stop the run though not drive it. */
   mayStop?: boolean;
   launcher: string;
+  /**
+   * AFS-297: the run's view of where hosts went wrong (per step, per host), so a run stopped at a
+   * failure pause says which of its hosts could not be reached.
+   */
+  problems?: Readonly<Record<string, Readonly<Record<string, { status: string }>>>> | undefined;
   onRun(run: Run): void;
   onError(message: string | undefined): void;
 }): DebugSession {
@@ -654,6 +685,14 @@ export function useDebugSession({
     held.current.set(pause.node, all);
     return all;
   }, [pause]);
+  // AFS-297: the hosts each failure pause said could not be reached: the stop after it names
+  // them by name only.
+  const lost = useRef(new Map<string, Set<string>>());
+  if (pause?.kind === 'failure') {
+    const seen = lost.current.get(pause.node) ?? new Set<string>();
+    for (const f of pause.failed ?? []) if (f.unreachable) seen.add(f.host);
+    lost.current.set(pause.node, seen);
+  }
   const hits = pause ? pointAt(run.step?.points, pause.node)?.hits : undefined;
   // The names of the steps the run paused at, for its log points' lines; AFS-258: and of every
   // step of the flow, so a log point where the run did not pause names its step too.
@@ -801,6 +840,7 @@ export function useDebugSession({
       ? stoppedLine(
           step.stopped as StoppedAt,
           names.current.get(step.stopped.node) ?? run.pausedBefore ?? 'the step',
+          unreachableAt(step.stopped.node, lost.current, problems),
         )
       : stepLine(run, step, now);
   return {

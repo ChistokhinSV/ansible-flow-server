@@ -7,6 +7,7 @@ All notable changes to Ansible Flow Server.
 ### Fixed
 
 - On a run's page and an action's settings page, the menu's workspace switcher showed the first workspace instead of the one the run or action belongs to; it shows theirs, as the breadcrumb does.
+- A debug run stopped while paused where hosts could not be reached said "4 hosts failed" in its status line; it says they were unreachable, as the run's head does.
 
 ## 1.2.0 — A debugger, secret providers, event streaming, and pages arranged as an inbox and a workbench
 
