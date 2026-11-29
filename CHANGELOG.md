@@ -2,9 +2,9 @@
 
 All notable changes to Ansible Flow Server.
 
-## Unreleased
+## 1.2.0 — A debugger, secret providers, event streaming, and pages arranged as an inbox and a workbench
 
-Carries Ansible Flow Designer 1.2.0-rc.8.
+Carries Ansible Flow Designer 1.2.0.
 
 ### Added
 
