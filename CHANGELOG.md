@@ -86,7 +86,7 @@ Carries Ansible Flow Designer 1.2.0-rc.8.
 - Event streaming: the page gives the time a destination is failing since in UTC too, as the `stream.failing` e-mail does.
 - An action link with an empty value (NetBox's for a device without a primary address) opens the form asking for that value, instead of a form with nothing to fill in and a Run that did nothing.
 - An action switched off stays on its runner's **Actions**, said to be off and whom to ask; someone who may only run actions still lands on **Actions** and keeps its menu, and **Runs** still points there.
-- **Who may run it** on an action's page says read-and-write people of the flow may run it too, as they may.
+- **Who may run it** on an action's page says that the flow's operators and administrators may already run it, without a grant.
 - **Test the provider** no longer calls the parts a read needs "(optional)", and its button keeps its name.
 - The launch form showed "No groups to pick from the inventory" when a credential of the configuration could not be read from its secret provider. The inventory's groups are read with the credentials it needs only, and when they cannot be read the form says why.
 - Changing a Vault provider from AppRole to a token asks for the token at once and drops the AppRole mount, role id and secret id, instead of being refused with "A token is needed".
@@ -158,7 +158,6 @@ Carries Ansible Flow Designer 1.2.0-rc.8.
 - An operator of the flow had no Stop on someone else's debug run, though the server allows it; the panel offers Stop and asks first. On a debug run's page the canvas no longer offers others **Pause here** and Step, which the server refuses.
 - Others reading a debug run see where its pause points are, not their conditions and log messages. Asking to look into someone else's debug run is refused with who may, not "This needs operator here".
 - The run-control option of an access token now says it also lets an agent read a paused debug run's variables, Watch, Evaluate and Retry.
-- On a phone a debug run's page has the tabs **Run · Debugger · Output**, opening on the Debugger. From 861 px the panel stays beside the canvas with its reason line and buttons in sight, also at 1024 px.
 - Closing the **Debug this failure** dialog puts the focus back on **Run again**; its mode labels wrap beside their radio buttons. The Watch and Evaluate boxes no longer show example expressions that look like values.
 - A secret provider test or a credential's **Test read** that could not sign in or read is in the audit log as failed, with why, not as done.
 - The **Key** fields of the secret provider, sign-in provider and directory forms are checked in the browser again (their pattern was refused by browsers).
@@ -189,7 +188,7 @@ Carries Ansible Flow Designer 1.2.0-rc.8.
 - The request email says the launcher does not decide only when they would otherwise be asked.
 - An approval email or webhook about a run that ended because of a rejection says **rejected** (or **not decided in time**), not failed, as the pages do; the webhook's run has `decidedAgainst`.
 - The Approvals page says "No run waits for a decision." once when nothing waits.
-- Help lists the first steps under **Getting started**, apart from **Running flows**.
+- Help lists the guide's pages in four groups: **Edit, import and run**, **Projects and workflows**, **Administration and setup** and **API and automation**.
 - A refused sign-in reads "sign-in refused" in the audit log, not "signed in"; other refused entries say so before what was tried.
 - **Who can do what** and a person's **What they reach** say operators and read-and-write people of a workspace may run every action of it.
 - The `run` module of the collection, with `wait: true`, fails at once and says why when the run it launched waits for the place its own run holds in the project (`AFS_MAX_RUNS_PER_PROJECT`), instead of waiting until `wait_timeout`.
