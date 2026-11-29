@@ -235,6 +235,9 @@ describe("a flow's draft on its page (AFS-149)", () => {
     const field = within(saveForm()).getByLabelText("What changed (the commit's message)");
     field.focus();
     const dialog = field.closest('dialog') as HTMLDialogElement;
+    // AFS-294: a modal dialog named for screen readers (the element's own role).
+    expect(screen.getByRole('dialog', { name: 'Save the draft' })).toBe(dialog);
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
     fireEvent(dialog, new Event('cancel', { cancelable: true }));
     await vi.waitFor(() =>
       expect(screen.queryByRole('form', { name: 'Save the draft' })).toBeNull(),

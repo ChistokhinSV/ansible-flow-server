@@ -12,6 +12,8 @@ Carries Ansible Flow Designer 1.2.1-rc.1.
 - A debug run stopped while paused where hosts could not be reached said "4 hosts failed" in its status line; it says they were unreachable, as the run's head does.
 - A step-by-step run's bar counted pause points that only log a message among the pause points Continue runs on to; they never pause, so they are left out, and with only those it says Continue runs to the end.
 - A click on the workspace switcher or the account menu just as the page finished loading could be undone, leaving the menu closed; it opens.
+- A debug run stopped at a step said "Stopped before the step" in its status line when the page was opened after the Stop, or when it stopped before its first step; it names the step.
+- An ended debug run said "The run went well" in its status line while other runs say "went well · in 2 min · 4 hosts"; it says it the same way, on its page and on the flow's page.
 
 ## 1.2.0 — A debugger, secret providers, event streaming, and pages arranged as an inbox and a workbench
 

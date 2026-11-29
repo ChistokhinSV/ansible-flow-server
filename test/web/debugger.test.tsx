@@ -691,6 +691,49 @@ describe('AFS-258: round 2', () => {
     expect(fetched.some((u) => u.includes(`commit=${'c'.repeat(40)}`))).toBe(true);
   });
 
+  it('AFS-294: a page opened after a Stop names the step the run stopped at', async () => {
+    const PRECHECK = '01JZPRECHECK00000000000000';
+    const doc = {
+      version: 1,
+      flow: { key: 'edge', name: 'Edge change', version: 3 },
+      nodes: [
+        { id: PRECHECK, key: 'precheck', type: 'task', title: 'Pre-checks' },
+        { id: APPLY, key: 'apply', type: 'task', title: 'Apply config' },
+      ],
+      edges: [],
+    };
+    const inner = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) =>
+      url.includes('/flows/view')
+        ? { ok: true, status: 200, json: async () => ({ commit: 'c', snapshot: { doc } }) }
+        : inner(url, init),
+    );
+    const hosts = ['fw-01', 'fw-02', 'sw-edge-01', 'sw-edge-02'];
+    // Stopped before its first step: no pause was seen on this page, and the record names none.
+    const stopped = {
+      every: false,
+      points: [],
+      pauses: 1,
+      debug: true,
+      stopped: { node: PRECHECK, hosts, reason: 'driver' },
+    } as unknown as ShownStep;
+    render(
+      <DebugPanel
+        run={{ ...run, state: 'cancelled', pausedBefore: undefined } as unknown as Run}
+        step={stopped}
+        mayDrive={false}
+        launcher="Dana"
+        onRun={() => undefined}
+        onError={() => undefined}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toContain(
+        'Stopped before Pre-checks · 4 hosts',
+      ),
+    );
+  });
+
   it('a kept scope is named, and the engine’s own host variables are left out', () => {
     const [kept] = keptHosts({
       pause: 'p1',

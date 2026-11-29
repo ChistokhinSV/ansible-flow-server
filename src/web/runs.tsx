@@ -774,6 +774,29 @@ function standing(run: Run, pause?: { kind?: string }): string {
 }
 
 /**
+ * A run's status line: "went well · in 2 min · 4 hosts". AFS-294: an ended debug run says its end
+ * in these words too, on its page and on the flow's.
+ */
+export function RunStatusWords({
+  run,
+  hosts,
+  pause,
+}: {
+  run: Run;
+  hosts: number;
+  pause?: { kind?: string } | undefined;
+}) {
+  const how = standing(run, pause);
+  return (
+    <>
+      <strong>{LABEL[shownState(run)] ?? run.state}</strong>
+      {how && ` · ${how}`}
+      {hosts > 0 && ` · ${hosts} ${hosts === 1 ? 'host' : 'hosts'}`}
+    </>
+  );
+}
+
+/**
  * AFS-185: a stopped run says when, after who stopped it: "Stopped by Dana Whitfield at
  * 21.11.2026, 08:47:56 CET during Push baseline".
  */
@@ -1740,7 +1763,6 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       )}
     </section>
   );
-  const standingNow = standing(run, (step ?? view?.step)?.paused);
   const toolbar =
     stepBar && !debugging ? (
       <RunStepBar
@@ -1971,11 +1993,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           problemCount={whys.length}
           toolbar={toolbar}
           statusText={
-            <>
-              <strong>{LABEL[shownState(run)] ?? run.state}</strong>
-              {standingNow && ` · ${standingNow}`}
-              {hostCount > 0 && ` · ${hostCount} ${hostCount === 1 ? 'host' : 'hosts'}`}
-            </>
+            <RunStatusWords run={run} hosts={hostCount} pause={(step ?? view?.step)?.paused} />
           }
           onRun={setRun}
           onError={setError}

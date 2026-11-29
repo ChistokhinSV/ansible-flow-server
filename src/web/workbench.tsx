@@ -461,21 +461,24 @@ export function DebugWorkbench({
     <DebugToolbar s={s} going={going} onRestart={onRestart} continueRef={continueRef} />
   );
 
-  const status = debug ? (
-    <>
-      <strong>{s.reason}</strong>
-      {going && mayDrive && s.pause && <span> · paused by {launcher}</span>}
-      {going && !mayDrive && (
-        <span className="muted">
-          {' '}
-          · {s.pause ? `Paused by ${launcher}` : `Debugged by ${launcher}`}: only {launcher} or an
-          administrator drives it and sees its variables
-        </span>
-      )}
-    </>
-  ) : (
-    statusText
-  );
+  // AFS-294: a debug run that ended says so as every run does ("went well · in 2 min · 4 hosts");
+  // one stopped at a step keeps the debugger's line, which names the step.
+  const status =
+    debug && (going || !statusText || s.step?.stopped) ? (
+      <>
+        <strong>{s.reason}</strong>
+        {going && mayDrive && s.pause && <span> · paused by {launcher}</span>}
+        {going && !mayDrive && (
+          <span className="muted">
+            {' '}
+            · {s.pause ? `Paused by ${launcher}` : `Debugged by ${launcher}`}: only {launcher} or an
+            administrator drives it and sees its variables
+          </span>
+        )}
+      </>
+    ) : (
+      statusText
+    );
 
   return (
     <div

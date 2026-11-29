@@ -1355,8 +1355,9 @@ describe('a debug run', () => {
     );
     expect(screen.getByRole('button', { name: /Run again/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull();
-    expect(document.querySelector('[data-debug-reason]')?.textContent).toContain(
-      'The run went well',
+    // AFS-294: in the words of every ended run, with how long it took.
+    expect(document.querySelector('[data-debug-reason]')?.textContent).toMatch(
+      /^went well · in \d+ min$/,
     );
   });
 
