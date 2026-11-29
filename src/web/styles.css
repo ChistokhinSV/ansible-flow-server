@@ -4278,6 +4278,40 @@ details.test-box {
   width: 100%;
   min-height: 0;
 }
+/* AFS-292: from tablet width up, a run's page and a flow's page fill the window under the bar
+   exactly: a flex column whose last part (the run's workbench, the flow's stage) takes what the
+   header and any notice leave, so the status line ends at the window's bottom edge. A height
+   worked out from a measured top missed the page's bottom padding (the page scrolled 41-48px and
+   a pause reason fell below the window). On a phone the parts are tabs, sized as before. */
+@media (min-width: 861px) {
+  .main-col:has(> main.page.run, > main > .flow-page) {
+    height: 100dvh;
+  }
+  .main-col:has(> main.page.run, > main > .flow-page) > main {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .page.run {
+    padding-bottom: 0;
+  }
+  .page.run > .run-workbench {
+    flex: 1;
+    min-height: 480px;
+    display: flex;
+    flex-direction: column;
+  }
+  .page.run > .run-workbench > .workbench {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+  main > .flow-page {
+    flex: 1;
+    height: auto;
+  }
+}
 .workbench [hidden] {
   display: none !important;
 }

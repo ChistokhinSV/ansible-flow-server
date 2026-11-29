@@ -289,6 +289,17 @@ async function seed(
       },
     },
   };
+  // AFS-292: a debug run that ended (its status line says how), for the workbench's height.
+  const debugEnded = await call('POST', `/launch-configs/${config.id}/launch`, {
+    step: { debug: true, points: [facts] },
+  });
+  const { paused: _paused, ...endedStep } = debugView.step;
+  const endedView = {
+    ...debugView,
+    id: debugEnded.id,
+    state: 'failed',
+    step: endedStep,
+  };
   // AFS-271: a real run waiting at an approval the person signed in may decide, saying what each
   // answer lets happen, with a check run of the same configuration before it as evidence.
   const checked = await call('POST', `/launch-configs/${config.id}/launch`, {});
@@ -339,6 +350,12 @@ async function seed(
     );
     pause.run(now, now, JSON.stringify(pausedView), now, stepped.id);
     pause.run(now, now, JSON.stringify(debugView), now, debugged.id);
+    sqlite
+      .prepare(
+        `update run set state = 'failed', claimed_at = ?, started_at = ?, ended_at = ?,
+           attempts = 1, view_json = ?, updated_at = ? where id = ?`,
+      )
+      .run(now, now, now, JSON.stringify(endedView), now, debugEnded.id);
   } finally {
     sqlite.close();
   }
@@ -417,6 +434,8 @@ async function seed(
     approvalRun: `/runs/${gated.id}`,
     // AFS-250: a debug run paused at a failure, with the Debugger panel.
     debugRun: `/runs/${debugged.id}`,
+    // AFS-292: a debug run that ended, its workbench under the run's header.
+    debugEnded: `/runs/${debugEnded.id}`,
     runs: '/runs',
     approvals: '/approvals',
     credentials: '/w/network/-/credentials',

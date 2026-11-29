@@ -38,6 +38,15 @@ Pause Point…**:
 Your pause points, conditions and watches are saved per user and flow on the server; editing them on
 a running debug page updates that run from its next step.
 
+While a debug run you launched goes, its pause points are the run's, and the run's page and the
+flow's page show the same ones:
+
+- A change on the **run's page** is the run's alone; your saved points stay as they were.
+- A change on the **flow's page** goes to the run, and the points it then shows are saved as yours
+  on the flow.
+- When the run ends, the flow's page shows your saved points again; the next debug run starts with
+  them.
+
 ## The debugger
 
 When a debug run starts, the workbench opens around the canvas (or switches to **Flow · Debug ·

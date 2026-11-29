@@ -1,6 +1,6 @@
 // The flow's runs as the designer's Run panel gets them on a page of the server (viewer.ts).
 import type { PastRun } from '@ansible-flow/core/run/pastRuns';
-import type { PointSpec } from '@ansible-flow/core/run/step';
+import type { FailureFilters, PausePoint, PointSpec, RunStep } from '@ansible-flow/core/run/step';
 
 /** A run as the designer's run list shows it. */
 export interface RunRecord {
@@ -21,7 +21,7 @@ export interface RunRecord {
   decidedAgainst?: 'rejected' | 'timed out';
   /** AFS-205: who launched it, and a step-by-step run's pause points and pause. */
   requestedBy?: { login: string; name?: string };
-  step?: { every: boolean; points: PointSpec[]; debug?: boolean };
+  step?: { every: boolean; points: PointSpec[]; debug?: boolean; failures?: FailureFilters };
   pausedBefore?: string;
 }
 
@@ -34,6 +34,38 @@ export function runToShow(
   me: string | undefined,
 ): RunRecord | undefined {
   return (me && runs.find((r) => r.requestedBy?.login === me && going(r.state))) || runs[0];
+}
+
+/**
+ * AFS-293: a step-by-step run's pause points are the run's while it goes. A page that watches a
+ * run it drives shows the points the run has now, so its page and the flow's page show the same
+ * ones (a point added on the run's page is the run's alone: AFS-205). `next` answers them when the
+ * run's own list changed since it last answered (the first time too), else undefined: a change
+ * made on the page that the run has not taken yet is not put back by a view from before it.
+ */
+export function followRunPoints(): {
+  next(
+    record: Pick<RunRecord, 'state'> | undefined,
+    step: Pick<RunStep, 'points' | 'settings'> | undefined,
+    drives: boolean,
+  ): PointSpec[] | undefined;
+  reset(): void;
+} {
+  let last: string | undefined;
+  return {
+    next(record, step, drives) {
+      if (!drives || !record || !going(record.state) || !step) return undefined;
+      const settings = new Map((step.settings ?? []).map((p: PausePoint) => [p.node, p]));
+      const points: PointSpec[] = step.points.map((id) => settings.get(id) ?? id);
+      const key = JSON.stringify(points);
+      if (key === last) return undefined;
+      last = key;
+      return points;
+    },
+    reset() {
+      last = undefined;
+    },
+  };
 }
 
 /** AFS-205: who may go on from a pause of a run, for those who may not: its launcher or an operator. */
