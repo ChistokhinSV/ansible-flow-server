@@ -417,8 +417,11 @@ describe('a run', () => {
       expect(pre.closest('.wb-panel-body')?.classList.contains('wb-terminal')).toBe(true);
       await waitFor(() => expect(pre.scrollTop).toBe(pre.scrollHeight));
       stream.emit('output', { text: lines(20, 20), next: 2 });
-      await waitFor(() => expect(pre.textContent).toContain('ok 39'));
-      expect(pre.scrollTop).toBe(pre.scrollHeight);
+      // AFS-291: the scroll follows in an effect after the text shows: wait for both.
+      await waitFor(() => {
+        expect(pre.textContent).toContain('ok 39');
+        expect(pre.scrollTop).toBe(pre.scrollHeight);
+      });
       // Scrolled up, it stays where the reader is; back at the end, it follows again.
       pre.scrollTop = 40;
       fireEvent.scroll(pre);
@@ -428,8 +431,11 @@ describe('a run', () => {
       pre.scrollTop = pre.scrollHeight - 100;
       fireEvent.scroll(pre);
       stream.emit('output', { text: lines(5, 45), next: 4 });
-      await waitFor(() => expect(pre.textContent).toContain('ok 49'));
-      expect(pre.scrollTop).toBe(pre.scrollHeight);
+      // AFS-291: the scroll follows in an effect after the text shows: wait for both.
+      await waitFor(() => {
+        expect(pre.textContent).toContain('ok 49');
+        expect(pre.scrollTop).toBe(pre.scrollHeight);
+      });
     } finally {
       if (tall) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', tall);
       if (shows) Object.defineProperty(HTMLElement.prototype, 'clientHeight', shows);
