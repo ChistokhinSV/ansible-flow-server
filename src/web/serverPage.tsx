@@ -6,6 +6,9 @@ import { api } from './api';
 import { Link } from './router';
 import { PageHead, Scroll, useLoad } from './ui';
 
+/** Where the guide says how an environment becomes the server's default image. */
+const DEFAULT_IMAGE_GUIDE = '/help/guide/environments.md#default-image-and-awx-export';
+
 const count = (n: number, one: string, many: string) =>
   n === 0 ? `no ${many}` : `${n} ${n === 1 ? one : many}`;
 
@@ -76,9 +79,11 @@ export function ServerPage() {
       now: stateOf(streams, (list) => count(list.length, 'stream', 'streams')),
     },
     {
+      // AFS-289: with no environment chosen, the guide's section on how to choose one, not this
+      // page again.
       to: image.data?.environment?.workspaceKey
         ? `/w/${image.data.environment.workspaceKey}/environments/${image.data.environment.id}`
-        : '/admin/server',
+        : DEFAULT_IMAGE_GUIDE,
       part: 'Default image',
       does: 'The image runs get when they name none',
       now: stateOf(image, (i) =>
@@ -88,7 +93,11 @@ export function ServerPage() {
           </>
         ) : (
           <>
-            AFS_EE_IMAGE: <code>{i.configured}</code>
+            <code>{i.configured}</code>{' '}
+            <span className="muted" data-default-image-hint>
+              (the server's setting AFS_EE_IMAGE, until an environment's page makes that environment
+              the default)
+            </span>
           </>
         ),
       ),
@@ -113,7 +122,9 @@ export function ServerPage() {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.part}>
-                  <td>{r.to === '/admin/server' ? r.part : <Link to={r.to}>{r.part}</Link>}</td>
+                  <td>
+                    <Link to={r.to}>{r.part}</Link>
+                  </td>
                   <td className="muted">{r.does}</td>
                   <td>{r.now}</td>
                 </tr>

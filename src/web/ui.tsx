@@ -2,6 +2,7 @@
 import {
   createContext,
   type FormEvent,
+  Fragment,
   type InputHTMLAttributes,
   type KeyboardEvent,
   type PointerEvent,
@@ -337,6 +338,25 @@ export function Form({
 }
 
 /** Text someone will paste elsewhere, with a button that copies it. */
+/**
+ * AFS-289: a command or address may break after a "/" (a git clone at phone width breaks as
+ * ".../network/" and "edge.git", not "edge.g" and "it"); what is copied is the text itself.
+ */
+function breakAfterSlashes(text: string): ReactNode {
+  const parts = text.split('/');
+  return parts.map((part, i) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string, in order
+    <Fragment key={i}>
+      {part}
+      {i < parts.length - 1 && (
+        <>
+          /<wbr />
+        </>
+      )}
+    </Fragment>
+  ));
+}
+
 export function Copyable({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState<'copied' | 'select' | undefined>();
   const shown = useRef<HTMLElement>(null);
@@ -360,7 +380,7 @@ export function Copyable({ text, label }: { text: string; label: string }) {
   };
   return (
     <span className="copyable">
-      <code ref={shown}>{text}</code>
+      <code ref={shown}>{breakAfterSlashes(text)}</code>
       <button type="button" onClick={copy} aria-label={`Copy ${label}`}>
         {copied === 'copied' ? 'Copied' : copied === 'select' ? 'Selected: press Ctrl+C' : 'Copy'}
       </button>

@@ -477,6 +477,9 @@ export function StreamsPage() {
   useRefresh(list.reload, 15_000);
   const [editing, setEditing] = useState<Sink | 'new'>();
   const [tested, setTested] = useState<{ id: string; result: SinkTest }>();
+  // AFS-289: the destination being tested: its Test says so and takes no second press (a test
+  // can wait for a slow receiver for several seconds).
+  const [testing, setTesting] = useState<string>();
   const [error, setError] = useState<string>();
   return (
     <>
@@ -561,18 +564,26 @@ export function StreamsPage() {
                     <div className="actions">
                       <button
                         type="button"
+                        disabled={testing === s.id}
+                        aria-busy={testing === s.id}
                         onClick={async () => {
+                          if (testing === s.id) return;
                           setError(undefined);
+                          setTested(undefined);
+                          setTesting(s.id);
                           try {
                             setTested({ id: s.id, result: await api.testStream(s.id) });
-                            // A test that reached a failing destination sends what waits now.
-                            list.reload();
                           } catch (e) {
                             setError(messageOf(e));
+                          } finally {
+                            setTesting(undefined);
+                            // A test that reached a failing destination sends what waits now; one
+                            // that failed is its Status and Last error now (AFS-289).
+                            list.reload();
                           }
                         }}
                       >
-                        Test
+                        {testing === s.id ? 'Testing…' : 'Test'}
                       </button>
                       <button type="button" onClick={() => setEditing(s)}>
                         Change

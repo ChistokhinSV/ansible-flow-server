@@ -1176,6 +1176,34 @@ for (const [name, config] of databases) {
       }
     });
 
+    it('AFS-289: a test that fails is the destination’s last error, and it reads as failing', async () => {
+      await clear();
+      const streamer = new Streamer({
+        db: db(),
+        key,
+        log,
+        version: '1.2.0',
+        hostname: 'flows-01',
+        everyMs: 60_000,
+      });
+      try {
+        const s = await createSink(db(), key, {
+          name: 'Lab',
+          type: 'syslog',
+          syslog: { host: '127.0.0.1', port: 1, transport: 'tcp' },
+        });
+        expect(await streamer.test(s.id, 'dana')).toMatchObject({ ok: false });
+        const status = (await getSink(db(), s.id))?.status;
+        expect(status?.lastError).toMatch(/^Test: .*Nothing listens/);
+        expect(status?.lastErrorAt).toBeDefined();
+        expect(status?.failingSince).toBeDefined();
+        // Only the record: nothing waits, so no try is planned for it.
+        expect(status?.nextTryAt).toBeUndefined();
+      } finally {
+        await streamer.stop();
+      }
+    });
+
     describe('the API', () => {
       let app: FastifyInstance;
       let cookie: string;

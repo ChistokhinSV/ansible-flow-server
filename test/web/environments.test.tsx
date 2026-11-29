@@ -298,6 +298,10 @@ describe('execution environments', () => {
     const again = within(spec).getByRole('list', { name: 'Collections found' });
     expect(within(again).getByRole('button', { name: 'Add cisco.ios' })).toBeTruthy();
     expect(within(again).queryByRole('button', { name: 'Add cisco.iosxr' })).toBeNull();
+    // AFS-289: the results are counted, and close.
+    expect(within(spec).getByText('1 collection found')).toBeTruthy();
+    fireEvent.click(within(spec).getByRole('button', { name: 'Close the collections found' }));
+    expect(within(spec).queryByRole('list', { name: 'Collections found' })).toBeNull();
   });
 
   it('AFS-161: Save and build sit together in the spec form, and build saves first', async () => {

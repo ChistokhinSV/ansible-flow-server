@@ -353,9 +353,11 @@ describe('signed in', () => {
     );
     expect(screen.queryByText(/^git clone/)).toBeNull();
     fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
-    expect(
-      await screen.findByText(`git clone ${window.location.origin}/git/network/edge.git`),
-    ).toBeTruthy();
+    const clone = await screen.findByText(
+      `git clone ${window.location.origin}/git/network/edge.git`,
+    );
+    // AFS-289: it may break after each "/" (at phone width), never inside "edge.git".
+    expect(clone.innerHTML).toContain('network/<wbr>edge.git');
     expect(window.location.pathname).toBe('/w/network/edge/settings');
     fireEvent.click(screen.getByRole('link', { name: /^Branches/ }));
     const branches = (await screen.findByRole('heading', { name: 'Branches' })).closest(

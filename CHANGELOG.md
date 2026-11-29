@@ -167,6 +167,12 @@ Carries Ansible Flow Designer 1.2.0-rc.7.
 - The API reference no longer shows a sample value under the session cookie, keeps the answer of **Test Request** in sight in its frame, heads each address with a few words (the rest, with its code, below), opens the operation a link names and keeps the one shown in the page's address, no longer hides the last item of its side list under "Powered by Scalar", names the address of **Send** without a double slash, shows the Operations box in the page's colours, and leaves Scalar's cookie warning and a cancelled request out of the browser console.
 - The API reference says that stopping a run that has already ended is refused (409).
 - A flow's read-only page now says who an approval with an empty **Approvers** asks, as the edit page does.
+- **Event streaming**: **Test** says **Testing…** and cannot be pressed again until the answer comes; a test that fails now shows on the destination's **Status** and **Last error**.
+- The audit log's **Result** column shows a whole "refused 401" or "failed 500".
+- The user guide no longer breaks setting names such as `AFS_EE_IMAGE` in the middle; a `git clone` command on a phone breaks after a `/`, not inside a word.
+- **Server**: the **Default image** row, when no environment is the default, links to the guide and says how to choose one.
+- An environment's collection search shows its results counted, in a box of their own that scrolls and closes.
+- **Secret providers**: the **Test the provider** fields line up, and **Test** keeps its distance from **Change** and **Remove**.
 
 ### Changed
 

@@ -667,6 +667,16 @@ export class Streamer {
     const sink = await sinkForSending(this.o.db, this.o.key, id);
     if (!sink) return undefined;
     const result = await this.sendTest(sink, by);
+    // AFS-289: a test that did not reach it says so where the page looks (Status, Last error), as
+    // a failed send would; no retry is planned by it, since a test leaves nothing waiting.
+    if (!result.ok)
+      await sinkFailed(
+        this.o.db,
+        sink.id,
+        `Test: ${result.message.replace(/^Not sent: /, '')}`,
+        new Date(),
+        false,
+      );
     // AFS-248: it reached the destination: what waits for it goes now, not at its next try.
     if (result.ok && sink.status.nextTryAt) {
       await retrySinkNow(this.o.db, sink.id);
