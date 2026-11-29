@@ -15,7 +15,7 @@
 //   canvas → page: afs-canvas-ready, afs-node-selected {node}, afs-points {points, failures},
 //                  afs-debug-key {key, shift}, afs-canvas-dialog {open} (AFS-286)
 //   page → canvas: afs-host-toolbar {on}, afs-host {host}, afs-reveal {node},
-//                  afs-set-points {points, failures}
+//                  afs-set-points {points, failures}, afs-edit-point {node} (AFS-288)
 import type { FailureFilters, PausePoint, PointSpec } from '@ansible-flow/core/run/step';
 import {
   type CSSProperties,
@@ -417,6 +417,11 @@ export function DebugWorkbench({
     tellFrame(frame(), { type: 'afs-reveal', node });
     if (phone) state.setTab('flow');
   };
+  // AFS-288: the canvas opens its own Edit Pause Point… dialog and saves the point as its menu does.
+  const editPoint = (node: string) => {
+    tellFrame(frame(), { type: 'afs-edit-point', node });
+    if (phone) state.setTab('flow');
+  };
   const setPoints = (next: PointSpec[], nextFailures?: FailureFilters) => {
     setTold({ points: next, ...(nextFailures ? { failures: nextFailures } : {}) });
     tellFrame(frame(), {
@@ -561,6 +566,7 @@ export function DebugWorkbench({
                       names={names}
                       onChange={setPoints}
                       onReveal={reveal}
+                      onEdit={editPoint}
                       selected={selected}
                     />
                   </Section>

@@ -589,6 +589,12 @@ async function start(): Promise<void> {
         // A designer before AFD-381 knows `reveal` only.
         send({ type: 'reveal', node: data.node });
         return;
+      case 'afs-edit-point':
+        // AFS-288: the designer acts on it only with hostToolbar, stepRuns and debugRuns; an older
+        // one ignores it.
+        if (!data.node || !debugging) return;
+        send({ type: 'editPausePoint', node: data.node } as unknown as HostMessage);
+        return;
       case 'afs-set-points':
         if (!stepping || !Array.isArray(data.points)) return;
         if (data.failures && !debugging) return;

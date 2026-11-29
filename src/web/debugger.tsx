@@ -1011,6 +1011,7 @@ export function HostsView({ s, onHost }: { s: DebugSession; onHost?(host: string
  * AFS-265: the Pause points view: "Pause on failure" and "Pause on unreachable" on top, then each
  * point with a box (cleared, it is taken off; a cleared one stays listed until the page is left, to
  * be put back with its settings) and its step, which shows the step on the canvas.
+ * AFS-288: Edit beside a point that is on opens the canvas's own Edit Pause Point… dialog for it.
  */
 export function PointsView({
   points,
@@ -1019,6 +1020,7 @@ export function PointsView({
   disabled,
   onChange,
   onReveal,
+  onEdit,
   selected,
 }: {
   points: readonly PointSpec[];
@@ -1028,6 +1030,8 @@ export function PointsView({
   disabled?: boolean;
   onChange(points: PointSpec[], failures?: FailureFilters): void;
   onReveal(node: string): void;
+  /** Opens the canvas's dialog for the point at this step; no Edit button without it. */
+  onEdit?: (node: string) => void;
   /** The step chosen on the canvas. */
   selected?: string | undefined;
 }) {
@@ -1105,6 +1109,17 @@ export function PointsView({
               >
                 {name}
               </button>
+              {onEdit && !disabled && on.has(node) && (
+                <button
+                  type="button"
+                  className="icon-button wb-row-button wb-point-edit"
+                  aria-label={`Edit pause point at ${name}`}
+                  title="Edit pause point"
+                  onClick={() => onEdit(node)}
+                >
+                  <Icon name="edit" />
+                </button>
+              )}
               {settings && <span className="muted small wb-point-settings">{settings}</span>}
             </li>
           );

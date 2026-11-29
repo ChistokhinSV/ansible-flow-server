@@ -744,6 +744,8 @@ export type IconName =
   | 'compare'
   | 'close'
   | 'reveal'
+  // AFS-288: Edit pause point in the Pause points list.
+  | 'edit'
   // AFS-266: folding the workbench's parts and the app menu, and the app menu's icon rail.
   | 'fold'
   | 'unfold'
@@ -786,6 +788,7 @@ const PATHS: Partial<Record<IconName, string>> = {
   close: 'M4 4l8 8M12 4l-8 8',
   reveal:
     'M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8M8 6.25a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5',
+  edit: 'M10.5 2.5l3 3L6 13H3v-3zM9 4l3 3',
   fold: 'M7.5 4 3.5 8l4 4M12.5 4l-4 4 4 4',
   unfold: 'M3.5 4l4 4-4 4M8.5 4l4 4-4 4',
   'chevron-down': 'M4 6l4 4 4-4',
