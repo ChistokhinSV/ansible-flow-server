@@ -698,7 +698,8 @@ export function useDebugSession({
   // step of the flow, so a log point where the run did not pause names its step too.
   const names = useRef(new Map<string, string>());
   if (pause) names.current.set(pause.node, title);
-  const titles = useStepNames(run, mayDrive && !!step?.logs?.length);
+  // AFS-294: and of the step a stopped run stopped at, on a page opened after the Stop too.
+  const titles = useStepNames(run, (mayDrive && !!step?.logs?.length) || !!step?.stopped);
   // biome-ignore lint/correctness/useExhaustiveDependencies: names grows with each pause
   const logNames = useMemo(() => new Map([...titles, ...names.current]), [titles, pauseId]);
 
@@ -839,7 +840,10 @@ export function useDebugSession({
     : step?.stopped
       ? stoppedLine(
           step.stopped as StoppedAt,
-          names.current.get(step.stopped.node) ?? run.pausedBefore ?? 'the step',
+          names.current.get(step.stopped.node) ??
+            titles.get(step.stopped.node) ??
+            run.pausedBefore ??
+            'the step',
           unreachableAt(step.stopped.node, lost.current, problems),
         )
       : stepLine(run, step, now);

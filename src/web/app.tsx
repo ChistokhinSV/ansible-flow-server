@@ -301,14 +301,16 @@ function PopMenu({
   path: string;
   place: 'beside' | 'below' | 'above';
 }) {
-  const [open, setOpen] = useState(false);
+  // A page picked closes it (Link's own click navigates: one of the menu's would replace it).
+  // AFS-291: open on the page it was opened on, not closed by an effect: a click that came
+  // before a fresh menu's first effects ran was undone by them.
+  const [openOn, setOpenOn] = useState<string>();
+  const open = openOn === path;
+  const setOpen = (to: boolean) => setOpenOn(to ? path : undefined);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<CSSProperties>({});
-  // A page picked closes it (Link's own click navigates: one of the menu's would replace it).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: closes on every new page
-  useEffect(() => setOpen(false), [path]);
   useEffect(() => {
     if (!open) return;
     (
@@ -316,7 +318,7 @@ function PopMenu({
       menuItems(box.current)[0]
     )?.focus();
     const away = (e: MouseEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
+      if (!box.current?.contains(e.target as Node)) setOpenOn(undefined);
     };
     document.addEventListener('mousedown', away);
     return () => document.removeEventListener('mousedown', away);
@@ -488,7 +490,10 @@ function Side({
   onTheme(): void;
   onSignOut(): void;
 }) {
-  const [open, setOpen] = useState(false);
+  // The menu folds away on a phone once a page is picked (AFS-291: as the menus above do).
+  const [openOn, setOpenOn] = useState<string>();
+  const open = openOn === path;
+  const setOpen = (to: boolean) => setOpenOn(to ? path : undefined);
   // AFS-266: on a wide screen the menu folds to an icon rail, as this browser last left it.
   const phone = useNarrow(PHONE_MENU);
   const [folded, setFolded] = useState(() => keptFold(MENU_FOLDED));
@@ -562,16 +567,13 @@ function Side({
     window.addEventListener(WORKSPACES_CHANGED, again);
     return () => window.removeEventListener(WORKSPACES_CHANGED, again);
   }, [workspaces.reload]);
-  // The menu folds away on a phone once a page is picked.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: closes on every new page
-  useEffect(() => setOpen(false), [path]);
   // AFS-142: Escape folds the phone menu and gives the focus back to its button.
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      setOpen(false);
+      setOpenOn(undefined);
       toggle.current?.focus();
     };
     document.addEventListener('keydown', onKey);

@@ -169,12 +169,13 @@ describe("a project's History tab", () => {
     };
     window.history.replaceState(null, '', `/w/net/core/history?commit=${C2.slice(0, 12)}`);
     render(<ProjectHistory workspace="net" project={project} />);
-    await waitFor(() =>
+    // AFS-291: the address is written by an effect after the commit shows: wait for both.
+    await waitFor(() => {
       expect(screen.getByRole('button', { expanded: true }).textContent).toContain(
         'Greet the team',
-      ),
-    );
-    expect(window.location.search).toContain(`commit=${C2}`);
+      );
+      expect(window.location.search).toContain(`commit=${C2}`);
+    });
     // Another opened closes the first.
     fireEvent.click(screen.getByRole('button', { name: /Tune the timeouts/ }));
     await waitFor(() =>

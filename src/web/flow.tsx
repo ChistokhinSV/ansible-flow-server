@@ -24,7 +24,7 @@ import { InsertFromLibrary, LibraryCopies } from './library';
 import { decidedOutcomes, quietEndOrigins } from './outputText';
 import { Link, navigate, useSearch } from './router';
 import { tellFrame, useFrameAsked, useFrameForward, useRunFeed } from './runFeed';
-import { ACTIVE, personOf, RunWords, shownState } from './runs';
+import { ACTIVE, hostLines, personOf, RunStatusWords, RunWords, shownState } from './runs';
 import { useSaveKey } from './saveKey';
 import { StartFrom, type StartWhat } from './startFrom';
 import type { ThemeChoice } from './theme';
@@ -850,6 +850,14 @@ export function FlowPage({
               ) : (
                 <p className="muted wb-empty">{runGoing ? 'Nothing yet.' : 'No output.'}</p>
               )
+            }
+            statusText={
+              shownRun && fed.view ? (
+                <RunStatusWords
+                  run={shownRun}
+                  hosts={hostLines(fed.view, shownRun.state, shownRun.decidedAgainst).length}
+                />
+              ) : undefined
             }
             statusExtra={
               shownRun ? (

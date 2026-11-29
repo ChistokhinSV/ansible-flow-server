@@ -76,9 +76,11 @@ Console** tabs on a phone):
     above it.
   - **Terminal** and **Problems**: full Ansible output and per-host failure messages.
 - **Status line**: states why and where the run paused, who paused it, auto-stop countdown, and
-  **Notify me at pauses** for background browser notifications. Once the run ended, it says how;
-  a run stopped at a failure pause names the hosts that failed the step and those that could not
-  be reached apart ("Stopped after Check the host answers · 4 hosts unreachable").
+  **Notify me at pauses** for background browser notifications. Once the run ended, it says how
+  in the words of every run ("went well · in 2 min · 4 hosts"). A run stopped at a step names
+  the step, also on its page opened later ("Stopped before Pre-checks · 4 hosts"); stopped at a
+  failure pause, it names the hosts that failed the step and those that could not be reached
+  apart ("Stopped after Check the host answers · 4 hosts unreachable").
 
 A debug run opened after it ended shows its **Terminal**, or **Problems** when it failed.
 

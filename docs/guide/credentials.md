@@ -35,6 +35,41 @@ change a stored secret, send the whole secret again). Each secret field can be *
   error until an administrator verifies why it changed and clicks **Accept the new host key**.
 - Credentials in active use by a project or launch configuration cannot be deleted until detached.
 
+### Host keys of the hosts a run manages
+
+The trust on first use above is for Git sources only. A run connects to its hosts with Ansible's
+own SSH, which **checks host keys** (Ansible's default, `host_key_checking = True`):
+
+- Each run starts in a new container that is removed when it ends, and the repository is mounted
+  read-only at `/work`. No `known_hosts` is kept from one run to the next, and the server's Git
+  `known_hosts` is not given to runs.
+- So a host whose key is not known fails with `Host key verification failed` (the run says it is
+  unreachable), however many times you run it.
+
+Give the run the keys it should trust. Any of these works:
+
+- **A known hosts file in the repository**, named in the inventory (or in `group_vars/all.yml`):
+
+  ```ini
+  [all:vars]
+  ansible_ssh_common_args='-o UserKnownHostsFile=/work/known_hosts -o StrictHostKeyChecking=yes'
+  ```
+
+  Fill the file from a machine you trust, for example `ssh-keyscan fw-01.example.com
+  sw-edge-01.example.com >> known_hosts`, and check the fingerprints against the devices' own.
+  `yes` refuses a host that is not in the file instead of asking: the file is read-only in the run.
+- **The keys in the execution environment image**: add them to `/etc/ssh/ssh_known_hosts` when
+  you build it. Every run with that image trusts them.
+- **The project's `ansible.cfg`**: the run reads the `ansible.cfg` at the repository's root, so
+  `ssh_args` under `[ssh_connection]` can name the file for every inventory of the project.
+
+**Turning checks off** (`host_key_checking = False` in `ansible.cfg`, or
+`ansible_host_key_checking=false` for an inventory or a group) lets a run connect to any host that
+answers at the address, including one that pretends to be it, and hand it the run's credentials.
+Keep it to labs and throwaway hosts, and give production inventories their known hosts instead.
+Do not set `ANSIBLE_HOST_KEY_CHECKING` in an `env` (environment variables) credential: its values
+are secrets, so the word `False` would be masked wherever it shows in the run's output.
+
 ## The master key
 
 Stored secrets, sealed run inputs, TLS private keys, SMTP passwords and webhook signing keys are
