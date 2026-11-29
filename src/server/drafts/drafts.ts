@@ -17,7 +17,7 @@ import { planSave } from '@ansible-flow/core/flow/save';
 import { diffFlows } from '@ansible-flow/core/flow/semanticDiff';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { applyEdits } from '@ansible-flow/core/yaml/edits';
-import { layoutLevel } from '@ansible-flow/node/autoLayout';
+import { layoutLevel, shownLayout, shownPositions } from '@ansible-flow/node/autoLayout';
 import { mergeFlowTexts } from '@ansible-flow/node/flowMerge';
 import type { Kysely } from 'kysely';
 import type { FlowDraftEditTable, Schema } from '../db/schema';
@@ -172,26 +172,59 @@ export interface DraftSummary {
   files?: string[];
 }
 
+type At = { x: number; y: number } | undefined;
+
 /**
- * AFS-209: where each step stands, by its id (the top level's layout, or its subflow's; '' for a
- * step the canvas places itself).
+ * AFS-209: where each step stands, by its id (the top level's layout, or its subflow's; undefined
+ * for a step the canvas places itself).
  */
-function positions(doc: FlowDocument): Map<string, string> {
+function positions(doc: FlowDocument): Map<string, At> {
   const model = buildModel(doc);
-  const out = new Map<string, string>();
+  const out = new Map<string, At>();
   for (const [id, { level }] of model.nodes) {
     const at =
       level === ROOT ? doc.layout?.[id] : model.nodes.get(level)?.node.subflow?.layout?.[id];
-    out.set(id, at ? `${Math.round(at.x)},${Math.round(at.y)}` : '');
+    out.set(id, at ? { x: at.x, y: at.y } : undefined);
   }
   return out;
 }
 
-/** AFS-209: the steps standing somewhere else in `b` than in `a` (both have them). */
-function movedSteps(a: FlowDocument, b: FlowDocument): string[] {
-  const was = positions(a);
-  return [...positions(b)]
-    .filter(([id, at]) => was.has(id) && was.get(id) !== at)
+/**
+ * AFS-285: where the canvas showed each step of `doc`: its stored position, or for a step it
+ * places itself (and the New Flow template's Start and Done, which it shows laid out) the
+ * position it drew it at, as the server's snapshot gives it.
+ */
+async function shownAt(doc: FlowDocument): Promise<Map<string, At>> {
+  const out = positions(doc);
+  const model = buildModel(doc);
+  const shown = shownLayout(model);
+  const placedBySelf = [...out].filter(
+    ([id, at]) => !at || (shown !== doc.layout && doc.layout?.[id] && !shown?.[id]),
+  );
+  if (!placedBySelf.length) return out;
+  const { auto } = await shownPositions(model);
+  for (const [id] of placedBySelf) out.set(id, auto[id] ?? undefined);
+  return out;
+}
+
+/** Positions as the canvas writes them: within a pixel is the same place (rounding, zoom). */
+const samePlace = (p: At, q: At) =>
+  p === q || (!!p && !!q && Math.abs(p.x - q.x) <= 1 && Math.abs(p.y - q.y) <= 1);
+
+/**
+ * AFS-209: the steps standing somewhere else in `b` than in `a` (both have them). AFS-285: a
+ * step the canvas placed itself that gets the position it was drawn at is not moved: the canvas
+ * writes those for every such step on the first edit (an added step, a drag of another one).
+ */
+async function movedSteps(a: FlowDocument, b: FlowDocument): Promise<string[]> {
+  const now = positions(b);
+  const stored = positions(a);
+  if ([...now].every(([id, at]) => !stored.has(id) || samePlace(stored.get(id), at))) return [];
+  const was = await shownAt(a);
+  return [...now]
+    .filter(
+      ([id, at]) => was.has(id) && !samePlace(stored.get(id), at) && !samePlace(was.get(id), at),
+    )
     .map(([id]) => id);
 }
 
@@ -1045,13 +1078,13 @@ export class Drafts {
     const who = new Map<string, Set<string>>();
     const flowBy = new Set<string>();
     // AFS-209: the steps that stand elsewhere now, and which of them each person moved.
-    const moved = new Set(movedSteps(a, b));
+    const moved = new Set(await movedSteps(a, b));
     const movers = new Map<string, Set<string>>();
     for (const e of edits) {
       const x = parseFlow(e.before_text).doc;
       const y = parseFlow(e.after_text).doc;
       if (!x || !y) continue;
-      for (const step of movedSteps(x, y))
+      for (const step of await movedSteps(x, y))
         if (moved.has(step)) movers.set(e.name, (movers.get(e.name) ?? new Set()).add(step));
       const d = diffFlows(x, y);
       for (const c of [...d.nodes, ...d.annotations]) {

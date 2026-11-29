@@ -769,6 +769,43 @@ describe('a draft that changes nothing, what a draft changes, and a discard (AFS
     await call('omar', 'DELETE', `/drafts/${id}`);
   });
 
+  it('does not count the steps the canvas placed itself as moved when an edit writes where it drew them (AFS-285)', async () => {
+    const id = (await call('omar', 'POST', `/projects/${project.id}/drafts?path=${FILE}`)).json
+      .id as string;
+    // The fixture stores no positions: the canvas draws every step where the snapshot says.
+    const shown = (await call('omar', 'GET', `/drafts/${id}`)).json.snapshot
+      .autoPositions as Record<string, { x: number; y: number }>;
+    expect(Object.keys(shown).length).toBeGreaterThan(2);
+    // Adding one step writes the others where they were drawn (sub-pixel, as a zoomed canvas).
+    const freeze = Object.fromEntries(
+      Object.entries(shown).map(([n, at]) => [n, { x: at.x + 0.4, y: at.y }]),
+    );
+    const added = await call('omar', 'POST', `/drafts/${id}/commands`, {
+      command: {
+        kind: 'addNode',
+        type: 'task',
+        title: 'Check uplinks',
+        position: { x: 900, y: 900 },
+        freeze,
+      },
+    });
+    expect(added.status).toBe(200);
+    // Dragging one step away writes the rest as drawn too: one step moved, not all.
+    const { [PING]: ping = { x: 0, y: 0 }, ...rest } = shown;
+    await call('omar', 'POST', `/drafts/${id}/commands`, {
+      command: {
+        kind: 'moveNodes',
+        positions: { ...rest, [PING]: { x: ping.x + 200, y: ping.y } },
+      },
+    });
+    const summary = (await call('omar', 'GET', `/drafts/${id}/summary`)).json;
+    expect(summary.changes).toContainEqual(
+      expect.objectContaining({ step: 'Check uplinks', kind: 'added' }),
+    );
+    expect(summary.moves).toEqual({ steps: 1, by: ['Omar Haddad'] });
+    await call('omar', 'DELETE', `/drafts/${id}`);
+  });
+
   it("forgets a tab whose stream ended: the others' pages stop counting it (AFS-209)", async () => {
     const id = (await call('omar', 'POST', `/projects/${project.id}/drafts?path=${FILE}`)).json
       .id as string;
