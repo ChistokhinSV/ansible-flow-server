@@ -27,7 +27,10 @@ configuration's ID):
   action asks is shown as runners see it (label, help, choices, group, how many hosts). What it
   does not ask runs with the launch configuration's start values, and you change them right here,
   with the same fields as the launch form, then **Save values** (or **Discard**). They are one set
-  of values in two places: saving here changes the configuration's start values too. Changing them
+  of values in two places: saving here changes the configuration's start values too. An asked
+  input shows its choices on a line of their own and the configuration's start value the form
+  starts with; a start value that is not one of the choices is said in a warning (the form then
+  starts with none picked). Changing them
   needs `rw` on the flow; otherwise the list is read-only. A secret input is never kept in a launch
   configuration: the list says so, and a [credential](credentials.md) gives it. The audit log names
   the inputs changed, never their values.

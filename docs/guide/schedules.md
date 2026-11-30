@@ -12,6 +12,11 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
 - **Time zones**: cron and one-time rules evaluate in the schedule's configured IANA time zone
   (following daylight saving transitions), while the page displays next and past fire times in your
   local browser time zone too.
+- **Deleting** a schedule asks first; afterwards the focus is on the **Schedules** heading and a
+  screen reader hears which schedule was deleted.
+- **Who launched it**: a run a schedule started reads "scheduled" in its header and the Runs list.
+  **Run again ▾** or **Launch for real** on it starts a run of the person who pressed it, not of the
+  schedule.
 - **Owner and permissions**: each fire runs as the schedule's owner (administrators can reassign
   ownership to a [service account](people-and-sign-in.md#service-accounts)). The owner's permissions
   are checked at every fire; if the owner is gone, disabled or lacks `operator` on the flow, the

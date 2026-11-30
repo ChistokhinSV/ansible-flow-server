@@ -202,6 +202,27 @@ describe('schedules of a launch configuration', () => {
     );
   });
 
+  it('Delete gives the focus to the heading and says so (AFS-309)', async () => {
+    let list: Record<string, unknown>[] = [weekdays];
+    routes = {
+      ...page(dana, () => list),
+      'DELETE /launch-configs/c1/schedules/s1': () => {
+        list = [];
+        return { status: 204 };
+      },
+    };
+    show(dana);
+    const box = await section();
+    const del = await within(box).findByRole('button', { name: 'Delete Weekdays at three' });
+    del.focus();
+    fireEvent.click(del);
+    await waitFor(() => expect(within(box).queryByRole('article')).toBeNull());
+    expect(document.activeElement).toBe(within(box).getByRole('heading', { name: 'Schedules' }));
+    expect(within(box).getByRole('status').textContent).toBe(
+      'Deleted the schedule "Weekdays at three"',
+    );
+  });
+
   it('a one-time At is on the clocks of the time zone given (AFS-139)', async () => {
     let list: Record<string, unknown>[] = [];
     routes = {

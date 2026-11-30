@@ -60,7 +60,11 @@ const LAUNCH = {
   config: str(
     'The launch configuration: its id, or <workspace>/<project>/<name> as launch_config_list shows it',
   ),
-  mode: { type: 'string', enum: ['check', 'real'], description: 'check (nothing changes) or real' },
+  mode: {
+    type: 'string',
+    enum: ['check', 'real'],
+    description: 'check (shows what would change) or real',
+  },
   ref: str('Another branch to run the newest commit of (needs rw on the flow)'),
   commit: str('A commit to run, its id: 7 to 40 hex digits (needs rw on the flow)'),
   limit: str("Ansible's --limit, in place of the configuration's; empty: no limit"),
@@ -132,7 +136,7 @@ export const SERVER_TOOLS: ServerTool[] = [
         mode: {
           type: 'string',
           enum: ['check', 'real'],
-          description: "check (nothing changes) or real; default: the run's mode",
+          description: "check (shows what would change) or real; default: the run's mode",
         },
         commit: {
           type: 'string',

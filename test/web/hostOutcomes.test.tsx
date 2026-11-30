@@ -79,6 +79,12 @@ describe('host outcome lines', () => {
     expect(onReal).toHaveBeenCalled();
     expect(screen.getByRole('link', { name: 'Schedule' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Make it an action' })).toBeNull();
+    // AFS-309: a configuration that is an action already: its action, not Make it an action.
+    rerender(<AfterCheck action="/actions/c1/edit" isAction />);
+    expect(screen.getByRole('link', { name: 'Open the action' }).getAttribute('href')).toBe(
+      '/actions/c1/edit',
+    );
+    expect(screen.queryByRole('link', { name: 'Make it an action' })).toBeNull();
     rerender(<AfterCheck />);
     expect(screen.queryByRole('button', { name: 'Launch for real' })).toBeNull();
   });

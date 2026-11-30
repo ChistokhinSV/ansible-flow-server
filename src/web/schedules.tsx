@@ -3,7 +3,7 @@
 // administrator hands one to a service account. The cron's next times are shown as it is typed.
 // AFS-139: a schedule's rule is in its own time zone (a cron, a one-time At); every time the page
 // shows is in this browser's zone, named. The list follows fires and their runs while it is open.
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { errorsLead } from '../server/flowErrors';
 import {
   ApiError,
@@ -296,7 +296,7 @@ function ScheduleForm({
         <label htmlFor={ids.mode}>Mode</label>
         <select id={ids.mode} value={input.mode} onChange={set('mode')}>
           <option value="">as the configuration says</option>
-          <option value="check">check (nothing is changed)</option>
+          <option value="check">check (shows what would change)</option>
           <option value="real">real</option>
         </select>
       </div>
@@ -464,6 +464,9 @@ export function SchedulesSection({
   }, [runGoing, list.reload]);
   const [open, setOpen] = useState<'new' | string>();
   const [error, setError] = useState<string>();
+  // AFS-309: after Delete its button is gone: the focus goes to the heading and the change is said.
+  const head = useRef<HTMLHeadingElement>(null);
+  const [said, setSaid] = useState('');
   const done = () => {
     setOpen(undefined);
     // AFS-210: a refusal before is over once a change is saved.
@@ -482,13 +485,18 @@ export function SchedulesSection({
   return (
     <section className="panel" aria-labelledby="schedules">
       <div className="panel-head">
-        <h2 id="schedules">Schedules</h2>
+        <h2 id="schedules" ref={head} tabIndex={-1}>
+          Schedules
+        </h2>
         {mayManage && open !== 'new' && (
           <button type="button" onClick={() => setOpen('new')}>
             Add schedule
           </button>
         )}
       </div>
+      <p className="sr-only" role="status">
+        {said}
+      </p>
       {open === 'new' && (
         <ScheduleForm
           config={config}
@@ -650,7 +658,11 @@ export function SchedulesSection({
                   if (
                     await ask(`Delete the schedule "${s.name}"?`, { yes: 'Delete', danger: true })
                   )
-                    void act(() => api.deleteSchedule(config, s.id));
+                    void act(async () => {
+                      await api.deleteSchedule(config, s.id);
+                      setSaid(`Deleted the schedule "${s.name}"`);
+                      head.current?.focus({ preventScroll: true });
+                    });
                 }}
               >
                 Delete

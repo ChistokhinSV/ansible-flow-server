@@ -1266,7 +1266,7 @@ describe('AFS-208: launching says what it is about', () => {
     render(<App />);
     await screen.findByRole('group', { name: 'Groups for devices' });
     fireEvent.click(screen.getByRole('button', { name: 'What would run' }));
-    expect(await screen.findByText('check (nothing is changed)')).toBeTruthy();
+    expect(await screen.findByText('check (shows what would change)')).toBeTruthy();
     fireEvent.click(screen.getByRole('radio', { name: /^real run/i }));
     expect(screen.queryByRole('heading', { name: 'What would run' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: LAUNCH }));

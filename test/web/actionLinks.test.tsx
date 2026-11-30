@@ -19,7 +19,7 @@ const form = {
     { name: 'device', label: 'Device', type: 'string', required: true, text: '' },
     { name: 'ip', label: 'Address', type: 'string', required: true, text: '' },
   ],
-  happens: ['It runs as a check: it shows what would change, and changes nothing.'],
+  happens: ['It runs as a check: it shows what would change.'],
   ask: ['Wanda Rossi (who set up this action)'],
   replies: 'netbox',
 };
@@ -183,6 +183,23 @@ describe('a link to an action', () => {
     render(<App />);
     expect((await screen.findByRole('alert')).textContent).toMatch(/value for retries/);
     expect(screen.queryByRole('button', { name: 'Run' })).toBeNull();
+  });
+
+  it('a refused link opened by its owner: no "ask" line with nobody in it (AFS-309)', async () => {
+    routes = {
+      ...base(),
+      'GET /actions/c1/link?retries=9': () => ({
+        body: link({
+          form: { ...form, ask: [] },
+          ready: false,
+          refused: 'This link gives a value for retries, which it does not ask.',
+        }),
+      }),
+    };
+    window.history.replaceState(null, '', '/a/c1?retries=9');
+    render(<App />);
+    await screen.findByRole('alert');
+    expect(screen.queryByText(/Questions about it/)).toBeNull();
   });
 
   it('an action that runs on open: the page starts it once and the progress says so', async () => {

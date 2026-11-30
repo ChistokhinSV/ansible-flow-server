@@ -870,6 +870,9 @@ export class RunQueue {
             }
           : {}),
         inputs_enc: seal(this.key, inputs, context(fresh)),
+        // A run again is launched by the person who asked for it, never by the old run's
+        // schedule: copying schedule_id made it read "scheduled" (AFS-309).
+        schedule_id: null,
         state: 'queued',
         requested_by: by.id,
         requested_login: by.login,

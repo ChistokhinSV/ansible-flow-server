@@ -191,7 +191,7 @@ export function DebugDialog({
         <legend>Mode</legend>
         <label>
           <input type="radio" name="debug-mode" checked={!real} onChange={() => setReal(false)} />{' '}
-          Check mode: changes nothing on the hosts; the failure may not show
+          Check mode: shows what would change; the failure may not show
         </label>
         <label>
           <input type="radio" name="debug-mode" checked={real} onChange={() => setReal(true)} />{' '}
@@ -291,7 +291,10 @@ export function RunAgainMenu({
     if (what === 'again') {
       if (
         againConfirm &&
-        !(await ask(againConfirm, { yes: again.confirm ? again.yes : 'Run again' }))
+        !(await ask(againConfirm, {
+          yes: again.confirm ? again.yes : 'Run again',
+          cancelFirst: run.mode === 'real',
+        }))
       )
         return;
       onAgain();
@@ -300,6 +303,7 @@ export function RunAgainMenu({
       if (
         !(await ask(onlyQuestion(run, offer), {
           yes: run.mode === 'real' ? 'Run for real' : 'Run again',
+          cancelFirst: run.mode === 'real',
         }))
       )
         return;
@@ -310,7 +314,8 @@ export function RunAgainMenu({
   // AFS-253: only what the server would let this person do (all of it before the offer says).
   const may = offer?.may ?? { again: true, change: true, debug: true };
   const showChange = !!change && may.change;
-  const showOnly = bad > 0 && may.again;
+  // AFS-309: when no host went well, Only the N hosts is Run again: not offered twice.
+  const showOnly = bad > 0 && bad < (sets?.total ?? Number.POSITIVE_INFINITY) && may.again;
   const showDebug = !!sets && debuggable(sets).length > 0 && mayDebug && may.debug;
   if (!may.again && !showChange && !showDebug)
     return (

@@ -127,11 +127,47 @@ export function strandedHosts(doc: Pick<FlowDocument, 'nodes' | 'edges'>, s: Run
   return s.hosts.filter((h) => troubled.has(h) && !atEnd.has(h) && !failed.has(h));
 }
 
-/** The summary with `hosts` failed as the outcome play would have failed them. */
-export function failStranded(s: RunSummary, hosts: readonly string[]): RunSummary {
+/**
+ * The summary with `hosts` failed as the outcome play would have failed them. AFS-309: and not
+ * counted on a wire into a step that never ran: the canvas labelled the fail wire into a rollback
+ * "4 hosts" while the rollback said not reached.
+ */
+export function failStranded(
+  s: RunSummary,
+  hosts: readonly string[],
+  doc?: Pick<FlowDocument, 'nodes' | 'edges'>,
+): RunSummary {
   const outcome = { ...s.outcome };
   for (const h of hosts) outcome[h] ??= 'Ansible ended before the host reached an end of the flow';
-  return { ...s, outcome };
+  if (!doc) return { ...s, outcome };
+  const off = new Set(hosts);
+  const ran = (id: string) => !!(s.nodes[id] || s.timings?.[id] || s.problems?.[id]);
+  const nodes = { ...s.nodes };
+  const exits = s.exits ? { ...s.exits } : undefined;
+  const strip = (byPort: Record<string, string[]>, port?: string) => {
+    const out: Record<string, string[]> = {};
+    for (const [p, list] of Object.entries(byPort)) {
+      const kept = port === undefined || p === port ? list.filter((h) => !off.has(h)) : list;
+      if (kept.length) out[p] = kept;
+    }
+    return out;
+  };
+  type Level = { nodes?: FlowDocument['nodes']; edges?: FlowDocument['edges'] };
+  const inside = (level: Level): string[] =>
+    (level.nodes ?? []).flatMap((n) => [n.id, ...(n.subflow ? inside(n.subflow) : [])]);
+  const visit = (level: Level) => {
+    for (const e of level.edges ?? []) {
+      const from = nodes[e.from.node];
+      if (ran(e.to.node) || !from?.[e.from.port]?.some((h) => off.has(h))) continue;
+      nodes[e.from.node] = strip(from, e.from.port);
+      // Out of a subflow: the steps inside counted them leaving too.
+      const sub = (level.nodes ?? []).find((n) => n.id === e.from.node)?.subflow;
+      if (exits && sub) for (const id of inside(sub)) if (exits[id]) exits[id] = strip(exits[id]);
+    }
+    for (const n of level.nodes ?? []) if (n.subflow) visit(n.subflow);
+  };
+  visit(doc);
+  return { ...s, outcome, nodes, ...(exits ? { exits } : {}) };
 }
 
 /** The values of the run's inputs it shows as ***: what an error must not say either. */

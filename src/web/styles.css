@@ -2859,6 +2859,8 @@ fieldset.name-chips {
   font: inherit;
   font-size: 13px;
   text-align: left;
+  /* AFS-309: names start at the left, as in a list (the buttons' own centring centred them). */
+  justify-content: flex-start;
   overflow-wrap: anywhere;
 }
 .picker-list button:hover:not(:disabled),

@@ -286,7 +286,7 @@ describe('run again', () => {
     );
     const before = await offerOf(first.id);
     expect(before.line).toBe(
-      'All 4 hosts did not go well: 4 stopped before the end (before Check the host answers)',
+      'None of the 4 hosts went well: 4 stopped before the end (before Check the host answers)',
     );
     const only = await post(first.id, { hosts: 'not-ok' });
     expect(only.status).toBe(201);

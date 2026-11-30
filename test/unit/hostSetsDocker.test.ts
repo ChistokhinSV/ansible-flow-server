@@ -213,7 +213,7 @@ describe.skipIf(!image)('host sets of real stopped runs (AFS-256)', () => {
     expect(sets.failed.map((h) => h.host)).toEqual(['sw-edge-02']);
     expect(sets.stopped.every((h) => h.after)).toBe(true);
     expect(line).toBe(
-      'All 4 hosts did not go well: 1 failed at Push baseline, 3 stopped before the end (after Push baseline)',
+      'None of the 4 hosts went well: 1 failed at Push baseline, 3 stopped before the end (after Push baseline)',
     );
     expect(error).toMatch(/after Push baseline/);
   }, 600_000);
@@ -231,7 +231,7 @@ describe.skipIf(!image)('host sets of real stopped runs (AFS-256)', () => {
     const { sets, line } = await ended(id, 'retry-stop-all');
     expect(sets.total).toBe(4);
     expect(sets.notOk).toEqual(DEVICES);
-    expect(line).toBe('All 4 hosts did not go well: 4 failed at Push baseline');
+    expect(line).toBe('None of the 4 hosts went well: 4 failed at Push baseline');
   }, 600_000);
 
   it('Retry, Step past the failure, then Stop: the failed host went by its fail port', async () => {
@@ -258,7 +258,7 @@ describe.skipIf(!image)('host sets of real stopped runs (AFS-256)', () => {
     const { sets, line } = await ended(id, 'stop-before-first');
     expect(sets.total).toBe(4);
     expect(line).toBe(
-      'All 4 hosts did not go well: 4 stopped before the end (before Push baseline)',
+      'None of the 4 hosts went well: 4 stopped before the end (before Push baseline)',
     );
   }, 600_000);
 

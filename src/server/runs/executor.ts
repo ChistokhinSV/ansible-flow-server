@@ -1114,7 +1114,7 @@ export class Executor implements Stepper {
             ? strandedHosts(doc, view.summary)
             : [];
         if (view.summary && stranded.length) {
-          const marked: RunView = { ...view, summary: failStranded(view.summary, stranded) };
+          const marked: RunView = { ...view, summary: failStranded(view.summary, stranded, doc) };
           const they = stranded.length === 1 ? 'it' : 'they';
           return await finish(
             'failed',

@@ -4,6 +4,7 @@
 
 import type { RunView } from '@ansible-flow/core/protocol';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { actionEditAddress } from '../server/actions/types';
 import { atLeast, flowLevel, launchesAny, useMyAccess, useProjectAccess } from './access';
 import { AnsiText } from './ansi';
 import {
@@ -798,7 +799,11 @@ export function RunStatusWords({
   const how = standing(run, pause);
   return (
     <>
-      <strong>{LABEL[shownState(run)] ?? run.state}</strong>
+      <strong>
+        {/* AFS-309: the header's word: a run decided against is rejected, not failed. */}
+        {(run.state === 'failed' && run.decidedAgainst && AGAINST[run.decidedAgainst]) ||
+          (LABEL[shownState(run)] ?? run.state)}
+      </strong>
       {how && ` · ${how}`}
       {hosts > 0 && ` · ${hosts} ${hosts === 1 ? 'host' : 'hosts'}`}
     </>
@@ -997,7 +1002,14 @@ export function hostLines(
 }
 
 /** The workbench's Problems: why each host failed or was not reached, where it did. */
-export function WhyList({ whys }: { whys: readonly HostLine[] }) {
+export function WhyList({
+  whys,
+  steps,
+}: {
+  whys: readonly HostLine[];
+  /** AFS-309: the step each host went wrong at, as its host line names it (by host). */
+  steps?: ReadonlyMap<string, string>;
+}) {
   return (
     <div className="wb-problems">
       {whys.map((why) => (
@@ -1005,7 +1017,13 @@ export function WhyList({ whys }: { whys: readonly HostLine[] }) {
           <h2 id={`why-${why.host}`}>
             Why {why.host} {why.words === 'not reachable' ? 'was not reached' : 'failed'}
           </h2>
-          <p>At “{why.why?.task}”.</p>
+          <p>
+            {/* AFS-309: the step, as the host line says it; its task (an internal one, like
+                Apply role) after it. */}
+            {steps?.get(why.host) && steps.get(why.host) !== why.why?.task
+              ? `At “${steps.get(why.host)}”, task “${why.why?.task}”.`
+              : `At “${why.why?.task}”.`}
+          </p>
           {why.why?.msg && <pre>{why.why.msg}</pre>}
         </section>
       ))}
@@ -1443,6 +1461,14 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   ).data;
   // AFS-213: and one plain line per host.
   const outcomes = useRunHosts(id, over, run?.state);
+  // AFS-309: after a good check run, whether its configuration is an action already (it is
+  // opened, not made again).
+  const checked = over && run?.mode === 'check' && run.state === 'succeeded';
+  const configAction = useLoad(
+    async () =>
+      checked && configId ? await api.configAction(configId).catch(() => undefined) : undefined,
+    [checked, configId],
+  ).data;
   const debugRun = !!run?.step?.debug;
   const wb = useWorkbenchState(debugRun);
 
@@ -1693,7 +1719,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
                 onReal: async () => {
                   if (
                     await ask(
-                      `Launch ${run.flow.name} for real on the same hosts? It changes them. Approvals are asked again.`,
+                      `Launch ${run.flow.name} for real on the same hosts? It changes them.${offer?.approvals.length ? ' Approvals are asked again.' : ''}`,
                       { yes: 'Launch for real', danger: true },
                     )
                   )
@@ -1702,7 +1728,11 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               }
             : {})}
           {...(where?.config && rwFlow ? { schedule: `${where.config}/schedules` } : {})}
-          {...(where?.config && rwWorkspace ? { action: `${where.config}/settings` } : {})}
+          {...(configAction?.action && run.config
+            ? { action: actionEditAddress(run.config.id), isAction: true }
+            : where?.config && rwWorkspace
+              ? { action: `${where.config}/settings` }
+              : {})}
         />
       )}
       {/* AFS-213: one plain line per host once the run ended; the step-by-step list while it goes. */}
@@ -1833,7 +1863,10 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       </section>
     </div>
   );
-  const problems = whys.length ? <WhyList whys={whys} /> : undefined;
+  const stepOf = new Map(
+    (outcomes?.hosts ?? []).flatMap((h) => (h.step ? [[h.name, h.step.title] as const] : [])),
+  );
+  const problems = whys.length ? <WhyList whys={whys} steps={stepOf} /> : undefined;
   const terminal = (
     <section
       ref={below}

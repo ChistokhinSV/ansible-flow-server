@@ -32,14 +32,18 @@ Open a launch configuration's **Launch** tab (or click **Run** directly on a flo
 
 - **Check vs Real**:
   - **Check** runs Ansible's `--check` mode (tasks report what they would change; tasks marked
-    `check_mode: false` still execute) and passes [approval gates](approvals.md) automatically.
+    `check_mode: false` still execute, so a check run's host can read "changed") and passes
+    [approval gates](approvals.md) automatically. The pages say "shows what would change", never
+    "changes nothing".
   - **Real** applies changes on target hosts and pauses at approval gates for human sign-off.
 - **What will run**: updates live beside the form as you type — showing the flow version and commit,
   expected step path, matched inventory hosts (with group quick-pick buttons and warnings for
   unknown hosts or empty limits), image, credentials, upcoming approvals and the last run. Under
   each input, a precedence note shows which steps read it and which `group_vars` / `host_vars`
   definitions it overrides.
-- Press **Launch check run** or **Launch real run** (`Ctrl+Enter` / `Cmd+Enter` from any field). Use
+- Press **Launch check run** or **Launch real run** (`Ctrl+Enter` / `Cmd+Enter` from any field).
+  Every question before a real run (here, **Run again ▾**, an action's **Run**) starts on **Cancel**,
+  so a stray Enter does not start a real change. Use
   **Keep as start values** (`rw`) to save non-secret form edits back to the configuration. Launching
   another branch or commit than the configuration's requires `rw`.
 
@@ -71,7 +75,18 @@ Queued runs execute up to `AFS_MAX_RUNS` (default `4`) across the server and
 - **One line per host**: once the run ended, **Details › Hosts** says what happened to each host in
   plain words (see [How each host went](#how-each-host-went)).
 - **After a check run that went well**: Details says what Check mode did not test, and offers
-  **Launch for real**, **Schedule** and **Make it an action** to who may do each.
+  **Launch for real**, **Schedule** and **Make it an action** to who may do each (**Open the
+  action** when its launch configuration is an action already). **Launch for real** says approvals
+  are asked again only when the flow has one.
+- **Who launched it**: a run started from another one (**Run again ▾**, **Launch for real**) is the
+  launch of whoever pressed it, even when the first run came from a schedule: only runs a schedule
+  started read "scheduled".
+- **The status line** under the workbench uses the header's word: a run whose approval was rejected
+  reads "rejected" there too, not "failed".
+- **Problems** names the step a host failed at, as its host line does, then the task inside it
+  (`At "Push baseline", task "Apply role"`).
+- **A run Ansible gave up on**: a fail wire into a step that never ran (a rollback "not reached")
+  counts no hosts on the canvas.
 - **A run Ansible gave up on** (a role a step includes is not found, say) failed, even when
   Ansible ended with code 0: hosts that failed at a step and reached no end of the flow are
   failed, the run says where, and it offers no **Launch for real**.
@@ -124,8 +139,11 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   again).
 - **Change and run…**: opens the **Launch** tab pre-filled from this run (re-enter any secret
   inputs).
-- **Only the N hosts that did not go well**: re-runs only `failed`, `unreachable` and `stopped`
-  hosts via a per-host limit file (warning first that steps on `localhost` / controller groups are
+- **Only the N hosts that did not go well**: re-runs only `failed` (a host its approval did not
+  let on, "not approved", is one of them: its approval is asked again), `unreachable` and `stopped`
+  hosts via a per-host limit file. It is not offered when no host went well: **Run again** does the
+  same. The line under the title then reads "None of the 4 hosts went well" ("Neither host" for
+  two) (warning first that steps on `localhost` / controller groups are
   skipped unless included, and `run_once`, failure percentages and rolling batches see only the
   limited hosts).
 - **Debug this failure…** (`rw`, or operators when allowed): runs those problem hosts under the

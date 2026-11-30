@@ -19,7 +19,7 @@ import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
-import { outcomeWords, putBackWords } from '../../src/server/runs/outcomes';
+import { failStranded, outcomeWords, putBackWords } from '../../src/server/runs/outcomes';
 import { RunQueue } from '../../src/server/runs/queue';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { emptyPeople, emptyWorkspaces } from './helpers/clean';
@@ -311,5 +311,53 @@ describe('one line per host (AFS-213)', () => {
       'One or more hosts failed: fatal',
     );
     expect(withoutCodes('Ansible ended with code 7')).toBe('It stopped on an error');
+  });
+});
+
+describe('a run Ansible gave up on (AFS-309)', () => {
+  it('counts no host on a wire into a step that never ran', () => {
+    const node = (id: string, type: string, subflow?: object) =>
+      ({ id, key: id, type, ...(subflow ? { subflow } : {}) }) as never;
+    const edge = (from: string, port: string, to: string) =>
+      ({ from: { node: from, port }, to: { node: to, port: 'in' } }) as never;
+    const doc = {
+      nodes: [
+        node('start', 'start'),
+        node('upgrade', 'subflow', {
+          nodes: [node('push', 'task')],
+          edges: [],
+        }),
+        node('rollback', 'task'),
+        node('done', 'end'),
+      ],
+      edges: [
+        edge('start', 'ok_hosts', 'upgrade'),
+        edge('upgrade', 'failed_hosts', 'rollback'),
+        edge('rollback', 'ok_hosts', 'done'),
+      ],
+    };
+    const hosts = ['fw-01', 'fw-02'];
+    const summary = {
+      nodes: { start: { ok_hosts: hosts }, upgrade: { failed_hosts: hosts } },
+      exits: { push: { failed_hosts: hosts } },
+      outcome: {},
+      failures: [],
+      unreachable: [],
+      hosts,
+      stoppedEarly: false,
+      problems: { push: { 'fw-01': { task: 'x', status: 'failed' as const, msg: 'm' } } },
+    };
+    const marked = failStranded(summary as never, hosts, doc);
+    expect(marked.nodes.upgrade).toEqual({});
+    expect(marked.exits?.push).toEqual({});
+    expect(marked.nodes.start).toEqual({ ok_hosts: hosts });
+    expect(Object.keys(marked.outcome)).toEqual(hosts);
+    // A rollback that ran keeps its count.
+    const ranOn = failStranded(
+      { ...summary, nodes: { ...summary.nodes, rollback: { ok_hosts: [] } } } as never,
+      hosts,
+      doc,
+    );
+    expect(ranOn.nodes.upgrade).toEqual({ failed_hosts: hosts });
   });
 });

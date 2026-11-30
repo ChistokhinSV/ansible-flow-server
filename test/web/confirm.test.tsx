@@ -46,6 +46,23 @@ describe('ask', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('gives the focus back to a button the page enabled again after asking (AFS-309)', async () => {
+    const run = document.createElement('button');
+    run.textContent = 'Run';
+    document.body.append(run);
+    run.focus();
+    run.disabled = true;
+    const answer = ask('Run "Restart" for real now?', { yes: 'Run for real', cancelFirst: true });
+    const dialog = await screen.findByRole('dialog');
+    // A real run: Cancel has the focus, the yes button keeps its look.
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    expect(screen.getByRole('button', { name: 'Run for real' }).className).toBe('primary');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(await answer).toBe(false);
+    run.disabled = false;
+    await vi.waitFor(() => expect(document.activeElement).toBe(run));
+  });
+
   it('one question at a time: the second waits for the first', async () => {
     const one = ask('First?');
     const two = ask('Second?');
@@ -62,11 +79,12 @@ describe('ask', () => {
 // AFS-194: every question a page asks names its yes by what it does (Delete, Revoke, Take back),
 // never a bare "OK": each ask( call from a page passes `yes:`.
 describe('the pages’ questions', () => {
-  it('each names its yes button', async () => {
+  it('each names its yes button; a real run starts on Cancel', async () => {
     const { readdirSync, readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const dir = join(__dirname, '../../src/web');
     const unnamed: string[] = [];
+    const startsOnYes: string[] = [];
     for (const file of readdirSync(dir)) {
       if (!/\.tsx?$/.test(file) || file === 'confirm.ts') continue;
       const text = readFileSync(join(dir, file), 'utf8');
@@ -81,8 +99,15 @@ describe('the pages’ questions', () => {
         }
         const call = text.slice(m.index, end + 1);
         if (!/\byes:/.test(call)) unnamed.push(`${file}: ${call.slice(0, 80)}`);
+        // AFS-309: a question whose yes changes hosts for real starts on Cancel.
+        if (
+          /yes: [^,}]*'(Run|Launch) for real'/.test(call) &&
+          !/cancelFirst:|danger: true/.test(call)
+        )
+          startsOnYes.push(`${file}: ${call.slice(0, 80)}`);
       }
     }
     expect(unnamed).toEqual([]);
+    expect(startsOnYes).toEqual([]);
   });
 });
