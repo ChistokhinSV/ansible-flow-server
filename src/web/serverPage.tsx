@@ -105,7 +105,7 @@ export function ServerPage() {
   ];
   return (
     <>
-      <PageHead title="Server" />
+      <PageHead help="operations.md" title="Server" />
       <div className="ledger">
         <div className="ledger-head">
           <h2>Parts of the server</h2>

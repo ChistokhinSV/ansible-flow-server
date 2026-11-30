@@ -170,7 +170,12 @@ describe("a workspace's access", () => {
     const flow = await within(panel).findByLabelText('Flow');
     await within(panel).findByRole('option', { name: /Firewall upgrade/ });
     fireEvent.change(flow, { target: { value: 'flows/upgrade.flow.yaml' } });
-    fireEvent.click(within(panel).getByRole('button', { name: 'Give' }));
+    const giveButton = within(panel).getByRole('button', { name: 'Give' });
+    giveButton.focus();
+    fireEvent.click(giveButton);
+    // A browser takes the focus off a button disabled while it has it (jsdom does not).
+    expect((giveButton as HTMLButtonElement).disabled).toBe(true);
+    giveButton.blur();
     await waitFor(() =>
       expect(asked.find((a) => a.key === 'POST /workspaces/network/grants')?.body).toEqual({
         user: 'u2',
@@ -184,6 +189,8 @@ describe("a workspace's access", () => {
       'Gave Omar Haddad (omar) Read on the flow Firewall upgrade in Edge.',
     );
     expect((within(panel).getByLabelText('Who') as HTMLSelectElement).value).toBe('');
+    // AFS-307: Give was disabled while it worked; the focus is on what it said, not the body.
+    await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^Gave Omar Haddad/));
     // A grant on one flow is an exception: what it gives, and what it replaces there.
     const flows = await within(panel).findByRole('table', { name: /^Exceptions on single flows/ });
     expect(rowWords(within(flows).getAllByRole('row')[1] as HTMLElement).slice(0, 4)).toEqual([
@@ -216,6 +223,32 @@ describe("a workspace's access", () => {
       'Took back Read on the flow Firewall upgrade in Edge from Omar Haddad (omar). They keep Edit on the whole workspace through group net-ops.',
     );
     expect(asked.some((a) => a.key === 'DELETE /grants/g2')).toBe(true);
+  });
+
+  it('AFS-307: Give access leads to Change the level for who already has one there', async () => {
+    const panel = await open();
+    const matrix = await within(panel).findByRole('table', { name: /^Who can do what/ });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Give access' }));
+    fireEvent.change(within(panel).getByLabelText('Who'), { target: { value: 'group:gr1' } });
+    // net-ops has Edit on the whole workspace: no level is offered again, Approve still is.
+    const levels = within(panel)
+      .getAllByRole('radio')
+      .map((r) => [r.parentElement?.textContent?.split(':')[0], (r as HTMLInputElement).disabled]);
+    expect(levels).toEqual([
+      ['Read', true],
+      ['Operate', true],
+      ['Edit', true],
+      ['Approve', false],
+    ]);
+    expect((within(panel).getByLabelText(/^Approve:/) as HTMLInputElement).checked).toBe(true);
+    const note = panel.querySelector('[data-has-level]') as HTMLElement;
+    expect(note.textContent).toMatch(/^group net-ops already has Edit on the whole workspace\./);
+    fireEvent.click(within(note).getByRole('button', { name: 'Change the level…' }));
+    // The form closes; the question is asked in the group's row, its level chosen.
+    expect(within(panel).queryByLabelText('Who')).toBeNull();
+    const change = within(matrix).getByRole('group');
+    expect((within(change).getByLabelText(/^Edit:/) as HTMLInputElement).checked).toBe(true);
+    expect(asked.some((a) => a.key === 'POST /workspaces/network/grants')).toBe(false);
   });
 
   it("changes a group's level in place, and Escape asks nothing", async () => {

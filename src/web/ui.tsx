@@ -120,6 +120,44 @@ export function reveal(element: Element | null | undefined, focus?: HTMLElement 
   (focus ?? (element as HTMLElement)).focus?.({ preventScroll: true });
 }
 
+/** AFS-307: the keyboard's focus went with a control that is gone or was disabled (on the body). */
+const focusLost = (): boolean => {
+  const at = document.activeElement;
+  return (
+    !at || at === document.body || !at.isConnected || (at as HTMLButtonElement).disabled === true
+  );
+};
+
+/**
+ * AFS-307: a control that goes away or is disabled by what it did (a form that closes, a note that
+ * expires, a button swapped for another, a row taken out) drops the keyboard's focus on the body,
+ * and the next Tab starts again at the top of the page. `land(target)` puts the focus on
+ * `target()` once the page has drawn the result, if the focus was lost by then (one who already
+ * moved on is not pulled back). It waits a few seconds for the page to read its data again.
+ */
+export function useFocusLanding(): (target: () => HTMLElement | null | undefined) => void {
+  const want = useRef<{ target: () => HTMLElement | null | undefined; until: number }>(undefined);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const pending = want.current;
+    if (!pending) return;
+    if (Date.now() > pending.until) {
+      want.current = undefined;
+      return;
+    }
+    if (!focusLost()) return;
+    const to = pending.target();
+    if (!to) return;
+    want.current = undefined;
+    to.focus({ preventScroll: true });
+    to.scrollIntoView?.({ block: 'nearest' });
+  });
+  return useCallback((target) => {
+    want.current = { target, until: Date.now() + 5_000 };
+    setTick((n) => n + 1);
+  }, []);
+}
+
 /** AFS-140: the first field of a form or panel that takes typing, to put the cursor in. */
 export const firstField = (root: Element | null | undefined): HTMLElement | null =>
   root?.querySelector<HTMLElement>(

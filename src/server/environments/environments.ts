@@ -49,6 +49,31 @@ type Db = Kysely<Schema>;
 type Row = Schema['environment'];
 type BuildRow = Schema['environment_build'];
 
+/**
+ * AFS-307: why a build failed, in its own words where its output has them: pip's or apt's last
+ * error line ("No matching distribution found for ansible-core==2.99.*"), not the engine's
+ * "failed to solve", which only repeats the command. The rest is in its log.
+ */
+export function buildFailure(code: number, output: string): string {
+  const errors = output
+    .split(/\r?\n/)
+    // BuildKit puts its step and time before each line: "#7 3.21 ERROR: …".
+    .map((line) => line.replace(/^#\d+\s+[\d.]+\s+/, '').trim())
+    .map((line) => /^(?:ERROR|E):\s*(.+)$/.exec(line)?.[1]?.trim())
+    .filter(
+      (line): line is string =>
+        !!line &&
+        !/failed to solve|did not complete successfully|returned a non-zero code/.test(line),
+    );
+  const why = errors.at(-1);
+  if (!why) return `The build failed (exit ${code}): see its log`;
+  const short = why.length > 300 ? `${why.slice(0, 300)}…` : why.replace(/\.$/, '');
+  return `The build failed (exit ${code}): ${short}. See its log for the rest`;
+}
+
+/** AFS-307: "1 collection", "3 collections". */
+const plural = (n: number) => (n === 1 ? '1 collection' : `${n} collections`);
+
 /** AFS-305: how many configurations an environment's page names (the rest are counted). */
 export const USED_BY_NAMED = 20;
 
@@ -624,6 +649,8 @@ export class Environments {
         writeFileSync(join(context, 'Dockerfile'), dockerfile(lock));
         if (lock.caCertificates) writeFileSync(join(context, 'ca.pem'), `${lock.caCertificates}\n`);
         log(`\n$ ${engine} build -t ${image} .\n`);
+        // AFS-307: the end of the build's output, for the line that says why it failed.
+        let tail = '';
         const built = await this.run(
           engine,
           [
@@ -636,12 +663,18 @@ export class Environments {
             `afs.build=${b.id}`,
             context,
           ],
-          { log, timeoutMs },
+          {
+            log: (text: string) => {
+              log(text);
+              tail = (tail + text).slice(-20_000);
+            },
+            timeoutMs,
+          },
         );
         rmSync(context, { recursive: true, force: true });
         if (built.code !== 0)
           return end('failed', {
-            error: `The build failed (exit ${built.code}): see its log`,
+            error: buildFailure(built.code, tail),
             lock_json: JSON.stringify({
               baseImage: lock.baseImage,
               ansibleCore: lock.ansibleCore,
@@ -670,7 +703,7 @@ export class Environments {
         });
       const catalog = readCatalog(asked.stdout);
       log(
-        `  ansible-core ${catalog.ansibleCore}, ${Object.keys(catalog.collections).length} collections\n`,
+        `  ansible-core ${catalog.ansibleCore}, ${plural(Object.keys(catalog.collections).length)}\n`,
       );
       await end('done', {
         image,

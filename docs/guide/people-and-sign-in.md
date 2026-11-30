@@ -25,12 +25,16 @@ exception on a single flow:
   the workspace.
 - **Managing grants**: open **Govern › Access** (`/w/<workspace>/-/access`) to view the **Who can do
   what** matrix, click **Give access**, or open any row's **⋯** menu to change or revoke a grant in
-  place. Check your own effective access under **Account › Profile › Your access**.
+  place. Someone who already has a level there (on the workspace, or on the same flow) is not
+  offered another one: those levels are greyed out and **Change the level…** asks in their row
+  instead. Approve can still be given beside a level. After **Give** the focus stays on what it
+  said. Check your own effective access under **Account › Profile › Your access**.
 
 ## Local users, groups and CLI recovery
 
 Administrators manage users, [service accounts](#service-accounts) and groups under **Govern ›
-People** (`/admin/people`).
+People** (`/admin/people`). A group's page counts its members in the **Members** heading and
+says how many are ticked but not saved yet; **Find** says when it matches no one.
 
 - **Passwords and sessions**: passwords require at least 12 characters with 5 distinct characters,
   cannot contain the login, and are stored as `argon2id` hashes. **After five wrong passwords for a
@@ -66,7 +70,9 @@ Code extension, scripts and [MCP agents](api-and-mcp.md#agents-mcp) authenticate
 (`afs_…`), created under **Account › Access tokens** (`/account/tokens`, up to 50 per user).
 
 - Send as `Authorization: Bearer <token>` or as the HTTP Basic password for Git.
-- Tokens are shown **once** (stored hashed), expire in 90 days by default (up to 365 days), stop
+- Tokens are shown **once** (stored hashed): after **Make token** the focus is on the new token,
+  after **I have copied it** on **Make a token**, and after **Revoke** on the note that says so.
+  They expire in 90 days by default (up to 365 days), stop
   immediately when revoked or when their owner is disabled, and cannot create/revoke tokens or
   change passwords (those require an interactive session).
 - **Scoping options**: restrict a token to **one workspace** (`403 out_of_scope` outside it), mark it
@@ -86,12 +92,16 @@ Administrators configure external sign-in under **Govern › Server › Sign-in*
 
 - **OIDC** (Keycloak, Microsoft Entra ID, Okta, Google, Authentik): register the callback URL shown
   on the page (`/api/v1/auth/oidc/<key>/callback`), configure issuer, client ID/secret and group
-  claim mappings, and click **Test** (Authorization Code + PKCE). Untick **People may sign in
-  with it** to turn a provider off: nobody signs in with it and it leaves the sign-in page. The
-  **Server** page counts the providers and directories that are off.
+  claim mappings, and click **Test**. Test reads the issuer's discovery document (and says
+  whether it offers PKCE); the client ID and secret are first checked at a real sign-in
+  (Authorization Code + PKCE), so sign in once in a private window to try them. Untick **People
+  may sign in with it** to turn a provider off: nobody signs in with it and it leaves the sign-in
+  page. The **Server** page counts the providers and directories that are off.
 - **LDAP / Active Directory**: start from the Active Directory or OpenLDAP preset (`ldaps://` or
   StartTLS), bind DN, search base/filter (including nested AD group matching) and group mappings.
   What only Active Directory has (disabled accounts, nested groups) is offered for it only.
+  **Test** and **Sync now** say when **Where people are** names an entry the directory does not
+  have (or an anonymous search may not see); a sync that cannot read it disables nobody.
   - **Directory sync** runs every `60` minutes by default (`0` syncs only at sign-in), and on demand
     with **Sync now**. Users who left the directory or were disabled in Active Directory are
     disabled here (ending open sessions and tokens immediately) and re-enabled if they return. **A
@@ -104,8 +114,9 @@ Administrators configure external sign-in under **Govern › Server › Sign-in*
   or directory keeps its user accounts and drops the groups, administrator rights and
   directory-driven disables it gave.
 - **Passwords for administrators only**: once an OIDC provider or LDAP directory is enabled, you can
-  restrict local passwords to administrators (refused with `409` while no provider or directory is
-  active).
+  restrict local passwords to administrators. The page names the providers and directories
+  everyone else will sign in with before it asks; while none is on it does not ask and says why
+  (the API refuses it with `409`).
 
 The [API reference](/docs/api) lists every user, group, session, token, grant and sign-in endpoint
 and who may call it.

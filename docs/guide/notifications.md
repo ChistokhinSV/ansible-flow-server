@@ -30,7 +30,8 @@ The server sends notifications by **email** and **webhook** whenever action or a
   destination that is switched off can still be tested; it stays off.
 - **Delivery log**: **Govern › Server › Notifications › Delivery log** lists the newest 50
   messages, newest first, and says so; **Show older** brings the next 50. Its tab is marked while a
-  message was given up on in the last 24 hours.
+  message was given up on in the last 24 hours; a **Test** you sent is not counted (its result is
+  said where you sent it).
 - **Recipients and access**: anyone sets their own email on **Account › Profile**; administrators
   set user/group webhook URLs and group emails under **Govern › People**. Run notifications are sent
   only to people who currently have permission to view that flow's runs.

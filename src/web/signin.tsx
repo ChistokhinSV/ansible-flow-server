@@ -312,6 +312,8 @@ export function SignInPage() {
   const [editing, setEditing] = useState<Draft>();
   const [note, setNote] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
+  // AFS-307: why Administrators only was not set, said in the Passwords section.
+  const [passwordsSaid, setPasswordsSaid] = useState<string>();
   const groupName = (id?: string) =>
     groups.data?.find((g) => g.id === id)?.name ?? 'a removed group';
   return (
@@ -393,8 +395,10 @@ export function SignInPage() {
                     .catch((e) => ({ ok: false, message: messageOf(e) }));
                   setNote((n) => ({
                     ...n,
+                    // AFS-307: Test reads the issuer's discovery only: it says so, and does not
+                    // pass a wrong client id or secret as working.
                     [p.id]: t.ok
-                      ? `It answers: ${'issuer' in t ? t.issuer : ''}${'pkce' in t && !t.pkce ? ' (it does not say it supports PKCE)' : ''}`
+                      ? `The issuer answers: ${'issuer' in t ? t.issuer : ''}${'pkce' in t && !t.pkce ? ' (it does not say it supports PKCE)' : ''}. Only its discovery was read: the client ID and secret are first checked when someone signs in.`
                       : (t.message ?? 'It does not answer'),
                   }));
                 }}
@@ -440,29 +444,48 @@ export function SignInPage() {
                   name="local"
                   checked={local.data?.local === v}
                   onChange={async () => {
-                    // AFS-134: this one signs people out of their passwords: asked first.
-                    if (
-                      v === 'admins' &&
-                      !(await ask(
-                        'Only administrators keep signing in with a password. Everyone else must sign in with a provider or a directory from now on. Go on?',
-                        { yes: 'Administrators only', danger: true },
-                      ))
-                    )
-                      return;
+                    setPasswordsSaid(undefined);
+                    if (v === 'admins') {
+                      // AFS-307: with no provider and no directory on, nobody else could sign in:
+                      // refused here, before it is asked (the server refuses it too). Read now: one
+                      // may have been added or turned on below since the page was read.
+                      const ways = await Promise.all([api.oidcProviders(), api.directories()])
+                        .then(([p, d]) => [...p, ...d].filter((x) => x.enabled).map((x) => x.name))
+                        .catch(() => undefined);
+                      if (ways && !ways.length) {
+                        setPasswordsSaid(
+                          'Not set: no sign-in provider or directory is on, so nobody but administrators could sign in. Add one above, or turn one on, first.',
+                        );
+                        return;
+                      }
+                      // AFS-134: this one signs people out of their passwords: asked first.
+                      if (
+                        !(await ask(
+                          `Only administrators keep signing in with a password. Everyone else must sign in with ${ways ? ways.join(' or ') : 'a provider or a directory'} from now on. Go on?`,
+                          { yes: 'Administrators only', danger: true },
+                        ))
+                      )
+                        return;
+                    }
                     try {
                       await api.setLocalSignIn(v);
                       local.reload();
                     } catch (e) {
-                      setError(messageOf(e));
+                      setPasswordsSaid(messageOf(e));
                     }
                   }}
                 />{' '}
                 {v === 'all'
                   ? 'Everyone with one'
-                  : 'Administrators only (everyone else signs in with a provider)'}
+                  : 'Administrators only (everyone else signs in with a provider or a directory)'}
               </label>
             ))}
           </fieldset>
+        )}
+        {passwordsSaid && (
+          <p className="notice error" role="alert" data-passwords-said>
+            {passwordsSaid}
+          </p>
         )}
       </section>
     </>

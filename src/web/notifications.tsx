@@ -149,7 +149,8 @@ function TestForm({ onSent }: { onSent(): void }) {
           {result.status === 'sent'
             ? `Sent to ${result.target}.`
             : // AFS-194: two sentences: "Not sent: Not reachable: …" said "not" twice in a row.
-              `Not sent to ${result.target}. ${(result.lastError ?? 'No answer yet').replace(/[^.]$/, '$&.')}`}
+              // AFS-307: a shortened address ends in "…": no full stop after it ("…. Not").
+              `Not sent to ${result.target}${/[.…]$/.test(result.target) ? '' : '.'} ${(result.lastError ?? 'No answer yet').replace(/[^.]$/, '$&.')}`}
         </p>
       )}
     </Form>
@@ -459,7 +460,11 @@ export function NotificationsPage({ tab }: { tab: 'log' | 'settings' }) {
     if (list.data && (status === '' || status === 'failed'))
       setGaveUp(
         list.data.some(
-          (d) => d.status === 'failed' && Date.now() - Date.parse(d.createdAt) < DAY_MS,
+          (d) =>
+            d.status === 'failed' &&
+            // AFS-307: a test the administrator sent was said where it was sent: not a mark.
+            d.event !== 'test' &&
+            Date.now() - Date.parse(d.createdAt) < DAY_MS,
         ),
       );
   }, [list.data, status]);

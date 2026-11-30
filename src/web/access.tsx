@@ -21,6 +21,7 @@ import {
   RowMenu,
   type RowMenuItem,
   Scroll,
+  useFocusLanding,
   useLoad,
   useReveal,
 } from './ui';
@@ -378,9 +379,13 @@ export function WorkspaceAccess({
     who.reload();
   };
 
+  // AFS-307: Give is disabled while it works, which took the focus to the page's body: it lands
+  // on what Give said (given or refused).
+  const land = useFocusLanding();
+  const giveSaid = useRef<HTMLParagraphElement>(null);
   const give = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || !input.principal) return;
+    if (busy || !input.principal || isTaken(chosenLevel)) return;
     setBusy(true);
     setError(undefined);
     setGiven(undefined);
@@ -388,7 +393,7 @@ export function WorkspaceAccess({
     try {
       const grant = await api.addGrant(workspace, {
         [type]: principal,
-        level: input.level,
+        level: chosenLevel,
         ...(input.project && input.flow ? { project: input.project, flow: input.flow } : {}),
       });
       const flow = flows.data?.find((f) => f.file === input.flow);
@@ -402,6 +407,7 @@ export function WorkspaceAccess({
       setError(messageOf(e));
     } finally {
       setBusy(false);
+      land(() => giveSaid.current);
     }
   };
 
@@ -421,6 +427,24 @@ export function WorkspaceAccess({
   ];
   const memberCount = (id: string) => groups.data?.find((g) => g.id === id)?.members.length;
   const flowGrants = all.filter((g) => g.flow);
+  // AFS-307: what the person or group chosen in Give already has where it would go. A level is
+  // changed, not given again (the server refuses a second one), so it is not offered: the form
+  // leads to Change the level instead. Approve is given beside a level, once.
+  const [chosenType, chosenId] = input.principal.split(':');
+  const already = all.filter(
+    (g) =>
+      g.principal.type === chosenType &&
+      g.principal.id === chosenId &&
+      (input.project ? g.flow?.project === input.project && g.flow.file === input.flow : !g.flow),
+  );
+  const taken = {
+    level: already.find((g) => g.level !== 'approve'),
+    approve: already.find((g) => g.level === 'approve'),
+  };
+  const isTaken = (l: GrantLevel) => !!(l === 'approve' ? taken.approve : taken.level);
+  const chosenLevel: GrantLevel = isTaken(input.level)
+    ? ((['ro', 'operator', 'rw', 'approve'] as const).find((l) => !isTaken(l)) ?? input.level)
+    : input.level;
   const askAbout = (grant: Grant, what: 'take' | 'change', row: string) => {
     setNote(undefined);
     setTakeError(undefined);
@@ -781,13 +805,36 @@ export function WorkspaceAccess({
                   <input
                     type="radio"
                     name={`${id}-level`}
-                    checked={input.level === level}
+                    checked={chosenLevel === level}
+                    disabled={isTaken(level)}
                     onChange={() => setInput({ ...input, level })}
                   />
                   {/* AFS-206: on one flow, what a flow grant gives (no clone, no files). */}
                   {(input.project ? FLOW_LEVEL_WORDS : LEVEL_WORDS)[level]}
+                  {level === 'approve' && taken.approve ? ' · they approve here already' : ''}
                 </label>
               ))}
+              {taken.level && (
+                <p className="notice info" data-has-level>
+                  {grantWho(taken.level)} already has {LEVEL_NAME[taken.level.level]} on{' '}
+                  {grantWhere(taken.level)}.{' '}
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => {
+                      const grant = taken.level as Grant;
+                      setGiving(false);
+                      askAbout(
+                        grant,
+                        'change',
+                        grant.flow ? `flow:${grant.id}` : `${chosenType}:${chosenId}`,
+                      );
+                    }}
+                  >
+                    Change the level…
+                  </button>
+                </p>
+              )}
             </fieldset>
             <div className="pair">
               <div className="field">
@@ -825,17 +872,21 @@ export function WorkspaceAccess({
               )}
             </div>
             {error && (
-              <p className="notice error" role="alert">
+              <p className="notice error" role="alert" ref={giveSaid} tabIndex={-1}>
                 {error}
               </p>
             )}
             {given && (
-              <p className="notice ok" role="status">
+              <p className="notice ok" role="status" ref={giveSaid} tabIndex={-1}>
                 {given}
               </p>
             )}
             <div className="actions">
-              <button type="submit" className="primary" disabled={busy}>
+              <button
+                type="submit"
+                className="primary"
+                disabled={busy || (!!input.principal && isTaken(chosenLevel))}
+              >
                 {busy ? 'Giving…' : 'Give'}
               </button>
               <button type="button" onClick={() => setGiving(false)} disabled={busy}>

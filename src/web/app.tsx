@@ -54,7 +54,7 @@ import { ServerPage } from './serverPage';
 import { SignInPage } from './signin';
 import { StreamsPage } from './streams';
 import { applyTheme, nextTheme, storedTheme, type ThemeChoice } from './theme';
-import { BarSlot, Icon, type IconName, keepFold, keptFold, useLoad } from './ui';
+import { BarSlot, Icon, type IconName, keepFold, keptFold, useFocusLanding, useLoad } from './ui';
 
 type Session =
   | { state: 'loading' }
@@ -562,9 +562,12 @@ function Side({
   // AFS-266: on a wide screen the menu folds to an icon rail, as this browser last left it.
   const phone = useNarrow(PHONE_MENU);
   const [folded, setFolded] = useState(() => keptFold(MENU_FOLDED));
+  // AFS-307: the button pressed is swapped for the other one: the focus goes to it, not the body.
+  const land = useFocusLanding();
   const fold = (to: boolean) => {
     setFolded(to);
     keepFold(MENU_FOLDED, to);
+    land(() => document.querySelector<HTMLElement>(to ? '[data-menu-unfold]' : '[data-menu-fold]'));
   };
   const workspaces = useLoad(api.workspaces, []);
   const approvals = useLoad(api.approvals, []);
@@ -930,6 +933,7 @@ function Side({
             type="button"
             className="rail-item"
             aria-label="Unfold the menu"
+            data-menu-unfold
             title="Unfold the menu"
             aria-expanded={false}
             onClick={() => fold(false)}
@@ -1080,6 +1084,7 @@ function Side({
             type="button"
             className="menu-fold icon-button"
             aria-label="Fold the menu"
+            data-menu-fold
             title="Fold the menu to icons"
             aria-expanded
             onClick={() => fold(true)}

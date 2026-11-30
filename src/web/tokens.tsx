@@ -1,7 +1,7 @@
 // Access tokens: a person's own on My account, and a service account's on its page (AFS-56). A
 // token is shown once, when it is made; the list shows its name, its last characters and what it
 // may do. The list comes first: making a token is behind a button (AFS-88).
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { launchesAny } from './access';
 import {
   api,
@@ -11,7 +11,18 @@ import {
   type Workspace as WorkspaceInfo,
 } from './api';
 import { ask } from './confirm';
-import { Copyable, Field, Form, Loading, messageOf, Scroll, Time, useLoad, useRefresh } from './ui';
+import {
+  Copyable,
+  Field,
+  Form,
+  Loading,
+  messageOf,
+  Scroll,
+  Time,
+  useFocusLanding,
+  useLoad,
+  useRefresh,
+} from './ui';
 
 export function TokensPanel({
   load,
@@ -70,26 +81,38 @@ export function TokensPanel({
   const [adding, setAdding] = useState(false);
   // AFS-194: a note after Revoke, as after making one.
   const [revoked, setRevoked] = useState<{ ok: boolean; text: string }>();
+  // AFS-307: the button that was pressed goes (the form closes, the token's box closes, the row is
+  // revoked): the focus goes to what is said instead of to the page's body.
+  const land = useFocusLanding();
+  const madeBox = useRef<HTMLDivElement>(null);
+  const makeButton = useRef<HTMLButtonElement>(null);
+  const revokedNote = useRef<HTMLParagraphElement>(null);
   return (
     <section className="panel" aria-labelledby="tokens">
       {/* AFS-102: the section's action at its head. */}
       <div className="section-head">
         <h2 id="tokens">Access tokens</h2>
         {add && !adding && (
-          <button type="button" onClick={() => setAdding(true)}>
+          <button type="button" ref={makeButton} onClick={() => setAdding(true)}>
             Make a token
           </button>
         )}
       </div>
       {intro}
       {made && (
-        <div className="notice ok" role="status">
+        <div className="notice ok" role="status" ref={madeBox} tabIndex={-1}>
           <p>
             <strong>Copy the token now.</strong> It is not shown again.
           </p>
           <Copyable text={made.token} label="the token" />
           <p>
-            <button type="button" onClick={() => setMade(undefined)}>
+            <button
+              type="button"
+              onClick={() => {
+                setMade(undefined);
+                land(() => makeButton.current);
+              }}
+            >
               I have copied it
             </button>
           </p>
@@ -99,6 +122,8 @@ export function TokensPanel({
         <p
           className={`notice ${revoked.ok ? 'ok' : 'error'}`}
           role={revoked.ok ? 'status' : 'alert'}
+          ref={revokedNote}
+          tabIndex={-1}
         >
           {revoked.text}
         </p>
@@ -169,6 +194,7 @@ export function TokensPanel({
                         }
                         list.reload();
                         onChanged?.();
+                        land(() => revokedNote.current);
                       }}
                     >
                       Revoke
@@ -200,6 +226,7 @@ export function TokensPanel({
               setInput(fresh);
               // The form closes: what is left to look at is the token, shown this once.
               setAdding(false);
+              land(() => madeBox.current);
               list.reload();
               onChanged?.();
             }}

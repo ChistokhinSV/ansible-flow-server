@@ -801,9 +801,20 @@ function Members({ group, onSaved }: { group: Group; onSaved(g: Group): void }) 
   const shown = (users.data ?? []).filter((u) =>
     `${u.login} ${u.name}`.toLowerCase().includes(filter.trim().toLowerCase()),
   );
+  // AFS-307: the heading counts the members the group has, as the page's head does; ticks not
+  // saved yet are said beside it.
+  const unsaved = chosen.size !== group.members.length || group.members.some((m) => !chosen.has(m));
   return (
     <section className="panel" aria-labelledby="members">
-      <h2 id="members">Members ({chosen.size})</h2>
+      <h2 id="members">
+        Members ({group.members.length})
+        {unsaved && (
+          <span className="muted" data-unsaved>
+            {' '}
+            · {chosen.size} ticked, not saved
+          </span>
+        )}
+      </h2>
       <Loading state={users} />
       {users.data && (
         <Form
@@ -823,6 +834,9 @@ function Members({ group, onSaved }: { group: Group; onSaved(g: Group): void }) 
           />
           <fieldset className="choices">
             <legend className="sr-only">Members</legend>
+            {!shown.length && filter.trim() && (
+              <p className="muted">No one matches “{filter.trim()}”.</p>
+            )}
             {shown.map((u) => (
               <label key={u.id} className="choice">
                 <input

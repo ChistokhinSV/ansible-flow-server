@@ -583,7 +583,7 @@ export function Workspace({
               label: 'Projects',
               ...(projects.data ? { count: projects.data.length } : {}),
             },
-            { key: '-/environments', label: 'Execution environments' },
+            { key: '-/environments', label: 'Environments' },
             { key: '-/credentials', label: 'Credentials' },
             // Grants are an administrator's: the others do not get the tab.
             ...(me.admin ? [{ key: '-/access', label: 'Access' }] : []),

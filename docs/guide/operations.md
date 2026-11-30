@@ -2,6 +2,12 @@
 
 [The guide](README.md)
 
+## The Server page
+
+Administrators open **Server** in the menu's Govern group: one row per part of the server (sign-in,
+secret providers, the certificate, notifications, event streaming, the default image), what each
+is for, how it stands now, and a link to its page. **Help** beside the title opens this page.
+
 ## Health checks and metrics
 
 - **`GET /healthz`**: returns `200 {"status":"ok"}` while the process is alive.

@@ -9,7 +9,7 @@ import { api, type InboxItem, type InboxVerb, type Run, type User, type Workspac
 import { launchAddress } from './launch';
 import { Link, useSearch } from './router';
 import { ModeBadge, RunList, StateGlyph } from './runs';
-import { ago, Loading, PageHead, span, useLoad, WorkspaceFilter } from './ui';
+import { ago, Loading, PageHead, span, useFocusLanding, useLoad, WorkspaceFilter } from './ui';
 
 const greeting = (hour: number) =>
   hour < 5
@@ -351,7 +351,33 @@ function InboxRow({
   );
 }
 
+/**
+ * AFS-307: below this width of the page the inbox is one column, as the container query in
+ * styles.css draws it (`max-width: 787px`).
+ */
+const ONE_COLUMN = 788;
+
+/** AFS-307: whether the inbox page is one column wide; false until it is measured. */
+function useOneColumn(page: HTMLElement | null): boolean {
+  const [one, setOne] = useState(false);
+  useEffect(() => {
+    if (!page) return;
+    const check = () => {
+      const width = page.clientWidth;
+      if (width) setOne(width < ONE_COLUMN);
+    };
+    check();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(check);
+    watch.observe(page);
+    return () => watch.disconnect();
+  }, [page]);
+  return one;
+}
+
 export function Home({ me }: { me: User }) {
+  const [page, setPage] = useState<HTMLDivElement | null>(null);
+  const oneColumn = useOneColumn(page);
   const chosen = new URLSearchParams(useSearch()).get('workspace') ?? undefined;
   const inbox = useLoad(() => api.inbox(midnight(), chosen), [chosen]);
   const runs = useLoad(() => api.runs({ limit: 100 }), []);
@@ -399,10 +425,25 @@ export function Home({ me }: { me: User }) {
   // on Mark N read after Select all marked every item read).
   const [marked, setMarked] = useState<{ kind: InboxItem['kind']; id: string }[]>();
   const markedNote = useRef<HTMLParagraphElement>(null);
+  // AFS-307: once the note is gone (Undo, or its time is up while it has the focus), the focus
+  // goes to the list it was about, not to the page's body.
+  const land = useFocusLanding();
+  const needsHead = useRef<HTMLHeadingElement>(null);
+  const backToList = () =>
+    land(
+      () =>
+        all.current ??
+        document.querySelector<HTMLElement>('.inbox-items a, .inbox-items button') ??
+        needsHead.current,
+    );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: backToList only reads refs
   useEffect(() => {
     if (!marked) return;
     markedNote.current?.focus();
-    const timer = setTimeout(() => setMarked(undefined), UNDO_MS);
+    const timer = setTimeout(() => {
+      if (markedNote.current?.contains(document.activeElement)) backToList();
+      setMarked(undefined);
+    }, UNDO_MS);
     return () => clearTimeout(timer);
   }, [marked]);
   const markRead = async () => {
@@ -425,6 +466,7 @@ export function Home({ me }: { me: User }) {
     const items = marked;
     if (!items) return;
     setMarked(undefined);
+    backToList();
     try {
       await api.markInboxUnread(items);
       inbox.reload();
@@ -578,8 +620,192 @@ export function Home({ me }: { me: User }) {
       </div>
     );
 
+  const needsPart = (
+    <>
+      <section aria-labelledby="needs">
+        <div className="section-head">
+          <h2 id="needs" tabIndex={-1} ref={needsHead}>
+            Needs you {box && <span className="count">{box.count}</span>}
+          </h2>
+          {needs.some((i) => i.kind === 'approval') && <Link to="/approvals">All approvals</Link>}
+        </div>
+        {workspaces.data?.length === 0 ? (
+          <p className="empty">
+            {me.admin ? (
+              <>
+                No workspace yet. <Link to="/workspaces">Add the first one.</Link>
+              </>
+            ) : (
+              // AFS-135: the server may have workspaces this person has no access to yet.
+              // AFS-152: who to ask.
+              `You have no access to a workspace yet: ask an administrator for it${
+                myAccess.data?.administrators.length
+                  ? ` (${myAccess.data.administrators.slice(0, 3).join(', ')})`
+                  : ''
+              }.`
+            )}
+          </p>
+        ) : box && !needs.length ? (
+          <p className="empty">Nothing needs you.</p>
+        ) : null}
+        {marked && (
+          <p className="notice info inbox-marked" role="status" tabIndex={-1} ref={markedNote}>
+            {marked.length === 1 ? '1 item marked read.' : `${marked.length} items marked read.`}{' '}
+            <button type="button" className="link" onClick={() => void undoRead()}>
+              Undo
+            </button>
+          </p>
+        )}
+        {workspaces.data?.length === 0 || !box || !needs.length ? null : (
+          <>
+            {/* AFS-299: one Mark read above the list; the rows keep only a checkbox. */}
+            {canRead.length > 0 && (
+              <div className="inbox-bar">
+                <label className="choice">
+                  <input
+                    ref={all}
+                    type="checkbox"
+                    checked={toRead.length === canRead.length}
+                    onChange={(e) =>
+                      setPicked(new Set(e.target.checked ? canRead.map(pickKey) : []))
+                    }
+                  />
+                  Select all
+                </label>
+                <button
+                  type="button"
+                  disabled={!toRead.length || marking}
+                  onClick={() => void markRead()}
+                >
+                  {toRead.length ? `Mark ${toRead.length} read` : 'Mark read'}
+                </button>
+                {markError && (
+                  <span className="bad-text" role="alert">
+                    {markError}
+                  </span>
+                )}
+              </div>
+            )}
+            <ul className={canRead.length ? 'inbox-items picks' : 'inbox-items'}>
+              {needs.map((item) => (
+                <InboxRow
+                  key={`${item.kind}:${item.id}`}
+                  item={item}
+                  onDone={inbox.reload}
+                  pick={
+                    canRead.length
+                      ? {
+                          on: picked.has(pickKey(item)),
+                          set: (on) => pickOne(item, on),
+                        }
+                      : undefined
+                  }
+                />
+              ))}
+            </ul>
+          </>
+        )}
+        {/* AFS-144: your own runs held at a gate for someone else are said too. */}
+        {requests.length > 0 && (
+          <>
+            <h3 className="inbox-sub">Waiting for others</h3>
+            <ul className="inbox-items quiet">
+              {requests.map((item) => (
+                <InboxRow key={`request:${item.run?.id}`} item={item} onDone={inbox.reload} />
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+    </>
+  );
+  const recentPart = (
+    <>
+      <section aria-labelledby="recent">
+        <div className="section-head">
+          <h2 id="recent">Latest runs</h2>
+          <Link to="/runs">All runs</Link>
+        </div>
+        <Loading state={runs} />
+        {runs.data && here.length === 0 && (
+          <p className="empty">
+            {/* AFS-152: where runs start, only to who may start one. */}
+            {launchesAny(myAccess.data) ? (
+              <>
+                No run yet. Runs start from a launch configuration of a{' '}
+                <Link to="/workspaces">project</Link>.
+              </>
+            ) : (
+              'No run yet.'
+            )}
+          </p>
+        )}
+        {here.length > 0 && (
+          <RunList runs={here.slice(0, 8)} me={me} workspaceOf={workspaceOf} showConfig={false} />
+        )}
+      </section>
+    </>
+  );
+  const runningPart = (
+    <>
+      <section aria-labelledby="running">
+        <div className="section-head">
+          <h2 id="running">Running now</h2>
+          {going.length > 0 && <Link to="/runs?state=going">{going.length}</Link>}
+        </div>
+        {runs.data && going.length === 0 && <p className="empty">Nothing runs now.</p>}
+        {going.length > 0 && (
+          <ul className="list">
+            {going.slice(0, RUNNING).map((r) => (
+              <li key={r.id}>
+                <Link to={`/runs/${r.id}`}>
+                  <span className="two">
+                    <span className="title">
+                      <StateGlyph state={r.state} /> {r.flow.name}{' '}
+                      <span className="muted">#{r.number}</span>
+                    </span>
+                    <span className="sub">
+                      {[
+                        workspaceOf(r),
+                        r.state === 'queued'
+                          ? 'queued'
+                          : `started ${ago(r.startedAt ?? r.createdAt)}`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+  const againPart = !!again.data?.length && (
+    <section aria-labelledby="again">
+      <h2 id="again">Launch again</h2>
+      <ul className="list">
+        {again.data.map((a) => (
+          <li key={a.to}>
+            <Link to={a.to}>
+              <span className="two">
+                <span className="title">{a.name}</span>
+                <span className="sub">
+                  <ModeBadge mode={a.mode} /> {a.flow} · {a.workspace}
+                </span>
+              </span>
+              <span className="end">last run {ago(a.at)}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+
   return (
-    <div className="home inbox">
+    <div className="home inbox" ref={setPage}>
       {head(summary || undefined)}
       <Loading state={inbox} />
       {box && today && week && runners && (
@@ -618,189 +844,28 @@ export function Home({ me }: { me: User }) {
           </li>
         </ul>
       )}
-      <div className="home-split">
-        <div className="inbox-main">
-          <section aria-labelledby="needs">
-            <div className="section-head">
-              <h2 id="needs">Needs you {box && <span className="count">{box.count}</span>}</h2>
-              {needs.some((i) => i.kind === 'approval') && (
-                <Link to="/approvals">All approvals</Link>
-              )}
+      {/* AFS-307: in one column the sections come in the order of what needs a look, in the page
+          itself (Tab and screen readers follow it), not only as drawn. */}
+      <div className="home-split" data-columns={oneColumn ? 1 : 2}>
+        {oneColumn ? (
+          <div className="inbox-main">
+            {needsPart}
+            {runningPart}
+            {recentPart}
+            {againPart}
+          </div>
+        ) : (
+          <>
+            <div className="inbox-main">
+              {needsPart}
+              {recentPart}
             </div>
-            {workspaces.data?.length === 0 ? (
-              <p className="empty">
-                {me.admin ? (
-                  <>
-                    No workspace yet. <Link to="/workspaces">Add the first one.</Link>
-                  </>
-                ) : (
-                  // AFS-135: the server may have workspaces this person has no access to yet.
-                  // AFS-152: who to ask.
-                  `You have no access to a workspace yet: ask an administrator for it${
-                    myAccess.data?.administrators.length
-                      ? ` (${myAccess.data.administrators.slice(0, 3).join(', ')})`
-                      : ''
-                  }.`
-                )}
-              </p>
-            ) : box && !needs.length ? (
-              <p className="empty">Nothing needs you.</p>
-            ) : null}
-            {marked && (
-              <p className="notice info inbox-marked" role="status" tabIndex={-1} ref={markedNote}>
-                {marked.length === 1
-                  ? '1 item marked read.'
-                  : `${marked.length} items marked read.`}{' '}
-                <button type="button" className="link" onClick={() => void undoRead()}>
-                  Undo
-                </button>
-              </p>
-            )}
-            {workspaces.data?.length === 0 || !box || !needs.length ? null : (
-              <>
-                {/* AFS-299: one Mark read above the list; the rows keep only a checkbox. */}
-                {canRead.length > 0 && (
-                  <div className="inbox-bar">
-                    <label className="choice">
-                      <input
-                        ref={all}
-                        type="checkbox"
-                        checked={toRead.length === canRead.length}
-                        onChange={(e) =>
-                          setPicked(new Set(e.target.checked ? canRead.map(pickKey) : []))
-                        }
-                      />
-                      Select all
-                    </label>
-                    <button
-                      type="button"
-                      disabled={!toRead.length || marking}
-                      onClick={() => void markRead()}
-                    >
-                      {toRead.length ? `Mark ${toRead.length} read` : 'Mark read'}
-                    </button>
-                    {markError && (
-                      <span className="bad-text" role="alert">
-                        {markError}
-                      </span>
-                    )}
-                  </div>
-                )}
-                <ul className={canRead.length ? 'inbox-items picks' : 'inbox-items'}>
-                  {needs.map((item) => (
-                    <InboxRow
-                      key={`${item.kind}:${item.id}`}
-                      item={item}
-                      onDone={inbox.reload}
-                      pick={
-                        canRead.length
-                          ? {
-                              on: picked.has(pickKey(item)),
-                              set: (on) => pickOne(item, on),
-                            }
-                          : undefined
-                      }
-                    />
-                  ))}
-                </ul>
-              </>
-            )}
-            {/* AFS-144: your own runs held at a gate for someone else are said too. */}
-            {requests.length > 0 && (
-              <>
-                <h3 className="inbox-sub">Waiting for others</h3>
-                <ul className="inbox-items quiet">
-                  {requests.map((item) => (
-                    <InboxRow key={`request:${item.run?.id}`} item={item} onDone={inbox.reload} />
-                  ))}
-                </ul>
-              </>
-            )}
-          </section>
-          <section aria-labelledby="recent">
-            <div className="section-head">
-              <h2 id="recent">Latest runs</h2>
-              <Link to="/runs">All runs</Link>
+            <div className="inbox-side">
+              {runningPart}
+              {againPart}
             </div>
-            <Loading state={runs} />
-            {runs.data && here.length === 0 && (
-              <p className="empty">
-                {/* AFS-152: where runs start, only to who may start one. */}
-                {launchesAny(myAccess.data) ? (
-                  <>
-                    No run yet. Runs start from a launch configuration of a{' '}
-                    <Link to="/workspaces">project</Link>.
-                  </>
-                ) : (
-                  'No run yet.'
-                )}
-              </p>
-            )}
-            {here.length > 0 && (
-              <RunList
-                runs={here.slice(0, 8)}
-                me={me}
-                workspaceOf={workspaceOf}
-                showConfig={false}
-              />
-            )}
-          </section>
-        </div>
-        <div className="inbox-side">
-          <section aria-labelledby="running">
-            <div className="section-head">
-              <h2 id="running">Running now</h2>
-              {going.length > 0 && <Link to="/runs?state=going">{going.length}</Link>}
-            </div>
-            {runs.data && going.length === 0 && <p className="empty">Nothing runs now.</p>}
-            {going.length > 0 && (
-              <ul className="list">
-                {going.slice(0, RUNNING).map((r) => (
-                  <li key={r.id}>
-                    <Link to={`/runs/${r.id}`}>
-                      <span className="two">
-                        <span className="title">
-                          <StateGlyph state={r.state} /> {r.flow.name}{' '}
-                          <span className="muted">#{r.number}</span>
-                        </span>
-                        <span className="sub">
-                          {[
-                            workspaceOf(r),
-                            r.state === 'queued'
-                              ? 'queued'
-                              : `started ${ago(r.startedAt ?? r.createdAt)}`,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          {!!again.data?.length && (
-            <section aria-labelledby="again">
-              <h2 id="again">Launch again</h2>
-              <ul className="list">
-                {again.data.map((a) => (
-                  <li key={a.to}>
-                    <Link to={a.to}>
-                      <span className="two">
-                        <span className="title">{a.name}</span>
-                        <span className="sub">
-                          <ModeBadge mode={a.mode} /> {a.flow} · {a.workspace}
-                        </span>
-                      </span>
-                      <span className="end">last run {ago(a.at)}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </div>
+          </>
+        )}
       </div>
     </div>
   );

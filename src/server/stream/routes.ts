@@ -7,6 +7,7 @@
 //   POST   /api/v1/admin/streams/:id/test     send a test message now and say how it went
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
+import { changedKeys } from '../audit/changes';
 import { administrator, inSession } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { SealError } from '../secrets/crypto';
@@ -145,8 +146,11 @@ export function registerStreams(app: FastifyInstance, deps: StreamDeps): void {
     },
     answering(async (request, reply) => {
       if (!inSession(request, reply, true)) return reply;
+      const before = await getSink(db, request.params.id);
       const changed = await updateSink(db, key, request.params.id, request.body);
       if (changed) deps.streamer?.changed(request.params.id);
+      // AFS-307: the audit entry names what really changed, not every field the form sent.
+      if (changed) request.auditDetail = { changed: changedKeys(request.body, before, changed) };
       return changed ?? missing(reply);
     }),
   );
@@ -172,7 +176,11 @@ export function registerStreams(app: FastifyInstance, deps: StreamDeps): void {
         return reply
           .code(503)
           .send({ error: 'unavailable', message: 'This server does not stream events' });
-      return (await deps.streamer.test(request.params.id, user.login)) ?? missing(reply);
+      const tested = await deps.streamer.test(request.params.id, user.login);
+      if (!tested) return missing(reply);
+      // AFS-307: a test message that did not get there is told with 200, and audited as failed.
+      if (!tested.ok) request.auditResult = 'failed';
+      return tested;
     }),
   );
 }

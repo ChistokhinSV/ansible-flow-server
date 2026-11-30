@@ -2,7 +2,7 @@
 // retry, and on the Settings tab the mail server form (the password kept unless a new one is
 // typed) and a webhook key shown once (AFS-88). The tabs are shown as the page is given them:
 // which address is which tab is the application's.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
 import { NotificationsPage } from '../../src/web/notifications';
@@ -198,13 +198,41 @@ describe('the Notifications page, round 1', () => {
     expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
   });
 
+  it('AFS-307: a test of today given up on does not mark the Delivery log', async () => {
+    const today = new Date().toISOString();
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /notifications/settings': () => ({ body: { webhookKey: false } }),
+      'GET /notifications?': () => ({
+        body: [
+          message(2, {
+            event: 'test',
+            status: 'failed',
+            lastError: 'No mail server',
+            createdAt: today,
+          }),
+          message(1, { createdAt: today }),
+        ],
+      }),
+    };
+    render(<NotificationsPage tab="log" />);
+    await screen.findByText('No mail server');
+    // The mark is set once the log is read: let that settle before looking.
+    await act(async () => undefined);
+    expect(screen.queryByRole('img', { name: 'needs a look' })).toBeNull();
+  });
+
   it('a test’s result goes when email or webhook is picked again', async () => {
     routes = {
       'GET /session': () => ({ body: dana }),
       'GET /notifications/settings': () => ({ body: { webhookKey: false } }),
       'GET /notifications?': () => ({ body: [] }),
       'POST /notifications/test': () => ({
-        body: message(1, { status: 'failed', lastError: 'No mail server' }),
+        body: message(1, {
+          status: 'failed',
+          target: 'http://192.0.2.10:9/hooks/…',
+          lastError: 'Not reachable',
+        }),
       }),
     };
     render(<NotificationsPage tab="settings" />);
@@ -212,7 +240,10 @@ describe('the Notifications page, round 1', () => {
       'section',
     ) as HTMLElement;
     fireEvent.click(within(test).getByRole('button', { name: 'Send a test' }));
-    expect((await within(test).findByRole('status')).textContent).toMatch(/^Not sent to /);
+    // AFS-307: one stop after a shortened address, not "…. Not reachable".
+    expect((await within(test).findByRole('status')).textContent).toBe(
+      'Not sent to http://192.0.2.10:9/hooks/… Not reachable.',
+    );
     fireEvent.change(within(test).getByLabelText('By'), { target: { value: 'webhook' } });
     expect(within(test).queryByRole('status')).toBeNull();
   });

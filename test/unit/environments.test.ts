@@ -64,6 +64,17 @@ const runner: Runner = async (_command, args, { log }) => {
   if (args[0] === 'build') {
     dockerfiles.push(readFileSync(join(args.at(-1) as string, 'Dockerfile'), 'utf8'));
     log?.('Step 1/4 : FROM python\n');
+    // As BuildKit says a pip install that found no such version (AFS-307).
+    if (failBuild)
+      log?.(
+        [
+          '#7 3.21 ERROR: Could not find a version that satisfies the requirement ansible-core==2.99.* (from versions: 2.18.1, 2.19.4)',
+          '#7 3.22 ERROR: No matching distribution found for ansible-core==2.99.*',
+          '#7 ERROR: process "/bin/sh -c pip install" did not complete successfully: exit code: 1',
+          'ERROR: failed to solve: process "/bin/sh -c pip install" did not complete successfully: exit code: 1',
+          '',
+        ].join('\n'),
+      );
     return { code: failBuild ? 1 : 0, stdout: '' };
   }
   if (args[0] === 'run')
@@ -307,7 +318,12 @@ for (const [name, config] of databases) {
       failBuild = true;
       const c = await build(env.id);
       failBuild = false;
-      expect(c).toMatchObject({ state: 'failed', error: expect.stringMatching(/see its log/) });
+      // AFS-307: why, in pip's words, not only "see its log".
+      expect(c).toMatchObject({
+        state: 'failed',
+        error:
+          'The build failed (exit 1): No matching distribution found for ansible-core==2.99.*. See its log for the rest',
+      });
       // A failed build leaves the last good image in use.
       expect((await call('omar', 'GET', `/environments/${env.id}`)).json().current).toMatch(
         /^afs-ee\//,

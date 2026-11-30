@@ -27,7 +27,7 @@ const SERVICE = { dn: 'cn=svc-flows,ou=services,dc=example,dc=net', password: 's
 function directory() {
   const entries = new Map<string, Record<string, string[]>>();
   const passwords = new Map<string, string>([[SERVICE.dn, SERVICE.password]]);
-  const state = { down: false, binds: [] as string[] };
+  const state = { down: false, binds: [] as string[], missing: new Set<string>() };
   const decode = (v: string) =>
     v.replace(/\\([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(Number.parseInt(h, 16)));
   /** Every (attr=value) of the filter must hold (the filters this server builds are ANDs). */
@@ -53,6 +53,9 @@ function directory() {
           throw new BadCredentials('Wrong DN or password');
       },
       async search(base, filter, attributes, options = {}) {
+        // As ldapts says LDAP's noSuchObject.
+        if (state.missing.has(base))
+          throw Object.assign(new Error('Code: 0x20'), { code: 32, name: 'NoSuchObjectError' });
         const out: DirectoryEntry[] = [];
         for (const [dn, attrs] of entries) {
           const inBase =
@@ -227,6 +230,26 @@ describe('sign-in with an LDAP directory', () => {
     expect((await signIn('mia', 'mia-directory-pw')).statusCode).toBe(200);
     const list = (await call('GET', '/api/v1/admin/ldap-directories', admin)).json();
     expect(list[0].lastSyncResult).toMatch(/did not answer/);
+  });
+
+  it('AFS-307: a base that is not there is said so by Test and by a sync, which disables nobody', async () => {
+    ldap.state.missing.add('ou=people,dc=example,dc=net');
+    try {
+      const test = await call('POST', `/api/v1/admin/ldap-directories/${dirId}/test`, admin, {});
+      expect(test.json()).toEqual({
+        ok: false,
+        message: 'There is no ou=people,dc=example,dc=net: check Where people are',
+      });
+      const sync = await call('POST', `/api/v1/admin/ldap-directories/${dirId}/sync`, admin);
+      expect(sync.json()).toEqual({
+        checked: 0,
+        disabled: 0,
+        message:
+          'Not synced, nobody disabled. There is no ou=people,dc=example,dc=net: check Where people are',
+      });
+    } finally {
+      ldap.state.missing.clear();
+    }
   });
 
   it('Active Directory: an account disabled there cannot sign in', async () => {

@@ -10,7 +10,10 @@ Environments**, editors (`rw` on the workspace) manage two kinds of environments
   and extra CA certificates.
   - **Save and build** resolves versions against `AFS_GALAXY_URL` into a reproducible lock, builds
     the image on the container engine, indexes its installed collections, and keeps the newest
-    builds (`3` by default).
+    builds (`3` by default). A build that fails says why in the build's own words where it can (pip's
+    "No matching distribution found for ansible-core==2.99.*" for a version that does not exist);
+    the rest is in its log. While the spec is edited, **Save the spec** and **Build** stay at the
+    bottom of the window, and a field reached with `Tab` is scrolled clear of them.
   - Use **Add a collection** to search Galaxy (or your private hub), or **Add an empty row** when
     working offline with pinned versions. The results are counted in a box of their own, which
     scrolls and closes.
