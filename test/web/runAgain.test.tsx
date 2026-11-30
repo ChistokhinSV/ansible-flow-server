@@ -161,8 +161,11 @@ describe('Run again ▾', () => {
     expect(within(menu).getAllByRole('menuitem')[0]?.querySelector('span')?.textContent).toBe(
       'Run again',
     );
-    // From the keyboard too: the first choice has the focus.
-    expect(document.activeElement).toBe(within(menu).getAllByRole('menuitem')[0]);
+    // From the keyboard too: the first choice has the focus. The menu takes it in an effect after it
+    // shows, so under load the test waits for it (AFS-300) rather than reading it at once.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(menu).getAllByRole('menuitem')[0]),
+    );
     expect(posted).toEqual([]);
   });
 
