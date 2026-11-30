@@ -7201,6 +7201,27 @@ button.awx-step.done:hover {
 .awx-before {
   margin-left: 8px;
 }
+.awx-pick-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.awx-pick-name > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* The template's name wraps: it is the widest cell, and a long one pushed the table off a laptop. */
+/* On a phone the cells are blocks: a fixed row height would let a wrapped name run over the next. */
+.awx-templates td {
+  height: auto;
+}
+.awx-templates td:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 12rem;
+}
 .awx-branch {
   display: flex;
   flex-direction: column;

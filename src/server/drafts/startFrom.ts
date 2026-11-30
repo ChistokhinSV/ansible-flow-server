@@ -17,11 +17,12 @@ import {
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { IdFactory } from '@ansible-flow/core/flow/ids';
 import { buildModel, ROOT } from '@ansible-flow/core/flow/model';
+import { settleDocument } from '@ansible-flow/core/flow/status';
 import { flowText } from '@ansible-flow/core/flow/text';
-import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import { generatedDirOf } from '@ansible-flow/core/import/outline';
 import { importPlaybook } from '@ansible-flow/core/import/playbook';
-import type { SourceIO } from '@ansible-flow/core/import/read';
+import { exists, type SourceIO } from '@ansible-flow/core/import/read';
 import { type PlaybookForm, readPlaybook } from '@ansible-flow/core/import/source';
 import type { Git } from '../projects/git';
 import { sampleFiles } from '../projects/start';
@@ -359,7 +360,7 @@ export async function flowOfSource(
   io: SourceIO,
   current: string,
   newId: IdFactory,
-): Promise<{ text: string; notes: string[]; steps: number }> {
+): Promise<{ text: string; notes: string[]; steps: number; missing: string[] }> {
   const present = new Set<string>();
   const playbooks = new Map<string, PlaybookForm>();
   for (const ref of playbooksOf(src)) {
@@ -377,11 +378,70 @@ export async function flowOfSource(
     playbooks,
     kind: template.kind === 'job' ? 'awx_job_template' : 'awx_workflow',
   });
+  const drafted = await draftMissing(result.doc, io, present);
   return {
-    text: asDraftFlow(current, result.doc),
+    text: asDraftFlow(current, drafted.doc),
     notes: result.notes,
     steps: result.counts.steps,
+    missing: drafted.missing,
   };
+}
+
+const plain = (ref: string) => ref.replace(/^\.?\//, '');
+const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+
+/**
+ * AFS-303: a step bound to a playbook or a role the repository does not have is a draft. The
+ * designer's import says so in its notes and counts, but a format 2 flow's status follows its
+ * binding (a bound step is implemented), so the step is written without the binding: its intent
+ * names what AWX ran. A role of a collection (a dotted name) or a templated name is not looked
+ * for: the repository cannot say whether Ansible finds it.
+ */
+export async function draftMissing(
+  doc: FlowDocument,
+  io: SourceIO,
+  present: ReadonlySet<string>,
+): Promise<{ doc: FlowDocument; missing: string[] }> {
+  const out = structuredClone(doc);
+  const books = [...present].map(plain);
+  const roleDirs = ['roles', ...books.map((b) => [dirOf(b), 'roles'].filter(Boolean).join('/'))];
+  const cfg = (await io.read('ansible.cfg').catch(() => undefined)) ?? '';
+  const rolesPath = /^\s*roles_path\s*=\s*(.+)$/m.exec(cfg)?.[1];
+  if (rolesPath)
+    for (const p of rolesPath.split(/[:,]/).map((x) => plain(x.trim())))
+      if (p && !p.startsWith('/') && !p.startsWith('~')) roleDirs.push(p.replace(/\/+$/, ''));
+  const has = async (path: string) => exists(io, path).catch(() => false);
+  const found = async (impl: NonNullable<FlowNode['impl']>): Promise<boolean> => {
+    const ref = plain(impl.ref);
+    if (impl.kind === 'playbook') {
+      if (present.has(impl.ref) || books.includes(ref) || (await has(ref))) return true;
+      for (const b of books) if (dirOf(b) && (await has(`${dirOf(b)}/${ref}`))) return true;
+      return false;
+    }
+    if (impl.kind === 'role') {
+      if (/[{.]/.test(ref)) return true;
+      if (ref.includes('/')) return has(ref);
+      for (const d of new Set(roleDirs)) if (await has(`${d}/${ref}`)) return true;
+      return false;
+    }
+    return true;
+  };
+  const missing: string[] = [];
+  const visit = async (nodes: FlowNode[] | undefined) => {
+    for (const node of nodes ?? []) {
+      await visit(node.subflow?.nodes);
+      const impl = node.impl;
+      if (node.type !== 'task' || !impl || (await found(impl))) continue;
+      const params = Object.keys(impl.params ?? {});
+      const said = `AWX ran the ${impl.kind} ${impl.ref}${params.length ? ` (with ${params.join(', ')})` : ''}, which is not in this repository: add it and bind the step, or import again.`;
+      node.intent = node.intent ? `${node.intent} ${said}` : said;
+      delete node.impl;
+      node.status = 'draft';
+      missing.push(plain(impl.ref));
+    }
+  };
+  await visit(out.nodes);
+  return { doc: missing.length ? settleDocument(out) : doc, missing: [...new Set(missing)] };
 }
 
 /**

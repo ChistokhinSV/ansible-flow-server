@@ -1250,6 +1250,10 @@ describe('signed in', () => {
 
   it('signs out, and the theme button goes round: dark, light, device', async () => {
     routes = { ...signedInAs(dana), 'DELETE /session': () => ({ status: 204 }) };
+    // AFS-302: change sets this browser keeps go at sign-out; other choices stay.
+    window.localStorage.setItem('afs.inventory.p1.inventories/lab.yml', '{"ops":[]}');
+    window.localStorage.setItem('afs.files.p1.main', '{"changes":[]}');
+    window.localStorage.setItem('afs.example.kept', 'yes');
     render(<App />);
     // AFS-274: one account menu: profile, access tokens, theme, help, sign out.
     const account = await screen.findByRole('button', { name: 'Account: Dana Whitfield' });
@@ -1288,6 +1292,9 @@ describe('signed in', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
     await screen.findByRole('heading', { name: 'Sign in to Ansible Flow Server' });
     expect(calls).toContain('DELETE /session');
+    expect(window.localStorage.getItem('afs.inventory.p1.inventories/lab.yml')).toBeNull();
+    expect(window.localStorage.getItem('afs.files.p1.main')).toBeNull();
+    expect(window.localStorage.getItem('afs.example.kept')).toBe('yes');
   });
 
   it('AFS-274: the theme chosen twice from the keyboard keeps the focus on its item, and the arrows go on', async () => {

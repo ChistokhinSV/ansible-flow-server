@@ -86,14 +86,19 @@ four steps:
    from `awx export --job_templates --workflow_job_templates --schedules` (at most 10 MB). AAP 2.5
    and later answer under `/api/controller/v2/`: the server finds it.
 2. **Templates**: the job and workflow templates the token reaches, a page at a time, with their
-   playbook or steps, survey and schedules. **Search** asks AWX. A template an earlier import made a
+   playbook or AWX's nodes (a workflow's flow can have more steps: a playbook the repository has
+   becomes a subflow of its tasks), survey and schedules. On a phone each template is a block. **Search** asks AWX. A template an earlier import made a
    flow of says "imported before as edge-baseline". At most 50 per import.
 3. **Preview**, one card per template:
    - **Flow**: the file `flows/<key>/<key>.flow.yaml` (a key that is taken gets `-2`), its steps,
-     drafts, and the playbooks the repository does not have.
+     drafts, and the playbooks the repository does not have. A step whose playbook (or a role its
+     playbook names) is not in the repository is a draft in the flow file and counted as one: it is
+     written without its binding, and its description names what AWX ran. A role of a collection
+     is not looked for.
    - **Launch configuration**: the template's name, in Check mode.
    - **Inventory**: AWX's inventory mapped to a file of the repository: matched by name when one
-     fits, else the only one, else you pick.
+     fits, else the one `ansible.cfg` names (listed once, marked "ansible.cfg's"), else the only
+     one, else you pick. The launch configuration names the inventory picked.
    - **Credentials**: each AWX credential mapped to a workspace credential of its kind, or **Add
      later**. AWX never gives secret values, so none are copied.
    - **Start values** from the extra variables; secret-looking names are left out and listed.

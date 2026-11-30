@@ -1456,6 +1456,13 @@ function PushHook({ project, onChanged }: { project: Project; onChanged(): void 
 
 /** AFS-84: a project's tabs, by the end of their address (Files is a page of its own). */
 export type ProjectTab = '' | 'runs' | 'history' | 'branches' | 'settings';
+const TAB_WORDS: Record<ProjectTab, string> = {
+  '': 'Overview',
+  runs: 'Runs',
+  history: 'History',
+  branches: 'Branches',
+  settings: 'Settings',
+};
 
 /** AFS-206: a workspace's tabs, as a mistyped address may name them. */
 const WORKSPACE_TAB_KEYS = ['access', 'environments', 'credentials'];
@@ -1574,9 +1581,19 @@ export function ProjectPage({
         <WorkspaceName workspace={workspace} />
       </Link>{' '}
       / {/* AFS-152: the page reads its project already; the crumb does not ask again. */}
-      <span aria-current="page" className="crumb-name" title={project?.name ?? key}>
-        {project?.name ?? key}
-      </span>
+      {tab ? (
+        // AFS-303: a tab ends the trail as Files and Inventory do: the project, then the tab.
+        <>
+          <Link to={`/w/${workspace}/${key}`} className="crumb-name" title={project?.name ?? key}>
+            {project?.name ?? key}
+          </Link>{' '}
+          / <span aria-current="page">{TAB_WORDS[tab]}</span>
+        </>
+      ) : (
+        <span aria-current="page" className="crumb-name" title={project?.name ?? key}>
+          {project?.name ?? key}
+        </span>
+      )}
     </Breadcrumb>
   );
   if (!project)

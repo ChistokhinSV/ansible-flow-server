@@ -1018,6 +1018,14 @@ for (const [width, height] of SIZES)
     await page.getByRole('checkbox', { name: `Pick ${AWX_LONG}` }).check();
     await page.getByRole('checkbox', { name: 'Pick Edge baseline' }).check();
     await lookAt('pick');
+    // AFS-303: on a phone (the tables stack at 640px) each template is a block: its last column
+    // is in the window, not in a box that scrolls sideways.
+    const last = await page
+      .locator('table.awx-templates tbody tr td:last-child')
+      .first()
+      .boundingBox();
+    if (width <= 640 && (!last || last.x < -1 || last.x + last.width > width + 1))
+      found.push(`pick: a template's last column is off the window: ${JSON.stringify(last)}`);
     await page.getByRole('button', { name: 'Next: preview 2' }).click();
     await expect(page.locator('[data-awx-item="1"]')).toBeVisible();
     await lookAt('preview');

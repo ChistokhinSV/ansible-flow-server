@@ -350,8 +350,12 @@ export function scheduleItem(s: ScheduleSource): ScheduleItem {
   return { ...base, cron: s.when.cron, timezone: s.when.timezone };
 }
 
-/** Steps of a flow's text: all, implemented, drafts, approvals. */
-function countsOf(text: string) {
+/**
+ * Steps of a flow's text: all, implemented, drafts, approvals. AFS-303: a task or subflow is
+ * implemented only as its status says (a step left without a binding is a draft, also one the
+ * designer would call specified), so the counts are the file's.
+ */
+export function countsOf(text: string) {
   const doc = parseFlow(text).doc;
   let steps = 0;
   let implemented = 0;
@@ -362,8 +366,9 @@ function countsOf(text: string) {
       if (node.type === 'start' || node.type === 'end') continue;
       steps++;
       if (node.type === 'approval') approvals++;
-      if (node.status === 'draft') drafts++;
-      else if (node.type === 'task' || node.type === 'subflow') implemented++;
+      if (node.type !== 'task' && node.type !== 'subflow') continue;
+      if (node.status === 'implemented' || node.status === 'tested') implemented++;
+      else drafts++;
     }
   return { steps, implemented, drafts, approvals };
 }
@@ -417,7 +422,7 @@ export async function previewItems(
       newFlowText(src.name, free.key, newId),
       newId,
     );
-    const missing: string[] = [];
+    const missing: string[] = [...made.missing];
     for (const ref of playbooksOf(src)) {
       const path = ref.replace(/^\.?\//, '');
       if (!files.has(path)) missing.push(path);

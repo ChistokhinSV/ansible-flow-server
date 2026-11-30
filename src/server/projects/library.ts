@@ -101,6 +101,14 @@ export class Library {
           } catch {
             continue;
           }
+          // AFS-303: the commit that last changed this flow, not the project's head: a save of
+          // one flow does not make every other flow of the library look new.
+          const last =
+            (
+              await this.deps.git
+                .fileHistory(project.id, commit, file, { limit: 1 })
+                .catch(() => [])
+            ).at(0)?.commit ?? commit;
           for (const s of subflowsOf(doc))
             out.push({
               node: s.node,
@@ -114,7 +122,7 @@ export class Library {
                 ...(s.node.intent ? { intent: s.node.intent } : {}),
                 flow: doc.flow.name,
                 version: Number(doc.flow.version) || 1,
-                commit,
+                commit: last,
                 projectId: project.id,
                 workspaceId: project.workspace,
               },
