@@ -19,8 +19,10 @@ import { registerFlowChecks } from './environments/checkRoutes';
 import type { Environments } from './environments/environments';
 import { registerEnvironments } from './environments/routes';
 import { registerInbox } from './inbox/routes';
+import { registerInventory } from './inventory/routes';
 import { LaunchConfigs } from './launch/configs';
 import { type InventoryReader, registerLaunch } from './launch/routes';
+import { registerLibrarySave } from './library/routes';
 import type { Logger } from './log';
 import { registerMcp } from './mcp/routes';
 import { type ServerMeta, serverMeta } from './meta';
@@ -202,6 +204,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     // AFS-78: the project's files in the pages.
     registerFiles(app, { db: deps.database.db, ...deps.projects });
     registerVars(app, { db: deps.database.db, git: deps.projects.git, vars });
+    // AFS-225: the project's inventory, read and changed with the designer's code.
+    registerInventory(app, { db: deps.database.db, ...deps.projects });
     // AFS-123: the project's history: its commits, one commit's files, a flow at a commit.
     registerHistory(app, { db: deps.database.db, git: deps.projects.git });
     // AFS-79: the flow library: library projects' subflows, offered to every project.
@@ -217,6 +221,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       db: deps.database.db,
       ...(deps.catalog ? { catalog: deps.catalog } : {}),
       roles: new RepoRoles(deps.projects.git),
+      drafts,
+    });
+    // AFS-202: a subflow of a draft saved to a library project, and made the library's copy.
+    registerLibrarySave(app, {
+      db: deps.database.db,
+      git: deps.projects.git,
+      sync: deps.projects.sync,
       drafts,
     });
     // AFS-126: an empty flow starts from a sample, a playbook or an AWX template.

@@ -36,6 +36,7 @@ import { FlowPage } from './flow';
 import { GuidePage } from './guidePage';
 import { HelpPage } from './help';
 import { Home, midnight } from './home';
+import { InventoryPage } from './inventory';
 import { LaunchConfigEdit, LaunchConfigPage } from './launch';
 import { LibraryPage } from './library';
 import { NotificationsPage } from './notifications';
@@ -184,6 +185,10 @@ function Page({
   const files = match('/w/:workspace/:project/files', path);
   if (files?.workspace && files.project)
     return <FilesPage me={me} workspace={files.workspace} project={files.project} theme={theme} />;
+  // AFS-225: the project's inventory, a page of its own beside Files.
+  const inventory = match('/w/:workspace/:project/inventory', path);
+  if (inventory?.workspace && inventory.project)
+    return <InventoryPage me={me} workspace={inventory.workspace} project={inventory.project} />;
   const workspace = match('/w/:workspace', path);
   if (workspace?.workspace) return <Workspace me={me} workspace={workspace.workspace} />;
   // AFS-84: a workspace's tabs sit under `-`, which no project's key can be.
@@ -1164,7 +1169,8 @@ export function App() {
       ? 'page wide'
       : match('/runs/:id', path)
         ? 'page run'
-        : match('/w/:workspace/:project/files', path)
+        : match('/w/:workspace/:project/files', path) ||
+            match('/w/:workspace/:project/inventory', path)
           ? 'page full'
           : match('/w/:workspace/environments/:id', path)
             ? 'page broad'

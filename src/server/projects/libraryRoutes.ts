@@ -21,7 +21,13 @@ export function registerLibrary(
   app.get('/api/v1/library/subflows', async (request, reply) => {
     if (!signedIn(request, reply)) return reply;
     const may = await mayRead(request);
-    return { subflows: await library.list(may), projects: await library.projects(may) };
+    // AFS-202: where the person may save a subflow, for Save to Library's list.
+    const access = await accessOf(deps.db, request);
+    const mayWrite = (workspace: string) => access?.onWorkspace(workspace) === 'rw';
+    return {
+      subflows: await library.list(may),
+      projects: await library.projects(may, mayWrite),
+    };
   });
 
   app.get<{ Querystring: { from: string } }>(

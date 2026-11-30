@@ -6441,3 +6441,453 @@ button.account-button > .icon {
 .action-links > details.fold + details.fold {
   margin-top: 8px;
 }
+
+/* === AFS-225: the Inventory tab (.inv-) ======================================================= */
+.inv-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
+  margin: 0 0 12px;
+}
+.inv-head label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  min-width: 0;
+}
+.inv-choice {
+  flex: 1 1 18rem;
+  max-width: 28rem;
+}
+.inv-find {
+  flex: 1 1 14rem;
+  max-width: 22rem;
+}
+.inv-head select,
+.inv-head input {
+  width: 100%;
+  min-width: 0;
+}
+.inv-adds {
+  display: flex;
+  gap: 8px;
+}
+.inv-why {
+  margin: 0 0 12px;
+}
+.inv-problems ul {
+  margin: 4px 0 0;
+  padding-left: 1.25rem;
+}
+.inv-main {
+  display: grid;
+  grid-template-columns: minmax(14rem, 22rem) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .inv-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.inv-main > .panel,
+.inv-main > .panel + .panel {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+}
+@media (min-width: 901px) {
+  .inv-tree {
+    position: sticky;
+    top: 1rem;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+  }
+}
+.inv-tree-list {
+  list-style: none;
+  margin: 0;
+  padding-left: 14px;
+}
+.inv-tree-list.inv-top,
+.inv-list {
+  list-style: none;
+  margin: 0;
+  padding-left: 0;
+}
+.inv-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.inv-fold,
+.inv-fold-space {
+  flex: none;
+  width: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  font-size: 11px;
+}
+.inv-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+  min-height: 22px;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.inv-row:hover:not(:disabled) {
+  background: var(--raised);
+}
+.inv-row.inv-group {
+  font-weight: 600;
+}
+.inv-row.selected,
+.inv-row.selected:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--raised);
+}
+.inv-row .muted {
+  font-weight: 400;
+}
+.inv-source {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border-left: 3px solid var(--accent);
+  background: var(--raised);
+  border-radius: 4px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.inv-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.inv-title {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.inv-detail-head p {
+  margin: 2px 0 0;
+}
+.inv-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inv-sub {
+  margin: 12px 0 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.inv-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inv-vars {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+}
+.inv-vars th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.inv-vars th:nth-child(1) {
+  width: 26%;
+}
+.inv-vars th:nth-child(3) {
+  width: 30%;
+}
+.inv-vars th:nth-child(4) {
+  width: 7.5rem;
+}
+.inv-vars td {
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.inv-var-value input {
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  font-family: var(--mono, monospace);
+  font-size: 13px;
+}
+.inv-var-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+.inv-var-actions .tag {
+  margin-right: 4px;
+}
+.inv-var-file .tag {
+  margin-left: 4px;
+}
+/* At phone width a variable is two lines: its name and value, then where and its buttons. */
+@media (max-width: 600px) {
+  .inv-vars thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .inv-vars,
+  .inv-vars tbody {
+    display: block;
+  }
+  .inv-vars tr {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    border-bottom: 1px solid var(--line);
+    padding: 4px 0;
+  }
+  .inv-vars td {
+    border: 0;
+  }
+  .inv-var-actions {
+    text-align: left;
+  }
+}
+.inv-add-var {
+  margin-top: 8px;
+}
+.inv-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+}
+.inv-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  min-width: 0;
+  flex: 1 1 10rem;
+}
+.inv-form input,
+.inv-form select {
+  width: 100%;
+  min-width: 0;
+}
+.inv-form-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+.inv-new {
+  max-width: 40rem;
+}
+.inv-review {
+  margin-top: 16px;
+}
+.inv-lines {
+  margin: 0 0 12px;
+  padding-left: 1.5rem;
+  font-size: 13px;
+}
+.inv-diff h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.inv-diff-lines {
+  margin: 0;
+  padding: 6px 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  background: var(--code-bg);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.inv-diff-lines .inv-add {
+  color: var(--ok);
+}
+.inv-diff-lines .inv-del {
+  color: var(--bad);
+}
+.inv-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 16px;
+  padding: 8px 12px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+.inv-bar-words {
+  margin: 0;
+  flex: 1 1 16rem;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.inv-bar-actions,
+.inv-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.inv-save label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.inv-save input {
+  width: 100%;
+  min-width: 0;
+}
+/* VS Code's density on the tab: 28px buttons, 13px text. */
+:is(.inv-head, .inv-detail, .inv-bar, .inv-form, .inv-new)
+  button:not(.inv-row, .link, .icon-button) {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+:is(.inv-head, .inv-form, .inv-save) :is(input, select) {
+  min-height: 28px;
+  font-size: 13px;
+}
+.inv-chips .chip {
+  min-height: 24px;
+  padding: 0 8px;
+}
+
+/* === AFS-202: Save to Library…, the page's dialog (.lib-) ===================================== */
+dialog.lib-dialog {
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  font-size: 13px;
+}
+dialog.lib-dialog h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.lib-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.lib-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.lib-field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  font-size: 13px;
+}
+.lib-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+.lib-name {
+  flex: 2 1 14rem;
+}
+.lib-key {
+  flex: 1 1 10rem;
+}
+.lib-key input {
+  font-family: var(--mono, monospace);
+}
+.lib-file,
+.lib-contract {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.lib-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.lib-needs p,
+.lib-reads p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.lib-needs p + p,
+.lib-reads p + p {
+  margin-top: 4px;
+}
+.lib-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lib-note {
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg);
+  border-radius: 4px;
+}
+.lib-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 4px 0 0;
+}
+.lib-actions button {
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.lib-hint {
+  margin-top: -6px;
+}

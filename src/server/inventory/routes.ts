@@ -1,0 +1,244 @@
+// AFS-225 (ADR-0040 §1): a project's inventory over the API. Reading needs ro on the project (as
+// Files); a change needs rw on the workspace (as Files Save): api/catalog.ts checks both before the
+// handler. A change set is the designer's `inventory` tool's ops, applied here with its planner and
+// saved as one commit by the person, through the Files save (the same conflict rule, the source
+// first, recorded like a push). With `preview`, nothing is written: the diff per file, masked, and
+// the inventory as it would be.
+import type { FastifyInstance } from 'fastify';
+import type { Kysely } from 'kysely';
+import { accessOf } from '../access/grants';
+import { recordOwnAudit } from '../audit/own';
+import { signedIn } from '../auth/guards';
+import type { Schema } from '../db/schema';
+import { branchHead, type FileChange, FilesRefused, saveFiles } from '../projects/files';
+import { type Git, GitError } from '../projects/git';
+import { getProject } from '../projects/store';
+import type { ProjectSync } from '../projects/sync';
+import {
+  checkedOps,
+  INVENTORY_MAX_OPS,
+  Inventories,
+  InventoryRefused,
+  inventoryMessage,
+  modelOf,
+  opNames,
+  planAt,
+  planDiffs,
+} from './inventory';
+
+export interface InventoryRouteDeps {
+  db: Kysely<Schema>;
+  git: Git;
+  sync: ProjectSync;
+  inventories?: Inventories;
+}
+
+const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
+const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
+const COMMIT = { type: 'string', pattern: '^[0-9a-f]{40}$' };
+const NO_PROJECT = { error: 'not_found', message: 'No such project' };
+const STATUS = {
+  invalid: 422,
+  refused: 422,
+  not_found: 404,
+  conflict: 409,
+  replaces: 409,
+} as const;
+
+export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps): void {
+  const { db } = deps;
+  const inventories = deps.inventories ?? new Inventories(deps.git);
+  type WithId = { Params: { id: string } };
+
+  app.get<WithId & { Querystring: { inventory?: string; commit?: string; host?: string } }>(
+    '/api/v1/projects/:id/inventory',
+    {
+      schema: {
+        ...ID,
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { inventory: text(500, 1), commit: COMMIT, host: text(200, 1) },
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!signedIn(request, reply)) return reply;
+      const project = await getProject(db, request.params.id);
+      if (!project) return reply.code(404).send(NO_PROJECT);
+      try {
+        const head = await branchHead(deps, project);
+        const commit = request.query.commit ?? head.commit;
+        if (!commit)
+          return reply
+            .code(404)
+            .send({ error: 'not_found', message: 'The project has no commit yet' });
+        if (request.query.commit && !(await deps.git.hasCommit(project.id, commit)))
+          return reply
+            .code(404)
+            .send({ error: 'not_found', message: 'The project has no such commit' });
+        const view = await inventories.view(
+          project.id,
+          commit,
+          request.query.inventory,
+          request.query.host,
+        );
+        const access = await accessOf(db, request);
+        return {
+          branch: head.branch,
+          commit,
+          ...view,
+          mayChange: access?.onWorkspace(project.workspace) === 'rw',
+        };
+      } catch (e) {
+        if (e instanceof FilesRefused)
+          return reply.code(STATUS[e.code]).send({ error: e.code, message: e.message });
+        if (e instanceof GitError)
+          return reply
+            .code(404)
+            .send({ error: 'not_found', message: 'The repository cannot be read now' });
+        throw e;
+      }
+    },
+  );
+
+  app.post<
+    WithId & {
+      Body: {
+        inventory: string;
+        base?: string;
+        ops: unknown[];
+        message?: string;
+        preview?: boolean;
+        create?: boolean;
+      };
+    }
+  >(
+    '/api/v1/projects/:id/inventory/changes',
+    {
+      schema: {
+        ...ID,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['inventory', 'ops'],
+          properties: {
+            inventory: text(500, 1),
+            base: COMMIT,
+            message: text(2000),
+            preview: { type: 'boolean' },
+            // A new inventory (newInventoryText) at `inventory`, before the ops.
+            create: { type: 'boolean' },
+            ops: { type: 'array', maxItems: INVENTORY_MAX_OPS, items: { type: 'object' } },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      const project = await getProject(db, request.params.id);
+      if (!project) return reply.code(404).send(NO_PROJECT);
+      const body = request.body;
+      try {
+        const ops = checkedOps(body.ops);
+        const head = await branchHead(deps, project);
+        const base = body.base ?? head.commit;
+        if (!base)
+          return reply
+            .code(404)
+            .send({ error: 'not_found', message: 'The project has no commit yet' });
+        if (!(await deps.git.hasCommit(project.id, base)))
+          return reply.code(422).send({
+            error: 'invalid',
+            message: 'The change set began at a commit the project does not have',
+          });
+        const planned = await planAt(
+          inventories,
+          project.id,
+          base,
+          body.inventory,
+          ops,
+          body.create === true,
+        );
+        const inventory = planned.created ?? body.inventory.replace(/\\/g, '/');
+        if (body.preview) {
+          const after = await inventories.overlay(project.id, base);
+          after.apply(planned.plan);
+          const { model, hostVarsLeftOut } = await modelOf(after, inventory);
+          return {
+            base,
+            lines: planned.plan.lines,
+            files: await planDiffs(planned.overlay, planned.plan),
+            model,
+            ...(hostVarsLeftOut ? { hostVarsLeftOut: true } : {}),
+          };
+        }
+        const changes: FileChange[] = [
+          ...planned.plan.renames.map(([from, to]) => ({ op: 'move' as const, from, to })),
+          ...planned.plan.writes.map((w) => ({ op: 'write' as const, path: w.path, text: w.text })),
+        ];
+        const saved = await saveFiles(
+          deps,
+          project,
+          {
+            base,
+            message: body.message?.trim() || inventoryMessage(planned.plan.lines),
+            changes,
+          },
+          me,
+          // No archive is unpacked here.
+          { archiveMaxBytes: 0 },
+        );
+        await recordOwnAudit(db, request, {
+          action: 'project.inventory-change',
+          object: {
+            type: 'project',
+            id: project.id,
+            ...(request.auditName ? { name: request.auditName } : {}),
+          },
+          detail: {
+            branch: saved.branch,
+            inventory,
+            commit: saved.commit,
+            ...(planned.created ? { created: planned.created } : {}),
+            ops: ops.map(opNames),
+          },
+          status: saved.unchanged ? 200 : 201,
+        });
+        request.log.info(
+          {
+            by: me.login,
+            project: project.key,
+            inventory,
+            ops: ops.length,
+            commit: saved.commit.slice(0, 12),
+          },
+          'Inventory changed',
+        );
+        return reply
+          .code(saved.unchanged ? 200 : 201)
+          .send({ ...saved, lines: planned.plan.lines });
+      } catch (e) {
+        if (e instanceof InventoryRefused)
+          return reply.code(STATUS[e.code]).send({
+            error: e.code === 'refused' ? 'invalid' : e.code,
+            message: e.message,
+            ...(e.choose ? { choose: e.choose } : {}),
+          });
+        if (e instanceof FilesRefused && e.head)
+          await deps.sync.refresh(project.id).catch(() => undefined);
+        if (e instanceof FilesRefused)
+          return reply.code(STATUS[e.code]).send({
+            error: e.code,
+            message: e.message,
+            ...(e.files ? { files: e.files } : {}),
+            ...(e.head ? { head: e.head } : {}),
+          });
+        if (e instanceof GitError)
+          return reply.code(400).send({ error: 'source_refused', message: e.message });
+        throw e;
+      }
+    },
+  );
+}

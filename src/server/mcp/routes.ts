@@ -19,6 +19,7 @@ import type { Kysely } from 'kysely';
 import { Access } from '../access/grants';
 import type { Schema } from '../db/schema';
 import type { Inbox, InboxItem, InboxVerb } from '../inbox/types';
+import { INVENTORY_TOOL, listInventory } from '../inventory/mcp';
 import { serverMeta } from '../meta';
 import { ProjectFlows } from '../projects/flows';
 import type { Git } from '../projects/git';
@@ -35,6 +36,7 @@ A run is launched from a launch configuration (launch_config_list): run_check sa
 run_relaunch runs a run again: the same commit, inputs and credentials, all its hosts or only those that did not go well (hosts: "not-ok"), in check mode if asked; its approvals are asked again. run_status says how each host went.
 A run launched with step: true pauses before each step until someone says Step, Continue or Stop on its page; run_step says it for an agent, and run_inspect reads a paused debug run's variables and evaluates expressions there, only with a token made to allow run control and when the user has told you to.
 A run of a flow with approvals waits at each until a person decides (approval_list). Approvals stay with people: approval_decide works only with a token made to allow it, and only for someone allowed to decide.
+inventory lists a project's inventory as its files have it (read-only: inventories change in git).
 inbox says what needs the token's owner now: approvals they may decide, their paused and failed runs, their unsaved drafts, each with its link and what they may do.
 You act as the token's owner: you see and do only what they may.`;
 
@@ -266,6 +268,8 @@ export const SERVER_TOOLS: ServerTool[] = [
     readOnly: true,
     inputSchema: object({}),
   },
+  // AFS-225 (ADR-0040 §1): the designer's inventory tool, list only.
+  INVENTORY_TOOL,
   // AFS-276 (ADR-0040 §6): GET /api/v1/inbox, in words a model can act on.
   {
     name: 'inbox',
@@ -740,6 +744,11 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         return { text: JSON.stringify(r.json) };
       },
       // AFS-276: the inbox, as GET /api/v1/inbox answers it for the token: the same scoping.
+      inventory: async (input) => {
+        const id = await projectId(String(input.project ?? ''));
+        if (!id) return { text: `No project ${input.project}`, isError: true };
+        return listInventory(deps.git, get, id, input);
+      },
       inbox: async ({ workspace, since, read }) => {
         // The start of the server's day, unless asked: the API's day numbers count from it.
         const day = new Date();

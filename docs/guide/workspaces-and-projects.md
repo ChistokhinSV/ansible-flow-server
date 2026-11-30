@@ -94,6 +94,10 @@ projects; conflicts on files changed concurrently on the branch return `409`). M
 flow offers **Point them at the new file in the same save** so launch configurations and
 [schedules](schedules.md) stay on it.
 
+The **Inventory** tab, beside Files, shows the project's Ansible inventory as a tree of groups
+and hosts with their variables, and changes it as a change set saved as one commit: see
+[The inventory of a project](inventory.md).
+
 ## History
 
 The **History** tab (`ro` on the workspace) lists commits on the selected branch with filtering by

@@ -671,3 +671,80 @@ test('a flow is named once on its page, and on a page of its own by the canvas',
   await page.goto(stack.base + own);
   await expect(page.locator('.afd-topbar .afd-flow-name')).toHaveText(name, { timeout: 45_000 });
 });
+
+// AFS-225: the Inventory tab with a host picked (its variables, a masked one), then a change set:
+// the bar at the window's foot and Review's diff, at phone, laptop and desktop widths.
+for (const width of [390, 1024, 1440] as const)
+  test(`inventory: a host and a change set at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
+    await page.goto(stack.base + (stack.pages?.inventory ?? '/'));
+    await page.getByRole('button', { name: 'sw-edge-01' }).first().click({ timeout: 45_000 });
+    await expect(page.getByText('hidden: the name looks like a secret')).toBeVisible({
+      timeout: 45_000,
+    });
+    await expect(page.getByLabel('Value of vlan_id')).toBeVisible();
+    const found = await page.evaluate(look);
+    await page.getByRole('button', { name: 'Add host' }).click();
+    await page.getByRole('form', { name: 'Add host' }).getByLabel('Host').fill('sw-edge-03');
+    await page.getByRole('form', { name: 'Add host' }).getByRole('button', { name: 'Add' }).click();
+    await expect(page.getByText('1 change', { exact: true })).toBeVisible({ timeout: 45_000 });
+    await page.getByRole('button', { name: 'Review' }).click();
+    await expect(page.getByRole('heading', { name: 'What Save writes' })).toBeVisible();
+    await page.waitForTimeout(300);
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({
+        path: join(shots, `${info.project.name}-${width}-inventory-changes.png`),
+        fullPage: true,
+      });
+    }
+    found.push(...(await page.evaluate(look)));
+    const bar = await page.locator('.inv-bar').boundingBox();
+    const h = width < 768 ? 844 : 900;
+    if (!bar || bar.y + bar.height > h + 1)
+      found.push(`the change bar is not in the window: ${JSON.stringify(bar)}`);
+    // The change set stays in this browser: leave it empty for the other pages' looks.
+    await page.evaluate(() => {
+      try {
+        window.localStorage.clear();
+      } catch {}
+    });
+    expect([...new Set(found)], `the inventory at ${width}px`).toEqual([]);
+  });
+
+// AFS-202: the Save to Library dialog over the flow being edited, at phone, laptop and desktop
+// widths: all of it in the window, nothing off its side. The canvas's Save to Library… is played
+// by its message to the page, for the subflow the library offers (the same node in this flow).
+for (const width of [390, 1024, 1440] as const)
+  test(`library: the Save to Library dialog at ${width}px`, async ({ page }, info) => {
+    const height = width < 768 ? 844 : 900;
+    await page.setViewportSize({ width, height });
+    await page.goto(stack.base + (stack.pages?.libraryEdit ?? '/'));
+    await expect(page.getByRole('button', { name: 'Stop editing' })).toBeVisible({
+      timeout: 45_000,
+    });
+    await page.evaluate(async () => {
+      const listed = await (await fetch('/api/v1/library/subflows')).json();
+      const from = listed.subflows.find((s: { path: string }) => s.path === 'precheck').from;
+      const one = await (
+        await fetch(`/api/v1/library/subflow?from=${encodeURIComponent(from)}`)
+      ).json();
+      window.postMessage({ type: 'afs-draft-save-to-library', node: one.node.id }, location.origin);
+    });
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText(/^File: /)).toBeVisible({ timeout: 45_000 });
+    await page.waitForTimeout(300);
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({
+        path: join(shots, `${info.project.name}-${width}-library-save.png`),
+      });
+    }
+    const found = await page.evaluate(look);
+    const box = await dialog.boundingBox();
+    if (!box || box.x < 0 || box.y < 0 || box.x + box.width > width || box.y + box.height > height)
+      found.push(`the dialog is not all in the window: ${JSON.stringify(box)}`);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect(found, `the Save to Library dialog at ${width}px`).toEqual([]);
+  });

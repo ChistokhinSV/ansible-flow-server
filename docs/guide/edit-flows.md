@@ -89,6 +89,42 @@ there too, saying so.
 - Runs execute the embedded copy directly. When the library flow's `flow.version` increases,
   flows using an older copy show **From the library** with an **Update** button in edit mode.
 
+### Save a subflow to the library
+
+While editing a flow in the browser, a subflow's menu on the canvas and its **Details** offer **Save
+to Library…**. It is there for people with `rw` on the workspace of at least one library project,
+and it is disabled, with the reason, on a subflow that is already a library copy, on one without
+steps and on one holding a step with an error.
+
+The dialog asks:
+
+- **Library project**: the library projects where you may write (`rw` on their workspace). With
+  none, it says so: an administrator of a workspace can make a project a library, or give you `rw`
+  where one is.
+- **Name** and **Key**: the subflow's title and key to start with. The flow is written as
+  `flows/<key>/<key>.flow.yaml` in the library project, version 1.
+- **Takes and gives**: the subflow's inputs and outputs, which become the new flow's.
+- **Needs**: the playbooks, roles and files of this repository the steps run that the library
+  project does not have. They are not copied: those steps are drafts in the library until it has
+  them.
+- Steps that read from the flow around the subflow without going through its inputs are named
+  ("reads `target_version` from the flow: add it as an input first"). Saving is still possible;
+  those steps are then incomplete in the library.
+- **Use the library's copy in this flow** (ticked): the subflow here becomes the library's copy,
+  pinned to the new version and commit. Its steps, wires and pause points stay. It is an edit of
+  your draft: `Ctrl+Z` takes it back, and the draft still needs its own **Save**.
+- **Message**: prefilled "Library: add Backup and verify (from network/edge/Edge baseline)".
+
+**Save to library** makes one commit in the library project, with you as its author (pushed to its
+source first, for a mirrored project). When the library already has that key, the dialog says which
+version it has and who saved it last, and offers **Replace**, which makes the next version (flows
+with a copy then see **Update**; nothing changes in them until someone updates), or **Rename**, back
+to the key.
+
+Afterwards the page says the commit and links **Open in Library**: **Build › Library** lists the new
+subflow at once. The audit log records "saved a subflow to a library" with the flow it came from, the
+library project, the file, the version, the commit and whether the copy is used here.
+
 ## Shortcuts
 
 | Keys                     | Action                                           |

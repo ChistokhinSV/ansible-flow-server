@@ -66,7 +66,15 @@ export const ACTIONS: Record<string, Action> = {
   'POST /api/v1/projects/:id/host-key/forget': { action: 'project.host-key-forget', id: at() },
   'POST /api/v1/projects/:id/start': { action: 'project.start', id: at() },
   'POST /api/v1/projects/:id/files': { action: 'project.files-save', id: at() },
+  // AFS-225: a preview changes nothing: the route records its own entry when it commits.
+  'POST /api/v1/projects/:id/inventory/changes': {
+    action: 'project.inventory-change',
+    id: at(),
+    self: true,
+  },
   'POST /api/v1/drafts/:id/save': { action: 'draft.save', id: at() },
+  // AFS-202: a preview changes nothing: the route records its own entry when it saves.
+  'POST /api/v1/drafts/:id/save-to-library': { action: 'library.save', id: at(), self: true },
   'DELETE /api/v1/drafts/:id': { action: 'draft.discard', id: at() },
   'POST /api/v1/projects/:id/drafts/restore': { action: 'draft.restore', id: 'reply' },
   'POST /api/v1/drafts/:id/start-from': { action: 'draft.start', id: at() },

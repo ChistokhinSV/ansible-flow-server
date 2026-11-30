@@ -896,7 +896,7 @@ export const ANSWERS = {
   catalog: open(obj({}, {}, "The modules and roles a flow's steps may use")),
   librarySubflows: obj(
     { subflows: listOf(open(obj({}))) },
-    { projects: listOf(obj({ workspace: str, project: str, name: str })) },
+    { projects: listOf(obj({ workspace: str, project: str, name: str }, { mayWrite: bool })) },
     "The library projects' subflows the person may read, and those projects (with no subflow too)",
   ),
   librarySubflow: open(obj({})),

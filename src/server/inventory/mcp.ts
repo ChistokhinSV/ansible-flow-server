@@ -1,0 +1,111 @@
+// AFS-225 (ADR-0040 §1): the designer's `inventory` tool on the server's MCP endpoint, list only.
+// Inventories change in git (or on the Inventory tab), not over MCP (product owner, 2026-11-29).
+// Access is the API's: the tool asks GET …/inventory as the caller first, so a project they may
+// not read is refused there; the text is the designer's own (`inventoryTool`, action list).
+import { inventoryTool } from '@ansible-flow/core/ai/inventory';
+import { readInventory } from '@ansible-flow/core/inventory/files';
+import type { Git } from '../projects/git';
+import { deepMasked, Overlay } from './inventory';
+
+export const INVENTORY_TOOL = {
+  name: 'inventory',
+  title: 'Inventory',
+  description:
+    "The Ansible inventory of a project, as written in its files at the project's commit (ansible.cfg's, or another one named): its sources, groups and hosts; with host or group, that one's variables and where each is written. Read-only here: inventories change in git or on the project's Inventory tab. Hosts of a dynamic source are known only when a run starts; values that are vaulted or whose name looks like a secret are not shown",
+  readOnly: true,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      project: {
+        type: 'string',
+        description: '<workspace>/<project> (as project_list shows it), or the project id',
+      },
+      inventory: {
+        type: 'string',
+        description: 'Another inventory than ansible.cfg names: a file or folder of the repository',
+      },
+      host: { type: 'string', description: 'This host, with its variables' },
+      group: { type: 'string', description: 'This group, with its hosts and variables' },
+    },
+    required: ['project'],
+    additionalProperties: false,
+  },
+};
+
+interface Reply {
+  status: number;
+  json: unknown;
+  text: string;
+}
+
+/** The tool's answer: the designer's list text, for a project the caller may read. */
+export async function listInventory(
+  git: Git,
+  get: (url: string) => Promise<Reply>,
+  projectId: string,
+  input: { inventory?: unknown; host?: unknown; group?: unknown },
+): Promise<{ text: string; isError?: boolean }> {
+  const inventory = typeof input.inventory === 'string' && input.inventory ? input.inventory : '';
+  const r = await get(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/inventory${inventory ? `?inventory=${encodeURIComponent(inventory)}` : ''}`,
+  );
+  const answer = r.json as { commit?: string; inventory?: string; message?: string } | undefined;
+  if (r.status !== 200)
+    return {
+      text: `Refused (${r.status}): ${answer?.message ?? r.text.slice(0, 300)}`,
+      isError: true,
+    };
+  if (!answer?.commit || !answer.inventory)
+    return {
+      text: 'The project has no inventory: no ansible.cfg names one, and no file looks like one',
+    };
+  const overlay = new Overlay(
+    git,
+    projectId,
+    answer.commit,
+    await git.tree(projectId, answer.commit),
+  );
+  const chosen = answer.inventory;
+  const result = await inventoryTool(
+    {
+      read: async () => ({
+        data: await readInventory(overlay.fs(), chosen),
+        label: `${chosen} at ${answer.commit?.slice(0, 12)}`,
+      }),
+      write: async () => {
+        throw new Error('Inventories change in git or on the Inventory tab, not here');
+      },
+    },
+    {
+      action: 'list',
+      ...(typeof input.host === 'string' && input.host ? { host: input.host } : {}),
+      ...(typeof input.group === 'string' && input.group ? { group: input.group } : {}),
+    },
+  );
+  return { ...result, text: maskListed(result.text) };
+}
+
+/**
+ * AFS-225 review: the designer's list masks a variable by its own name, so a mapping or list under
+ * another name (`creds = {"password": ...}`) would show the secret inside it. Each listed value is
+ * read back and masked as the Inventory tab masks it; vault text never goes out.
+ */
+export function maskListed(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      if (/\$ANSIBLE_VAULT/.test(line)) return line.replace(/\$ANSIBLE_VAULT.*$/, '(vaulted)');
+      const listed = /^(\s*- [^=\s]+ = )(.*?)(\s{2}\([^()]*:\d+\))?$/.exec(line);
+      if (!listed) return line;
+      const [, head = '', shown = '', where = ''] = listed;
+      let value: unknown = shown;
+      try {
+        value = JSON.parse(shown);
+      } catch {
+        return line;
+      }
+      const deep = deepMasked(value);
+      return deep.changed ? `${head}${JSON.stringify(deep.value)}${where}` : line;
+    })
+    .join('\n');
+}
