@@ -55,7 +55,11 @@ known only when a run starts, so they are not listed.
 
 A value that is vaulted reads "(vaulted)". A value whose name looks like a secret (it has
 `password`, `passwd`, `secret`, `token` or `key` in it) reads "(hidden: the name looks like a
-secret)". The server masks both before it answers, so the value never reaches the browser.
+secret)". The server masks both before it answers, so the value never reaches the browser. A
+value written over several lines (a `|` or `>` block, a mapping, a list, a quoted text) is masked
+on every line, in **Review** too. A mapping or list whose own name is not a secret but has one in
+it (`creds:` with a `password:` inside) reads "(hidden: a value in it looks like a secret)", with
+the secrets in it hidden.
 
 Such a variable can be replaced (**Replace**: the new value typed twice, never shown) or removed,
 never read. The new value is written into the file as it is: vault it if it is a real secret.

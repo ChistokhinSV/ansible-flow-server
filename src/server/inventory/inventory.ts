@@ -165,16 +165,55 @@ export const firstChoice = (choices: InventoryChoice[]): string | undefined =>
 
 /** No value of a masked variable reaches a page, whatever the model put beside it. */
 function withoutMasked(model: InventoryModel): InventoryModel {
-  const clean = <T extends { masked?: string; value?: unknown }>(v: T): T => {
-    if (!v.masked) return v;
+  const clean = <T extends { masked?: string; value?: unknown; text: string }>(v: T): T => {
+    if (v.masked) {
+      const { value: _v, ...rest } = v;
+      return rest as T;
+    }
+    // AFS-225 review: the designer masks a variable by its own name; a mapping or list under
+    // another name (`creds: {password: …}`) keeps its secrets inside. Such a value is masked
+    // as a whole: shown with its secrets hidden, and not editable in place (Replace or Remove).
+    const deep = deepMasked(v.value);
+    if (!deep.changed) return v;
     const { value: _v, ...rest } = v;
-    return rest as T;
+    const text = typeof deep.value === 'string' ? deep.value : JSON.stringify(deep.value);
+    return {
+      ...rest,
+      text: text.length > 200 ? `${text.slice(0, 199)}…` : text,
+      masked: '(hidden: a value in it looks like a secret)',
+    } as T;
   };
   return {
     ...model,
     groups: model.groups.map((g) => ({ ...g, vars: g.vars.map(clean) })),
     hosts: model.hosts.map((h) => (h.vars ? { ...h, vars: h.vars.map(clean) } : h)),
   };
+}
+
+/** A value with the secrets inside it masked: secret-looking keys at any depth, vault text. */
+export function deepMasked(value: unknown): { value: unknown; changed: boolean } {
+  let changed = false;
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string' && /\$ANSIBLE_VAULT/.test(v)) {
+      changed = true;
+      return '(vaulted)';
+    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object')
+      return Object.fromEntries(
+        Object.entries(v).map(([k, inner]) => {
+          const mask = maskedValue({ key: k });
+          if (mask) {
+            changed = true;
+            return [k, mask];
+          }
+          return [k, walk(inner)];
+        }),
+      );
+    return v;
+  };
+  const out = walk(value);
+  return { value: out, changed };
 }
 
 /** The model of an inventory read from an overlay. */
@@ -276,7 +315,10 @@ export function opNames(op: InventoryChangeOp): string {
   ].join(' ');
 }
 
-/** A line of a file, with any secret on it masked (a preview's diff reaches the page). */
+/**
+ * One line on its own, masked: INI's `name=value`, and a YAML key whose value is on the line. A
+ * file's text is masked with `maskText`, which also hides the lines a value goes on over.
+ */
 export function maskLine(line: string): string {
   if (/\$ANSIBLE_VAULT/.test(line) || /^\s*[0-9a-f]{20,}\s*$/i.test(line))
     return line.replace(/\S.*$/, '(vaulted)');
@@ -295,6 +337,87 @@ export function maskLine(line: string): string {
   return line.replace(/([^\s=]+)=("[^"]*"|'[^']*'|\S+)/g, (all, key: string) =>
     secretName(key) ? `${key}=${maskedValue({ key }) ?? '(hidden)'}` : all,
   );
+}
+
+/** What a value the page must not see is replaced with, keeping the line's indentation. */
+const hideLine = (line: string, mask: string) => line.replace(/\S.*$/, mask);
+
+/**
+ * Every line of a file's text, masked as a whole (AFS-225 review): a secret-looking key's value
+ * is hidden on its own line and on every line that belongs to it: a block scalar (`|`, `>`, with
+ * chomping and indentation indicators), a nested mapping or list, a plain scalar continued on more
+ * indented lines, a quoted scalar until it closes, a vaulted value. A line is only as safe as the
+ * lines above it say, so a diff masks whole files, never lines alone. INI lines stand alone.
+ */
+export function maskText(text: string): string[] {
+  const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n');
+  const out: string[] = [];
+  /** Hiding a value: lines more indented than its key (or `- ` items at its indent) are it. */
+  let hiding: { indent: number; mask: string } | undefined;
+  /** Inside a quoted scalar that has not closed yet. */
+  let quote: { char: string; mask: string } | undefined;
+  for (const line of lines) {
+    if (quote) {
+      out.push(hideLine(line, quote.mask));
+      if (closesQuote(line, quote.char)) quote = undefined;
+      continue;
+    }
+    const indent = line.length - line.trimStart().length;
+    if (hiding) {
+      const blank = line.trim() === '';
+      const item = indent === hiding.indent && /^\s*-(\s|$)/.test(line);
+      if (blank || indent > hiding.indent || item) {
+        out.push(blank ? line : hideLine(line, hiding.mask));
+        continue;
+      }
+      hiding = undefined;
+    }
+    if (/\$ANSIBLE_VAULT/.test(line) || /^\s*[0-9a-f]{20,}\s*$/i.test(line)) {
+      out.push(hideLine(line, '(vaulted)'));
+      continue;
+    }
+    // YAML `key: value` or `key:`, a list item's `- key: value` too.
+    const yaml = /^(\s*(?:-\s+)?)(["']?)([^\s:"'#=]+)\2(\s*:)(?:(\s+)(.*))?$/.exec(line);
+    if (yaml) {
+      const [, lead = '', q = '', key = '', colon = '', space = '', raw = ''] = yaml;
+      const value = raw.trim();
+      const vaulted = /^!vault\b/.test(value);
+      const mask = maskedValue({ key, ...(vaulted ? { vaulted: true as const } : {}) });
+      if (!mask) {
+        out.push(line);
+        continue;
+      }
+      out.push(value ? `${lead}${q}${key}${q}${colon}${space}${mask}` : line);
+      // What follows, more indented, is this value: a block, a mapping, a list, a continuation.
+      hiding = { indent: lead.length, mask };
+      const opens = /^(?:!\S+\s+)?(["'])/.exec(value);
+      if (opens) {
+        const char = opens[1] as string;
+        if (!closesQuote(value.slice(value.indexOf(char) + 1), char)) quote = { char, mask };
+      }
+      continue;
+    }
+    out.push(maskLine(line));
+  }
+  return out;
+}
+
+/** The quoted scalar ends on this text: a closing quote not escaped (`\"`, or `''` in single). */
+function closesQuote(text: string, char: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (char === '"' && c === '\\') {
+      i++;
+      continue;
+    }
+    if (c !== char) continue;
+    if (char === "'" && text[i + 1] === "'") {
+      i++;
+      continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 /** A line of a diff: kept (` `), taken out (`-`) or put in (`+`); `line` one-based, after. */
@@ -316,10 +439,15 @@ export interface FileDiff {
 const LCS_MAX = 2000;
 const CONTEXT = 2;
 
-/** The lines that changed between two texts, with a little around them, masked. */
+/**
+ * The lines that changed between two texts, with a little around them. Compared as written, shown
+ * as each whole file masks them (`maskText`), context lines too.
+ */
 export function lineDiff(before: string, after: string): DiffLine[] {
   const a = before === '' ? [] : before.replace(/\n$/, '').split('\n');
   const b = after === '' ? [] : after.replace(/\n$/, '').split('\n');
+  const shownA = maskText(before);
+  const shownB = maskText(after);
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let endA = a.length;
@@ -328,61 +456,54 @@ export function lineDiff(before: string, after: string): DiffLine[] {
     endA--;
     endB--;
   }
-  const midA = a.slice(start, endA);
-  const midB = b.slice(start, endB);
-  const ops: { type: DiffLine['type']; text: string }[] = [];
-  if (midA.length * midB.length <= LCS_MAX * LCS_MAX && midA.length && midB.length) {
+  /** Each line of the diff by its place in `a` (taken out) or in `b` (kept, put in). */
+  type Step = { type: DiffLine['type']; at: number };
+  const ops: Step[] = [];
+  const n = endA - start;
+  const m = endB - start;
+  if (n && m && n * m <= LCS_MAX * LCS_MAX) {
     // Longest common subsequence of the middle: small, since only the changed part is here.
-    const n = midA.length;
-    const m = midB.length;
     const table: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    const cell = (i: number, j: number) => (table[i] as Uint32Array)[j] as number;
     for (let i = n - 1; i >= 0; i--)
       for (let j = m - 1; j >= 0; j--)
         (table[i] as Uint32Array)[j] =
-          midA[i] === midB[j]
-            ? ((table[i + 1] as Uint32Array)[j + 1] as number) + 1
-            : Math.max(
-                (table[i + 1] as Uint32Array)[j] as number,
-                (table[i] as Uint32Array)[j + 1] as number,
-              );
+          a[start + i] === b[start + j]
+            ? cell(i + 1, j + 1) + 1
+            : Math.max(cell(i + 1, j), cell(i, j + 1));
     let i = 0;
     let j = 0;
     while (i < n && j < m) {
-      if (midA[i] === midB[j]) {
-        ops.push({ type: ' ', text: midA[i] as string });
+      if (a[start + i] === b[start + j]) {
+        ops.push({ type: ' ', at: start + j });
         i++;
         j++;
-      } else if (
-        ((table[i + 1] as Uint32Array)[j] as number) >= ((table[i] as Uint32Array)[j + 1] as number)
-      )
-        ops.push({ type: '-', text: midA[i++] as string });
-      else ops.push({ type: '+', text: midB[j++] as string });
+      } else if (cell(i + 1, j) >= cell(i, j + 1)) ops.push({ type: '-', at: start + i++ });
+      else ops.push({ type: '+', at: start + j++ });
     }
-    while (i < n) ops.push({ type: '-', text: midA[i++] as string });
-    while (j < m) ops.push({ type: '+', text: midB[j++] as string });
+    while (i < n) ops.push({ type: '-', at: start + i++ });
+    while (j < m) ops.push({ type: '+', at: start + j++ });
   } else {
-    for (const text of midA) ops.push({ type: '-', text });
-    for (const text of midB) ops.push({ type: '+', text });
+    for (let i = 0; i < n; i++) ops.push({ type: '-', at: start + i });
+    for (let j = 0; j < m; j++) ops.push({ type: '+', at: start + j });
   }
-  const all: { type: DiffLine['type']; text: string }[] = [
-    ...a.slice(0, start).map((text) => ({ type: ' ' as const, text })),
+  const all: Step[] = [
+    ...Array.from({ length: start }, (_, k) => ({ type: ' ' as const, at: k })),
     ...ops,
-    ...a.slice(endA).map((text) => ({ type: ' ' as const, text })),
+    ...Array.from({ length: b.length - endB }, (_, k) => ({ type: ' ' as const, at: endB + k })),
   ];
   // Line numbers of the file after, and only the changes with a little around them.
   const out: DiffLine[] = [];
-  let after_ = 0;
   const near = all.map((l) => l.type !== ' ');
   for (let k = 0; k < all.length; k++) {
-    const l = all[k] as { type: DiffLine['type']; text: string };
-    if (l.type !== '-') after_++;
+    const l = all[k] as Step;
     let shown = l.type !== ' ';
     for (let d = 1; !shown && d <= CONTEXT; d++) shown = !!near[k - d] || !!near[k + d];
     if (shown)
       out.push({
         type: l.type,
-        text: maskLine(l.text),
-        ...(l.type !== '-' ? { line: after_ } : {}),
+        text: (l.type === '-' ? shownA[l.at] : shownB[l.at]) as string,
+        ...(l.type !== '-' ? { line: l.at + 1 } : {}),
       });
   }
   return out;

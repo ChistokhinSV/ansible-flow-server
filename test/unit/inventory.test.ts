@@ -12,7 +12,8 @@ import { listAudit } from '../../src/server/audit/store';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { lineDiff, maskLine } from '../../src/server/inventory/inventory';
+import { deepMasked, lineDiff, maskLine, maskText } from '../../src/server/inventory/inventory';
+import { maskListed } from '../../src/server/inventory/mcp';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -282,5 +283,168 @@ describe('masking a diff', () => {
       { type: ' ', text: 'e', line: 5 },
       { type: ' ', text: 'f', line: 6 },
     ]);
+  });
+});
+
+// AFS-225 review: a value goes on over the lines under its key. Made-up values, all with "leak" in
+// them: none may come out of the masking.
+const HIDDEN = '(hidden: the name looks like a secret)';
+const leaks = (lines: string[]) => lines.filter((l) => l.includes('leak'));
+
+describe('masking a whole file', () => {
+  it('hides every line of a block scalar under a secret name, whatever its indicators', () => {
+    for (const indicator of ['|', '>', '|-', '>+', '|2', '>-2', '|+']) {
+      const text = [
+        `vault_password: ${indicator}`,
+        '  leak-line-one',
+        '',
+        '    leak-line-two',
+        'ntp_server: 192.0.2.1',
+      ].join('\n');
+      const shown = maskText(text);
+      expect(leaks(shown), indicator).toEqual([]);
+      expect(shown[0]).toBe(`vault_password: ${HIDDEN}`);
+      expect(shown[1]).toBe(`  ${HIDDEN}`);
+      expect(shown[2]).toBe('');
+      // Back at the key's level: shown again.
+      expect(shown[4]).toBe('ntp_server: 192.0.2.1');
+    }
+  });
+
+  it('hides block scalars under hosts and group vars of an inventory, and in a host_vars file', () => {
+    const inventory = [
+      'all:',
+      '  children:',
+      '    edge:',
+      '      hosts:',
+      '        sw-edge-01:',
+      '          ansible_password: >-',
+      '            leak-host-folded',
+      '            leak-host-more',
+      '          ansible_host: 192.0.2.11',
+      '      vars:',
+      '        api_token: |',
+      '          leak-group-literal',
+      '        ntp_server: 192.0.2.1',
+    ].join('\n');
+    const shown = maskText(inventory);
+    expect(leaks(shown)).toEqual([]);
+    expect(shown).toContain('          ansible_host: 192.0.2.11');
+    expect(shown).toContain('        ntp_server: 192.0.2.1');
+    const hostVars = 'vlan_id: 120\nenable_secret: |+\n  leak-in-host-vars\n\nsite: lab-a\n';
+    const vars = maskText(hostVars);
+    expect(leaks(vars)).toEqual([]);
+    expect(vars.at(-1)).toBe('site: lab-a');
+  });
+
+  it('hides a mapping or list under a secret name, a quoted value over lines, a vaulted block', () => {
+    const text = [
+      'password:',
+      '  user: leak-user',
+      '  value: leak-nested',
+      'secret_list:',
+      '- leak-item-one',
+      '- leak-item-two',
+      'snmp_token: "leak-quoted',
+      'leak-quoted-tail"',
+      'note: !vault |',
+      '  $ANSIBLE_VAULT;1.1;AES256',
+      '  6c65616b6c65616b6c65616b6c65616b',
+      'motd: |',
+      '  Welcome to the lab',
+      'creds:',
+      '  user: dana',
+      '  password: leak-under-plain-key',
+    ].join('\n');
+    const shown = maskText(text);
+    expect(leaks(shown)).toEqual([]);
+    expect(shown.join('\n')).not.toContain('6c65616b');
+    expect(shown[8]).toBe('note: (vaulted)');
+    // A block under a name that is not a secret is shown as it is.
+    expect(shown.slice(11, 15)).toEqual([
+      'motd: |',
+      '  Welcome to the lab',
+      'creds:',
+      '  user: dana',
+    ]);
+  });
+
+  it('shows a diff next to a secret block masked, context lines too', () => {
+    const before = 'admin_password: |\n  leak-context\nsite: lab-a\n';
+    const after = 'admin_password: |\n  leak-context\nsite: lab-b\n';
+    const diff = lineDiff(before, after);
+    expect(diff.map((l) => l.text).filter((t) => t.includes('leak'))).toEqual([]);
+    expect(diff).toContainEqual({ type: ' ', text: `  ${HIDDEN}`, line: 2 });
+    expect(diff).toContainEqual({ type: '+', text: 'site: lab-b', line: 3 });
+    // A change inside the block says a line changed, never what.
+    const inside = lineDiff(before, 'admin_password: |\n  leak-new-value\nsite: lab-a\n');
+    expect(inside.map((l) => l.text).filter((t) => t.includes('leak'))).toEqual([]);
+  });
+
+  it("masks secrets inside a value whose own name is not a secret (the model's values)", () => {
+    expect(deepMasked({ user: 'dana', password: 'leak', items: [{ api_key: 'leak' }] })).toEqual({
+      value: { user: 'dana', password: HIDDEN, items: [{ api_key: HIDDEN }] },
+      changed: true,
+    });
+    expect(deepMasked(['$ANSIBLE_VAULT;1.1;AES256 leak'])).toEqual({
+      value: ['(vaulted)'],
+      changed: true,
+    });
+    expect(deepMasked({ ntp: '192.0.2.1' }).changed).toBe(false);
+  });
+});
+
+describe('secrets over several lines through the routes', () => {
+  it('never answers them: not in the model, not in a preview', async () => {
+    const head = (await read(lina)).json().commit;
+    const written = await call(dana, 'POST', `/api/v1/projects/${project.id}/files`, {
+      base: head,
+      message: 'fw-01 variables',
+      changes: [
+        {
+          op: 'write',
+          path: 'inventories/host_vars/fw-01.yml',
+          text: [
+            'enable_password: |',
+            '  leak-block-host-vars',
+            'creds:',
+            '  user: admin',
+            '  password: leak-nested-model',
+            'site: lab-a',
+            '',
+          ].join('\n'),
+        },
+      ],
+    });
+    expect(written.statusCode).toBe(201);
+    const model = await read(lina, '?inventory=inventories/hosts.yml');
+    const view = await read(lina);
+    for (const reply of [model, view]) expect(reply.body).not.toContain('leak');
+    const fw = view.json().model.hosts.find((h: { name: string }) => h.name === 'fw-01');
+    expect(fw.vars.find((v: { key: string }) => v.key === 'creds')).toMatchObject({
+      masked: '(hidden: a value in it looks like a secret)',
+    });
+    const preview = await change(omar, {
+      preview: true,
+      ops: [{ op: 'set_var', host: 'fw-01', key: 'site', value: 'lab-b' }],
+    });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.body).not.toContain('leak');
+    expect(JSON.stringify(preview.json().files)).toContain('site: lab-b');
+  });
+});
+
+describe("the MCP list's values", () => {
+  it('masks secrets inside a listed value and vault text', () => {
+    const text = [
+      'Variables written for it:',
+      '  - creds = {"user":"dana","password":"leak-mcp"}  (hosts.yml:4)',
+      '  - site = "lab-a"  (hosts.yml:6)',
+      '  - blob = $ANSIBLE_VAULT;1.1;AES256 leak',
+    ].join('\n');
+    const shown = maskListed(text);
+    expect(shown).not.toContain('leak');
+    expect(shown).toContain(`  - creds = {"user":"dana","password":"${HIDDEN}"}  (hosts.yml:4)`);
+    expect(shown).toContain('  - site = "lab-a"  (hosts.yml:6)');
   });
 });

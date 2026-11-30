@@ -5,7 +5,7 @@
 import { inventoryTool } from '@ansible-flow/core/ai/inventory';
 import { readInventory } from '@ansible-flow/core/inventory/files';
 import type { Git } from '../projects/git';
-import { Overlay } from './inventory';
+import { deepMasked, Overlay } from './inventory';
 
 export const INVENTORY_TOOL = {
   name: 'inventory',
@@ -82,5 +82,30 @@ export async function listInventory(
       ...(typeof input.group === 'string' && input.group ? { group: input.group } : {}),
     },
   );
-  return result as { text: string; isError?: boolean };
+  return { ...result, text: maskListed(result.text) };
+}
+
+/**
+ * AFS-225 review: the designer's list masks a variable by its own name, so a mapping or list under
+ * another name (`creds = {"password": ...}`) would show the secret inside it. Each listed value is
+ * read back and masked as the Inventory tab masks it; vault text never goes out.
+ */
+export function maskListed(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      if (/\$ANSIBLE_VAULT/.test(line)) return line.replace(/\$ANSIBLE_VAULT.*$/, '(vaulted)');
+      const listed = /^(\s*- [^=\s]+ = )(.*?)(\s{2}\([^()]*:\d+\))?$/.exec(line);
+      if (!listed) return line;
+      const [, head = '', shown = '', where = ''] = listed;
+      let value: unknown = shown;
+      try {
+        value = JSON.parse(shown);
+      } catch {
+        return line;
+      }
+      const deep = deepMasked(value);
+      return deep.changed ? `${head}${JSON.stringify(deep.value)}${where}` : line;
+    })
+    .join('\n');
 }
