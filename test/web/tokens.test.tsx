@@ -67,6 +67,32 @@ describe('My account', () => {
     expect(screen.queryByLabelText('Display name')).toBeNull();
   });
 
+  it('AFS-305: the token of someone who may only read says it may only read', async () => {
+    const reader = {
+      admin: false,
+      administrators: [],
+      workspaces: [
+        {
+          workspace: { id: 'w1', key: 'net', name: 'Network' },
+          level: 'ro',
+          flows: [],
+          actions: [],
+          through: [],
+        },
+      ],
+    };
+    routes = {
+      'GET /tokens': () => ({ body: [made] }),
+      'GET /workspaces': () => ({ body: [] }),
+      'GET /session/access': () => ({ body: reader }),
+    };
+    render(<Account me={omar} tab="tokens" />);
+    await waitFor(() => expect(asked.map((a) => a.key)).toContain('GET /session/access'));
+    const row = (await screen.findByText('…Xk3Q')).closest('tr') as HTMLElement;
+    await waitFor(() => expect(row.textContent).toContain('read, as its person may only read'));
+    expect(row.textContent).not.toContain('read and change');
+  });
+
   it('Last used follows a use elsewhere when the page is looked at again (AFS-139)', async () => {
     let used: string | undefined;
     routes = {

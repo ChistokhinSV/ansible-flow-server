@@ -37,11 +37,11 @@ export function ServerPage() {
       part: 'Sign-in',
       does: 'How people sign in: passwords, single sign-on, directories',
       now: stateOf(providers, (p) =>
-        stateOf(
-          directories,
-          (d) =>
-            `${count(p.length, 'single sign-on provider', 'single sign-on providers')}, ${count(d.length, 'directory', 'directories')}`,
-        ),
+        stateOf(directories, (d) => {
+          // AFS-305: one that is off is said so: it was counted as if people signed in with it.
+          const off = p.filter((x) => !x.enabled).length + d.filter((x) => !x.enabled).length;
+          return `${count(p.length, 'single sign-on provider', 'single sign-on providers')}, ${count(d.length, 'directory', 'directories')}${off ? ` (${off} off)` : ''}`;
+        }),
       ),
     },
     {

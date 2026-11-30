@@ -4,11 +4,15 @@ export type Level = (typeof LEVELS)[number];
 export type GrantLevel = Level | 'approve';
 
 /** AFS-152: a level as people say it, not its code (AFS-195: the audit log says it so too). */
+/**
+ * AFS-305: a level by its name, the same on every page, in the audit log and in the guide (Read,
+ * Operate, Edit, Approve), as the Access matrix's columns name them.
+ */
 export const LEVEL_NAME: Record<GrantLevel, string> = {
-  ro: 'read only',
-  operator: 'operator',
-  rw: 'read and write',
-  approve: 'approver',
+  ro: 'Read',
+  operator: 'Operate',
+  rw: 'Edit',
+  approve: 'Approve',
 };
 
 export interface Grant {

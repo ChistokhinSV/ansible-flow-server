@@ -947,6 +947,9 @@ export const api = {
    */
   markInboxRead: (items: { kind: InboxItem['kind']; id: string }[]) =>
     call<{ read: number; ignored: number }>('POST', '/inbox/read', { items }).then(inboxChanged),
+  /** AFS-305: Undo of Mark read: the items are unread again. */
+  markInboxUnread: (items: { kind: InboxItem['kind']; id: string }[]) =>
+    call<{ unread: number }>('POST', '/inbox/unread', { items }).then(inboxChanged),
   /** AFS-133: the newest decided approvals this person may see. */
   decidedApprovals: (workspace?: string) =>
     call<WaitingApproval[]>(
@@ -1104,7 +1107,7 @@ export const api = {
     (await call<{ key: string }>('POST', '/notifications/webhook-key')).key,
   testNotification: (channel: 'email' | 'webhook', to?: string) =>
     call<Delivery>('POST', '/notifications/test', { channel, ...(to ? { to } : {}) }),
-  deliveries: (filter: { status?: string; run?: string } = {}) =>
+  deliveries: (filter: { status?: string; run?: string; before?: string } = {}) =>
     call<Delivery[]>('GET', `/notifications?${queryOf(filter)}`),
   retryDelivery: (id: string) =>
     call<void>('POST', `/notifications/${encodeURIComponent(id)}/retry`),

@@ -125,7 +125,11 @@ function TestForm({ onSent }: { onSent(): void }) {
         <select
           id={channelId}
           value={channel}
-          onChange={(e) => setChannel(e.target.value as 'email' | 'webhook')}
+          onChange={(e) => {
+            setChannel(e.target.value as 'email' | 'webhook');
+            // AFS-305: a result is of the test that was sent, not of what is picked now.
+            setResult(undefined);
+          }}
         >
           <option value="email">email</option>
           <option value="webhook">webhook</option>
@@ -134,7 +138,10 @@ function TestForm({ onSent }: { onSent(): void }) {
       <Field
         label="To"
         value={to}
-        onChange={(e) => setTo(e.target.value)}
+        onChange={(e) => {
+          setTo(e.target.value);
+          setResult(undefined);
+        }}
         hint={`Empty: your own ${channel === 'email' ? 'email address' : 'webhook'}`}
       />
       {result && (
@@ -195,6 +202,10 @@ function WebhookKey({ has, onMade }: { has: boolean; onMade(): void }) {
 }
 
 const BASE = '/admin/notifications';
+/** AFS-305: how many messages the server gives at once (its default). */
+const LOG_PAGE = 50;
+/** A given-up message marks the Delivery log's tab for a day. */
+const DAY_MS = 86_400_000;
 const SETTINGS = `${BASE}/settings`;
 
 /** In a few words: can the server send at all, and can a receiver trust what it gets. */
@@ -215,7 +226,7 @@ function Standing({ settings }: { settings: NotifySettings }) {
 }
 
 function DeliveryLog({
-  list,
+  list: newest,
   status,
   onStatus,
   onChanged,
@@ -226,6 +237,28 @@ function DeliveryLog({
   onChanged(): void;
 }) {
   const statusId = useId();
+  // AFS-305: the server gives the newest LOG_PAGE; older ones come a page at a time.
+  const [older, setOlder] = useState<Delivery[]>([]);
+  const [more, setMore] = useState(true);
+  const [olderError, setOlderError] = useState<string>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new filter starts from the newest
+  useEffect(() => {
+    setOlder([]);
+    setMore(true);
+  }, [status]);
+  const list = newest && [...newest, ...older.filter((o) => !newest.some((n) => n.id === o.id))];
+  const last = list?.at(-1);
+  const showOlder = async () => {
+    if (!last) return;
+    setOlderError(undefined);
+    try {
+      const page = await api.deliveries({ ...(status ? { status } : {}), before: last.createdAt });
+      setOlder([...older, ...page]);
+      setMore(page.length >= LOG_PAGE);
+    } catch (e) {
+      setOlderError(messageOf(e));
+    }
+  };
   return (
     <section aria-labelledby="log">
       <h2 id="log" className="sr-only">
@@ -312,6 +345,23 @@ function DeliveryLog({
             </tbody>
           </table>
         </Scroll>
+      )}
+      {!!list?.length && (
+        <p className="muted small" data-log-count>
+          {list.length >= LOG_PAGE && more
+            ? `The newest ${list.length} messages, newest first.`
+            : `${list.length === 1 ? '1 message' : `${list.length} messages`}, newest first: all there are${status ? ' with this status' : ''}.`}{' '}
+          {list.length >= LOG_PAGE && more && (
+            <button type="button" className="link" onClick={() => void showOlder()}>
+              Show older
+            </button>
+          )}
+        </p>
+      )}
+      {olderError && (
+        <p className="notice error" role="alert">
+          {olderError}
+        </p>
       )}
     </section>
   );
@@ -403,10 +453,15 @@ export function NotificationsPage({ tab }: { tab: 'log' | 'settings' }) {
     return () => clearInterval(timer);
   }, [list.reload]);
   // A filter that leaves the given-up ones out says nothing about them: the mark stays as it was.
+  // AFS-305: only a message given up on in the last day marks it, not one long past.
   const [gaveUp, setGaveUp] = useState(false);
   useEffect(() => {
     if (list.data && (status === '' || status === 'failed'))
-      setGaveUp(list.data.some((d) => d.status === 'failed'));
+      setGaveUp(
+        list.data.some(
+          (d) => d.status === 'failed' && Date.now() - Date.parse(d.createdAt) < DAY_MS,
+        ),
+      );
   }, [list.data, status]);
   const s = settings.data;
   return (

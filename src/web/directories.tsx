@@ -33,6 +33,10 @@ const EMPTY: Draft = {
   ...PRESETS['active-directory'],
 };
 
+/** AFS-305: an Active Directory, by what its preset sets (an OpenLDAP one has none of it). */
+export const isActiveDirectory = (d: Partial<Draft>): boolean =>
+  !!d.adDisabled || d.idAttr === 'objectGUID' || /sAMAccountName/i.test(d.userFilter ?? '');
+
 const draftOf = (d: Directory): Draft => ({
   id: d.id,
   key: d.key,
@@ -70,6 +74,9 @@ function DirectoryForm({
 }) {
   const [d, setD] = useState(draft);
   const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
+  // AFS-305: what only Active Directory has (disabled accounts, nested groups in a search) is
+  // offered for it only: an OpenLDAP directory showed AD's option and hint.
+  const [ad, setAd] = useState(() => isActiveDirectory(draft));
   const text = (label: string, key: keyof Draft, hint?: string, required = true) => (
     <Field
       label={label}
@@ -124,7 +131,10 @@ function DirectoryForm({
               id="dir-preset"
               // biome-ignore lint/a11y/noAutofocus: the form was opened by its button just now
               autoFocus
-              onChange={(e) => set({ ...PRESETS[e.target.value as keyof typeof PRESETS] })}
+              onChange={(e) => {
+                set({ ...PRESETS[e.target.value as keyof typeof PRESETS] });
+                setAd(e.target.value === 'active-directory');
+              }}
               defaultValue="active-directory"
             >
               <option value="active-directory">Active Directory</option>
@@ -202,7 +212,9 @@ function DirectoryForm({
             value={d.groupMode}
             onChange={(e) => set({ groupMode: e.target.value as 'memberof' | 'search' })}
           >
-            <option value="search">A search of the groups (nested groups too in AD)</option>
+            <option value="search">
+              {ad ? 'A search of the groups (nested groups too)' : 'A search of the groups'}
+            </option>
             <option value="memberof">The person's memberOf</option>
           </select>
         </div>
@@ -212,14 +224,16 @@ function DirectoryForm({
             {filter('Group filter', 'groupFilter', "{dn} is where the person's DN goes")}
           </>
         )}
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={!!d.adDisabled}
-            onChange={(e) => set({ adDisabled: e.target.checked })}
-          />{' '}
-          Accounts disabled in Active Directory cannot sign in
-        </label>
+        {(ad || d.adDisabled) && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!d.adDisabled}
+              onChange={(e) => set({ adDisabled: e.target.checked })}
+            />{' '}
+            Accounts disabled in Active Directory cannot sign in
+          </label>
+        )}
         <Field
           label="Sync every (minutes)"
           type="number"

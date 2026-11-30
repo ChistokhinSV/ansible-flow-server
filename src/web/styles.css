@@ -875,6 +875,17 @@ a.row-main:hover strong {
   max-width: 11rem;
 }
 /* AFS-195: a filter's label stays one word ("Since", not "Sinc" over "e"); its field gives way. */
+/* AFS-305: the certificate's "Or a file:" kept whole; its file button wraps under it. */
+.inline.file-or {
+  flex-wrap: wrap;
+}
+.inline.file-or > span {
+  white-space: nowrap;
+}
+.inline.file-or > input {
+  min-width: 0;
+  max-width: 100%;
+}
 .filters label.inline {
   overflow-wrap: normal;
   white-space: nowrap;
@@ -5655,6 +5666,32 @@ button.primary.real:hover:not(:disabled) {
   flex-direction: column;
   gap: 2.25rem;
 }
+/* AFS-305: where the two columns do not fit side by side (a phone, a laptop with the menu open),
+   one column in the order of what needs a look: Needs you, Running now, Latest runs, Launch
+   again. Running now no longer sits under Latest runs. */
+.home.inbox {
+  container-type: inline-size;
+}
+@container (max-width: 787px) {
+  .inbox .home-split {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+  }
+  .inbox .home-split > .inbox-main,
+  .inbox .home-split > .inbox-side {
+    display: contents;
+  }
+  .inbox .home-split section[aria-labelledby="running"] {
+    order: 1;
+  }
+  .inbox .home-split section[aria-labelledby="recent"] {
+    order: 2;
+  }
+  .inbox .home-split section[aria-labelledby="again"] {
+    order: 3;
+  }
+}
 .inbox h2 .count {
   margin-left: 6px;
   font-size: 12px;
@@ -5958,6 +5995,22 @@ a.button.quiet:hover {
 }
 .audit-table .c-detail {
   width: 22%;
+}
+/* AFS-305: where the page is narrower, the other columns give What room for its words. */
+@media (max-width: 1279px) {
+  .audit-table .c-time {
+    width: 5.5rem;
+  }
+  .audit-table .c-who,
+  .audit-table .c-from {
+    width: 6.5rem;
+  }
+  .audit-table .c-result {
+    width: 7.5rem;
+  }
+  .audit-table .c-detail {
+    width: 16%;
+  }
 }
 .audit-table > tbody > tr:not(.ledger-day) > td {
   overflow: hidden;
@@ -6651,6 +6704,36 @@ button.account-button > .icon {
 }
 /* At phone width a variable is two lines: its name and value, then where and its buttons. */
 @media (max-width: 600px) {
+  .inv-vars thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .inv-vars,
+  .inv-vars tbody {
+    display: block;
+  }
+  .inv-vars tr {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    border-bottom: 1px solid var(--line);
+    padding: 4px 0;
+  }
+  .inv-vars td {
+    border: 0;
+  }
+  .inv-var-actions {
+    text-align: left;
+  }
+}
+/* AFS-305: the same two lines where the detail panel is narrow (a laptop with the menu open):
+   four columns there squeezed Value to a few pixels. */
+.inv-main > .panel + .panel {
+  container-type: inline-size;
+}
+@container (max-width: 460px) {
   .inv-vars thead {
     position: absolute;
     width: 1px;

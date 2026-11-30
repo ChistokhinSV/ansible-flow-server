@@ -238,6 +238,7 @@ export const READS = new Set([
   'POST /api/v1/projects/:id/awx/previews',
   // AFS-299: a person's own reading of their inbox (ADR-0040 §8: not audited).
   'POST /api/v1/inbox/read',
+  'POST /api/v1/inbox/unread',
 ]);
 
 const CHANGES = ['POST', 'PUT', 'PATCH', 'DELETE'];

@@ -149,6 +149,33 @@ function look() {
     if (b.getBoundingClientRect().right > edge + 1 || b.scrollWidth > b.clientWidth + 1)
       out.push(`a badge is cut: ${name(b)}`);
   }
+  // AFS-305: a column of a table that keeps its columns' widths (table-layout: fixed) is not
+  // squeezed to a few letters by the others (the audit log's What read "s…" at 768 and 1024).
+  for (const th of document.querySelectorAll('main table thead th')) {
+    if (!vis(th)) continue;
+    const table = th.closest('table') as Element;
+    // On a phone the rows stack and the headings are for screen readers only.
+    const t = getComputedStyle(table);
+    if (t.tableLayout !== 'fixed' || t.display !== 'table') continue;
+    const w = th.getBoundingClientRect().width;
+    if (w < 80) out.push(`a column is squeezed to ${Math.round(w)}px: ${name(th)}`);
+  }
+  // AFS-305: a short label beside its control stays on one line (the certificate's "Or a file:"
+  // broke letter by letter at 390).
+  for (const l of document.querySelectorAll('main label.inline')) {
+    if (!vis(l)) continue;
+    const words = [l, ...l.children].flatMap((e) =>
+      [...e.childNodes].filter((n) => n.nodeType === 3 && (n.textContent ?? '').trim()),
+    );
+    for (const t of words) {
+      const text = (t.textContent ?? '').trim();
+      if (text.length > 24 || text.includes(' ') === false) continue;
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      const line = Number.parseFloat(getComputedStyle(t.parentElement as Element).lineHeight) || 20;
+      if (range.getBoundingClientRect().height > line * 1.6) out.push(`a label breaks: ${name(l)}`);
+    }
+  }
   for (const n of document.querySelectorAll('.side-end .menu-name')) {
     if (vis(n) && n.scrollWidth > n.clientWidth + 1)
       out.push(`the name at the foot of the menu is cut: ${name(n)}`);
@@ -219,6 +246,13 @@ for (const [width, height] of SIZES)
           () => document.documentElement.scrollHeight - window.innerHeight,
         );
         if (over > 1) found.push(`the flow's page scrolls ${over}px down`);
+      }
+      // AFS-305: Home in one column puts Running now above Latest runs, not under it.
+      if (name === 'home') {
+        const running = await page.locator('#running').boundingBox();
+        const recent = await page.locator('#recent').boundingBox();
+        if (running && recent && running.x < recent.x + 1 && running.y > recent.y)
+          found.push('Running now is under Latest runs');
       }
       // AFS-165: editing, the canvas is right under the head: no lines of text between. AFS-186:
       // who is here is a line in the head, so someone coming or going never moves the canvas.
@@ -755,6 +789,18 @@ for (const width of [390, 1024, 1440] as const)
       } catch {}
     });
     expect([...new Set(found)], `the inventory at ${width}px`).toEqual([]);
+  });
+
+// AFS-305: the certificate's install form, whose "Or a file:" broke letter by letter on a phone.
+for (const width of [390, 1024] as const)
+  test(`certificate: the install form at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
+    await page.goto(`${stack.base}/admin/certificate`);
+    await page
+      .getByRole('radio', { name: 'Install a certificate (PEM)' })
+      .click({ timeout: 45_000 });
+    await expect(page.getByText('Or a file:').first()).toBeVisible({ timeout: 45_000 });
+    expect(await page.evaluate(look), `the install form at ${width}px`).toEqual([]);
   });
 
 // AFS-202: the Save to Library dialog over the flow being edited, at phone, laptop and desktop

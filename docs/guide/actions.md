@@ -32,8 +32,9 @@ configuration's ID):
   configuration: the list says so, and a [credential](credentials.md) gives it. The audit log names
   the inputs changed, never their values.
 - **Mode and confirmation**: fix whether the action runs as **Check** or **Real**, and whether
-  **Run** asks to confirm first. Actions never run step by step, while [approvals](approvals.md) in
-  the flow still wait for authorized approvers as usual.
+  **Run** asks to confirm first. Actions never run step by step. In a real run,
+  [approvals](approvals.md) in the flow still wait for authorized approvers as usual; a check run
+  passes them by itself, and the form says so.
 - **Who may run it**: grant the action to specific users or groups (workspace `rw` editors can grant
   to users/groups who already have access in the workspace; administrators can grant to anyone). An
   action grant exposes _only_ that action and the runner's own runs of it — nothing else in the

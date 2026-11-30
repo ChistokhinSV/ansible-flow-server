@@ -61,6 +61,9 @@ export function TokensPanel({
   // workspace allows it, decide one's own runs' approvals.
   const launches = !reach || launchesAny({ ...reach, administrators: [] });
   const mayApprove = !reach || reach.admin || !!reach.approves || launches;
+  // AFS-305: a token never reaches further than its person: one who may only read has tokens
+  // that may only read, whatever they were made to allow.
+  const changes = mayApprove || !!reach?.workspaces.some((w) => w.actions.length > 0);
   const workspaceName = (id?: string) =>
     id ? (workspaces.data?.find((w) => w.id === id)?.name ?? 'a deleted workspace') : 'all';
   const [made, setMade] = useState<NewToken>();
@@ -126,7 +129,11 @@ export function TokensPanel({
                     <code>…{t.hint}</code>
                   </td>
                   <td>
-                    {t.readOnly ? 'read' : 'read and change'}
+                    {t.readOnly
+                      ? 'read'
+                      : changes
+                        ? 'read and change'
+                        : 'read, as its person may only read'}
                     {t.mcpApprovals ? ', decide approvals (agents)' : ''}
                     {t.mcpRunControl ? ', drive and look into step-by-step runs (agents)' : ''}
                   </td>

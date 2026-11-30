@@ -225,7 +225,7 @@ export function RunList({
           {showConfig && <span>Configuration</span>}
           <span>Mode</span>
           <span>By</span>
-          <span>Started</span>
+          <span>Launched</span>
           <span>Commit</span>
         </li>
         {runs.map((run) => (
@@ -284,7 +284,15 @@ export function RunList({
                 <span className="c-fact" title={run.requestedBy.login}>
                   {personOf(run.requestedBy)}
                 </span>
-                <span className="c-fact">{ago(run.startedAt ?? run.createdAt)}</span>
+                {/* AFS-305: when it was launched, as the list is ordered (a queued run had its
+                    start time beside runs launched before it). */}
+                <span
+                  className="c-fact"
+                  data-launched
+                  title={`Launched ${new Date(run.createdAt).toLocaleString()}${run.startedAt ? `, started ${new Date(run.startedAt).toLocaleString()}` : ''}`}
+                >
+                  {ago(run.createdAt)}
+                </span>
                 <span className="c-fact mono">{run.commit.slice(0, 8)}</span>
               </span>
             </Link>

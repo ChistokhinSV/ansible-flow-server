@@ -3,8 +3,9 @@
 [The guide](README.md)
 
 The server speaks HTTPS out of the box. At first startup it generates a self-signed certificate so
-traffic is never unencrypted; download `/api/v1/certificate.pem` if Git or scripts need to trust it
-before you install a CA-signed certificate.
+traffic is never unencrypted; download `/api/v1/certificate.pem` (**Download the certificate** on
+the certificate's page) if Git or scripts need to trust it before you install a CA-signed
+certificate.
 
 ## Replace or manage the certificate
 

@@ -288,6 +288,7 @@ describe('home, the inbox', () => {
   // AFS-299 (ADR-0040 §8): checkboxes on what waits for no one, one Mark read above the list.
   it('marks the items that wait for no one read: a checkbox each, one Mark read with select all', async () => {
     const marked: unknown[] = [];
+    const unread: unknown[] = [];
     let shown = ITEMS;
     routes = {
       ...PROJECTS,
@@ -302,6 +303,11 @@ describe('home, the inbox', () => {
         );
         shown = ITEMS.filter((i) => !gone.has(`${i.kind} ${i.id}`));
         return { body: { read: gone.size, ignored: 0 } };
+      },
+      'POST /inbox/unread': (body) => {
+        unread.push(body);
+        shown = ITEMS;
+        return { body: { unread: 3 } };
       },
     };
     render(<App />);
@@ -351,6 +357,18 @@ describe('home, the inbox', () => {
     await waitFor(() =>
       expect(within(work).getByRole('link', { name: /^Inbox/ }).textContent).toBe('Inbox2'),
     );
+    // AFS-305: what was marked is said where the focus goes, and Undo brings the items back.
+    const said = await within(needs).findByRole('status');
+    expect(said.textContent).toMatch(/^3 items marked read\./);
+    expect(document.activeElement).toBe(said);
+    fireEvent.click(within(said).getByRole('button', { name: 'Undo' }));
+    await vi.waitFor(() => expect(unread).toEqual([marked[0]]));
+    await vi.waitFor(() =>
+      expect(needs.querySelectorAll('.inbox-items:not(.quiet) > li')).toHaveLength(
+        ITEMS.filter((i) => i.kind !== 'request').length,
+      ),
+    );
+    expect(within(needs).queryByRole('status')).toBeNull();
   });
 
   it('narrows to one workspace, kept in the address', async () => {
@@ -391,6 +409,25 @@ describe('home, the inbox', () => {
         [...recent.querySelectorAll('li:not(.runs-head) .title')].map((t) => t.textContent),
       ).toEqual(['Firewall firmware upgrade #2']),
     );
+  });
+
+  it('AFS-305: says a workspace in the address is not one of yours, not an empty inbox', async () => {
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({ body: inbox(ITEMS) }),
+    };
+    window.history.replaceState(null, '', '/?workspace=nope');
+    render(<App />);
+    const said = await screen.findByRole('status');
+    expect(said.textContent).toMatch(/^There is no workspace nope that you may see\./);
+    expect(
+      within(said).getByRole('link', { name: 'Show every workspace' }).getAttribute('href'),
+    ).toBe('/');
+    expect(screen.queryByRole('heading', { name: /^Needs you/ })).toBeNull();
+    expect(screen.queryByText('No run yet.')).toBeNull();
   });
 
   it('offers to launch again what this person launched, newest first (AFS-85)', async () => {

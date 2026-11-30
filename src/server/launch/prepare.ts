@@ -4,6 +4,7 @@
 
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import {
+  inputText,
   type LaunchField,
   launchFields,
   readFields,
@@ -104,13 +105,16 @@ export interface StepAsked {
   failures?: FailureFilters;
 }
 
+/** AFS-305: a field, with the flow's own default (what an emptied value runs with). */
+export type FormField = LaunchField & { flowDefault?: string };
+
 export interface LaunchForm {
   commit: string;
   ref?: string;
   flow: PreparedLaunch['flow'];
   mode: RunMode;
   /** The flow's inputs as a form shows them, starting with the configuration's values. */
-  fields: LaunchField[];
+  fields: FormField[];
   inventory?: string;
   eeImage?: string;
   limit?: string;
@@ -236,8 +240,12 @@ export async function prepareLaunch(
     if (!env.image) return fail(env.why ?? 'The environment has no image', 'environment');
     eeImage = env.image;
   }
-  const fields = launchFields(flow.doc, config.inputs, mode === 'check', false);
+  const fields: FormField[] = launchFields(flow.doc, config.inputs, mode === 'check', false);
   markTargets(flow.doc, fields);
+  for (const field of fields) {
+    const given = flow.doc.flow.inputs?.[field.name]?.default;
+    if (given !== undefined && !field.secret) field.flowDefault = inputText(given);
+  }
   const steps = stepsOf(flow.doc);
   const approvals = approvalsOf(flow.doc);
   const form: LaunchForm = {

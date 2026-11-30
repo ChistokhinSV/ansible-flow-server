@@ -291,6 +291,9 @@ describe('the menu’s dot', () => {
     // On a phone the menu button carries it while the menu is closed.
     const toggle = screen.getByRole('button', { name: 'Menu' });
     expect(toggle.querySelector('.menu-dot')).not.toBeNull();
+    // AFS-305: and says it to screen readers.
+    expect(toggle.getAttribute('aria-describedby')).toBe('menu-waits');
+    expect(document.getElementById('menu-waits')?.textContent).toBe('Something waits for you');
 
     // Inbox opened (or Approvals): what waits is seen.
     await act(async () => navigate('/'));
@@ -316,6 +319,7 @@ describe('the menu’s dot', () => {
     );
     expect(work.querySelector('.menu-dot')).toBeNull();
     expect(toggle.querySelector('.menu-dot')).toBeNull();
+    expect(toggle.getAttribute('aria-describedby')).toBeNull();
   });
 
   it('is still without storage, and never there for a paused run of someone else', async () => {
@@ -358,8 +362,9 @@ describe('the Server page', () => {
   it('says how each part of the server stands, with its page; for administrators only', async () => {
     routes = {
       ...as(dana),
-      'GET /admin/oidc-providers': () => ({ body: [{ id: 'o1' }] }),
-      'GET /admin/ldap-directories': () => ({ body: [] }),
+      'GET /admin/oidc-providers': () => ({ body: [{ id: 'o1', enabled: true }] }),
+      // AFS-305: one that is off is said so.
+      'GET /admin/ldap-directories': () => ({ body: [{ id: 'd1', enabled: false }] }),
       'GET /admin/secret-providers': () => ({ body: [{ id: 's1' }, { id: 's2' }] }),
       'GET /admin/certificate': () => ({
         body: {
@@ -401,7 +406,7 @@ describe('the Server page', () => {
       r.querySelectorAll('td')[2]?.textContent,
     ]);
     expect(rows).toEqual([
-      ['Sign-in', '/admin/sign-in', '1 single sign-on provider, no directories'],
+      ['Sign-in', '/admin/sign-in', '1 single sign-on provider, 1 directory (1 off)'],
       ['Secret providers', '/admin/secret-providers', '2 providers'],
       ['Server certificate', '/admin/certificate', 'ends in 12 days'],
       ['Notifications', '/admin/notifications', 'email on, webhooks signed'],

@@ -27,6 +27,10 @@ Carries Ansible Flow Designer 1.3.0-rc.1.
 - The API: `GET` and `POST /api/v1/projects/<id>/first-check`, what the first check run of a playbook offers and the press itself.
 - The API: `GET /api/v1/runs/<id>/hosts` gives each host's outcome, the step where it went wrong, whether it was put back and its first error; the MCP tool `run_status` lists each host the same way.
 - The guide says how a run checks the SSH host keys of the hosts it manages (a run keeps no known hosts from one run to the next), how to give it the keys to trust (a known hosts file in the repository named in the inventory, the execution environment image, or the project's `ansible.cfg`), and why turning the check off is for labs only. Its page on runs links there from the "Host key verification failed" failure.
+- Inbox: after **Mark read** a line says how many items were marked, and **Undo** brings them back for 10 seconds. The API: `POST /api/v1/inbox/unread`.
+- An environment's page names the launch configurations that run in it, each a link to its settings.
+- The certificate's page has **Download the certificate** for the one in use.
+- The Notifications delivery log says it shows the newest 50 messages and has **Show older**.
 
 ### Fixed
 
@@ -37,6 +41,28 @@ Carries Ansible Flow Designer 1.3.0-rc.1.
 - Import from AWX: on a phone the templates are blocks, with no sideways box and no empty column; the column says a workflow's nodes in AWX, not steps. The inventory picker lists the one `ansible.cfg` names once, and the launch configuration names it.
 - The Inventory tab names the workspace and counts the branches as the project's other tabs do, and the Branches, Runs, History and Settings tabs end the page's trail with their own name.
 - The library lists each subflow at the commit that last changed its flow, not at the project's newest commit: saving one flow to the library no longer makes every entry show the new commit.
+- A run Ansible gave up on (a role a step includes was not found) and that ended with code 0 read "went well", its hosts "not changed", and offered **Launch for real**. Hosts that failed at a step and reached no end of the flow now fail the run, which says where, and no real launch is offered.
+- A check action's form and its link's question said it would wait at an approval until someone decided; a check run passes its approvals by itself, and the form says so.
+- The audit log's What column was squeezed to a few letters at tablet and laptop widths; the other columns give it room.
+- An action's **Values** said "The flow's default when empty" with the configuration's start value, which went stale after a save; it says the flow's own default.
+- A host its approval rejected read "failed at Change approval" while the run said "not approved"; it reads "not approved at Change approval" (or "not decided in time").
+- Escape on the question of **Only the N hosts that did not go well** left the focus nowhere; it goes back to **Run again**.
+- An action's host picker counted a host and a group as two hosts, and its question named the group as a host; it counts hosts and groups apart and names a group as one.
+- The runs list said a queued run's time beside runs launched before it; it says when each run was launched, as the list is ordered.
+- After **Mark read** the focus fell to the page and nothing was said.
+- Home with a workspace in its address that you may not see showed an empty Needs you and "No run yet"; it says there is no such workspace, with a way back.
+- Where Home is in one column (a phone, a laptop with the menu open), **Running now** sat under **Latest runs**; it comes first.
+- On a phone, screen readers did not hear that something waits behind the **Menu** button's dot.
+- **Help** on the Profile tab of My account opened the access tokens' part of the guide; it opens the account's. A person's page has **Help** too.
+- A token of someone who may only read said it may "read and change"; it says it may only read, as its person.
+- Access levels had different names on different pages; they are Read, Operate, Edit and Approve everywhere, in the audit log too.
+- The Delivery log tab stayed marked for messages given up on long ago; only one given up on in the last day marks it.
+- A notification test's result stayed when email or webhook was picked again; it goes.
+- A failed test of an event stream that is off said "off since" the time of the test; it is the destination's last error only.
+- The notifications guide page showed a literal `**` and a wrongly nested line.
+- The certificate's "Or a file:" broke letter by letter on a phone.
+- An OpenLDAP directory showed Active Directory's option for disabled accounts and its nested-groups hint; they show for Active Directory only.
+- Unticking a single sign-on provider's "On the sign-in page" turned it off entirely; the box now says **People may sign in with it**, and the Server page counts the providers that are off.
 - A link that gave a group to an action input that takes one host said only that the group was too many hosts, and kept it in the field; it now says "Switch takes one host; edge is a group of 12", and the field starts empty for the person to pick one.
 - The inbox's count never went down: a failed run stayed in "Needs you" for 7 days unless its launch configuration ran again, and a draft or the certificate notice stayed until saved or replaced. Items marked read now leave it.
 - On a run's page and an action's settings page, the menu's workspace switcher showed the first workspace instead of the one the run or action belongs to; it shows theirs, as the breadcrumb does.

@@ -812,10 +812,26 @@ export function EnvironmentPage({
             <dt>ansible-core</dt>
             <dd>{env.catalog?.ansibleCore ?? <span className="muted">not read yet</span>}</dd>
             <dt>Used by</dt>
-            <dd>
+            <dd data-used-by>
               {env.usedBy
                 ? `${env.usedBy} launch configuration${env.usedBy === 1 ? '' : 's'}`
                 : 'nothing'}
+              {/* AFS-305: named, so they can be given another environment before Delete. */}
+              {!!env.usedByConfigs?.length && (
+                <>
+                  :{' '}
+                  {env.usedByConfigs.map((c, i) => (
+                    <span key={c.id}>
+                      {i > 0 && ', '}
+                      <Link to={`/w/${workspace}/${c.projectKey}/launch/${c.id}/settings`}>
+                        {c.name}
+                      </Link>
+                    </span>
+                  ))}
+                  {env.usedBy > env.usedByConfigs.length &&
+                    ` and ${env.usedBy - env.usedByConfigs.length} more`}
+                </>
+              )}
             </dd>
             {/* AFS-163: whether its image is the one runs without an environment get. */}
             {serverImage.data && (
@@ -954,7 +970,7 @@ export function EnvironmentPage({
           <p className="muted">
             Its builds and their images go with it.
             {env.usedBy
-              ? ` ${env.usedBy} launch configuration${env.usedBy === 1 ? ' uses' : 's use'} it: give ${env.usedBy === 1 ? 'it' : 'them'} another environment first.`
+              ? ` ${env.usedBy} launch configuration${env.usedBy === 1 ? ' uses' : 's use'} it (named under Used by): give ${env.usedBy === 1 ? 'it' : 'them'} another environment on ${env.usedBy === 1 ? 'its' : 'their'} Settings first.`
               : ''}
           </p>
           <button

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
 import { GUIDE_PAGES, guide } from '../../src/web/guide';
 import { isGuidePage, resolveGuide } from '../../src/web/guidePage';
-import { type Block, parseBlocks, slug } from '../../src/web/markdown';
+import { type Block, parseBlocks, renderBlocks, slug } from '../../src/web/markdown';
 import { labelCells, limitNote } from '../../src/web/ui';
 import { GET_STARTED } from '../../src/web/viewerDraft';
 
@@ -175,6 +175,30 @@ describe('Markdown', () => {
     const table = blocks[2];
     expect(table?.t === 'table' && table.rows[0]).toEqual(['`x|y`', '2']);
     expect(table?.t === 'table' && table.align).toEqual([undefined, 'right']);
+  });
+});
+
+// AFS-305: no page of the guide shows its marks: a ** that did not close (notifications.md had
+// one across a wrongly nested line).
+describe('every guide page as it reads', () => {
+  it('shows no literal ** outside code', () => {
+    const dir = join(__dirname, '../../docs/guide');
+    const found: string[] = [];
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.md'))) {
+      const blocks = parseBlocks(readFileSync(join(dir, file), 'utf8'));
+      const { container } = render(
+        <div>
+          {renderBlocks(blocks, {
+            link: (_, c, k) => <span key={k}>{c}</span>,
+            image: () => undefined,
+          })}
+        </div>,
+      );
+      for (const code of container.querySelectorAll('code, pre')) code.remove();
+      if (container.textContent?.includes('**')) found.push(file);
+      cleanup();
+    }
+    expect(found).toEqual([]);
   });
 });
 

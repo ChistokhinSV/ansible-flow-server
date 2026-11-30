@@ -16,8 +16,8 @@ export interface ValueInput {
   type?: string | undefined;
   secret: boolean;
   description?: string | undefined;
-  /** The value it starts with when the configuration gives none: the flow's default. */
-  text?: string | undefined;
+  /** The flow's own default: what an emptied value runs with (AFS-305). */
+  flowDefault?: string | undefined;
 }
 
 const takes = (max: number) => (max === 1 ? 'exactly one host' : `up to ${max} hosts`);
@@ -116,7 +116,8 @@ export function ActionValues({
       setTyped(next);
       if (problems[i.name]) setProblems({ ...problems, [i.name]: '' });
     };
-    const fallback = i.text ? `The flow's default when empty: ${i.text}.` : undefined;
+    // AFS-305: the flow's own default, not the configuration's start value (which this changes).
+    const fallback = i.flowDefault ? `The flow's default when empty: ${i.flowDefault}.` : undefined;
     const hint = [i.description, fallback].filter(Boolean).join(' ') || undefined;
     const label = (
       <>
@@ -148,7 +149,7 @@ export function ActionValues({
               autoComplete="off"
               spellCheck={false}
               value={value}
-              placeholder={i.text || undefined}
+              placeholder={i.flowDefault || undefined}
               onChange={(e) => set(e.target.value)}
             />
           )
@@ -203,7 +204,7 @@ export function ActionValues({
                     <code>{textOf(i)}</code>
                   ) : (
                     <span className="muted">
-                      {i.text ? `the flow's default: ${i.text}` : '(empty)'}
+                      {i.flowDefault ? `the flow's default: ${i.flowDefault}` : '(empty)'}
                     </span>
                   )}
                 </dd>

@@ -816,6 +816,8 @@ export async function sinkFailed(
   error: string,
   now = new Date(),
   wait = true,
+  /** AFS-305: false for a destination that is off: its last error, but no failing spell. */
+  failing = true,
 ) {
   const row = wait
     ? await db.selectFrom('stream_sink').select('retries').where('id', '=', sink).executeTakeFirst()
@@ -826,7 +828,7 @@ export async function sinkFailed(
     .set((eb) => ({
       last_error: error.slice(0, 500),
       last_error_at: iso(now),
-      failing_since: eb.fn.coalesce('failing_since', eb.val(iso(now))),
+      ...(failing ? { failing_since: eb.fn.coalesce('failing_since', eb.val(iso(now))) } : {}),
       ...(wait
         ? { retries: failures, retry_at: iso(new Date(now.getTime() + retryDelayMs(failures))) }
         : {}),

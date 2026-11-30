@@ -284,6 +284,9 @@ export function RunAgainMenu({
   const sets = offer?.sets;
   const bad = sets?.notOk.length ?? 0;
   const pick = async (what: 'again' | 'change' | 'only' | 'debug') => {
+    // AFS-305: the item goes with the menu: the question gives the focus back to Run again ▾, not
+    // to the page's body (Escape on Only the N hosts' question left it there).
+    button.current?.focus();
     setOpen(false);
     if (what === 'again') {
       if (

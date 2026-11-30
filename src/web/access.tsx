@@ -201,12 +201,7 @@ export const throughWords = (through: string) =>
 const NO_INPUT = { principal: '', level: 'ro' as GrantLevel, project: '', flow: '' };
 
 /** AFS-273: the matrix's columns, as ADR-0039 names them (the levels' words are in their titles). */
-const COLUMN: Record<GrantLevel, string> = {
-  ro: 'Read',
-  operator: 'Operate',
-  rw: 'Edit',
-  approve: 'Approve',
-};
+const COLUMN: Record<GrantLevel, string> = LEVEL_NAME;
 
 type MarkKind = 'given' | 'group' | 'higher' | 'none';
 

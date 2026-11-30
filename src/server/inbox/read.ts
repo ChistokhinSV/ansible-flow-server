@@ -70,6 +70,29 @@ export async function markRead(
   });
 }
 
+/**
+ * AFS-305: Undo of a Mark read: the items are the person's unread again. Only their own reading
+ * goes: what they may see is not checked again, since a row of theirs says nothing else.
+ */
+export async function markUnread(
+  db: Db,
+  user: string,
+  items: { kind: string; id: string }[],
+): Promise<number> {
+  let n = 0;
+  for (const item of items) {
+    if (!isReadable(item.kind)) continue;
+    const gone = await db
+      .deleteFrom('inbox_read')
+      .where('user_id', '=', user)
+      .where('kind', '=', item.kind)
+      .where('item_id', '=', item.id)
+      .executeTakeFirst();
+    n += Number(gone.numDeletedRows);
+  }
+  return n;
+}
+
 /** Failed runs leave the inbox after this many days; a read row is kept this much longer. */
 const FAILED_DAYS = 7;
 const KEEP_DAYS = 30;

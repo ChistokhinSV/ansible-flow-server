@@ -287,7 +287,12 @@ function ProviderForm({
             checked={!!d.enabled}
             onChange={(e) => set({ enabled: e.target.checked })}
           />{' '}
-          On the sign-in page
+          {/* AFS-305: what unticking does: the provider is off, not only left off the page. */}
+          People may sign in with it
+          <small className="muted">
+            {' '}
+            · off: nobody signs in with it, and it is not on the sign-in page
+          </small>
         </label>
         <MappingRows
           mappings={d.mappings ?? []}

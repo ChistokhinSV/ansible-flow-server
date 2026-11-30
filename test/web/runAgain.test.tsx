@@ -352,6 +352,20 @@ describe('Debug this failure, closed', () => {
   });
 });
 
+// AFS-305: no to Only the N hosts' question (Escape) leaves the focus on Run again, not the body.
+describe('Only the hosts that did not go well, answered no', () => {
+  it('gives the focus back to Run again', async () => {
+    vi.spyOn(window, 'confirm').mockImplementation(() => false);
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    await screen.findByText(offer.line as string);
+    fireEvent.click(within(await openMenu()).getByRole('menuitem', { name: /Only the 3 hosts/ }));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Run again ▾' }));
+    expect(posted).toEqual([]);
+  });
+});
+
 // AFS-256, AFS-257 (round 2 of the 1.2 exploration): the sets of real runs, as the server reads
 // the engine's records (test/fixtures/runs), and Run again of a debug run.
 describe('Run again ▾ of real runs', () => {

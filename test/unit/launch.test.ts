@@ -48,7 +48,7 @@ const fixture = (name: string) => readFileSync(join(__dirname, '../fixtures', na
 // The smallest flow, with two more inputs: a number, and one whose name looks like a secret.
 const PING = fixture('hello.flow.yaml').replace(
   '    devices:',
-  '    api_password:\n      type: string\n    retries:\n      type: integer\n    devices:',
+  '    api_password:\n      type: string\n    retries:\n      type: integer\n      default: 1\n    devices:',
 );
 const bytes = newKey();
 const key: MasterKey = { key: bytes, id: keyId(bytes), source: 'env' };
@@ -534,6 +534,12 @@ for (const [name, config] of databases) {
       expect(form.json().fields.map((f: { name: string }) => f.name)).toEqual(
         expect.arrayContaining(['devices', 'retries', 'api_password']),
       );
+      // AFS-305: the flow's own default beside the configuration's start value: what an emptied
+      // value runs with, not the value it starts with.
+      expect(form.json().fields.find((f: { name: string }) => f.name === 'retries')).toMatchObject({
+        text: '2',
+        flowDefault: '1',
+      });
 
       // Asking what would run: with a read-only token too, since nothing changes.
       const check = `/api/v1/launch-configs/${id}/check`;

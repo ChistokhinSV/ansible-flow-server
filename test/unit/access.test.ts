@@ -537,7 +537,7 @@ for (const [name, config] of databases) {
       expect(logged).toMatchObject({
         result: 'ok',
         object: { type: 'grant', id: given.json().id },
-        detail: { from: 'read only', to: 'read and write', workspace: given.json().workspace },
+        detail: { from: 'Read', to: 'Edit', workspace: given.json().workspace },
       });
       expect(await status('nina', 'GET', '/api/v1/workspaces/net')).toBe(200);
       expect(

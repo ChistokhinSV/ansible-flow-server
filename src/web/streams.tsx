@@ -424,7 +424,8 @@ function Health({ sink }: { sink: Sink }) {
   return (
     <>
       <span className={`badge ${tone}`}>{word}</span>
-      {st.failingSince && (
+      {/* AFS-305: "since" is how long it fails: never under off. */}
+      {sink.enabled && st.failingSince && (
         <div className="muted">
           since <Time at={st.failingSince} />
           {/* AFS-262: the stream.failing e-mail says the time in UTC: so does the page. */}

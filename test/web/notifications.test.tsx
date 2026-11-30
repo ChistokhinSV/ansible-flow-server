@@ -48,7 +48,8 @@ describe('the Notifications page', () => {
         status: 'failed',
         attempts: 6,
         lastError: 'HTTP 503: Service Unavailable',
-        createdAt: '2026-11-13T10:00:00.000Z',
+        // AFS-305: given up on within the day: that marks the tab.
+        createdAt: new Date(Date.now() - 3_600_000).toISOString(),
       },
     ];
     routes = {
@@ -154,6 +155,66 @@ describe('the Notifications page', () => {
     await waitFor(() => expect(within(row).getByText('being tried')).toBeTruthy());
     // Nothing is given up on any more: the mark goes.
     await waitFor(() => expect(screen.queryByRole('img', { name: 'needs a look' })).toBeNull());
+  });
+});
+
+// AFS-305 (round 1 of the 1.3 exploration): the log says it shows the newest 50 and brings older
+// ones; a message given up on long ago does not mark the tab; a test's result goes when what is
+// tested changes.
+describe('the Notifications page, round 1', () => {
+  const message = (n: number, more: object = {}) => ({
+    id: `d${n}`,
+    event: 'run.ended',
+    channel: 'email',
+    recipient: 'omar',
+    target: 'omar@example.net',
+    subject: `Run ${n} ended`,
+    status: 'sent',
+    attempts: 1,
+    createdAt: new Date(Date.UTC(2026, 10, 1, 0, 0, 0) + n * 60_000).toISOString(),
+    ...more,
+  });
+  it('says the log is the newest 50, shows older ones, and an old given-up message marks nothing', async () => {
+    const newest = Array.from({ length: 50 }, (_, i) => message(100 - i));
+    // The oldest of the first page was given up on, weeks ago.
+    newest[49] = message(51, { status: 'failed', lastError: 'HTTP 404' });
+    const older = [message(50), message(49)];
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /notifications/settings': () => ({ body: { webhookKey: false } }),
+      'GET /notifications?': () => ({ body: newest }),
+      [`GET /notifications?before=${encodeURIComponent(newest[49]?.createdAt as string)}`]: () => ({
+        body: older,
+      }),
+    };
+    render(<NotificationsPage tab="log" />);
+    const said = await screen.findByText(/^The newest 50 messages, newest first\./);
+    expect(screen.queryByRole('img', { name: 'needs a look' })).toBeNull();
+    fireEvent.click(within(said).getByRole('button', { name: 'Show older' }));
+    await screen.findByText('Run 49 ended');
+    expect(
+      (await screen.findByText(/^52 messages, newest first: all there are\./)).textContent,
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+  });
+
+  it('a test’s result goes when email or webhook is picked again', async () => {
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /notifications/settings': () => ({ body: { webhookKey: false } }),
+      'GET /notifications?': () => ({ body: [] }),
+      'POST /notifications/test': () => ({
+        body: message(1, { status: 'failed', lastError: 'No mail server' }),
+      }),
+    };
+    render(<NotificationsPage tab="settings" />);
+    const test = (await screen.findByRole('heading', { name: 'Test' })).closest(
+      'section',
+    ) as HTMLElement;
+    fireEvent.click(within(test).getByRole('button', { name: 'Send a test' }));
+    expect((await within(test).findByRole('status')).textContent).toMatch(/^Not sent to /);
+    fireEvent.change(within(test).getByLabelText('By'), { target: { value: 'webhook' } });
+    expect(within(test).queryByRole('status')).toBeNull();
   });
 });
 

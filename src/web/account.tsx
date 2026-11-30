@@ -98,7 +98,12 @@ export function Account({ me, tab }: { me: User; tab: 'profile' | 'tokens' }) {
   return (
     <>
       <PageHead
-        help="people-and-sign-in.md#access-tokens"
+        // AFS-305: each tab's own section of the guide (Profile opened the tokens').
+        help={
+          tab === 'tokens'
+            ? 'people-and-sign-in.md#access-tokens'
+            : 'people-and-sign-in.md#your-account'
+        }
         title="My account"
         lead={`${mine.name} (${mine.login})`}
       />

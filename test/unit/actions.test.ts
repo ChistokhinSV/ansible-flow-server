@@ -448,6 +448,12 @@ for (const [name, config] of databases) {
       );
       expect(form.body.configPage).toBeUndefined();
       expect(form.body.editPage).toBeUndefined();
+      // AFS-305: a check action's approval passes by itself: it does not say it waits.
+      const gatedSays = (
+        (await call('mia', 'GET', `/api/v1/actions/${gated}`)).body.happens as string[]
+      ).join(' ');
+      expect(gatedSays).toMatch(/passes by itself: a check run waits for nobody/);
+      expect(gatedSays).not.toMatch(/It waits at/);
       // AFS-207: a refusal says whom to ask.
       const refused = await call('rita', 'GET', `/api/v1/actions/${edge}`);
       expect(refused.status).toBe(403);
