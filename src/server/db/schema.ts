@@ -412,6 +412,8 @@ export interface RunTable {
   step_json: string | null;
   /** AFS-177: the step it is paused before now (its title); null while it is not paused. */
   step_paused: string | null;
+  /** AFS-310: 1 when it is paused after that step (a debug run's failure pause). */
+  step_paused_after: number | null;
   /**
    * AFS-214: a run of another run again: {id, number, hosts, count} as JSON (hosts: the set it
    * took, `all`, `not-ok`, `failed`, `unreachable`, `stopped` or `chosen`); null: launched.

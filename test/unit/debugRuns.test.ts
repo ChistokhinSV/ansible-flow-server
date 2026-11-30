@@ -808,3 +808,57 @@ describe('round 2 fixes', () => {
     await queue.cancel(run.id, 'wes');
   });
 });
+
+describe('round 3 fixes (AFS-310)', () => {
+  it('a failure pause is reported as paused after the step that failed, not before it', async () => {
+    const run = await going('wes');
+    await queue.setPaused(run.id, run.token, 'Apply motd role', true);
+    const got = (await app.inject({ url: `/api/v1/runs/${run.id}`, headers: as('wes') })).json();
+    expect(got.pausedAfter).toBe('Apply motd role');
+    expect(got.pausedBefore).toBeUndefined();
+    // Still a paused run to the lists.
+    expect((await queue.list({ state: 'paused' })).map((r) => r.id)).toContain(run.id);
+    // A pause before a step after it is "before" again.
+    await queue.setPaused(run.id, run.token, 'Read a few facts');
+    const next = await queue.get(run.id);
+    expect(next?.pausedBefore).toBe('Read a few facts');
+    expect(next?.pausedAfter).toBeUndefined();
+    await queue.finish(run.id, run.token, 'cancelled');
+  });
+
+  it('a pause point condition that cannot parse is refused with why, wherever it is sent', async () => {
+    const at = `/api/v1/projects/${project.id}/pause-points?path=${FILE}`;
+    const broken = { node: FACTS, condition: 'inventory_hostname ==' };
+    const put = await app.inject({
+      method: 'PUT',
+      url: at,
+      headers: as('wes'),
+      payload: { points: [broken] },
+    });
+    expect(put.statusCode).toBe(400);
+    expect(put.json().message).toBe(
+      "The pause point's condition does not parse: It ends with ==: something must follow it.",
+    );
+    // Not kept.
+    expect((await app.inject({ url: at, headers: as('wes') })).json().points).not.toContainEqual(
+      broken,
+    );
+    const open = await launch('wes', {
+      step: { debug: true, points: [{ node: FACTS, condition: 'inventory_hostname == ((' }] },
+    });
+    expect(open.statusCode).toBe(400);
+    expect(open.json().message).toContain('( is not closed');
+    const run = await going('wes');
+    driving.set(run.id, { paused: true, sent: [], asked: [] });
+    const sent = await post('wes', `/api/v1/runs/${run.id}/step`, { points: [broken] });
+    expect(sent.statusCode).toBe(400);
+    expect(driving.get(run.id)?.sent).toEqual([]);
+    // A condition that parses goes through.
+    const fine = { node: FACTS, condition: 'inventory_hostname == "fw-01" and vlan_id | int > 2' };
+    expect((await post('wes', `/api/v1/runs/${run.id}/step`, { points: [fine] })).statusCode).toBe(
+      202,
+    );
+    driving.delete(run.id);
+    await queue.finish(run.id, run.token, 'cancelled');
+  });
+});

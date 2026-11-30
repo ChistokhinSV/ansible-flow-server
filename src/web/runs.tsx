@@ -60,8 +60,12 @@ export const ACTIVE = ['queued', 'running', 'waiting'];
  * AFS-205: a run's state as the pages say it: a step-by-step run paused before a step is "paused"
  * (the API says `running`, with `pausedBefore`), not "running".
  */
-export const shownState = (run: { state: string; pausedBefore?: string | undefined }): string =>
-  run.state === 'running' && run.pausedBefore ? 'paused' : run.state;
+export const shownState = (run: {
+  state: string;
+  pausedBefore?: string | undefined;
+  pausedAfter?: string | undefined;
+}): string =>
+  run.state === 'running' && (run.pausedBefore || run.pausedAfter) ? 'paused' : run.state;
 /** AFS-143: a person as the pages show people: by name (the login on hover). */
 export const personOf = (p: { login: string; name?: string | undefined }) => p.name || p.login;
 /** How many runs the list asks for at once. */
@@ -244,8 +248,8 @@ export function RunList({
                     <span
                       className="badge"
                       title={
-                        run.pausedBefore
-                          ? `Paused at ${run.pausedBefore}: it goes on when someone says Step or Continue`
+                        run.pausedBefore || run.pausedAfter
+                          ? `Paused at ${run.pausedBefore ?? run.pausedAfter}: it goes on when someone says Step or Continue`
                           : run.step.debug
                             ? 'A debug run: pauses at its pause points and where a host fails'
                             : 'Pauses before its steps until someone says Step or Continue'
@@ -768,9 +772,11 @@ function standing(run: Run, pause?: { kind?: string }): string {
     case 'running':
       // AFS-205: "paused · before Push baseline", not how long it has gone. AFS-249: a debug run
       // paused where a host failed is after the step, as its reason line says.
-      return run.pausedBefore
-        ? `${pause?.kind === 'failure' ? 'after' : 'before'} ${run.pausedBefore}`
-        : `for ${span(from)}`;
+      return run.pausedAfter
+        ? `after ${run.pausedAfter}`
+        : run.pausedBefore
+          ? `${pause?.kind === 'failure' ? 'after' : 'before'} ${run.pausedBefore}`
+          : `for ${span(from)}`;
     case 'succeeded':
       return `in ${span(from, run.endedAt)}`;
     case 'failed':

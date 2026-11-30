@@ -51,7 +51,8 @@ export interface InboxItem {
   /** An approval: the step that asks, who launched the run, who may decide. */
   approval?: { gate: string; step: string; requestedBy: string; deciders?: string[] };
   /** A paused run: the step it waits before, and when it stops by itself. */
-  pause?: { before: string; stopsAt?: string };
+  /** `before`: the step's title; AFS-310: `after`, it waits after that step (it failed there). */
+  pause?: { before: string; after?: true; stopsAt?: string };
   /** A failed run: why, in words, and its hosts. */
   failure?: { error?: string; hosts?: { total: number; failed: number }; lost?: true };
   /** A draft the asker changed and nobody saved: whether the flow moved on since it began. */

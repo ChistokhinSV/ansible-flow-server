@@ -37,6 +37,7 @@ import { ApiError, api, type Run } from './api';
 import { ask } from './confirm';
 import { type ShownStep, stepKey, stepLine, stepName, stopsIn } from './stepBar';
 import { Icon, Time } from './ui';
+import { debugStopQuestion } from './viewerRuns';
 
 /** A masked value's reason in words (never its size). */
 export const MASK_WORDS: Record<MaskKind, string> = {
@@ -61,6 +62,17 @@ export interface ReasonContext {
   hosts?: readonly string[];
   /** AFS-249: the pause point's "after N arrivals". */
   hits?: number;
+}
+
+/** AFS-310: the first sentence of an explanation, without its asides, at most `room` characters. */
+export function briefly(text: string, room = 90): string {
+  const first = (text.split(/(?<=[.!?])\s/)[0] ?? text)
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/[.!?]$/, '')
+    .trim();
+  if (first.length <= room) return first;
+  const cut = first.slice(0, room - 1);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > room / 2 ? cut.lastIndexOf(' ') : cut.length)}…`;
 }
 
 /**
@@ -98,8 +110,12 @@ export function reasonLine(
   const where =
     pause.kind === 'failure' ? `Paused after ${title}: ${why}` : `Paused before ${title} · ${why}`;
   // AFS-304: a failure pause that cannot be retried says why here, not only in Retry's tooltip.
+  // AFS-310: briefly (its first sentence, without the asides), so the line stays one line; the
+  // whole of it is the line's tooltip and Retry's.
   const noRetry =
-    pause.kind === 'failure' && pause.retryRefused ? ` · no Retry: ${pause.retryRefused}` : '';
+    pause.kind === 'failure' && pause.retryRefused
+      ? ` · no Retry: ${briefly(pause.retryRefused)}`
+      : '';
   return `${where}${noRetry} · stops by itself in ${stopsIn(pause, nowMs)}`;
 }
 
@@ -675,7 +691,8 @@ export function useDebugSession({
     consoleKept.set(keptKey, next);
     setKept(next);
   };
-  const title = pause ? run.pausedBefore || stepName(pause.play) : '';
+  // AFS-310: a failure pause's record names the step as pausedAfter (a server before it: before).
+  const title = pause ? run.pausedBefore || run.pausedAfter || stepName(pause.play) : '';
   // AFS-249: the hosts each step's pauses held: after a Retry the run names only the retried
   // hosts, but the others still wait there.
   const held = useRef(new Map<string, string[]>());
@@ -804,7 +821,11 @@ export function useDebugSession({
       command === 'stop' &&
       !mayDrive &&
       !(await ask(
-        `Stop ${launcher}'s debug run #${run.number}? ${pause ? `It is paused ${pause.kind === 'failure' ? 'after' : 'before'} ${title}: its hosts stop there` : 'It stops before its next step'} and it cannot go on.`,
+        debugStopQuestion({
+          launcher,
+          number: run.number,
+          pause: pause ? { after: pause.kind === 'failure', step: title } : undefined,
+        }),
         { yes: 'Stop the run', danger: true },
       ))
     )
@@ -1243,7 +1264,8 @@ export function ConsoleView({ s }: { s: DebugSession }) {
             value={s.expr}
             onChange={(e) => s.setExpr(e.target.value)}
             onKeyDown={onKey}
-            placeholder="A Jinja expression: Enter evaluates, Shift+Enter a new line"
+            // AFS-310: short enough for the panel at 1024 px; Shift+Enter is in the title.
+            placeholder="A Jinja expression (Enter evaluates)"
             aria-label="Jinja expression to evaluate"
             aria-keyshortcuts="Enter Control+Enter"
             title="Enter evaluates, Shift+Enter is a new line. Read-only: lookups are refused, 2 s at most"

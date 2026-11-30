@@ -37,6 +37,7 @@ import { editDraft, openWebLink } from './viewerDraft';
 import { askName, askYes, chooseConfig, launcher } from './viewerLaunch';
 import { type PastFacts, showPast } from './viewerPast';
 import {
+  canvasStopQuestion,
   followRunPoints,
   going,
   pastRunOf,
@@ -44,7 +45,6 @@ import {
   runnerOf,
   runToShow,
   stepTitle,
-  stopQuestion,
   watchesOnly,
   whoDebugs,
   whoGoesOn,
@@ -836,8 +836,12 @@ async function start(): Promise<void> {
         body: JSON.stringify({ points, ...(nextFailures ? { failures: nextFailures } : {}) }),
       },
     )
-      .then((reply) => {
-        if (!reply.ok) throw new Error(answerWords(reply.status));
+      .then(async (reply) => {
+        // AFS-310: the server says why (a condition that does not parse), and the point goes back.
+        if (!reply.ok)
+          return undo(
+            (await reply.json().catch(() => undefined))?.message ?? 'The pause point was not kept',
+          );
         // The run shown, when it is a step-by-step run this person drives.
         const id = shown;
         const record = known.find((r) => r.id === id);
@@ -1002,20 +1006,20 @@ async function start(): Promise<void> {
             const id = shown;
             if (!id) return;
             void (async () => {
-              // AFS-185: a real run asks first, as Launch and Run again do.
-              const record =
-                known.find((r) => r.id === id) ??
-                ((await get(`/api/v1/runs/${encodeURIComponent(id)}`).catch(() => undefined))
-                  ?.data as RunRecord | undefined);
-              if (record?.mode === 'real') {
-                const step = stepTitle(flow.data.snapshot?.doc, lastRunning);
-                const question = stopQuestion({
-                  number: record.number,
-                  state: record.state,
-                  ...(step ? { step } : {}),
-                });
-                if (!(await askYes(question, 'Stop the run'))) return;
-              }
+              // AFS-185: a real run asks first, as Launch and Run again do. AFS-310: someone
+              // else's debug run asks as its page's Stop does: the record read now says whose and
+              // where it is paused (the list's copy may be a while old).
+              const fresh = (await get(`/api/v1/runs/${encodeURIComponent(id)}`).catch(
+                () => undefined,
+              )) as { ok?: boolean; data?: RunRecord } | undefined;
+              const record = fresh?.ok ? fresh.data : known.find((r) => r.id === id);
+              const question = canvasStopQuestion(record, {
+                me: runId ? undefined : await meAsked,
+                runPage: !!runId,
+                drives: stepping,
+                step: stepTitle(flow.data.snapshot?.doc, lastRunning),
+              });
+              if (question && !(await askYes(question, 'Stop the run'))) return;
               const reply = await fetch(`/api/v1/runs/${encodeURIComponent(id)}/cancel`, {
                 method: 'POST',
                 credentials: 'same-origin',

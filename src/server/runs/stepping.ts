@@ -16,6 +16,7 @@
 // its lease; a pause nobody answers stops the run by itself (AFS_RUN_STEP_TIMEOUT_MINUTES).
 // AFS-179 (ADR-0038 §1): a debug run is driven and looked into only by the person who launched it
 // and administrators; others watching see the pause and its reason (Stop stays an operator's).
+
 import {
   type FailureFilters,
   type InspectAnswer,
@@ -36,6 +37,7 @@ import type { SessionUser } from '../auth/sessions';
 import type { Schema } from '../db/schema';
 import type { StepAsked, StepRequest } from '../launch/prepare';
 import { getWorkspace } from '../projects/store';
+import { pointsProblem } from './condition';
 import { debugKept } from './debugStore';
 
 export type { StepRequest };
@@ -109,6 +111,9 @@ export function stepAsked(
   const every = asked.every ?? points.length === 0;
   if (!every && points.length === 0)
     return { error: 'A step-by-step run pauses before every step or at pause points: name some' };
+  // AFS-310: a condition that cannot parse never pauses: refused before the run starts.
+  const broken = asked.debug ? pointsProblem(points) : undefined;
+  if (broken) return { error: broken };
   const minutes = asked.timeoutMinutes ?? maxMinutes;
   if (minutes > maxMinutes)
     return {
@@ -332,6 +337,9 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
           error: 'invalid',
           message: 'Say a command (step, continue, pause, stop, retry)',
         });
+      // AFS-310: a condition that cannot parse is refused, not sent to the run to never match.
+      const broken = pointsProblem(points);
+      if (broken) return reply.code(400).send({ error: 'invalid', message: broken });
       // The log says what was asked: the command, or "points" for new pause points alone.
       request.auditDetail = { command: command ?? (points ? 'points' : 'failures') };
       const run = await queue.get(request.params.id);
@@ -366,7 +374,7 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
         );
         // AFS-205: Step, Continue and Stop answer the pause: the run is not paused any more
         // (its record says so a moment later), so the reply does not say it is.
-        const { pausedBefore: _was, ...going } = run;
+        const { pausedBefore: _was, pausedAfter: _after, ...going } = run;
         const answered =
           command === 'step' || command === 'continue' || command === 'stop' || command === 'retry';
         return reply
@@ -501,6 +509,9 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
       const me = signedIn(request, reply);
       if (!me) return reply;
       const points = normalPoints(request.body.points);
+      // AFS-310: a condition that cannot parse is refused, not kept to never match.
+      const broken = pointsProblem(points);
+      if (broken) return reply.code(400).send({ error: 'invalid', message: broken });
       // AFS-179: the failure filters are kept beside them; none sent: as they were.
       const failures =
         request.body.failures ??

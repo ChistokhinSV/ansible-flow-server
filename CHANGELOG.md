@@ -104,6 +104,15 @@ Carries Ansible Flow Designer 1.3.0-rc.2.
 - A failure pause where Retry is not offered said why only in Retry's tooltip; the status line says it.
 - Run › Debug… with several launch configurations asked "Which launch configuration?"; it asks which to debug with.
 - The Save dialog said "changed 3 wires" for one step put in; it says the wires around that step changed.
+- The flow page: someone who may stop another person's paused debug run is asked first, as on the run's page ("Stop Dana Whitfield's debug run #37? It is paused after Apply motd role…"), before the canvas's Stop ends it.
+- The flow page names who drives a debug run you watch and where it waits, at every width, with a link to the run's page.
+- The run's page: someone who watches a debug run without Stop no longer gets the canvas's own failure bar repeating the status line.
+- The debugger after a run ends on the flow page: the empty side bar folds, and the canvas no longer adds its own "Stopped" beside Restart.
+- The debugger between 861 and 1100 px wide: the side bar stays folded at a pause, as it starts, so the canvas keeps its room; Ctrl+B opens it.
+- A pause point's condition that cannot be a Jinja expression (an operator with nothing after it, an unclosed bracket or quote) is refused with why, and the point goes back as it was; it is not kept or sent to the run.
+- The API and MCP: a debug run paused where a step failed says `pausedAfter` with that step, not `pausedBefore`; the inbox says "paused after" it too.
+- The debugger: a long Watch value scrolls in its row, so Hosts and Pause points stay in sight; at a failure pause that cannot be retried, the status line gives the reason in a few words (the whole on hover); the Debug Console's prompt fits the panel at 1024 px.
+- The Save dialog and the draft's activity say "renamed Validate to Validate (e4 test)" for a step renamed, not "changed the name of" the new name.
 
 ## 1.2.0 — A debugger, secret providers, event streaming, and pages arranged as an inbox and a workbench
 

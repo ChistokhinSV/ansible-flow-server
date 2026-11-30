@@ -951,7 +951,10 @@ export class Executor implements Stepper {
       let agentFailure: string | undefined;
       /** Runs one playbook of the flow: the whole flow, or one of its segments (AFS-28). */
       /** AFS-177: a step-by-step run's pause, as the run goes: kept in its record and its output. */
-      const notePause = (pause: { node: string; id?: string } | undefined, view: RunView) => {
+      const notePause = (
+        pause: { node: string; id?: string; kind?: string } | undefined,
+        view: RunView,
+      ) => {
         // AFS-179: a new pause at the same step (a debug run's failure pause after its pause
         // point, or after a Retry) is a new pause: its view is kept too.
         if (pause?.node === pausedAt?.node && pause?.id === pausedAt?.id) return;
@@ -966,7 +969,7 @@ export class Executor implements Stepper {
         // AFS-205: the record changes both ways (paused, and going on after Step or Continue),
         // so the pages stop saying "Paused before" once it goes on.
         void queue
-          .setPaused(r.id, token, pausedAt?.title ?? null)
+          .setPaused(r.id, token, pausedAt?.title ?? null, pause?.kind === 'failure')
           .catch(() => undefined)
           .then(() => this.deps.hub?.publish(r.id, { kind: 'state' }));
         // What the run did so far is in its record while it waits: a server that goes away

@@ -698,6 +698,8 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
             mode: x.mode,
             // AFS-205: a step-by-step run paused before a step: which.
             ...(x.pausedBefore ? { pausedBefore: x.pausedBefore } : {}),
+            // AFS-310: a debug run paused where a step failed waits after it.
+            ...(x.pausedAfter ? { pausedAfter: x.pausedAfter } : {}),
             by: (x.requestedBy as { login: string }).login,
             createdAt: x.createdAt,
             ...(x.endedAt ? { endedAt: x.endedAt } : {}),

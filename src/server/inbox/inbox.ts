@@ -156,6 +156,7 @@ export async function inboxFor(
     'state',
     'step_json',
     'step_paused',
+    'step_paused_after',
     'created_at',
   ] as const;
   const runOf = (
@@ -251,12 +252,14 @@ export async function inboxFor(
       kind: 'paused',
       id: r.id,
       ...reached.place,
-      title: `Your run ${r.flow_name} #${r.number} is paused before ${r.step_paused}`,
+      // AFS-310: a debug run's failure pause waits after the step that failed.
+      title: `Your run ${r.flow_name} #${r.number} is paused ${r.step_paused_after ? 'after' : 'before'} ${r.step_paused}`,
       since: pause?.since ?? r.created_at,
       verbs: operator ? ['open', 'step', 'continue'] : ['open'],
       run: runOf(r, reached.asRunner),
       pause: {
         before: r.step_paused ?? '',
+        ...(r.step_paused_after ? { after: true as const } : {}),
         ...(pause?.stopsAt ? { stopsAt: pause.stopsAt } : {}),
       },
     });
