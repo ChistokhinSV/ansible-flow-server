@@ -227,4 +227,33 @@ describe("the draft's frame", () => {
       }),
     );
   });
+  it('offers Save to Library only to who may write a library, and hands the ask to the page (AFS-202)', async () => {
+    const answer = (projects: unknown[]) =>
+      vi.stubGlobal('fetch', async (url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () => (url.endsWith('/library/subflows') ? { subflows: [], projects } : {}),
+      }));
+    const told: unknown[] = [];
+    const parent = { postMessage: (m: unknown) => told.push(m) };
+    vi.stubGlobal('parent', parent);
+    const configs = async (projects: unknown[]) => {
+      answer(projects);
+      const root = document.createElement('div');
+      document.body.append(root);
+      editDraft({ root, draft: 'd1', me: 'dana', theme: 'dark', stateKey: 'k' });
+      const heard: Record<string, unknown>[] = [];
+      transport?.subscribe?.((m) => heard.push(m));
+      transport?.post({ type: 'ready' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      transport?.post({ type: 'saveToLibrary', node: 'n4' });
+      return heard.filter((m) => m.type === 'config');
+    };
+    const reader = await configs([{ workspace: 'platform', project: 'patterns', mayWrite: false }]);
+    expect(reader.some((c) => c.saveToLibrary)).toBe(false);
+    expect(told).not.toContainEqual({ type: 'afs-draft-save-to-library', node: 'n4' });
+    const writer = await configs([{ workspace: 'platform', project: 'patterns', mayWrite: true }]);
+    expect(writer.at(-1)).toMatchObject({ saveToLibrary: true });
+    expect(told).toContainEqual({ type: 'afs-draft-save-to-library', node: 'n4' });
+  });
 });

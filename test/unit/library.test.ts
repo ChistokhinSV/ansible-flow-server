@@ -105,7 +105,7 @@ describe('the flow library', () => {
 
     // AFS-289: the library projects are listed too (one with no subflow would be the only sign).
     expect((await call(dana, 'GET', '/api/v1/library/subflows')).json().projects).toEqual([
-      { workspace: 'platform', project: 'patterns', name: 'Patterns' },
+      { workspace: 'platform', project: 'patterns', name: 'Patterns', mayWrite: true },
     ]);
 
     // Omar may not read the platform workspace: the library is not his to see.

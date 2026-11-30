@@ -26,6 +26,7 @@ import { Link, navigate, useSearch } from './router';
 import { tellFrame, useFrameAsked, useFrameForward, useRunFeed } from './runFeed';
 import { ACTIVE, hostLines, personOf, RunStatusWords, RunWords, shownState } from './runs';
 import { useSaveKey } from './saveKey';
+import { SaveToLibrary } from './saveToLibrary';
 import { StartFrom, type StartWhat } from './startFrom';
 import type { ThemeChoice } from './theme';
 import {
@@ -184,6 +185,8 @@ export function FlowPage({
   // biome-ignore lint/correctness/useExhaustiveDependencies: on another commit only
   useEffect(() => setSaid(undefined), [at]);
   const [inserting, setInserting] = useState<{ level?: string; at?: { x: number; y: number } }>();
+  // AFS-202: the subflow Save to Library… was asked for (its id).
+  const [savingToLibrary, setSavingToLibrary] = useState<string>();
   const [starting, setStarting] = useState<StartWhat>();
   // AFS-79: the draft changed (an insert here, an edit by anyone): the library copies are read again.
   const [changed, setChanged] = useState(0);
@@ -310,6 +313,7 @@ export function FlowPage({
         coAuthors?: string[];
         unsent?: boolean;
         id?: string;
+        node?: string;
       } | null;
       if (data?.type === 'afs-flow-shown' && data.commit) setShown(data.commit);
       if (data?.type === 'afs-flow-runs') reloadRuns.current();
@@ -370,6 +374,8 @@ export function FlowPage({
       if (data?.type === 'afs-draft-start-from' && data.what) setStarting(data.what as StartWhat);
       if (data?.type === 'afs-draft-insert-shared')
         setInserting({ level: data.level ?? 'root', ...(data.at ? { at: data.at } : {}) });
+      // AFS-202: Save to Library… on a subflow opens the page's dialog.
+      if (data?.type === 'afs-draft-save-to-library' && data.node) setSavingToLibrary(data.node);
     };
     window.addEventListener('message', heard);
     return () => window.removeEventListener('message', heard);
@@ -880,6 +886,19 @@ export function FlowPage({
               what={starting}
               onDone={(words) => {
                 setStarting(undefined);
+                if (words) {
+                  setSaid(words);
+                  setChanged((n) => n + 1);
+                }
+              }}
+            />
+          ) : null}
+          {editing && savingToLibrary ? (
+            <SaveToLibrary
+              draft={editing}
+              node={savingToLibrary}
+              onDone={(words) => {
+                setSavingToLibrary(undefined);
                 if (words) {
                   setSaid(words);
                   setChanged((n) => n + 1);

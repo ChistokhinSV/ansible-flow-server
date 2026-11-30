@@ -22,6 +22,7 @@ import { registerInbox } from './inbox/routes';
 import { registerInventory } from './inventory/routes';
 import { LaunchConfigs } from './launch/configs';
 import { type InventoryReader, registerLaunch } from './launch/routes';
+import { registerLibrarySave } from './library/routes';
 import type { Logger } from './log';
 import { registerMcp } from './mcp/routes';
 import { type ServerMeta, serverMeta } from './meta';
@@ -220,6 +221,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       db: deps.database.db,
       ...(deps.catalog ? { catalog: deps.catalog } : {}),
       roles: new RepoRoles(deps.projects.git),
+      drafts,
+    });
+    // AFS-202: a subflow of a draft saved to a library project, and made the library's copy.
+    registerLibrarySave(app, {
+      db: deps.database.db,
+      git: deps.projects.git,
+      sync: deps.projects.sync,
       drafts,
     });
     // AFS-126: an empty flow starts from a sample, a playbook or an AWX template.

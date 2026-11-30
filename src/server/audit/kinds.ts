@@ -30,6 +30,7 @@ export const AUDIT_KINDS: Record<string, string> = {
   'ldap-directory': 'directories',
   'secret-provider': 'secret providers',
   'master-key': 'master key',
+  library: 'the flow library',
   audit: 'audit log exports',
 };
 
@@ -81,6 +82,7 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'ldap-directory.create': 'added a directory',
   'ldap-directory.delete': 'deleted a directory',
   'ldap-directory.sync': 'read a directory again',
+  'library.save': 'saved a subflow to a library',
   'master-key.rotate': 'rotated the master key',
   'notification.retry': 'sent a notification again',
   'notification.smtp-clear': 'cleared the mail server',

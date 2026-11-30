@@ -401,7 +401,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     'server',
   )(
-    "The subflows the server's library projects offer, of the libraries whose workspace you may read: source (afs://…), title, flow, version and commit; and `projects`, those library projects, also one that offers no subflow yet",
+    "The subflows the server's library projects offer, of the libraries whose workspace you may read: source (afs://…), title, flow, version and commit; and `projects`, those library projects, also one that offers no subflow yet, with `mayWrite` where you may save a subflow to it (rw on its workspace)",
     json(ANSWERS.librarySubflows),
   ),
   'GET /api/v1/library/subflow': S(
@@ -452,6 +452,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     P,
   )(
     "Change the inventory: the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var with `where`, remove_var), all or none, at `base`, as one commit by you (`create` makes a new YAML inventory first). With `preview`: the diff per file (masked), the lines saying each change and the inventory as it would be; nothing is written. 409 when the branch changed the same files since `base`; 422 with the reason for an op that cannot be done (`choose`: the files a new group could go to)",
+  ),
+  // AFS-202 (ADR-0040 §2): Save to Library.
+  'POST /api/v1/drafts/:id/save-to-library': S(
+    'Library',
+    'signed in',
+    D,
+  )(
+    "Save a subflow of the draft (`node`: its id) to a library project (`library`: `<workspace>/<project>`, rw on its workspace) as the flow `flows/<key>/<key>.flow.yaml`: its inputs and outputs become the flow's, and steps that run this repository's playbooks or roles are drafts there. One commit by you in the library project; with `link` (the default), the draft's subflow becomes the library's copy, pinned to that version and commit (an edit of the draft, taken back with undo). With `preview`: the file, version, contract, needs and whether the key is taken; nothing is written. 409 when the key is taken and `replace` is not set (a replace makes the next version); 403 without rw on the library's workspace",
   ),
   'GET /api/v1/projects/:id/drafts': S(
     'Editing',
@@ -1428,6 +1436,7 @@ const NEEDS: Record<string, Who> = {
   'POST /api/v1/drafts/:id/here': 'ro',
   'POST /api/v1/drafts/:id/flushed': 'ro',
   'POST /api/v1/drafts/:id/save': 'rw',
+  'POST /api/v1/drafts/:id/save-to-library': 'rw',
   'DELETE /api/v1/drafts/:id': 'rw',
   'POST /api/v1/projects/:id/drafts/restore': 'rw',
   'GET /api/v1/drafts/:id/summary': 'ro',

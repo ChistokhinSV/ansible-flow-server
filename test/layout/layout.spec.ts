@@ -711,3 +711,40 @@ for (const width of [390, 1024, 1440] as const)
     });
     expect([...new Set(found)], `the inventory at ${width}px`).toEqual([]);
   });
+
+// AFS-202: the Save to Library dialog over the flow being edited, at phone, laptop and desktop
+// widths: all of it in the window, nothing off its side. The canvas's Save to Library… is played
+// by its message to the page, for the subflow the library offers (the same node in this flow).
+for (const width of [390, 1024, 1440] as const)
+  test(`library: the Save to Library dialog at ${width}px`, async ({ page }, info) => {
+    const height = width < 768 ? 844 : 900;
+    await page.setViewportSize({ width, height });
+    await page.goto(stack.base + (stack.pages?.libraryEdit ?? '/'));
+    await expect(page.getByRole('button', { name: 'Stop editing' })).toBeVisible({
+      timeout: 45_000,
+    });
+    await page.evaluate(async () => {
+      const listed = await (await fetch('/api/v1/library/subflows')).json();
+      const from = listed.subflows.find((s: { path: string }) => s.path === 'precheck').from;
+      const one = await (
+        await fetch(`/api/v1/library/subflow?from=${encodeURIComponent(from)}`)
+      ).json();
+      window.postMessage({ type: 'afs-draft-save-to-library', node: one.node.id }, location.origin);
+    });
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText(/^File: /)).toBeVisible({ timeout: 45_000 });
+    await page.waitForTimeout(300);
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({
+        path: join(shots, `${info.project.name}-${width}-library-save.png`),
+      });
+    }
+    const found = await page.evaluate(look);
+    const box = await dialog.boundingBox();
+    if (!box || box.x < 0 || box.y < 0 || box.x + box.width > width || box.y + box.height > height)
+      found.push(`the dialog is not all in the window: ${JSON.stringify(box)}`);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect(found, `the Save to Library dialog at ${width}px`).toEqual([]);
+  });

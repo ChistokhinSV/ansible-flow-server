@@ -154,6 +154,13 @@ async function seed(
     name: LONG,
     sample: 'hello',
   });
+  // AFS-202: a library project whose flow has subflows, for the Save to Library dialog.
+  const patterns = await call('POST', '/workspaces/network/projects', {
+    key: 'patterns',
+    name: 'Network patterns',
+    sample: 'firewall-upgrade',
+  });
+  await call('PATCH', `/projects/${patterns.id}`, { library: true });
   await call('POST', '/workspaces/network/credentials', {
     name: `${LONG}-ssh-key`.slice(0, 100),
     kind: 'login',
@@ -522,6 +529,9 @@ async function seed(
     actionLink: `/a/${edgeConfig.id}?site=Berlin`,
     // AFS-225: the Inventory tab, a host picked (its variables, a masked one, where each is).
     inventory: '/w/network/edge/inventory?inventory=inventories/lab.yml',
+    // AFS-202: a flow of a library project, edited (its subflows may be saved to the library).
+    libraryEdit:
+      '/w/network/patterns/flow/flows/firewall-upgrade/firewall-upgrade.flow.yaml?edit=1',
   };
 }
 

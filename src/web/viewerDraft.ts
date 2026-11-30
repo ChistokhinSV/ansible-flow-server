@@ -62,7 +62,9 @@ export type DraftNotice =
   /** AFS-79: Insert Shared Subflow… on the canvas: the page picks from the library. */
   | { type: 'afs-draft-insert-shared'; level: string; at?: { x: number; y: number } }
   /** AFS-126: the empty canvas's Import / Open Sample: the page picks what to start from. */
-  | { type: 'afs-draft-start-from'; what: 'sample' | 'playbooks' | 'awx' };
+  | { type: 'afs-draft-start-from'; what: 'sample' | 'playbooks' | 'awx' }
+  /** AFS-202: Save to Library… on a subflow: the page opens its own dialog. */
+  | { type: 'afs-draft-save-to-library'; node: string };
 
 /**
  * AFS-126: Get Started on the empty canvas: the guide. AFS-155: its walkthrough of a first flow in
@@ -203,6 +205,11 @@ export function editDraft(options: {
    * workspace), told to the designer with its settings: its Approvers field names them.
    */
   let implied: string[] | undefined;
+  /**
+   * AFS-202: Save to Library… on subflows (designer config.saveToLibrary), for who may write to a
+   * library project (rw on its workspace). An older designer ignores the flag.
+   */
+  let saveToLibrary = false;
   // AFS-136: a draft does not run (runs use saved commits): no Run buttons while editing.
   const sendConfig = () =>
     send({
@@ -210,7 +217,17 @@ export function editDraft(options: {
       testMode: false,
       embed: { mayRun: false, words: 'server' },
       ...(implied ? { impliedApprovers: implied } : {}),
+      ...(saveToLibrary ? { saveToLibrary: true } : {}),
     } as HostMessage);
+  void json('GET', '/api/v1/library/subflows').then(
+    (r) => {
+      const projects = (r.data?.projects ?? []) as { mayWrite?: boolean }[];
+      if (!r.ok || !projects.some((p) => p.mayWrite)) return;
+      saveToLibrary = true;
+      if (ready) sendConfig();
+    },
+    () => undefined,
+  );
   const withVars = (snapshot: NonNullable<Edit['snapshot']>) =>
     (vars ? vars.snapshot(snapshot as never) : snapshot) as unknown;
   const show = (snapshot: Edit['snapshot']) => {
@@ -416,6 +433,13 @@ export function editDraft(options: {
     transport: {
       hostName: 'Ansible Flow Server',
       post(message: WebviewMessage) {
+        // AFS-202: typed loosely, so this builds against a designer that does not send it.
+        const asked = message as unknown as { type: string; node?: string };
+        if (asked.type === 'saveToLibrary') {
+          if (saveToLibrary && asked.node)
+            tellPage({ type: 'afs-draft-save-to-library', node: asked.node });
+          return;
+        }
         switch (message.type) {
           case 'ready':
             ready = true;

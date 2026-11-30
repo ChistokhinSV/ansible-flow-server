@@ -6799,3 +6799,95 @@ button.account-button > .icon {
   min-height: 24px;
   padding: 0 8px;
 }
+
+/* === AFS-202: Save to Library…, the page's dialog (.lib-) ===================================== */
+dialog.lib-dialog {
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  font-size: 13px;
+}
+dialog.lib-dialog h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.lib-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.lib-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.lib-field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  font-size: 13px;
+}
+.lib-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+.lib-name {
+  flex: 2 1 14rem;
+}
+.lib-key {
+  flex: 1 1 10rem;
+}
+.lib-key input {
+  font-family: var(--mono, monospace);
+}
+.lib-file,
+.lib-contract {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.lib-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.lib-needs p,
+.lib-reads p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.lib-needs p + p,
+.lib-reads p + p {
+  margin-top: 4px;
+}
+.lib-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lib-note {
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg);
+  border-radius: 4px;
+}
+.lib-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 4px 0 0;
+}
+.lib-actions button {
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.lib-hint {
+  margin-top: -6px;
+}
