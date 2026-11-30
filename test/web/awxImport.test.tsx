@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   inventoryChoices,
   inventoryValue,
+  inventoryWait,
   scheduleWords,
   unpickedInventories,
 } from '../../src/web/awxImport';
@@ -38,6 +39,19 @@ describe('AWX import words', () => {
       awx: ['Lab'],
       pickable: false,
     });
+  });
+
+  // AFS-315: a failed read of the repository's inventories left only "Pick one" and Import on; the
+  // server then refused an import that named no inventory.
+  it('waits while the inventories are read, and when their read failed (AFS-315)', () => {
+    const items = [{ inventory: { awx: 'Lab', why: 'pick one' } }];
+    const none = { awx: [], pickable: false };
+    expect(inventoryWait(items, none, { error: 'The server did not answer' })).toBe('failed');
+    expect(inventoryWait(items, none, {})).toBe('reading');
+    expect(inventoryWait(items, { awx: ['Lab'], pickable: true }, { data: {} })).toBe('pick');
+    expect(inventoryWait(items, none, { data: {} })).toBeUndefined();
+    // No template maps an inventory: the read does not hold Import back.
+    expect(inventoryWait([{}], none, { error: 'The server did not answer' })).toBeUndefined();
   });
 
   it('says a schedule as the server runs it, or why not', () => {

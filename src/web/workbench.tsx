@@ -759,7 +759,14 @@ export function DebugWorkbench({
       </div>
       {active && (
         <div className="wb-status" data-debug-status>
-          <div className="debug-reason" role="status" aria-live="polite" data-debug-reason>
+          <div
+            className="debug-reason"
+            role="status"
+            aria-live="polite"
+            data-debug-reason
+            // AFS-315: where the focus goes when a Stop ends the run and takes its button away.
+            tabIndex={-1}
+          >
             {status}
           </div>
           {statusExtra}

@@ -102,7 +102,9 @@ Queued runs execute up to `AFS_MAX_RUNS` (default `4`) across the server and
   the worker's next lease heartbeat), recording who stopped it and during which step. Runs exceeding
   `AFS_RUN_TIMEOUT_MINUTES` (`240`) stop automatically. Stop sits in the bar above the run's canvas
   at every width; on a phone (860 px wide or less) it is the red square icon in that bar. A real
-  run asks first; once pressed, it reads "Stopping" until the run ends.
+  run asks first; once pressed, it reads "Stopping" until the run ends. A Stop that ends the run at
+  once (a run waiting at an approval, a check or debug run) takes its button away: the keyboard's
+  focus goes to the status line under the canvas, which says how the run ended.
 
 ### How each host went
 

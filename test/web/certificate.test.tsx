@@ -152,8 +152,9 @@ describe('the Server certificate page', () => {
         .getAllByRole('listitem')
         .map((li) => li.textContent),
     ).toEqual([
-      'The private key does not belong to this certificate',
-      'The certificate is not good for flows.example.net',
+      // AFS-315: each reason is a sentence, with its full stop.
+      'The private key does not belong to this certificate.',
+      'The certificate is not good for flows.example.net.',
     ]);
 
     fireEvent.change(within(install).getByLabelText('Certificate'), {

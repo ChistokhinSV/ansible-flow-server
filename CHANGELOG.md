@@ -34,6 +34,10 @@ Carries Ansible Flow Designer 1.3.0-rc.4.
 
 ### Fixed
 
+- A **Stop** that ends a run at once (a run waiting at an approval, a check or debug run) no longer drops the keyboard's focus to the top of the page: it goes to the status line that says how the run ended.
+- Import from AWX: when the page cannot read the repository's inventories, the preview says so and offers **Try again**, and **Import** waits; before, it offered only "Pick one" with nothing to pick, and the server refused the import.
+- The certificate page's reasons for refusing a certificate end with a full stop.
+- A workspace's **Credentials** table fits its box at 1024 px instead of scrolling a few pixels sideways.
 - Debugging: on a flow's page, **Stop** on the canvas for someone else's debug run asks every time, also on a slow server; before, some presses did nothing. When the run cannot be read it says so and stops nothing, and a press while the question is open brings it back.
 - Debugging: on a flow's page, someone watching another person's debug run at a failure no longer gets the canvas's failure bar and paused pill as well as the line above the canvas: the canvas keeps its room.
 - Debugging: a failed host's long error wraps in the canvas's side panel instead of running past its edge.
