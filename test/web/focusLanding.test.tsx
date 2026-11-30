@@ -1,7 +1,7 @@
 // AFS-312: `useFocusLanding` waits for a target that is still disabled (Run on an action's page
 // while it works) and puts the focus on it once it is enabled, instead of giving up at once and
 // leaving the focus on the page's body.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { useFocusLanding } from '../../src/web/ui';
@@ -32,6 +32,21 @@ function Busy() {
   );
 }
 
+function Later() {
+  const land = useFocusLanding();
+  const tree = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button type="button" ref={tree}>
+        Tree
+      </button>
+      <button type="button" onClick={() => land(() => tree.current)}>
+        Discard
+      </button>
+    </>
+  );
+}
+
 afterEach(cleanup);
 
 describe('useFocusLanding', () => {
@@ -44,5 +59,20 @@ describe('useFocusLanding', () => {
       screen.getByRole('button', { name: 'Done' }).click();
     });
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Run' }));
+  });
+
+  // The inventory's Discard (AFS-313 test, flaky on CI): the pressed control still held the focus
+  // when the page drew, and it went away later with no render of this component after it.
+  it('lands when the focus is lost after the last render', async () => {
+    render(<Later />);
+    const discard = screen.getByRole('button', { name: 'Discard' });
+    discard.focus();
+    fireEvent.click(discard);
+    // Still on Discard after the render: nothing to do yet. Then it is lost, outside React.
+    expect(document.activeElement).toBe(discard);
+    discard.blur();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Tree' })),
+    );
   });
 });

@@ -145,13 +145,18 @@ export function useFocusLanding(): (target: () => HTMLElement | null | undefined
       want.current = undefined;
       return;
     }
-    if (!focusLost()) return;
-    const to = pending.target();
+    const to = focusLost() ? pending.target() : undefined;
     // AFS-312: a control still disabled (Run while its page works) is waited for, not tried.
-    if (!to || (to as HTMLButtonElement).disabled) return;
-    want.current = undefined;
-    to.focus({ preventScroll: true });
-    to.scrollIntoView?.({ block: 'nearest' });
+    if (to && !(to as HTMLButtonElement).disabled) {
+      want.current = undefined;
+      to.focus({ preventScroll: true });
+      to.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
+    // Not yet: the old control still holds the focus, or the target is not drawn or enabled.
+    // Try again shortly: waiting for the page's next render alone missed it when none came.
+    const again = setTimeout(() => setTick((n) => n + 1), 50);
+    return () => clearTimeout(again);
   });
   return useCallback((target) => {
     want.current = { target, until: Date.now() + 5_000 };
