@@ -1,0 +1,112 @@
+{
+  "job_templates": [
+    {
+      "name": "Firewall baseline",
+      "description": "",
+      "job_type": "run",
+      "playbook": "playbooks/fw-baseline.yml",
+      "limit": "fw-01,fw-02",
+      "extra_vars": "---\nntp_server: 192.0.2.123\nadmin_password: $encrypted$\nsnmp_token: abc\nbanner: Authorized use only\n",
+      "timeout": 600,
+      "become_enabled": false,
+      "survey_enabled": false,
+      "inventory": {
+        "organization": { "name": "Default", "type": "organization" },
+        "name": "Lab firewalls",
+        "type": "inventory"
+      },
+      "project": {
+        "organization": { "name": "Default", "type": "organization" },
+        "name": "Network baseline",
+        "type": "project"
+      },
+      "execution_environment": { "name": "Network EE", "type": "execution_environment" },
+      "related": {
+        "labels": [],
+        "credentials": [
+          {
+            "name": "Firewall SSH",
+            "credential_type": { "name": "Machine", "kind": "ssh", "type": "credential_type" },
+            "type": "credential"
+          },
+          {
+            "name": "Lab vault",
+            "credential_type": { "name": "Vault", "kind": "vault", "type": "credential_type" },
+            "type": "credential"
+          }
+        ],
+        "schedules": [
+          {
+            "name": "Nightly",
+            "description": "Every night",
+            "enabled": true,
+            "rrule": "DTSTART;TZID=Europe/Berlin:20261201T020000 RRULE:INTERVAL=1;FREQ=DAILY",
+            "extra_data": { "dry_run": true, "enable_secret": "x" },
+            "limit": "fw-01",
+            "unified_job_template": {
+              "organization": { "name": "Default", "type": "organization" },
+              "name": "Firewall baseline",
+              "type": "job_template"
+            },
+            "natural_key": { "name": "Nightly", "type": "schedule" }
+          },
+          {
+            "name": "Second Tuesday",
+            "description": "",
+            "enabled": false,
+            "rrule": "DTSTART;TZID=Europe/Berlin:20261208T220000 RRULE:INTERVAL=1;FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2",
+            "extra_data": {},
+            "limit": null,
+            "unified_job_template": {
+              "organization": { "name": "Default", "type": "organization" },
+              "name": "Firewall baseline",
+              "type": "job_template"
+            },
+            "natural_key": { "name": "Second Tuesday", "type": "schedule" }
+          }
+        ],
+        "survey_spec": {}
+      },
+      "natural_key": {
+        "organization": { "name": "Default", "type": "organization" },
+        "name": "Firewall baseline",
+        "type": "job_template"
+      }
+    }
+  ],
+  "workflow_job_templates": [
+    {
+      "name": "Edge upgrade",
+      "description": "Upgrade the edge switches in one window",
+      "extra_vars": "site: edge-lab",
+      "limit": "edge",
+      "survey_enabled": false,
+      "inventory": {
+        "organization": { "name": "Default", "type": "organization" },
+        "name": "Edge switches",
+        "type": "inventory"
+      },
+      "related": {
+        "workflow_nodes": [],
+        "schedules": []
+      }
+    }
+  ],
+  "schedules": [
+    {
+      "name": "Window",
+      "description": "",
+      "enabled": true,
+      "rrule": "DTSTART:20261205T230000Z RRULE:FREQ=MINUTELY;INTERVAL=1;COUNT=1",
+      "extra_data": {},
+      "unified_job_template": {
+        "organization": { "name": "Default", "type": "organization" },
+        "name": "Edge upgrade",
+        "type": "workflow_job_template"
+      }
+    }
+  ],
+  "execution_environments": [
+    { "name": "Network EE", "image": "registry.example.com/ee/network:2.19", "pull": "missing" }
+  ]
+}

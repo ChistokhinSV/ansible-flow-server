@@ -11,6 +11,7 @@ import { registerAudit } from './audit/routes';
 import type { Connect } from './auth/ldap/client';
 import { LdapSignIn } from './auth/ldap/ldap';
 import { registerAuth } from './auth/routes';
+import { registerAwxImport } from './awx/routes';
 import type { Database } from './db/database';
 import { Drafts } from './drafts/drafts';
 import { registerDrafts } from './drafts/routes';
@@ -260,6 +261,14 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         queue: deps.runs,
         ...(deps.stepTimeoutMinutes ? { stepTimeoutMinutes: deps.stepTimeoutMinutes } : {}),
       });
+    // AFS-46: import AWX or AAP templates: flows on a new branch, configurations, schedules (off).
+    registerAwxImport(app, {
+      db: deps.database.db,
+      git: deps.projects.git,
+      sync: deps.projects.sync,
+      ...(deps.masterKey ? { key: deps.masterKey } : {}),
+      ...(deps.schedules ? { schedules: deps.schedules } : {}),
+    });
     // AFS-217: from a playbook to the first check run in one press.
     registerFirstCheck(app, {
       db: deps.database.db,

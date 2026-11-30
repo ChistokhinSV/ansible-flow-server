@@ -97,6 +97,8 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'project.change': 'changed a project',
   'project.create': 'added a project',
   'project.delete': 'deleted a project',
+  'project.awx-import': 'imported from AWX',
+  'project.awx-read': 'read templates from AWX',
   'project.files-save': 'changed files',
   'project.first-check': 'made a flow of a playbook and checked it',
   'project.hook-push': 'push hook called',

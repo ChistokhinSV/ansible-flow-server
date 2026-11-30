@@ -827,3 +827,156 @@ for (const [width, height] of SIZES)
       found.push(`the sheet is off the window: ${JSON.stringify(box)}`);
     expect(found, `the first-check sheet at ${width}px`).toEqual([]);
   });
+
+// AFS-46 (ADR-0040 §3): Import from AWX, every step (Connect, Templates, Preview, Result) with
+// long names, a mapped and an unmapped credential, a schedule made off and one not imported. AWX
+// is answered here (the routes' own tests read recorded AWX answers).
+const AWX_LONG = `${LONG_NAME} change window`;
+const AWX_TEMPLATES = {
+  awx: { host: 'awx.example.com', version: '24.6.1', base: '/api/v2/' },
+  count: 41,
+  page: 1,
+  next: 2,
+  templates: [
+    { kind: 'workflow', id: 31, name: AWX_LONG, steps: 5, survey: true, schedules: 1 },
+    {
+      kind: 'job',
+      id: 7,
+      name: 'Edge baseline',
+      playbook: 'baseline.yml',
+      survey: false,
+      schedules: 2,
+    },
+    {
+      kind: 'job',
+      id: 9,
+      name: 'Edge backup',
+      playbook: 'backup.yml',
+      survey: false,
+      schedules: 1,
+      before: 'edge-backup',
+    },
+  ],
+};
+const AWX_ITEM = (name: string, key: string) => ({
+  kind: 'workflow',
+  id: 31,
+  name,
+  flow: {
+    file: `flows/${key}/${key}.flow.yaml`,
+    key,
+    steps: 5,
+    implemented: 4,
+    drafts: 1,
+    missing: ['playbooks/notify.yml'],
+    approvals: 1,
+  },
+  notes: [
+    'Not one to one: the workflow\u2019s "always" edge after Apply becomes the failed_hosts and ok_hosts ports of Verify.',
+  ],
+  config: { name, mode: 'check' },
+  inventory: { awx: 'Edge switches', suggested: 'inventory.ini', why: 'the only inventory' },
+  credentials: [
+    { name: 'Edge SSH', type: 'ssh', suggested: 'k1', choices: ['k1'] },
+    { name: 'Vault edge', type: 'vault', choices: [] },
+  ],
+  startValues: ['change_ticket', 'vlan_id'],
+  secretVars: ['api_token'],
+  image: { awx: 'quay.io/ansible/awx-ee:24.6.1' },
+  schedules: [
+    { name: 'Saturday window', enabledInAwx: true, cron: '0 2 * * 6', timezone: 'Europe/Berlin' },
+    { name: 'Every second Tuesday', enabledInAwx: true, unsupported: 'cron cannot say BYSETPOS' },
+  ],
+});
+for (const [width, height] of SIZES)
+  test(`the AWX import steps at ${width}px${height === 720 ? ` x ${height}` : ''}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.route('**/api/v1/workspaces/*/credentials', (route) =>
+      route.fulfill({
+        json: [
+          { id: 'awx1', name: 'Lab AWX', kind: 'awx', fields: { url: 'https://awx.example.com' } },
+        ],
+      }),
+    );
+    await page.route('**/api/v1/projects/*/awx/templates*', (route) =>
+      route.fulfill({ json: AWX_TEMPLATES }),
+    );
+    await page.route('**/api/v1/projects/*/awx/previews', (route) =>
+      route.fulfill({
+        status: 201,
+        json: {
+          id: 'pv1',
+          branch: 'awx-import-2026-11-29',
+          host: 'awx.example.com',
+          source: { kind: 'credential', label: 'Lab AWX' },
+          base: { branch: 'main', commit: 'a'.repeat(40) },
+          credentialsOfWorkspace: [{ id: 'k1', name: `${LONG_NAME}-ssh`, kind: 'ssh_key' }],
+          items: [
+            AWX_ITEM(AWX_LONG, 'edge-change-window'),
+            { ...AWX_ITEM('Edge baseline', 'edge-baseline-2'), id: 7 },
+          ],
+        },
+      }),
+    );
+    await page.route('**/api/v1/awx-imports/*/import', (route) =>
+      route.fulfill({
+        status: 201,
+        json: {
+          id: 'pv1',
+          branch: 'awx-import-2026-11-29',
+          commit: 'b'.repeat(40),
+          flows: [
+            {
+              name: AWX_LONG,
+              file: 'flows/edge-change-window/edge-change-window.flow.yaml',
+              key: 'edge-change-window',
+            },
+          ],
+          configs: [
+            {
+              id: 'c1',
+              name: AWX_LONG,
+              flow: 'flows/edge-change-window/edge-change-window.flow.yaml',
+            },
+          ],
+          schedules: [{ id: 's1', name: 'Saturday window', config: 'c1' }],
+          left: [
+            `${AWX_LONG}: 1 step is a draft (playbooks/notify.yml not in the repository)`,
+            'Schedules are off. Turn them on after awx-import-2026-11-29 is merged and their configurations point at main.',
+          ],
+        },
+      }),
+    );
+    await page.goto(`${stack.base}/w/network/edge/awx-import`);
+    await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
+    const found: string[] = [];
+    const lookAt = async (step: string) => {
+      await page.waitForTimeout(300);
+      if (shots) {
+        mkdirSync(shots, { recursive: true });
+        await page.screenshot({
+          path: join(shots, `awx-${step}-${width}x${height}.png`),
+          fullPage: true,
+        });
+      }
+      for (const f of await page.evaluate(look)) found.push(`${step}: ${f}`);
+    };
+    await expect(page.getByRole('button', { name: 'Next: templates' })).toBeEnabled({
+      timeout: 45_000,
+    });
+    await lookAt('connect');
+    await page.getByRole('button', { name: 'Next: templates' }).click();
+    await expect(page.locator('[data-awx-picked]')).toBeVisible();
+    await page.getByRole('checkbox', { name: `Pick ${AWX_LONG}` }).check();
+    await page.getByRole('checkbox', { name: 'Pick Edge baseline' }).check();
+    await lookAt('pick');
+    await page.getByRole('button', { name: 'Next: preview 2' }).click();
+    await expect(page.locator('[data-awx-item="1"]')).toBeVisible();
+    await lookAt('preview');
+    await page.locator('[data-awx-import]').click();
+    await expect(page.locator('[data-awx-left]')).toBeVisible();
+    await lookAt('result');
+    expect(found, `the AWX import steps at ${width}px`).toEqual([]);
+  });

@@ -1,0 +1,187 @@
+{
+  "/api/v2/ping/": "<!doctype html><html><head><title>Ansible Automation Platform</title></head><body></body></html>",
+  "/api/controller/v2/ping/": {
+    "ha": false,
+    "version": "4.6.7",
+    "active_node": "controller-0.example.com",
+    "install_uuid": "00000000-0000-4000-8000-000000000001",
+    "instances": [],
+    "instance_groups": []
+  },
+  "/api/controller/v2/unified_job_templates/?type=job_template%2Cworkflow_job_template&order_by=name&page=1&page_size=2": {
+    "count": 3,
+    "next": "/api/controller/v2/unified_job_templates/?order_by=name&page=2&page_size=2&type=job_template%2Cworkflow_job_template",
+    "previous": null,
+    "results": [
+      {
+        "id": 31,
+        "type": "workflow_job_template",
+        "url": "/api/controller/v2/workflow_job_templates/31/",
+        "name": "Edge upgrade",
+        "description": "Upgrade the edge switches in one window",
+        "extra_vars": "site: edge-lab",
+        "survey_enabled": true,
+        "limit": "edge",
+        "status": "successful"
+      },
+      {
+        "id": 7,
+        "type": "job_template",
+        "url": "/api/controller/v2/job_templates/7/",
+        "name": "Firewall baseline",
+        "description": "",
+        "job_type": "run",
+        "playbook": "playbooks/fw-baseline.yml",
+        "survey_enabled": false,
+        "status": "successful"
+      }
+    ]
+  },
+  "/api/controller/v2/unified_job_templates/?type=job_template%2Cworkflow_job_template&order_by=name&page=2&page_size=2": {
+    "count": 3,
+    "next": null,
+    "previous": "/api/controller/v2/unified_job_templates/?order_by=name&page=1&page_size=2&type=job_template%2Cworkflow_job_template",
+    "results": [
+      {
+        "id": 9,
+        "type": "job_template",
+        "url": "/api/controller/v2/job_templates/9/",
+        "name": "NTP check",
+        "description": "Read the NTP state of every switch",
+        "job_type": "check",
+        "playbook": "playbooks/ntp.yml",
+        "survey_enabled": false,
+        "status": "never updated"
+      }
+    ]
+  },
+  "/api/controller/v2/unified_job_templates/?type=job_template%2Cworkflow_job_template&order_by=name&page=1&page_size=25&search=firewall": {
+    "count": 1,
+    "next": null,
+    "previous": null,
+    "results": [
+      {
+        "id": 7,
+        "type": "job_template",
+        "url": "/api/controller/v2/job_templates/7/",
+        "name": "Firewall baseline",
+        "description": "",
+        "job_type": "run",
+        "playbook": "playbooks/fw-baseline.yml",
+        "survey_enabled": false,
+        "status": "successful"
+      }
+    ]
+  },
+  "/api/controller/v2/schedules/?unified_job_template__in=31,7": [
+    {
+      "id": 4,
+      "type": "schedule",
+      "name": "Nightly",
+      "rrule": "DTSTART;TZID=Europe/Berlin:20261201T020000 RRULE:INTERVAL=1;FREQ=DAILY",
+      "unified_job_template": 7,
+      "enabled": true
+    },
+    {
+      "id": 5,
+      "type": "schedule",
+      "name": "Second Tuesday",
+      "rrule": "DTSTART;TZID=Europe/Berlin:20261208T220000 RRULE:INTERVAL=1;FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2",
+      "unified_job_template": 7,
+      "enabled": false
+    },
+    {
+      "id": 6,
+      "type": "schedule",
+      "name": "Window",
+      "rrule": "DTSTART:20261205T230000Z RRULE:FREQ=MINUTELY;INTERVAL=1;COUNT=1",
+      "unified_job_template": 31,
+      "enabled": true
+    }
+  ],
+  "/api/controller/v2/schedules/?unified_job_template__in=7": [
+    {
+      "id": 4,
+      "type": "schedule",
+      "name": "Nightly",
+      "rrule": "DTSTART;TZID=Europe/Berlin:20261201T020000 RRULE:INTERVAL=1;FREQ=DAILY",
+      "unified_job_template": 7,
+      "enabled": true
+    },
+    {
+      "id": 5,
+      "type": "schedule",
+      "name": "Second Tuesday",
+      "rrule": "DTSTART;TZID=Europe/Berlin:20261208T220000 RRULE:INTERVAL=1;FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2",
+      "unified_job_template": 7,
+      "enabled": false
+    }
+  ],
+  "/api/controller/v2/schedules/?unified_job_template__in=9": [],
+  "/api/controller/v2/workflow_job_templates/31/workflow_nodes/?page_size=1": {
+    "count": 4,
+    "next": "/api/controller/v2/workflow_job_templates/31/workflow_nodes/?page=2&page_size=1",
+    "previous": null,
+    "results": [{ "id": 101, "type": "workflow_job_template_node" }]
+  },
+  "/api/controller/v2/job_templates/7/": {
+    "id": 7,
+    "type": "job_template",
+    "name": "Firewall baseline",
+    "description": "",
+    "job_type": "run",
+    "playbook": "playbooks/fw-baseline.yml",
+    "project": 3,
+    "inventory": 2,
+    "limit": "fw-01,fw-02",
+    "extra_vars": "---\nntp_server: 192.0.2.123\nadmin_password: $encrypted$\nsnmp_token: abc\nbanner: Authorized use only\n",
+    "timeout": 600,
+    "become_enabled": false,
+    "survey_enabled": false,
+    "ask_credential_on_launch": false,
+    "execution_environment": 5,
+    "summary_fields": {
+      "inventory": { "id": 2, "name": "Lab firewalls", "kind": "" },
+      "project": { "id": 3, "name": "Network baseline", "scm_type": "git" },
+      "execution_environment": {
+        "id": 5,
+        "name": "Network EE",
+        "description": "",
+        "image": "registry.example.com/ee/network:2.19"
+      },
+      "credentials": [
+        { "id": 11, "name": "Firewall SSH", "kind": "ssh", "cloud": false },
+        { "id": 12, "name": "Lab vault", "kind": "vault", "cloud": false }
+      ]
+    }
+  },
+  "/api/controller/v2/projects/3/": {
+    "id": 3,
+    "name": "Network baseline",
+    "scm_url": "https://git.example.com/netops/baseline.git"
+  },
+  "/api/controller/v2/job_templates/7/schedules/": [
+    {
+      "id": 4,
+      "type": "schedule",
+      "name": "Nightly",
+      "description": "Every night",
+      "rrule": "DTSTART;TZID=Europe/Berlin:20261201T020000 RRULE:INTERVAL=1;FREQ=DAILY",
+      "unified_job_template": 7,
+      "enabled": true,
+      "extra_data": { "dry_run": true, "enable_secret": "x" },
+      "limit": "fw-01"
+    },
+    {
+      "id": 5,
+      "type": "schedule",
+      "name": "Second Tuesday",
+      "description": "",
+      "rrule": "DTSTART;TZID=Europe/Berlin:20261208T220000 RRULE:INTERVAL=1;FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2",
+      "unified_job_template": 7,
+      "enabled": false,
+      "extra_data": {},
+      "limit": null
+    }
+  ]
+}

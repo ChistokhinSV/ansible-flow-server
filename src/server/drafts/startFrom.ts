@@ -5,8 +5,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { samplesDir } from '@ansible-flow/assets';
+import { allTemplates, findApiBase, onApiBase, type TemplateRow } from '@ansible-flow/core/awx/api';
 import { importWorkflow } from '@ansible-flow/core/awx/import';
 import {
+  type AwxReader,
   jobTemplateFromApi,
   playbooksOf,
   type WorkflowSource,
@@ -255,9 +257,13 @@ export async function fromPlaybook(
 export function awxReader(url: string, token: string, timeoutMs = 20_000) {
   const base = url.replace(/\/+$/, '');
   const get = async <T>(path: string): Promise<T> => {
+    // AFS-46: the designer's readers ask for /api/v2/ paths, or AAP 2.5's /api/controller/v2/
+    // (onApiBase); AWX's own links are full paths too.
     const target = path.startsWith('http')
       ? path
-      : `${base}/api/v2/${path.replace(/^\/+/, '').replace(/^api\/v2\//, '')}`;
+      : path.startsWith('/api/')
+        ? `${base}${path}`
+        : `${base}/api/v2/${path.replace(/^\/+/, '').replace(/^api\/v2\//, '')}`;
     if (new URL(target).origin !== new URL(base).origin)
       throw new StartFromError('refused', 'AWX pointed outside its own address');
     let reply: Response;
@@ -296,29 +302,35 @@ export function awxReader(url: string, token: string, timeoutMs = 20_000) {
   };
 }
 
-export interface AwxTemplate {
-  kind: 'workflow' | 'job';
-  id: number;
-  name: string;
-  description?: string;
+export type AwxTemplate = TemplateRow;
+
+/**
+ * AWX's API where it is: /api/v2/, or /api/controller/v2/ on AAP 2.5 and later (the designer's
+ * findApiBase), with AWX's version. The reader then sends the designer's /api/v2/ paths there.
+ */
+export async function awxApi(
+  reader: AwxReader,
+): Promise<{ reader: AwxReader; base: string; version?: string }> {
+  let found: Awaited<ReturnType<typeof findApiBase>>;
+  try {
+    found = await findApiBase(reader);
+  } catch (e) {
+    if (e instanceof StartFromError && e.code === 'refused') throw e;
+    throw new StartFromError('unreachable', (e as Error).message);
+  }
+  return {
+    reader: onApiBase(reader, found.base),
+    base: found.base,
+    ...(found.version ? { version: found.version } : {}),
+  };
 }
 
-/** The workflow and job templates the token reaches. */
-export async function awxTemplates(reader: ReturnType<typeof awxReader>): Promise<AwxTemplate[]> {
-  type Row = { id: number; name: string; description?: string };
-  const [workflows, jobs] = await Promise.all([
-    reader.all<Row>('workflow_job_templates/'),
-    reader.all<Row>('job_templates/'),
-  ]);
-  const row =
-    (kind: AwxTemplate['kind']) =>
-    (r: Row): AwxTemplate => ({
-      kind,
-      id: r.id,
-      name: r.name,
-      ...(r.description ? { description: r.description } : {}),
-    });
-  return [...workflows.map(row('workflow')), ...jobs.map(row('job'))];
+/**
+ * AFS-46 (ADR-0040 D9): the workflow and job templates the token reaches, by the designer's
+ * listTemplates (every page), with each one's survey, schedule count and playbook or steps.
+ */
+export async function awxTemplates(reader: AwxReader): Promise<AwxTemplate[]> {
+  return allTemplates((await awxApi(reader)).reader, { steps: false });
 }
 
 /**
@@ -326,16 +338,28 @@ export async function awxTemplates(reader: ReturnType<typeof awxReader>): Promis
  * steps (as in VS Code).
  */
 export async function fromAwx(
-  reader: ReturnType<typeof awxReader>,
+  reader: AwxReader,
   template: { kind: 'workflow' | 'job'; id: number },
   io: SourceIO,
   current: string,
   newId: IdFactory,
 ): Promise<{ text: string; notes: string[]; steps: number }> {
+  const api = (await awxApi(reader)).reader;
   const src: WorkflowSource =
     template.kind === 'job'
-      ? await jobTemplateFromApi(reader, template.id)
-      : await workflowFromApi(reader, template.id);
+      ? await jobTemplateFromApi(api, template.id)
+      : await workflowFromApi(api, template.id);
+  return flowOfSource(src, template, io, current, newId);
+}
+
+/** AFS-46: a template read already (from the API or an export file) as a flow's text. */
+export async function flowOfSource(
+  src: WorkflowSource,
+  template: { kind: 'workflow' | 'job'; id?: number },
+  io: SourceIO,
+  current: string,
+  newId: IdFactory,
+): Promise<{ text: string; notes: string[]; steps: number }> {
   const present = new Set<string>();
   const playbooks = new Map<string, PlaybookForm>();
   for (const ref of playbooksOf(src)) {
@@ -348,7 +372,7 @@ export async function fromAwx(
   const result = importWorkflow(src, {
     key,
     newId,
-    sourceId: template.id,
+    ...(template.id !== undefined ? { sourceId: template.id } : {}),
     hasPlaybook: (r) => present.has(r),
     playbooks,
     kind: template.kind === 'job' ? 'awx_job_template' : 'awx_workflow',

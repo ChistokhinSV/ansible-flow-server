@@ -7088,3 +7088,218 @@ dialog.fc-sheet::backdrop {
 .fc-same {
   font-size: 13px;
 }
+
+/* === AFS-46: Import from AWX (.awx-): the steps, the pick table, the preview cards ========== */
+.awx-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.awx-step {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--muted);
+  background: none;
+}
+.awx-step.done {
+  color: var(--link);
+  cursor: pointer;
+}
+button.awx-step.done:hover {
+  border-color: var(--link);
+}
+.awx-step.current {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+.awx-connect,
+.awx-pick,
+.awx-preview,
+.awx-result {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+  min-width: 0;
+}
+.awx-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.awx-indent {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-left: 24px;
+  min-width: 0;
+}
+.awx-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.awx-row :is(input, select) {
+  min-height: 28px;
+  font-size: 13px;
+  min-width: 0;
+  max-width: 100%;
+}
+.awx-search input[type="search"] {
+  width: min(320px, 100%);
+}
+.awx-ok {
+  margin: 0;
+  color: var(--ok);
+}
+.awx-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.awx-buttons :is(button, a.button) {
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.awx-table-box {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.awx-table {
+  font-size: 13px;
+}
+.awx-table :is(th, td) {
+  padding: 4px 10px;
+  height: 22px;
+  white-space: nowrap;
+}
+.awx-table td:nth-child(3) {
+  white-space: normal;
+  min-width: 10rem;
+}
+.awx-made :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.awx-made td:first-child {
+  min-width: 8rem;
+}
+.awx-before {
+  margin-left: 8px;
+}
+.awx-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.awx-branch input {
+  width: min(320px, 100%);
+}
+.awx-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.awx-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.awx-card-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.awx-card p {
+  margin: 0;
+}
+.awx-file {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.awx-facts {
+  display: grid;
+  grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.awx-facts dt {
+  color: var(--muted);
+}
+.awx-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.awx-map {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.awx-map select {
+  min-height: 26px;
+  font-size: 13px;
+  max-width: 100%;
+}
+.awx-creds,
+.awx-schedules {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.awx-check {
+  border: 1px dashed var(--accent);
+  color: var(--accent);
+}
+.awx-notes ul,
+.awx-left ul {
+  margin: 4px 0 0;
+  padding-left: 1.2rem;
+}
+.awx-notes p,
+.awx-unsupported {
+  margin: 0;
+}
+.awx-left h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+@media (max-width: 640px) {
+  .awx-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .awx-indent {
+    margin-left: 0;
+  }
+}
+.awx-run {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}

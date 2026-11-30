@@ -73,6 +73,8 @@ export const ACTIONS: Record<string, Action> = {
     self: true,
   },
 
+  // AFS-46: an AWX import: the route records it (the project, the branch, the commit, the counts).
+  'POST /api/v1/awx-imports/:id/import': { action: 'project.awx-import', id: 'none', self: true },
   // AFS-217: a playbook to a flow, a launch configuration and a check run, in one press.
   'POST /api/v1/projects/:id/first-check': { action: 'project.first-check', id: at() },
   'POST /api/v1/drafts/:id/save': { action: 'draft.save', id: at() },
@@ -230,6 +232,10 @@ export const READS = new Set([
   'POST /api/v1/projects/:id/flows/catalog',
   // AFS-183: the repository's variables, read for the canvas: nothing is kept but a cache.
   'POST /api/v1/projects/:id/vars',
+  // AFS-46: reads of AWX (templates, a preview kept for a day): audited by the route as
+  // project.awx-read, with AWX's host and the count.
+  'POST /api/v1/projects/:id/awx/templates',
+  'POST /api/v1/projects/:id/awx/previews',
   // AFS-299: a person's own reading of their inbox (ADR-0040 §8: not audited).
   'POST /api/v1/inbox/read',
 ]);

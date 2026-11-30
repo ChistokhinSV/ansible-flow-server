@@ -75,8 +75,50 @@ file.
 
 ## Import from AWX or Automation Controller
 
-You can migrate AWX or Red Hat Ansible Automation Platform job and workflow templates directly into
-a flow:
+### Import many templates at once
+
+On a project's **Overview**, **Import from AWX…** (rw on the workspace) turns AWX or Ansible
+Automation Platform job and workflow templates into flows, launch configurations and schedules, in
+four steps:
+
+1. **Connect**: an AWX credential of the workspace (kind **AWX token**: the address and a token; a
+   read-only token is enough), with **Test** ("AWX 24.6.1 at awx.example.com"), or an export file
+   from `awx export --job_templates --workflow_job_templates --schedules` (at most 10 MB). AAP 2.5
+   and later answer under `/api/controller/v2/`: the server finds it.
+2. **Templates**: the job and workflow templates the token reaches, a page at a time, with their
+   playbook or steps, survey and schedules. **Search** asks AWX. A template an earlier import made a
+   flow of says "imported before as edge-baseline". At most 50 per import.
+3. **Preview**, one card per template:
+   - **Flow**: the file `flows/<key>/<key>.flow.yaml` (a key that is taken gets `-2`), its steps,
+     drafts, and the playbooks the repository does not have.
+   - **Launch configuration**: the template's name, in Check mode.
+   - **Inventory**: AWX's inventory mapped to a file of the repository: matched by name when one
+     fits, else the only one, else you pick.
+   - **Credentials**: each AWX credential mapped to a workspace credential of its kind, or **Add
+     later**. AWX never gives secret values, so none are copied.
+   - **Start values** from the extra variables; secret-looking names are left out and listed.
+   - **Image**: the workspace's environment with AWX's execution environment image, else that image
+     by name.
+   - **Schedules**: "every Saturday at 02:00, Europe/Berlin", made **turned off**. A rule the
+     server's schedules cannot say ("every second Tuesday") is not imported, and is listed.
+   - **Into a new branch**: `awx-import-<date>`, made from the project's branch. You can change its
+     name; it is never the project's branch.
+4. **Result**: the branch and its one commit (you are its author; the message lists each template
+   with its AWX id and flow file), the flows, the launch configurations (pointing at the branch) and
+   the schedules, what is left to do (credentials to add, steps that are drafts, schedules turned
+   off), and **Check run** on each configuration.
+
+AWX is read once, for the preview, which is kept for a day: **Import** makes exactly what the
+preview showed, with your mapping. Merge the branch where your team merges; then point the
+configurations at the project's branch and turn the schedules on. The audit log records each read
+of AWX (`project.awx-read`, with AWX's host) and the import (`project.awx-import`, with the branch,
+the commit and the counts); each configuration and schedule made also has its own entry. The token
+is used only to read AWX and never leaves the server.
+
+### Start one flow from a template
+
+You can also start one empty flow from one AWX or Ansible Automation Platform job or workflow
+template:
 
 1. **Add an AWX credential**: an administrator opens **Build › Credentials › Add credential**, picks
    kind **AWX token**, enters the controller URL (`https://awx.example.com`) and a read-scope user

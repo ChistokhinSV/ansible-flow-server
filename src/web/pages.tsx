@@ -1730,6 +1730,12 @@ export function ProjectPage({
                   New flow
                 </button>
               )}
+              {/* AFS-46: AWX or AAP templates into flows on a new branch. */}
+              {mayPush && project.commit && (
+                <Link to={`${base}/awx-import`} className="button" data-awx-import-start>
+                  Import from AWX…
+                </Link>
+              )}
             </div>
             {newFlow && (
               <NewFlowForm

@@ -50,6 +50,31 @@ const textMap = { type: 'object', additionalProperties: str } as const;
 const of = (...items: string[]) => ({ type: 'string', enum: items });
 const listOf = (items: JsonSchema) => ({ type: 'array', items });
 const PLACE = obj({ id: str, key: str, name: str });
+/** AFS-46: an AWX import or its preview (its items as they are kept, open). */
+const AWX_IMPORT = obj(
+  {
+    id: str,
+    project: str,
+    workspace: str,
+    by: obj({ id: str, login: str }),
+    at: time,
+    state: of('preview', 'imported'),
+    source: obj({ kind: of('credential', 'file'), label: str }),
+    items: listOf({ type: 'object', required: ['kind', 'name'] }),
+  },
+  {
+    host: str,
+    branch: str,
+    commit: str,
+    notRead: strings,
+    // A new preview's answer: the branch it is made from, what failed to read, and the
+    // workspace's credentials a mapping may name.
+    base: obj({ branch: str, commit: str }),
+    failed: strings,
+    credentialsOfWorkspace: listOf(obj({ id: str, name: str, kind: str })),
+  },
+  'An AWX import or its preview',
+);
 /** AFS-213: how one host of a run that ended went. */
 const HOST_OUTCOME = obj(
   {
@@ -746,6 +771,35 @@ export const ANSWERS = {
   ),
   runView: open(obj({}, {}, "The run as the canvas shows it (the designer's run view)")),
   watches: obj({ exprs: listOf(str) }, {}, "Your watch expressions on a flow (the web debugger's)"),
+  awxTemplates: obj(
+    {
+      templates: listOf(
+        obj(
+          { kind: of('job', 'workflow'), name: str, survey: bool, schedules: int },
+          { id: int, description: str, playbook: str, steps: int, before: str },
+        ),
+      ),
+      count: int,
+      page: int,
+    },
+    { next: int, awx: obj({ host: str, base: str }, { version: str }) },
+    'Job and workflow templates of AWX or an export file',
+  ),
+  awxImport: AWX_IMPORT,
+  awxImports: obj({ imports: listOf(AWX_IMPORT) }, {}, "A project's AWX imports"),
+  awxImported: obj(
+    {
+      id: str,
+      branch: str,
+      commit: str,
+      flows: listOf(obj({ name: str, file: str, key: str })),
+      configs: listOf(obj({ id: str, name: str, flow: str })),
+      schedules: listOf(obj({ id: str, name: str, config: str })),
+      left: strings,
+    },
+    {},
+    'What an AWX import made, and what is left to do',
+  ),
   firstCheckOffer: obj(
     {
       branch: str,

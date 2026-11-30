@@ -467,6 +467,8 @@ export async function deleteProject(db: Db, id: string): Promise<void> {
       .where('run_id', 'in', (eb) => eb.selectFrom('run').select('id').where('project_id', '=', id))
       .execute();
     await trx.deleteFrom('run').where('project_id', '=', id).execute();
+    // AFS-46: its AWX imports (what they made is in git and in its configurations).
+    await trx.deleteFrom('awx_import').where('project_id', '=', id).execute();
     // AFS-250: people's watches on its flows go with it.
     await trx.deleteFrom('debug_watch').where('project_id', '=', id).execute();
     await trx.deleteFrom('dev_bundle').where('project_id', '=', id).execute();
