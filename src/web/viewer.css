@@ -96,6 +96,10 @@ body.afs-run-page .afd-failure-bar {
   max-height: 30vh;
   overflow-y: auto;
 }
+/* AFS-314: a failed host's error (a long path) wraps in the side panel, not past its edge. */
+.afd-run-hosts[data-failed-hosts] li {
+  overflow-wrap: anywhere;
+}
 body.afs-run-reader .afd-failure-note,
 body.afs-run-reader .afd-failure-bar [data-step-command] {
   display: none;

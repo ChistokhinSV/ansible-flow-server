@@ -829,6 +829,9 @@ a.row-main:hover strong {
   border-radius: 12px;
   background: var(--bg);
 }
+.flow-frame[data-loading] {
+  visibility: hidden;
+}
 
 /* --- runs */
 .inline {

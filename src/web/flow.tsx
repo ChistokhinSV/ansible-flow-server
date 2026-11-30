@@ -393,13 +393,20 @@ export function FlowPage({
   // AFS-152: gone, and nothing of it left (no run, no configuration): it may never have been here.
   const missing = gone && !at && !configs.data?.length && !runs.data?.length;
   const noCanvas = at ? !full || past.data?.change === 'removed' : gone;
+  const frameKey = `${project?.commit}:${theme}:${editing?.id ?? ''}:${full ?? ''}`;
+  const [loadedFrame, setLoadedFrame] = useState<string>();
+  // AFS-314: a slow server took seconds to open the draft with nothing said: Edit says it opens.
+  const [opening, setOpening] = useState(false);
   const edit = async () => {
-    if (!project) return;
+    if (!project || opening) return;
     setSaid(undefined);
+    setOpening(true);
     try {
       setEditing(await api.openDraft(project.id, file));
     } catch (e) {
       setSaid(messageOf(e));
+    } finally {
+      setOpening(false);
     }
   };
   // AFS-115: while editing, the branch moves (a push from VS Code, another save): who changed this
@@ -583,9 +590,11 @@ export function FlowPage({
               type="button"
               // AFS-160: a flow with no step yet is there to be edited: Edit comes first.
               className={flow?.ok && flow.steps === 0 ? 'primary' : undefined}
+              disabled={opening}
+              aria-busy={opening || undefined}
               onClick={() => void editAsked()}
             >
-              {waiting?.editors.length ? 'Open the draft' : 'Edit'}
+              {opening ? 'Opening…' : waiting?.editors.length ? 'Open the draft' : 'Edit'}
             </button>
           ) : null}
           {/* AFS-136: a draft can be dropped from here too, without opening it. */}
@@ -883,7 +892,11 @@ export function FlowPage({
             canvas={
               <iframe
                 // A new commit, theme or draft is a new page for the designer.
-                key={`${project.commit}:${theme}:${editing?.id ?? ''}:${full ?? ''}`}
+                key={frameKey}
+                // AFS-314: hidden until it has loaded: a frame loading painted the page white in
+                // the dark theme for seconds on a slow server.
+                data-loading={loadedFrame !== frameKey || undefined}
+                onLoad={() => setLoadedFrame(frameKey)}
                 className="flow-frame"
                 // AFS-149: the frame of a draft is this page's tab (its typing is sent for a save).
                 src={editing && !at ? `${viewer}&tab=${encodeURIComponent(tab)}` : viewer}
@@ -922,6 +935,7 @@ export function FlowPage({
             onRun={fed.setRun}
             onError={fed.setError}
             onClose={() => shownRun && setClosed(shownRun.id)}
+            watched={watchedDebug}
           />
           {editing && starting ? (
             <StartFrom

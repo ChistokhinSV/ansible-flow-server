@@ -18,6 +18,7 @@ import {
   shownValue,
   stoppedLine,
   unreachableAt,
+  watchNote,
 } from '../../src/web/debugger';
 import type { ShownStep } from '../../src/web/stepBar';
 import { DebugWorkbench, useWorkbenchState } from '../../src/web/workbench';
@@ -472,6 +473,12 @@ describe('AFS-249: the panel words', () => {
     expect(bare('{{ foo(')).toBe('foo(');
     expect(bare('foo }}')).toBe('foo');
     expect(bare("{{ '{{' }}")).toBe("'{{'");
+    // AFS-314: and Watch says so.
+    expect(watchNote('{{ broken')).toBe(
+      'Watching broken: the {{ without its }} was left out. Type an expression without {{ }}.',
+    );
+    expect(watchNote('{{ vlan_id }}')).toBeUndefined();
+    expect(watchNote('vlan_id')).toBeUndefined();
   });
 
   it('a finished run shows the values its pauses showed, each watch once', () => {
