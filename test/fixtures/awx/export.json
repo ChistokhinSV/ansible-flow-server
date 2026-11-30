@@ -6,7 +6,7 @@
       "job_type": "run",
       "playbook": "playbooks/fw-baseline.yml",
       "limit": "fw-01,fw-02",
-      "extra_vars": "---\nntp_server: 192.0.2.123\nadmin_password: $encrypted$\nsnmp_token: abc\nbanner: Authorized use only\n",
+      "extra_vars": "---\nntp_server: 192.0.2.123\nadmin_password: $encrypted$\nsnmp_token: snmp-secret-zq\nbanner: Authorized use only\n",
       "timeout": 600,
       "become_enabled": false,
       "survey_enabled": false,
