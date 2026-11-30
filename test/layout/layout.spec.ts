@@ -844,6 +844,69 @@ for (const width of [390, 1024] as const)
     expect(await page.evaluate(look), `the install form at ${width}px`).toEqual([]);
   });
 
+// AFS-315: the credentials table at laptop and desktop widths fits its box: a key in use by three
+// configurations (Delete off, the widest buttons) and one read from a secret provider were 8px too
+// wide at 1024 and scrolled sideways inside it.
+const NOW = '2026-11-20T10:00:00.000Z';
+const CREDENTIALS = [
+  {
+    id: 'k1',
+    workspace: 'w1',
+    name: 'sw-edge-01 lab root',
+    kind: 'ssh_key',
+    description: 'Root on the sw-edge-01 lab hosts (test key)',
+    fields: { username: 'root' },
+    has: ['private_key'],
+    usedBy: 3,
+    uses: [
+      { kind: 'launch', id: 'c1', name: 'Edge lab hosts', project: 'edge-hello' },
+      { kind: 'launch', id: 'c2', name: 'Rollback (check)', project: 'edge-rollback' },
+      { kind: 'launch', id: 'c3', name: 'Rollback (check 2)', project: 'edge-rollback' },
+    ],
+    createdAt: NOW,
+    updatedAt: NOW,
+  },
+  {
+    id: 'k2',
+    workspace: 'w1',
+    name: 'Lab switch from Vault',
+    kind: 'login',
+    fields: { username: 'netops' },
+    has: ['password'],
+    refs: {
+      password: {
+        provider: 'p1',
+        providerName: 'Lab Vault',
+        kind: 'vault',
+        path: { path: 'lab/switch', field: 'password' },
+      },
+    },
+    usedBy: 0,
+    uses: [],
+    createdAt: NOW,
+    updatedAt: NOW,
+  },
+];
+for (const width of [1024, 1280, 1440] as const)
+  test(`credentials: the table fits its box at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.route('**/api/v1/workspaces/*/credentials', (route) =>
+      route.fulfill({ json: CREDENTIALS }),
+    );
+    await page.goto(`${stack.base}${stack.pages.credentials}`);
+    const table = page.locator('table.credential-list');
+    await expect(table).toBeVisible({ timeout: 45_000 });
+    const [inside, box] = await table.evaluate((t) => [
+      Math.round(t.getBoundingClientRect().width),
+      (t.parentElement as HTMLElement).clientWidth,
+    ]);
+    expect(
+      inside,
+      `the credentials table at ${width}px: ${inside}px in ${box}px`,
+    ).toBeLessThanOrEqual(box);
+    expect(await page.evaluate(look), `the credentials at ${width}px`).toEqual([]);
+  });
+
 // AFS-202: the Save to Library dialog over the flow being edited, at phone, laptop and desktop
 // widths: all of it in the window, nothing off its side. The canvas's Save to Library… is played
 // by its message to the page, for the subflow the library offers (the same node in this flow).

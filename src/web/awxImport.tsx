@@ -171,6 +171,22 @@ export function unpickedInventories(
   return { awx, pickable: repo.inventories.length > 0 };
 }
 
+/**
+ * AFS-315: why Import waits for the repository's inventories: still being read, the read failed
+ * (with no list there is nothing to pick, and the server would refuse the import), or an AWX
+ * inventory has no pick. Nothing when no template maps an inventory.
+ */
+export function inventoryWait(
+  items: readonly Pick<PreviewItem, 'inventory'>[],
+  unpicked: { awx: readonly string[]; pickable: boolean },
+  read: { data?: unknown; error?: string },
+): 'reading' | 'failed' | 'pick' | undefined {
+  if (!items.some((i) => i.inventory)) return undefined;
+  if (read.error) return 'failed';
+  if (!read.data) return 'reading';
+  return unpicked.pickable && unpicked.awx.length > 0 ? 'pick' : undefined;
+}
+
 /** The step bar: done steps go back, the current one is marked. */
 function StepBar({ at, onGo }: { at: number; onGo: (step: number) => void }) {
   return (
@@ -242,11 +258,12 @@ export function AwxImportPage({
   // AFS-313: a refused step leaves its button disabled while asking: the focus goes to the words.
   const problemRef = useRef<HTMLParagraphElement>(null);
   const land = useFocusLanding();
-  const repo = useLoad(
-    async () =>
-      project && step >= 2 ? await firstCheckOffer(project.id).catch(() => undefined) : undefined,
+  // AFS-315: a failed read is kept, not taken for "no inventories": it is said, with Try again.
+  const repoRead = useLoad(
+    async () => (project && step >= 2 ? await firstCheckOffer(project.id) : undefined),
     [project?.id, step >= 2],
-  ).data;
+  );
+  const repo = repoRead.error ? undefined : repoRead.data;
   // AFS-308: a branch name that is taken is said before Import, which would refuse it.
   const branches = useLoad(
     async () =>
@@ -261,7 +278,8 @@ export function AwxImportPage({
   const unpicked = preview
     ? unpickedInventories(preview.items, inventories, repo)
     : { awx: [], pickable: false };
-  const waitsForPick = unpicked.pickable && unpicked.awx.length > 0;
+  const waits = preview ? inventoryWait(preview.items, unpicked, repoRead) : undefined;
+  const waitsForPick = waits === 'pick';
   const credentialId = credential || creds.data?.[0]?.id || '';
   const base = `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(key)}`;
 
@@ -715,7 +733,11 @@ export function AwxImportPage({
                     <span>AWX “{item.inventory.awx}” →</span>
                     <select
                       id={`${id}-inv-${index}`}
-                      aria-invalid={unpicked.pickable && unpicked.awx.includes(item.inventory.awx)}
+                      aria-invalid={
+                        waits === 'failed' ||
+                        (unpicked.pickable && unpicked.awx.includes(item.inventory.awx))
+                      }
+                      data-awx-inventory
                       aria-describedby={`${id}-inv-why-${index}`}
                       value={inventoryValue(
                         inventories[item.inventory.awx] ?? '',
@@ -739,7 +761,16 @@ export function AwxImportPage({
                         </option>
                       ))}
                     </select>
-                    {unpicked.awx.includes(item.inventory.awx) ? (
+                    {waits === 'failed' || waits === 'reading' ? (
+                      <small
+                        className={waits === 'failed' ? 'bad-text' : 'muted'}
+                        id={`${id}-inv-why-${index}`}
+                      >
+                        {waits === 'failed'
+                          ? "The repository's inventories could not be read: nothing to pick yet"
+                          : "Reading the repository's inventories…"}
+                      </small>
+                    ) : unpicked.awx.includes(item.inventory.awx) ? (
                       <small
                         className={unpicked.pickable ? 'bad-text' : 'warn-text'}
                         id={`${id}-inv-why-${index}`}
@@ -872,6 +903,24 @@ export function AwxImportPage({
               ))}
           </article>
         ))}
+        {waits === 'failed' && (
+          <div className="notice error" role="alert" id={`${id}-import-waits`}>
+            <p>
+              The repository's inventories could not be read: {repoRead.error?.replace(/\.?$/, '.')}{' '}
+              Import waits until they are, as each configuration needs one picked.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                repoRead.reload();
+                // The button goes while it reads: the focus goes to the first inventory to pick.
+                land(() => document.querySelector<HTMLElement>('[data-awx-inventory]'));
+              }}
+            >
+              Try again
+            </button>
+          </div>
+        )}
         {waitsForPick && (
           <p className="notice warn" id={`${id}-import-waits`}>
             Import waits for an inventory for AWX {unpicked.awx.map((a) => `“${a}”`).join(', ')}: no
@@ -885,8 +934,8 @@ export function AwxImportPage({
           <button
             type="button"
             className="primary"
-            disabled={busy || !branch.trim() || branchTaken || !!branchBad || waitsForPick}
-            aria-describedby={waitsForPick ? `${id}-import-waits` : undefined}
+            disabled={busy || !branch.trim() || branchTaken || !!branchBad || !!waits}
+            aria-describedby={waitsForPick || waits === 'failed' ? `${id}-import-waits` : undefined}
             onClick={() => void runImport()}
             data-awx-import
           >

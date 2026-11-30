@@ -42,6 +42,7 @@ import {
   PageHead,
   span,
   Time,
+  useFocusLanding,
   useLoad,
   WorkspaceFilter,
   WorkspaceName,
@@ -1511,6 +1512,20 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
 
   // Its hosts, from how it went: read when it changes, and now and then while it goes.
   const going = run ? ACTIVE.includes(run.state) : false;
+  // AFS-315: a Stop that ends the run at once (one waiting at an approval, a check or debug run)
+  // takes its button away with the focus on it, wherever it was pressed (the Run toolbar, the step
+  // bar, the debugger's). The focus goes to the status line that says how the run ended.
+  const land = useFocusLanding();
+  const wasGoing = useRef(false);
+  useEffect(() => {
+    if (wasGoing.current && !going && state === 'cancelled')
+      land(
+        () =>
+          body.current?.querySelector<HTMLElement>('[data-debug-reason]') ??
+          document.querySelector<HTMLElement>('.run-head h1'),
+      );
+    wasGoing.current = going;
+  }, [going, state, land]);
   // AFS-147: of this run: right after Run again the run shown is still the one before for a moment.
   const started = !!run?.startedAt;
   // AFS-258: a run that ended before it ran anything has no view: not asked for. A run stopped

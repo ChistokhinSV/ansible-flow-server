@@ -55,6 +55,9 @@ function Details({ info, source }: { info: CertificateInfo; source?: string }) {
   );
 }
 
+/** AFS-315: the server's reasons are bare clauses (its log joins them): here each is a sentence. */
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
 /** A refusal: the server's sentence and, for a certificate, every reason. */
 function Refusal({ error }: { error?: unknown }) {
   if (!error) return null;
@@ -65,7 +68,7 @@ function Refusal({ error }: { error?: unknown }) {
       {Array.isArray(problems) && problems.length > 0 && (
         <ul>
           {problems.map((p) => (
-            <li key={String(p)}>{String(p)}</li>
+            <li key={String(p)}>{sentence(String(p))}</li>
           ))}
         </ul>
       )}

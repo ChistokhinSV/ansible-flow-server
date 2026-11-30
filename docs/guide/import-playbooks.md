@@ -108,6 +108,8 @@ four steps:
      configuration without one would run with none: the card says **Pick one** in red and
      **Import** waits until each is picked (the server refuses it too). A repository with no
      inventory at all is imported, and the card and **Left to do** say its configurations have none.
+     When the page cannot read the repository's inventories, it says so with **Try again**, and
+     **Import** waits until they are read.
    - **Credentials**: each AWX credential mapped to a workspace credential of its kind, or **Add
      later**. AWX never gives secret values, so none are copied.
    - **Start values** from the extra variables; secret-looking names are left out and listed.

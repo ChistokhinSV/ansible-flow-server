@@ -680,6 +680,34 @@ describe('a run', () => {
     expect(screen.getByText('The canvas shows the run once it started.')).toBeTruthy();
   });
 
+  // AFS-315: a Stop that ends the run at once takes its button away: the focus is not left on the
+  // page's body, it goes to the status line that says how the run ended.
+  it('AFS-315: a Stop that ends a check run at once puts the focus on the status line', async () => {
+    const check = { ...run, mode: 'check' };
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /runs/r1': () => ({ body: check }),
+      'POST /runs/r1/cancel': () => ({
+        status: 202,
+        body: {
+          ...check,
+          state: 'cancelled',
+          endedAt: '2026-11-13T12:01:00.000Z',
+          error: 'Stopped by Dana Whitfield',
+        },
+      }),
+    };
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    const stop = await screen.findByRole('button', { name: 'Stop' });
+    stop.focus();
+    fireEvent.click(stop);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull());
+    await waitFor(() =>
+      expect((document.activeElement as HTMLElement).dataset.debugReason).toBeDefined(),
+    );
+  });
+
   it('Run again asks first, naming its action, when the run reached no host (AFS-191)', () => {
     const base = {
       flow: { name: 'Hello' },

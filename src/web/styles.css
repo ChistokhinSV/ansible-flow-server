@@ -3520,6 +3520,11 @@ td .badge {
 .credential-list td .actions {
   flex-wrap: nowrap;
 }
+/* AFS-315: with a row's Change and Delete kept on one line, what a credential holds gives up room
+   first: at 1024px the table was 8px wider than its box and scrolled sideways inside it. */
+.credential-list td.long {
+  min-width: 8rem;
+}
 /* A time with its zone (AFS-139) is long: in a table it may wrap between the date and the clock. */
 td time {
   white-space: normal;
