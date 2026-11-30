@@ -34,6 +34,7 @@ import { type PrepareDeps, prepareLaunch, withoutSecrets } from '../launch/prepa
 import { getProject, getWorkspace } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
+import { runOutcomes } from '../runs/outcomes';
 import { ACTIVE, type Run, type RunQueue, type RunState } from '../runs/queue';
 import { flowSteps, progressOf, runLine } from './progress';
 import {
@@ -919,7 +920,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         run.state === 'failed' && against
           ? { ...run, decidedAgainst: against.status as 'rejected' | 'timed out' }
           : run;
-      return progressOf({
+      const said = progressOf({
         run: named,
         ...(doc ? { doc } : {}),
         ...(view ? { view } : {}),
@@ -932,6 +933,15 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         // AFS-207: again with the same values (the form starts with them; nothing runs by itself).
         ...(got.runs && action?.enabled ? { again: againAddress(action, run) } : {}),
       });
+      // AFS-213: who runs an action reads how each host went, as the run page says it.
+      const lines = await runOutcomes({ git: deps.git, queue }, run, view).catch(() => undefined);
+      return lines?.length
+        ? {
+            ...said,
+            hosts: lines.slice(0, 200),
+            ...(lines.length > 200 ? { hostsMore: lines.length - 200 } : {}),
+          }
+        : said;
     };
 
     app.get<WithId>('/api/v1/actions/runs/:id', { schema: ID }, async (request, reply) => {

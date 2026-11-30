@@ -9,6 +9,35 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-46 (ADR-0040 §3): AWX imports, one row each: a kept preview (what AWX was read as, and
+  // the mappings to choose), then what the import made (the branch, its commit, the flows, the
+  // launch configurations and schedules). No secret is kept: AWX gives none, and the token stays
+  // in its credential. Previews older than a day are removed by the retention job.
+  '0044_awx_import': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('awx_import')
+        .addColumn('id', 'text', (c) => c.primaryKey())
+        .addColumn('project_id', 'text', (c) => c.notNull())
+        .addColumn('workspace_id', 'text', (c) => c.notNull())
+        .addColumn('by_id', 'text', (c) => c.notNull())
+        .addColumn('by_login', 'text', (c) => c.notNull())
+        .addColumn('at', 'text', (c) => c.notNull())
+        .addColumn('state', 'text', (c) => c.notNull())
+        .addColumn('source_kind', 'text', (c) => c.notNull())
+        .addColumn('source_label', 'text', (c) => c.notNull())
+        .addColumn('awx_host', 'text')
+        .addColumn('branch', 'text')
+        .addColumn('commit_id', 'text')
+        .addColumn('items_json', 'text', (c) => c.notNull())
+        .execute();
+      await db.schema
+        .createIndex('awx_import_project_at')
+        .on('awx_import')
+        .columns(['project_id', 'at'])
+        .execute();
+    },
+  },
   // AFS-299 (ADR-0040 §8): the inbox items a person marked read (a failed or lost run, a draft,
   // the certificate notice), one row each, so that "Needs you" and its count go down. Kept on the
   // server, so it holds on every device. The retention job removes a row a while after its item

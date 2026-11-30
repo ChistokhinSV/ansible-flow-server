@@ -11,6 +11,7 @@ import { registerAudit } from './audit/routes';
 import type { Connect } from './auth/ldap/client';
 import { LdapSignIn } from './auth/ldap/ldap';
 import { registerAuth } from './auth/routes';
+import { registerAwxImport } from './awx/routes';
 import type { Database } from './db/database';
 import { Drafts } from './drafts/drafts';
 import { registerDrafts } from './drafts/routes';
@@ -18,6 +19,8 @@ import { registerStartFrom } from './drafts/startFromRoutes';
 import { registerFlowChecks } from './environments/checkRoutes';
 import type { Environments } from './environments/environments';
 import { registerEnvironments } from './environments/routes';
+import { DEFAULT_EE_IMAGE, serverDefault } from './environments/serverDefault';
+import { registerFirstCheck } from './firstCheck/routes';
 import { registerInbox } from './inbox/routes';
 import { registerInventory } from './inventory/routes';
 import { LaunchConfigs } from './launch/configs';
@@ -42,6 +45,7 @@ import { registerVars } from './projects/varsRoutes';
 import { ProjectWatch } from './projects/watch';
 import type { CatalogState } from './runs/catalogs';
 import type { RunHub } from './runs/hub';
+import { registerRunHosts } from './runs/outcomes';
 import type { RunQueue } from './runs/queue';
 import { registerRelaunch } from './runs/relaunch';
 import { registerRuns } from './runs/routes';
@@ -257,6 +261,30 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         queue: deps.runs,
         ...(deps.stepTimeoutMinutes ? { stepTimeoutMinutes: deps.stepTimeoutMinutes } : {}),
       });
+    // AFS-46: import AWX or AAP templates: flows on a new branch, configurations, schedules (off).
+    registerAwxImport(app, {
+      db: deps.database.db,
+      git: deps.projects.git,
+      sync: deps.projects.sync,
+      ...(deps.masterKey ? { key: deps.masterKey } : {}),
+      ...(deps.schedules ? { schedules: deps.schedules } : {}),
+    });
+    // AFS-217: from a playbook to the first check run in one press.
+    registerFirstCheck(app, {
+      db: deps.database.db,
+      git: deps.projects.git,
+      sync: deps.projects.sync,
+      ...(deps.runs ? { queue: deps.runs } : {}),
+      defaultImage: async () =>
+        (
+          await serverDefault(
+            deps.database.db,
+            deps.environments?.configuredImage ?? DEFAULT_EE_IMAGE,
+          )
+        ).image,
+    });
+    // AFS-213: one plain line per host of a run that ended.
+    if (deps.runs) registerRunHosts(app, { git: deps.projects.git, queue: deps.runs });
     // AFS-175: actions: approved launches for people who do not read flows.
     registerActions(app, {
       db: deps.database.db,

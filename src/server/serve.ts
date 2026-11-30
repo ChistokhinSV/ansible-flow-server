@@ -15,6 +15,7 @@ import { DirectorySync, LdapSignIn } from './auth/ldap/ldap';
 import { sweepSessions } from './auth/sessions';
 import { setupAddress, setupCode } from './auth/setup';
 import { sweepTokens } from './auth/tokens';
+import { prunePreviews } from './awx/imports';
 import { type Config, publicHost, withoutPassword } from './config';
 import { openDatabase } from './db/database';
 import { migrate } from './db/migrations';
@@ -516,6 +517,15 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
             if (n) log.info({ notifications: n }, 'Removed notifications past their keeping');
           },
           (e) => log.error({ err: e }, 'Removing old notifications failed'),
+        ),
+      );
+      // AFS-46: AWX import previews are kept for a day.
+      track(
+        prunePreviews(database.db).then(
+          (n) => {
+            if (n) log.debug({ previews: n }, 'Removed AWX import previews past their day');
+          },
+          (e) => log.error({ err: e }, 'Removing old AWX import previews failed'),
         ),
       );
       // AFS-299: inbox items marked read, a while after they would have left anyway.

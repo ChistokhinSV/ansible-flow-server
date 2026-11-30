@@ -27,6 +27,7 @@ import {
 import { ApiDocs } from './apiPage';
 import { APPROVALS_CHANGED, ApprovalsPage } from './approvals';
 import { AuditPage } from './audit';
+import { AwxImportPage } from './awxImport';
 import { CertificateBanner, CertificatePage } from './certificate';
 import { useNarrow } from './debugger';
 import { Entry, Setup, SignIn } from './entry';
@@ -189,6 +190,11 @@ function Page({
   const inventory = match('/w/:workspace/:project/inventory', path);
   if (inventory?.workspace && inventory.project)
     return <InventoryPage me={me} workspace={inventory.workspace} project={inventory.project} />;
+
+  // AFS-46: Import from AWX, in steps, on a page of the project.
+  const awx = match('/w/:workspace/:project/awx-import', path);
+  if (awx?.workspace && awx.project)
+    return <AwxImportPage me={me} workspace={awx.workspace} project={awx.project} />;
   const workspace = match('/w/:workspace', path);
   if (workspace?.workspace) return <Workspace me={me} workspace={workspace.workspace} />;
   // AFS-84: a workspace's tabs sit under `-`, which no project's key can be.

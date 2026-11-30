@@ -47,6 +47,7 @@ export function missingOf(reach: Reach): string {
   if ('environment' in reach) return 'No such environment';
   if ('grant' in reach) return 'No such grant';
   if ('draft' in reach) return 'No such draft';
+  if ('awxImport' in reach) return 'No such AWX import';
   return 'Nothing here';
 }
 
@@ -68,7 +69,9 @@ export type Reach =
    */
   | { projectQuery: string; configQuery?: string; workspaceQuery?: string }
   /** AFS-76: a flow's draft, which reaches its project and flow. */
-  | { draft: string };
+  | { draft: string }
+  /** AFS-46: an AWX import or preview, which reaches its project. */
+  | { awxImport: string };
 
 export interface RouteDoc {
   summary: string;
@@ -94,6 +97,7 @@ const P = { project: 'id' } as const;
 const C = { config: 'id' } as const;
 const R = { run: 'id' } as const;
 const D = { draft: 'id' } as const;
+const A = { awxImport: 'id' } as const;
 const K = { credential: 'id' } as const;
 const E = { environment: 'id' } as const;
 
@@ -922,6 +926,75 @@ export const ROUTES: Record<string, RouteDoc> = {
   )(
     "What Run again offers: the run's hosts in sets (failed, unreachable, stopped, handled, notOk) with the step each went wrong at, the outcome line, what a host limit changes in the flow (`risks`), and its approvals",
   ),
+  'GET /api/v1/projects/:id/awx/templates': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "The job and workflow templates an AWX or AAP credential's token reaches (`credential`, of the project's workspace and kind awx), a page of 25 at a time (`page`; `search` asks AWX): kind, id, name, playbook, survey, schedule count, and `before`, the flow an earlier import made of it. `awx` names AWX's host, version and API base (/api/v2/, or /api/controller/v2/ on AAP 2.5). Audited as project.awx-read",
+    json(ANSWERS.awxTemplates),
+  ),
+  'POST /api/v1/projects/:id/awx/templates': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    'The same from an export file (`file`: base64 of `awx export --job_templates --workflow_job_templates --schedules`, at most 10 MB)',
+    json(ANSWERS.awxTemplates),
+  ),
+  'POST /api/v1/projects/:id/awx/previews': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "Reads the templates (`source` {credential} or {file}; `templates` [{kind, id}] from AWX, [{kind, name}] from a file; at most 50) and their schedules, and keeps a preview for a day: each template's flow file, steps and drafts, playbooks the repository lacks, notes, launch configuration, AWX inventory with the repository file suggested, AWX credentials with the workspace's suggested (or later), start values and secret-looking variables left out, image, schedules (turned off; a rule the server cannot say is listed). `branch`: the new branch (default awx-import-<date>). Answers within 2 minutes: templates not read by then are in `notRead`",
+    json(ANSWERS.awxImport, 201),
+  ),
+  'GET /api/v1/projects/:id/awx/imports': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "The project's AWX imports and previews, newest first: who, when, the source (a credential's name or export file), AWX's host, the branch, the commit and each template with what it became",
+    json(ANSWERS.awxImports),
+  ),
+  'GET /api/v1/awx-imports/:id': S(
+    'Projects',
+    'signed in',
+    A,
+  )('One AWX import or preview', json(ANSWERS.awxImport)),
+  'POST /api/v1/awx-imports/:id/import': S(
+    'Projects',
+    'signed in',
+    A,
+  )(
+    "Imports a kept preview into a new branch made from the project's (`branch`; never the project's own): one commit of every flow by you, a launch configuration per template (Check mode, on that branch) with `inventories` (AWX name to a repository file) and `credentials` (AWX name to a workspace credential; none: left to add), and its schedules turned off. `skip`: indexes of templates left out. Answers `{branch, commit, flows, configs, schedules, left}`; 409 when the branch exists or the preview was imported",
+    json(ANSWERS.awxImported, 201),
+  ),
+  'GET /api/v1/projects/:id/first-check': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "What a first check run of a playbook offers on a branch (`branch`, else the project's): the branch's playbooks, the repository's inventories (`cfgInventory`: the one ansible.cfg names), the workspace's machine credentials and environments, the image a run gets without one, and the flow files there are",
+    json(ANSWERS.firstCheckOffer),
+  ),
+  'POST /api/v1/projects/:id/first-check': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    'From a playbook to its first check run in one press: imports `playbook`, commits flows/<key>/<key>.flow.yaml on `branch` (one commit, you its author; a key that is taken gets -2), makes the launch configuration "<name> (check)" in Check mode with `inventory`, `credentials` (none is allowed: hosts that need one are unreachable) and `environment`, and queues a check run. What fails after the commit is said in `left`, with what was made. 404 for a file that is not a playbook of the branch',
+    json(ANSWERS.firstCheck, 201),
+  ),
+  'GET /api/v1/runs/:id/hosts': S(
+    'Runs',
+    'signed in',
+    R,
+  )(
+    "How each host of a run that ended went, one line per host (`page`, 500 a page): `outcome` changed, not changed, went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `putBack` when a rollback step put it back as it was; `error` the first failed task's message, masked, at most 300 characters. Empty while the run goes",
+    json(ANSWERS.runHosts),
+  ),
   'POST /api/v1/runs/:id/relaunch': S(
     'Runs',
     'administrators',
@@ -1532,6 +1605,18 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/watches': 'ro',
   'PUT /api/v1/projects/:id/watches': 'operator',
   'GET /api/v1/runs/:id/relaunch': 'ro',
+  'GET /api/v1/runs/:id/hosts': 'ro',
+  // AFS-46: reading AWX and importing write a branch, configurations and schedules: rw on the
+  // workspace; what was imported is seen with ro.
+  'GET /api/v1/projects/:id/awx/templates': 'rw on the workspace',
+  'POST /api/v1/projects/:id/awx/templates': 'rw on the workspace',
+  'POST /api/v1/projects/:id/awx/previews': 'rw on the workspace',
+  'GET /api/v1/projects/:id/awx/imports': 'ro',
+  'GET /api/v1/awx-imports/:id': 'ro',
+  'POST /api/v1/awx-imports/:id/import': 'rw on the workspace',
+  // AFS-217: a first check writes a commit and makes a launch configuration.
+  'GET /api/v1/projects/:id/first-check': 'rw on the workspace',
+  'POST /api/v1/projects/:id/first-check': 'rw on the workspace',
   // AFS-240: another branch or commit than its configuration names, a dev run, and a debug run
   // need rw on the flow: checked by the handler.
   'POST /api/v1/runs/:id/relaunch': 'operator',
@@ -1704,6 +1789,17 @@ async function targetOf(
     return row
       ? { workspace: row.workspace_id, project: row.project_id, file: row.file }
       : undefined;
+  }
+  if ('awxImport' in reach) {
+    const id = params[reach.awxImport];
+    const row = id
+      ? await db
+          .selectFrom('awx_import')
+          .select('project_id')
+          .where('id', '=', id)
+          .executeTakeFirst()
+      : undefined;
+    return row ? ofProject(row.project_id) : undefined;
   }
   if ('credential' in reach) {
     const id = params[reach.credential];

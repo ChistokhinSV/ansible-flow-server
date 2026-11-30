@@ -693,6 +693,30 @@ export interface DebugWatchTable {
 }
 
 /** AFS-299: an inbox item a person marked read (ADR-0040 §8). */
+/**
+ * AFS-46: an AWX import: a preview kept for a day (`preview`), then what it made (`imported`).
+ * `items_json` holds each template's kind, id, name, flow, configuration and schedules; no secret.
+ */
+export interface AwxImportTable {
+  id: string;
+  project_id: string;
+  workspace_id: string;
+  by_id: string;
+  by_login: string;
+  at: IsoTime;
+  /** preview or imported. */
+  state: string;
+  /** credential or file. */
+  source_kind: string;
+  /** The credential's name, or "export file". */
+  source_label: string;
+  /** AWX's host, never its path or a token. */
+  awx_host: string | null;
+  branch: string | null;
+  commit_id: string | null;
+  items_json: string;
+}
+
 export interface InboxReadTable {
   user_id: string;
   /** The item's kind: failed (a lost run too), draft or certificate. */
@@ -782,6 +806,7 @@ export interface Schema {
   run_debug: RunDebugTable;
   debug_watch: DebugWatchTable;
   inbox_read: InboxReadTable;
+  awx_import: AwxImportTable;
   flow_draft: FlowDraftTable;
   flow_draft_edit: FlowDraftEditTable;
   dev_bundle: DevBundleTable;

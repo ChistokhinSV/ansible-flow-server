@@ -65,7 +65,13 @@ Queued runs execute up to `AFS_MAX_RUNS` (default `4`) across the server and
   follows again once you scroll back to the end. A failed run opened after it ended shows
   **Problems** first; its Terminal opens at the end of the output.
 - **How it ended**: one line under the title says how the hosts went and, after it, only what that
-  line does not say (how Ansible ended, why it was stopped).
+  line does not say (how Ansible ended, why it was stopped). Hosts a rollback put back are named
+  apart: "2 of 6 hosts did not go well: 1 failed at Apply config, 1 unreachable. 1 was put back as
+  it was".
+- **One line per host**: once the run ended, **Details › Hosts** says what happened to each host in
+  plain words (see [How each host went](#how-each-host-went)).
+- **After a check run that went well**: Details says what Check mode did not test, and offers
+  **Launch for real**, **Schedule** and **Make it an action** to who may do each.
 - **SSH keys with a passphrase**: unlocked into an `ssh-agent` inside the run container, so the
   execution environment image **must contain `openssh-client`**. A wrong passphrase fails the run
   with `"The SSH key could not be unlocked"`.
@@ -75,6 +81,34 @@ Queued runs execute up to `AFS_MAX_RUNS` (default `4`) across the server and
 - **Stop**: cancels a queued run at once, and stops a running flow immediately on the worker (or at
   the worker's next lease heartbeat), recording who stopped it and during which step. Runs exceeding
   `AFS_RUN_TIMEOUT_MINUTES` (`240`) stop automatically.
+
+### How each host went
+
+Each host of a run that ended gets one line:
+
+| Line                                                     | What happened                                                                            |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `sw-edge-01: changed`                                    | It went well, and a task changed it (in a check run: would change it)                    |
+| `sw-edge-02: not changed`                                | It went well, and nothing changed                                                        |
+| `sw-edge-04: failed at Apply config, put back as it was` | It failed at that step, then a rollback step of the flow put it back and went well there |
+| `sw-edge-05: failed at Apply config`                     | It failed there, and nothing put it back                                                 |
+| `fw-01: unreachable`                                     | Ansible could not reach it                                                               |
+| `fw-02: not reached`                                     | The run never got to it (a host named for the run, which ended first)                    |
+| `sw-edge-06: stopped at Validate`                        | The run was stopped before the host reached an end                                       |
+
+- **Put back as it was** is said only when the flow marks the step as a rollback (`purpose:
+  rollback`, or `handler: rollback` in older flows) and the host went well there, whatever end it
+  reached after. The standard Rollback pattern goes on to a Failed end, so such a host still counts
+  as failed and the run still fails; only a rollback that leads to an end that is not a failure
+  counts as going well.
+- **The first error** in plain words follows a failed or unreachable host's line (secrets masked,
+  at most 300 characters), with **Show in the output**, which opens the Terminal at that host's
+  error. A host's name opens what it did, step by step.
+- Runs recorded before 1.3 do not say what changed: their good hosts read `went well`.
+- Past 20 hosts the lines are grouped by outcome, with counts; the group that needs a look first is
+  open, and each group opens.
+- The API gives the same: `GET /api/v1/runs/<id>/hosts` (500 hosts a page), and the MCP tool
+  `run_status` lists each host's line.
 
 ## Run again
 

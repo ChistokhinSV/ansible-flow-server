@@ -61,8 +61,10 @@ becomes a chip with **×** to take it out, and a counter says how many it takes 
 ![Step-by-step progress of an action run](images/action-progress.png)
 
 Progress updates live in plain words (`/actions/runs/<run>`): current step count, approval status,
-and clear error guidance naming the action's owner if a step fails. Users with `ro` on the flow also
-get **The full run page**.
+and clear error guidance naming the action's owner if a step fails, without Ansible's exit codes.
+Once the run ended, it leads with one line per host ("sw-edge-04: failed at Apply config, put back
+as it was", see [How each host went](runs.md#how-each-host-went)), and the steps fold under
+**Details**. Users with `ro` on the flow also get **The full run page**.
 
 ## Links from NetBox and Zabbix
 

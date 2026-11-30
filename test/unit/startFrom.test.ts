@@ -152,6 +152,19 @@ beforeAll(async () => {
       res.end(JSON.stringify(body));
     };
     const url = req.url ?? '';
+    // AFS-46: the list is the designer's listTemplates: AWX's ping, its unified templates (with
+    // their schedules counted), as a real AWX answers them.
+    if (url === '/api/v2/ping/') return json({ version: '24.6.1' });
+    if (url.startsWith('/api/v2/unified_job_templates/?'))
+      return json({
+        count: 2,
+        next: null,
+        results: [
+          { id: 7, type: 'workflow_job_template', name: 'Nightly', description: 'All of it' },
+          { id: 3, type: 'job_template', name: 'Edge baseline', playbook: 'prechecks.yml' },
+        ],
+      });
+    if (url.startsWith('/api/v2/schedules/?')) return json({ count: 0, next: null, results: [] });
     if (url.startsWith('/api/v2/workflow_job_templates/'))
       return json({ results: [{ id: 7, name: 'Nightly', description: 'All of it' }], next: null });
     if (url.startsWith('/api/v2/job_templates/?') || url === '/api/v2/job_templates/')
@@ -424,8 +437,22 @@ describe('an empty flow starts from something', () => {
     );
     expect(listed.status, JSON.stringify(listed.json)).toBe(200);
     expect(listed.json.templates).toEqual([
-      { kind: 'workflow', id: 7, name: 'Nightly', description: 'All of it' },
-      { kind: 'job', id: 3, name: 'Edge baseline' },
+      {
+        kind: 'workflow',
+        id: 7,
+        name: 'Nightly',
+        description: 'All of it',
+        survey: false,
+        schedules: 0,
+      },
+      {
+        kind: 'job',
+        id: 3,
+        name: 'Edge baseline',
+        playbook: 'prechecks.yml',
+        survey: false,
+        schedules: 0,
+      },
     ]);
     // The token went to AWX, and only there.
     expect(seen.every((s) => s.startsWith('Bearer awx-token-1 '))).toBe(true);

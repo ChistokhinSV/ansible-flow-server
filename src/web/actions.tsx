@@ -19,6 +19,7 @@ import {
 } from './api';
 import { ask } from './confirm';
 import { midnight, runAddress } from './home';
+import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
 import { holdUnsaved, Link, navigate, useSearch } from './router';
 import { StateBadge, useMarkFailedRead } from './runs';
 import {
@@ -813,6 +814,19 @@ function useProgress(run: string) {
   return { ...first, data: live ?? first.data };
 }
 
+function ProgressSteps({ steps }: { steps: ActionProgress['steps'] }) {
+  return (
+    <ol className="progress-steps">
+      {steps.map((s) => (
+        <li key={s.id} className={`step-${s.state.replace(' ', '-')}`}>
+          <span className="step-mark">{STEP_MARK[s.state]}</span>
+          <span>{s.title}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function ActionRunPage({ run }: { run: string }) {
   const progress = useProgress(run);
   const p = progress.data;
@@ -861,16 +875,27 @@ export function ActionRunPage({ run }: { run: string }) {
               {p.done} of {p.total} {p.total === 1 ? 'step' : 'steps'} done
               {p.run.mode === 'check' ? ' · check' : ''}
             </p>
-            <ol className="progress-steps">
-              {p.steps.map((s) => (
-                <li key={s.id} className={`step-${s.state.replace(' ', '-')}`}>
-                  <span className="step-mark">{STEP_MARK[s.state]}</span>
-                  <span>{s.title}</span>
-                </li>
-              ))}
-            </ol>
+            {/* AFS-213: the steps are a detail once the run ended: the hosts lead. */}
+            {ended ? (
+              <details className="fold oc-steps">
+                <summary>Details: the steps</summary>
+                <ProgressSteps steps={p.steps} />
+              </details>
+            ) : (
+              <ProgressSteps steps={p.steps} />
+            )}
           </>
         )}
+        {/* AFS-213: once it ended, how each host went, in plain words. */}
+        {ended && p.hosts?.length ? (
+          <HostOutcomes
+            data={{
+              hosts: p.hosts as HostOutcomeLine[],
+              total: p.hosts.length + (p.hostsMore ?? 0),
+              page: 1,
+            }}
+          />
+        ) : null}
         {p.waiting && (
           <p className="notice warn">
             Waiting since {ago(p.waiting.since)} for{' '}

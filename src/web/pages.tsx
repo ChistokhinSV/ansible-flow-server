@@ -22,6 +22,7 @@ import {
 import { ask } from './confirm';
 import { GitCredentialChoice, needsSignIn, WorkspaceCredentials } from './credentials';
 import { WorkspaceEnvironments } from './environments';
+import { FirstCheckPlaybooks } from './firstCheck';
 import { followKey, NewFlowForm } from './flowFiles';
 import { guide } from './guide';
 import { Missing, MissingProject } from './help';
@@ -1729,6 +1730,12 @@ export function ProjectPage({
                   New flow
                 </button>
               )}
+              {/* AFS-46: AWX or AAP templates into flows on a new branch. */}
+              {mayPush && project.commit && (
+                <Link to={`${base}/awx-import`} className="button" data-awx-import-start>
+                  Import from AWX…
+                </Link>
+              )}
             </div>
             {newFlow && (
               <NewFlowForm
@@ -1747,6 +1754,10 @@ export function ProjectPage({
                     : 'No flows (*.flow.yaml) in this project.'
                   : 'No commits yet.'}
               </p>
+            )}
+            {/* AFS-217: an empty project's playbooks, each a flow and a check run in one press. */}
+            {flows.data?.flows.length === 0 && mayPush && project.commit && (
+              <FirstCheckPlaybooks workspace={workspace} project={project} />
             )}
             <ul className="rows">
               {flows.data?.flows.map((flow) => (

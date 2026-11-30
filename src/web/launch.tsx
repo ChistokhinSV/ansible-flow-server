@@ -28,6 +28,7 @@ import {
 } from './api';
 import { ask } from './confirm';
 import { EnvironmentCheck, environmentAddress } from './environments';
+import { SameAsLine, useSameAs } from './firstCheck';
 import { Missing, MissingProject } from './help';
 import { noHostWhy } from './noHost';
 import { Link, navigate, useUnsaved } from './router';
@@ -2079,6 +2080,38 @@ function ConfigForm({
   }, [onlyInventory]);
   // AFS-94: the image is asked for only when "an image by name" is what runs get.
   const [byImage, setByImage] = useState(!existing?.environment && !!existing?.eeImage);
+  // AFS-217: the first configuration of a flow starts as the project's newest one (inventory,
+  // credentials, image), said in a line with Start empty.
+  const sameAs = useSameAs(pid, input.flowFile || undefined, !existing);
+  const [same, setSame] = useState<LaunchConfig>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the newest one is read
+  useEffect(() => {
+    if (!sameAs || holds !== kept) return;
+    const next = {
+      ...input,
+      inventory: sameAs.inventory ?? '',
+      credentials: sameAs.credentials,
+      environment: sameAs.environment ?? '',
+      eeImage: sameAs.eeImage ?? '',
+    };
+    setInput(next);
+    setByImage(!sameAs.environment && !!sameAs.eeImage);
+    setSame(sameAs);
+    setKept(JSON.stringify([next, tellWhen, tellTo]));
+  }, [sameAs]);
+  const startEmpty = () => {
+    const next = {
+      ...input,
+      inventory: onlyInventory ?? '',
+      credentials: [],
+      environment: '',
+      eeImage: '',
+    };
+    setInput(next);
+    setByImage(false);
+    setSame(undefined);
+    setKept(JSON.stringify([next, tellWhen, tellTo]));
+  };
   const set = (key: keyof LaunchConfigInput, value: unknown) => {
     setSaved(false);
     setInput((i) => ({ ...i, [key]: value }));
@@ -2194,6 +2227,7 @@ function ConfigForm({
     );
   return (
     <form className="form wide" onSubmit={save} ref={formRef}>
+      {same && <SameAsLine from={same} onEmpty={startEmpty} />}
       {/* AFS-94: fields that belong together share a row; what is chosen first comes first. */}
       <div className="pair">
         <Labelled label="Name" problem={at('name')} hint={limitNote(input.name, 100)}>

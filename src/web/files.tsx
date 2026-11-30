@@ -7,6 +7,7 @@ import { atLeast, ProjectYourAccess, useProjectAccess } from './access';
 import { ApiError, api, type FileChange, type FileEntry, type User } from './api';
 import type { Editor } from './codeEditor';
 import { ask } from './confirm';
+import { FirstCheckButton, useFirstCheckOffer } from './firstCheck';
 import { MissingProject } from './help';
 import { ProjectStatus } from './pages';
 import { Link, navigate } from './router';
@@ -594,6 +595,8 @@ export function FilesPage({
     [id, project?.commit],
   );
   const listing = useLoad(async () => (id ? api.files(id, branch) : undefined), [id, branch]);
+  // AFS-217: a playbook's view offers Make a flow and check it (rw on the workspace).
+  const firstCheck = useFirstCheckOffer(id, branch, canEdit);
   const [set, setSet] = useState<ChangeSet>({ changes: [] });
   useEffect(() => {
     if (id) setSet(loadSet(id, branch));
@@ -1132,6 +1135,14 @@ export function FilesPage({
                   <code>{file.path}</code>
                 </h2>
                 <p className="actions">
+                  {project && !file.state && (
+                    <FirstCheckButton
+                      workspace={workspace}
+                      project={project}
+                      path={file.path}
+                      offer={firstCheck}
+                    />
+                  )}
                   {FLOW.test(file.path) && file.state !== 'new' && (
                     <>
                       <Link to={`/w/${workspace}/${key}/flow/${file.path}`}>

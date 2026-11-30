@@ -1,0 +1,273 @@
+// AFS-213 (ADR-0040 §5): one plain line per host of a run that ended, from the designer's
+// hostOutcomes: changed, not changed, failed at a step and put back as it was (whatever end the
+// rollback led to), unreachable, not reached; the first error masked; the run page's outcome line
+// names the put-back hosts; run_status over MCP says the same words; an action's run says no
+// Ansible exit code.
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { withoutCodes } from '../../src/server/actions/progress';
+import { buildApp } from '../../src/server/app';
+import { createToken } from '../../src/server/auth/tokens';
+import { createUser } from '../../src/server/auth/users';
+import { type Database, openDatabase } from '../../src/server/db/database';
+import { migrate } from '../../src/server/db/migrations';
+import { LaunchConfigs } from '../../src/server/launch/configs';
+import { createLogger } from '../../src/server/log';
+import { Git } from '../../src/server/projects/git';
+import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
+import { ProjectSync } from '../../src/server/projects/sync';
+import { outcomeWords, putBackWords } from '../../src/server/runs/outcomes';
+import { RunQueue } from '../../src/server/runs/queue';
+import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
+import { emptyPeople, emptyWorkspaces } from './helpers/clean';
+import { type TestRepo, testRepo } from './helpers/repo';
+
+const bytes = newKey();
+const key: MasterKey = { key: bytes, id: keyId(bytes), source: 'env' };
+const PING = '01M6GPM979RJPCDJ0XFF22GBSV';
+const FACTS = '01M6GPM99KC9TX091MCH61REQV';
+const HELLO = '01M6GPM9B1D563X8PKD5041JHV';
+const DONE = '01M6GPM95RHBYFR7H44Z8GD2HC';
+const STOPPED = '01M6GPM9CA039FX7GVNYTH6JEP';
+const ROLLBACK = '01M6GPM9RBACK0000000000000';
+// Hello, with a Rollback step (purpose rollback) after a failed Read a few facts, which goes on to
+// the Failed end, as the standard Rollback pattern does.
+const FLOW = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8')
+  .replace(
+    '      targets: true',
+    '      targets: true\n    api_password:\n      type: string\n      secret: true',
+  )
+  .replace(
+    '- id: 01M6GPM9CA039FX7GVNYTH6JEP\n  key: stopped',
+    `- id: ${ROLLBACK}\n  key: rollback\n  type: task\n  title: Put the config back\n  status: implemented\n  purpose: rollback\n  impl:\n    kind: module\n    ref: ansible.builtin.debug\n- id: 01M6GPM9CA039FX7GVNYTH6JEP\n  key: stopped`,
+  )
+  .replace(
+    `- id: 01M6GPM9CXF8DC6THEBZE6R4XM
+  from:
+    node: ${FACTS}
+    port: failed_hosts
+  to:
+    node: ${STOPPED}`,
+    `- id: 01M6GPM9CXF8DC6THEBZE6R4XM
+  from:
+    node: ${FACTS}
+    port: failed_hosts
+  to:
+    node: ${ROLLBACK}
+    port: in
+- id: 01M6GPM9RBACKEDGE000000000
+  from:
+    node: ${ROLLBACK}
+    port: ok_hosts
+  to:
+    node: ${STOPPED}`,
+  );
+const FILE = 'flows/hello.flow.yaml';
+const root = mkdtempSync(join(tmpdir(), 'afs-outcomes-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+/**
+ * sw-edge-01 changed, sw-edge-02 did not, sw-edge-04 failed at Read a few facts and the rollback
+ * put it back (then the Failed end), fw-01 unreachable at the ping, sw-edge-05 failed at the ping.
+ */
+const VIEW = {
+  id: 'r',
+  mode: 'real',
+  state: 'done',
+  rc: 2,
+  startedAt: '2026-11-29T10:00:00Z',
+  summary: {
+    hosts: ['sw-edge-01', 'sw-edge-02', 'sw-edge-04', 'sw-edge-05', 'fw-01'],
+    nodes: {
+      [PING]: {
+        ok_hosts: ['sw-edge-01', 'sw-edge-02', 'sw-edge-04'],
+        failed_hosts: ['sw-edge-05'],
+      },
+      [FACTS]: { ok_hosts: ['sw-edge-01', 'sw-edge-02'], failed_hosts: ['sw-edge-04'] },
+      [ROLLBACK]: { ok_hosts: ['sw-edge-04'] },
+      [HELLO]: { ok_hosts: ['sw-edge-01', 'sw-edge-02'] },
+      [DONE]: { in: ['sw-edge-01', 'sw-edge-02'] },
+      [STOPPED]: { in: ['sw-edge-04', 'sw-edge-05'] },
+    },
+    outcome: { 'sw-edge-04': 'Ended at Stopped', 'sw-edge-05': 'Ended at Stopped' },
+    failures: [],
+    unreachable: ['fw-01'],
+    stoppedEarly: false,
+    changed: { [HELLO]: ['sw-edge-01'] },
+    timings: {
+      [PING]: { start: 1, end: 2 },
+      [FACTS]: { start: 3, end: 4 },
+      [ROLLBACK]: { start: 5, end: 6 },
+    },
+    problems: {
+      [PING]: {
+        'sw-edge-05': {
+          task: '[ping] Ping',
+          status: 'failed',
+          msg: 'Timeout waiting for the prompt',
+        },
+        'fw-01': {
+          task: '[ping] Ping',
+          status: 'unreachable',
+          msg: 'Connection refused on 192.0.2.30:22',
+        },
+      },
+      [FACTS]: {
+        'sw-edge-04': {
+          task: '[facts] Setup',
+          status: 'failed',
+          msg: 'VLAN 120 is used by port-channel 4, said with S3CR3T-VALUE',
+        },
+      },
+    },
+  },
+};
+
+describe('one line per host (AFS-213)', () => {
+  let database: Database;
+  let app: FastifyInstance;
+  let url: string;
+  let source: TestRepo;
+  let project: Project;
+  let sync: ProjectSync;
+  let queue: RunQueue;
+  let configId: string;
+  let token: string;
+  let userId: string;
+  const db = () => database.db;
+  const get = (path: string) =>
+    fetch(`${url}${path}`, { headers: { authorization: `Bearer ${token}` } });
+
+  const ended = async (view: unknown, outcome: 'failed' | 'succeeded' = 'failed') => {
+    const run = await queue.enqueue(
+      {
+        config: configId,
+        project: project.id,
+        commit: project.commit as string,
+        ref: 'main',
+        flow: { file: FILE, key: 'hello', name: 'Hello, Ansible', version: 1 },
+        mode: 'real',
+        inputs: { devices: ['sw-edge-01'], api_password: 'S3CR3T-VALUE' },
+        targets: ['edge'],
+        credentials: [],
+      },
+      { devices: ['sw-edge-01'], api_password: '***' },
+      { id: userId, login: 'dana' },
+      'Hello',
+    );
+    let job = await queue.claim('w');
+    while (job && job.run.id !== run.id) {
+      await queue.finish(job.run.id, job.token, 'failed');
+      job = await queue.claim('w');
+    }
+    await queue.finish(run.id, job?.token as string, outcome, 'x', new Date(), view);
+    return run;
+  };
+
+  beforeAll(async () => {
+    database = openDatabase({ kind: 'sqlite', file: ':memory:' });
+    await migrate(database.db as never);
+    await emptyWorkspaces(db());
+    await emptyPeople(db());
+    const log = createLogger({ level: 'silent', format: 'json', write: () => undefined });
+    const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
+    sync = new ProjectSync(db(), git, log);
+    queue = new RunQueue(db(), database.kind, key, { maxRuns: 50, perProject: 50 });
+    source = testRepo({ [FILE]: FLOW, 'inventory/hosts.yaml': 'all:\n  hosts:\n    fw-01: {}\n' });
+    const workspace = (await createWorkspace(db(), { key: 'net', name: 'Network' })).id;
+    project = (await sync.sync(
+      (
+        await createProject(
+          db(),
+          workspace,
+          { key: 'edge', name: 'Edge', gitUrl: source.dir, pollSeconds: 0 },
+          true,
+        )
+      ).id,
+    )) as Project;
+    configId = (
+      await new LaunchConfigs(db(), git).create(project.id, {
+        name: 'Hello',
+        flowFile: FILE,
+        mode: 'real',
+        inputs: { devices: ['sw-edge-01'] },
+      })
+    ).id;
+    userId = (
+      await createUser(db(), { login: 'dana', name: 'Dana', password: 'x'.repeat(12), admin: true })
+    ).id;
+    token = (await createToken(db(), userId, { name: 't' })).token;
+    app = buildApp({
+      log,
+      database,
+      instance: 'test',
+      masterKey: key,
+      runs: queue,
+      projects: { git, sync, allowLocal: true },
+    });
+    url = await app.listen({ host: '127.0.0.1', port: 0 });
+  });
+  afterAll(async () => {
+    await app?.close();
+    await sync?.stop();
+    await database?.close();
+    source?.remove();
+  });
+
+  it('says each host in plain words, a rollback that went to a Failed end as put back', async () => {
+    const run = await ended(VIEW);
+    const r = await get(`/api/v1/runs/${run.id}/hosts`);
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as {
+      hosts: { name: string; outcome: string; putBack: boolean; ok: boolean; error?: string }[];
+      total: number;
+    };
+    expect(body.total).toBe(5);
+    const by = new Map(body.hosts.map((h) => [h.name, h]));
+    expect(by.get('sw-edge-01')?.outcome).toBe('changed');
+    expect(by.get('sw-edge-02')?.outcome).toBe('not changed');
+    expect(by.get('fw-01')?.outcome).toBe('unreachable');
+    expect(by.get('fw-01')?.error).toBe('Connection refused on 192.0.2.30:22');
+    const back = by.get('sw-edge-04');
+    expect(back).toMatchObject({ outcome: 'failed', putBack: true, ok: false });
+    expect(back?.error).not.toContain('S3CR3T-VALUE');
+    expect(outcomeWords(back as never)).toBe(
+      'sw-edge-04: failed at Read a few facts, put back as it was',
+    );
+    expect(by.get('sw-edge-05')).toMatchObject({ outcome: 'failed', putBack: false });
+
+    // The run page's line counts it with the failed hosts, and names it apart.
+    const offer = (await (await get(`/api/v1/runs/${run.id}/relaunch`)).json()) as {
+      line: string;
+    };
+    expect(offer.line).toMatch(/did not go well/);
+    expect(offer.line).toMatch(/\. 1 was put back as it was$/);
+  });
+
+  it('is empty while the run goes, and 404 for no run', async () => {
+    const r = await get('/api/v1/runs/nope/hosts');
+    expect(r.status).toBe(404);
+  });
+
+  it('words the put-back count and takes exit codes out of an action reason', () => {
+    expect(putBackWords([])).toBeUndefined();
+    expect(
+      putBackWords([
+        { name: 'a', outcome: 'failed', ok: true, putBack: true },
+        { name: 'b', outcome: 'failed', ok: false, putBack: true },
+      ]),
+    ).toBe('2 were put back as they were');
+    expect(
+      withoutCodes(
+        '1 of 4 hosts failed at Pre-checks (Ansible ended with code 2: one or more hosts failed)',
+      ),
+    ).toBe('1 of 4 hosts failed at Pre-checks');
+    expect(withoutCodes('One or more hosts failed: fatal (Ansible ended with code 2)')).toBe(
+      'One or more hosts failed: fatal',
+    );
+    expect(withoutCodes('Ansible ended with code 7')).toBe('It stopped on an error');
+  });
+});

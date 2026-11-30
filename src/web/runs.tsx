@@ -23,6 +23,7 @@ import { ask } from './confirm';
 import { DebugKept, useNarrow } from './debugger';
 import { environmentAddress } from './environments';
 import { Missing } from './help';
+import { AfterCheck, errorLineOf, HostOutcomes, useRunHosts } from './hostOutcomes';
 import { decidedOutcomes, quietEndOrigins } from './outputText';
 import { usePageWorkspace } from './pageWorkspace';
 import { Link, navigate, useSearch } from './router';
@@ -1401,6 +1402,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     async () => (over ? await api.relaunchOffer(id).catch(() => undefined) : undefined),
     [id, over, run?.state],
   ).data;
+  // AFS-213: and one plain line per host.
+  const outcomes = useRunHosts(id, over, run?.state);
   const debugRun = !!run?.step?.debug;
   const wb = useWorkbenchState(debugRun);
 
@@ -1503,6 +1506,17 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     wb.setTab('panel');
     setShownOutput((n) => n + 1);
   };
+  // AFS-213: Show in the output, at the host's error line.
+  const toHostError = (host: string) => {
+    toOutput();
+    const at = errorLineOf(output ?? '', host);
+    setTimeout(() => {
+      const el = pre.current;
+      if (!el || at < 0) return;
+      const height = Number.parseFloat(getComputedStyle(el).lineHeight) || 18;
+      el.scrollTop = Math.max(0, at * height - 2 * height);
+    }, 60);
+  };
   const toOutputRef = useRef(toOutput);
   toOutputRef.current = toOutput;
   useEffect(() => {
@@ -1565,6 +1579,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     );
   // operator on the run's flow stops it and runs it again.
   const mayAct = me.admin || atLeast(flowLevel(access, run.flow.file), 'operator');
+  const rwFlow = me.admin || atLeast(flowLevel(access, run.flow.file), 'rw');
+  const rwWorkspace = me.admin || access?.workspace === 'rw';
   const again = againWords(run, offer?.approvals);
   // AFS-214: Debug this failure looks into the run's variables: rw on the flow.
   const mayDebug = me.admin || atLeast(flowLevel(access, run.flow.file), 'rw');
@@ -1630,7 +1646,42 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
         changed={`${run.state}|${run.attempts}|${run.endedAt ?? ''}`}
         inputs={run.inputs}
       />
-      <Hosts run={run.id} lines={lines} />
+      {/* AFS-213: after a check run that went well, what it did not test and what comes next. */}
+      {run.mode === 'check' && run.state === 'succeeded' && (
+        <AfterCheck
+          {...(offer?.may?.again
+            ? {
+                onReal: async () => {
+                  if (
+                    await ask(
+                      `Launch ${run.flow.name} for real on the same hosts? It changes them. Approvals are asked again.`,
+                      { yes: 'Launch for real', danger: true },
+                    )
+                  )
+                    void relaunch({ mode: 'real' });
+                },
+              }
+            : {})}
+          {...(where?.config && rwFlow ? { schedule: `${where.config}/schedules` } : {})}
+          {...(where?.config && rwWorkspace ? { action: `${where.config}/settings` } : {})}
+        />
+      )}
+      {/* AFS-213: one plain line per host once the run ended; the step-by-step list while it goes. */}
+      {outcomes?.hosts.length ? (
+        <HostOutcomes
+          data={outcomes}
+          onOutput={toHostError}
+          more={(host) => (
+            <HostOutput
+              run={run.id}
+              host={host}
+              state={lines.find((l) => l.host === host)?.words ?? ''}
+            />
+          )}
+        />
+      ) : (
+        <Hosts run={run.id} lines={lines} />
+      )}
       {view?.summary?.outputs || view?.summary?.outputsTooLarge ? (
         <Outputs summary={view.summary} />
       ) : null}
