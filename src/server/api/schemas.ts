@@ -820,7 +820,7 @@ export const ANSWERS = {
       defaultImage: str,
       flows: strings,
     },
-    { cfgInventory: str },
+    { cfgInventory: str, configs: strings },
     'What a first check run of a playbook offers',
   ),
   firstCheck: obj(

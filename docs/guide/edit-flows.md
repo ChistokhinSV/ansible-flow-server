@@ -103,7 +103,8 @@ The dialog asks:
   none, it says so: an administrator of a workspace can make a project a library, or give you `rw`
   where one is.
 - **Name** and **Key**: the subflow's title and key to start with. The flow is written as
-  `flows/<key>/<key>.flow.yaml` in the library project, version 1.
+  `flows/<key>/<key>.flow.yaml` in the library project, version 1. A key the server refuses says why
+  under the fields, and no file is shown until the key is right.
 - **Takes and gives**: the subflow's inputs and outputs, which become the new flow's.
 - **Needs**: the playbooks, roles and files of this repository the steps run that the library
   project does not have. They are not copied: those steps are drafts in the library until it has

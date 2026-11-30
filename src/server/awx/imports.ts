@@ -78,6 +78,8 @@ export interface AwxImportItem {
     /** Playbooks the template runs that the repository does not have. */
     missing: string[];
     approvals: number;
+    /** AFS-308: drafts that were AWX syncs or system jobs (absent in previews kept before). */
+    awxOnly?: number;
   };
   /** What did not map one to one, in the importer's and the reader's words. */
   notes: string[];
@@ -293,12 +295,16 @@ const words = (s: string) =>
 
 /**
  * AWX's inventory to a file of the repository: one whose name or folder matches AWX's name
- * ("Lab firewalls" and inventories/lab-firewalls.yml), else the only one, else none to pick.
+ * ("Lab firewalls" and inventories/lab-firewalls.yml), else ansible.cfg's, else the only one,
+ * else the one the project's launch configurations all use, else none to pick. AFS-308: `paths`
+ * holds every inventory the repository has (also lab.ini at the root), so "the only inventory"
+ * is said only when it is.
  */
 export function inventoryFor(
   awx: string,
   paths: readonly string[],
   cfg?: string,
+  used: readonly string[] = [],
 ): { suggested?: string; why: string } {
   const want = words(awx);
   const match = paths.find((p) =>
@@ -310,7 +316,18 @@ export function inventoryFor(
   if (match) return { suggested: match, why: 'matched by name' };
   if (cfg) return { suggested: '', why: `ansible.cfg names ${cfg}` };
   if (paths.length === 1) return { suggested: paths[0] as string, why: 'the only inventory' };
+  const usedHere = [...new Set(used)].filter((u) => paths.includes(u));
+  if (usedHere.length === 1)
+    return { suggested: usedHere[0] as string, why: 'the launch configurations use it' };
   return { why: paths.length ? 'pick one' : 'the repository has no inventory' };
+}
+
+/** `base`, or `base-2`, `base-3` … : the first that is not a branch yet. */
+export function freeBranch(base: string, taken: readonly string[]): string {
+  const has = new Set(taken);
+  let name = base;
+  for (let n = 2; has.has(name); n++) name = `${base}-${n}`;
+  return name;
 }
 
 /** The workspace credential kinds an AWX credential type can be. */
@@ -353,7 +370,9 @@ export function scheduleItem(s: ScheduleSource): ScheduleItem {
 /**
  * Steps of a flow's text: all, implemented, drafts, approvals. AFS-303: a task or subflow is
  * implemented only as its status says (a step left without a binding is a draft, also one the
- * designer would call specified), so the counts are the file's.
+ * designer would call specified), so the counts are the file's. AFS-308: every step is counted
+ * as one or the other (a parallel or a join is implemented, as the file says), and the drafts
+ * that were AWX syncs or system jobs are told apart (`awxOnly`): they miss no playbook.
  */
 export function countsOf(text: string) {
   const doc = parseFlow(text).doc;
@@ -361,16 +380,27 @@ export function countsOf(text: string) {
   let implemented = 0;
   let drafts = 0;
   let approvals = 0;
+  let awxOnly = 0;
   if (doc)
     for (const { node } of buildModel(doc).nodes.values()) {
       if (node.type === 'start' || node.type === 'end') continue;
       steps++;
       if (node.type === 'approval') approvals++;
-      if (node.type !== 'task' && node.type !== 'subflow') continue;
-      if (node.status === 'implemented' || node.status === 'tested') implemented++;
-      else drafts++;
+      const done = node.status === 'implemented' || node.status === 'tested';
+      const draft =
+        !done &&
+        (node.type === 'task' ||
+          node.type === 'subflow' ||
+          node.status === 'draft' ||
+          node.status === 'specified');
+      if (!draft) {
+        implemented++;
+        continue;
+      }
+      drafts++;
+      if (/^AWX (project sync|inventory sync|system job)\b/.test(node.intent ?? '')) awxOnly++;
     }
-  return { steps, implemented, drafts, approvals };
+  return { steps, implemented, drafts, approvals, awxOnly };
 }
 
 export interface PreviewInput {
@@ -384,6 +414,8 @@ export interface PreviewInput {
   earlier: Map<string, string>;
   /** When the preview must answer by (ms since the epoch): the rest are "not read". */
   until: number;
+  /** AFS-308: the inventories the project's launch configurations run with. */
+  used?: readonly string[];
 }
 
 /** Reads the templates and makes each one's flow, mappings and schedules for the preview. */
@@ -391,7 +423,7 @@ export async function previewItems(
   p: PreviewInput,
 ): Promise<{ items: KeptItem[]; notRead: string[]; failed: string[] }> {
   const files = new Set(await p.git.files(p.projectId, p.commit));
-  const inventories = await repoInventories(p.git, p.projectId, p.commit);
+  const inventories = await repoInventories(p.git, p.projectId, p.commit, p.used);
   const io = repositoryIO(p.git, p.projectId, p.commit);
   const keys = new Set<string>();
   const items: KeptItem[] = [];
@@ -446,7 +478,7 @@ export async function previewItems(
         ? {
             inventory: {
               awx: settings.inventory,
-              ...inventoryFor(settings.inventory, inventories.paths, inventories.cfg),
+              ...inventoryFor(settings.inventory, inventories.paths, inventories.cfg, p.used),
             },
           }
         : {}),

@@ -18,6 +18,7 @@ import { recordAudit } from '../audit/store';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { playbooksIn, StartFromError } from '../drafts/startFrom';
+import { usedInventories } from '../inventory/found';
 import { type LaunchConfig, LaunchConfigs, LaunchError } from '../launch/configs';
 import { prepareLaunch, withoutSecrets } from '../launch/prepare';
 import { FilesRefused } from '../projects/files';
@@ -25,6 +26,7 @@ import { type Git, GitError } from '../projects/git';
 import { getProject, type Project, ProjectError } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import type { RunQueue } from '../runs/queue';
+import { freeConfigName } from './names';
 import {
   commitNew,
   credentialsOf,
@@ -66,6 +68,8 @@ export interface FirstCheckOffer {
   environments: { id: string; name: string }[];
   defaultImage: string;
   flows: string[];
+  /** AFS-308: the names of the project's launch configurations, so the sheet says the free one. */
+  configs?: string[];
 }
 
 /** What a first check made, and what it left with why. */
@@ -146,7 +150,14 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
         const [playbooks, inventories, credentials, environments, files, image] = await Promise.all(
           [
             playbooksIn(git, project.id, commit),
-            repoInventories(git, project.id, commit),
+            usedInventories(db, project.id).then((used) =>
+              repoInventories(
+                git,
+                project.id,
+                commit,
+                used.map((u) => u.path),
+              ),
+            ),
             credentialsOf(db, project.workspace, MACHINE_KINDS),
             environmentsOf(db, project.workspace),
             git.files(project.id, commit),
@@ -163,6 +174,7 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
           environments: environments.map((e) => ({ id: e.id, name: e.name })),
           defaultImage: image,
           flows: files.filter((f) => f.endsWith('.flow.yaml')),
+          configs: (await configs.list(project.id)).map((c) => c.name),
         };
         return offer;
       } catch (e) {
@@ -276,9 +288,10 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
     name: string,
     body: FirstCheckBody,
   ): Promise<LaunchConfig> => {
-    const names = new Set((await configs.list(project.id)).map((c) => c.name));
-    let configName = `${name} (check)`;
-    for (let n = 2; names.has(configName); n++) configName = `${name} (check ${n})`;
+    const configName = freeConfigName(
+      name,
+      (await configs.list(project.id)).map((c) => c.name),
+    );
     return configs.create(project.id, {
       name: configName,
       flowFile: file,

@@ -448,3 +448,55 @@ describe("the MCP list's values", () => {
     expect(shown).toContain('  - site = "lab-a"  (hosts.yml:6)');
   });
 });
+
+describe('inventories not named like one (AFS-308)', () => {
+  it('lists root INI and YAML inventories and those launch configurations use, not playbooks', async () => {
+    const head = (await read(lina)).json().commit;
+    const written = await call(dana, 'POST', `/api/v1/projects/${project.id}/files`, {
+      base: head,
+      message: 'Root files',
+      changes: [
+        { op: 'write', path: 'lab.ini', text: '[edge]\nsw-edge-01 ansible_host=192.0.2.21\n' },
+        {
+          op: 'write',
+          path: 'staging.yml',
+          text: 'core:\n  hosts:\n    fw-01:\n      ansible_host: 192.0.2.31\n',
+        },
+        { op: 'write', path: 'site.yml', text: '- hosts: all\n  tasks: []\n' },
+        { op: 'write', path: 'tox.ini', text: '[tox]\nenvlist = py3\n' },
+      ],
+    });
+    expect(written.statusCode).toBe(201);
+    const now = new Date().toISOString();
+    await database.db
+      .insertInto('launch_config')
+      .values({
+        id: 'cfg-afs-308',
+        project_id: project.id,
+        name: 'Edge lab hosts',
+        description: null,
+        flow_file: 'flows/hello/hello.flow.yaml',
+        git_ref: null,
+        commit_id: null,
+        inventory: 'lab.ini',
+        ee_image: null,
+        environment_id: null,
+        mode: 'check',
+        run_limit: null,
+        inputs_json: '{}',
+        notify_json: null,
+        created_at: now,
+        updated_at: now,
+      } as never)
+      .execute();
+    const view = (await read(lina)).json();
+    const paths = view.inventories.map((c: { path: string }) => c.path);
+    expect(view.inventories[0]).toEqual({ path: 'inventories/lab.yml', named: true });
+    expect(view.inventories[1]).toEqual({ path: 'lab.ini', usedBy: ['Edge lab hosts'] });
+    expect(paths).toContain('staging.yml');
+    expect(paths).not.toContain('site.yml');
+    expect(paths).not.toContain('tox.ini');
+    const lab = (await read(lina, '?inventory=lab.ini')).json();
+    expect(lab.model.hosts.map((h: { name: string }) => h.name)).toEqual(['sw-edge-01']);
+  });
+});

@@ -111,6 +111,26 @@ export function messageFrom(lines: string[]): string {
   return short.length ? `Inventory: ${short.join('; ')}` : '';
 }
 
+/** AFS-308: what the change bar says of changes that hold a secret, in the right number. */
+export function heldWords(held: number, all: number): string {
+  const goes = 'kept on this page only, and go if the page is reloaded or closed.';
+  if (held === all)
+    return held === 1
+      ? 'It holds a secret value: it is kept on this page only, and goes if the page is reloaded or closed.'
+      : `They hold secret values: they are ${goes}`;
+  return held === 1
+    ? '1 of them holds a secret value: it is kept on this page only, and goes if the page is reloaded or closed.'
+    : `${held} of them hold secret values: those are ${goes}`;
+}
+
+/** AFS-308: the launch configurations that run with an inventory, for its line in the picker. */
+export function usedByWords(configs: readonly string[]): string {
+  const shown = configs.slice(0, 2).join(', ');
+  return configs.length > 2
+    ? `used by ${shown} and ${configs.length - 2} more`
+    : `used by ${shown}`;
+}
+
 /** A value as text to edit in place: strings as they are, the rest as YAML-like JSON. */
 export function valueText(v: ModelVar): string {
   if (v.value === undefined) return v.text;
@@ -228,6 +248,12 @@ export function InventoryPage({
     title.focus();
     setFocusAdded(undefined);
   });
+  const [focusDetails, setFocusDetails] = useState(false);
+  useEffect(() => {
+    if (!focusDetails) return;
+    document.querySelector<HTMLElement>('.inv-detail')?.focus();
+    setFocusDetails(false);
+  }, [focusDetails]);
   // AFS-302: Ctrl+S (Cmd+S) opens Save while there are changes; in the open Save box it submits
   // it, as the page's form being typed in.
   const maySave = mayChange && set.ops.length > 0 && !!preview && !refused;
@@ -418,6 +444,7 @@ export function InventoryPage({
                   <option key={c.path} value={c.path}>
                     {c.path}
                     {'named' in c && c.named ? ' · named by ansible.cfg' : ''}
+                    {'usedBy' in c && c.usedBy?.length ? ` · ${usedByWords(c.usedBy)}` : ''}
                   </option>
                 ))}
               </select>
@@ -512,7 +539,7 @@ export function InventoryPage({
                   </p>
                 ))}
             </section>
-            <section className="panel inv-detail" aria-label="Details">
+            <section className="panel inv-detail" aria-label="Details" tabIndex={-1}>
               {picked ? (
                 <Detail
                   projectId={id as string}
@@ -530,6 +557,10 @@ export function InventoryPage({
                     add(...ops);
                     setForm(undefined);
                     if (next) setPicked(next);
+                    // AFS-308: Remove's button goes with what it removed: the place stays the
+                    // details, not the page's body.
+                    else if (ops.some((o) => o.op === 'remove_host' || o.op === 'remove_group'))
+                      setFocusDetails(true);
                   }}
                 />
               ) : (
@@ -576,13 +607,12 @@ export function InventoryPage({
                   {(refused ? set.ops.map(opWords) : (preview?.lines ?? [])).join(' · ')}
                 </span>
                 {inMemory > 0 && (
-                  <span className="small inv-held" data-inv-held>
-                    {inMemory === set.ops.length
-                      ? inMemory === 1
-                        ? 'It holds a secret value: it is kept on this page only, and goes if the page is reloaded or closed.'
-                        : 'They hold secret values: they are kept on this page only, and go if the page is reloaded or closed.'
-                      : `${inMemory} of them hold secret values: those are kept on this page only, and go if the page is reloaded or closed.`}
-                  </span>
+                  <>
+                    {' '}
+                    <span className="small inv-held" data-inv-held>
+                      {heldWords(inMemory, set.ops.length)}
+                    </span>
+                  </>
                 )}
               </p>
               {saving && mayChange ? (
@@ -1554,7 +1584,12 @@ function MoveForm({
     >
       <label>
         From
-        <select value={from} onChange={(e) => setFrom(e.target.value)}>
+        <select
+          // biome-ignore lint/a11y/noAutofocus: the form just opened (AFS-308), as Rename's field
+          autoFocus
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+        >
           {host.groups.map((g) => (
             <option key={g}>{g}</option>
           ))}
@@ -1601,7 +1636,12 @@ function PickGroup({
     >
       <label>
         Group
-        <select value={g} onChange={(e) => setG(e.target.value)}>
+        <select
+          // biome-ignore lint/a11y/noAutofocus: the form just opened (AFS-308), as Rename's field
+          autoFocus
+          value={g}
+          onChange={(e) => setG(e.target.value)}
+        >
           {groups.map((x) => (
             <option key={x.name}>{x.name}</option>
           ))}

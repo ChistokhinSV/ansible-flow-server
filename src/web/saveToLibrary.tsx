@@ -288,7 +288,8 @@ export function SaveToLibrary({
                 />
               </label>
             </div>
-            {preview && (
+            {/* AFS-308: a key the server refuses has no file: the last good key's is not shown. */}
+            {preview && !refused && (
               <p className="muted small lib-file">
                 File: <code>{preview.file}</code>, version {preview.version}
                 {preview.taken ? ` (${libraryName} has version ${preview.taken.version})` : ''}
@@ -326,7 +327,7 @@ export function SaveToLibrary({
             <label className="lib-check">
               <input type="checkbox" checked={link} onChange={(e) => setLink(e.target.checked)} />{' '}
               Use the library's copy in this flow
-              {preview ? ` (pinned to version ${preview.version})` : ''}
+              {preview && !refused ? ` (pinned to version ${preview.version})` : ''}
             </label>
             <label className="lib-field">
               Message

@@ -14,6 +14,7 @@ import { branchHead, type FileChange, FilesRefused, saveFiles } from '../project
 import { type Git, GitError } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
+import { usedInventories } from './found';
 import {
   checkedOps,
   INVENTORY_MAX_OPS,
@@ -77,11 +78,14 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
           return reply
             .code(404)
             .send({ error: 'not_found', message: 'The project has no such commit' });
+        // AFS-308: the inventories the project's launch configurations run with are choices too.
+        const used = await usedInventories(db, project.id);
         const view = await inventories.view(
           project.id,
           commit,
           request.query.inventory,
           request.query.host,
+          used,
         );
         const access = await accessOf(db, request);
         return {

@@ -3,15 +3,21 @@
 // counts are the file's: a step left without its binding is not counted as implemented.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { jobTemplateFromExport } from '@ansible-flow/core/awx/workflow';
+import {
+  jobTemplateFromExport,
+  type WorkflowNodeSource,
+  type WorkflowSource,
+} from '@ansible-flow/core/awx/workflow';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { createIdFactory } from '@ansible-flow/core/flow/ids';
 import { buildModel } from '@ansible-flow/core/flow/model';
 import { newFlowText } from '@ansible-flow/core/flow/template';
 import type { SourceIO } from '@ansible-flow/core/import/read';
 import { describe, expect, it } from 'vitest';
-import { countsOf } from '../../src/server/awx/imports';
+import { draftReasons } from '../../src/server/awx/draftWords';
+import { countsOf, freeBranch } from '../../src/server/awx/imports';
 import { flowOfSource } from '../../src/server/drafts/startFrom';
+import { freeConfigName } from '../../src/server/firstCheck/names';
 
 const exported = JSON.parse(
   readFileSync(join(__dirname, '../fixtures/awx/export.json'), 'utf8'),
@@ -103,5 +109,84 @@ describe('AWX steps whose playbook or role is missing', () => {
     expect(made.missing).toEqual([]);
     expect(counts.drafts).toBe(0);
     expect(counts.implemented).toBeGreaterThan(0);
+  });
+});
+
+describe('an AWX workflow with a sync, parallel steps and a join (AFS-308)', () => {
+  const node = (
+    identifier: string,
+    kind: WorkflowNodeSource['kind'],
+    name: string,
+    success: string[],
+    more: Partial<WorkflowNodeSource> = {},
+  ): WorkflowNodeSource => ({
+    identifier,
+    kind,
+    name,
+    converge: false,
+    success,
+    failure: [],
+    always: [],
+    ...more,
+  });
+  const job = (playbook: string, description?: string) => ({
+    job: { playbook, credentials: [], ...(description ? { description } : {}) },
+  });
+  const src: WorkflowSource = {
+    name: 'Upgrade steps',
+    nodes: [
+      node('sync', 'project_update', 'Lab project', ['backup', 'precheck']),
+      node(
+        'backup',
+        'job',
+        'Backup',
+        ['upgrade'],
+        job('backup.yml', 'Save the running configuration'),
+      ),
+      node('precheck', 'job', 'Precheck', ['upgrade'], job('precheck.yml')),
+      node('upgrade', 'job', 'Upgrade', [], { converge: true, ...job('upgrade.yml') }),
+    ],
+  };
+  const made = async () => {
+    const newId = createIdFactory();
+    return flowOfSource(
+      src,
+      { kind: 'workflow' },
+      repo({}),
+      newFlowText(src.name, 'upgrade-steps', newId),
+      newId,
+    );
+  };
+
+  it('counts the parallel and the join as the file has them, and the sync apart', async () => {
+    const counts = countsOf((await made()).text);
+    expect(counts).toMatchObject({ steps: 6, implemented: 2, drafts: 4, awxOnly: 1 });
+    expect(
+      draftReasons({ drafts: counts.drafts, awxOnly: counts.awxOnly, missing: ['backup.yml'] }),
+    ).toBe(
+      '3 need backup.yml, not in the repository; 1 is an AWX sync or system job, which a flow does not run',
+    );
+  });
+
+  it("keeps AWX's description and the missing playbook as two sentences", async () => {
+    const doc = parseFlow((await made()).text).doc;
+    const backup = doc?.nodes.find((n) => n.title === 'Backup');
+    expect(backup?.intent).toMatch(
+      /^Save the running configuration\. AWX ran the playbook backup\.yml/,
+    );
+  });
+});
+
+describe('names an import or a first check offers (AFS-308)', () => {
+  it('a branch name that is free', () => {
+    expect(freeBranch('awx-import-2026-11-30', ['main'])).toBe('awx-import-2026-11-30');
+    expect(
+      freeBranch('awx-import-2026-11-30', ['awx-import-2026-11-30', 'awx-import-2026-11-30-2']),
+    ).toBe('awx-import-2026-11-30-3');
+  });
+
+  it('a launch configuration name that is free', () => {
+    expect(freeConfigName('Rollback', ['Rollback (check)'])).toBe('Rollback (check 2)');
+    expect(freeConfigName('Rollback', [])).toBe('Rollback (check)');
   });
 });

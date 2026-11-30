@@ -323,6 +323,14 @@ export function Form({
       ref={form}
       onSubmit={send}
       onChange={changed}
+      // AFS-308: Escape cancels a form that can be cancelled, as the inventory's Save box does.
+      // In a dialog, Escape is the dialog's.
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !onCancel || busy || e.defaultPrevented) return;
+        if (form.current?.closest('dialog')) return;
+        e.preventDefault();
+        onCancel();
+      }}
       className={wide ? 'form wide' : 'form'}
       noValidate={noValidate}
     >

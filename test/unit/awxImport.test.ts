@@ -349,12 +349,20 @@ for (const [dbName, config] of databases)
         branch: 'awx-import-other',
       });
       expect(again.statusCode).toBe(409);
+      // AFS-308: today's import branch is taken: the preview offers the next free name.
+      const today = `awx-import-${new Date().toISOString().slice(0, 10)}`;
+      const made = await call(omar, 'POST', `/api/v1/projects/${project.id}/branches`, {
+        name: today,
+        from: 'main',
+      });
+      expect(made.statusCode, made.body).toBe(201);
       const second = (
         await call(omar, 'POST', `/api/v1/projects/${project.id}/awx/previews`, {
           source: { credential: awxCred },
           templates: [{ kind: 'job', id: 7 }],
         })
       ).json();
+      expect(second.branch).toBe(`${today}-2`);
       // The template was imported before: said, and its flow gets -2 only on the new branch's
       // base, which does not have it.
       expect(second.items[0].before).toBe('firewall-baseline');

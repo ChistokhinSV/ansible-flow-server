@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
-import { messageFrom } from '../../src/web/inventory';
+import { heldWords, messageFrom, usedByWords } from '../../src/web/inventory';
 
 const omar = { id: 'u2', login: 'omar', name: 'Omar Haddad', admin: false, groups: [] };
 const COMMIT = '9f2c1e7ab3d45c60e8a1f2b3c4d5e6f708192a3b';
@@ -440,5 +440,74 @@ describe('the inventory change set (AFS-302)', () => {
     fireEvent.keyDown(first, { key: 'ArrowRight' });
     expect(rows().length).toBeGreaterThan(1);
     expect(screen.getByRole('button', { name: 'Fold the group all' })).toBeTruthy();
+  });
+  it('says one change of several that holds a secret in the singular, after a space (AFS-308)', async () => {
+    await open();
+    addVar('api_token', 'fictional-token-3');
+    const form = addHost('sw-edge-03');
+    fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText('2 changes')).toBeTruthy();
+    const bar = screen.getByRole('region', { name: 'Changes not saved' });
+    await waitFor(() =>
+      expect(bar.textContent).toMatch(/\. 1 of them holds a secret value: it is kept/),
+    );
+    expect(heldWords(1, 1)).toMatch(/^It holds a secret value/);
+    expect(heldWords(2, 2)).toMatch(/^They hold secret values/);
+    expect(heldWords(2, 3)).toMatch(/^2 of them hold secret values/);
+  });
+
+  it('asks before the page is left or reloaded with a change that holds a secret only (AFS-308)', async () => {
+    await open();
+    addVar('api_token', 'fictional-token-4');
+    expect(await screen.findByText('1 change')).toBeTruthy();
+    expect(stored()).toBe('');
+    const leaving = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+  });
+
+  it('keeps the place in the details after Remove, and focuses the form Move and Add to group open (AFS-308)', async () => {
+    routes['GET /projects/p1/inventory'] = () => ({
+      body: {
+        branch: 'main',
+        commit: COMMIT,
+        inventory: FILE,
+        inventories: [
+          { path: FILE, named: true },
+          { path: 'lab.ini', usedBy: ['Edge lab hosts'] },
+        ],
+        model: {
+          ...model(),
+          groups: [
+            ...model().groups,
+            {
+              name: 'core',
+              written: true,
+              at: { file: FILE, line: 9 },
+              parents: ['all'],
+              children: [],
+              hosts: [],
+              hostLines: [],
+              hostCount: 0,
+              vars: [],
+            },
+          ],
+        },
+        mayChange: true,
+      },
+    });
+    await open();
+    expect(screen.getByRole('option', { name: 'lab.ini · used by Edge lab hosts' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Move to group…' }));
+    expect(document.activeElement).toBe(screen.getByLabelText('From'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to group…' }));
+    expect(document.activeElement).toBe(screen.getByLabelText('Group'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    const details = screen.getByRole('region', { name: 'Details' });
+    vi.stubGlobal('confirm', () => true);
+    fireEvent.click(within(details).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(document.activeElement).toBe(details));
+    expect(usedByWords(['a', 'b', 'c', 'd'])).toBe('used by a, b and 2 more');
   });
 });

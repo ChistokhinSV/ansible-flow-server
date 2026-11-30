@@ -6,6 +6,7 @@ import { newFlowText } from '@ansible-flow/core/flow/template';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { fromPlaybook, repositoryIO } from '../drafts/startFrom';
+import { rootInventories } from '../inventory/found';
 import { type FilesDeps, saveFiles } from '../projects/files';
 import type { Git } from '../projects/git';
 import type { Project } from '../projects/store';
@@ -22,9 +23,22 @@ export async function repoInventories(
   git: Git,
   projectId: string,
   commit: string,
+  used: readonly string[] = [],
 ): Promise<{ paths: string[]; cfg?: string }> {
   const files = await git.files(projectId, commit);
   const found = new Set<string>();
+  // AFS-308: what the project's launch configurations run with (that this commit has), and root
+  // INI or YAML files that read as an inventory, also when they are not named like one.
+  for (const raw of used) {
+    const path = raw.replace(/^\.\//, '');
+    if (files.includes(path)) found.add(path);
+    else if (files.some((f) => f.startsWith(`${path.replace(/\/+$/, '')}/`)))
+      found.add(path.endsWith('/') ? path : `${path}/`);
+  }
+  for (const path of await rootInventories(files, async (p) =>
+    (await git.read(projectId, commit, p))?.toString('utf8'),
+  ))
+    found.add(path);
   for (const path of files) {
     if (/(^|\/)(group_vars|host_vars)\//.test(path)) continue;
     if (/^(inventory|hosts)(\.(ini|ya?ml))?$/.test(path)) found.add(path);
