@@ -985,6 +985,21 @@ describe('a debug launch', () => {
     });
   });
 
+  it('unticked with no pause points: ticked again, saying why', async () => {
+    routes = {
+      ...common(dana),
+      'GET /projects/p1/pause-points?path=flows%2Fupgrade.flow.yaml': () => ({
+        body: { points: [] },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    const tick = (await screen.findByLabelText(/^Pause before the first step/)) as HTMLInputElement;
+    fireEvent.click(tick);
+    expect(await screen.findByText(/You have no pause points on this flow/)).toBeTruthy();
+    expect(tick.checked).toBe(true);
+  });
+
   it('a plain Launch is not changed by the tick', async () => {
     routes = {
       ...common(dana),

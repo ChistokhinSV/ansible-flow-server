@@ -7,6 +7,7 @@ import {
   pastRunOf,
   type RunRecord,
   runnerOf,
+  watchesOnly,
 } from '../../src/web/viewerRuns';
 
 const run = (over: Partial<RunRecord>): RunRecord => ({
@@ -110,5 +111,26 @@ describe('the pause points of a run a page watches (AFS-293)', () => {
     expect(follow.next({ state: 'succeeded' }, { points: [backup] }, true)).toBeUndefined();
     expect(follow.next(goes, { points: [backup] }, false)).toBeUndefined();
     expect(follow.next(goes, undefined, true)).toBeUndefined();
+  });
+});
+
+describe("someone else's debug run on the flow's page", () => {
+  const debug = run({
+    state: 'running',
+    requestedBy: { login: 'dana', name: 'Dana Whitfield' },
+    step: { every: true, points: [], debug: true },
+  });
+  it('who did not launch it watches: no Step or Continue on the canvas', () => {
+    expect(watchesOnly(debug, { login: 'olga' })).toBe(true);
+    // Not knowing who signed in is watching too.
+    expect(watchesOnly(debug, undefined)).toBe(true);
+  });
+  it('its launcher and an administrator drive it; a plain step-by-step run is any operator’s', () => {
+    expect(watchesOnly(debug, { login: 'dana' })).toBe(false);
+    expect(watchesOnly(debug, { login: 'olga', admin: true })).toBe(false);
+    expect(watchesOnly({ ...debug, step: { every: true, points: [] } }, { login: 'olga' })).toBe(
+      false,
+    );
+    expect(watchesOnly({ ...debug, state: 'failed' }, { login: 'olga' })).toBe(false);
   });
 });

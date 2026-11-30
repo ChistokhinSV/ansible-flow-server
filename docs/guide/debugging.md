@@ -10,10 +10,12 @@ place. It runs on the same debug engine as
 ## Start a debug run
 
 - Click **Debug** beside **Launch** on a launch configuration's **Launch** tab. The **Pause before
-  the first step** tick beside **Debug** also pauses before step 1 (ticked at first).
-- Choose **Run ▾ › Debug…** on a flow's canvas (debugs right in place on the flow page). **Edit**
-  while that run is paused asks first: the run keeps waiting, the canvas shows the draft, and after
-  **Stop editing** it shows the run again.
+  the first step** tick beside **Debug** also pauses before step 1 (ticked at first). Without pause
+  points a debug run always pauses before step 1, so the tick stays on and says why.
+- Choose **Run ▾ › Debug…** on a flow's canvas (debugs right in place on the flow page; with
+  several launch configurations it asks which to debug with). **Edit** while that run is paused
+  asks first: the run keeps waiting, the canvas shows the draft with a line over it saying the run
+  still waits and when it stops by itself, and after **Stop editing** it shows the run again.
 - Choose **Run again ▾ › Debug this failure…** on a failed run's page to step into the failing step
   on the hosts that did not go well — in **Check** mode by default, or as a **Real** run (asks
   first, names the hosts, and re-asks any approvals).
@@ -67,22 +69,33 @@ Console** tabs on a phone):
     all paused hosts by value (it stays open at the next pause).
   - **Hosts**: all hosts held at the pause (failed or matching first). Selecting one updates
     Variables, Watch, Debug Console and canvas highlights.
-  - **Pause points**: manage active points and failure filters. Clear a point's box to turn it off
-    (it stays listed, to turn back on), click its name to show the step on the canvas, and click
-    **Edit** (the pencil at the row's end) to open **Edit Pause Point…** for it on the canvas.
+  - **Pause points**: manage active points and failure filters. Clear a point's box to turn it off:
+    your saved points no longer have it, but it stays listed while the page is open, to turn back
+    on with its settings. Click its name to show the step on the canvas, and click **Edit** (the
+    pencil at the row's end) to open **Edit Pause Point…** for it on the canvas (on a point turned
+    off, Edit turns it back on first).
 - **Bottom panel (`Ctrl+J`)**:
   - **Debug Console**: evaluate read-only Jinja expressions (`Enter`, `Shift+Enter` for newline, `↑`
     for history; `2` s limit; `lookup`/`query` and vault filters are refused). Log point lines appear
     above it.
-  - **Terminal** and **Problems**: full Ansible output and per-host failure messages.
-- **Status line**: states why and where the run paused, who paused it, auto-stop countdown, and
+  - **Terminal** and **Problems**: full Ansible output and per-host failure messages (at a
+    failure pause too, on the run's page and on the flow's page).
+- **Status line**: states why and where the run paused (at a failure pause where Retry is not
+  offered, why not), who paused it, auto-stop countdown, and
   **Notify me at pauses** for background browser notifications. Once the run ended, it says how
   in the words of every run ("went well · in 2 min · 4 hosts"). A run stopped at a step names
   the step, also on its page opened later ("Stopped before Pre-checks · 4 hosts"); stopped at a
   failure pause, it names the hosts that failed the step and those that could not be reached
   apart ("Stopped after Check the host answers · 4 hosts unreachable").
 
-A debug run opened after it ended shows its **Terminal**, or **Problems** when it failed.
+A debug run opened after it ended shows its **Terminal**, or **Problems** when it failed. On the
+flow's page the debugger stays once the run ends, with its outcome and **Restart**.
+
+**Layout**: from 1101 px the side bar is beside the canvas at the width you leave it; from 861 to
+1100 px it is narrower (a third of the room at most) and starts folded, still beside the canvas so
+the paused step and the panel's tabs stay in sight; up to 860 px the parts are tabs, and on the
+flow's page the status line stays at the window's bottom while the page scrolls. `Ctrl+B`, `Ctrl+J`
+and `Ctrl+Shift+D` work while the canvas has the focus too.
 
 **Retry** re-runs the failed step on the hosts that failed (asking first, because partial changes
 from the failed attempt are not rolled back). Rolling subflows and failures outside a step's rescue
@@ -101,7 +114,8 @@ cannot retry in place — use **Run again** instead.
 - **Who sees what**: only the person who launched the debug run and administrators can drive it, see
   variables or read pause conditions and log-point messages. Others see the canvas, the status line
   and the Terminal (the side bar starts folded for them, and they have no Debug Console); operators
-  can still press **Stop**. Every inspection query is recorded in the
+  can still press **Stop**. On the flow's page as on the run's page, the canvas shows a watcher no
+  Step, Continue or Retry, and names who drives the run; the server refuses them anyway. Every inspection query is recorded in the
   [audit log](audit.md) (`run.debug.inspect`, expression only, never the value).
 - **After the run**: masked snapshots of opened scopes, watches and log points (up to `1` MB) stay
   under **What the pauses showed** until the run is deleted.

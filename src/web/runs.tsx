@@ -928,6 +928,20 @@ export function hostLines(
           : plainWhy(reason),
         tone: 'bad-text',
       });
+  // AFS-304: at a debug run's failure pause the hosts that failed the step, and why (the run's
+  // summary has them only once the run goes on, or not at all when it is stopped there).
+  for (const f of view.step?.paused?.failed ?? []) {
+    const said = { task: plainWhy(f.task), ...(f.msg ? { msg: failureWords(f.msg) } : {}) };
+    const line = problem.get(f.host);
+    if (line) line.why ??= said;
+    else
+      problem.set(f.host, {
+        host: f.host,
+        words: f.unreachable ? 'not reachable' : 'failed',
+        tone: 'bad-text',
+        why: said,
+      });
+  }
   // A problem a step rescued into a port: the host went on, but that is where it went wrong.
   for (const hosts of Object.values(summary?.problems ?? {}))
     for (const [host, p] of Object.entries(hosts)) {
@@ -972,6 +986,23 @@ export function hostLines(
                   : { host, words: 'went well', tone: 'ok-text' },
     );
   return [...problem.values(), ...rest];
+}
+
+/** The workbench's Problems: why each host failed or was not reached, where it did. */
+export function WhyList({ whys }: { whys: readonly HostLine[] }) {
+  return (
+    <div className="wb-problems">
+      {whys.map((why) => (
+        <section key={why.host} className="why" aria-labelledby={`why-${why.host}`}>
+          <h2 id={`why-${why.host}`}>
+            Why {why.host} {why.words === 'not reachable' ? 'was not reached' : 'failed'}
+          </h2>
+          <p>At “{why.why?.task}”.</p>
+          {why.why?.msg && <pre>{why.why.msg}</pre>}
+        </section>
+      ))}
+    </div>
+  );
 }
 
 const SHOWN_HOSTS = 8;
@@ -1794,19 +1825,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       </section>
     </div>
   );
-  const problems = whys.length ? (
-    <div className="wb-problems">
-      {whys.map((why) => (
-        <section key={why.host} className="why" aria-labelledby={`why-${why.host}`}>
-          <h2 id={`why-${why.host}`}>
-            Why {why.host} {why.words === 'not reachable' ? 'was not reached' : 'failed'}
-          </h2>
-          <p>At “{why.why?.task}”.</p>
-          {why.why?.msg && <pre>{why.why.msg}</pre>}
-        </section>
-      ))}
-    </div>
-  ) : undefined;
+  const problems = whys.length ? <WhyList whys={whys} /> : undefined;
   const terminal = (
     <section
       ref={below}

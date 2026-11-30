@@ -16,6 +16,7 @@ import {
   againWords,
   endedWhy,
   failureWords,
+  hostLines,
   limitWords,
   RunWords,
   StateBadge,
@@ -1301,6 +1302,38 @@ describe('failure reasons in words (AFS-193)', () => {
     expect(failureWords('Stopped at [precheck] Pre-checks: failed_hosts is not wired')).toBe(
       'Stopped at Pre-checks: its failed hosts have no next step in the flow',
     );
+  });
+});
+
+// AFS-304: Problems at a debug run's failure pause, before the run's summary has the failure.
+describe('Problems at a failure pause', () => {
+  it('the hosts that failed the step say why', () => {
+    const view = {
+      state: 'running',
+      summary: { hosts: ['fw-01', 'sw-edge-01'], failures: [] },
+      step: {
+        paused: {
+          id: 'p1',
+          node: 'n1',
+          play: '[motd] Apply motd role',
+          hosts: ['sw-edge-01'],
+          since: 3,
+          timeout: 3600,
+          kind: 'failure',
+          failed: [
+            { host: 'fw-01', task: '[motd] Apply role', msg: "The role 'motd' was not found" },
+          ],
+        },
+      },
+    } as unknown as Parameters<typeof hostLines>[0];
+    const whys = hostLines(view, 'running').filter((l) => l.why);
+    expect(whys).toEqual([
+      expect.objectContaining({
+        host: 'fw-01',
+        words: 'failed',
+        why: expect.objectContaining({ msg: "The role 'motd' was not found" }),
+      }),
+    ]);
   });
 });
 

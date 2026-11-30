@@ -68,6 +68,19 @@ export function followRunPoints(): {
   };
 }
 
+/**
+ * AFS-304: the flow's page shows a debug run someone else drives (and this person is not an
+ * administrator): they watch it, as on its run's page, so the canvas gets no Step, Continue or
+ * Retry, which the server refuses them anyway. Not knowing who signed in counts as watching.
+ */
+export function watchesOnly(
+  record: Pick<RunRecord, 'state' | 'step' | 'requestedBy'> | undefined,
+  me: { login: string; admin?: boolean } | undefined,
+): boolean {
+  if (!record?.step?.debug || !going(record.state) || !record.requestedBy) return false;
+  return !me || !(me.admin || me.login === record.requestedBy.login);
+}
+
 /** AFS-205: who may go on from a pause of a run, for those who may not: its launcher or an operator. */
 export const whoGoesOn = (run: RunRecord): string | undefined =>
   run.requestedBy

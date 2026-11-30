@@ -24,10 +24,11 @@ import { InsertFromLibrary, LibraryCopies } from './library';
 import { decidedOutcomes, quietEndOrigins } from './outputText';
 import { Link, navigate, useSearch } from './router';
 import { tellFrame, useFrameAsked, useFrameForward, useRunFeed } from './runFeed';
-import { ACTIVE, hostLines, personOf, RunStatusWords, RunWords, shownState } from './runs';
+import { ACTIVE, hostLines, personOf, RunStatusWords, RunWords, shownState, WhyList } from './runs';
 import { useSaveKey } from './saveKey';
 import { SaveToLibrary } from './saveToLibrary';
 import { StartFrom, type StartWhat } from './startFrom';
+import { stopsIn } from './stepBar';
 import type { ThemeChoice } from './theme';
 import {
   Breadcrumb,
@@ -464,12 +465,31 @@ export function FlowPage({
     !!shownRun && (!!me.admin || !!access?.admin || shownRun.requestedBy.login === me.login);
   const mayStopShown =
     !!shownRun && (!!access?.admin || atLeast(flowLevel(access, shownRun.flow.file), 'operator'));
-  const inPlace =
+  const debugHere =
     !!shownRun?.step?.debug &&
-    !editing &&
     !at &&
     closed !== shownRun.id &&
     (startedHere.has(shownRun.id) || (runGoing && drivesShown));
+  const inPlace = debugHere && !editing;
+  // AFS-304: a run debugged here stays in place once it ends (its outcome, Restart, Ctrl+B), as one
+  // launched here does: who drives it no longer counts then.
+  const placedId = inPlace ? shownRun?.id : undefined;
+  useEffect(() => {
+    if (placedId) setStartedHere((had) => (had.has(placedId) ? had : new Set([...had, placedId])));
+  }, [placedId]);
+  /**
+   * AFS-304: Edit while the debug run here is paused hides its workbench: the page says the run
+   * still waits, and when it stops by itself.
+   */
+  const waitsWhileEditing =
+    editing && debugHere && runGoing ? (fed.step ?? fed.view?.step)?.paused : undefined;
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (!waitsWhileEditing) return;
+    setClock(Date.now());
+    const timer = setInterval(() => setClock(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [waitsWhileEditing]);
   // AFS-287: a canvas loaded again while a debug run is in place here (after Stop editing, in
   // another theme) starts with no run: it is shown the run again, which it then asks the page for.
   const showAgain = useRef<string | undefined>(undefined);
@@ -502,6 +522,10 @@ export function FlowPage({
       return;
     void edit();
   };
+  // AFS-304: the Problems tab, as on the run's page: why hosts failed, at a failure pause too.
+  const shownLines =
+    shownRun && fed.view ? hostLines(fed.view, shownRun.state, shownRun.decidedAgainst) : [];
+  const whys = shownLines.filter((l) => l.why);
   // AFS-284: the debug run's output follows its end, as on the run's page.
   const outputBox = useRef<HTMLPreElement>(null);
   const phone = useNarrow(PHONE);
@@ -767,6 +791,13 @@ export function FlowPage({
             until saved.
           </p>
         ) : null}
+        {waitsWhileEditing && shownRun ? (
+          <p className="notice info small" role="status" data-run-waits>
+            Debug run #{shownRun.number} is still paused: it waits for you and stops by itself in{' '}
+            {stopsIn(waitsWhileEditing, clock)}. Stop editing to drive it, or go to{' '}
+            <Link to={`/runs/${encodeURIComponent(shownRun.id)}`}>the run's page</Link>.
+          </p>
+        ) : null}
         {editing ? (
           <DraftBar
             draft={editing}
@@ -831,6 +862,9 @@ export function FlowPage({
             mayStop={mayStopShown}
             launcher={shownRun ? personOf(shownRun.requestedBy) : ''}
             hostProblems={fed.view?.summary?.problems}
+            {...(whys.length
+              ? { problems: <WhyList whys={whys} />, problemCount: whys.length }
+              : {})}
             state={wb}
             frame={frame}
             sizeKey="flow"
@@ -859,10 +893,7 @@ export function FlowPage({
             }
             statusText={
               shownRun && fed.view ? (
-                <RunStatusWords
-                  run={shownRun}
-                  hosts={hostLines(fed.view, shownRun.state, shownRun.decidedAgainst).length}
-                />
+                <RunStatusWords run={shownRun} hosts={shownLines.length} />
               ) : undefined
             }
             statusExtra={
@@ -1063,7 +1094,15 @@ const fileGroups = (files: string[]) => [
 export function summaryWords(summary: DraftSummary): { lines: string[]; subject: string } {
   const by = (names: string[]) => (names.length ? ` (${listWords(names)})` : '');
   const lines = summary.changes.map((c) => `${changeWords(c)}${by(c.by)}`);
-  if (summary.wires) lines.push(`changed ${summary.wires} wire${summary.wires === 1 ? '' : 's'}`);
+  // AFS-304: a step put in (or taken out) moves the wires around it: one inserted step is not
+  // "changed 3 wires".
+  const placed = summary.changes.flatMap((c) => (c.step && c.kind !== 'changed' ? [c.step] : []));
+  if (summary.wires)
+    lines.push(
+      placed.length
+        ? `changed the wires around ${listWords(placed)}`
+        : `changed ${summary.wires} wire${summary.wires === 1 ? '' : 's'}`,
+    );
   const moved = summary.moves?.steps ?? 0;
   const moves = moved ? `moved ${moved} step${moved === 1 ? '' : 's'}` : '';
   if (moves) lines.push(`${moves} on the canvas${by(summary.moves?.by ?? [])}`);

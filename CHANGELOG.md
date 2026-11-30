@@ -38,6 +38,17 @@ Carries Ansible Flow Designer 1.3.0-rc.1.
 - A click on the workspace switcher or the account menu just as the page finished loading could be undone, leaving the menu closed; it opens.
 - A debug run stopped at a step said "Stopped before the step" in its status line when the page was opened after the Stop, or when it stopped before its first step; it names the step.
 - An ended debug run said "The run went well" in its status line while other runs say "went well · in 2 min · 4 hosts"; it says it the same way, on its page and on the flow's page.
+- Someone watching another person's debug run on the flow's page got the canvas's Step, Continue and Retry, which the server then refused; as on the run's page, the canvas there shows none of them and says who drives the run.
+- At 1024 px the debugger's side bar lay over the canvas and the bottom panel, hiding the paused step and the Debug Console and Terminal tabs; from 861 to 1100 px it now sits beside the canvas, narrower, so the canvas keeps most of the room.
+- On a phone, a debug run on the flow's page had its status line below the fold; it stays at the window's bottom.
+- A debug run's Problems tab was missing at a failure pause, and on the flow's page altogether; it lists why each host failed there too.
+- **Edit** while a debug run was paused on the flow's page hid the debugger with nothing saying the run still waits; a line says so, with when it stops by itself and a link to the run's page.
+- A pause point turned off in **Pause points** lost its Edit pencil; Edit turns it back on and opens its dialog.
+- `Ctrl+B`, `Ctrl+J` and `Ctrl+Shift+D` did nothing while the canvas had the focus; they fold the side bar and the panel there too. A debug run followed on the flow's page closed its debugger as it ended (unless started there); it stays, with its outcome and **Restart**.
+- Unticking **Pause before the first step** on a launch configuration with no pause points did nothing; it stays ticked and says why: a debug run without pause points pauses before its first step.
+- A failure pause where Retry is not offered said why only in Retry's tooltip; the status line says it.
+- Run › Debug… with several launch configurations asked "Which launch configuration?"; it asks which to debug with.
+- The Save dialog said "changed 3 wires" for one step put in; it says the wires around that step changed.
 
 ## 1.2.0 — A debugger, secret providers, event streaming, and pages arranged as an inbox and a workbench
 

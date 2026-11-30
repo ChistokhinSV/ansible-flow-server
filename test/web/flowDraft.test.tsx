@@ -8,7 +8,7 @@
 // selects a step on the canvas.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { discardQuestion, FlowPage } from '../../src/web/flow';
+import { discardQuestion, FlowPage, summaryWords } from '../../src/web/flow';
 import { navigate } from '../../src/web/router';
 import { listenForSaveKey, SAVE_KEY } from '../../src/web/saveKey';
 
@@ -503,5 +503,21 @@ describe("a flow's draft on its page (AFS-149)", () => {
     ).toBe(
       "The discarded edits are in the flow's new draft, except where it changed the same places (its values stay): Ping: title.",
     );
+  });
+});
+
+// AFS-304: one step put in is not "changed 3 wires".
+describe('the wires of a step put in', () => {
+  it('are said as the wires around it; wires alone keep their count', () => {
+    expect(
+      summaryWords({
+        changed: true,
+        changes: [{ step: 'Backup', kind: 'added', fields: [], by: ['Dana Whitfield'] }],
+        wires: 3,
+      }).lines,
+    ).toEqual(['added Backup (Dana Whitfield)', 'changed the wires around Backup']);
+    expect(summaryWords({ changed: true, changes: [], wires: 2 }).lines).toEqual([
+      'changed 2 wires',
+    ]);
   });
 });

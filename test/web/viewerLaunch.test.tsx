@@ -377,6 +377,21 @@ describe('Run on the canvas', () => {
     expect(await fresh).toBe('new');
   });
 
+  it('AFS-304: Run > Debug… asks which configuration to debug with', async () => {
+    const choose = vi.fn(
+      async (_list: ConfigChoice[], _purpose?: 'debug' | 'step'): Promise<undefined> => undefined,
+    );
+    const { l } = setUp([config('c0', 'Lab'), config('c1', 'Edge')], choose);
+    await l.run('check', undefined, true);
+    expect(choose.mock.calls[0]?.[1]).toBe('debug');
+    const picker = chooseConfig([config('c0', 'Lab') as ConfigChoice], 'debug');
+    expect(document.querySelector('#afs-choose-title')?.textContent).toBe(
+      'Debug with which launch configuration?',
+    );
+    (document.querySelector('.afd-modal-actions button') as HTMLButtonElement).click();
+    expect(await picker).toBeUndefined();
+  });
+
   it('asks a name for the copy; Escape cancels', async () => {
     const asked1 = askName('Edge (copy)');
     const input = document.querySelector('#afs-ask-name') as HTMLInputElement;

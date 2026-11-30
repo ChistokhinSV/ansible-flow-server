@@ -319,7 +319,9 @@ describe('the API', () => {
     driving.set(run.id, { paused: true, sent: [], asked: [] });
     const step = (who: string, body: Record<string, unknown>) =>
       post(who, `/api/v1/runs/${run.id}/step`, body);
-    expect((await step('omar', { command: 'continue' })).statusCode).toBe(403);
+    // A watcher (an operator who did not launch it) gets none of the run controls but Stop.
+    for (const command of ['continue', 'step', 'pause', 'retry'])
+      expect((await step('omar', { command })).statusCode).toBe(403);
     expect((await step('omar', { points: [PING] })).statusCode).toBe(403);
     const retried = await step('wes', { command: 'retry' });
     expect(retried.statusCode).toBe(202);

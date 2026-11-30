@@ -107,14 +107,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function Bench({ step, mayDrive = true }: { step: ShownStep; mayDrive?: boolean }) {
+function Bench({
+  step,
+  mayDrive = true,
+  going = true,
+}: {
+  step: ShownStep;
+  mayDrive?: boolean;
+  going?: boolean;
+}) {
   const state = useWorkbenchState(true);
   return (
     <DebugWorkbench
       run={run}
       step={step}
       debug
-      going
+      going={going}
       mayDrive={mayDrive}
       launcher="Dana"
       state={state}
@@ -319,7 +327,7 @@ describe('the views and the canvas', () => {
     expect(posted.at(-1)).toEqual({ type: 'afs-reveal', node: VALIDATE });
   });
 
-  it('AFS-288: Edit beside a point asks the canvas for its dialog, by the step id; a cleared one has none', () => {
+  it('AFS-288: Edit beside a point asks the canvas for its dialog, by the step id; a cleared one turns it on first', () => {
     width(1440);
     render(<Bench step={paused} />);
     const points = screen.getByRole('heading', { name: 'Pause points' }).closest('details');
@@ -329,7 +337,16 @@ describe('the views and the canvas', () => {
     fireEvent.click(edit);
     expect(posted.at(-1)).toEqual({ type: 'afs-edit-point', node: VALIDATE });
     fireEvent.click(view.getByRole('checkbox', { name: 'Pause at A step' }));
-    expect(view.queryByRole('button', { name: 'Edit pause point at A step' })).toBeNull();
+    expect(posted.at(-1)).toEqual({ type: 'afs-set-points', points: [] });
+    // AFS-304: cleared, it keeps its Edit, which puts it back before the canvas edits it.
+    fireEvent.click(view.getByRole('button', { name: 'Edit pause point at A step' }));
+    expect(posted.slice(-2)).toEqual([
+      { type: 'afs-set-points', points: [VALIDATE] },
+      { type: 'afs-edit-point', node: VALIDATE },
+    ]);
+    expect(
+      (view.getByRole('checkbox', { name: 'Pause at A step' }) as HTMLInputElement).checked,
+    ).toBe(true);
   });
 
   it('hears the canvas: the step chosen, the points it has, and F5 from inside the frame', async () => {
@@ -397,9 +414,10 @@ describe('the layout', () => {
     expect(screen.queryByRole('tablist', { name: 'Parts of the debugger' })).toBeNull();
     expect(screen.getByRole('navigation', { name: 'Side bar views' })).toBeTruthy();
   });
-  it('1024: the side bar over the canvas, opened at the pause, with no splitter beside it', async () => {
+  it('1024: the side bar beside the canvas (narrower), opened at the pause, with no splitter', async () => {
     const bench = at(1024);
-    expect(bench.className).toContain('wb-overlay');
+    expect(bench.className).toContain('wb-narrow');
+    expect(bench.className).not.toContain('wb-overlay');
     await waitFor(() =>
       expect((document.getElementById('wb-side') as HTMLElement).hidden).toBe(false),
     );
@@ -531,6 +549,39 @@ describe('AFS-266: folding the side bar and the panel', () => {
     expect(window.localStorage.getItem('afs.workbench.sideFolded')).toBe('0');
     fireEvent.click(screen.getByRole('button', { name: 'Run and Debug' }));
     expect(side().hidden).toBe(true);
+  });
+
+  it('AFS-304: Ctrl+B and Ctrl+J pressed in the canvas fold the side bar and the panel', () => {
+    width(1440);
+    render(<Bench step={paused} />);
+    // The canvas is told the keys are the page's.
+    expect(posted).toContainEqual({ type: 'afs-workbench-keys', on: true });
+    const fromCanvas = (key: string) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: 'afs-workbench-key', key, shift: false },
+            origin: window.location.origin,
+            source: frame.contentWindow,
+          }),
+        );
+      });
+    expect(side().hidden).toBe(false);
+    fromCanvas('b');
+    expect(side().hidden).toBe(true);
+    expect(consoleBody().hidden).toBe(false);
+    fromCanvas('j');
+    expect(consoleBody().hidden).toBe(true);
+  });
+
+  it('AFS-304: Ctrl+B folds the side bar of a debug run that ended too', () => {
+    width(1440);
+    render(<Bench step={running} going={false} />);
+    expect(side().hidden).toBe(false);
+    fireEvent.keyDown(document, { key: 'b', ctrlKey: true });
+    expect(side().hidden).toBe(true);
+    fireEvent.keyDown(document, { key: 'b', ctrlKey: true });
+    expect(side().hidden).toBe(false);
   });
 
   it('Ctrl+Shift+D folds it and is kept too; a pause opens it, without changing what is kept', async () => {
@@ -681,6 +732,67 @@ describe("a debug run on the flow's page", () => {
     );
     expect(FakeStream.all).toHaveLength(1);
   });
+  it('AFS-304: a run of yours debugged here (not launched here) stays in place once it ends', async () => {
+    width(1440);
+    FakeStream.all = [];
+    vi.stubGlobal('EventSource', FakeStream);
+    const project = {
+      id: 'p1',
+      workspace: 'w1',
+      key: 'edge',
+      name: 'Edge',
+      gitRef: 'main',
+      commit: run.commit,
+      sync: { state: 'ok' },
+    };
+    const routes: Record<string, unknown> = {
+      'GET /workspaces/net/projects': [project],
+      'GET /projects/p1/flows': { flows: [{ file: FILE, name: 'Edge baseline', ok: true }] },
+      'GET /projects/p1/drafts': [],
+      'GET /projects/p1/launch-configs': [],
+      'GET /projects/p1/access': { admin: false, workspace: 'rw', approve: false, flows: {} },
+      'GET /runs/r1': run,
+      'GET /projects/p1/watches?path=flows%2Fedge-baseline.flow.yaml': { exprs: [] },
+    };
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+      const body = key.startsWith('GET /runs?') ? [] : routes[key];
+      return {
+        ok: body !== undefined,
+        status: body !== undefined ? 200 : 404,
+        json: async () => body ?? { message: 'no' },
+      } as Response;
+    });
+    render(
+      <FlowPage me={{ login: 'dana' }} workspace="net" project="edge" file={FILE} theme="dark" />,
+    );
+    const canvas = (await screen.findByTitle(/on the designer's canvas/)) as HTMLIFrameElement;
+    const frameWindow = canvas.contentWindow as Window;
+    vi.spyOn(frameWindow, 'postMessage').mockImplementation(() => undefined);
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'afs-watch-run', id: 'r1' },
+          origin: window.location.origin,
+          source: frameWindow,
+        }),
+      );
+    });
+    await waitFor(() => expect(FakeStream.all).toHaveLength(1));
+    const stream = FakeStream.all[0] as FakeStream;
+    act(() => {
+      stream.emit('run', run);
+      stream.emit('view', { state: 'running', step: paused });
+    });
+    expect(await screen.findByRole('toolbar', { name: 'Debug' })).toBeTruthy();
+    act(() => {
+      stream.emit('run', { ...run, state: 'failed' });
+      stream.emit('end', {});
+    });
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/failed/i));
+    expect(document.querySelector('[data-workbench]')?.className).not.toContain('wb-off');
+  });
+
   it('AFS-287: Edit at a pause asks first, and the canvas after Stop editing shows the run again', async () => {
     width(1440);
     FakeStream.all = [];
@@ -773,6 +885,10 @@ describe("a debug run on the flow's page", () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     await screen.findByRole('button', { name: 'Stop editing' });
     expect(opened).toHaveLength(1);
+    // AFS-304: the workbench is gone while editing: the page says the run still waits, and when
+    // it stops by itself.
+    const waits = document.querySelector('[data-run-waits]') as HTMLElement;
+    expect(waits.textContent).toMatch(/still paused: it waits for you and stops by itself in \d+/);
     fireEvent.click(screen.getByRole('button', { name: 'Stop editing' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop editing' })).toBeNull());
 

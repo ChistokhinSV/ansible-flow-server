@@ -97,7 +97,10 @@ export function reasonLine(
   // The engine's words at a failure pause: "Paused after X: 1 of 4 hosts failed (attempt 2)".
   const where =
     pause.kind === 'failure' ? `Paused after ${title}: ${why}` : `Paused before ${title} · ${why}`;
-  return `${where} · stops by itself in ${stopsIn(pause, nowMs)}`;
+  // AFS-304: a failure pause that cannot be retried says why here, not only in Retry's tooltip.
+  const noRetry =
+    pause.kind === 'failure' && pause.retryRefused ? ` · no Retry: ${pause.retryRefused}` : '';
+  return `${where}${noRetry} · stops by itself in ${stopsIn(pause, nowMs)}`;
 }
 
 /**
@@ -1055,7 +1058,8 @@ export function HostsView({ s, onHost }: { s: DebugSession; onHost?(host: string
  * AFS-265: the Pause points view: "Pause on failure" and "Pause on unreachable" on top, then each
  * point with a box (cleared, it is taken off; a cleared one stays listed until the page is left, to
  * be put back with its settings) and its step, which shows the step on the canvas.
- * AFS-288: Edit beside a point that is on opens the canvas's own Edit Pause Point… dialog for it.
+ * AFS-288: Edit beside a point opens the canvas's own Edit Pause Point… dialog for it. AFS-304: a
+ * cleared one keeps its Edit, which turns it back on first (the canvas edits points it has).
  */
 export function PointsView({
   points,
@@ -1153,13 +1157,19 @@ export function PointsView({
               >
                 {name}
               </button>
-              {onEdit && !disabled && on.has(node) && (
+              {onEdit && !disabled && (
                 <button
                   type="button"
                   className="icon-button wb-row-button wb-point-edit"
                   aria-label={`Edit pause point at ${name}`}
-                  title="Edit pause point"
-                  onClick={() => onEdit(node)}
+                  title={on.has(node) ? 'Edit pause point' : 'Turn the pause point on and edit it'}
+                  onClick={() => {
+                    if (!on.has(node)) {
+                      setOff((was) => was.filter((x) => pointNode(x) !== node));
+                      onChange([...points, p], failures);
+                    }
+                    onEdit(node);
+                  }}
                 >
                   <Icon name="edit" />
                 </button>

@@ -45,6 +45,7 @@ import {
   runToShow,
   stepTitle,
   stopQuestion,
+  watchesOnly,
   whoDebugs,
   whoGoesOn,
 } from './viewerRuns';
@@ -128,6 +129,23 @@ window.addEventListener(
     if (!hostToolbar || e.key !== 'F5' || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
     if (!e.repeat) tellPage({ type: 'afs-debug-key', key: 'F5', shift: e.shiftKey });
+  },
+  true,
+);
+
+/** AFS-304: the page's debug workbench is around the canvas: its fold keys are the page's. */
+let workbenchKeys = false;
+// AFS-304: Ctrl+B (side bar), Ctrl+J (panel) and Ctrl+Shift+D (Run and Debug) fold the page's
+// workbench while the canvas has the focus too, as in VS Code (and Ctrl+J is never the browser's
+// downloads there).
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!workbenchKeys || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    if (!(((key === 'b' || key === 'j') && !e.shiftKey) || (key === 'd' && e.shiftKey))) return;
+    e.preventDefault();
+    if (!e.repeat) tellPage({ type: 'afs-workbench-key', key, shift: e.shiftKey });
   },
   true,
 );
@@ -323,13 +341,30 @@ async function start(): Promise<void> {
   /** AFS-293: the flow's page shows a run's points now, not this person's own list. */
   let showsRunPoints = false;
   /** AFS-293: who signed in, for the flow's page: their own run's points are the run's. */
-  const meAsked: Promise<string | undefined> =
+  const meAsked: Promise<{ login: string; admin: boolean } | undefined> =
     stepping && !runId
       ? get('/api/v1/session').then(
-          (r) => (r.ok ? (r.data?.login as string | undefined) : undefined),
+          (r) =>
+            r.ok && typeof r.data?.login === 'string'
+              ? { login: r.data.login as string, admin: !!r.data.admin }
+              : undefined,
           () => undefined,
         )
       : Promise.resolve(undefined);
+  /**
+   * AFS-304: the flow's page shows a debug run someone else drives: the canvas is told, as on the
+   * run's page, that this person does not step it (no Step, Continue or Retry, its failure bar
+   * names the step and the hosts only), until it shows another run or the run ends.
+   */
+  let watchOnly = false;
+  const readerMarks = () =>
+    document.body.classList.toggle('afs-run-reader', (!!runId && !stepping) || watchOnly);
+  const setWatchOnly = (on: boolean) => {
+    if (watchOnly === on) return;
+    watchOnly = on;
+    readerMarks();
+    if (configSent) sendConfig();
+  };
 
   const listeners = new Set<(message: HostMessage) => void>();
   // The designer expects answers after its own call returns, as from a real host.
@@ -402,6 +437,7 @@ async function start(): Promise<void> {
     stream = undefined;
     runPointsNow.reset();
     leaveRunPoints();
+    setWatchOnly(false);
     // AFS-139: the run's record (the events send it first) says where it ran and how it stands.
     let record = known.find((r) => r.id === id);
     let ended = !!record && !going(record.state);
@@ -415,7 +451,7 @@ async function start(): Promise<void> {
      */
     const followPoints = async (step: RunViewSeen['step']) => {
       const me = runId ? undefined : await meAsked;
-      const drives = runId ? stepping : !!me && record?.requestedBy?.login === me;
+      const drives = runId ? stepping : !!me && record?.requestedBy?.login === me.login;
       if (shown !== id || ended) return;
       const now = runPointsNow.next(
         record,
@@ -435,9 +471,19 @@ async function start(): Promise<void> {
     const onView = (seen: RunViewSeen) => {
       if (stepping && !past) void followPoints(seen.step);
       lastRunning = seen?.summary?.running;
+      void watching().then((watch) => {
+        if (shown !== id) return;
+        setWatchOnly(watch);
+        tellView(seen, watch);
+      });
+    };
+    /** AFS-304: the flow's page watches this run (a debug run someone else drives). */
+    const watching = async () =>
+      !runId && stepping && !past && !ended && watchesOnly(record, await meAsked);
+    const tellView = (seen: RunViewSeen, watch: boolean) => {
       // AFS-205: a reader (who may not go on) is told who may.
       const who =
-        !stepping && record && seen?.step
+        (!stepping || watch) && record && seen?.step
           ? seen.step.debug
             ? whoDebugs(record)
             : whoGoesOn(record)
@@ -465,7 +511,10 @@ async function start(): Promise<void> {
         runsChanged();
       }
       // AFS-293: the flow's page goes back to this person's own points, which a new run gets.
-      if (shown === id) leaveRunPoints();
+      if (shown === id) {
+        leaveRunPoints();
+        setWatchOnly(false);
+      }
     };
     if (fed) {
       feeding = {
@@ -612,8 +661,8 @@ async function start(): Promise<void> {
       testMode: false,
       viewer: true,
       embed,
-      ...(stepping ? { stepRuns: true } : {}),
-      ...(debugging ? { debugRuns: true } : {}),
+      ...(stepping && !watchOnly ? { stepRuns: true } : {}),
+      ...(debugging && !watchOnly ? { debugRuns: true } : {}),
       ...(implied ? { impliedApprovers: implied } : {}),
       ...(hostToolbar ? { hostToolbar: true } : {}),
     } as HostMessage);
@@ -643,6 +692,9 @@ async function start(): Promise<void> {
         // rc.3 of the designer does not know hostToolbar: its buttons are hidden by viewer.css.
         document.body.classList.toggle('afs-host-toolbar', hostToolbar);
         if (configSent) sendConfig();
+        return;
+      case 'afs-workbench-keys':
+        workbenchKeys = !!data.on;
         return;
       case 'afs-host':
         send({ type: 'highlightHost', host: data.host ?? null } as unknown as HostMessage);
@@ -678,7 +730,7 @@ async function start(): Promise<void> {
     // canvas's failure bar is kept short (viewer.css), and says no Retry, Continue and Stop to
     // someone who has none of them.
     document.body.classList.toggle('afs-run-page', !!runId);
-    document.body.classList.toggle('afs-run-reader', !!runId && !stepping);
+    readerMarks();
     sendConfig();
     configSent = true;
     tellPage({ type: 'afs-canvas-ready' });
