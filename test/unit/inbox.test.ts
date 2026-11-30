@@ -590,6 +590,18 @@ for (const [name, config] of databases) {
         read: 0,
         ignored: 1,
       });
+      // AFS-305: Undo: her item is unread again, in her inbox, and only hers.
+      const undo = await app.inject({
+        method: 'POST',
+        url: '/api/v1/inbox/unread',
+        headers: { authorization: `Bearer ${tokens.rita}` },
+        payload: { items: [{ kind: 'failed', id: mine.id }] },
+      });
+      expect(undo.json()).toEqual({ unread: 1 });
+      expect((await inbox('rita', '?workspace=net')).body.items.map((i) => i.id)).toContain(
+        mine.id,
+      );
+      expect((await read('rita', [{ kind: 'failed', id: mine.id }])).body.read).toBe(1);
       // Signed in, always.
       expect(
         (

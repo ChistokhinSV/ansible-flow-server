@@ -15,7 +15,7 @@ The server sends notifications by **email** and **webhook** whenever action or a
 ## Email, webhooks and signing
 
 - **Email (SMTP)**: administrators configure SMTP (`STARTTLS` on `587`, `TLS` on `465`, or local
-  relay) under **Govern › Server › Notifications** (`/admin/notifications/settings`,requires an
+  relay) under **Govern › Server › Notifications** (`/admin/notifications/settings`, requires an
   administrator password session). Set `AFS_PUBLIC_URL` so links in messages resolve.
 - **Webhooks and headers**: payloads are JSON with a Slack / Mattermost / Rocket.Chat compatible
   `text` line plus `event`, `at`, `server`, `run` and `approval`. Every delivery sends:
@@ -24,8 +24,13 @@ The server sends notifications by **email** and **webhook** whenever action or a
   - `X-AFS-Timestamp` (timestamp needed to verify the signature), and
   - `X-AFS-Signature: sha256=<hex>` — HMAC-SHA256 of `<timestamp>.<body>` using the webhook signing
     key (once generated on the settings page).
-    Generating a new signing key **immediately invalidates the previous key**, and HTTP **redirects
-  are never followed**.
+- **Signing key and redirects**: generating a new signing key **immediately invalidates the
+  previous key**, and HTTP **redirects are never followed**.
+- **Test**: **Test** on a destination sends one message now and says how it went beside it. A
+  destination that is switched off can still be tested; it stays off.
+- **Delivery log**: **Govern › Server › Notifications › Delivery log** lists the newest 50
+  messages, newest first, and says so; **Show older** brings the next 50. Its tab is marked while a
+  message was given up on in the last 24 hours.
 - **Recipients and access**: anyone sets their own email on **Account › Profile**; administrators
   set user/group webhook URLs and group emails under **Govern › People**. Run notifications are sent
   only to people who currently have permission to view that flow's runs.

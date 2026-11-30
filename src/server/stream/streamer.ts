@@ -669,6 +669,8 @@ export class Streamer {
     const result = await this.sendTest(sink, by);
     // AFS-289: a test that did not reach it says so where the page looks (Status, Last error), as
     // a failed send would; no retry is planned by it, since a test leaves nothing waiting.
+    // AFS-305: a destination that is off is not failing (it read "off since" the test's time):
+    // the test is its last error only.
     if (!result.ok)
       await sinkFailed(
         this.o.db,
@@ -676,6 +678,7 @@ export class Streamer {
         `Test: ${result.message.replace(/^Not sent: /, '')}`,
         new Date(),
         false,
+        sink.enabled,
       );
     // AFS-248: it reached the destination: what waits for it goes now, not at its next try.
     if (result.ok && sink.status.nextTryAt) {

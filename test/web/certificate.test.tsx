@@ -98,6 +98,10 @@ describe('the Server certificate page', () => {
     ) as HTMLElement;
     expect(within(inUse).getByText('200 days left')).toBeTruthy();
     expect(within(inUse).getByText('itself (self-signed)')).toBeTruthy();
+    // AFS-305: the certificate in use downloads from where clients get it.
+    expect(
+      within(inUse).getByRole('link', { name: 'Download the certificate' }).getAttribute('href'),
+    ).toBe('/api/v1/certificate.pem');
     // No banner on this page, and none with 200 days left.
     expect(screen.queryByText(/The server certificate ends/)).toBeNull();
 

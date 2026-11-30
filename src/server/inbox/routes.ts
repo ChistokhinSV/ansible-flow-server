@@ -1,12 +1,13 @@
 // AFS-212: `GET /api/v1/inbox`, what needs the asker now (inbox.ts). AFS-299:
-// `POST /api/v1/inbox/read`, items marked read (read.ts).
+// `POST /api/v1/inbox/read`, items marked read (read.ts). AFS-305: `POST /api/v1/inbox/unread`,
+// Undo of a Mark read.
 import type { FastifyInstance } from 'fastify';
 import { Access, accessOf } from '../access/grants';
 import { grantedActions } from '../actions/store';
 import { signedIn } from '../auth/guards';
 import { getWorkspace } from '../projects/store';
 import { type InboxDeps, inboxFor } from './inbox';
-import { isReadable, markRead } from './read';
+import { isReadable, markRead, markUnread } from './read';
 
 /** The most items one Mark read takes (the list shows at most 20 of each kind). */
 const MOST_READ = 200;
@@ -164,4 +165,38 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
       };
     },
   );
+
+  // AFS-305: Undo of a Mark read (a stray key marked every item read): the asker's own items are
+  // unread again. Not audited, as the reading is not.
+  app.post<{ Body: { items: { kind: string; id: string }[] } }>(
+    '/api/v1/inbox/unread',
+    { schema: { body: ITEMS } },
+    async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      return { unread: await markUnread(deps.db, me.id, request.body.items) };
+    },
+  );
 }
+
+/** The body of Mark read and its Undo: items by kind and id. */
+const ITEMS = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['items'],
+  properties: {
+    items: {
+      type: 'array',
+      maxItems: MOST_READ,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['kind', 'id'],
+        properties: {
+          kind: { type: 'string', minLength: 1, maxLength: 20 },
+          id: { type: 'string', minLength: 1, maxLength: 100 },
+        },
+      },
+    },
+  },
+} as const;

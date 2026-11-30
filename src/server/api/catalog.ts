@@ -992,7 +992,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     R,
   )(
-    "How each host of a run that ended went, one line per host (`page`, 500 a page): `outcome` changed, not changed, went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `putBack` when a rollback step put it back as it was; `error` the first failed task's message, masked, at most 300 characters. Empty while the run goes",
+    "How each host of a run that ended went, one line per host (`page`, 500 a page): `outcome` changed, not changed, went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `putBack` when a rollback step put it back as it was; `error` the first failed task's message, masked, at most 300 characters; `notApproved` rejected or timed out when its approval let it go no further. Empty while the run goes",
     json(ANSWERS.runHosts),
   ),
   'POST /api/v1/runs/:id/relaunch': S(
@@ -1051,6 +1051,15 @@ export const ROUTES: Record<string, RouteDoc> = {
   )(
     'Mark your inbox items read: `items`, each `{kind, id}` as the inbox lists them. Only items that wait for no one are marked (a failed or lost run of yours, your draft, the certificate notice); approvals and paused runs leave when decided or continued. Read items leave the inbox and its counts; a draft comes back when it changes, the certificate notice when fewer days are left. Not audited',
     one('InboxRead'),
+  ),
+  // AFS-305: Undo of a Mark read.
+  'POST /api/v1/inbox/unread': S(
+    'Inbox',
+    'signed in',
+    'self',
+  )(
+    'Undo of Mark read: `items`, each `{kind, id}`, are your unread items again (those you had marked read). Not audited',
+    one('InboxUnread'),
   ),
   // AFS-274: across workspaces, as the Work pages are; a token made for one workspace is narrowed
   // to it by the route itself.

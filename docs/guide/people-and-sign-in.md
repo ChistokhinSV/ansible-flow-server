@@ -49,6 +49,16 @@ People** (`/admin/people`).
 | `user admin <login> on\|off`                         | Grant or remove administrator                          |
 | `user token <login> [--name] [--days] [--read-only]` | Mint and print a personal access token                 |
 
+## Your account
+
+**Account › Profile** (`/account`) holds your name, your email address (where notifications reach
+you) and, for administrators, your webhook. **Your access** on it lists what your grants let you
+do, workspace by workspace, in the same level names as **Govern › Access**.
+
+Administrators see each person under **Govern › People**: their groups, their grants and the
+tokens they hold. A token never reaches further than its owner: the token of someone who may only
+read says **read, as its person may only read**, whatever it was made to allow.
+
 ## Access tokens
 
 Git clients, the [Ansible Flow Designer](https://github.com/ChistokhinSV/ansible-flow-designer) VS
@@ -76,9 +86,12 @@ Administrators configure external sign-in under **Govern › Server › Sign-in*
 
 - **OIDC** (Keycloak, Microsoft Entra ID, Okta, Google, Authentik): register the callback URL shown
   on the page (`/api/v1/auth/oidc/<key>/callback`), configure issuer, client ID/secret and group
-  claim mappings, and click **Test** (Authorization Code + PKCE).
+  claim mappings, and click **Test** (Authorization Code + PKCE). Untick **People may sign in
+  with it** to turn a provider off: nobody signs in with it and it leaves the sign-in page. The
+  **Server** page counts the providers and directories that are off.
 - **LDAP / Active Directory**: start from the Active Directory or OpenLDAP preset (`ldaps://` or
   StartTLS), bind DN, search base/filter (including nested AD group matching) and group mappings.
+  What only Active Directory has (disabled accounts, nested groups) is offered for it only.
   - **Directory sync** runs every `60` minutes by default (`0` syncs only at sign-in), and on demand
     with **Sync now**. Users who left the directory or were disabled in Active Directory are
     disabled here (ending open sessions and tokens immediately) and re-enabled if they return. **A

@@ -1381,7 +1381,7 @@ describe('AFS-152: one own access, in words', () => {
     };
     window.history.replaceState(null, '', '/w/network/edge');
     render(<App />);
-    const line = 'Your access: read only (sees flows and runs, clones); operator on OS upgrade';
+    const line = 'Your access: Read (sees flows and runs, clones); Operate on OS upgrade';
     expect((await screen.findByText(/^Your access:/)).textContent).toBe(line);
     navigate('/w/network/edge/files');
     await waitFor(() => expect(screen.getByText(/^Your access:/).textContent).toBe(line));
@@ -1397,7 +1397,7 @@ describe('AFS-152: one own access, in words', () => {
     ) as HTMLElement;
     await waitFor(() =>
       expect(panel.textContent).toContain(
-        'Network team: read only (sees flows and runs, clones); operator on OS upgrade',
+        'Network team: Read (sees flows and runs, clones); Operate on OS upgrade',
       ),
     );
     expect(panel.textContent).toContain('Through group ops, your own grant');

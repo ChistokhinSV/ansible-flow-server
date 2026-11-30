@@ -91,7 +91,7 @@ const HOST_OUTCOME = obj(
     ok: bool,
     putBack: bool,
   },
-  { step: obj({ key: str, title: str }), error: str },
+  { step: obj({ key: str, title: str }), error: str, notApproved: of('rejected', 'timed out') },
   'How one host of the run went',
 );
 const INBOX_KINDS = ['approval', 'paused', 'failed', 'draft', 'certificate', 'request'];
@@ -266,6 +266,9 @@ export const SCHEMAS = {
       current: str,
       latest: ref('EnvironmentBuild'),
       catalog: obj({ ansibleCore: str, collections: textMap }),
+      usedByConfigs: listOf(
+        obj({ id: str, name: str, projectKey: str }, {}, 'A launch configuration that runs in it'),
+      ),
     },
     'An execution environment of a workspace: an image built from a spec, or one registered',
   ),
@@ -502,6 +505,12 @@ export const SCHEMAS = {
     {},
     'Inbox items marked read',
   ),
+  // AFS-305: what POST /inbox/unread did.
+  InboxUnread: obj(
+    { unread: { ...int, description: 'How many of your items are unread again' } },
+    {},
+    'Inbox items unread again',
+  ),
   WaitingApproval: obj(
     {
       run: obj(
@@ -580,7 +589,7 @@ export const SCHEMAS = {
       fields: listOf(
         obj(
           { name: str, required: bool, secret: bool, text: str },
-          { type: str, targets: bool, description: str },
+          { type: str, targets: bool, description: str, flowDefault: str },
         ),
       ),
     },

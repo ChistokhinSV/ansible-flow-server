@@ -79,10 +79,33 @@ export function valueWords(field: ActionField, value: string, count?: number): s
   return `${value} (${count === 1 ? 'one host' : `${count} hosts`})`;
 }
 
-/** AFS-215: a host list in the confirm: "Switch on 1 host: sw-edge-02". */
-export function hostsLine(label: string, value: string, count?: number): string {
-  const n = count ?? names(value).length;
-  return `${label} on ${n === 1 ? '1 host' : `${n} hosts`}: ${names(value).join(', ')}`;
+/**
+ * AFS-215: a host list in the confirm: "Switch on 1 host: sw-edge-02". AFS-305: a group is named
+ * as one ("on 1 host: localhost, group local"), not as a host.
+ */
+export function hostsLine(
+  label: string,
+  value: string,
+  count?: number,
+  sizes: Record<string, number> = {},
+): string {
+  const picked = names(value);
+  const n = count ?? picked.length;
+  const named = picked.map((x) => (sizes[x] !== undefined ? `group ${x}` : x));
+  return `${label} on ${n === 1 ? '1 host' : `${n} hosts`}: ${named.join(', ')}`;
+}
+
+/**
+ * AFS-305: what a picker holds: "2 hosts picked", "1 host and 1 group picked". A host and a group
+ * that holds it are not counted as two hosts.
+ */
+export function pickedWords(picked: readonly string[], sizes: Record<string, number>): string {
+  const groups = picked.filter((n) => sizes[n] !== undefined).length;
+  const hosts = picked.length - groups;
+  const of = (k: number, one: string) => `${k} ${one}${k === 1 ? '' : 's'}`;
+  if (!groups) return `${of(hosts, 'host')} picked`;
+  if (!hosts) return `${of(groups, 'group')} picked`;
+  return `${of(hosts, 'host')} and ${of(groups, 'group')} picked`;
 }
 
 /** AFS-207: how many hosts a host list's value names, from the group sizes the form read. */
@@ -242,9 +265,7 @@ function HostPicker({
     else onChange(one ? n : [...picked, n].join(', '));
     setQuery('');
   };
-  const counter = field.max
-    ? `${picked.length} of ${field.max}`
-    : `${picked.length} ${picked.length === 1 ? 'host or group' : 'hosts or groups'} picked`;
+  const counter = field.max ? `${picked.length} of ${field.max}` : pickedWords(picked, sizes);
   const described = [`${id}-count`, hint && `${id}-hint`, problem && `${id}-problem`]
     .filter(Boolean)
     .join(' ');
@@ -656,7 +677,7 @@ export function ActionFormView({
         const chosen = f.fields
           .map((x) =>
             x.type === 'host_list' && values[x.name]?.trim()
-              ? hostsLine(x.label, values[x.name] as string, counts?.[x.name])
+              ? hostsLine(x.label, values[x.name] as string, counts?.[x.name], hosts.data?.sizes)
               : `${x.label}: ${valueWords(x, values[x.name] ?? '', counts?.[x.name])}`,
           )
           .join('; ');

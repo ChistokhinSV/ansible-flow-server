@@ -31,6 +31,8 @@ export interface HostOutcomeLine {
   putBack: boolean;
   /** The first failed task's message, masked, at most 300 characters. */
   error?: string;
+  /** AFS-305: it failed because its approval let it go no further. */
+  notApproved?: 'rejected' | 'timed out';
 }
 
 export const OUTCOME_PAGE = 500;
@@ -65,11 +67,28 @@ export async function runOutcomes(
     ]),
   ].filter((h) => h && !skipped.has(h));
   const secrets = await secretInputs(deps.queue, run);
-  return hostOutcomes(doc, v.summary, {
+  const summary = v.summary;
+  const approvals = doc.nodes.filter((n) => n.type === 'approval').map((n) => n.id);
+  // AFS-305: a host its approval did not let on says so, as the run's header does.
+  const notApproved = (line: HostOutcomeLine): HostOutcomeLine => {
+    if (line.outcome !== 'failed' || !line.step) return line;
+    const node = doc.nodes.find((n) => n.key === line.step?.key);
+    if (!node || !approvals.includes(node.id)) return line;
+    const ports = summary.nodes[node.id] ?? {};
+    const how = ports.rejected?.includes(line.name)
+      ? 'rejected'
+      : ports.timeout?.includes(line.name)
+        ? 'timed out'
+        : undefined;
+    return how ? { ...line, notApproved: how } : line;
+  };
+  return hostOutcomes(doc, summary, {
     hosts,
     stopped: run.state === 'cancelled',
     secrets,
-  }).map(lineOf);
+  })
+    .map(lineOf)
+    .map(notApproved);
 }
 
 const lineOf = (o: HostOutcome): HostOutcomeLine => ({
@@ -80,6 +99,40 @@ const lineOf = (o: HostOutcome): HostOutcomeLine => ({
   putBack: o.putBack,
   ...(o.error ? { error: o.error } : {}),
 });
+
+/**
+ * AFS-301: the hosts that failed at a step and reached no end of the flow, although nothing failed
+ * them. Ansible can give up on a playbook and end with 0 (a role a step includes is not found: the
+ * step's rescue routes its hosts on to a rollback, and no later play runs, the outcome play
+ * neither). Those hosts did not go well: the outcome play would have failed them.
+ */
+export function strandedHosts(doc: Pick<FlowDocument, 'nodes' | 'edges'>, s: RunSummary): string[] {
+  const byId = new Map(doc.nodes.map((n) => [n.id, n]));
+  const atEnd = new Set<string>();
+  for (const e of doc.edges) {
+    if (byId.get(e.to.node)?.type !== 'end') continue;
+    // Start wired to an end: every host is at an end.
+    if (byId.get(e.from.node)?.type === 'start') return [];
+    for (const h of s.nodes[e.from.node]?.[e.from.port] ?? []) atEnd.add(h);
+  }
+  const failed = new Set([
+    ...Object.keys(s.outcome),
+    ...s.failures.map((f) => f.host),
+    ...s.unreachable,
+  ]);
+  // Only hosts that had a problem: a host a play on localhost names is at no end either.
+  const troubled = new Set(
+    Object.values(s.problems ?? {}).flatMap((byHost) => Object.keys(byHost)),
+  );
+  return s.hosts.filter((h) => troubled.has(h) && !atEnd.has(h) && !failed.has(h));
+}
+
+/** The summary with `hosts` failed as the outcome play would have failed them. */
+export function failStranded(s: RunSummary, hosts: readonly string[]): RunSummary {
+  const outcome = { ...s.outcome };
+  for (const h of hosts) outcome[h] ??= 'Ansible ended before the host reached an end of the flow';
+  return { ...s, outcome };
+}
 
 /** The values of the run's inputs it shows as ***: what an error must not say either. */
 async function secretInputs(queue: RunQueue, run: Run): Promise<string[]> {
@@ -110,6 +163,8 @@ export function outcomeWords(line: HostOutcomeLine): string {
     line.step && (line.outcome === 'failed' || line.outcome === 'stopped')
       ? ` at ${line.step.title}`
       : '';
+  if (line.notApproved)
+    return `${line.name}: ${line.notApproved === 'rejected' ? 'not approved' : 'not decided in time'}${at}`;
   return `${line.name}: ${line.outcome}${at}${line.putBack ? ', put back as it was' : ''}`;
 }
 

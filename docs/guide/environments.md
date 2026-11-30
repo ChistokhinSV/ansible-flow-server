@@ -18,6 +18,9 @@ Environments**, editors (`rw` on the workspace) manage two kinds of environments
   **Pull** fetches and indexes its collections; private registries authenticate with a workspace
   `registry` [credential](credentials.md) on the launch configuration.
 
+An environment's page names the launch configurations that run in it under **Used by**, each a
+link to its settings: an environment in use is deleted only after they run in another one.
+
 ## Matching what a flow needs
 
 A launch configuration checks the collections required by its flow's steps (and the repository's

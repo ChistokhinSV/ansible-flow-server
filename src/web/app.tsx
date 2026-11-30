@@ -958,6 +958,12 @@ function Side({
       )}
     </Link>
   );
+  const waitsWords =
+    !open && (inboxDot ?? approvalsDot)
+      ? inboxDot?.fresh || approvalsDot?.fresh
+        ? 'Something new waits for you'
+        : 'Something waits for you'
+      : undefined;
   return (
     <div className={open ? 'side open' : 'side'}>
       <div className="side-head">
@@ -965,12 +971,19 @@ function Side({
           <img src={logo} alt="" width="28" height="28" />
           <span>Ansible Flow Server</span>
         </Link>
+        {/* AFS-305: the dot on the phone's Menu is said to screen readers too. */}
+        {waitsWords && (
+          <span id="menu-waits" hidden>
+            {waitsWords}
+          </span>
+        )}
         <button
           ref={toggle}
           type="button"
           className="menu-toggle"
           aria-expanded={open}
           aria-controls="side-menu"
+          {...(waitsWords ? { 'aria-describedby': 'menu-waits' } : {})}
           onClick={() => setOpen(!open)}
         >
           {open ? 'Close menu' : 'Menu'}

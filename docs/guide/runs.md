@@ -72,6 +72,11 @@ Queued runs execute up to `AFS_MAX_RUNS` (default `4`) across the server and
   plain words (see [How each host went](#how-each-host-went)).
 - **After a check run that went well**: Details says what Check mode did not test, and offers
   **Launch for real**, **Schedule** and **Make it an action** to who may do each.
+- **A run Ansible gave up on** (a role a step includes is not found, say) failed, even when
+  Ansible ended with code 0: hosts that failed at a step and reached no end of the flow are
+  failed, the run says where, and it offers no **Launch for real**.
+- **The runs list** says when each run was launched, as it is ordered: a queued run sits with the
+  runs launched around it. Hover the time for when it started.
 - **SSH keys with a passphrase**: unlocked into an `ssh-agent` inside the run container, so the
   execution environment image **must contain `openssh-client`**. A wrong passphrase fails the run
   with `"The SSH key could not be unlocked"`.
@@ -92,6 +97,7 @@ Each host of a run that ended gets one line:
 | `sw-edge-02: not changed`                                | It went well, and nothing changed                                                        |
 | `sw-edge-04: failed at Apply config, put back as it was` | It failed at that step, then a rollback step of the flow put it back and went well there |
 | `sw-edge-05: failed at Apply config`                     | It failed there, and nothing put it back                                                 |
+| `sw-edge-07: not approved at Change approval`            | Its approval was rejected (or `not decided in time` when nobody decided)                 |
 | `fw-01: unreachable`                                     | Ansible could not reach it                                                               |
 | `fw-02: not reached`                                     | The run never got to it (a host named for the run, which ended first)                    |
 | `sw-edge-06: stopped at Validate`                        | The run was stopped before the host reached an end                                       |

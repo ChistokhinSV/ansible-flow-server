@@ -193,9 +193,9 @@ describe('People and groups', () => {
       .map((c) => c.textContent);
     expect(cells).toEqual([
       'Operations',
-      'operator',
+      'Operate',
       // AFS-152: levels in words; a flow by its title when its project's list has one.
-      'upgrade: read and write in core',
+      'upgrade: Edit in core',
       // AFS-232: an operator of the workspace may run every action of it.
       'every action of the workspace',
       'yes',
@@ -423,14 +423,7 @@ describe('People and groups', () => {
       within(named)
         .getAllByRole('cell')
         .map((c) => c.textContent),
-    ).toEqual([
-      'Operations',
-      'approver',
-      'the whole workspace',
-      'Lab',
-      'read only',
-      'upgrade in core',
-    ]);
+    ).toEqual(['Operations', 'Approve', 'the whole workspace', 'Lab', 'Read', 'upgrade in core']);
     expect(asked.some((a) => a.key.startsWith('GET /workspaces/'))).toBe(false);
     expect(
       (await within(named).findByRole('link', { name: 'Restart an edge switch' })).getAttribute(

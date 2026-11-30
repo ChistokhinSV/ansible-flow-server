@@ -26,7 +26,8 @@ Flow input values and secrets are never exported to either destination.
 Click **Test** on any destination to send a probe immediately and see plain-language diagnostics
 (untrusted CA, hostname mismatch, gRPC port used instead of HTTP `4318`, or unreachable host). The
 button reads **Testing…** until the answer comes. A test that fails also sets the destination's
-**Status** to failing and its **Last error** (starting with `Test:`).
+**Status** to failing and its **Last error** (starting with `Test:`). A destination that is off
+stays off: a failed test is its last error only.
 
 ## Outbox and backpressure
 

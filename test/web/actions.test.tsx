@@ -3,6 +3,7 @@
 // a refusal is said at its field, and the progress view says how it goes in words.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hostsLine, pickedWords } from '../../src/web/actions';
 import { App } from '../../src/web/app';
 
 const mia = { id: 'u9', login: 'mia', name: 'Mia Lund', admin: false, groups: [] };
@@ -528,6 +529,19 @@ describe('actions', () => {
     );
     expect(screen.getByRole('link', { name: 'The full run page' }).getAttribute('href')).toBe(
       '/runs/r1',
+    );
+  });
+});
+
+// AFS-305: a group is said as a group: a host and the group of one that holds it are not 2 hosts.
+describe('picked hosts and groups in words', () => {
+  it('counts hosts and groups apart and names a group in the confirm as one', () => {
+    const sizes = { local: 1, edge: 4 };
+    expect(pickedWords(['localhost', 'local'], sizes)).toBe('1 host and 1 group picked');
+    expect(pickedWords(['sw-edge-01', 'sw-edge-02'], sizes)).toBe('2 hosts picked');
+    expect(pickedWords(['edge'], sizes)).toBe('1 group picked');
+    expect(hostsLine('Device', 'localhost, local', 1, sizes)).toBe(
+      'Device on 1 host: localhost, group local',
     );
   });
 });

@@ -197,6 +197,14 @@ describe('sign-in with a provider', () => {
     expect((within(form).getByLabelText(/^Person filter/) as HTMLInputElement).value).toContain(
       'sAMAccountName={login}',
     );
+    // AFS-305: OpenLDAP shows nothing only Active Directory has; back to AD, it is there again.
+    const adOnly = () => within(form).queryByLabelText(/disabled in Active Directory/);
+    expect(adOnly()).toBeTruthy();
+    type(/^Kind/, 'openldap');
+    expect(adOnly()).toBeNull();
+    expect(within(form).getByRole('option', { name: 'A search of the groups' })).toBeTruthy();
+    type(/^Kind/, 'active-directory');
+    expect(adOnly()).toBeTruthy();
     type(/^Name(?! attribute)/, 'Corp AD');
     type(/^Key/, 'corp-ad');
     type(/^Address/, ad.url);

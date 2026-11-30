@@ -21,6 +21,8 @@ export interface HostOutcomeLine {
   step?: { key: string; title: string };
   putBack: boolean;
   error?: string;
+  /** AFS-305: its approval let it go no further (rejected, or nobody decided in time). */
+  notApproved?: 'rejected' | 'timed out';
 }
 
 export interface RunHosts {
@@ -47,6 +49,11 @@ export function useRunHosts(id: string, over: boolean, changed?: string) {
 
 /** "failed at Apply config", "changed": what happened to the host, without its name. */
 export function outcomeText(line: HostOutcomeLine): string {
+  // AFS-305: in the header's words: "not approved", not "failed", at the approval.
+  if (line.notApproved) {
+    const what = line.notApproved === 'rejected' ? 'not approved' : 'not decided in time';
+    return line.step ? `${what} at ${line.step.title}` : what;
+  }
   if ((line.outcome === 'failed' || line.outcome === 'stopped') && line.step)
     return `${line.outcome} at ${line.step.title}`;
   return line.outcome;

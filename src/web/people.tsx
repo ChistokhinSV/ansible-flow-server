@@ -8,7 +8,7 @@ import { Fragment, useEffect, useId, useState } from 'react';
 import { actionEditAddress } from '../server/actions/types';
 import { PASSWORD_RULES, passwordProblem } from '../server/auth/passwordRules';
 import { flowTitle, LEVEL_NAME, throughWords, useFlowTitles } from './access';
-import { api, type Group, type User } from './api';
+import { api, type Group, type User, type UserReach } from './api';
 import { ask } from './confirm';
 import { Link, navigate, noteHere } from './router';
 import { TokensPanel } from './tokens';
@@ -571,12 +571,7 @@ function GroupLinks({ names }: { names: string[] }) {
  * What a person reaches: their row of each workspace's "Who can do what", in one answer of the
  * server. An administrator's answer is known without asking.
  */
-function Reach({ user }: { user: User }) {
-  const load = useLoad(
-    () => api.userAccess(user.id),
-    // Their groups decide it too: a change of them is read again.
-    [user.id, user.groups.join(',')],
-  );
+function Reach({ load }: { load: ReturnType<typeof useLoad<UserReach | undefined>> }) {
   const rows = load.data?.workspaces ?? [];
   // AFS-152: flows by their titles, levels in words.
   const titles = useFlowTitles(rows.flatMap((r) => r.flows.map((f) => f.projectId)));
@@ -662,10 +657,13 @@ export function UserPage({ id, me }: { id: string; me: User }) {
   const [user, setUser] = useState<User>();
   useEffect(() => setUser(load.data), [load.data]);
   const name = user ? user.name || user.login : undefined;
-  // AFS-206: a service account's token form offers what its access can use.
+  // AFS-206: a service account's token form offers what its access can use. AFS-305: anyone's
+  // tokens say what they may do as far as their person reaches (read only stays read).
+  // One question for both: What they reach reads the same answer.
   const serviceReach = useLoad(
-    async () => (load.data?.service ? api.userAccess(id) : undefined),
-    [id, load.data?.service],
+    async () => (user && !user.admin ? api.userAccess(user.id) : undefined),
+    // Their groups decide it too: a change of them is read again.
+    [user?.id, user?.admin, user?.groups.join(',')],
   );
   return (
     <>
@@ -676,7 +674,12 @@ export function UserPage({ id, me }: { id: string; me: User }) {
       <Loading state={load} />
       {user && name && (
         <>
-          <PageHead title={name} lead={user.login === name ? undefined : user.login} />
+          {/* AFS-305: a person's page has its Help, as the list does. */}
+          <PageHead
+            help="people-and-sign-in.md#your-account"
+            title={name}
+            lead={user.login === name ? undefined : user.login}
+          />
           <p className="statusline">
             <span>{kindOf(user)}</span>
             <span className={`badge ${user.disabled ? 'bad' : 'ok'}`}>
@@ -705,7 +708,7 @@ export function UserPage({ id, me }: { id: string; me: User }) {
             {user.admin ? (
               <p>Administrators may do everything.</p>
             ) : (
-              <Reach key={`r-${user.id}`} user={user} />
+              <Reach key={`r-${user.id}`} load={serviceReach} />
             )}
           </section>
           <div className="columns">

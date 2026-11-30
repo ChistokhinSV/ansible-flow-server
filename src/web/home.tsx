@@ -25,6 +25,8 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** How many configurations "Launch again" offers, and runs "Running now" lists. */
 const AGAIN = 5;
 const RUNNING = 5;
+/** AFS-305: how long Undo stays after Mark read. */
+const UNDO_MS = 10_000;
 
 /** The start of this person's day, by their clock: the day's numbers count from it. */
 export const midnight = () => {
@@ -392,18 +394,41 @@ export function Home({ me }: { me: User }) {
     else next.delete(pickKey(item));
     setPicked(next);
   };
+  // AFS-305: what was marked read, said where the focus goes, with Undo for a while (a stray Space
+  // on Mark N read after Select all marked every item read).
+  const [marked, setMarked] = useState<{ kind: InboxItem['kind']; id: string }[]>();
+  const markedNote = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!marked) return;
+    markedNote.current?.focus();
+    const timer = setTimeout(() => setMarked(undefined), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [marked]);
   const markRead = async () => {
     if (!toRead.length || marking) return;
     setMarking(true);
     setMarkError(undefined);
     try {
-      await api.markInboxRead(toRead.map((i) => ({ kind: i.kind, id: i.id })));
+      const items = toRead.map((i) => ({ kind: i.kind, id: i.id }));
+      await api.markInboxRead(items);
       setPicked(new Set());
+      setMarked(items);
       inbox.reload();
     } catch (e) {
       setMarkError((e as Error).message);
     } finally {
       setMarking(false);
+    }
+  };
+  const undoRead = async () => {
+    const items = marked;
+    if (!items) return;
+    setMarked(undefined);
+    try {
+      await api.markInboxUnread(items);
+      inbox.reload();
+    } catch (e) {
+      setMarkError((e as Error).message);
     }
   };
   const requests = box?.items.filter((i) => i.kind === 'request') ?? [];
@@ -529,17 +554,32 @@ export function Home({ me }: { me: User }) {
     (r) => r.state === 'queued' || (r.state === 'running' && !r.pausedBefore),
   );
   const workspaceOf = (run: Run) => at.get(run.project)?.workspace.name;
+  const head = (lead?: ReactNode) => (
+    <PageHead
+      help="inbox-and-navigation.md"
+      title={`${greeting(new Date().getHours())}, ${first}`}
+      lead={lead}
+    >
+      {/* AFS-212: the inbox spans workspaces; this narrows it to one, kept in the address. */}
+      <WorkspaceFilter workspaces={workspaces.data ?? []} chosen={chosen} />
+    </PageHead>
+  );
+
+  // AFS-305: a workspace in the address that is not one of this person's (mistyped, gone): said,
+  // not an empty Needs you and "No run yet".
+  if (chosen && workspaces.data && !shownWorkspace)
+    return (
+      <div className="home inbox">
+        {head()}
+        <p className="notice warn" role="status" data-no-workspace>
+          There is no workspace {chosen} that you may see. <Link to="/">Show every workspace</Link>
+        </p>
+      </div>
+    );
 
   return (
     <div className="home inbox">
-      <PageHead
-        help="inbox-and-navigation.md"
-        title={`${greeting(new Date().getHours())}, ${first}`}
-        lead={summary || undefined}
-      >
-        {/* AFS-212: the inbox spans workspaces; this narrows it to one, kept in the address. */}
-        <WorkspaceFilter workspaces={workspaces.data ?? []} chosen={chosen} />
-      </PageHead>
+      {head(summary || undefined)}
       <Loading state={inbox} />
       {box && today && week && runners && (
         <ul className="inbox-numbers" aria-label="The day in numbers">
@@ -604,7 +644,18 @@ export function Home({ me }: { me: User }) {
               </p>
             ) : box && !needs.length ? (
               <p className="empty">Nothing needs you.</p>
-            ) : (
+            ) : null}
+            {marked && (
+              <p className="notice info inbox-marked" role="status" tabIndex={-1} ref={markedNote}>
+                {marked.length === 1
+                  ? '1 item marked read.'
+                  : `${marked.length} items marked read.`}{' '}
+                <button type="button" className="link" onClick={() => void undoRead()}>
+                  Undo
+                </button>
+              </p>
+            )}
+            {workspaces.data?.length === 0 || !box || !needs.length ? null : (
               <>
                 {/* AFS-299: one Mark read above the list; the rows keep only a checkbox. */}
                 {canRead.length > 0 && (

@@ -69,6 +69,8 @@ export interface Environment {
   catalog?: ImageCatalog;
   /** Launch configurations that run in it. */
   usedBy: number;
+  /** AFS-305: read by its id: those configurations by name (the first USED_BY_NAMED). */
+  usedByConfigs?: { id: string; name: string; projectKey: string }[];
   createdBy: string;
   createdAt: string;
   updatedAt: string;

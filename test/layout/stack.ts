@@ -512,6 +512,8 @@ async function seed(
     // the round-3 exploration found cut or out of line.
     guideConfig: '/help/guide/configuration.md',
     server: '/admin/server',
+    // AFS-305: the certificate page, whose "Or a file:" broke letter by letter on a phone.
+    certificate: '/admin/certificate',
     streams: '/admin/streams',
     secretProviders: '/admin/secret-providers',
     // AFS-162: settings that end with a danger zone.

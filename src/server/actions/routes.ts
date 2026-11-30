@@ -365,9 +365,17 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             .map((s) => s.node.title || s.node.key)
             .join(', ')}.`,
         );
+      // AFS-305: a check run passes its approvals by themselves: it waits for nobody.
+      const approvals = steps.filter((s) => s.node.type === 'approval');
+      if (action.mode !== 'real' && approvals.length)
+        happens.push(
+          approvals.length === 1
+            ? `${approvals[0]?.node.title} passes by itself: a check run waits for nobody.`
+            : `Its approvals (${approvals.map((s) => s.node.title).join(', ')}) pass by themselves: a check run waits for nobody.`,
+        );
       // AFS-224: an approval with no approvers asks who holds approve: named, not guessed.
       let holders: string[] | undefined;
-      for (const { node } of steps)
+      for (const { node } of action.mode === 'real' ? approvals : [])
         if (node.type === 'approval') {
           const named = node.approval?.approvers ?? [];
           if (!named.length)

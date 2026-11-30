@@ -408,7 +408,7 @@ for (const [name, config] of databases) {
         payload: { group: 'change-board', level: 'ro' },
       });
       expect((await newest('grant.create'))?.object.name).toBe(
-        'read only for group change-board on Operations',
+        'Read for group change-board on Operations',
       );
 
       // AFS-195: a grant taken back says its workspace; deleting the group ends its grants, and
@@ -434,7 +434,7 @@ for (const [name, config] of databases) {
         headers: { cookie: admin },
       });
       expect(await newest('grant.delete')).toMatchObject({
-        object: { name: 'operator for Omar Haddad on Operations' },
+        object: { name: 'Operate for Omar Haddad on Operations' },
         detail: { workspace: ws.id },
       });
 
@@ -465,7 +465,7 @@ for (const [name, config] of databases) {
       });
       expect(given.statusCode, given.body).toBe(201);
       expect(await newest('grant.create')).toMatchObject({
-        object: { name: `read only for Omar Haddad on the flow ${flow.name} in Hello` },
+        object: { name: `Read for Omar Haddad on the flow ${flow.name} in Hello` },
         detail: { workspace: ws.id },
       });
       await app.inject({
@@ -474,7 +474,7 @@ for (const [name, config] of databases) {
         headers: { cookie: admin },
       });
       expect(await newest('grant.delete')).toMatchObject({
-        object: { name: `read only for Omar Haddad on the flow ${flow.name} in Hello` },
+        object: { name: `Read for Omar Haddad on the flow ${flow.name} in Hello` },
         detail: { workspace: ws.id },
       });
       await app.inject({
@@ -483,11 +483,11 @@ for (const [name, config] of databases) {
         headers: { cookie: admin },
       });
       expect((await newest('group.delete'))?.detail).toMatchObject({
-        grants: ['read only for group change-board on Operations'],
+        grants: ['Read for group change-board on Operations'],
       });
       expect(await newest('grant.delete')).toMatchObject({
         result: 'ok',
-        object: { id: grants[0]?.id, name: 'read only for group change-board on Operations' },
+        object: { id: grants[0]?.id, name: 'Read for group change-board on Operations' },
         detail: { workspace: ws.id, why: 'the group was deleted' },
       });
     });

@@ -49,6 +49,9 @@ type Db = Kysely<Schema>;
 type Row = Schema['environment'];
 type BuildRow = Schema['environment_build'];
 
+/** AFS-305: how many configurations an environment's page names (the rest are counted). */
+export const USED_BY_NAMED = 20;
+
 export class EnvironmentError extends Error {
   constructor(
     readonly code: 'invalid' | 'not_found' | 'taken' | 'in_use',
@@ -265,7 +268,19 @@ export class Environments {
 
   async get(id: string): Promise<Environment | undefined> {
     const [row] = await this.rows({ id });
-    return row ? this.of(row) : undefined;
+    if (!row) return undefined;
+    const env = await this.of(row);
+    if (!env.usedBy) return env;
+    // AFS-305: which configurations use it, so Delete's "give them another first" can be done.
+    const named = await this.db
+      .selectFrom('launch_config')
+      .innerJoin('project', 'project.id', 'launch_config.project_id')
+      .select(['launch_config.id as id', 'launch_config.name as name', 'project.key as projectKey'])
+      .where('launch_config.environment_id', '=', id)
+      .orderBy('launch_config.name')
+      .limit(USED_BY_NAMED)
+      .execute();
+    return { ...env, usedByConfigs: named };
   }
 
   /** The image a launch in this environment gets now; undefined: none yet (with why). */

@@ -60,6 +60,13 @@ items leave **Needs you** and the menu's count at once, on every device you sign
 - Each of these items has a checkbox. Pick some, or **Select all** above the list, then
   **Mark 3 read** (the button says how many; with none picked it is greyed out). The checkboxes
   are named by the item's title for screen readers.
+- After **Mark read** a line says how many were marked, and takes the focus so screen readers say
+  it. **Undo** on it brings the items back for 10 seconds.
+- `/?workspace=<key>` of a workspace you may not see (mistyped, or gone) says so, with a link back
+  to every workspace.
+- Where the page is too narrow for two columns, **Running now** comes right after **Needs you**,
+  before **Latest runs**. On a phone, screen readers hear that something waits for you on the
+  **Menu** button, where the dot shows.
 - Approvals for you and your paused runs have no checkbox: they leave when they are decided or
   continued.
 - A new failure of the same launch configuration is a new item. A draft comes back when someone

@@ -126,9 +126,9 @@ function PemField({
         placeholder="-----BEGIN …-----"
       />
       <small id={`${id}-hint`} className="muted">
-        {hint}{' '}
-        <label className="inline">
-          Or a file:{' '}
+        {hint} {/* AFS-305: on a phone the file button goes under its words, which stay whole. */}
+        <label className="inline file-or">
+          <span>Or a file:</span>{' '}
           <input
             type="file"
             accept=".pem,.crt,.cer,.key,text/plain"
@@ -457,7 +457,22 @@ export function CertificatePage() {
             <section className="panel" aria-labelledby="in-use">
               <h2 id="in-use">In use</h2>
               {state.current ? (
-                <Details info={state.current.info} source={state.current.source} />
+                <>
+                  <Details info={state.current.info} source={state.current.source} />
+                  {/* AFS-305: the certificate in use, as a file (for clients to trust it). */}
+                  {state.tls === 'on' && (
+                    <p>
+                      <a
+                        href="/api/v1/certificate.pem"
+                        download="server-certificate.pem"
+                        data-current-pem
+                      >
+                        Download the certificate
+                      </a>{' '}
+                      <span className="muted small">(its private key stays on the server)</span>
+                    </p>
+                  )}
+                </>
               ) : (
                 <p className="muted">
                   None yet: the server makes a self-signed one when it starts.

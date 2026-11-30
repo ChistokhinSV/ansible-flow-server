@@ -1205,6 +1205,32 @@ for (const [name, config] of databases) {
       }
     });
 
+    it('AFS-305: a failed test of a destination that is off is its last error, not a failing spell', async () => {
+      await clear();
+      const streamer = new Streamer({
+        db: db(),
+        key,
+        log,
+        version: '1.2.0',
+        hostname: 'flows-01',
+        everyMs: 60_000,
+      });
+      try {
+        const s = await createSink(db(), key, {
+          name: 'Lab',
+          type: 'syslog',
+          enabled: false,
+          syslog: { host: '127.0.0.1', port: 1, transport: 'tcp' },
+        });
+        expect(await streamer.test(s.id, 'dana')).toMatchObject({ ok: false });
+        const status = (await getSink(db(), s.id))?.status;
+        expect(status?.lastError).toMatch(/^Test: /);
+        expect(status?.failingSince).toBeUndefined();
+      } finally {
+        await streamer.stop();
+      }
+    });
+
     it('AFS-289: a test that reaches it after a failed one ends the failing, so nobody is told it fails', async () => {
       await clear();
       const rx = await receiver();

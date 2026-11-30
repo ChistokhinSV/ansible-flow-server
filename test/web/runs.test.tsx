@@ -122,6 +122,27 @@ describe('the runs list', () => {
     expect(window.location.search).toBe('?state=failed');
   });
 
+  it('AFS-305: says when each run was launched, as the list is ordered', async () => {
+    const now = Date.now();
+    const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      'GET /runs?limit=100': () => ({
+        body: [
+          // Launched last, still queued behind #6, which waited 40 minutes before it started.
+          { ...run, id: 'r1', state: 'queued', createdAt: at(5), startedAt: undefined },
+          { ...run, id: 'r0', number: 6, createdAt: at(50), startedAt: at(10) },
+        ],
+      }),
+    };
+    window.history.replaceState(null, '', '/runs');
+    render(<App />);
+    const later = await screen.findByRole('link', { name: /#7/ });
+    const earlier = screen.getByRole('link', { name: /#6/ });
+    expect(later.querySelector('[data-launched]')?.textContent).toBe('5 min ago');
+    expect(earlier.querySelector('[data-launched]')?.textContent).toBe('50 min ago');
+  });
+
   it('filters by project on the server, and keeps the choice in the address (AFS-86)', async () => {
     const asked: string[] = [];
     const other = { ...run, id: 'r9', number: 2, project: 'p2' };

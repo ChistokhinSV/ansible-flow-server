@@ -274,6 +274,8 @@ for (const [name, config] of databases) {
       expect((await call('omar', 'GET', `/environments/${env.id}`)).json()).toMatchObject({
         current: b.image,
         usedBy: 1,
+        // AFS-305: named, with its project, so it can be given another one before a delete.
+        usedByConfigs: [expect.objectContaining({ id: configId, projectKey: expect.any(String) })],
       });
     });
 

@@ -146,7 +146,7 @@ describe("a workspace's access", () => {
       'Operate: comes with Edit',
       'Edit: through net-ops',
       'Approve: no',
-      'net-ops · read only on 1 flow',
+      'net-ops · Read on 1 flow',
     ]);
     // The marks are drawn: the words are for who does not see them, and on hover.
     expect(omar?.querySelector('[data-mark="group"]')?.getAttribute('title')).toBe(
@@ -165,7 +165,7 @@ describe("a workspace's access", () => {
     fireEvent.change(within(panel).getByLabelText('Who'), { target: { value: 'user:u2' } });
     // Groups are marked as groups among the people.
     expect(within(panel).getByRole('option', { name: 'group net-ops' })).toBeTruthy();
-    fireEvent.click(within(panel).getByLabelText(/^Read only:/));
+    fireEvent.click(within(panel).getByLabelText(/^Read:/));
     fireEvent.change(within(panel).getByLabelText('On'), { target: { value: 'p1' } });
     const flow = await within(panel).findByLabelText('Flow');
     await within(panel).findByRole('option', { name: /Firewall upgrade/ });
@@ -181,7 +181,7 @@ describe("a workspace's access", () => {
     );
     // AFS-152: what was given is said, the form starts again, the flow is named by its title.
     expect((await within(panel).findByText(/^Gave Omar Haddad/)).textContent).toBe(
-      'Gave Omar Haddad (omar) read only on the flow Firewall upgrade in Edge.',
+      'Gave Omar Haddad (omar) Read on the flow Firewall upgrade in Edge.',
     );
     expect((within(panel).getByLabelText('Who') as HTMLSelectElement).value).toBe('');
     // A grant on one flow is an exception: what it gives, and what it replaces there.
@@ -189,8 +189,8 @@ describe("a workspace's access", () => {
     expect(rowWords(within(flows).getAllByRole('row')[1] as HTMLElement).slice(0, 4)).toEqual([
       'Firewall upgrade in Edge',
       'Omar Haddad (omar)',
-      'read only',
-      'read and write, from the workspace',
+      'Read',
+      'Edit, from the workspace',
     ]);
 
     // Take back is a row's lesser action: in its menu, asked in the row.
@@ -199,11 +199,11 @@ describe("a workspace's access", () => {
         name: 'More for Omar Haddad (omar) on Firewall upgrade',
       }),
     );
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Take back read only…' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Take back Read…' }));
     const question = within(flows).getByRole('group');
     // AFS-194: the question says what the person keeps.
     expect(question.querySelector('legend')?.textContent).toBe(
-      'Take back read only on the flow Firewall upgrade in Edge from Omar Haddad (omar)? It ends at once. They keep read and write on the whole workspace through group net-ops.',
+      'Take back Read on the flow Firewall upgrade in Edge from Omar Haddad (omar)? It ends at once. They keep Edit on the whole workspace through group net-ops.',
     );
     const yes = within(question).getByRole('button', { name: 'Take back' });
     // The answer takes the focus: the keyboard is where the question is.
@@ -211,10 +211,9 @@ describe("a workspace's access", () => {
     fireEvent.click(yes);
     // A note says it is done, as Give does.
     expect(
-      (await within(panel).findByText(/^Took back read only on the flow Firewall upgrade/))
-        .textContent,
+      (await within(panel).findByText(/^Took back Read on the flow Firewall upgrade/)).textContent,
     ).toBe(
-      'Took back read only on the flow Firewall upgrade in Edge from Omar Haddad (omar). They keep read and write on the whole workspace through group net-ops.',
+      'Took back Read on the flow Firewall upgrade in Edge from Omar Haddad (omar). They keep Edit on the whole workspace through group net-ops.',
     );
     expect(asked.some((a) => a.key === 'DELETE /grants/g2')).toBe(true);
   });
@@ -229,11 +228,11 @@ describe("a workspace's access", () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
-    ).toEqual(['Change the level…', 'Take back read and write…']);
+    ).toEqual(['Change the level…', 'Take back Edit…']);
     // The keyboard moves in the menu, and Escape gives the focus back to its button.
     expect(document.activeElement?.textContent).toBe('Change the level…');
     fireEvent.keyDown(menu, { key: 'ArrowDown' });
-    expect(document.activeElement?.textContent).toBe('Take back read and write…');
+    expect(document.activeElement?.textContent).toBe('Take back Edit…');
     fireEvent.click(document.activeElement as HTMLElement);
     const asking = within(matrix).getByRole('group');
     fireEvent.keyDown(within(asking).getByRole('button', { name: 'Take back' }), { key: 'Escape' });
@@ -246,17 +245,17 @@ describe("a workspace's access", () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Change the level…' }));
     const change = within(matrix).getByRole('group');
     // The level it has now is chosen, and has the focus.
-    const now = within(change).getByLabelText(/^Read and write:/) as HTMLInputElement;
+    const now = within(change).getByLabelText(/^Edit:/) as HTMLInputElement;
     expect(now.checked).toBe(true);
     expect(document.activeElement).toBe(now);
-    fireEvent.click(within(change).getByLabelText(/^Operator:/));
+    fireEvent.click(within(change).getByLabelText(/^Operate:/));
     fireEvent.click(within(change).getByRole('button', { name: 'Change' }));
     await waitFor(() =>
       expect(asked.find((a) => a.key === 'PATCH /grants/g1')?.body).toEqual({ level: 'operator' }),
     );
     await waitFor(() => expect(document.activeElement).toBe(more));
     expect(
-      await within(panel).findByText('group net-ops now has operator on the whole workspace.'),
+      await within(panel).findByText('group net-ops now has Operate on the whole workspace.'),
     ).toBeTruthy();
     // The matrix reads the grants again.
     await waitFor(() =>
@@ -295,20 +294,20 @@ describe("a workspace's access", () => {
       return within(matrix).getByRole('group').querySelector('legend')?.textContent;
     };
     // Omar keeps Edit through the group, but that is not what is taken: whether he approves is.
-    expect(question('More for Omar Haddad', 'Take back approver…')).toBe(
-      'Take back approver on the whole workspace from Omar Haddad (omar)? It ends at once. They can no longer approve here.',
+    expect(question('More for Omar Haddad', 'Take back Approve…')).toBe(
+      'Take back Approve on the whole workspace from Omar Haddad (omar)? It ends at once. They can no longer approve here.',
     );
     // A new question in the same row takes the focus again.
     fireEvent.click(within(matrix).getByRole('button', { name: 'More for Dana Whitfield' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Take back read only…' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Take back Read…' }));
     const admin = within(matrix).getByRole('group');
     expect(admin.querySelector('legend')?.textContent).toBe(
-      'Take back read only on the whole workspace from Dana Whitfield (dana)? It ends at once. They are an administrator: they may still do everything here.',
+      'Take back Read on the whole workspace from Dana Whitfield (dana)? It ends at once. They are an administrator: they may still do everything here.',
     );
     fireEvent.click(within(matrix).getByRole('button', { name: 'More for Dana Whitfield' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Change the level…' }));
     const now = within(within(matrix).getByRole('group')).getByLabelText(
-      /^Read only:/,
+      /^Read:/,
     ) as HTMLInputElement;
     expect(document.activeElement).toBe(now);
   });

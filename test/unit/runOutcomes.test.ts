@@ -66,6 +66,7 @@ const FLOW = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8'
     node: ${STOPPED}`,
   );
 const FILE = 'flows/hello.flow.yaml';
+const GATED = 'flows/approval.flow.yaml';
 const root = mkdtempSync(join(tmpdir(), 'afs-outcomes-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -141,14 +142,18 @@ describe('one line per host (AFS-213)', () => {
   const get = (path: string) =>
     fetch(`${url}${path}`, { headers: { authorization: `Bearer ${token}` } });
 
-  const ended = async (view: unknown, outcome: 'failed' | 'succeeded' = 'failed') => {
+  const ended = async (
+    view: unknown,
+    outcome: 'failed' | 'succeeded' = 'failed',
+    flow = { file: FILE, key: 'hello', name: 'Hello, Ansible', version: 1 },
+  ) => {
     const run = await queue.enqueue(
       {
         config: configId,
         project: project.id,
         commit: project.commit as string,
         ref: 'main',
-        flow: { file: FILE, key: 'hello', name: 'Hello, Ansible', version: 1 },
+        flow,
         mode: 'real',
         inputs: { devices: ['sw-edge-01'], api_password: 'S3CR3T-VALUE' },
         targets: ['edge'],
@@ -176,7 +181,11 @@ describe('one line per host (AFS-213)', () => {
     const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
     sync = new ProjectSync(db(), git, log);
     queue = new RunQueue(db(), database.kind, key, { maxRuns: 50, perProject: 50 });
-    source = testRepo({ [FILE]: FLOW, 'inventory/hosts.yaml': 'all:\n  hosts:\n    fw-01: {}\n' });
+    source = testRepo({
+      [FILE]: FLOW,
+      [GATED]: readFileSync(join(__dirname, '../fixtures/approval.flow.yaml'), 'utf8'),
+      'inventory/hosts.yaml': 'all:\n  hosts:\n    fw-01: {}\n',
+    });
     const workspace = (await createWorkspace(db(), { key: 'net', name: 'Network' })).id;
     project = (await sync.sync(
       (
@@ -245,6 +254,39 @@ describe('one line per host (AFS-213)', () => {
     };
     expect(offer.line).toMatch(/did not go well/);
     expect(offer.line).toMatch(/\. 1 was put back as it was$/);
+  });
+
+  it('says a host its approval did not let on was not approved, as the header does (AFS-305)', async () => {
+    const gate = '01JCRBN0000000000000000003';
+    const run = await ended(
+      {
+        ...VIEW,
+        summary: {
+          hosts: ['sw-edge-01'],
+          nodes: {
+            '01JCRBN0000000000000000002': { ok_hosts: ['sw-edge-01'] },
+            [gate]: { rejected: ['sw-edge-01'] },
+            '01JCRBN0000000000000000006': { ok_hosts: ['sw-edge-01'] },
+          },
+          outcome: { 'sw-edge-01': 'Ended at Failed' },
+          failures: [],
+          unreachable: [],
+          stoppedEarly: false,
+        },
+      },
+      'failed',
+      { file: GATED, key: 'approval-segments', name: 'Gated', version: 1 },
+    );
+    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string; outcome: string; notApproved?: string; step?: { key: string } }[];
+    };
+    const line = body.hosts.find((h) => h.name === 'sw-edge-01');
+    expect(line).toMatchObject({
+      outcome: 'failed',
+      notApproved: 'rejected',
+      step: { key: 'gate' },
+    });
+    expect(outcomeWords(line as never)).toMatch(/^sw-edge-01: not approved at /);
   });
 
   it('is empty while the run goes, and 404 for no run', async () => {
