@@ -18,10 +18,12 @@ import {
   failureWords,
   hostLines,
   limitWords,
+  RunStatusWords,
   RunWords,
   StateBadge,
   stoppedWhen,
   useMarkFailedRead,
+  WhyList,
 } from '../../src/web/runs';
 import { formatTime } from '../../src/web/ui';
 import { stepTitle, stopQuestion } from '../../src/web/viewerRuns';
@@ -1545,6 +1547,44 @@ describe('AFS-269: states and modes', () => {
       return glyph?.getAttribute('data-glyph');
     });
     expect(new Set(shapes).size).toBe(states.length);
+  });
+
+  it('Problems names the step the host line names, then its task (AFS-309)', () => {
+    const whys = [
+      {
+        host: 'fw-01',
+        words: 'failed at Push baseline',
+        tone: 'bad-text',
+        why: { task: 'Apply role', msg: 'not found' },
+      },
+    ];
+    const { container } = render(
+      <WhyList whys={whys} steps={new Map([['fw-01', 'Push baseline']])} />,
+    );
+    expect(container.querySelector('p')?.textContent).toBe(
+      'At “Push baseline”, task “Apply role”.',
+    );
+    cleanup();
+    expect(render(<WhyList whys={whys} />).container.querySelector('p')?.textContent).toBe(
+      'At “Apply role”.',
+    );
+  });
+
+  it('the status line says rejected as the header does (AFS-309)', () => {
+    const rejected = {
+      ...run,
+      state: 'failed',
+      decidedAgainst: 'rejected',
+      endedAt: '2026-11-13T12:00:30.000Z',
+    } as Run;
+    const { container } = render(<RunStatusWords run={rejected} hosts={1} />);
+    expect(container.querySelector('strong')?.textContent).toBe('rejected');
+    cleanup();
+    const failed = { ...rejected, decidedAgainst: undefined } as Run;
+    expect(
+      render(<RunStatusWords run={failed} hosts={1} />).container.querySelector('strong')
+        ?.textContent,
+    ).toBe('failed');
   });
 
   it('a badge carries the same shape as the words', () => {

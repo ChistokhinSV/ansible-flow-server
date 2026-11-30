@@ -355,7 +355,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     const happens: string[] = [
       action.mode === 'real'
         ? 'It runs for real: it changes the machines it runs on.'
-        : 'It runs as a check: it shows what would change, and changes nothing.',
+        : 'It runs as a check: it shows what would change. Only steps set to run even in a check change anything.',
     ];
     if (doc) {
       const steps = flowSteps(doc).filter((s) => s.onPath);

@@ -687,6 +687,7 @@ export function ActionFormView({
           !(await ask(`Run "${f.title}" ${how} now?${chosen ? ` ${chosen}.` : ''}`, {
             yes: f.mode === 'real' ? 'Run for real' : 'Run the check',
             no: 'Not now',
+            cancelFirst: f.mode === 'real',
           }))
         )
           return;
@@ -1444,7 +1445,7 @@ export function ConfigActionSection({
                     checked={settings.mode === m}
                     onChange={() => setSettings({ ...settings, mode: m })}
                   />
-                  {m === 'check' ? 'as a check (changes nothing)' : 'for real'}
+                  {m === 'check' ? 'as a check (shows what would change)' : 'for real'}
                 </label>
               ))}
             </fieldset>

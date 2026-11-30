@@ -13,6 +13,11 @@ export interface AskOptions {
   no?: string;
   /** Yes loses or changes something for good: the button is red, and Cancel has the focus. */
   danger?: boolean;
+  /**
+   * AFS-309: yes changes hosts for real (Run for real): Cancel has the focus, so a stray Enter
+   * does not start a real change; the button keeps its look.
+   */
+  cancelFirst?: boolean;
 }
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -54,7 +59,7 @@ function show(question: string, options: AskOptions): Promise<boolean> {
       done = true;
       if (dialog.open && typeof dialog.close === 'function') dialog.close();
       dialog.remove();
-      if (before?.isConnected) before.focus({ preventScroll: true });
+      giveBack(before);
       resolve(said);
     };
     yes.addEventListener('click', () => finish(true));
@@ -87,12 +92,32 @@ function show(question: string, options: AskOptions): Promise<boolean> {
       }
     } else dialog.setAttribute('open', '');
     // AFS-186: the page behind stays where it was (on a phone it scrolled to the dialog).
-    (options.danger ? no : yes).focus({ preventScroll: true });
+    (options.danger || options.cancelFirst ? no : yes).focus({ preventScroll: true });
     for (const [element, top, left] of scrolled) {
       if (element.scrollTop !== top) element.scrollTop = top;
       if (element.scrollLeft !== left) element.scrollLeft = left;
     }
   });
+}
+
+/**
+ * The focus back where it was. AFS-309: a button the page disables while it asks (Run on an
+ * action's page) cannot take it at once: tried again for a moment, until the page enables it,
+ * unless something else has the focus by then (else it fell to the page's body).
+ */
+function giveBack(before: HTMLElement | null) {
+  if (!before) return;
+  const tryIt = () => before.isConnected && before.focus({ preventScroll: true });
+  tryIt();
+  if (document.activeElement === before) return;
+  let tries = 0;
+  const again = () => {
+    const now = document.activeElement;
+    if (now && now !== document.body && now !== document.documentElement) return;
+    tryIt();
+    if (document.activeElement !== before && ++tries < 10) setTimeout(again, 30);
+  };
+  setTimeout(again, 0);
 }
 
 /** The page and the boxes around `element` that scroll, with where they are scrolled to. */

@@ -246,7 +246,7 @@ describe('host sets', () => {
     expect(sets.total).toBe(4);
     expect(sets.notOk).toEqual(['sw-1', 'sw-2', 'sw-3', 'sw-4']);
     expect(outcomeLine(sets)).toBe(
-      'All 4 hosts did not go well: 4 stopped before the end (before Apply config)',
+      'None of the 4 hosts went well: 4 stopped before the end (before Apply config)',
     );
   });
 
@@ -276,7 +276,7 @@ describe('host sets', () => {
       ['sw-4', true],
     ]);
     expect(outcomeLine(sets)).toBe(
-      'All 4 hosts did not go well: 1 failed at Apply config, 3 stopped before the end (after Apply config)',
+      'None of the 4 hosts went well: 1 failed at Apply config, 3 stopped before the end (after Apply config)',
     );
   });
 
@@ -314,7 +314,7 @@ describe('host sets', () => {
       ['sw-3', true],
     ]);
     expect(outcomeLine(sets)).toBe(
-      'All 3 hosts did not go well: 1 failed at Apply config, 2 stopped before the end (after Apply config)',
+      'None of the 3 hosts went well: 1 failed at Apply config, 2 stopped before the end (after Apply config)',
     );
   });
 
@@ -425,7 +425,7 @@ describe('host sets of real runs (AFS-256)', () => {
       ['sw-edge-04', 'Push baseline', true],
     ]);
     expect(line).toBe(
-      'All 4 hosts did not go well: 1 failed at Push baseline, 3 stopped before the end (after Push baseline)',
+      'None of the 4 hosts went well: 1 failed at Push baseline, 3 stopped before the end (after Push baseline)',
     );
     expect(chosenHosts(sets, 'not-ok')).toEqual(ALL);
   });
@@ -435,7 +435,7 @@ describe('host sets of real runs (AFS-256)', () => {
     expect(sets.total).toBe(4);
     expect(sets.failed.map((h) => h.host)).toEqual(ALL);
     expect(sets.stopped).toEqual([]);
-    expect(line).toBe('All 4 hosts did not go well: 4 failed at Push baseline');
+    expect(line).toBe('None of the 4 hosts went well: 4 failed at Push baseline');
   });
 
   it('Retry, Step past the failure, Stop: the failed host stopped on its way to Rollback', () => {
@@ -448,7 +448,7 @@ describe('host sets of real runs (AFS-256)', () => {
       ['sw-edge-04', 'Validate', false],
     ]);
     expect(line).toBe(
-      'All 4 hosts did not go well: 4 stopped before the end (3 before Validate, 1 before Rollback)',
+      'None of the 4 hosts went well: 4 stopped before the end (3 before Validate, 1 before Rollback)',
     );
   });
 
@@ -456,7 +456,7 @@ describe('host sets of real runs (AFS-256)', () => {
     const { sets, line } = real('stop-before-first');
     expect(sets.total).toBe(4);
     expect(line).toBe(
-      'All 4 hosts did not go well: 4 stopped before the end (before Push baseline)',
+      'None of the 4 hosts went well: 4 stopped before the end (before Push baseline)',
     );
   });
 
@@ -485,6 +485,8 @@ describe('host sets of real runs (AFS-256)', () => {
       },
     ]);
     expect(line).toBe('The host did not go well: 1 not approved at Change approval');
+    // AFS-309: it is one of the hosts that did not go well: a run again of them asks again.
+    expect(chosenHosts(sets, 'not-ok', false)).toEqual(['localhost']);
   });
 
   it('a host Ansible could not reach is unreachable, not failed', () => {

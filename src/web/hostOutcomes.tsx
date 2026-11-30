@@ -195,10 +195,13 @@ export function AfterCheck({
   onReal,
   schedule,
   action,
+  isAction,
 }: {
   onReal?: () => void;
   schedule?: string;
   action?: string;
+  /** AFS-309: the configuration is an action already: `action` opens it, not makes one. */
+  isAction?: boolean;
 }) {
   return (
     <section className="oc-after" aria-labelledby="oc-after" data-after-check>
@@ -221,7 +224,7 @@ export function AfterCheck({
           )}
           {action && (
             <Link to={action} className="button">
-              Make it an action
+              {isAction ? 'Open the action' : 'Make it an action'}
             </Link>
           )}
         </div>

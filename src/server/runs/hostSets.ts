@@ -441,7 +441,12 @@ export function outcomeLine(sets: HostSets): string | undefined {
   }
   const head =
     n === sets.total
-      ? `${n === 1 ? 'The host' : n === 2 ? 'Both hosts' : `All ${n} hosts`} did not go well`
+      ? // AFS-309: "None of the 4 hosts went well", not "All 4 hosts did not go well".
+        n === 1
+        ? 'The host did not go well'
+        : n === 2
+          ? 'Neither host went well'
+          : `None of the ${n} hosts went well`
       : `${n} of ${plural(sets.total, 'host')} did not go well`;
   return `${head}: ${parts.join(', ')}${handled}`;
 }

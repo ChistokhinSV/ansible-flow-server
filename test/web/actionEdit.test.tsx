@@ -86,7 +86,12 @@ const linkAnswer = (query: string) => {
 const pageRoutes = (mayManage: boolean, level = mayManage ? 'rw' : 'ro') => ({
   // AFS-201: the configuration's start values, and whether this person may change them.
   'GET /launch-configs/c1': () => ({
-    body: { id: 'c1', project: 'p1', flowFile: 'restart.flow.yaml', inputs: { wait_s: 30 } },
+    body: {
+      id: 'c1',
+      project: 'p1',
+      flowFile: 'restart.flow.yaml',
+      inputs: { wait_s: 30, devices: 'sw-core-09' },
+    },
   }),
   'GET /projects/p1/access': () => ({
     body: { admin: false, workspace: level, approve: false, flows: {} },
@@ -136,6 +141,12 @@ describe("an action's own page", () => {
     );
     expect(values.textContent).toContain('Switch (devices)');
     expect(values.textContent).toContain('A ticket number is enough.');
+    // AFS-309: the choices on a line of their own; a start value outside them is said.
+    expect(values.textContent).toContain('Choices: sw-edge-01, sw-edge-02');
+    expect(values.querySelector('[data-start-value="devices"]')?.textContent).toBe(
+      "The launch configuration's start value sw-core-09 is not one of the choices: the form starts with none picked.",
+    );
+    expect(values.querySelector('[data-start-value="reason"]')).toBeNull();
     expect(
       ((await screen.findByRole('textbox', { name: /^wait_s/ })) as HTMLInputElement).value,
     ).toBe('30');
@@ -187,7 +198,9 @@ describe("an action's own page", () => {
     expect(wait.value).toBe('30');
     fireEvent.change(wait, { target: { value: '45' } });
     fireEvent.click(save);
-    await vi.waitFor(() => expect(patched).toEqual([{ inputs: { wait_s: '45' } }]));
+    await vi.waitFor(() =>
+      expect(patched).toEqual([{ inputs: { wait_s: '45', devices: 'sw-core-09' } }]),
+    );
     expect(await screen.findByText(/Saved: the action and its launch configuration/)).toBeTruthy();
     // A value refused is said at its field.
     routes['PATCH /launch-configs/c1'] = () => ({

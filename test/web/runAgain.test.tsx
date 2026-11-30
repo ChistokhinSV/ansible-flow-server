@@ -404,7 +404,7 @@ describe('Run again ▾ of real runs', () => {
     ]);
   });
 
-  it('a rejected run: its host was not approved, and there is no Debug this failure', async () => {
+  it('a rejected run of one host: not approved, no Debug this failure, Run again is the only item', async () => {
     const rejected = setsOf('rejected', 'gate-baseline.flow.yaml');
     expect(namedSets(rejected)).toBe('localhost (not approved)');
     expect(debuggable(rejected)).toEqual([]);
@@ -418,7 +418,19 @@ describe('Run again ▾ of real runs', () => {
       within(await openMenu())
         .getAllByRole('menuitem')
         .map((b) => b.querySelector('span')?.textContent),
-    ).toEqual(['Run again', 'Only the host that did not go well']);
+    ).toEqual(['Run again']);
+  });
+
+  it('when no host went well, Only the N hosts is not offered beside Run again (AFS-309)', async () => {
+    const none = { ...sets, total: 3 };
+    routes['GET /runs/r1/relaunch'] = () => ({ body: { ...offer, sets: none } });
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    expect(
+      within(await openMenu())
+        .getAllByRole('menuitem')
+        .map((b) => b.querySelector('span')?.textContent),
+    ).toEqual(['Run again', 'Debug this failure…']);
   });
 
   it('a stopped run lists its hosts and where they stopped, also before its first step', async () => {

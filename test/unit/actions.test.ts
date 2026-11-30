@@ -446,6 +446,8 @@ for (const [name, config] of databases) {
       expect((form.body.happens as string[]).join(' ')).toMatch(
         /as a check.*Check the host answers/,
       );
+      // AFS-309: a check can change what is set to run even in a check: never "changes nothing".
+      expect((form.body.happens as string[]).join(' ')).not.toMatch(/changes nothing/);
       expect(form.body.configPage).toBeUndefined();
       expect(form.body.editPage).toBeUndefined();
       // AFS-305: a check action's approval passes by itself: it does not say it waits.

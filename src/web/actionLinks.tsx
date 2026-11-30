@@ -96,7 +96,10 @@ export function ActionLinkPage({ id }: { id: string }) {
             </Link>
             <Link to="/actions">All actions</Link>
           </div>
-          <p className="muted small">Questions about it: ask {f.ask.join(' or ')}.</p>
+          {/* AFS-309: nobody else to ask (its owner opened it): no line with an empty name. */}
+          {f.ask.length > 0 && (
+            <p className="muted small">Questions about it: ask {f.ask.join(' or ')}.</p>
+          )}
         </section>
       </>
     );

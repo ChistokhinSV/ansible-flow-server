@@ -701,7 +701,7 @@ function WouldRun({
           )}
         </dd>
         <dt>Mode</dt>
-        <dd>{launch.mode === 'check' ? 'check (nothing is changed)' : 'real'}</dd>
+        <dd>{launch.mode === 'check' ? 'check (shows what would change)' : 'real'}</dd>
         <dt>Starts on</dt>
         <dd>{launch.targets.length ? launch.targets.join(', ') : 'no hosts'}</dd>
         {launch.limit && (
@@ -1406,7 +1406,7 @@ export function LaunchConfigPage({
       if (
         !(await ask(
           `Run ${form.data?.flow.name ?? c.name} for real${on}${where}? It changes the hosts it reaches.${pauses}${skipped}`,
-          { yes: 'Run for real' },
+          { yes: 'Run for real', cancelFirst: true },
         ))
       )
         return;

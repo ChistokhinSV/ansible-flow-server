@@ -31,6 +31,24 @@ function askedBadges(a: Action['asked'][number], type: string | undefined): stri
   ];
 }
 
+/**
+ * AFS-309: an asked input's start value in the launch configuration, which the form starts with.
+ * One outside the choices is said, not hidden: the form starts with none picked.
+ */
+function startLine(a: Action['asked'][number], startValues: Record<string, unknown>) {
+  if (!(a.name in startValues)) return null;
+  const text = inputText(startValues[a.name]);
+  if (!text.trim()) return null;
+  const outside = !!a.choices?.length && !a.choices.includes(text.trim());
+  return (
+    <div className={outside ? 'warn-text' : 'muted'} data-start-value={a.name}>
+      {outside
+        ? `The launch configuration's start value ${text} is not one of the choices: the form starts with none picked.`
+        : `The form starts with the launch configuration's start value: ${text}.`}
+    </div>
+  );
+}
+
 export function ActionValues({
   config,
   configName,
@@ -180,8 +198,11 @@ export function ActionValues({
                       {b}
                     </span>
                   ))}
-                  {a.choices?.length ? <> {a.choices.join(', ')}</> : null}
-                  {a.help && <span className="muted"> {a.help}</span>}
+                  {/* AFS-309: the choices, the start value and the help each on a line of
+                      their own (they ran together). */}
+                  {a.choices?.length ? <div>Choices: {a.choices.join(', ')}</div> : null}
+                  {startLine(a, startValues)}
+                  {a.help && <div className="muted">{a.help}</div>}
                 </dd>
               </div>
             ))}

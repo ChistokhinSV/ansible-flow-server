@@ -41,6 +41,21 @@ Carries Ansible Flow Designer 1.3.0-rc.2.
 - Make a flow and check it: when the launch configuration name is taken, the sheet says the name it will make ("Rollback (check 2)"), not the taken one.
 - Escape closes the New branch form on the Branches tab, and the focus goes back to New branch.
 - Save to Library: a key the server refuses no longer shows the file and version of the previous key.
+- A run started with **Run again** or **Launch for real** from a scheduled run read "scheduled" and "Launched by a schedule"; it now says who launched it. Runs made before keep their old label.
+- Questions before a real run (Launch real run, **Run again ▾**, an action's **Run**) start on **Cancel**, so a stray Enter no longer starts a real change.
+- An action's **Run** question, answered no, gives the focus back to **Run**; it fell to the page.
+- After **Delete** on a schedule the focus goes to the **Schedules** heading and a screen reader hears which schedule was deleted; it fell to the page.
+- A link to an action with a value it does not ask, opened by the action's owner, no longer reads "Questions about it: ask ." with nobody named.
+- After a good check run of a configuration that is an action already, Details offers **Open the action**, not **Make it an action**.
+- A rejected run's status line says "rejected", as its header does, not "failed".
+- On the canvas of a run Ansible gave up on, a fail wire into a step that never ran no longer says hosts went there.
+- Check mode is described as showing what would change, no longer as changing nothing: steps set to run even in a check do change hosts.
+- **Only the N hosts that did not go well** includes hosts that were not approved, as the guide now says, and is not offered when no host went well (it was the same as **Run again**).
+- **Launch for real** after a check run says approvals are asked again only when the flow has one.
+- **Problems** names the step a host failed at, as its host line does, then the task inside it; it named only an internal task like "Apply role".
+- "All 4 hosts did not go well" now reads "None of the 4 hosts went well".
+- The host picker of an action lists names from the left; they were centred.
+- An action's **Values** shows an asked input's choices on a line of their own and the launch configuration's start value, with a warning when it is not one of the choices; the choices ran into the help text.
 - Inventory tab: a secret value typed into a change set (a replaced value, a variable whose name looks like a secret, or a map with such a key) is no longer kept in the browser's storage. It stays on the page only, and the bar says so; secret values a change set kept before are dropped. Signing out forgets the change sets this browser keeps, the Files tab's too.
 - Inventory tab: a host or group name Ansible refuses, or one already there, is said under the form and no longer joins the change set (only Discard got out of it). Rename and a new variable's name are checked the same way. Review lists each change with **Take back**, also when the server refused one, and the refusal offers **Take back the last change**.
 - Inventory tab: Ctrl+S opens Save and Escape closes it; the arrow keys, Home and End move in the group tree; after Add host or Add group the focus is on what was added; a host or group the change set adds is tagged new, not changed. The read-only notice no longer doubles its brackets, the Add host example names a host the inventory does not have, and the fold button of the `all` group no longer reads as "Fold all".

@@ -334,6 +334,20 @@ describe("a step's host output, running again, and the flow filter", () => {
     expect(await queue.relaunch('nothing', { id: 'd', login: 'dana' })).toBeUndefined();
   });
 
+  it('a run again of a scheduled run is launched by the person, not the schedule', async () => {
+    const run = await queue.enqueue(
+      { ...launchOf(), schedule: 'sch-nightly' },
+      {},
+      { id: 'u', login: 'omar' },
+    );
+    expect(run.schedule).toBe('sch-nightly');
+    await queue.cancel(run.id, 'omar');
+    const again = await queue.relaunch(run.id, { id: 'd', login: 'dana' });
+    expect(again?.requestedBy.login).toBe('dana');
+    expect(again?.schedule).toBeUndefined();
+    await queue.cancel(again?.id as string, 'dana');
+  });
+
   it('lists the runs of one flow', async () => {
     const other = await queue.enqueue(
       launchOf('flows/other.flow.yaml'),
