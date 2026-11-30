@@ -34,6 +34,11 @@ Carries Ansible Flow Designer 1.3.0-rc.3.
 
 ### Fixed
 
+- Debugging: on a flow's page, **Stop** on the canvas for someone else's debug run asks every time, also on a slow server; before, some presses did nothing. When the run cannot be read it says so and stops nothing, and a press while the question is open brings it back.
+- Debugging: on a flow's page, someone watching another person's debug run at a failure no longer gets the canvas's failure bar and paused pill as well as the line above the canvas: the canvas keeps its room.
+- Debugging: a failed host's long error wraps in the canvas's side panel instead of running past its edge.
+- Debugging: Watch says when it left out braces typed on one side only (`{{ broken` is watched as `broken`).
+- Edit on a flow's page says **Opening…** while the draft opens, and the canvas no longer shows a white area in the dark theme while it loads.
 - Inventory tab: the inventory list also offers the inventories the project's launch configurations run with ("used by …") and INI or YAML inventories at the top of the repository, such as `lab.ini`, not only files named `hosts` or `inventory`; a playbook or a tool's settings file is not listed. Make a flow and check it and Import from AWX offer the same inventories, so AWX import no longer calls one "the only inventory" when there are others.
 - Inventory tab: the change bar puts a space before what it says of secret values, and says "1 of them holds a secret value". Move to group… and Add to group… put the focus in their form, and after Remove the focus stays in the details instead of going to the page's top.
 - Import from AWX: a second import on the same day offers a branch name that is free (`awx-import-<date>-2`), and a name that is a branch already is said before Import, which no longer has to refuse it.

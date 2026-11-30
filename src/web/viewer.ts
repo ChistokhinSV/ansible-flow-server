@@ -37,7 +37,6 @@ import { editDraft, openWebLink } from './viewerDraft';
 import { askName, askYes, chooseConfig, launcher } from './viewerLaunch';
 import { type PastFacts, showPast } from './viewerPast';
 import {
-  canvasStopQuestion,
   followRunPoints,
   going,
   pastRunOf,
@@ -49,6 +48,7 @@ import {
   whoDebugs,
   whoGoesOn,
 } from './viewerRuns';
+import { canvasStopper } from './viewerStop';
 import { filesAddress, flowInventory, openCodeIn, projectKeys, repoVars } from './viewerVars';
 
 const params = new URLSearchParams(window.location.search);
@@ -417,6 +417,8 @@ async function start(): Promise<void> {
   let shown = runId;
   /** AFS-185: the step it was last seen in, for Stop's question. */
   let lastRunning: string | undefined;
+  /** AFS-314: the shown run's record as its events last said, for Stop's question at once. */
+  let heard: { id: string; record: RunRecord | undefined } | undefined;
   let stream: EventSource | undefined;
   /** AFS-139: the flow's runs as last read, newest first. */
   let known: RunRecord[] = [];
@@ -441,8 +443,10 @@ async function start(): Promise<void> {
     // AFS-139: the run's record (the events send it first) says where it ran and how it stands.
     let record = known.find((r) => r.id === id);
     let ended = !!record && !going(record.state);
+    heard = { id, record };
     const onRun = (data: unknown) => {
       record = data as RunRecord;
+      if (shown === id) heard = { id, record };
     };
     /**
      * AFS-293: a step-by-step run's pause points are the run's while it goes: shown as it has them
@@ -850,6 +854,38 @@ async function start(): Promise<void> {
       .catch(() => undo('The pause point was not kept'));
   };
 
+  /**
+   * AFS-314: the canvas's Stop asks at once from the run's record as its events keep it (someone
+   * else's debug run: whose, and where it is paused), and reads the server only for a run nothing
+   * was heard of.
+   */
+  const stopShown = canvasStopper({
+    record: (id) => (heard?.id === id ? heard.record : undefined) ?? known.find((r) => r.id === id),
+    read: async (id) => {
+      const fresh = await get(`/api/v1/runs/${encodeURIComponent(id)}`);
+      return fresh.ok ? (fresh.data as RunRecord) : undefined;
+    },
+    me: () => meAsked,
+    at: () => ({
+      runPage: !!runId,
+      drives: stepping,
+      step: stepTitle(flow.data.snapshot?.doc, lastRunning),
+    }),
+    ask: (question) => askYes(question, 'Stop the run'),
+    focusAsked: () =>
+      document.querySelector<HTMLButtonElement>('.afs-ask .afd-modal-actions button')?.focus(),
+    cancel: async (id) => {
+      const reply = await fetch(`/api/v1/runs/${encodeURIComponent(id)}/cancel`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      if (reply.ok) return { ok: true };
+      const why = (await reply.json().catch(() => undefined))?.message;
+      return { ok: false, why: typeof why === 'string' ? why : 'You may not stop this run' };
+    },
+    notify: (level, text) => send({ type: 'notify', level, text }),
+  });
+
   const stateKey = `afs.viewer.${project}.${path}`;
   const designer = mount(root, {
     // AFS-270: in the page's colours, which it follows when the device turns light or dark.
@@ -1002,33 +1038,10 @@ async function start(): Promise<void> {
             else go(`${page}#output`);
             return;
           }
-          case 'stopRun': {
-            const id = shown;
-            if (!id) return;
-            void (async () => {
-              // AFS-185: a real run asks first, as Launch and Run again do. AFS-310: someone
-              // else's debug run asks as its page's Stop does: the record read now says whose and
-              // where it is paused (the list's copy may be a while old).
-              const fresh = (await get(`/api/v1/runs/${encodeURIComponent(id)}`).catch(
-                () => undefined,
-              )) as { ok?: boolean; data?: RunRecord } | undefined;
-              const record = fresh?.ok ? fresh.data : known.find((r) => r.id === id);
-              const question = canvasStopQuestion(record, {
-                me: runId ? undefined : await meAsked,
-                runPage: !!runId,
-                drives: stepping,
-                step: stepTitle(flow.data.snapshot?.doc, lastRunning),
-              });
-              if (question && !(await askYes(question, 'Stop the run'))) return;
-              const reply = await fetch(`/api/v1/runs/${encodeURIComponent(id)}/cancel`, {
-                method: 'POST',
-                credentials: 'same-origin',
-              });
-              if (!reply.ok)
-                send({ type: 'notify', level: 'error', text: 'You may not stop this run' });
-            })();
+          case 'stopRun':
+            // AFS-185, AFS-310, AFS-314: asks first (whose run, where it is paused), or says why not.
+            void stopShown(shown);
             return;
-          }
           case 'approve': {
             if (!shown) return;
             const { node, decision, comment } = message;

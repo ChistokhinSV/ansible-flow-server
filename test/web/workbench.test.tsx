@@ -111,16 +111,22 @@ function Bench({
   step,
   mayDrive = true,
   going = true,
+  active = true,
+  watched = false,
 }: {
   step: ShownStep;
   mayDrive?: boolean;
   going?: boolean;
+  active?: boolean;
+  watched?: boolean;
 }) {
   const state = useWorkbenchState(true);
   return (
     <DebugWorkbench
       run={run}
       step={step}
+      active={active}
+      watched={watched}
       debug
       going={going}
       mayDrive={mayDrive}
@@ -395,6 +401,17 @@ describe('the views and the canvas', () => {
     // The status line says the pause: the canvas's own failure bar would say it again.
     expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true });
     expect(posted).not.toContainEqual({ type: 'afs-host-toolbar', on: false });
+  });
+  it('AFS-314: the flow page watching a debug run someone else drives keeps the canvas free of its run words', () => {
+    width(1440);
+    render(<Bench step={paused} mayDrive={false} active={false} watched />);
+    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true });
+    expect(posted).not.toContainEqual({ type: 'afs-host-toolbar', on: false });
+  });
+  it('the flow page with no debug run there leaves the canvas its run words', () => {
+    width(1440);
+    render(<Bench step={paused} active={false} />);
+    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: false });
   });
   it('AFS-310: a run that ended keeps the canvas free of its own run words too', () => {
     width(1440);

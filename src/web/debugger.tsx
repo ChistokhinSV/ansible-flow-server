@@ -214,6 +214,19 @@ export function bare(expr: string): string {
   return e.trim();
 }
 
+/**
+ * AFS-314: what Watch says when it dropped braces typed on one side only ("{{ broken"), which it
+ * did without a word: the expression it watches instead.
+ */
+export function watchNote(text: string): string | undefined {
+  const e = text.trim();
+  const opens = e.startsWith('{{');
+  const closes = e.endsWith('}}');
+  const expr = bare(e);
+  if (!expr || opens === closes) return undefined;
+  return `Watching ${expr}: the ${opens ? '{{' : '}}'} without its ${opens ? '}}' : '{{'} was left out. Type an expression without {{ }}.`;
+}
+
 /** AFS-249: a template's text, as the run sends it ({__afd__: 'template', text}) or plain. */
 const templateText = (v: unknown): string =>
   v && typeof v === 'object' && 'text' in v
@@ -960,6 +973,7 @@ export function VariablesView({ s }: { s: DebugSession }) {
  */
 export function WatchView({ s }: { s: DebugSession }) {
   const [text, setText] = useState('');
+  const [note, setNote] = useState<string>();
   // AFS-288: a comparison stays open from one pause to the next, with that pause's values.
   const [comparing, setComparing] = useState<string>();
   return (
@@ -1021,13 +1035,17 @@ export function WatchView({ s }: { s: DebugSession }) {
         className="debug-add"
         onSubmit={(e) => {
           e.preventDefault();
+          setNote(watchNote(text));
           s.addWatch(text);
           setText('');
         }}
       >
         <input
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setNote(undefined);
+          }}
           placeholder="Add an expression: Enter"
           aria-label="Expression to watch"
           aria-keyshortcuts="Enter"
@@ -1036,6 +1054,11 @@ export function WatchView({ s }: { s: DebugSession }) {
           data-debug-watch-input
         />
       </form>
+      {note && (
+        <p className="muted small" role="status" data-debug-watch-note>
+          {note}
+        </p>
+      )}
     </div>
   );
 }

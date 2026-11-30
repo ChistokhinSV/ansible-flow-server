@@ -69,6 +69,8 @@ Console** tabs on a phone):
     next pause (after **Step** or **Continue**), read again there.
   - **Watch**: type a Jinja expression and press `Enter`; click the compare icon on a row to group
     all paused hosts by value (it stays open at the next pause). A long value scrolls in its row.
+    Type the expression without `{{ }}`: braces typed on one side only (`{{ vlan_id`) are left out,
+    and Watch says so under the box.
   - **Hosts**: all hosts held at the pause (failed or matching first). Selecting one updates
     Variables, Watch, Debug Console and canvas highlights.
   - **Pause points**: manage active points and failure filters. Clear a point's box to turn it off:
@@ -119,9 +121,11 @@ cannot retry in place — use **Run again** instead.
   variables or read pause conditions and log-point messages. Others see the canvas, the status line
   and the Terminal (the side bar starts folded for them, and they have no Debug Console); operators
   can still press **Stop**, which asks first, naming whose run it is and where it is paused, on the
-  run's page and on the canvas of the flow's page alike. On the flow's page as on the run's page,
-  the canvas shows a watcher no Step, Continue or Retry; the flow's page says above the canvas
-  whose debug run it is and where it waits, with a link to the run's page. The server refuses
+  run's page and on the canvas of the flow's page alike. Every press asks at once, also on a slow
+  server; when the run cannot be read, it says so and stops nothing. On the flow's page as on the
+  run's page, the canvas shows a watcher no Step, Continue or Retry, and no failure bar or paused
+  pill: the flow's page says above the canvas whose debug run it is and where it waits, with a link
+  to the run's page, and the side panel has the failure's details. The server refuses
   them anyway. Every inspection query is recorded in the
   [audit log](audit.md) (`run.debug.inspect`, expression only, never the value).
 - **After the run**: masked snapshots of opened scopes, watches and log points (up to `1` MB) stay

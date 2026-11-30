@@ -201,6 +201,7 @@ export function DebugWorkbench({
   onRun,
   onError,
   onClose,
+  watched = false,
 }: {
   run: Run;
   step: ShownStep | undefined;
@@ -243,6 +244,11 @@ export function DebugWorkbench({
   onError(message: string | undefined): void;
   /** The flow's page: closes the debug views (the canvas stays). */
   onClose?: () => void;
+  /**
+   * AFS-314: the flow's page shows a debug run someone else drives, with no views around the
+   * canvas: the page's line says where it waits, so the canvas leaves its run words out too.
+   */
+  watched?: boolean;
 }) {
   const phone = useNarrow(PHONE);
   const wide = !useNarrow(NOT_WIDE);
@@ -274,7 +280,7 @@ export function DebugWorkbench({
   // AFS-310: and its run words to the status line, for everyone the workbench is around: a
   // watcher with no Stop got the canvas's failure bar again, and a run that ended its "Stopped"
   // pill beside Restart.
-  const hostToolbar = debug;
+  const hostToolbar = debug || watched;
   const tellToolbar = useCallback(
     () => tellFrame(frame(), { type: 'afs-host-toolbar', on: hostToolbar }),
     [frame, hostToolbar],
