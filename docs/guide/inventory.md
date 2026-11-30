@@ -81,20 +81,35 @@ With `rw` on the workspace:
   for a group. You can pick `host_vars/` (or `group_vars/`) or the inventory file instead.
 - The **×** on a variable's row removes it.
 
+A name Ansible refuses ("bad name!"), or a host or group the inventory has already, is said under
+the form and never joins the change set: **Add** waits until the name is right. The same goes for
+**Rename** and for a variable's name.
+
 Changes pile up as a change set, kept in this browser until you save or discard them, as on the
-Files tab. The tree and the details show the inventory as it will be, with **changed** and **new**
-on what the change set touches. The server checks each change as you make it: a change it cannot
-make says why in a line above the tree ("op 2 (add_host): A host name has letters, digits, dots,
-dashes and underscores …"), and Save waits until you take it back.
+Files tab. A change that holds a secret value (a value replaced with **Replace**, a variable whose
+name looks like a secret such as `api_token` or `become_password`, or a map with such a key inside)
+is never written to the browser's storage: it stays on the page only, and the bar says so; reloading
+or closing the page drops it. Signing out forgets every change set this browser keeps (the Files
+tab's too).
+
+The tree and the details show the inventory as it will be, with **new** on the hosts and groups the
+change set adds and **changed** on what else it touches. The server checks each change as you make
+it: a change it cannot make says why in a line above the tree, with **Take back the last change**,
+and Save waits until you take it back.
 
 The bar at the foot of the window says how many changes there are:
 
-- **Review** lists each change in words, with **Take back**, and shows the lines each file gains
-  and loses, as the server would write them. Secrets are masked there too.
-- **Save…** asks for a message, prefilled from the changes ("Inventory: added sw-edge-03 to edge;
-  set ntp_server for edge in inventories/lab.yml"), and makes one commit on the branch, with you as
-  its author.
+- **Review** lists each change in words, with **Take back** on each, also when the server refused
+  one, and shows the lines each file gains and loses, as the server would write them. Secrets are
+  masked there too.
+- **Save…** (or Ctrl+S) asks for a message, prefilled from the changes ("Inventory: added sw-edge-03
+  to edge; set ntp_server for edge in inventories/lab.yml"), and makes one commit on the branch, with
+  you as its author. Escape closes it.
 - **Discard** drops the change set, after asking.
+
+From the keyboard, the tree moves as a tree view: the Up and Down arrows go from row to row, Home
+and End to the first and last, Right unfolds a group and Left folds it (or goes to its group). After
+**Add host** or **Add group**, the focus is on what was added.
 
 Leaving the page with changes not saved asks first.
 

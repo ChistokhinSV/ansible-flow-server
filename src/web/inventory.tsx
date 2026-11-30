@@ -4,7 +4,12 @@
 // which sends the inventory as it would be and a masked diff. Save makes one commit by the person.
 // No value of a vaulted or secret-looking variable ever reaches this page: such a value is
 // replaced write-only, typed twice.
-import { parseValue } from '@ansible-flow/core/inventory/edit';
+import {
+  groupNameProblem,
+  hostNameProblem,
+  parseValue,
+  varNameProblem,
+} from '@ansible-flow/core/inventory/edit';
 import type {
   InventoryModel,
   ModelGroup,
@@ -12,14 +17,31 @@ import type {
   ModelVar,
 } from '@ansible-flow/core/inventory/model';
 import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
-import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from 'react';
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import type { FileDiff, InventoryView } from '../server/inventory/inventory';
 import { atLeast, useProjectAccess } from './access';
 import { ApiError, api, apiCall, type User } from './api';
 import { ask } from './confirm';
 import { MissingProject } from './help';
+import {
+  type ChangeSet,
+  freeName,
+  holdInMemory,
+  isSecretOp,
+  keepSet,
+  loadSet,
+  opWords,
+} from './inventoryChanges';
 import { ProjectStatus } from './pages';
 import { Link, navigate, useUnsaved } from './router';
+import { useSaveKey } from './saveKey';
 import {
   AdminNames,
   Breadcrumb,
@@ -29,6 +51,7 @@ import {
   ProjectName,
   Tabs,
   useLoad,
+  WorkspaceName,
 } from './ui';
 
 type Op = InventoryChangeOp;
@@ -73,31 +96,6 @@ export const inventoryApi = {
     body: { inventory: string; base?: string; ops: Op[]; message?: string; create?: boolean },
   ) => apiCall<Saved>('POST', `/projects/${encodeURIComponent(id)}/inventory/changes`, body),
 };
-
-/** The change set of one inventory: the ops, and the commit they began at. */
-interface ChangeSet {
-  base?: string;
-  ops: Op[];
-}
-const storeKey = (project: string, inventory: string) => `afs.inventory.${project}.${inventory}`;
-function loadSet(project: string, inventory: string): ChangeSet {
-  try {
-    const raw = window.localStorage.getItem(storeKey(project, inventory));
-    const parsed = raw ? (JSON.parse(raw) as ChangeSet) : undefined;
-    return parsed && Array.isArray(parsed.ops) ? parsed : { ops: [] };
-  } catch {
-    return { ops: [] };
-  }
-}
-function keepSet(project: string, inventory: string, set: ChangeSet): void {
-  try {
-    if (set.ops.length)
-      window.localStorage.setItem(storeKey(project, inventory), JSON.stringify(set));
-    else window.localStorage.removeItem(storeKey(project, inventory));
-  } catch {
-    // Storage can be blocked: the change set lives as long as the page then.
-  }
-}
 
 /** The names an op is about (host, group, and the new name of a rename). */
 export function opTouches(op: Op): string[] {
@@ -170,7 +168,14 @@ export function InventoryPage({
     setSaid(undefined);
     update({ base: set.base ?? data?.commit, ops: [...set.ops, ...ops] });
   };
+  const takeBack = (i: number) => update({ ...set, ops: set.ops.filter((_, j) => j !== i) });
+  // AFS-302: changes with a secret value are not in browser storage: the page says they go.
+  const inMemory = set.ops.filter(isSecretOp).length;
   useUnsaved(set.ops.length > 0, `/w/${workspace}/${key}/inventory`);
+  const branches = useLoad(
+    async () => (id && mayRead ? (await api.branches(id)).branches : undefined),
+    [id, mayRead, project?.commit],
+  );
 
   // The inventory as the change set would leave it, from the server.
   const [preview, setPreview] = useState<Preview>();
@@ -212,11 +217,38 @@ export function InventoryPage({
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ ok?: string; error?: string; files?: string[] }>();
+  // AFS-302: after Add host or Add group, focus goes to what was added (its details), not to the
+  // page's body.
+  // The details show it once the server's preview has it: focus waits for that.
+  const [focusAdded, setFocusAdded] = useState<string>();
+  useEffect(() => {
+    if (!focusAdded) return;
+    const title = document.querySelector<HTMLElement>('.inv-detail .inv-title');
+    if (title?.dataset.name !== focusAdded) return;
+    title.focus();
+    setFocusAdded(undefined);
+  });
+  // AFS-302: Ctrl+S (Cmd+S) opens Save while there are changes; in the open Save box it submits
+  // it, as the page's form being typed in.
+  const maySave = mayChange && set.ops.length > 0 && !!preview && !refused;
+  useSaveKey(
+    set.ops.length > 0 && !saving
+      ? () => {
+          if (!maySave) return;
+          setMessage(messageFrom(preview?.lines ?? []));
+          setSaving(true);
+        }
+      : undefined,
+  );
 
   const base = `/w/${workspace}/${key}`;
   const crumbs = (
     <Breadcrumb>
-      <Link to="/workspaces">Workspaces</Link> / <Link to={`/w/${workspace}`}>{workspace}</Link> /{' '}
+      <Link to="/workspaces">Workspaces</Link> /{' '}
+      <Link to={`/w/${workspace}`}>
+        <WorkspaceName workspace={workspace} />
+      </Link>{' '}
+      /{' '}
       <Link to={base}>
         <ProjectName workspace={workspace} project={key} />
       </Link>{' '}
@@ -248,7 +280,11 @@ export function InventoryPage({
               { key: 'files', label: 'Files' },
               { key: 'inventory', label: 'Inventory' },
               { key: 'history', label: 'History' },
-              { key: 'branches', label: 'Branches' },
+              {
+                key: 'branches',
+                label: 'Branches',
+                ...(branches.data ? { count: branches.data.length } : {}),
+              },
               { key: 'settings', label: 'Settings' },
             ]),
       ]}
@@ -408,16 +444,21 @@ export function InventoryPage({
           </div>
           {!mayChange && (
             <p className="muted small inv-why">
-              Read-only: changing the inventory needs rw on the workspace (ask an administrator
-              <AdminNames />
-              ). Masking goes by name, so a secret under another name (snmp_community) shows: vault
-              such values.
+              {/* AdminNames says its names in brackets: the sentence has none of its own. */}
+              Read-only: changing the inventory needs rw on the workspace; ask an administrator
+              <AdminNames />. Masking goes by name, so a secret under another name (snmp_community)
+              shows: vault such values.
             </p>
           )}
           {refused && (
-            <p className="notice error" role="alert">
-              {refused} Take back the last change, or change it.
-            </p>
+            <div className="notice error" role="alert">
+              <p>
+                {refused}{' '}
+                <button type="button" onClick={() => takeBack(set.ops.length - 1)}>
+                  Take back the last change
+                </button>
+              </p>
+            </div>
           )}
           {(form?.kind === 'add-host' || form?.kind === 'add-group') && (
             <AddForm
@@ -429,6 +470,7 @@ export function InventoryPage({
                 add(op);
                 setForm(undefined);
                 setPicked({ kind: form.kind === 'add-host' ? 'host' : 'group', name });
+                setFocusAdded(name);
               }}
             />
           )}
@@ -451,6 +493,7 @@ export function InventoryPage({
             <section className="panel inv-tree" aria-label="Groups and hosts">
               <Tree
                 model={model}
+                baseModel={data.model}
                 filter={filter}
                 picked={picked}
                 touched={touched}
@@ -496,30 +539,31 @@ export function InventoryPage({
               )}
             </section>
           </div>
-          {review && preview && (
+          {review && set.ops.length > 0 && (
             <section className="panel inv-review" aria-labelledby="inv-review">
-              <h2 id="inv-review">What Save writes</h2>
+              <h2 id="inv-review">{preview && !refused ? 'What Save writes' : 'The changes'}</h2>
               <ol className="inv-lines">
-                {preview.lines.map((line, i) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: a line is its op's place
-                  <li key={i}>
-                    {line}{' '}
-                    {set.ops[i] && (
+                {/* AFS-302: each change can be taken back alone, also one the server refused
+                    (its preview then has no lines: the change is said here). */}
+                {set.ops.map((op, i) => {
+                  const line = (!refused && preview?.lines[i]) || `${opWords(op)}.`;
+                  return (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: a line is its op's place
+                    <li key={i}>
+                      {line}{' '}
                       <button
                         type="button"
                         className="link"
                         aria-label={`Take back: ${line}`}
-                        onClick={() => update({ ...set, ops: set.ops.filter((_, j) => j !== i) })}
+                        onClick={() => takeBack(i)}
                       >
                         Take back
                       </button>
-                    )}
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ol>
-              {preview.files.map((f) => (
-                <Diff key={f.path} diff={f} />
-              ))}
+              {!refused && preview?.files.map((f) => <Diff key={f.path} diff={f} />)}
             </section>
           )}
           {set.ops.length > 0 && (
@@ -528,7 +572,18 @@ export function InventoryPage({
                 <strong>
                   {set.ops.length} change{set.ops.length === 1 ? '' : 's'}
                 </strong>{' '}
-                <span className="muted">{(preview?.lines ?? []).join(' · ')}</span>
+                <span className="muted">
+                  {(refused ? set.ops.map(opWords) : (preview?.lines ?? [])).join(' · ')}
+                </span>
+                {inMemory > 0 && (
+                  <span className="small inv-held" data-inv-held>
+                    {inMemory === set.ops.length
+                      ? inMemory === 1
+                        ? 'It holds a secret value: it is kept on this page only, and goes if the page is reloaded or closed.'
+                        : 'They hold secret values: they are kept on this page only, and go if the page is reloaded or closed.'
+                      : `${inMemory} of them hold secret values: those are kept on this page only, and go if the page is reloaded or closed.`}
+                  </span>
+                )}
               </p>
               {saving && mayChange ? (
                 <form
@@ -536,6 +591,12 @@ export function InventoryPage({
                   onSubmit={(e: FormEvent) => {
                     e.preventDefault();
                     void save();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !busy) {
+                      e.preventDefault();
+                      setSaving(false);
+                    }
                   }}
                 >
                   <label>
@@ -578,7 +639,7 @@ export function InventoryPage({
                     type="button"
                     aria-pressed={review}
                     onClick={() => setReview((r) => !r)}
-                    disabled={!preview}
+                    disabled={!preview && !refused}
                   >
                     Review
                   </button>
@@ -590,7 +651,8 @@ export function InventoryPage({
                         setMessage(messageFrom(preview?.lines ?? []));
                         setSaving(true);
                       }}
-                      disabled={!!refused || !preview}
+                      disabled={!maySave}
+                      title="Save… (Ctrl+S)"
                     >
                       Save…
                     </button>
@@ -645,14 +707,64 @@ function NewInventory({
 }
 
 /** The groups as a tree, with `all` and `ungrouped` as Ansible has them; drawn by open group. */
+/**
+ * AFS-302: the tree's keys, as a tree view has them: Up and Down move between rows, Home and End
+ * to the first and last, Right unfolds a group (or goes into it), Left folds it (or goes to its
+ * group).
+ */
+export function treeKey(e: KeyboardEvent<HTMLElement>): void {
+  const rows = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button.inv-row')];
+  const at = rows.indexOf(document.activeElement as HTMLButtonElement);
+  if (at < 0) return;
+  const row = rows[at] as HTMLButtonElement;
+  const fold = row.parentElement?.querySelector<HTMLButtonElement>(':scope > .inv-fold');
+  const go = (i: number) => rows[Math.max(0, Math.min(rows.length - 1, i))]?.focus();
+  switch (e.key) {
+    case 'ArrowDown':
+      go(at + 1);
+      break;
+    case 'ArrowUp':
+      go(at - 1);
+      break;
+    case 'Home':
+      go(0);
+      break;
+    case 'End':
+      go(rows.length - 1);
+      break;
+    case 'ArrowRight':
+      if (fold?.getAttribute('aria-expanded') === 'false') fold.click();
+      else if (fold) go(at + 1);
+      break;
+    case 'ArrowLeft': {
+      if (fold?.getAttribute('aria-expanded') === 'true') {
+        fold.click();
+        break;
+      }
+      // To the group the row is in: the row of the list item around this row's list.
+      const up = row
+        .closest('ul')
+        ?.closest('li')
+        ?.querySelector<HTMLButtonElement>('button.inv-row');
+      up?.focus();
+      break;
+    }
+    default:
+      return;
+  }
+  e.preventDefault();
+}
+
 function Tree({
   model,
+  baseModel,
   filter,
   picked,
   touched,
   onPick,
 }: {
   model: InventoryModel;
+  baseModel: InventoryModel | undefined;
   filter: string;
   picked: Picked | undefined;
   touched: Set<string>;
@@ -660,6 +772,20 @@ function Tree({
 }) {
   const groups = useMemo(() => new Map(model.groups.map((g) => [g.name, g])), [model]);
   const hosts = useMemo(() => new Map(model.hosts.map((h) => [h.name, h])), [model]);
+  // AFS-302: a host or group the change set adds is tagged new, not changed.
+  const before = useMemo(
+    () =>
+      baseModel
+        ? new Set([...baseModel.hosts.map((h) => h.name), ...baseModel.groups.map((g) => g.name)])
+        : undefined,
+    [baseModel],
+  );
+  const tag = (name: string) =>
+    before && !before.has(name) ? (
+      <span className="tag new">new</span>
+    ) : touched.has(name) ? (
+      <span className="tag changed">changed</span>
+    ) : null;
   const total = model.hosts.length;
   const [open, setOpen] = useState<Set<string>>(
     () => new Set(['all', ...(total <= 100 ? (groups.get('all')?.children ?? []) : [])]),
@@ -678,7 +804,7 @@ function Tree({
     const g = model.groups.filter((x) => x.name.toLowerCase().includes(q));
     const h = model.hosts.filter((x) => x.name.toLowerCase().includes(q)).slice(0, 500);
     return (
-      <ul className="inv-list" aria-label="Found">
+      <ul className="inv-list" aria-label="Found" onKeyDown={treeKey}>
         {!g.length && !h.length && <li className="muted">Nothing matches.</li>}
         {g.map((x) => (
           <li key={`g:${x.name}`}>
@@ -688,6 +814,7 @@ function Tree({
               onClick={() => onPick({ kind: 'group', name: x.name })}
             >
               {x.name} <span className="muted">group · {x.hostCount}</span>
+              {tag(x.name)}
             </button>
           </li>
         ))}
@@ -699,6 +826,7 @@ function Tree({
               onClick={() => onPick({ kind: 'host', name: x.name })}
             >
               {x.name} <span className="muted">{x.groups.join(', ')}</span>
+              {tag(x.name)}
             </button>
           </li>
         ))}
@@ -718,8 +846,10 @@ function Tree({
               type="button"
               className="quiet icon-button inv-fold"
               aria-expanded={isOpen}
-              aria-label={`${isOpen ? 'Fold' : 'Unfold'} ${name}`}
-              title={`${isOpen ? 'Fold' : 'Unfold'} ${name}`}
+              // "Fold all" read as folding everything: the group is named as one.
+              aria-label={`${isOpen ? 'Fold' : 'Unfold'} the group ${name}`}
+              title={`${isOpen ? 'Fold' : 'Unfold'} the group ${name}`}
+              tabIndex={-1}
               onClick={() => toggle(name)}
             >
               {isOpen ? '▾' : '▸'}
@@ -733,7 +863,7 @@ function Tree({
             onClick={() => onPick({ kind: 'group', name })}
           >
             {name} <span className="muted">{g.hostCount}</span>
-            {touched.has(name) && <span className="tag changed">changed</span>}
+            {tag(name)}
           </button>
         </div>
         {isOpen && inner && (
@@ -753,7 +883,7 @@ function Tree({
                     >
                       {line}
                       {range && <span className="tag">range, read-only</span>}
-                      {touched.has(line) && <span className="tag changed">changed</span>}
+                      {!range && tag(line)}
                     </button>
                   </div>
                 </li>
@@ -765,13 +895,37 @@ function Tree({
     );
   };
   return (
-    <ul className="inv-tree-list inv-top">
+    <ul className="inv-tree-list inv-top" onKeyDown={treeKey}>
       {node('all', 0, [])}
       {/* Groups no parent links (only a group_vars/ file names them). */}
       {model.groups
         .filter((g) => g.name !== 'all' && !g.parents.length)
         .map((g) => node(g.name, 0, ['all']))}
     </ul>
+  );
+}
+
+/**
+ * AFS-302: why a host or group cannot be added, before it joins the change set: a name Ansible
+ * refuses, or one the inventory has (a host already in that group; another group is fine).
+ */
+export function addProblem(
+  kind: 'add-host' | 'add-group',
+  name: string,
+  group: string,
+  model: Pick<InventoryModel, 'hosts' | 'groups'>,
+): string | undefined {
+  if (kind === 'add-host') {
+    const problem = hostNameProblem(name);
+    if (problem) return problem;
+    const host = model.hosts.find((h) => h.name === name);
+    if (host && (!group || host.groups.includes(group)))
+      return `${name} is in ${group || 'the inventory'} already`;
+    return undefined;
+  }
+  return (
+    groupNameProblem(name) ??
+    (model.groups.some((g) => g.name === name) ? `The group ${name} is there already` : undefined)
   );
 }
 
@@ -798,14 +952,28 @@ function AddForm({
         : '',
   );
   const file = model.sources.find((s) => s.changeable)?.path;
+  // AFS-302: a name Ansible refuses, or one taken, is said here and never joins the change set
+  // (the server would refuse the whole set, and only Discard got out of it).
+  const taken = useMemo(
+    () =>
+      new Set(
+        kind === 'add-host' ? model.hosts.map((h) => h.name) : model.groups.map((g) => g.name),
+      ),
+    [kind, model],
+  );
+  const [tried, setTried] = useState(false);
+  const n = name.trim();
+  const problem = n || tried ? addProblem(kind, n, group || 'ungrouped', model) : undefined;
+  const errorId = `inv-add-${kind}-problem`;
+  const placeholder = freeName(kind === 'add-host' ? 'sw-edge-03' : 'site_b', taken);
   return (
     <form
       className="panel inv-form"
       aria-label={kind === 'add-host' ? 'Add host' : 'Add group'}
       onSubmit={(e) => {
         e.preventDefault();
-        const n = name.trim();
-        if (!n) return;
+        setTried(true);
+        if (!n || problem) return;
         if (kind === 'add-host') onAdd({ op: 'add_host', host: n, group: group || 'ungrouped' }, n);
         else
           onAdd(
@@ -828,7 +996,9 @@ function AddForm({
           // biome-ignore lint/a11y/noAutofocus: the form just opened
           autoFocus
           value={name}
-          placeholder={kind === 'add-host' ? 'sw-edge-03' : 'site_b'}
+          placeholder={placeholder}
+          aria-invalid={!!problem}
+          aria-describedby={problem ? errorId : undefined}
           onChange={(e) => setName(e.target.value)}
         />
       </label>
@@ -843,12 +1013,17 @@ function AddForm({
           ))}
         </select>
       </label>
-      <button type="submit" className="primary" disabled={!name.trim()}>
+      <button type="submit" className="primary" disabled={!n || !!problem}>
         Add
       </button>
       <button type="button" onClick={onCancel}>
         Cancel
       </button>
+      {problem && (
+        <p id={errorId} className="bad-text small inv-form-note" role="alert">
+          {problem}.
+        </p>
+      )}
     </form>
   );
 }
@@ -926,7 +1101,7 @@ function Detail({
     <>
       <div className="inv-detail-head">
         <div>
-          <h2 className="inv-title">
+          <h2 className="inv-title" tabIndex={-1} data-name={picked.name}>
             {picked.name}
             {group && <span className="muted"> group</span>}
           </h2>
@@ -987,6 +1162,12 @@ function Detail({
           label="New name"
           start={picked.name}
           action="Rename"
+          check={(to) =>
+            (host ? hostNameProblem(to) : groupNameProblem(to)) ??
+            ((host ? model.hosts : model.groups).some((x) => x.name === to)
+              ? `${to} is in the inventory already`
+              : undefined)
+          }
           onCancel={() => setForm(undefined)}
           onDone={(to) =>
             onOps(
@@ -1189,7 +1370,9 @@ function Variables({
         <ReplaceSecret
           name={form.key}
           onCancel={() => setForm(undefined)}
-          onSet={(value) => onOps([{ op: 'set_var', ...target, key: form.key, value }])}
+          onSet={(value) =>
+            onOps([holdInMemory({ op: 'set_var', ...target, key: form.key, value })])
+          }
         />
       )}
       {mayChange &&
@@ -1292,22 +1475,27 @@ function OneField({
   label,
   start,
   action,
+  check,
   onCancel,
   onDone,
 }: {
   label: string;
   start: string;
   action: string;
+  /** AFS-302: why the value cannot be taken, said before it joins the change set. */
+  check?(value: string): string | undefined;
   onCancel(): void;
   onDone(value: string): void;
 }) {
   const [value, setValue] = useState(start);
+  const v = value.trim();
+  const problem = v && v !== start ? check?.(v) : undefined;
   return (
     <form
       className="inv-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (value.trim() && value.trim() !== start) onDone(value.trim());
+        if (v && v !== start && !problem) onDone(v);
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') onCancel();
@@ -1315,15 +1503,26 @@ function OneField({
     >
       <label>
         {label}
-        {/* biome-ignore lint/a11y/noAutofocus: the form just opened */}
-        <input autoFocus value={value} onChange={(e) => setValue(e.target.value)} />
+        <input
+          // biome-ignore lint/a11y/noAutofocus: the form just opened
+          autoFocus
+          value={value}
+          aria-invalid={!!problem}
+          aria-describedby={problem ? 'inv-one-problem' : undefined}
+          onChange={(e) => setValue(e.target.value)}
+        />
       </label>
-      <button type="submit" className="primary">
+      <button type="submit" className="primary" disabled={!!problem}>
         {action}
       </button>
       <button type="button" onClick={onCancel}>
         Cancel
       </button>
+      {problem && (
+        <p id="inv-one-problem" className="bad-text small inv-form-note" role="alert">
+          {problem}.
+        </p>
+      )}
     </form>
   );
 }
@@ -1490,13 +1689,15 @@ function AddVariable({
   const [key, setKey] = useState('');
   const [value, setValue] = useState('');
   const [where, setWhere] = useState<'' | 'file' | 'inventory'>('');
+  // AFS-302: a name Ansible refuses is said here, not by the server's refusal of the change set.
+  const problem = key.trim() ? varNameProblem(key.trim()) : undefined;
   return (
     <form
       className="inv-form"
       aria-label="Add variable"
       onSubmit={(e) => {
         e.preventDefault();
-        if (key.trim()) onAdd(key.trim(), parseValue(value), where || undefined);
+        if (key.trim() && !problem) onAdd(key.trim(), parseValue(value), where || undefined);
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') onCancel();
@@ -1509,6 +1710,8 @@ function AddVariable({
           autoFocus
           value={key}
           placeholder="ntp_server"
+          aria-invalid={!!problem}
+          aria-describedby={problem ? 'inv-var-problem' : undefined}
           onChange={(e) => setKey(e.target.value)}
         />
       </label>
@@ -1528,12 +1731,17 @@ function AddVariable({
           <option value="inventory">the inventory file</option>
         </select>
       </label>
-      <button type="submit" className="primary" disabled={!key.trim()}>
+      <button type="submit" className="primary" disabled={!key.trim() || !!problem}>
         Add
       </button>
       <button type="button" onClick={onCancel}>
         Cancel
       </button>
+      {problem && (
+        <p id="inv-var-problem" className="bad-text small inv-form-note" role="alert">
+          {problem}.
+        </p>
+      )}
     </form>
   );
 }

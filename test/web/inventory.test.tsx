@@ -258,3 +258,187 @@ describe('the inventory tab', () => {
     );
   });
 });
+
+// AFS-302: what the change set keeps in this browser, names refused before they join it, a change
+// taken back alone (also one the server refused), and the keys of the tab.
+describe('the inventory change set (AFS-302)', () => {
+  const KEY = `afs.inventory.p1.${FILE}`;
+  const stored = () => window.localStorage.getItem(KEY) ?? '';
+  const open = async () => {
+    window.history.replaceState(null, '', '/w/net/edge/inventory');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'sw-edge-01' }));
+    await screen.findByLabelText('Value of ansible_host');
+  };
+  const addHost = (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Add host' }));
+    const form = screen.getByRole('form', { name: 'Add host' });
+    fireEvent.change(within(form).getByLabelText('Host'), { target: { value: name } });
+    return form;
+  };
+  const addVar = (key: string, value: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Add variable' }));
+    const form = screen.getByRole('form', { name: 'Add variable' });
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: key } });
+    fireEvent.change(within(form).getByLabelText('Value'), { target: { value } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+  };
+
+  it('keeps secret values out of browser storage, and says they stay on the page', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    const replace = screen.getByRole('form', { name: 'Replace ansible_password' });
+    for (const input of within(replace).getAllByLabelText(/value of|again/i))
+      fireEvent.change(input, { target: { value: 'Fictional-Secret-7' } });
+    fireEvent.click(within(replace).getByRole('button', { name: 'Replace' }));
+    addVar('api_token', 'fictional-token-1');
+    addVar('creds', '{"user": "dana", "password": "fictional-pass-2"}');
+    const form = addHost('sw-edge-03');
+    fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText('4 changes')).toBeTruthy();
+    // Only the host joins the kept change set; the server still previews all four.
+    expect(stored()).toContain('sw-edge-03');
+    for (const secret of ['Fictional-Secret-7', 'fictional-token-1', 'fictional-pass-2'])
+      expect(stored()).not.toContain(secret);
+    const last = sent('POST /projects/p1/inventory/changes').at(-1) as { ops: unknown[] };
+    expect(last.ops).toHaveLength(4);
+    expect(
+      screen.getByText(/3 of them hold secret values: those are kept on this page only/),
+    ).toBeTruthy();
+  });
+
+  it('drops secret values a change set kept before', async () => {
+    window.localStorage.setItem(
+      KEY,
+      JSON.stringify({
+        base: COMMIT,
+        ops: [
+          { op: 'set_var', host: 'sw-edge-01', key: 'become_password', value: 'old-fictional-1' },
+          { op: 'add_host', host: 'sw-edge-03', group: 'edge' },
+        ],
+      }),
+    );
+    await open();
+    expect(await screen.findByText('1 change')).toBeTruthy();
+    expect(stored()).not.toContain('old-fictional-1');
+    expect(stored()).toContain('sw-edge-03');
+  });
+
+  it('refuses a bad or taken host name before it joins the change set', async () => {
+    await open();
+    const form = addHost('bad name!');
+    expect(within(form).getByRole('alert').textContent).toMatch(/A host name has letters/);
+    const add = within(form).getByRole('button', { name: 'Add' }) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
+    fireEvent.submit(form);
+    fireEvent.change(within(form).getByLabelText('Host'), { target: { value: 'sw-edge-01' } });
+    expect(within(form).getByRole('alert').textContent).toMatch(/sw-edge-01 is in edge already/);
+    fireEvent.submit(form);
+    expect(sent('POST /projects/p1/inventory/changes')).toEqual([]);
+    expect(screen.queryByText('1 change')).toBeNull();
+    fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+    // A name Ansible refuses for a variable is said there too.
+    fireEvent.click(screen.getByRole('button', { name: 'Add variable' }));
+    const v = screen.getByRole('form', { name: 'Add variable' });
+    fireEvent.change(within(v).getByLabelText('Name'), { target: { value: '1st-var' } });
+    expect(within(v).getByRole('alert').textContent).toMatch(/A variable name has letters/);
+  });
+
+  it('takes back one change, also one the server refused', async () => {
+    const preview = routes['POST /projects/p1/inventory/changes'] as (b?: unknown) => {
+      status?: number;
+      body?: unknown;
+    };
+    routes['POST /projects/p1/inventory/changes'] = (body) =>
+      (body as { ops: { key?: string }[] }).ops.some((o) => o.key === 'ntp_server')
+        ? {
+            status: 422,
+            body: { error: 'refused', message: 'op 2 (set_var): the file cannot be read.' },
+          }
+        : preview(body);
+    await open();
+    const form = addHost('sw-edge-03');
+    fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText('1 change')).toBeTruthy();
+    // The new host is tagged new in the tree, and the focus is on its details.
+    const row = await screen.findByRole('button', { name: /sw-edge-03/ });
+    await waitFor(() => expect(within(row).getByText('new')).toBeTruthy());
+    await waitFor(() =>
+      expect((document.activeElement as HTMLElement).dataset.name).toBe('sw-edge-03'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'sw-edge-01' }));
+    await screen.findByLabelText('Value of ansible_host');
+    addVar('ntp_server', '192.0.2.1');
+    expect(await screen.findByText(/the file cannot be read/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save…' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    const review = screen.getByRole('region', { name: 'The changes' });
+    expect(within(review).getAllByRole('button', { name: /^Take back/ })).toHaveLength(2);
+    fireEvent.click(
+      within(review).getByRole('button', { name: 'Take back: Set ntp_server for sw-edge-01.' }),
+    );
+    await waitFor(() => expect(screen.queryByText(/the file cannot be read/)).toBeNull());
+    expect(await screen.findByText('1 change')).toBeTruthy();
+    expect(stored()).toContain('sw-edge-03');
+    expect(stored()).not.toContain('ntp_server');
+    // The alert's own button takes back the last change.
+    addVar('ntp_server', '192.0.2.1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Take back the last change' }));
+    await waitFor(() => expect(screen.queryByText(/the file cannot be read/)).toBeNull());
+    expect(screen.getByText('1 change')).toBeTruthy();
+  });
+
+  it('opens Save with Ctrl+S and closes it with Escape', async () => {
+    await open();
+    const form = addHost('sw-edge-03');
+    fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Save…' }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    const message = await screen.findByLabelText('Message');
+    fireEvent.keyDown(message, { key: 'Escape' });
+    expect(screen.queryByLabelText('Message')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save…' })).toBeTruthy();
+  });
+
+  it("names the workspace as the project's other tabs do, and counts its branches (AFS-303)", async () => {
+    routes['GET /workspaces'] = () => ({ body: [{ id: 'w1', key: 'net', name: 'Network team' }] });
+    await open();
+    const crumbs = document.querySelector('.crumbs') as HTMLElement;
+    await waitFor(() => expect(crumbs.textContent).toContain('Network team'));
+    const branches = screen.getByRole('link', { name: /Branches/ });
+    await waitFor(() => expect(branches.textContent).toMatch(/Branches\s*1/));
+    cleanup();
+    // The Branches tab ends the trail with its own name.
+    window.history.replaceState(null, '', '/w/net/edge/branches');
+    render(<App />);
+    await waitFor(() =>
+      expect(document.querySelector('.crumbs [aria-current="page"]')?.textContent).toBe('Branches'),
+    );
+  });
+
+  it('moves in the group tree with the arrow keys, Home and End', async () => {
+    await open();
+    const tree = screen.getByRole('region', { name: 'Groups and hosts' });
+    const rows = () => [...tree.querySelectorAll<HTMLButtonElement>('button.inv-row')];
+    const first = rows()[0] as HTMLButtonElement;
+    first.focus();
+    fireEvent.keyDown(first, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(rows()[1]);
+    fireEvent.keyDown(document.activeElement as Element, { key: 'End' });
+    expect(document.activeElement).toBe(rows().at(-1));
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Home' });
+    expect(document.activeElement).toBe(first);
+    // Left on the open `all` folds it; Right unfolds it again.
+    fireEvent.keyDown(first, { key: 'ArrowLeft' });
+    expect(rows()).toHaveLength(1);
+    fireEvent.keyDown(first, { key: 'ArrowRight' });
+    expect(rows().length).toBeGreaterThan(1);
+    expect(screen.getByRole('button', { name: 'Fold the group all' })).toBeTruthy();
+  });
+});

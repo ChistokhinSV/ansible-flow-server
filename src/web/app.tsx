@@ -38,6 +38,7 @@ import { GuidePage } from './guidePage';
 import { HelpPage } from './help';
 import { Home, midnight } from './home';
 import { InventoryPage } from './inventory';
+import { forgetKeptChanges } from './inventoryChanges';
 import { LaunchConfigEdit, LaunchConfigPage } from './launch';
 import { LibraryPage } from './library';
 import { NotificationsPage } from './notifications';
@@ -1193,6 +1194,8 @@ export function App() {
           onTheme={() => setTheme(nextTheme(theme))}
           onSignOut={async () => {
             await api.signOut().catch(() => undefined);
+            // AFS-302: change sets kept in this browser are not left for the next person.
+            forgetKeptChanges();
             // AFS-134: the next person starts at the start page, not this one's last page.
             window.history.replaceState(null, '', '/');
             setSession({ state: 'signed-out' });
