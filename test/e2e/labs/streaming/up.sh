@@ -21,10 +21,10 @@ chmod 777 out/rsyslog out/otel
 docker network inspect spike-s10 >/dev/null 2>&1 || docker network create spike-s10 >/dev/null
 docker build -q -t spike-s10-rsyslog:2026-10 rsyslog >/dev/null
 docker rm -f spike-s10-rsyslog spike-s10-otel spike-s10-jaeger >/dev/null 2>&1 || true
-docker run -d --name spike-s10-jaeger --network spike-s10 -p 16686:16686 jaegertracing/jaeger:2.23.0 >/dev/null
-docker run -d --name spike-s10-rsyslog --network spike-s10 -p 10514:10514/udp -p 10514:10514/tcp -p 6514:6514 \
+docker run -d --restart unless-stopped --name spike-s10-jaeger --network spike-s10 -p 16686:16686 jaegertracing/jaeger:2.23.0 >/dev/null
+docker run -d --restart unless-stopped --name spike-s10-rsyslog --network spike-s10 -p 10514:10514/udp -p 10514:10514/tcp -p 6514:6514 \
   -v "$PWD/certs:/certs:ro" -v "$PWD/out/rsyslog:/out" spike-s10-rsyslog:2026-10 >/dev/null
-docker run -d --name spike-s10-otel --network spike-s10 -p 4317:4317 -p 4318:4318 \
+docker run -d --restart unless-stopped --name spike-s10-otel --network spike-s10 -p 4317:4317 -p 4318:4318 \
   -v "$PWD/otel/config.yaml:/etc/otelcol-contrib/config.yaml:ro" -v "$PWD/out/otel:/out" \
   otel/opentelemetry-collector-contrib:0.165.0 >/dev/null
 docker ps --filter name=spike-s10 --format '{{.Names}} {{.Status}}'

@@ -27,6 +27,69 @@ ssh gns3 'cd ~/afs-labs && LAB_HOST=<host address> AFS_URLS="<server address> [<
 `AFS_PUBLIC_URL` says (`https://host:port`): Keycloak accepts their OIDC callbacks. Each lab has a
 `down.sh`, which removes its containers; `down.sh purge` also removes what it made.
 
+## After the host restarts
+
+The labs' containers restart by themselves (`restart: unless-stopped`). What they made stays in
+`out/`, so servers set up with it keep working:
+
+- The secrets lab's Vault serves TLS with the lab's own CA (`secrets/out/vault-tls`, made once,
+  `vault-ca.pem` for the servers); the server certificate is made again when it is 30 days from its
+  end or `LAB_HOST` changes. Remove `out/vault-tls` to start a new CA. Vault's data is in memory, so
+  `secrets/up.sh` seeds it again at every run, with the role ID, secret ID and token `out/` keeps.
+- After a boot, a systemd unit runs `secrets/up.sh` (Vault and LocalStack start empty). Install it
+  once, for the user whose home has `afs-labs/`:
+
+```bash
+ssh gns3 'sudo install -m 644 ~/afs-labs/afs-lab-secrets@.service /etc/systemd/system/ &&
+  echo "LAB_HOST=<host address>" | sudo tee /etc/default/afs-labs &&
+  sudo systemctl daemon-reload && sudo systemctl enable --now "afs-lab-secrets@$USER"'
+```
+
+A lab made before this (Vault in dev TLS mode) makes a new CA at its next `secrets/up.sh`: give
+servers the new `vault-ca.pem` once, with the role ID and secret ID in `out/`.
+
+### The GNS3 VM's path to the lab hosts
+
+The VM reaches the hosts of the `afs-e2e` GNS3 project through a tap of its own (`tap-afslab`,
+which the project's VM-TAP cloud node opens), with an address and a /32 route to each host. Make
+them persistent with systemd-networkd (the VM's netplan renders to it), with the addresses of that
+project's README (here the documentation range):
+
+```ini
+# /etc/systemd/network/30-tap-afslab.netdev: networkd makes the tap at boot
+[NetDev]
+Name=tap-afslab
+Kind=tap
+
+[Tap]
+User=gns3
+
+# /etc/systemd/network/30-tap-afslab.network
+[Match]
+Name=tap-afslab
+
+[Link]
+# Without this, boot waits for a tap that has no carrier until GNS3 opens it.
+RequiredForOnline=no
+
+[Network]
+ConfigureWithoutCarrier=yes
+IgnoreCarrierLoss=yes
+LinkLocalAddressing=no
+Address=192.0.2.250/32
+
+# One [Route] for each lab host
+[Route]
+Destination=192.0.2.31/32
+PreferredSource=192.0.2.250
+Scope=link
+```
+
+Then `sudo networkctl reload` (it also renews the other links' DHCP leases). While GNS3 holds the
+tap, networkd logs that it cannot make it (busy) and configures the one there. For the hosts to
+come back by themselves, set the `afs-e2e` project to open when the GNS3 server starts and to
+start its nodes (GNS3: Edit project).
+
 ## Make a server use them
 
 - **Trust**: the server trusts the identity lab's CA with `AFS_CA_FILE` (the file
