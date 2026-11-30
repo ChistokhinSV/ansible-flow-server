@@ -281,7 +281,7 @@ for (const [dbName, config] of databases)
       // Kept without the flow's text in the answer, and no secret.
       expect(r.body).not.toContain('text');
       expect(r.body).not.toContain(TOKEN);
-      expect(r.body).not.toContain('abc');
+      expect(r.body).not.toContain('snmp-secret-zq');
     });
 
     it('imports into a new branch: one commit, a Check configuration, its schedule off', async () => {
