@@ -6890,6 +6890,7 @@ dialog.lib-dialog h2 {
 }
 .lib-hint {
   margin-top: -6px;
+}
 
 /* === AFS-213: one plain line per host of a run that ended (.oc-), after a good check run ===== */
 .oc-list {

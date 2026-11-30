@@ -747,6 +747,7 @@ for (const width of [390, 1024, 1440] as const)
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     expect(found, `the Save to Library dialog at ${width}px`).toEqual([]);
+  });
 
 // AFS-213 (ADR-0040 §5): one plain line per host in the run's Details, a put-back host with a long
 // error among them, and what comes after a check run that went well. The lines are answered here,
