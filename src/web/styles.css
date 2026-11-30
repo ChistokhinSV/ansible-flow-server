@@ -4907,6 +4907,12 @@ details.test-box {
 .wb-panel .dbg-value {
   font-size: 12px;
 }
+/* AFS-310: a long watch value (vars | to_json) scrolls in its row: Hosts and Pause points stay in
+   sight below it. */
+.wb-side .dbg-watch > .dbg-value {
+  max-height: 8em;
+  overflow-y: auto;
+}
 .wb-activity {
   gap: 2px;
   padding: 4px 3px;

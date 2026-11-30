@@ -254,6 +254,22 @@ for (const [name, config] of databases) {
       const paused = body.items.find((i) => i.kind === 'paused');
       expect(paused?.pause?.before).toBe('Apply the change');
       expect(Date.parse(paused?.pause?.stopsAt ?? '') - Date.now()).toBeGreaterThan(3500_000);
+      expect(paused?.pause?.after).toBeUndefined();
+      expect(paused?.title).toContain('is paused before Apply the change');
+      // AFS-310: a debug run's failure pause waits after the step that failed.
+      await db()
+        .updateTable('run')
+        .set({ step_paused_after: 1 })
+        .where('id', '=', paused?.id as string)
+        .execute();
+      const after = (await inbox('rita')).body.items.find((i) => i.kind === 'paused');
+      expect(after?.pause).toMatchObject({ before: 'Apply the change', after: true });
+      expect(after?.title).toContain('is paused after Apply the change');
+      await db()
+        .updateTable('run')
+        .set({ step_paused_after: null })
+        .where('id', '=', paused?.id as string)
+        .execute();
     });
 
     it('offers an approval to who may decide it, named by its workspace', async () => {

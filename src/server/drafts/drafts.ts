@@ -80,7 +80,20 @@ export interface EditChange {
   kind: 'added' | 'removed' | 'changed';
   /** The fields changed, dotted (`settings.timeout`); none for a step added, removed or moved. */
   fields: string[];
+  /** AFS-310: a step renamed: its name before (`step` is the new one). */
+  was?: string;
 }
+
+/** AFS-310: a step's name before the change, when the change renamed it. */
+const wasOf = (n: {
+  kind: string;
+  title: string;
+  fields: { field: string; before?: unknown }[];
+}) => {
+  const before =
+    n.kind === 'changed' ? n.fields.find((f) => f.field === 'title')?.before : undefined;
+  return typeof before === 'string' && before !== n.title ? { was: before } : {};
+};
 
 /** What happened to a draft, for the pages watching it. */
 export type DraftNews =
@@ -142,6 +155,7 @@ function changesOf(before: string, after: string): { changes: EditChange[]; wire
     step: n.title,
     kind: n.kind,
     fields: n.kind === 'changed' ? n.fields.map((f) => f.field) : [],
+    ...wasOf(n),
   }));
   // AFS-186: a note's text is a change too (an undo of it is not "a move on the canvas").
   for (const a of diff.annotations)
@@ -1102,7 +1116,13 @@ export class Drafts {
     const fields = (c: { kind: string; fields: { field: string }[] }) =>
       c.kind === 'changed' ? c.fields.map((f) => f.field) : [];
     const changes: DraftSummary['changes'] = [
-      ...diff.nodes.map((n) => ({ step: n.title, kind: n.kind, fields: fields(n), by: by(n.id) })),
+      ...diff.nodes.map((n) => ({
+        step: n.title,
+        kind: n.kind,
+        fields: fields(n),
+        ...wasOf(n),
+        by: by(n.id),
+      })),
       ...diff.annotations.map((n) => ({
         note: n.label || n.annotation,
         kind: n.kind,

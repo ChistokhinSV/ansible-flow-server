@@ -42,6 +42,7 @@ import {
   useLoad,
   WorkspaceName,
 } from './ui';
+import { watchedLine } from './viewerRuns';
 import {
   DebugWorkbench,
   NO_RUN,
@@ -471,6 +472,9 @@ export function FlowPage({
     closed !== shownRun.id &&
     (startedHere.has(shownRun.id) || (runGoing && drivesShown));
   const inPlace = debugHere && !editing;
+  /** AFS-310: a debug run going that someone else drives, shown on the canvas but not debugged here. */
+  const watchedDebug =
+    !!shownRun?.step?.debug && runGoing && !debugHere && !drivesShown && !editing && !at;
   // AFS-304: a run debugged here stays in place once it ends (its outcome, Restart, Ctrl+B), as one
   // launched here does: who drives it no longer counts then.
   const placedId = inPlace ? shownRun?.id : undefined;
@@ -767,6 +771,14 @@ export function FlowPage({
               <Link to={here}>Back to {project.name}</Link>
             </p>
           )
+        ) : null}
+        {/* AFS-310: someone else's debug run on the canvas: who drives it and where it waits, at
+            every width (the canvas's side panel, which named them, is folded on narrow screens). */}
+        {watchedDebug && shownRun ? (
+          <p className="notice" role="status" data-debug-watched>
+            {watchedLine(shownRun)}{' '}
+            <Link to={`/runs/${encodeURIComponent(shownRun.id)}`}>The run's page</Link>
+          </p>
         ) : null}
         {/* AFS-186: while editing, what is said goes in the line in the head: the canvas stays. */}
         {said && !editing ? (

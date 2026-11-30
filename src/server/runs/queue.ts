@@ -114,6 +114,11 @@ export interface Run {
   /** AFS-177: the step a step-by-step run is paused before now (its title). */
   pausedBefore?: string;
   /**
+   * AFS-310: the step a debug run is paused after now, because it failed there (its title); the
+   * run has no `pausedBefore` then.
+   */
+  pausedAfter?: string;
+  /**
    * AFS-214: a run of another run again: that run, the hosts it took (`all`, a set, or `chosen`
    * names) and how many (absent for `all`).
    */
@@ -173,8 +178,8 @@ export interface StepRecord extends StepAsked {
  * AFS-205: a run shown as paused (a step-by-step run waiting before a step for Step or Continue):
  * still `running` to the API, "paused" in the pages' words and filters.
  */
-export const isPaused = (run: Pick<Run, 'state' | 'pausedBefore'>): boolean =>
-  run.state === 'running' && !!run.pausedBefore;
+export const isPaused = (run: Pick<Run, 'state' | 'pausedBefore' | 'pausedAfter'>): boolean =>
+  run.state === 'running' && !!(run.pausedBefore || run.pausedAfter);
 
 /** AFS-177: why a run that was paused when its server went away ended (it cannot go on). */
 export const pausedGone = (title: string, how: 'restarted' | 'stopped' = 'restarted') =>
@@ -314,7 +319,11 @@ export class RunQueue {
       ...(row.action_title ? { action: row.action_title } : {}),
       ...(row.ee_default === 1 ? { serverDefault: true as const } : {}),
       ...(row.step_json ? { step: stepAsked(row.step_json) } : {}),
-      ...(row.step_paused ? { pausedBefore: row.step_paused } : {}),
+      ...(row.step_paused
+        ? row.step_paused_after
+          ? { pausedAfter: row.step_paused }
+          : { pausedBefore: row.step_paused }
+        : {}),
       ...(row.relaunch_of_json
         ? { relaunchOf: JSON.parse(row.relaunch_of_json) as RelaunchOf }
         : {}),
@@ -387,6 +396,7 @@ export class RunQueue {
         action_title: launch.action ?? null,
         step_json: launch.step ? JSON.stringify(launch.step) : null,
         step_paused: null,
+        step_paused_after: null,
         relaunch_of_json: null,
         limit_hosts_json: null,
       };
@@ -699,12 +709,16 @@ export class RunQueue {
 
   /**
    * AFS-177: the step a step-by-step run is paused before now (its title), or none: kept while
-   * the worker has it, so that a server that went away ends it as stopped, not lost.
+   * the worker has it, so that a server that went away ends it as stopped, not lost. AFS-310:
+   * `after`, a debug run's failure pause, which waits after the step that failed.
    */
-  async setPaused(id: string, token: string, title: string | null): Promise<void> {
+  async setPaused(id: string, token: string, title: string | null, after = false): Promise<void> {
     await this.db
       .updateTable('run')
-      .set({ step_paused: title ? title.slice(0, 300) : null })
+      .set({
+        step_paused: title ? title.slice(0, 300) : null,
+        step_paused_after: title && after ? 1 : null,
+      })
       .where('id', '=', id)
       .where('lease_token', '=', token)
       .execute();
@@ -895,6 +909,7 @@ export class RunQueue {
         segments_json: null,
         step_json: step,
         step_paused: null,
+        step_paused_after: null,
       };
       await trx.insertInto('run').values(row).execute();
       return this.of(row);
@@ -932,6 +947,7 @@ export class RunQueue {
           lease_token: null,
           lease_until: null,
           step_paused: null,
+          step_paused_after: null,
           updated_at: iso(now),
         })
         .where('id', '=', id)
@@ -1067,6 +1083,7 @@ export class RunQueue {
               state: 'cancelled',
               ended_at: iso(now),
               step_paused: null,
+              step_paused_after: null,
               error: pausedGone(row.step_paused),
               ...(row.view_json
                 ? { view_json: JSON.stringify(pausedGoneView(row.view_json, row.step_paused)) }

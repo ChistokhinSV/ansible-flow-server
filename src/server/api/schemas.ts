@@ -364,7 +364,15 @@ export const SCHEMAS = {
         { count: int },
       ),
       hostLimit: obj({ count: int, hosts: strings }),
-      pausedBefore: str,
+      pausedBefore: {
+        ...str,
+        description: 'A step-by-step run paused before this step (its title)',
+      },
+      pausedAfter: {
+        ...str,
+        description:
+          'A debug run paused after this step, because hosts failed it (its title); pausedBefore is absent then',
+      },
       sent: {
         ...of('step', 'continue', 'pause', 'stop', 'retry'),
         description: 'The command just sent',
@@ -455,7 +463,7 @@ export const SCHEMAS = {
               },
             ),
             approval: obj({ gate: str, step: str, requestedBy: str }, { deciders: strings }),
-            pause: obj({ before: str }, { stopsAt: time }),
+            pause: obj({ before: str }, { after: bool, stopsAt: time }),
             failure: obj({}, { error: str, hosts: obj({ total: int, failed: int }), lost: bool }),
             draft: obj({ id: str, file: str, flow: str, others: strings, behind: bool }),
             certificate: obj({ notAfter: time, daysLeft: int, names: strings }),

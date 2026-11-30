@@ -159,6 +159,21 @@ describe('words', () => {
     ).toBe(
       'Paused after Apply config: 1 of 6 hosts failed (attempt 1) · no Retry: it failed outside the step’s rescue: use Run again · stops by itself in 60 min',
     );
+    // AFS-310: a long explanation is said briefly (its first sentence, without its asides); the
+    // whole is the line's tooltip and Retry's.
+    expect(
+      reasonLine(
+        {
+          ...pause,
+          retryRefused:
+            "Ansible took the failed host out of the run (it failed outside the step's rescue, as with a missing role, an include error or a failure percentage). Rerun from this step as a new run instead.",
+        },
+        'Apply config',
+        1000_000,
+      ),
+    ).toBe(
+      'Paused after Apply config: 1 of 6 hosts failed (attempt 1) · no Retry: Ansible took the failed host out of the run · stops by itself in 60 min',
+    );
   });
 
   it('starts at the first failed or matching host, failed first in the list', () => {

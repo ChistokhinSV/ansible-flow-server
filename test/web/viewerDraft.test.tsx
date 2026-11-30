@@ -134,6 +134,19 @@ describe("the draft's frame", () => {
     expect(
       editWords({ changes: [{ step: 'Rollback', kind: 'changed', fields: ['intent'] }] }),
     ).toBe('changed the description of Rollback');
+    // AFS-310: a step renamed names its old name, not "changed the name of" the new one.
+    expect(
+      editWords({
+        changes: [
+          { step: 'Validate (e4 test)', was: 'Validate', kind: 'changed', fields: ['title'] },
+        ],
+      }),
+    ).toBe('renamed Validate to Validate (e4 test)');
+    expect(
+      editWords({
+        changes: [{ step: 'Backup', was: 'Back up', kind: 'changed', fields: ['title', 'intent'] }],
+      }),
+    ).toBe('renamed Back up to Backup and changed its description');
   });
 
   it('Ctrl+Z undoes; Ctrl+Shift+Z and Ctrl+Y redo, and say what came back (AFS-172)', async () => {

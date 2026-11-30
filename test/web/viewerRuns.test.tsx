@@ -2,11 +2,13 @@
 // "did not finish"; a run of the server says where it ran, not "Local skeleton run".
 import { describe, expect, it } from 'vitest';
 import {
+  canvasStopQuestion,
   followRunPoints,
   going,
   pastRunOf,
   type RunRecord,
   runnerOf,
+  watchedLine,
   watchesOnly,
 } from '../../src/web/viewerRuns';
 
@@ -132,5 +134,41 @@ describe("someone else's debug run on the flow's page", () => {
       false,
     );
     expect(watchesOnly({ ...debug, state: 'failed' }, { login: 'olga' })).toBe(false);
+  });
+});
+
+describe("the canvas's Stop of someone else's debug run (AFS-310)", () => {
+  const debug = run({
+    number: 37,
+    state: 'running',
+    requestedBy: { login: 'dana', name: 'Dana Whitfield' },
+    step: { every: true, points: [], debug: true },
+    pausedAfter: 'Apply motd role',
+  });
+  const onFlowPage = { runPage: false, drives: false };
+  it("asks a watcher on the flow's page what the run's page asks, naming whose and where", () => {
+    expect(canvasStopQuestion(debug, { ...onFlowPage, me: { login: 'olga' } })).toBe(
+      "Stop Dana Whitfield's debug run #37? It is paused after Apply motd role: its hosts stop there and it cannot go on.",
+    );
+    expect(
+      canvasStopQuestion(
+        { ...debug, pausedAfter: undefined, pausedBefore: 'Check the host answers' },
+        { ...onFlowPage, me: { login: 'olga' } },
+      ),
+    ).toContain('paused before Check the host answers');
+  });
+  it('asks nothing of who drives it in check mode, and a real run asks what stopping cuts off', () => {
+    expect(canvasStopQuestion(debug, { ...onFlowPage, me: { login: 'dana' } })).toBeUndefined();
+    expect(
+      canvasStopQuestion({ ...debug, mode: 'real' }, { ...onFlowPage, me: { login: 'dana' } }),
+    ).toMatch(/^Stop real run #37\?/);
+    expect(canvasStopQuestion(debug, { runPage: true, drives: false, me: undefined })).toContain(
+      "Dana Whitfield's debug run #37",
+    );
+  });
+  it("names who drives it on the flow's page, and where it waits", () => {
+    expect(watchedLine(debug)).toBe(
+      "Dana Whitfield's debug run #37 is paused after Apply motd role: only Dana Whitfield or an administrator drives it.",
+    );
   });
 });

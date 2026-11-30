@@ -9,6 +9,13 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-310: a debug run paused where a step failed waits after that step, not before it: the
+  // record says which (1), so the API and MCP clients say "paused after" as the pages do.
+  '0045_step_paused_after': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('run').addColumn('step_paused_after', 'integer').execute();
+    },
+  },
   // AFS-46 (ADR-0040 §3): AWX imports, one row each: a kept preview (what AWX was read as, and
   // the mappings to choose), then what the import made (the branch, its commit, the flows, the
   // launch configurations and schedules). No secret is kept: AWX gives none, and the token stays

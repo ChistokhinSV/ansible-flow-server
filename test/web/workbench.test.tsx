@@ -212,10 +212,8 @@ describe('the splitter', () => {
 
 describe('at a pause', () => {
   it('opens the side bar on Variables, focuses Continue, and the title says Paused', async () => {
-    width(1024);
+    width(1440);
     const page = render(<Bench step={running} />);
-    // At 1024 the side bar lies over the canvas, closed until it is needed.
-    expect((document.getElementById('wb-side') as HTMLElement).hidden).toBe(true);
     expect(document.title).toBe('Edge baseline #412 · Ansible Flow Server');
     page.rerender(<Bench step={paused} />);
     const go = await screen.findByRole('button', { name: 'Continue' });
@@ -390,12 +388,18 @@ describe('the views and the canvas', () => {
     expect(side.hidden).toBe(false);
   });
 
-  it('a reader has no toolbar and tells the canvas nothing of a toolbar', () => {
+  it('a reader has no toolbar, and the canvas shows no run controls or failure bar either (AFS-310)', () => {
     width(1440);
     render(<Bench step={paused} mayDrive={false} />);
     expect(screen.queryByRole('toolbar', { name: 'Debug' })).toBeNull();
-    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: false });
-    expect(posted).not.toContainEqual({ type: 'afs-host-toolbar', on: true });
+    // The status line says the pause: the canvas's own failure bar would say it again.
+    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true });
+    expect(posted).not.toContainEqual({ type: 'afs-host-toolbar', on: false });
+  });
+  it('AFS-310: a run that ended keeps the canvas free of its own run words too', () => {
+    width(1440);
+    render(<Bench step={running} going={false} />);
+    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true });
   });
 });
 
@@ -414,14 +418,19 @@ describe('the layout', () => {
     expect(screen.queryByRole('tablist', { name: 'Parts of the debugger' })).toBeNull();
     expect(screen.getByRole('navigation', { name: 'Side bar views' })).toBeTruthy();
   });
-  it('1024: the side bar beside the canvas (narrower), opened at the pause, with no splitter', async () => {
+  it('1024: the side bar beside the canvas (narrower), folded at the pause too, with no splitter', async () => {
     const bench = at(1024);
     expect(bench.className).toContain('wb-narrow');
     expect(bench.className).not.toContain('wb-overlay');
+    // AFS-310: it starts folded here, as the guide says, and a pause leaves it so: the canvas
+    // keeps its room and the status line says the pause.
     await waitFor(() =>
-      expect((document.getElementById('wb-side') as HTMLElement).hidden).toBe(false),
+      expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^Continue/),
     );
-    // The activity bar folds it away to see the canvas.
+    expect((document.getElementById('wb-side') as HTMLElement).hidden).toBe(true);
+    // The activity bar opens it, and folds it away again to see the canvas.
+    fireEvent.click(screen.getByRole('button', { name: 'Run and Debug' }));
+    expect((document.getElementById('wb-side') as HTMLElement).hidden).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Run and Debug' }));
     expect((document.getElementById('wb-side') as HTMLElement).hidden).toBe(true);
     expect((document.getElementById('wb-canvas') as HTMLElement).hidden).toBe(false);
@@ -574,6 +583,16 @@ describe('AFS-266: folding the side bar and the panel', () => {
     expect(consoleBody().hidden).toBe(true);
   });
 
+  it('AFS-310: the side bar folds when the run ends with nothing kept to show in it', () => {
+    width(1440);
+    const page = render(<Bench step={running} />);
+    expect(side().hidden).toBe(false);
+    page.rerender(<Bench step={running} going={false} />);
+    expect(side().hidden).toBe(true);
+    // Not kept: the next run opens it as before.
+    expect(window.localStorage.getItem('afs.workbench.sideFolded')).toBeNull();
+  });
+
   it('AFS-304: Ctrl+B folds the side bar of a debug run that ended too', () => {
     width(1440);
     render(<Bench step={running} going={false} />);
@@ -627,7 +646,9 @@ describe('AFS-266: folding the side bar and the panel', () => {
     expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Evaluate' })).toBeNull();
     const box = await screen.findByLabelText('Jinja expression to evaluate');
-    expect(box.getAttribute('placeholder')).toContain('Shift+Enter');
+    // AFS-310: the placeholder fits the panel at 1024 px; Shift+Enter is in its title.
+    expect(box.getAttribute('placeholder')).toBe('A Jinja expression (Enter evaluates)');
+    expect(box.getAttribute('title')).toContain('Shift+Enter');
   });
 });
 

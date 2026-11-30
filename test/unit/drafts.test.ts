@@ -401,7 +401,9 @@ describe('saving a draft open in several tabs (AFS-149)', () => {
     });
     await watch.until(() => watch.events.filter((e) => e.event === 'edit').length >= 2);
     const [changed, removed] = watch.events.filter((e) => e.event === 'edit').map((e) => e.data);
-    expect(changed.changes).toEqual([{ step: 'Greet them', kind: 'changed', fields: ['title'] }]);
+    expect(changed.changes).toEqual([
+      { step: 'Greet them', kind: 'changed', fields: ['title'], was: 'Hello from tab A' },
+    ]);
     expect(removed.changes).toContainEqual(expect.objectContaining({ kind: 'removed' }));
     await watch.close();
     await call('omar', 'DELETE', `/drafts/${draft}`);
@@ -596,8 +598,20 @@ describe('a draft that changes nothing, what a draft changes, and a discard (AFS
     expect(summary.changed).toBe(true);
     expect(summary.changes).toEqual(
       expect.arrayContaining([
-        { step: 'Omar hello', kind: 'changed', fields: ['title'], by: ['Omar Haddad'] },
-        { step: 'Mia ping', kind: 'changed', fields: ['title'], by: ['Mia Ortega'] },
+        {
+          step: 'Omar hello',
+          kind: 'changed',
+          fields: ['title'],
+          was: 'Branch hello',
+          by: ['Omar Haddad'],
+        },
+        {
+          step: 'Mia ping',
+          kind: 'changed',
+          fields: ['title'],
+          was: 'Draft ping',
+          by: ['Mia Ortega'],
+        },
       ]),
     );
     await call('omar', 'DELETE', `/drafts/${id}`);

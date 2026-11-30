@@ -984,10 +984,10 @@ async function deleteQuestion(config: LaunchConfig): Promise<string> {
     );
   }
   const going = runs.filter((r) => ['queued', 'running', 'waiting'].includes(r.state));
-  const paused = going.filter((r) => r.pausedBefore);
+  const paused = going.filter((r) => r.pausedBefore || r.pausedAfter);
   if (paused.length)
     parts.push(
-      `${paused.length === 1 ? 'A run of it is' : `${paused.length} runs of it are`} paused step by step (before ${paused[0]?.pausedBefore}).`,
+      `${paused.length === 1 ? 'A run of it is' : `${paused.length} runs of it are`} paused step by step (${paused[0]?.pausedAfter ? `after ${paused[0].pausedAfter}` : `before ${paused[0]?.pausedBefore}`}).`,
     );
   else if (going.length)
     parts.push(

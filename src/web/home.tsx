@@ -190,7 +190,8 @@ function itemWords(item: InboxItem): { what: ReactNode; facts: string[] } {
       return {
         what: (
           <>
-            <strong>{named}</strong> is paused before {item.pause?.before}
+            <strong>{named}</strong> is paused {item.pause?.after ? 'after' : 'before'}{' '}
+            {item.pause?.before}
           </>
         ),
         facts: [
@@ -551,7 +552,7 @@ export function Home({ me }: { me: User }) {
     [started.map((r) => `${r.config?.id}@${r.id}`).join(' '), projects.data],
   );
   const going = here.filter(
-    (r) => r.state === 'queued' || (r.state === 'running' && !r.pausedBefore),
+    (r) => r.state === 'queued' || (r.state === 'running' && !r.pausedBefore && !r.pausedAfter),
   );
   const workspaceOf = (run: Run) => at.get(run.project)?.workspace.name;
   const head = (lead?: ReactNode) => (

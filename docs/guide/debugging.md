@@ -32,7 +32,9 @@ Pause Point…**:
 
 - **Always**: pause before the step runs.
 - **When a condition holds**: evaluate a Jinja condition per host (for example `vlan_id == 210`); if
-  any host matches, all hosts pause and the status line names the matching hosts.
+  any host matches, all hosts pause and the status line names the matching hosts. A condition that
+  cannot be an expression (`inventory_hostname ==`, an unclosed bracket or quote) is refused when
+  you save it, with why, and the point stays as it was.
 - **After N arrivals**: pause once `N` hosts have reached the step.
 - **Log only**: render a masked message per host to **Debug Console › Log points** without pausing.
 - **Failure filters**: toggle **A host failed** (on by default) and **A host is unreachable**.
@@ -66,7 +68,7 @@ Console** tabs on a phone):
     values above `64` KB are truncated with their size noted). What you open stays open at the
     next pause (after **Step** or **Continue**), read again there.
   - **Watch**: type a Jinja expression and press `Enter`; click the compare icon on a row to group
-    all paused hosts by value (it stays open at the next pause).
+    all paused hosts by value (it stays open at the next pause). A long value scrolls in its row.
   - **Hosts**: all hosts held at the pause (failed or matching first). Selecting one updates
     Variables, Watch, Debug Console and canvas highlights.
   - **Pause points**: manage active points and failure filters. Clear a point's box to turn it off:
@@ -81,7 +83,7 @@ Console** tabs on a phone):
   - **Terminal** and **Problems**: full Ansible output and per-host failure messages (at a
     failure pause too, on the run's page and on the flow's page).
 - **Status line**: states why and where the run paused (at a failure pause where Retry is not
-  offered, why not), who paused it, auto-stop countdown, and
+  offered, why not, in a few words: hover for the whole reason), who paused it, auto-stop countdown, and
   **Notify me at pauses** for background browser notifications. Once the run ended, it says how
   in the words of every run ("went well · in 2 min · 4 hosts"). A run stopped at a step names
   the step, also on its page opened later ("Stopped before Pre-checks · 4 hosts"); stopped at a
@@ -89,10 +91,12 @@ Console** tabs on a phone):
   apart ("Stopped after Check the host answers · 4 hosts unreachable").
 
 A debug run opened after it ended shows its **Terminal**, or **Problems** when it failed. On the
-flow's page the debugger stays once the run ends, with its outcome and **Restart**.
+flow's page the debugger stays once the run ends, with its outcome in the status line and
+**Restart**; the side bar folds when nothing from the pauses was kept for it.
 
 **Layout**: from 1101 px the side bar is beside the canvas at the width you leave it; from 861 to
-1100 px it is narrower (a third of the room at most) and starts folded, still beside the canvas so
+1100 px it is narrower (a third of the room at most) and starts folded, and stays folded at a pause
+(the status line says the pause; `Ctrl+B` or the activity bar opens it), still beside the canvas so
 the paused step and the panel's tabs stay in sight; up to 860 px the parts are tabs, and on the
 flow's page the status line stays at the window's bottom while the page scrolls. `Ctrl+B`, `Ctrl+J`
 and `Ctrl+Shift+D` work while the canvas has the focus too.
@@ -114,11 +118,17 @@ cannot retry in place — use **Run again** instead.
 - **Who sees what**: only the person who launched the debug run and administrators can drive it, see
   variables or read pause conditions and log-point messages. Others see the canvas, the status line
   and the Terminal (the side bar starts folded for them, and they have no Debug Console); operators
-  can still press **Stop**. On the flow's page as on the run's page, the canvas shows a watcher no
-  Step, Continue or Retry, and names who drives the run; the server refuses them anyway. Every inspection query is recorded in the
+  can still press **Stop**, which asks first, naming whose run it is and where it is paused, on the
+  run's page and on the canvas of the flow's page alike. On the flow's page as on the run's page,
+  the canvas shows a watcher no Step, Continue or Retry; the flow's page says above the canvas
+  whose debug run it is and where it waits, with a link to the run's page. The server refuses
+  them anyway. Every inspection query is recorded in the
   [audit log](audit.md) (`run.debug.inspect`, expression only, never the value).
 - **After the run**: masked snapshots of opened scopes, watches and log points (up to `1` MB) stay
   under **What the pauses showed** until the run is deleted.
+
+In the API and MCP, a debug run paused where a step failed has `pausedAfter` (that step's title)
+instead of `pausedBefore`.
 
 The [API reference](/docs/api) lists `/api/v1/runs/:id/inspect`, `/debug`, `/step`, `/pause-points`
 and `/watches` and who may call each (for MCP `run_inspect`, see

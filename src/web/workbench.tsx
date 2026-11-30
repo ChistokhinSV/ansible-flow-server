@@ -271,7 +271,10 @@ export function DebugWorkbench({
   const names = useStepNames(run, debug && mayDrive && points.length > 0);
 
   // The canvas leaves its own step buttons to this toolbar (designer: config.hostToolbar).
-  const hostToolbar = drives || (debug && going && mayStop);
+  // AFS-310: and its run words to the status line, for everyone the workbench is around: a
+  // watcher with no Stop got the canvas's failure bar again, and a run that ended its "Stopped"
+  // pill beside Restart.
+  const hostToolbar = debug;
   const tellToolbar = useCallback(
     () => tellFrame(frame(), { type: 'afs-host-toolbar', on: hostToolbar }),
     [frame, hostToolbar],
@@ -415,7 +418,19 @@ export function DebugWorkbench({
     if (phone) state.setTab('panel');
   }, [reader, run.id]);
 
+  // AFS-310: a debug run that ended in place with nothing kept from its pauses leaves the side bar
+  // empty: it folds (not kept), and the status line says how the run ended.
+  const wasGoing = useRef(going);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: when the run ends
+  useEffect(() => {
+    const ended = wasGoing.current && !going;
+    wasGoing.current = going;
+    if (ended && debug && !kept && !details) state.setSideOpen(false);
+  }, [going]);
+
   // At a new pause: the side bar on Variables, the host marked on the canvas, the focus on Continue.
+  // AFS-310: from 861 to 1100 px it stays folded, as it started (the guide says so): the canvas
+  // keeps its room, the status line says the pause, and Ctrl+B opens the side bar.
   const pauseId = s.pause?.id;
   const seen = useRef<string | undefined>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per pause
@@ -423,7 +438,7 @@ export function DebugWorkbench({
     if (!pauseId || seen.current === pauseId || !drives) return;
     seen.current = pauseId;
     state.setSide('debug');
-    state.setSideOpen(true);
+    if (wide || phone) state.setSideOpen(true);
     if (phone) state.setTab('side');
     // Not revealed: that selects the step, and the canvas's own panel then takes half its room
     // (CI layout check). The canvas marks the paused step itself; Hosts and Pause points reveal.
@@ -500,7 +515,9 @@ export function DebugWorkbench({
   const status =
     debug && (going || !statusText || s.step?.stopped) ? (
       <>
-        <strong>{s.reason}</strong>
+        <strong title={s.pause?.kind === 'failure' ? s.pause.retryRefused : undefined}>
+          {s.reason}
+        </strong>
         {going && mayDrive && s.pause && <span> · paused by {launcher}</span>}
         {going && !mayDrive && (
           <span className="muted">

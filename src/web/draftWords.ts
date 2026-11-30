@@ -8,6 +8,8 @@ export interface DraftChange {
   note?: string;
   kind: 'added' | 'removed' | 'changed';
   fields: string[];
+  /** AFS-310: a step renamed: its name before. */
+  was?: string;
 }
 
 /** A step's fields, as its form names them. */
@@ -83,6 +85,12 @@ export function changeWords(c: DraftChange, short = false): string {
   }
   if (!c.step) return `changed the flow's ${fieldsOf(c, 'flow') || 'settings'}`;
   if (c.kind !== 'changed') return `${c.kind} ${c.step}`;
+  // AFS-310: "renamed Validate to Validate (e4 test)", not "changed the name of" the new name,
+  // which read like the old one.
+  if (c.was && c.fields.includes('title')) {
+    const rest = fieldsOf({ ...c, fields: c.fields.filter((f) => f !== 'title') }, 'step');
+    return `renamed ${c.was} to ${c.step}${rest ? ` and changed its ${rest}` : ''}`;
+  }
   const fields = fieldsOf(c, 'step');
   return fields ? `changed the ${fields} of ${c.step}` : `moved ${c.step}`;
 }

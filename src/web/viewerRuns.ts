@@ -23,6 +23,8 @@ export interface RunRecord {
   requestedBy?: { login: string; name?: string };
   step?: { every: boolean; points: PointSpec[]; debug?: boolean; failures?: FailureFilters };
   pausedBefore?: string;
+  /** AFS-310: a debug run paused after a step that failed. */
+  pausedAfter?: string;
 }
 
 /**
@@ -156,6 +158,79 @@ export function stopQuestion(run: {
   if (run.state === 'queued') return `Stop ${which}? It has not started: it will not run.`;
   const at = run.step ? `${run.step} is cut off` : 'The step in progress is cut off';
   return `Stop ${which}? ${at}, and its hosts go no further.`;
+}
+
+/**
+ * AFS-253: the question an operator is asked before stopping someone else's debug run, on its
+ * page and (AFS-310) from the canvas on the flow's page: whose run, and where its hosts stop.
+ */
+export function debugStopQuestion(run: {
+  launcher: string;
+  number?: number | undefined;
+  pause?: { after: boolean; step: string } | undefined;
+}): string {
+  const where = run.pause
+    ? `It is paused ${run.pause.after ? 'after' : 'before'} ${run.pause.step}: its hosts stop there`
+    : 'It stops before its next step';
+  return `Stop ${run.launcher}'s debug run${run.number ? ` #${run.number}` : ''}? ${where} and it cannot go on.`;
+}
+
+/**
+ * What the canvas's Stop asks before it stops the run shown, or undefined to stop at once (a
+ * check run). AFS-310: someone else's debug run, watched on the flow's page (or on its page by
+ * someone who does not drive it), is asked about as its page's Stop asks: whose, and where it is
+ * paused. A real run otherwise asks what stopping it cuts off (AFS-185).
+ */
+export function canvasStopQuestion(
+  record:
+    | Pick<
+        RunRecord,
+        'mode' | 'state' | 'number' | 'step' | 'requestedBy' | 'pausedBefore' | 'pausedAfter'
+      >
+    | undefined,
+  at: {
+    me: { login: string; admin?: boolean } | undefined;
+    runPage: boolean;
+    drives: boolean;
+    step?: string | undefined;
+  },
+): string | undefined {
+  if (!record) return undefined;
+  const someoneElses =
+    !!record.step?.debug &&
+    going(record.state) &&
+    !!record.requestedBy &&
+    (at.runPage ? !at.drives : watchesOnly(record, at.me));
+  if (someoneElses && record.requestedBy) {
+    const paused = record.pausedAfter ?? record.pausedBefore;
+    return debugStopQuestion({
+      launcher: record.requestedBy.name || record.requestedBy.login,
+      number: record.number,
+      pause: paused ? { after: !!record.pausedAfter, step: paused } : undefined,
+    });
+  }
+  if (record.mode !== 'real') return undefined;
+  return stopQuestion({
+    number: record.number,
+    state: record.state,
+    ...(at.step ? { step: at.step } : {}),
+  });
+}
+
+/**
+ * AFS-310: the flow page's line about a debug run someone else drives: whose, where it waits, and
+ * that only they (or an administrator) drive it, as the run's page says.
+ */
+export function watchedLine(
+  run: Pick<RunRecord, 'number' | 'requestedBy' | 'pausedBefore' | 'pausedAfter'>,
+): string {
+  const who = run.requestedBy ? run.requestedBy.name || run.requestedBy.login : 'Someone';
+  const where = run.pausedAfter
+    ? `is paused after ${run.pausedAfter}`
+    : run.pausedBefore
+      ? `is paused before ${run.pausedBefore}`
+      : 'is going';
+  return `${who}'s debug run${run.number ? ` #${run.number}` : ''} ${where}: only ${who} or an administrator drives it.`;
 }
 
 /** AFS-185: a step's title by its id, at any level of the flow. */

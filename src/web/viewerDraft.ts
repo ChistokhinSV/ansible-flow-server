@@ -20,6 +20,8 @@ export interface EditChange {
   note?: string;
   kind: 'added' | 'removed' | 'changed';
   fields: string[];
+  /** AFS-310: a step renamed: its name before. */
+  was?: string;
 }
 
 interface Edit {
