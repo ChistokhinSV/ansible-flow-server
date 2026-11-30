@@ -102,7 +102,8 @@ The dialog asks:
 - **Library project**: the library projects where you may write (`rw` on their workspace). With
   none, it says so: an administrator of a workspace can make a project a library, or give you `rw`
   where one is.
-- **Name** and **Key**: the subflow's title and key to start with. The flow is written as
+- **Name** and **Key**: the subflow's title and key to start with. The name titles the library
+  flow and its subflow, so **Build › Library** lists it by that name. The flow is written as
   `flows/<key>/<key>.flow.yaml` in the library project, version 1. A key the server refuses says why
   under the fields, and no file is shown until the key is right.
 - **Takes and gives**: the subflow's inputs and outputs, which become the new flow's.
@@ -121,7 +122,7 @@ The dialog asks:
 source first, for a mirrored project). When the library already has that key, the dialog says which
 version it has and who saved it last, and offers **Replace**, which makes the next version (flows
 with a copy then see **Update**; nothing changes in them until someone updates), or **Rename**, back
-to the key.
+to the key. The focus is on **Rename** when that screen opens, and on the key when you go back.
 
 Afterwards the page says the commit and links **Open in Library**: **Build › Library** lists the new
 subflow at once. The audit log records "saved a subflow to a library" with the flow it came from, the

@@ -4,7 +4,13 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
-import { heldWords, messageFrom, usedByWords } from '../../src/web/inventory';
+import {
+  heldWords,
+  iniFile,
+  messageFrom,
+  refusalWords,
+  usedByWords,
+} from '../../src/web/inventory';
 
 const omar = { id: 'u2', login: 'omar', name: 'Omar Haddad', admin: false, groups: [] };
 const COMMIT = '9f2c1e7ab3d45c60e8a1f2b3c4d5e6f708192a3b';
@@ -369,7 +375,10 @@ describe('the inventory change set (AFS-302)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'sw-edge-01' }));
     await screen.findByLabelText('Value of ansible_host');
     addVar('ntp_server', '192.0.2.1');
-    expect(await screen.findByText(/the file cannot be read/)).toBeTruthy();
+    // AFS-313: the person's words start at the reason, not at the op's place and name.
+    const refusal = await screen.findByText(/the file cannot be read/i);
+    expect(refusal.textContent).not.toMatch(/op 2|set_var/);
+    expect(refusal.textContent).toMatch(/^The file cannot be read\./);
     expect((screen.getByRole('button', { name: 'Save…' }) as HTMLButtonElement).disabled).toBe(
       true,
     );
@@ -386,8 +395,11 @@ describe('the inventory change set (AFS-302)', () => {
     // The alert's own button takes back the last change.
     addVar('ntp_server', '192.0.2.1');
     fireEvent.click(await screen.findByRole('button', { name: 'Take back the last change' }));
-    await waitFor(() => expect(screen.queryByText(/the file cannot be read/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/the file cannot be read/i)).toBeNull());
     expect(screen.getByText('1 change')).toBeTruthy();
+    // AFS-313: the notice's button went with it: the focus is on the change bar, not the body.
+    const bar = screen.getByRole('region', { name: 'Changes not saved' });
+    await waitFor(() => expect(bar.contains(document.activeElement)).toBe(true));
   });
 
   it('opens Save with Ctrl+S and closes it with Escape', async () => {
@@ -403,7 +415,33 @@ describe('the inventory change set (AFS-302)', () => {
     const message = await screen.findByLabelText('Message');
     fireEvent.keyDown(message, { key: 'Escape' });
     expect(screen.queryByLabelText('Message')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Save…' })).toBeTruthy();
+    // AFS-313: the focus goes back to Save…, not to the page's body.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Save…' })),
+    );
+    // Discard takes the bar away: the focus goes to the tree.
+    vi.stubGlobal('confirm', () => true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(screen.queryByText('1 change')).toBeNull());
+    await waitFor(() =>
+      expect(document.querySelector('.inv-tree')?.contains(document.activeElement)).toBe(true),
+    );
+  });
+
+  it('words a refusal and an INI file for the person (AFS-313)', () => {
+    expect(
+      refusalWords(
+        'op 1 (set_var): An INI inventory holds simple values on a line. Nothing was changed.',
+      ),
+    ).toBe('An INI inventory holds simple values on a line. Nothing was changed.');
+    expect(refusalWords('op 3 (add_host) sw-edge-03: the name is taken.')).toBe(
+      'The name is taken.',
+    );
+    expect(refusalWords('No such inventory')).toBe('No such inventory');
+    expect(iniFile('inventory.ini')).toBe(true);
+    expect(iniFile('hosts')).toBe(true);
+    expect(iniFile('inventories/lab.yml')).toBe(false);
+    expect(iniFile('inventory/')).toBe(false);
   });
 
   it("names the workspace as the project's other tabs do, and counts its branches (AFS-303)", async () => {

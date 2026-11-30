@@ -1,7 +1,12 @@
 // AFS-46: the AWX import's words: a schedule as the server will run it (made off), or why it is
 // not imported.
 import { describe, expect, it } from 'vitest';
-import { inventoryChoices, inventoryValue, scheduleWords } from '../../src/web/awxImport';
+import {
+  inventoryChoices,
+  inventoryValue,
+  scheduleWords,
+  unpickedInventories,
+} from '../../src/web/awxImport';
 
 describe('AWX import words', () => {
   it("offers ansible.cfg's inventory once, picked when nothing else is (AFS-303)", () => {
@@ -16,6 +21,23 @@ describe('AWX import words', () => {
       { path: 'hosts', label: 'hosts' },
     ]);
     expect(inventoryValue('', undefined)).toBe('');
+  });
+
+  it('waits for an inventory pick when no ansible.cfg names one (AFS-313)', () => {
+    const items = [{ inventory: { awx: 'Lab', why: 'pick one' } }, {}];
+    const repo = { inventories: ['a.ini', 'b.ini'] };
+    expect(unpickedInventories(items, { Lab: '' }, repo)).toEqual({
+      awx: ['Lab'],
+      pickable: true,
+    });
+    expect(unpickedInventories(items, { Lab: 'a.ini' }, repo).awx).toEqual([]);
+    // ansible.cfg's inventory is what a configuration without one runs with.
+    expect(unpickedInventories(items, {}, { ...repo, cfgInventory: 'a.ini' }).awx).toEqual([]);
+    // Nothing to pick: Import goes on and says so.
+    expect(unpickedInventories(items, {}, { inventories: [] })).toEqual({
+      awx: ['Lab'],
+      pickable: false,
+    });
   });
 
   it('says a schedule as the server runs it, or why not', () => {

@@ -366,6 +366,19 @@ for (const [dbName, config] of databases)
       // The template was imported before: said, and its flow gets -2 only on the new branch's
       // base, which does not have it.
       expect(second.items[0].before).toBe('firewall-baseline');
+      // AFS-313: the preview names the configuration as Import will, the name taken.
+      expect(second.items[0].config.name).toBe('Firewall baseline 2');
+      // AFS-313: no inventory picked and no ansible.cfg that names one: refused, nothing made.
+      const unpicked = await call(omar, 'POST', `/api/v1/awx-imports/${second.id}/import`, {
+        branch: 'awx-import-no-pick',
+        inventories: { 'Lab firewalls': '' },
+      });
+      expect(unpicked.statusCode, unpicked.body).toBe(422);
+      expect(unpicked.json().message).toMatch(/Pick an inventory for Firewall baseline/);
+      const branchesNow = (
+        await call(omar, 'GET', `/api/v1/projects/${project.id}/branches`)
+      ).json();
+      expect(JSON.stringify(branchesNow)).not.toContain('awx-import-no-pick');
       const taken = await call(omar, 'POST', `/api/v1/awx-imports/${second.id}/import`, {
         branch: 'awx-import-2026-11-29',
       });

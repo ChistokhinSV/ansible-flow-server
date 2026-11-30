@@ -155,6 +155,8 @@ describe('save a subflow to the library', () => {
     // The library offers it at once.
     const offered = (await call(omar, 'GET', '/api/v1/library/subflows')).json().subflows;
     expect(offered.map((s: { from: string }) => s.from)).toContain(from);
+    // AFS-313: listed by the Name given, not the subflow's title in the flow it came from.
+    expect(offered.find((s: { from: string }) => s.from === from)?.title).toBe('Pre checks');
     // The draft's step is the copy, pinned to that version and commit; the draft is not saved.
     const shown = (await call(omar, 'GET', `/api/v1/drafts/${draft}`)).json();
     expect(JSON.stringify(shown)).toContain(from);
