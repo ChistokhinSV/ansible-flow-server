@@ -50,6 +50,7 @@ import {
   Scroll,
   Tabs,
   Time,
+  useFocusLanding,
   useLoad,
   useReveal,
   WorkspaceName,
@@ -684,7 +685,9 @@ function WouldRun({
   const place = useReveal<HTMLElement>(launch, false);
   return (
     <section ref={place} className="panel ok-panel" aria-labelledby="would-run" aria-live="polite">
-      <h2 id="would-run">What would run</h2>
+      <h2 id="would-run" tabIndex={-1}>
+        What would run
+      </h2>
       <dl className="facts">
         <dt>Flow</dt>
         <dd>
@@ -1121,6 +1124,10 @@ export function LaunchConfigPage({
   // A launch from its start to its end, questions included: `busy` is not set while a question is
   // open, and questions wait in a queue, so a second Ctrl+Enter would queue a second run.
   const launching = useRef(false);
+  // AFS-312: What would run is disabled while it looks: the focus goes to its answer (or back to
+  // the button when it was refused), not to the page's body.
+  const land = useFocusLanding();
+  const checkButton = useRef<HTMLButtonElement>(null);
   const [saved, setSaved] = useState<string>();
   /** The fold of rarely typed fields, once the person opened or closed it themselves. */
   const [folded, setFolded] = useState<boolean>();
@@ -1351,6 +1358,7 @@ export function LaunchConfigPage({
     try {
       const asked = request();
       setResult(await api.checkLaunch(c.id, asked));
+      land(() => document.getElementById('would-run'));
       // Who may launch also sees the hosts: reading them starts a container in the image.
       if (mayLaunch) {
         setHosts('reading');
@@ -1358,6 +1366,7 @@ export function LaunchConfigPage({
       }
     } catch (e) {
       refused(e);
+      land(() => checkButton.current);
     } finally {
       setBusy(undefined);
     }
@@ -1944,6 +1953,7 @@ export function LaunchConfigPage({
                   )}
                   <button
                     type={mayLaunch ? 'button' : 'submit'}
+                    ref={checkButton}
                     onClick={mayLaunch ? () => void check() : undefined}
                     disabled={!!busy || !form.data}
                   >

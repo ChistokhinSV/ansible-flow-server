@@ -478,6 +478,25 @@ test('flowDebug at 390 x 844: the status line is in the window', async ({ page }
   ).toBe(true);
 });
 
+// AFS-312: a run that goes (here a real run waiting at an approval) can be stopped on a phone: its
+// Stop is shown, named, and in the window, not only in the wider layouts' toolbar.
+test('a going run at 390 x 844: Stop is on screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(stack.base + stack.pages?.approvalRun);
+  await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
+  const stop = page.locator('[data-run-stop]');
+  await expect(stop).toBeVisible({ timeout: 45_000 });
+  await expect(stop).toHaveAccessibleName('Stop');
+  await expect(stop).toHaveAttribute('title', /Stop/);
+  await stop.scrollIntoViewIfNeeded();
+  await expect(stop).toBeInViewport({ ratio: 1 });
+  const box = await stop.boundingBox();
+  expect(
+    !!box && box.x >= 0 && box.x + box.width <= 390 + 0.5,
+    `Stop at ${JSON.stringify(box)} in a 390px window`,
+  ).toBe(true);
+});
+
 // AFS-169: the first change to a file brings Changes not saved without moving the editor.
 test('files: a change does not move the editor', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

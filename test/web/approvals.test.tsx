@@ -196,15 +196,19 @@ describe('approvals', () => {
     expect(within(others).getByText('Only change-board may decide this approval.')).toBeTruthy();
     // And how long it has waited.
     expect(within(yours).getByText(/Waiting since.*\(\d+ h( \d+ min)?\)/)).toBeTruthy();
-    expect(within(others).queryByRole('button', { name: 'Approve…' })).toBeNull();
+    expect(within(others).queryByRole('button', { name: /^Approve…/ })).toBeNull();
 
-    fireEvent.change(within(yours).getByLabelText('Comment'), {
+    // AFS-312: each run's controls are named with the run, for a screen reader's lists.
+    expect(
+      within(yours).getByRole('button', { name: 'Approve… for Firewall upgrade #7' }),
+    ).toBeTruthy();
+    fireEvent.change(within(yours).getByLabelText(/^Comment/), {
       target: { value: 'Window confirmed' },
     });
     // AFS-133: Approve… asks once more, naming what happens next.
-    fireEvent.click(within(yours).getByRole('button', { name: 'Approve…' }));
+    fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
     expect(within(yours).getByText(/The hosts waiting here go on/)).toBeTruthy();
-    fireEvent.click(within(yours).getByRole('button', { name: 'Approve' }));
+    fireEvent.click(within(yours).getByRole('button', { name: /^Approve( for |$)/ }));
     await waitFor(() =>
       expect(asked.find((a) => a.key === 'POST /runs/r1/approvals/N1')?.body).toEqual({
         decision: 'approved',
@@ -308,15 +312,15 @@ describe('approvals', () => {
     const yours = (await screen.findByRole('heading', { name: 'Yours to decide' })).closest(
       'section',
     ) as HTMLElement;
-    fireEvent.click(within(yours).getByRole('button', { name: 'Reject…' }));
+    fireEvent.click(within(yours).getByRole('button', { name: /^Reject…/ }));
     expect(within(yours).getByRole('alert').textContent).toMatch(/Say why you reject it/);
-    fireEvent.change(within(yours).getByLabelText('Comment'), {
+    fireEvent.change(within(yours).getByLabelText(/^Comment/), {
       target: { value: 'No change ticket' },
     });
-    fireEvent.click(within(yours).getByRole('button', { name: 'Reject…' }));
+    fireEvent.click(within(yours).getByRole('button', { name: /^Reject…/ }));
     expect(within(yours).getByText(/take the rejected path/)).toBeTruthy();
     expect(asked.some((x) => x.key.startsWith('POST'))).toBe(false);
-    fireEvent.click(within(yours).getByRole('button', { name: 'Reject' }));
+    fireEvent.click(within(yours).getByRole('button', { name: /^Reject( for |$)/ }));
     await waitFor(() =>
       expect(screen.getByRole('status').textContent).toMatch(/You rejected .Approve the change/),
     );
@@ -364,13 +368,13 @@ describe('approvals', () => {
     // The badge reads again once the page has its list: both say the same.
     await waitFor(() => expect(counted).toBeGreaterThanOrEqual(3));
 
-    fireEvent.change(within(yours).getByLabelText('Comment'), {
+    fireEvent.change(within(yours).getByLabelText(/^Comment/), {
       target: { value: 'No NOC slot' },
     });
-    fireEvent.click(within(yours).getByRole('button', { name: 'Reject…' }));
+    fireEvent.click(within(yours).getByRole('button', { name: /^Reject…/ }));
     expect(within(yours).getByText(/go to "Not approved" and do not go on/)).toBeTruthy();
     expect(within(yours).getByText('No NOC slot')).toBeTruthy();
-    expect(within(yours).getByRole('button', { name: 'Keep waiting' }).className).toBe('neutral');
+    expect(within(yours).getByRole('button', { name: /^Keep waiting/ }).className).toBe('neutral');
   });
 
   it("a run's page shows its approvals: decided ones with who and why", async () => {

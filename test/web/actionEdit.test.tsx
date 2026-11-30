@@ -143,8 +143,9 @@ describe("an action's own page", () => {
     expect(values.textContent).toContain('A ticket number is enough.');
     // AFS-309: the choices on a line of their own; a start value outside them is said.
     expect(values.textContent).toContain('Choices: sw-edge-01, sw-edge-02');
+    // AFS-312: a host list starts with the action's own start hosts, never the configuration's.
     expect(values.querySelector('[data-start-value="devices"]')?.textContent).toBe(
-      "The launch configuration's start value sw-core-09 is not one of the choices: the form starts with none picked.",
+      "The form starts with no host picked: who runs it picks. The launch configuration's start value (sw-core-09) is not used for a host list. To start with hosts picked, give them under Settings.",
     );
     expect(values.querySelector('[data-start-value="reason"]')).toBeNull();
     expect(

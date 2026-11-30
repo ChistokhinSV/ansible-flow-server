@@ -185,6 +185,8 @@ export function TokensPanel({
                         setRevoked(undefined);
                         try {
                           await revoke(t.id);
+                          // AFS-312: the box still showing the token just made goes with it.
+                          setMade((m) => (m?.id === t.id ? undefined : m));
                           setRevoked({
                             ok: true,
                             text: `Revoked the token "${t.name}": it no longer works.`,

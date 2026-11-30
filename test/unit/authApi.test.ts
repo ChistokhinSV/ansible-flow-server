@@ -147,7 +147,7 @@ describe('signing in', () => {
       expect(answer.statusCode).toBe(401);
       expect(answer.json()).toEqual({
         error: 'invalid_credentials',
-        message: 'The login or the password is wrong',
+        message: 'The login or the password is wrong.',
       });
       expect(answer.headers['set-cookie']).toBeUndefined();
     }

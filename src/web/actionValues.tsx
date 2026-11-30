@@ -4,11 +4,11 @@
 // widgets and saved to the configuration (one set of values, two places to change it). A secret is
 // never kept in a launch configuration: it is said where it comes from instead.
 import { inputText } from '@ansible-flow/core/run/launch';
-import { type FormEvent, useEffect, useId, useState } from 'react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { atLeast, useProjectAccess } from './access';
 import { type Action, ApiError, api } from './api';
 import { holdUnsaved, Link } from './router';
-import { Labelled, Loading, messageOf, useLoad } from './ui';
+import { Labelled, Loading, messageOf, useFocusLanding, useLoad } from './ui';
 
 /** A flow input as the launch form reads it. */
 export interface ValueInput {
@@ -33,9 +33,32 @@ function askedBadges(a: Action['asked'][number], type: string | undefined): stri
 
 /**
  * AFS-309: an asked input's start value in the launch configuration, which the form starts with.
- * One outside the choices is said, not hidden: the form starts with none picked.
+ * One outside the choices is said, not hidden: the form starts with none picked. AFS-312: a host
+ * list is the exception (AFS-207): its form starts with the action's own start hosts, else with
+ * none, never with the configuration's value (often a whole group, run on with one press of Run).
  */
-function startLine(a: Action['asked'][number], startValues: Record<string, unknown>) {
+function startLine(
+  a: Action['asked'][number],
+  type: string | undefined,
+  startValues: Record<string, unknown>,
+) {
+  if (type === 'host_list') {
+    const own = (a.start ?? '')
+      .split(',')
+      .map((n) => n.trim())
+      .filter((n) => n && (!a.choices?.length || a.choices.includes(n)));
+    return (
+      <div className="muted" data-start-value={a.name}>
+        {own.length
+          ? `The form starts with ${own.join(', ')} picked (the action's own start hosts, set under Settings).`
+          : `The form starts with no host picked: who runs it picks.${
+              a.name in startValues && inputText(startValues[a.name]).trim()
+                ? ` The launch configuration's start value (${inputText(startValues[a.name]).trim()}) is not used for a host list.`
+                : ''
+            } To start with hosts picked, give them under Settings.`}
+      </div>
+    );
+  }
   if (!(a.name in startValues)) return null;
   const text = inputText(startValues[a.name]);
   if (!text.trim()) return null;
@@ -76,6 +99,9 @@ export function ActionValues({
   const [error, setError] = useState<string>();
   const [saved, setSaved] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // AFS-312: Save values and Discard are disabled once saved: the focus goes to what Save said.
+  const land = useFocusLanding();
+  const said = useRef<HTMLParagraphElement>(null);
   // Typing not saved yet is asked about before the page is left, as on other forms.
   const [self] = useState(() => ({}));
   const dirty = Object.keys(typed).length > 0;
@@ -114,10 +140,12 @@ export function ActionValues({
       holdUnsaved(self, false);
       setSaved('Saved: the action and its launch configuration run with these values.');
       stored.reload();
+      land(() => said.current);
     } catch (e) {
       const field = e instanceof ApiError ? e.details.field : undefined;
       if (field && fixed.some((i) => i.name === field)) setProblems({ [field]: messageOf(e) });
       else setError(messageOf(e));
+      land(() => said.current);
     } finally {
       setBusy(false);
     }
@@ -201,7 +229,7 @@ export function ActionValues({
                   {/* AFS-309: the choices, the start value and the help each on a line of
                       their own (they ran together). */}
                   {a.choices?.length ? <div>Choices: {a.choices.join(', ')}</div> : null}
-                  {startLine(a, startValues)}
+                  {startLine(a, input.type, startValues)}
                   {a.help && <div className="muted">{a.help}</div>}
                 </dd>
               </div>
@@ -253,12 +281,12 @@ export function ActionValues({
             ),
           )}
           {error && (
-            <p className="notice error" role="alert">
+            <p className="notice error" role="alert" ref={said} tabIndex={-1}>
               {error}
             </p>
           )}
           {saved && (
-            <p className="notice ok" role="status">
+            <p className="notice ok" role="status" ref={said} tabIndex={-1}>
               {saved}
             </p>
           )}

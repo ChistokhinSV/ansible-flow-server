@@ -191,7 +191,10 @@ export function DebugDialog({
         <legend>Mode</legend>
         <label>
           <input type="radio" name="debug-mode" checked={!real} onChange={() => setReal(false)} />{' '}
-          Check mode: shows what would change; the failure may not show
+          {/* AFS-312: a run that failed in check mode fails there again: no "may not show". */}
+          {run.mode === 'check'
+            ? 'Check mode: changes nothing, as the failed run did'
+            : 'Check mode: shows what would change; a failure of the real run may not show'}
         </label>
         <label>
           <input type="radio" name="debug-mode" checked={real} onChange={() => setReal(true)} />{' '}

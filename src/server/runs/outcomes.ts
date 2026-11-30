@@ -17,6 +17,7 @@ import type { FastifyInstance } from 'fastify';
 import { signedIn } from '../auth/guards';
 import { flowAt } from '../launch/configs';
 import type { Git } from '../projects/git';
+import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from './hostSets';
 import { ACTIVE, type Run, type RunQueue } from './queue';
 
 /** One host's line, as the API gives it. */
@@ -82,13 +83,51 @@ export async function runOutcomes(
         : undefined;
     return how ? { ...line, notApproved: how } : line;
   };
-  return hostOutcomes(doc, summary, {
+  const lines = hostOutcomes(doc, summary, {
     hosts,
     stopped: run.state === 'cancelled',
     secrets,
   })
     .map(lineOf)
     .map(notApproved);
+  return run.state === 'cancelled' ? stoppedWhere(lines, doc, v) : lines;
+}
+
+/**
+ * AFS-312: a host of a stopped run that the designer's words leave without a step (the run was
+ * stopped while it waited at an approval, where no step runs) stopped where the run's header says
+ * it did: the server's host sets know the step it waited at or was on its way to.
+ */
+function stoppedWhere(
+  lines: HostOutcomeLine[],
+  doc: FlowDocument,
+  view: ViewOfOutcomes,
+): HostOutcomeLine[] {
+  if (!lines.some((l) => l.outcome === 'stopped' && !l.step)) return lines;
+  const sets = hostSets(
+    view as ViewOfHosts,
+    doc.nodes as unknown as FlowStep[],
+    true,
+    (doc.edges ?? []) as FlowEdge[],
+  );
+  const keyOf = (
+    id: string,
+    nodes: readonly FlowStep[] = doc.nodes as unknown as FlowStep[],
+  ): string | undefined => {
+    for (const n of nodes) {
+      if (n.id === id) return n.key;
+      const inner = n.subflow?.nodes ? keyOf(id, n.subflow.nodes) : undefined;
+      if (inner) return inner;
+    }
+    return undefined;
+  };
+  const where = new Map(sets.stopped.map((h) => [h.host, h]));
+  return lines.map((line) => {
+    if (line.outcome !== 'stopped' || line.step) return line;
+    const at = where.get(line.name);
+    const key = at?.node ? keyOf(at.node) : undefined;
+    return at?.title && key ? { ...line, step: { key, title: at.title } } : line;
+  });
 }
 
 const lineOf = (o: HostOutcome): HostOutcomeLine => ({

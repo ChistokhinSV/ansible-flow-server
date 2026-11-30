@@ -15,6 +15,7 @@ import {
   Scroll,
   Time,
   useLoad,
+  useOpenerLanding,
   useRefresh,
 } from './ui';
 
@@ -482,6 +483,8 @@ export function StreamsPage() {
   // can wait for a slow receiver for several seconds).
   const [testing, setTesting] = useState<string>();
   const [error, setError] = useState<string>();
+  // AFS-312: after Add, Save, Cancel or Remove the focus goes back to a button of the page.
+  const landing = useOpenerLanding();
   return (
     <>
       <PageHead help="event-streaming.md" title="Event streaming" />
@@ -501,6 +504,7 @@ export function StreamsPage() {
             {...(editing === 'new' ? {} : { sink: editing })}
             onDone={(saved) => {
               setEditing(undefined);
+              landing.back(editing === 'new' ? undefined : editing.id);
               // AFS-307: a test said how the old settings went: changed ones are not tested yet.
               if (saved && tested?.id === saved.id) setTested(undefined);
               list.reload();
@@ -509,7 +513,12 @@ export function StreamsPage() {
         </section>
       ) : (
         <p>
-          <button type="button" className="primary" onClick={() => setEditing('new')}>
+          <button
+            type="button"
+            className="primary"
+            data-opens="new"
+            onClick={() => setEditing('new')}
+          >
             Add a destination
           </button>
         </p>
@@ -567,6 +576,7 @@ export function StreamsPage() {
                     <div className="actions">
                       <button
                         type="button"
+                        aria-label={testing === s.id ? `Testing ${s.name}…` : `Test ${s.name}`}
                         disabled={testing === s.id}
                         aria-busy={testing === s.id}
                         onClick={async () => {
@@ -588,11 +598,17 @@ export function StreamsPage() {
                       >
                         {testing === s.id ? 'Testing…' : 'Test'}
                       </button>
-                      <button type="button" onClick={() => setEditing(s)}>
+                      <button
+                        type="button"
+                        aria-label={`Change ${s.name}`}
+                        data-opens={s.id}
+                        onClick={() => setEditing(s)}
+                      >
                         Change
                       </button>
                       <button
                         type="button"
+                        aria-label={`Remove ${s.name}`}
                         onClick={async () => {
                           if (
                             !(await ask(
@@ -603,6 +619,7 @@ export function StreamsPage() {
                             return;
                           await api.removeStream(s.id).catch((e) => setError(messageOf(e)));
                           list.reload();
+                          landing.back();
                         }}
                       >
                         Remove

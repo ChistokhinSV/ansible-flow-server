@@ -91,6 +91,13 @@ items leave **Needs you** and the menu's count at once, on every device you sign
 - **Missing or restricted pages**: if you open a URL for something that does not exist or is not
   shared with you, the page names what was requested, links back to a page you can access, and lists
   administrators who can grant access.
+- **The keyboard's focus after a button**: a button that closes its form, goes away or waits while
+  it works hands the focus to what comes next, so the next `Tab` does not start again at the top
+  of the page. A form opened by **Add** or an item's **Change** (schedules, sign-in providers and
+  directories, secret providers, event streams) gives it back to that button when it closes; after
+  **Remove** it goes to the section's **Add**. **Not now** on an action's Run confirm gives it back
+  to **Run**; **What would run** to its answer; **Save values** to the line that says saved; a host
+  chip's **×** to the next chip, or to the search.
 
 | Keys                | Action                                                              |
 | ------------------- | ------------------------------------------------------------------- |

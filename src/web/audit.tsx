@@ -334,7 +334,12 @@ export function AuditPage() {
         <button type="submit">Show</button>
       </form>
       {!state.loading && !state.error && entries.length === 0 && (
-        <p className="empty">Nothing in the log matches.</p>
+        <p className="empty">
+          {/* AFS-312: dates the wrong way round are said, not met with an empty log. */}
+          {choices.since && choices.until && choices.since > choices.until
+            ? 'Since is after Until: no entry can be in between. Swap the dates.'
+            : 'Nothing in the log matches.'}
+        </p>
       )}
       {entries.length > 0 && (
         // AFS-273 (ADR-0039 §7): the entries by day, each on one line; the time alone in its row,

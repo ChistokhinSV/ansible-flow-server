@@ -27,6 +27,7 @@ import {
   Loading,
   messageOf,
   Time,
+  useFocusLanding,
   useLoad,
   useRefresh,
 } from './ui';
@@ -467,8 +468,18 @@ export function SchedulesSection({
   // AFS-309: after Delete its button is gone: the focus goes to the heading and the change is said.
   const head = useRef<HTMLHeadingElement>(null);
   const [said, setSaid] = useState('');
-  const done = () => {
+  // AFS-312: the form closes on Add schedule, Save or Cancel: the focus goes to the button that
+  // opened it (Add schedule, or the schedule's Change), not to the page's body.
+  const land = useFocusLanding();
+  const section = useRef<HTMLElement>(null);
+  const opener = (which: string) => () =>
+    section.current?.querySelector<HTMLButtonElement>(`[data-opens="${which}"]`);
+  const close = () => {
+    if (open) land(opener(open));
     setOpen(undefined);
+  };
+  const done = () => {
+    close();
     // AFS-210: a refusal before is over once a change is saved.
     setError(undefined);
     list.reload();
@@ -483,13 +494,13 @@ export function SchedulesSection({
     }
   };
   return (
-    <section className="panel" aria-labelledby="schedules">
+    <section className="panel" aria-labelledby="schedules" ref={section}>
       <div className="panel-head">
         <h2 id="schedules" ref={head} tabIndex={-1}>
           Schedules
         </h2>
         {mayManage && open !== 'new' && (
-          <button type="button" onClick={() => setOpen('new')}>
+          <button type="button" data-opens="new" onClick={() => setOpen('new')}>
             Add schedule
           </button>
         )}
@@ -498,13 +509,7 @@ export function SchedulesSection({
         {said}
       </p>
       {open === 'new' && (
-        <ScheduleForm
-          config={config}
-          form={form}
-          takes={takes}
-          onDone={done}
-          onCancel={() => setOpen(undefined)}
-        />
+        <ScheduleForm config={config} form={form} takes={takes} onDone={done} onCancel={close} />
       )}
       {error && (
         <p className="notice error" role="alert">
@@ -632,6 +637,7 @@ export function SchedulesSection({
               <button
                 type="button"
                 aria-label={`Change ${s.name}`}
+                data-opens={s.id}
                 onClick={() => {
                   setError(undefined);
                   setOpen(s.id);
@@ -676,7 +682,7 @@ export function SchedulesSection({
               takes={takes}
               editing={s}
               onDone={done}
-              onCancel={() => setOpen(undefined)}
+              onCancel={close}
             />
           )}
           {me.admin && open !== s.id && (

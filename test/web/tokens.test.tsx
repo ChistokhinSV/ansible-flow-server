@@ -176,4 +176,30 @@ describe('My account', () => {
     const note = screen.getByText('Revoked the token "laptop git": it no longer works.');
     await waitFor(() => expect(document.activeElement).toBe(note));
   });
+
+  it('AFS-312: revoking the token just made, before I have copied it, closes its box', async () => {
+    let have: unknown[] = [];
+    routes = {
+      'GET /tokens': () => ({ body: have }),
+      'GET /workspaces': () => ({ body: [] }),
+      'POST /tokens': () => {
+        have = [made];
+        return { status: 201, body: { ...made, token: 'afs_example-token' } };
+      },
+      'DELETE /tokens/t1': () => {
+        have = [];
+        return { status: 204 };
+      },
+    };
+    render(<Account me={omar} tab="tokens" />);
+    await screen.findByText('You have no token.');
+    fireEvent.click(screen.getByRole('button', { name: 'Make a token' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'laptop git' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Make token' }));
+    await screen.findByText('Copy the token now.');
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke laptop git' }));
+    await screen.findByText('Revoked the token "laptop git": it no longer works.');
+    expect(screen.queryByText('Copy the token now.')).toBeNull();
+    expect(document.body.textContent).not.toContain('afs_example-token');
+  });
 });

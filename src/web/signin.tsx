@@ -8,7 +8,17 @@ import { api } from './api';
 import { ask } from './confirm';
 import { DirectoriesSection } from './directories';
 import { followKey } from './flowFiles';
-import { Copyable, Field, Form, Loading, messageOf, PageHead, Time, useLoad } from './ui';
+import {
+  Copyable,
+  Field,
+  Form,
+  Loading,
+  messageOf,
+  PageHead,
+  Time,
+  useLoad,
+  useOpenerLanding,
+} from './ui';
 
 /** The sign-in page's provider buttons, and why the last sign-in failed (?error=). */
 export function ProviderButtons({ methods }: { methods: { data?: SignInMethods } }) {
@@ -314,6 +324,8 @@ export function SignInPage() {
   const [error, setError] = useState<string>();
   // AFS-307: why Administrators only was not set, said in the Passwords section.
   const [passwordsSaid, setPasswordsSaid] = useState<string>();
+  // AFS-312: after Add, Save, Cancel or Remove the focus goes back to a button of the section.
+  const landing = useOpenerLanding<HTMLElement>();
   const groupName = (id?: string) =>
     groups.data?.find((g) => g.id === id)?.name ?? 'a removed group';
   return (
@@ -324,12 +336,12 @@ export function SignInPage() {
           {error}
         </p>
       )}
-      <section className="panel" aria-labelledby="providers">
+      <section className="panel" aria-labelledby="providers" ref={landing.ref}>
         {/* AFS-144: each section's add button at its head, the same as Add a directory. */}
         <div className="section-head">
           <h2 id="providers">Providers</h2>
           {!editing && (
-            <button type="button" onClick={() => setEditing({ ...EMPTY })}>
+            <button type="button" data-opens="new" onClick={() => setEditing({ ...EMPTY })}>
               Add a provider
             </button>
           )}
@@ -338,10 +350,14 @@ export function SignInPage() {
           <ProviderForm
             draft={editing}
             groups={groups.data ?? []}
-            onCancel={() => setEditing(undefined)}
+            onCancel={() => {
+              setEditing(undefined);
+              landing.back(editing.id);
+            }}
             onDone={() => {
               setEditing(undefined);
               providers.reload();
+              landing.back(editing.id);
             }}
           />
         )}
@@ -383,11 +399,17 @@ export function SignInPage() {
             </dl>
             {note[p.id] && <p aria-live="polite">{note[p.id]}</p>}
             <div className="actions">
-              <button type="button" onClick={() => setEditing(draftOf(p))}>
+              <button
+                type="button"
+                data-opens={p.id}
+                aria-label={`Change ${p.name}`}
+                onClick={() => setEditing(draftOf(p))}
+              >
                 Change
               </button>
               <button
                 type="button"
+                aria-label={`Test ${p.name}`}
                 onClick={async () => {
                   setNote((n) => ({ ...n, [p.id]: 'Asking the provider…' }));
                   const t = await api
@@ -419,10 +441,12 @@ export function SignInPage() {
                   try {
                     await api.deleteOidcProvider(p.id);
                     providers.reload();
+                    landing.back();
                   } catch (e) {
                     setError(messageOf(e));
                   }
                 }}
+                aria-label={`Remove ${p.name}`}
               >
                 Remove
               </button>

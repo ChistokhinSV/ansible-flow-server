@@ -54,11 +54,20 @@ function isSelfSigned(certificate: X509Certificate): boolean {
   return certificate.subject === certificate.issuer && certificate.verify(certificate.publicKey);
 }
 
+/** AFS-312: a BEGIN CERTIFICATE block that does not read as one, in words. */
+const damaged = (i: number, of: number) =>
+  `${of > 1 ? `Certificate ${i + 1} of the text` : 'The certificate'} cannot be read: its PEM block is damaged (a line cut or changed while copying) or holds something other than a certificate`;
+
 /** What a certificate (the first of `pem`) says. Throws when `pem` holds no certificate. */
 export function describeCertificate(pem: string, now = new Date()): CertificateInfo {
   const all = certificatesOf(pem);
   if (all.length === 0) throw new Error('No certificate in the text (a PEM block is expected)');
-  const certificate = new X509Certificate(all[0] as string);
+  let certificate: X509Certificate;
+  try {
+    certificate = new X509Certificate(all[0] as string);
+  } catch {
+    throw new Error(damaged(0, all.length));
+  }
   return {
     subject: oneLine(certificate.subject),
     issuer: oneLine(certificate.issuer),
@@ -163,11 +172,15 @@ export function certificateProblems(pair: KeyAndCertificate, options: CheckOptio
   const now = options.now ?? new Date();
   const all = certificatesOf(pair.certificate);
   if (all.length === 0) return ['The certificate is not PEM text: no BEGIN CERTIFICATE block'];
-  let chain: X509Certificate[];
-  try {
-    chain = all.map((pem) => new X509Certificate(pem));
-  } catch (e) {
-    return [`The certificate cannot be read: ${(e as Error).message}`];
+  const chain: X509Certificate[] = [];
+  for (const [i, pem] of all.entries()) {
+    try {
+      chain.push(new X509Certificate(pem));
+    } catch {
+      // AFS-312: OpenSSL's own words ("error:04800064:PEM routines::bad base64 decode") say
+      // nothing to the person who pasted it.
+      return [damaged(i, all.length)];
+    }
   }
   const leaf = chain[0] as X509Certificate;
   const problems: string[] = [];

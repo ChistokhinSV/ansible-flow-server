@@ -14,7 +14,24 @@ import { SealError } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
 import { createSink, deleteSink, getSink, listSinks, StreamError, updateSink } from './store';
 import type { Streamer } from './streamer';
-import { SINK_TYPES, type SinkInput, SYSLOG_TRANSPORTS } from './types';
+import { SINK_TYPES, type Sink, type SinkInput, SYSLOG_TRANSPORTS } from './types';
+
+/**
+ * AFS-312: where a destination sends, for its audit entries: a syslog receiver's host:port, an
+ * OTLP endpoint without any user or password in it. Who sends the audit log elsewhere is seen.
+ */
+export function receiverOf(sink: Pick<Sink, 'syslog' | 'otlp'>): string {
+  if (sink.syslog) return `${sink.syslog.host}:${sink.syslog.port}`;
+  const endpoint = sink.otlp?.endpoint ?? '';
+  try {
+    const url = new URL(endpoint);
+    url.username = '';
+    url.password = '';
+    return `${url.origin}${url.pathname === '/' ? '' : url.pathname}`;
+  } catch {
+    return '';
+  }
+}
 
 export interface StreamDeps {
   db: Kysely<Schema>;
@@ -135,6 +152,8 @@ export function registerStreams(app: FastifyInstance, deps: StreamDeps): void {
       if (!inSession(request, reply, true)) return reply;
       const made = await createSink(db, key, request.body);
       deps.streamer?.wake();
+      const to = receiverOf(made);
+      if (to) request.auditDetail = { to };
       return reply.code(201).send(made);
     }),
   );
@@ -150,7 +169,16 @@ export function registerStreams(app: FastifyInstance, deps: StreamDeps): void {
       const changed = await updateSink(db, key, request.params.id, request.body);
       if (changed) deps.streamer?.changed(request.params.id);
       // AFS-307: the audit entry names what really changed, not every field the form sent.
-      if (changed) request.auditDetail = { changed: changedKeys(request.body, before, changed) };
+      if (changed) {
+        // AFS-312: and where it sends now, with where it sent before when that moved.
+        const to = receiverOf(changed);
+        const from = before ? receiverOf(before) : '';
+        request.auditDetail = {
+          changed: changedKeys(request.body, before, changed),
+          ...(to ? { to } : {}),
+          ...(from && from !== to ? { from } : {}),
+        };
+      }
       return changed ?? missing(reply);
     }),
   );

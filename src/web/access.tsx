@@ -848,6 +848,10 @@ export function WorkspaceAccess({
                   {projects.data?.map((p) => (
                     <option key={p.id} value={p.id}>
                       a flow of the project {p.name}
+                      {/* AFS-312: projects of one name are told apart by their keys. */}
+                      {projects.data?.some((o) => o.id !== p.id && o.name === p.name)
+                        ? ` (${p.key})`
+                        : ''}
                     </option>
                   ))}
                 </select>

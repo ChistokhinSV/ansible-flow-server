@@ -72,6 +72,7 @@ Code extension, scripts and [MCP agents](api-and-mcp.md#agents-mcp) authenticate
 - Send as `Authorization: Bearer <token>` or as the HTTP Basic password for Git.
 - Tokens are shown **once** (stored hashed): after **Make token** the focus is on the new token,
   after **I have copied it** on **Make a token**, and after **Revoke** on the note that says so.
+  Revoking the token just made, before **I have copied it**, closes its box too.
   They expire in 90 days by default (up to 365 days), stop
   immediately when revoked or when their owner is disabled, and cannot create/revoke tokens or
   change passwords (those require an interactive session).

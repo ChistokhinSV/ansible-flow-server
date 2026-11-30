@@ -27,7 +27,9 @@ on a Linux service):
 ## Rules and security notes
 
 - **Live reload and validation**: the server verifies key match, validity dates, chain order and
-  `AFS_PUBLIC_URL` hostname before activating a certificate with zero downtime. PFX passphrases are
+  `AFS_PUBLIC_URL` hostname before activating a certificate with zero downtime. A pasted PEM block
+  that does not read as a certificate (a line cut or changed while copying) is refused in words,
+  naming which certificate of the text it is. PFX passphrases are
   read from `--passphrase-file` (never command-line arguments) and discarded immediately.
 - **Sealed private keys**: private keys in `<data>/tls` (`*.sealed`) are encrypted with the
   [master key](credentials.md#the-master-key) and re-sealed on `secrets rotate`. **This protects a

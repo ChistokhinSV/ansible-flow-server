@@ -550,7 +550,8 @@ export function DebugWorkbench({
       }
       data-workbench
     >
-      {active && (phone ? debug && tools : !debug && toolbar) && (
+      {/* AFS-312: a phone shows the toolbar of a run that is not debugged too (its Stop). */}
+      {active && (debug ? phone && tools : toolbar) && (
         <div className="wb-bar">{debug ? debugBar : toolbar}</div>
       )}
       {active && phone && (

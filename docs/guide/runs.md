@@ -100,7 +100,9 @@ Queued runs execute up to `AFS_MAX_RUNS` (default `4`) across the server and
   [Host keys of the hosts a run manages](credentials.md#host-keys-of-the-hosts-a-run-manages).
 - **Stop**: cancels a queued run at once, and stops a running flow immediately on the worker (or at
   the worker's next lease heartbeat), recording who stopped it and during which step. Runs exceeding
-  `AFS_RUN_TIMEOUT_MINUTES` (`240`) stop automatically.
+  `AFS_RUN_TIMEOUT_MINUTES` (`240`) stop automatically. Stop sits in the bar above the run's canvas
+  at every width; on a phone (860 px wide or less) it is the red square icon in that bar. A real
+  run asks first; once pressed, it reads "Stopping" until the run ends.
 
 ### How each host went
 
@@ -115,7 +117,7 @@ Each host of a run that ended gets one line:
 | `sw-edge-07: not approved at Change approval`            | Its approval was rejected (or `not decided in time` when nobody decided)                 |
 | `fw-01: unreachable`                                     | Ansible could not reach it                                                               |
 | `fw-02: not reached`                                     | The run never got to it (a host named for the run, which ended first)                    |
-| `sw-edge-06: stopped at Validate`                        | The run was stopped before the host reached an end                                       |
+| `sw-edge-06: stopped at Validate`                        | The run was stopped before the host reached an end (at an approval: where it waited)     |
 
 - **Put back as it was** is said only when the flow marks the step as a rollback (`purpose:
   rollback`, or `handler: rollback` in older flows) and the host went well there, whatever end it
