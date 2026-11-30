@@ -416,6 +416,15 @@ export interface PreviewInput {
   until: number;
   /** AFS-308: the inventories the project's launch configurations run with. */
   used?: readonly string[];
+  /** AFS-313: the project's launch configuration names, so the preview names what Import makes. */
+  configNames?: readonly string[];
+}
+
+/** `base`, or `base 2`, `base 3` … : the first launch configuration name that is free. */
+export function nextConfigName(base: string, taken: ReadonlySet<string>): string {
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
+  return name;
 }
 
 /** Reads the templates and makes each one's flow, mappings and schedules for the preview. */
@@ -429,6 +438,7 @@ export async function previewItems(
   const items: KeptItem[] = [];
   const notRead: string[] = [];
   const failed: string[] = [];
+  const configNames = new Set(p.configNames ?? []);
   for (const t of p.templates) {
     const label = t.name ?? `${t.kind} template ${t.id}`;
     if (Date.now() > p.until) {
@@ -473,7 +483,7 @@ export async function previewItems(
         missing: [...new Set(missing)],
       },
       notes: [...made.notes, ...settings.notes].slice(0, 40),
-      config: { name: src.name, mode: 'check' },
+      config: { name: nextConfigName(src.name, configNames), mode: 'check' },
       ...(settings.inventory
         ? {
             inventory: {
@@ -498,6 +508,7 @@ export async function previewItems(
       text: made.text,
       values: settings.extraVars,
     };
+    configNames.add(item.config.name);
     const before = p.earlier.get(templateKey(item));
     if (before) item.before = before;
     items.push(item);

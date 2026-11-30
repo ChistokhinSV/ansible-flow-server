@@ -50,6 +50,7 @@ import {
   PageHead,
   ProjectName,
   Tabs,
+  useFocusLanding,
   useLoad,
   WorkspaceName,
 } from './ui';
@@ -188,7 +189,21 @@ export function InventoryPage({
     setSaid(undefined);
     update({ base: set.base ?? data?.commit, ops: [...set.ops, ...ops] });
   };
-  const takeBack = (i: number) => update({ ...set, ops: set.ops.filter((_, j) => j !== i) });
+  // AFS-313: a control that goes with what it did (the Save form, Discard's bar, Take back's
+  // notice) leaves the focus on the change bar, else on the tree, not on the page's body.
+  const land = useFocusLanding();
+  const toBar = () =>
+    land(
+      () =>
+        document.querySelector<HTMLElement>('.inv-bar-actions .primary:not(:disabled)') ??
+        document.querySelector<HTMLElement>('.inv-bar-actions button:not(:disabled)') ??
+        document.querySelector<HTMLElement>('.inv-tree .inv-row.selected') ??
+        document.querySelector<HTMLElement>('.inv-tree .inv-row'),
+    );
+  const takeBack = (i: number) => {
+    update({ ...set, ops: set.ops.filter((_, j) => j !== i) });
+    toBar();
+  };
   // AFS-302: changes with a secret value are not in browser storage: the page says they go.
   const inMemory = set.ops.filter(isSecretOp).length;
   useUnsaved(set.ops.length > 0, `/w/${workspace}/${key}/inventory`);
@@ -215,7 +230,7 @@ export function InventoryPage({
           setPreview(p);
           setRefused(undefined);
         },
-        (e) => live && setRefused(messageOf(e)),
+        (e) => live && setRefused(refusalWords(messageOf(e))),
       );
     return () => {
       live = false;
@@ -365,11 +380,12 @@ export function InventoryPage({
       setReview(false);
       setMessage('');
       setSaid({ ok: `Saved to ${done.branch} as ${done.commit.slice(0, 12)}.` });
+      toBar();
       found.reload();
       view.reload();
     } catch (e) {
       setSaid({
-        error: messageOf(e),
+        error: refusalWords(messageOf(e)),
         ...(e instanceof ApiError && e.details.files ? { files: e.details.files } : {}),
       });
     }
@@ -626,6 +642,7 @@ export function InventoryPage({
                     if (e.key === 'Escape' && !busy) {
                       e.preventDefault();
                       setSaving(false);
+                      toBar();
                     }
                   }}
                 >
@@ -642,7 +659,14 @@ export function InventoryPage({
                   <button type="submit" className="primary" disabled={busy || !!refused}>
                     {busy ? 'Saving…' : `Save to ${data.branch}`}
                   </button>
-                  <button type="button" onClick={() => setSaving(false)} disabled={busy}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaving(false);
+                      toBar();
+                    }}
+                    disabled={busy}
+                  >
                     Cancel
                   </button>
                 </form>
@@ -661,6 +685,7 @@ export function InventoryPage({
                         return;
                       update({ ops: [] });
                       setReview(false);
+                      toBar();
                     }}
                   >
                     Discard
@@ -1409,6 +1434,7 @@ function Variables({
         (form?.kind === 'add-var' ? (
           <AddVariable
             isHost={!!host}
+            ini={iniFile(inventory)}
             onCancel={() => setForm(undefined)}
             onAdd={(key, value, where) =>
               onOps([{ op: 'set_var', ...target, key, value, ...(where ? { where } : {}) }])
@@ -1717,12 +1743,28 @@ function ReplaceSecret({
   );
 }
 
+/** AFS-313: an inventory file in INI (not YAML, not a folder): its lines hold simple values. */
+export const iniFile = (inventory: string): boolean =>
+  !!inventory && !inventory.endsWith('/') && !/\.ya?ml$/i.test(inventory);
+
+/**
+ * AFS-313: the person's words for a refusal of the change set. The server names the op by its
+ * place and name for the agents that send them ("op 1 (set_var): …"); the page sent the change
+ * set itself, so the words start at the reason.
+ */
+export function refusalWords(message: string): string {
+  const rest = message.replace(/^op \d+ \([a-z_]+\)[^:]*:\s*/, '');
+  return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : message;
+}
+
 function AddVariable({
   isHost,
+  ini,
   onCancel,
   onAdd,
 }: {
   isHost: boolean;
+  ini: boolean;
   onCancel(): void;
   onAdd(key: string, value: unknown, where?: 'file' | 'inventory'): void;
 }) {
@@ -1730,14 +1772,24 @@ function AddVariable({
   const [value, setValue] = useState('');
   const [where, setWhere] = useState<'' | 'file' | 'inventory'>('');
   // AFS-302: a name Ansible refuses is said here, not by the server's refusal of the change set.
+  const parsed = parseValue(value);
+  // AFS-313: an INI line holds simple values: a list or mapping "next to the others" goes to
+  // host_vars/ or group_vars/ instead of being refused when the change set is saved.
+  const nested = ini && parsed !== null && typeof parsed === 'object';
+  const varsDir = isHost ? 'host_vars/' : 'group_vars/';
   const problem = key.trim() ? varNameProblem(key.trim()) : undefined;
+  const lineProblem =
+    nested && where === 'inventory'
+      ? `An INI inventory line holds simple values: put a list or mapping in ${varsDir}`
+      : undefined;
   return (
     <form
       className="inv-form"
       aria-label="Add variable"
       onSubmit={(e) => {
         e.preventDefault();
-        if (key.trim() && !problem) onAdd(key.trim(), parseValue(value), where || undefined);
+        if (key.trim() && !problem && !lineProblem)
+          onAdd(key.trim(), parsed, where || (nested ? 'file' : undefined));
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') onCancel();
@@ -1771,7 +1823,11 @@ function AddVariable({
           <option value="inventory">the inventory file</option>
         </select>
       </label>
-      <button type="submit" className="primary" disabled={!key.trim() || !!problem}>
+      <button
+        type="submit"
+        className="primary"
+        disabled={!key.trim() || !!problem || !!lineProblem}
+      >
         Add
       </button>
       <button type="button" onClick={onCancel}>
@@ -1781,6 +1837,18 @@ function AddVariable({
         <p id="inv-var-problem" className="bad-text small inv-form-note" role="alert">
           {problem}.
         </p>
+      )}
+      {lineProblem ? (
+        <p className="bad-text small inv-form-note" role="alert">
+          {lineProblem}.
+        </p>
+      ) : (
+        nested &&
+        !where && (
+          <p className="muted small inv-form-note">
+            A list or mapping goes to {varsDir}: an INI inventory line holds simple values.
+          </p>
+        )
       )}
     </form>
   );

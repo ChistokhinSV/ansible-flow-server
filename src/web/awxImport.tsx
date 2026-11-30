@@ -4,8 +4,9 @@
 // template's flow, configuration, inventory and credentials mapped, start values, image,
 // schedules made off, notes; the new branch) and Result (the branch and commit, what was made,
 // what is left, Check run on each configuration).
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { draftReasons } from '../server/awx/draftWords';
+import { refProblem } from '../server/projects/refName';
 import { atLeast, useProjectAccess } from './access';
 import { api, call, type User } from './api';
 import { firstCheckOffer } from './firstCheck';
@@ -17,6 +18,7 @@ import {
   PageHead,
   ProjectName,
   Scroll,
+  useFocusLanding,
   useLoad,
   WorkspaceName,
 } from './ui';
@@ -146,6 +148,29 @@ export function inventoryChoices(
 /** No choice made yet ('') is ansible.cfg's inventory, when it names one. */
 export const inventoryValue = (picked: string, cfg: string | undefined) => picked || cfg || '';
 
+/**
+ * AFS-313: the AWX inventories left with no pick while ansible.cfg names none: their
+ * configurations would run with no inventory. `pickable` when the repository has one to pick
+ * (Import waits for it), else the repository has none (Import goes on, and says so).
+ */
+export function unpickedInventories(
+  items: readonly Pick<PreviewItem, 'inventory'>[],
+  picked: Record<string, string>,
+  repo: { inventories: readonly string[]; cfgInventory?: string } | undefined,
+): { awx: string[]; pickable: boolean } {
+  if (!repo || repo.cfgInventory) return { awx: [], pickable: false };
+  const awx = [
+    ...new Set(
+      items.flatMap((i) =>
+        i.inventory && !inventoryValue(picked[i.inventory.awx] ?? '', undefined)
+          ? [i.inventory.awx]
+          : [],
+      ),
+    ),
+  ];
+  return { awx, pickable: repo.inventories.length > 0 };
+}
+
 /** The step bar: done steps go back, the current one is marked. */
 function StepBar({ at, onGo }: { at: number; onGo: (step: number) => void }) {
   return (
@@ -214,6 +239,9 @@ export function AwxImportPage({
   const [done, setDone] = useState<Imported>();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
+  // AFS-313: a refused step leaves its button disabled while asking: the focus goes to the words.
+  const problemRef = useRef<HTMLParagraphElement>(null);
+  const land = useFocusLanding();
   const repo = useLoad(
     async () =>
       project && step >= 2 ? await firstCheckOffer(project.id).catch(() => undefined) : undefined,
@@ -228,6 +256,12 @@ export function AwxImportPage({
     [project?.id, step === 2],
   ).data;
   const branchTaken = !!branches?.includes(branch.trim());
+  // AFS-313: a name git would refuse is said under the field, before Import.
+  const branchBad = branch.trim() ? refProblem(branch.trim()) : undefined;
+  const unpicked = preview
+    ? unpickedInventories(preview.items, inventories, repo)
+    : { awx: [], pickable: false };
+  const waitsForPick = unpicked.pickable && unpicked.awx.length > 0;
   const credentialId = credential || creds.data?.[0]?.id || '';
   const base = `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(key)}`;
 
@@ -238,6 +272,7 @@ export function AwxImportPage({
       await what();
     } catch (e) {
       setProblem(messageOf(e));
+      land(() => problemRef.current);
     } finally {
       setBusy(false);
     }
@@ -615,18 +650,24 @@ export function AwxImportPage({
               value={branch}
               maxLength={255}
               onChange={(e) => setBranch(e.target.value)}
-              aria-invalid={branchTaken}
-              aria-describedby={branchTaken ? `${id}-branch-taken` : undefined}
+              aria-invalid={branchTaken || !!branchBad}
+              aria-describedby={branchTaken || branchBad ? `${id}-branch-taken` : undefined}
             />
             <small className="muted">
               made from <strong>{preview.base?.branch ?? project.gitRef}</strong>; configurations
               point at it until it is merged
             </small>
           </div>
-          {branchTaken && (
+          {branchTaken ? (
             <p className="bad-text small" id={`${id}-branch-taken`} role="alert">
               There is a branch {branch.trim()} already: give the import another name.
             </p>
+          ) : (
+            branchBad && (
+              <p className="bad-text small" id={`${id}-branch-taken`} role="alert">
+                {branchBad}.
+              </p>
+            )
           )}
         </div>
         {(preview.notRead?.length || preview.failed?.length) && (
@@ -674,6 +715,8 @@ export function AwxImportPage({
                     <span>AWX “{item.inventory.awx}” →</span>
                     <select
                       id={`${id}-inv-${index}`}
+                      aria-invalid={unpicked.pickable && unpicked.awx.includes(item.inventory.awx)}
+                      aria-describedby={`${id}-inv-why-${index}`}
                       value={inventoryValue(
                         inventories[item.inventory.awx] ?? '',
                         repo?.cfgInventory,
@@ -696,7 +739,20 @@ export function AwxImportPage({
                         </option>
                       ))}
                     </select>
-                    <small className="muted">{item.inventory.why}</small>
+                    {unpicked.awx.includes(item.inventory.awx) ? (
+                      <small
+                        className={unpicked.pickable ? 'bad-text' : 'warn-text'}
+                        id={`${id}-inv-why-${index}`}
+                      >
+                        {unpicked.pickable
+                          ? 'Pick one: no ansible.cfg names an inventory, so the configuration would run with none'
+                          : 'The repository has no inventory: the configuration is made without one, and Left to do says so'}
+                      </small>
+                    ) : (
+                      <small className="muted" id={`${id}-inv-why-${index}`}>
+                        {item.inventory.why}
+                      </small>
+                    )}
                   </dd>
                 </>
               )}
@@ -816,6 +872,12 @@ export function AwxImportPage({
               ))}
           </article>
         ))}
+        {waitsForPick && (
+          <p className="notice warn" id={`${id}-import-waits`}>
+            Import waits for an inventory for AWX {unpicked.awx.map((a) => `“${a}”`).join(', ')}: no
+            ansible.cfg in the repository names one.
+          </p>
+        )}
         <div className="awx-buttons">
           <button type="button" onClick={() => setStep(1)}>
             Back
@@ -823,7 +885,8 @@ export function AwxImportPage({
           <button
             type="button"
             className="primary"
-            disabled={busy || !branch.trim() || branchTaken}
+            disabled={busy || !branch.trim() || branchTaken || !!branchBad || waitsForPick}
+            aria-describedby={waitsForPick ? `${id}-import-waits` : undefined}
             onClick={() => void runImport()}
             data-awx-import
           >
@@ -914,7 +977,7 @@ export function AwxImportPage({
       />
       <StepBar at={step} onGo={setStep} />
       {problem && (
-        <p className="notice error" role="alert">
+        <p className="notice error" role="alert" ref={problemRef} tabIndex={-1}>
           {problem}
         </p>
       )}

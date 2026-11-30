@@ -7,7 +7,7 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Planned, SavedToLibrary } from '../server/library/save';
 import { ApiError, api, apiCall, type Draft } from './api';
 import { Link } from './router';
-import { Loading, messageOf, useLoad } from './ui';
+import { Loading, messageOf, useFocusLanding, useLoad } from './ui';
 
 export const saveToLibraryApi = {
   preview: (draft: string, body: { node: string; library: string; key?: string; name?: string }) =>
@@ -110,6 +110,18 @@ export function SaveToLibrary({
   const [taken, setTaken] = useState(false);
   const [busy, setBusy] = useState(false);
   const keyField = useRef<HTMLInputElement>(null);
+  // AFS-313: the dialog stays open while its screen changes (the form, "already has"): the
+  // button pressed goes with the screen, so the focus lands on the new screen's first choice.
+  const renameButton = useRef<HTMLButtonElement>(null);
+  const land = useFocusLanding();
+  const showTaken = () => {
+    setTaken(true);
+    land(() => renameButton.current);
+  };
+  const backToForm = () => {
+    setTaken(false);
+    land(() => keyField.current);
+  };
   const first = writable[0];
   useEffect(() => {
     if (!library && first) setLibrary(`${first.workspace}/${first.project}`);
@@ -175,7 +187,7 @@ export function SaveToLibrary({
         </>,
       );
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) setTaken(true);
+      if (e instanceof ApiError && e.status === 409) showTaken();
       else setRefused(messageOf(e));
       setBusy(false);
     }
@@ -199,10 +211,7 @@ export function SaveToLibrary({
     );
   if (taken && preview?.taken)
     return (
-      <Dialog
-        label={`${preview.library} already has ${preview.key}`}
-        onClose={() => setTaken(false)}
-      >
+      <Dialog label={`${preview.library} already has ${preview.key}`} onClose={backToForm}>
         <h2>
           {preview.library.split('/')[1]} already has {preview.key}
         </h2>
@@ -221,17 +230,10 @@ export function SaveToLibrary({
           </p>
         )}
         <p className="confirm-actions lib-actions">
-          <button type="button" onClick={() => setTaken(false)} disabled={busy}>
+          <button type="button" onClick={backToForm} disabled={busy}>
             Back
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTaken(false);
-              setTimeout(() => keyField.current?.focus(), 0);
-            }}
-            disabled={busy}
-          >
+          <button type="button" ref={renameButton} onClick={backToForm} disabled={busy}>
             Rename
           </button>
           <button type="button" className="primary" onClick={() => void save(true)} disabled={busy}>
@@ -248,7 +250,7 @@ export function SaveToLibrary({
         className="lib-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (preview?.taken) setTaken(true);
+          if (preview?.taken) showTaken();
           else void save(false);
         }}
       >

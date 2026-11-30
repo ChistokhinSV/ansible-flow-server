@@ -81,7 +81,10 @@ With `rw` on the workspace:
   number, `true` a yes or no, `[a, b]` a list, `{k: v}` a map, anything else text.
 - **Add variable**: its name, its value and where it goes. "Next to the others" puts it where the
   host's or group's variables are written, else in `host_vars/` for a host and in the inventory file
-  for a group. You can pick `host_vars/` (or `group_vars/`) or the inventory file instead.
+  for a group. You can pick `host_vars/` (or `group_vars/`) or the inventory file instead. An INI
+  inventory line holds simple values only: in an INI inventory a list or map "next to the others"
+  goes to `host_vars/` (or `group_vars/`), and the form says so; with the inventory file picked,
+  the form says why and **Add** waits.
 - The **×** on a variable's row removes it.
 
 A name Ansible refuses ("bad name!"), or a host or group the inventory has already, is said under
@@ -107,8 +110,10 @@ The bar at the foot of the window says how many changes there are:
   masked there too.
 - **Save…** (or Ctrl+S) asks for a message, prefilled from the changes ("Inventory: added sw-edge-03
   to edge; set ntp_server for edge in inventories/lab.yml"), and makes one commit on the branch, with
-  you as its author. Escape closes it.
-- **Discard** drops the change set, after asking.
+  you as its author. Escape closes it, and the focus goes back to **Save…**.
+- **Discard** drops the change set, after asking; the focus goes to the tree.
+
+After **Take back the last change**, the focus is on the bar (or on the tree when no change is left).
 
 From the keyboard, the tree moves as a tree view: the Up and Down arrows go from row to row, Home
 and End to the first and last, Right unfolds a group and Left folds it (or goes to its group). After

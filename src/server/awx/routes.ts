@@ -24,7 +24,7 @@ import { recordAudit } from '../audit/store';
 import { signedIn } from '../auth/guards';
 import type { SessionUser } from '../auth/sessions';
 import { awxApi, awxReader, StartFromError } from '../drafts/startFrom';
-import { commitNew, credentialsOf, environmentsOf } from '../firstCheck/repo';
+import { commitNew, credentialsOf, environmentsOf, repoInventories } from '../firstCheck/repo';
 import { usedInventories } from '../inventory/found';
 import { LaunchConfigs, LaunchError } from '../launch/configs';
 import type { PrepareDeps } from '../launch/prepare';
@@ -45,6 +45,7 @@ import {
   listImports,
   MAX_TEMPLATES,
   markImported,
+  nextConfigName,
   PREVIEW_KEEP_MS,
   previewItems,
   savePreview,
@@ -405,6 +406,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
           earlier: await earlierImports(db, project.id),
           until,
           used: (await usedInventories(db, project.id)).map((u) => u.path),
+          configNames: (await configs.list(project.id)).map((c) => c.name),
         });
         if (!read.items.length)
           throw new StartFromError(
@@ -520,6 +522,31 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
             'refused',
             `${branch} is the project's branch: an import goes to a new branch`,
           );
+        // AFS-313: a configuration without an inventory runs with what ansible.cfg names; with no
+        // ansible.cfg inventory it would run with none, so an inventory is picked before anything
+        // is made. A repository with no inventory at all is imported, and Left to do says so.
+        const base = await git.resolve(project.id, project.gitRef).catch(() => undefined);
+        const repoInv = base
+          ? await repoInventories(
+              git,
+              project.id,
+              base,
+              (await usedInventories(db, project.id)).map((u) => u.path),
+            )
+          : { paths: [] as string[] };
+        const noInventory = new Set<KeptItem>();
+        if (!repoInv.cfg)
+          for (const item of items) {
+            if (!item.inventory) continue;
+            const chosen = body.inventories?.[item.inventory.awx] ?? item.inventory.suggested ?? '';
+            if (chosen) continue;
+            if (repoInv.paths.length)
+              throw new StartFromError(
+                'refused',
+                `Pick an inventory for ${item.name} (AWX "${item.inventory.awx}"): the repository has no ansible.cfg that names one, so its configuration would run with none`,
+              );
+            noInventory.add(item);
+          }
         // The workspace's credentials a mapping may name.
         const own = new Map((await credentialsOf(db, project.workspace)).map((c) => [c.id, c]));
         for (const id of Object.values(body.credentials ?? {}))
@@ -568,8 +595,14 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
             left.push(
               `${item.name}: extra variables that are not inputs of the flow were left out: ${unused.join(', ')}`,
             );
-          let name = item.config.name;
-          for (let n = 2; names.has(name); n++) name = `${item.config.name} ${n}`;
+          // The preview named a free name; one taken since gets the next free name after AWX's.
+          const name = names.has(item.config.name)
+            ? nextConfigName(item.name, names)
+            : item.config.name;
+          if (noInventory.has(item))
+            left.push(
+              `${item.name}: its launch configuration has no inventory, as the repository has none: add one to the repository and set it on the configuration`,
+            );
           const inventory = item.inventory
             ? (body.inventories?.[item.inventory.awx] ?? item.inventory.suggested ?? '')
             : '';

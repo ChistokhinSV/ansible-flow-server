@@ -181,7 +181,12 @@ export async function planLibrarySave(
       };
     }
   }
-  const made = libraryFlowFromSubflow(doc, sub.node.id, { key, name, owner: by.login });
+  // AFS-313: the library lists its subflows by title: the Name given titles the subflow too, so
+  // saves of one subflow under other names are told apart there (not only the library flow).
+  const named = structuredClone(doc);
+  const namedSub = subflowIn(named, ask.node).node;
+  namedSub.title = name;
+  const made = libraryFlowFromSubflow(named, sub.node.id, { key, name, owner: by.login });
   const version = taken ? taken.version + 1 : 1;
   const text = version === 1 ? made.text : withVersion(made.text, version);
   const has = (path: string) =>

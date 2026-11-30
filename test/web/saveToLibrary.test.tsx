@@ -112,9 +112,19 @@ describe('Save to Library', () => {
     // The key is taken in that library: Save asks first.
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Backup and verify!' } });
     await waitFor(() => expect(screen.getByText(/net-library has version 3/)).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: 'Save to library' }));
+    const saveButton = screen.getByRole('button', { name: 'Save to library' });
+    saveButton.focus();
+    fireEvent.click(saveButton);
     expect(await screen.findByText('net-library already has backup-verify')).toBeTruthy();
     expect(screen.getByText(/saved by Dana Whitfield on 2026-11-02/)).toBeTruthy();
+    // AFS-313: the screen changed under the focus: it lands on Rename, not on the page's body.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename' })),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Key')));
+    fireEvent.click(screen.getByRole('button', { name: 'Save to library' }));
+    expect(await screen.findByText('net-library already has backup-verify')).toBeTruthy();
     expect(saves()).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Replace (version 4)' }));
     await waitFor(() => expect(done).toBeTruthy());
