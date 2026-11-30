@@ -647,6 +647,37 @@ describe('a run', () => {
     });
   });
 
+  it('fails when Ansible ended with 0 before hosts that failed reached an end (AFS-301)', async () => {
+    // A role a step includes is not found: the step's rescue routes the host on through a wired
+    // fail port (to a rollback), then Ansible gives up on the playbook and ends with 0. No later
+    // play runs, the outcome play neither: the host is at no end of the flow.
+    const doc = parseYaml(HELLO) as FlowDocument;
+    const id = (key: string) => doc.nodes.find((n) => n.key === key)?.id as string;
+    const msg = "The role 'motd' was not found";
+    const summary = {
+      nodes: { [id('ping')]: { ok_hosts: ['fw-edge-01'] } },
+      outcome: {},
+      failures: [],
+      unreachable: [],
+      hosts: ['fw-edge-01'],
+      stoppedEarly: false,
+      problems: {
+        [id('facts')]: { 'fw-edge-01': { task: '[facts] Apply role', status: 'failed', msg } },
+      },
+    };
+    const { ex } = executor(async () => ({ rc: 0, summary }) as never);
+    const run = await launch();
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    expect(await queue.get(run.id)).toMatchObject({
+      state: 'failed',
+      error:
+        '1 of 1 host failed at Read a few facts: Ansible ended the run before it reached an end of the flow',
+      hosts: { total: 1, failed: 1 },
+    });
+  });
+
   it('stops when someone cancels it, when it takes too long, and when the server stops', async () => {
     /** Ansible that runs until it is stopped. */
     const forever: Fake = (request) =>

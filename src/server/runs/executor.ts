@@ -60,6 +60,7 @@ import { type KeptOp, keepDebug } from './debugStore';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
 import { runLimit, withLimit } from './limit';
+import { failStranded, strandedHosts } from './outcomes';
 import { type InventoryAnswer, InventoryProbes, type InventoryQuestion } from './probes';
 import { type Job, type Outcome, pausedGone, type RunQueue, type StepRecord } from './queue';
 import { pullWithSignIn } from './registry';
@@ -1106,6 +1107,21 @@ export class Executor implements Stepper {
         // to an open port keeps the host out of the outcome play): the hosts say how it went.
         if (view.state === 'done' && view.rc === 0 && !view.error && hostsFailed(view))
           return await finish('failed', failedWhy(view, steps, undefined), view);
+        // AFS-301: Ansible ended with 0 after it gave up on the playbook (a role not found): hosts
+        // that failed at a step and reached no end did not go well, and the run did not either.
+        const stranded =
+          view.state === 'done' && view.rc === 0 && !view.error && view.summary
+            ? strandedHosts(doc, view.summary)
+            : [];
+        if (view.summary && stranded.length) {
+          const marked: RunView = { ...view, summary: failStranded(view.summary, stranded) };
+          const they = stranded.length === 1 ? 'it' : 'they';
+          return await finish(
+            'failed',
+            `${failedWhy(marked, steps, undefined)}: Ansible ended the run before ${they} reached an end of the flow`,
+            marked,
+          );
+        }
         // Without events nothing says what the flow did: that is not a success, whatever the code.
         if (view.state === 'done' && view.rc === 0 && !view.error)
           return await finish('succeeded', undefined, view);
