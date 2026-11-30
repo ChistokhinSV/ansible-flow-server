@@ -30,6 +30,13 @@ Carries Ansible Flow Designer 1.3.0-rc.1.
 
 ### Fixed
 
+- Inventory tab: a secret value typed into a change set (a replaced value, a variable whose name looks like a secret, or a map with such a key) is no longer kept in the browser's storage. It stays on the page only, and the bar says so; secret values a change set kept before are dropped. Signing out forgets the change sets this browser keeps, the Files tab's too.
+- Inventory tab: a host or group name Ansible refuses, or one already there, is said under the form and no longer joins the change set (only Discard got out of it). Rename and a new variable's name are checked the same way. Review lists each change with **Take back**, also when the server refused one, and the refusal offers **Take back the last change**.
+- Inventory tab: Ctrl+S opens Save and Escape closes it; the arrow keys, Home and End move in the group tree; after Add host or Add group the focus is on what was added; a host or group the change set adds is tagged new, not changed. The read-only notice no longer doubles its brackets, the Add host example names a host the inventory does not have, and the fold button of the `all` group no longer reads as "Fold all".
+- Import from AWX: a step whose playbook (or a role its playbook names) is not in the repository is a draft in the flow file and counted as one; the preview's counts and the result's "Left to do" say so for each template, each line once.
+- Import from AWX: on a phone the templates are blocks, with no sideways box and no empty column; the column says a workflow's nodes in AWX, not steps. The inventory picker lists the one `ansible.cfg` names once, and the launch configuration names it.
+- The Inventory tab names the workspace and counts the branches as the project's other tabs do, and the Branches, Runs, History and Settings tabs end the page's trail with their own name.
+- The library lists each subflow at the commit that last changed its flow, not at the project's newest commit: saving one flow to the library no longer makes every entry show the new commit.
 - A link that gave a group to an action input that takes one host said only that the group was too many hosts, and kept it in the field; it now says "Switch takes one host; edge is a group of 12", and the field starts empty for the person to pick one.
 - The inbox's count never went down: a failed run stayed in "Needs you" for 7 days unless its launch configuration ran again, and a draft or the certificate notice stayed until saved or replaced. Items marked read now leave it.
 - On a run's page and an action's settings page, the menu's workspace switcher showed the first workspace instead of the one the run or action belongs to; it shows theirs, as the breadcrumb does.

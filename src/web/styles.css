@@ -7201,6 +7201,11 @@ button.awx-step.done:hover {
 .awx-before {
   margin-left: 8px;
 }
+.awx-pick-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 .awx-branch {
   display: flex;
   flex-direction: column;

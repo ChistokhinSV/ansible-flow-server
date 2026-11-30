@@ -15,6 +15,7 @@ import {
   messageOf,
   PageHead,
   ProjectName,
+  Scroll,
   useLoad,
   WorkspaceName,
 } from './ui';
@@ -125,6 +126,23 @@ export function scheduleWords(s: PreviewItem['schedules'][number]): string {
       .join(', ')} at ${at}${tz}`;
   return `${s.cron}${tz}`;
 }
+
+/**
+ * AFS-303: the inventories a template's AWX inventory may map to, each once: ansible.cfg's says
+ * so in its own line (it was offered twice, once as a choice that named no inventory).
+ */
+export function inventoryChoices(
+  paths: readonly string[],
+  cfg: string | undefined,
+  suggested: string | undefined,
+): { path: string; label: string }[] {
+  return [...new Set([...(cfg ? [cfg] : []), ...paths, suggested ?? ''])]
+    .filter(Boolean)
+    .map((path) => ({ path, label: path === cfg ? `${path} (ansible.cfg's)` : path }));
+}
+
+/** No choice made yet ('') is ansible.cfg's inventory, when it names one. */
+export const inventoryValue = (picked: string, cfg: string | undefined) => picked || cfg || '';
 
 /** The step bar: done steps go back, the current one is marked. */
 function StepBar({ at, onGo }: { at: number; onGo: (step: number) => void }) {
@@ -281,7 +299,13 @@ export function AwxImportPage({
         `/awx-imports/${encodeURIComponent(preview.id)}/import`,
         {
           branch,
-          inventories,
+          // The configuration names the inventory shown picked, ansible.cfg's too.
+          inventories: Object.fromEntries(
+            Object.entries(inventories).map(([awx, v]) => [
+              awx,
+              inventoryValue(v, repo?.cfgInventory),
+            ]),
+          ),
           credentials: Object.fromEntries(Object.entries(credMap).filter(([, v]) => v)),
         },
       );
@@ -305,7 +329,7 @@ export function AwxImportPage({
       <Link to={base}>
         <ProjectName workspace={workspace} project={key} />
       </Link>{' '}
-      / Import from AWX
+      / <span aria-current="page">Import from AWX</span>
     </Breadcrumb>
   );
   if (access && !may)
@@ -459,28 +483,32 @@ export function AwxImportPage({
             {pickedCount} of {page?.count ?? 0} picked · at most {MAX}
           </span>
         </div>
-        <div className="awx-table-box">
-          <table className="awx-table">
+        {/* AFS-303: a Scroll, so on a phone each template is a block (no sideways box), and the
+            pick box sits in the template's cell: a column of its own was an empty strip there. */}
+        <Scroll className="awx-table-box">
+          <table className="awx-table awx-templates">
             <thead>
               <tr>
                 <th>
-                  <input
-                    type="checkbox"
-                    aria-label="Select all shown"
-                    title="Select all shown"
-                    checked={allPicked}
-                    onChange={() => {
-                      const next = new Map(picked);
-                      for (const t of shown)
-                        if (allPicked) next.delete(lineKey(t));
-                        else if (next.size < MAX) next.set(lineKey(t), t);
-                      setPicked(next);
-                    }}
-                  />
+                  <span className="awx-pick-name">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all shown"
+                      title="Select all shown"
+                      checked={allPicked}
+                      onChange={() => {
+                        const next = new Map(picked);
+                        for (const t of shown)
+                          if (allPicked) next.delete(lineKey(t));
+                          else if (next.size < MAX) next.set(lineKey(t), t);
+                        setPicked(next);
+                      }}
+                    />
+                    Template
+                  </span>
                 </th>
                 <th>Kind</th>
-                <th>Template</th>
-                <th>Runs</th>
+                <th>Playbook or nodes</th>
                 <th>Survey</th>
                 <th>Schedules</th>
               </tr>
@@ -492,22 +520,21 @@ export function AwxImportPage({
                 return (
                   <tr key={k}>
                     <td>
-                      <input
-                        type="checkbox"
-                        aria-label={`Pick ${t.name}`}
-                        checked={on}
-                        disabled={!on && picked.size >= MAX}
-                        onChange={() => {
-                          const next = new Map(picked);
-                          if (on) next.delete(k);
-                          else next.set(k, t);
-                          setPicked(next);
-                        }}
-                      />
-                    </td>
-                    <td>{t.kind === 'job' ? 'Job' : 'Workflow'}</td>
-                    <td>
-                      <strong>{t.name}</strong>
+                      <label className="awx-pick-name">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pick ${t.name}`}
+                          checked={on}
+                          disabled={!on && picked.size >= MAX}
+                          onChange={() => {
+                            const next = new Map(picked);
+                            if (on) next.delete(k);
+                            else next.set(k, t);
+                            setPicked(next);
+                          }}
+                        />
+                        <strong>{t.name}</strong>
+                      </label>
                       {t.before && (
                         <span
                           className="badge awx-before"
@@ -517,11 +544,14 @@ export function AwxImportPage({
                         </span>
                       )}
                     </td>
+                    <td>{t.kind === 'job' ? 'Job' : 'Workflow'}</td>
                     <td className="muted">
                       {t.playbook ? (
                         <code>{t.playbook}</code>
                       ) : t.steps !== undefined ? (
-                        `${t.steps} steps`
+                        // AWX's nodes: the flow can have more steps (a playbook found in the
+                        // repository becomes a subflow of its tasks), as the preview counts.
+                        `${t.steps} node${t.steps === 1 ? '' : 's'} in AWX`
                       ) : (
                         '–'
                       )}
@@ -533,7 +563,7 @@ export function AwxImportPage({
               })}
             </tbody>
           </table>
-        </div>
+        </Scroll>
         {!shown.length && (
           <p className="muted">No template{search ? ` matches “${search}”` : ''}.</p>
         )}
@@ -629,7 +659,10 @@ export function AwxImportPage({
                     <span>AWX “{item.inventory.awx}” →</span>
                     <select
                       id={`${id}-inv-${index}`}
-                      value={inventories[item.inventory.awx] ?? ''}
+                      value={inventoryValue(
+                        inventories[item.inventory.awx] ?? '',
+                        repo?.cfgInventory,
+                      )}
                       onChange={(e) =>
                         setInventories({
                           ...inventories,
@@ -637,16 +670,16 @@ export function AwxImportPage({
                         })
                       }
                     >
-                      <option value="">
-                        {repo?.cfgInventory ? `${repo.cfgInventory} (ansible.cfg's)` : 'Pick one'}
-                      </option>
-                      {[...new Set([...(repo?.inventories ?? []), item.inventory.suggested ?? ''])]
-                        .filter(Boolean)
-                        .map((p) => (
-                          <option key={p} value={p}>
-                            {p}
-                          </option>
-                        ))}
+                      {!repo?.cfgInventory && <option value="">Pick one</option>}
+                      {inventoryChoices(
+                        repo?.inventories ?? [],
+                        repo?.cfgInventory,
+                        item.inventory.suggested,
+                      ).map((c) => (
+                        <option key={c.path} value={c.path}>
+                          {c.label}
+                        </option>
+                      ))}
                     </select>
                     <small className="muted">{item.inventory.why}</small>
                   </dd>

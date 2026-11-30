@@ -193,5 +193,21 @@ describe('the flow library', () => {
     expect(after.findings.filter((f: { code: string }) => f.code === 'shared-source')).toEqual([
       expect.objectContaining({ severity: 'info', node: copy.id }),
     ]);
+
+    // AFS-303: a commit that changes another file leaves each flow at the commit that changed it.
+    const other = await git.commitFile(library.id, {
+      parent: next,
+      path: 'README.md',
+      text: '# Patterns\n',
+      author: { name: 'Dana', email: 'dana@example.net' },
+      message: 'A readme',
+    });
+    await git.publish(library.id, 'main', next, other);
+    await call(dana, 'POST', `/api/v1/projects/${library.id}/sync`);
+    const still = ((await listed(omar)) as unknown as { file: string; commit: string }[]).filter(
+      (s) => s.file === FILE,
+    );
+    expect(still.length).toBeGreaterThan(0);
+    for (const s of still) expect(s.commit).toBe(next);
   });
 });

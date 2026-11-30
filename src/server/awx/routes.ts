@@ -688,7 +688,8 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
           flows: items.map((i) => ({ name: i.name, file: i.flow.file, key: i.flow.key })),
           configs: configsMade,
           schedules: schedulesMade,
-          left,
+          // AFS-303: one line once, however many templates or steps say it.
+          left: [...new Set(left)],
         });
       } catch (e) {
         if (e instanceof StartFromError || e instanceof BranchRefused || e instanceof FilesRefused)
