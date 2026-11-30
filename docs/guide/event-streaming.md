@@ -29,7 +29,9 @@ button reads **Testing…** until the answer comes. A test that fails also sets 
 **Status** to failing and its **Last error** (starting with `Test:`), and is a `failed` entry in
 the audit log. A destination that is off stays off: a failed test is its last error only. Once a
 destination's settings are changed, the last test's line goes: it was about the old ones. A
-change's audit entry names only the fields that changed.
+change's audit entry names only the fields that changed. Adding or changing a destination also
+records where it sends (`to`: a syslog receiver's `host:port`, or the OTLP endpoint without any
+user or password in it), and `from` when a change moved it elsewhere.
 
 ## Outbox and backpressure
 

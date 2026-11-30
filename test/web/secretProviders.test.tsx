@@ -119,7 +119,7 @@ describe('secret providers', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Test' }));
     expect(await within(card).findByText('Signed in with AppRole')).toBeTruthy();
     // A change keeps the secret part unless asked: its fields are not there.
-    fireEvent.click(within(card).getByRole('button', { name: 'Change' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Change Corp Vault' }));
     const change = screen.getByRole('region', { name: 'Change Corp Vault' });
     // AFS-252: the form above the list says which provider it changes.
     expect(within(change).getByRole('heading', { name: 'Change Corp Vault' })).toBeTruthy();
@@ -144,7 +144,7 @@ describe('secret providers', () => {
     expect(within(card).getByLabelText('KV mount (optional)')).toBeTruthy();
     fireEvent.change(within(card).getByLabelText('Path'), { target: { value: 'lab/switch' } });
     expect(within(card).getByRole('button', { name: 'Test' })).toBeTruthy();
-    fireEvent.click(within(card).getByRole('button', { name: 'Change' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Change Corp Vault' }));
     const change = screen.getByRole('region', { name: 'Change Corp Vault' });
     expect(within(change).getByLabelText('AppRole mount')).toBeTruthy();
     fireEvent.change(within(change).getByLabelText('Sign in with'), { target: { value: 'token' } });

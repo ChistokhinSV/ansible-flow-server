@@ -1323,6 +1323,14 @@ for (const [name, config] of databases) {
           payload: { enabled: false, name: 'Collector', audit: true, maxAgeDays: 7 },
         });
         expect(changed.json()).toMatchObject({ enabled: false });
+        // AFS-312: sending it somewhere else is audited with where to, and where from.
+        const moved = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/admin/streams/${id}`,
+          headers: { cookie },
+          payload: { otlp: { endpoint: 'http://127.0.0.1:2/v1' } },
+        });
+        expect(moved.statusCode).toBe(200);
         const tested = await app.inject({
           method: 'POST',
           url: `/api/v1/admin/streams/${id}/test`,
@@ -1345,19 +1353,26 @@ for (const [name, config] of databases) {
         const { entries } = await listAudit(db(), { action: 'stream' });
         expect(entries.map((e) => e.action).sort()).toEqual([
           'stream.change',
+          'stream.change',
           'stream.create',
           'stream.create',
           'stream.delete',
           'stream.test',
         ]);
+        expect(
+          entries.find((e) => e.action === 'stream.create' && e.object?.id === id)?.detail,
+        ).toMatchObject({ to: 'http://127.0.0.1:1' });
+        expect(
+          entries.find((e) => e.action === 'stream.change' && e.detail?.from)?.detail,
+        ).toMatchObject({ from: 'http://127.0.0.1:1', to: 'http://127.0.0.1:2/v1' });
         expect(entries.find((e) => e.action === 'stream.change')?.object).toMatchObject({
           type: 'stream',
           id,
           name: 'Collector',
         });
-        expect(entries.find((e) => e.action === 'stream.change')?.detail).toMatchObject({
-          changed: ['enabled'],
-        });
+        expect(
+          entries.find((e) => e.action === 'stream.change' && !e.detail?.from)?.detail,
+        ).toMatchObject({ changed: ['enabled'], to: 'http://127.0.0.1:1' });
         // AFS-307: a test message that was not sent is a failed test, not "ok".
         expect(entries.find((e) => e.action === 'stream.test')?.result).toBe('failed');
         expect(JSON.stringify(entries)).not.toContain('example-token-9');

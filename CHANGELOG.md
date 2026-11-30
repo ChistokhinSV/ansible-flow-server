@@ -39,6 +39,19 @@ Carries Ansible Flow Designer 1.3.0-rc.3.
 - Debugging: a failed host's long error wraps in the canvas's side panel instead of running past its edge.
 - Debugging: Watch says when it left out braces typed on one side only (`{{ broken` is watched as `broken`).
 - Edit on a flow's page says **Opening…** while the draft opens, and the canvas no longer shows a white area in the dark theme while it loads.
+- On a phone or a narrow window (860 px or less) a running or waiting run's page shows **Stop** again, as an icon in the bar above the canvas; a step-by-step run shows its Step, Continue and Stop there too. Once pressed, Stop reads "Stopping" and keeps the keyboard's focus.
+- An action's **Values** no longer say an asked host list starts with the launch configuration's start value: they say what the form really starts with, the action's own **Starts with** hosts or no host picked.
+- A stopped run's host lines say where each host stopped ("localhost: stopped at Change approval"), also when the run was stopped while it waited at an approval.
+- The keyboard's focus no longer drops to the top of the page after **Not now** or Escape on an action's Run confirm, **Approve…**, **Reject…**, **Keep waiting** and a decision (Approvals page and a run's approval card), **Add schedule** and a schedule's **Save**, **Save values**, a host chip's **×**, the Stop confirm, **What would run**, and Add, Save or Remove on the sign-in, secret provider and event streaming pages.
+- Revoking a token just made, before **I have copied it**, closes the box that still showed it.
+- A damaged certificate pasted under **Install a certificate** is refused in plain words, not with OpenSSL's error codes.
+- Adding or changing an event stream's destination records in the audit log where it sends (host and port, or the endpoint), and where it sent before when that moved.
+- On **Approvals**, each comment box and button names its run for screen readers, and the event streams table names each row's Test, Change and Remove.
+- A decision email's subject reads "Approved: …" or "Rejected: …", not "Approval approved: …".
+- **Copy a link with these values** shows the link to copy by hand when the browser does not let the page copy it.
+- **Debug this failure** on a run that failed in Check mode no longer says the failure may not show in Check mode.
+- Projects of one name in **Give access › On** are told apart by their keys; the sign-in page's wrong-password notice and an environment build's error end with a full stop; the audit log says when **Since** is after **Until**.
+
 - Inventory tab: the inventory list also offers the inventories the project's launch configurations run with ("used by …") and INI or YAML inventories at the top of the repository, such as `lab.ini`, not only files named `hosts` or `inventory`; a playbook or a tool's settings file is not listed. Make a flow and check it and Import from AWX offer the same inventories, so AWX import no longer calls one "the only inventory" when there are others.
 - Inventory tab: the change bar puts a space before what it says of secret values, and says "1 of them holds a secret value". Move to group… and Add to group… put the focus in their form, and after Remove the focus stays in the details instead of going to the page's top.
 - Import from AWX: with no inventory picked and no `ansible.cfg` that names one, **Import** waits for a pick and says why, instead of making a launch configuration that runs with no inventory; the server refuses such an import too. A repository with no inventory at all is still imported, and the preview and **Left to do** say its configurations have none.

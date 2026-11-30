@@ -144,7 +144,7 @@ describe('one line per host (AFS-213)', () => {
 
   const ended = async (
     view: unknown,
-    outcome: 'failed' | 'succeeded' = 'failed',
+    outcome: 'failed' | 'succeeded' | 'cancelled' = 'failed',
     flow = { file: FILE, key: 'hello', name: 'Hello, Ansible', version: 1 },
   ) => {
     const run = await queue.enqueue(
@@ -287,6 +287,33 @@ describe('one line per host (AFS-213)', () => {
       step: { key: 'gate' },
     });
     expect(outcomeWords(line as never)).toMatch(/^sw-edge-01: not approved at /);
+  });
+
+  it('says where a host stopped that waited at an approval when the run was stopped (AFS-312)', async () => {
+    const run = await ended(
+      {
+        ...VIEW,
+        summary: {
+          hosts: ['sw-edge-01'],
+          nodes: { '01JCRBN0000000000000000002': { ok_hosts: ['sw-edge-01'] } },
+          outcome: {},
+          failures: [],
+          unreachable: [],
+          stoppedEarly: false,
+        },
+      },
+      'cancelled',
+      { file: GATED, key: 'approval-segments', name: 'Gated', version: 1 },
+    );
+    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string; outcome: string; step?: { key: string; title: string } }[];
+    };
+    const line = body.hosts.find((h) => h.name === 'sw-edge-01');
+    expect(line).toMatchObject({
+      outcome: 'stopped',
+      step: { key: 'gate', title: 'Approve the change' },
+    });
+    expect(outcomeWords(line as never)).toBe('sw-edge-01: stopped at Approve the change');
   });
 
   it('is empty while the run goes, and 404 for no run', async () => {

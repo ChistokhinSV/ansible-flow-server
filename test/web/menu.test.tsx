@@ -560,9 +560,10 @@ describe('Event streaming Test', () => {
     };
     window.history.replaceState(null, '', '/admin/streams');
     render(<App />);
-    const test = await screen.findByRole('button', { name: 'Test' });
+    // AFS-312: each row's buttons name their destination.
+    const test = await screen.findByRole('button', { name: 'Test SIEM' });
     fireEvent.click(test);
-    const busy = await screen.findByRole('button', { name: 'Testing…' });
+    const busy = await screen.findByRole('button', { name: 'Testing SIEM…' });
     expect((busy as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(busy);
     expect(tests).toBe(1);
@@ -575,13 +576,13 @@ describe('Event streaming Test', () => {
     await screen.findByText(/Test: Not sent: Nothing listens/);
     await screen.findByText('failing');
     expect(screen.getByText('Test: Nothing listens at siem.example.com:6514')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Test' }) as HTMLButtonElement).disabled).toBe(
+    expect((screen.getByRole('button', { name: 'Test SIEM' }) as HTMLButtonElement).disabled).toBe(
       false,
     );
 
     // AFS-307: the test said how the old settings went: once they are changed, it is not shown.
     routes['PATCH /admin/streams/s1'] = () => ({ body: sink({}) });
-    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Change SIEM' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByText(/Test: Not sent: Nothing listens/)).toBeNull());
   });

@@ -643,7 +643,10 @@ describe('a run', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     await screen.findByText(/asked to stop/);
     stopConfirm.mockRestore();
-    expect((screen.getByRole('button', { name: 'Stop' }) as HTMLButtonElement).disabled).toBe(true);
+    // AFS-312: not disabled once pressed (the focus would drop): it says it is stopping.
+    const stopping = screen.getByRole('button', { name: 'Stop' });
+    expect(stopping.getAttribute('aria-disabled')).toBe('true');
+    expect(stopping.getAttribute('title')).toMatch(/^Stopping/);
 
     cleanup();
     state = 'cancelled';

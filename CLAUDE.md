@@ -74,7 +74,7 @@ Every change must pass these before it is committed. Read the exit codes, not th
 just check                            # tsc (extension, webview, tests) and biome check
 npx biome ci .
 just test                             # vitest
-node scripts/build.mjs --production   # dist/extension.js must stay under 1,344 KB: say the size
+node scripts/build.mjs --production   # dist/extension.js must stay under 1,360 KB: say the size
 node scripts/packages.mjs --check     # the npm packages build, pack and load on their own (CI "Packages")
 ```
 

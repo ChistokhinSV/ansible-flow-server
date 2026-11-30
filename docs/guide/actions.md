@@ -30,7 +30,9 @@ configuration's ID):
   of values in two places: saving here changes the configuration's start values too. An asked
   input shows its choices on a line of their own and the configuration's start value the form
   starts with; a start value that is not one of the choices is said in a warning (the form then
-  starts with none picked). Changing them
+  starts with none picked). An asked host list says what its form starts with: the hosts of
+  **Starts with**, or no host picked (the configuration's start value is not used for it, so one
+  press of Run never reaches a whole group by itself). Changing them
   needs `rw` on the flow; otherwise the list is read-only. A secret input is never kept in a launch
   configuration: the list says so, and a [credential](credentials.md) gives it. The audit log names
   the inputs changed, never their values.
@@ -76,7 +78,8 @@ Under **Links** on `/actions/<id>/edit`, you can generate pre-filled URLs
 (`https://flows.example.com/a/<action id>?<input>=<value>&…`):
 
 - **A link with values**: pre-fill some or all asked inputs to share in tickets, chat or runbooks
-  (runners also have **Copy a link with these values** on the form). Opening a `GET` link never
+  (runners also have **Copy a link with these values** on the form; where the browser does not let
+  the page copy, the link is shown under it to copy by hand). Opening a `GET` link never
   starts a run by itself unless **Run as soon as a complete link opens** is enabled; otherwise a
   complete link opens a confirmation page and an incomplete one asks only for the missing fields.
 - **Copy link for NetBox / Zabbix**: generates ready-to-paste templates:

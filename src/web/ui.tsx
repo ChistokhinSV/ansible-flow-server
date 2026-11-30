@@ -145,17 +145,46 @@ export function useFocusLanding(): (target: () => HTMLElement | null | undefined
       want.current = undefined;
       return;
     }
-    if (!focusLost()) return;
-    const to = pending.target();
-    if (!to) return;
-    want.current = undefined;
-    to.focus({ preventScroll: true });
-    to.scrollIntoView?.({ block: 'nearest' });
+    const to = focusLost() ? pending.target() : undefined;
+    // AFS-312: a control still disabled (Run while its page works) is waited for, not tried.
+    if (to && !(to as HTMLButtonElement).disabled) {
+      want.current = undefined;
+      to.focus({ preventScroll: true });
+      to.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
+    // Not yet: the old control still holds the focus, or the target is not drawn or enabled.
+    // Try again shortly: waiting for the page's next render alone missed it when none came.
+    const again = setTimeout(() => setTick((n) => n + 1), 50);
+    return () => clearTimeout(again);
   });
   return useCallback((target) => {
     want.current = { target, until: Date.now() + 5_000 };
     setTick((n) => n + 1);
   }, []);
+}
+
+/**
+ * AFS-312: a section whose forms open from its buttons (its Add, marked `data-opens="new"`, and
+ * each item's Change, `data-opens={id}`). When a form closes (saved or cancelled) or an item is
+ * removed, `back(which)` puts the focus on the button that opened it, else on the section's Add,
+ * instead of leaving it on the page's body. Give `ref` to the section (without it the whole page
+ * is looked in: its head may hold the Add).
+ */
+export function useOpenerLanding<T extends HTMLElement = HTMLElement>() {
+  const land = useFocusLanding();
+  const ref = useRef<T>(null);
+  const back = useCallback(
+    (which?: string) => {
+      const find = (key: string) =>
+        [...(ref.current ?? document).querySelectorAll<HTMLElement>('[data-opens]')].find(
+          (e) => e.dataset.opens === key,
+        );
+      land(() => (which ? find(which) : undefined) ?? find('new'));
+    },
+    [land],
+  );
+  return { ref, back };
 }
 
 /** AFS-140: the first field of a form or panel that takes typing, to put the cursor in. */

@@ -120,7 +120,7 @@ describe('sign-in with a provider', () => {
       mappings: [{ value: '/netops', group: 'g1' }],
     });
 
-    fireEvent.click(within(card).getByRole('button', { name: 'Test' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Test Keycloak' }));
     // AFS-307: only the issuer's discovery was read: the client's id and secret are not vouched for.
     expect(
       (await within(card).findByText(/^The issuer answers: https:\/\/login.example.net/))
@@ -266,7 +266,7 @@ describe('sign-in with a provider', () => {
     expect(asked.find((a) => a.key === 'POST /admin/ldap-directories/d1/test')?.body).toEqual({
       login: 'mia',
     });
-    fireEvent.click(within(card).getByRole('button', { name: 'Sync now' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Sync Corp AD now' }));
     expect(await within(card).findByText('4 people checked; 1 disabled')).toBeTruthy();
   });
 });

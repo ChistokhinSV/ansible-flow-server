@@ -512,6 +512,8 @@ for (const [name, config] of databases) {
       // AFS-146: who decided, without a stray comma.
       expect(mail).toMatch(/was rejected by [^,]+?\./);
       expect(mail).not.toContain('usually to a rollback');
+      // AFS-312: the subject says what was decided once ("Rejected: …", not "Approval rejected").
+      expect(mail).toMatch(/Subject: Rejected: /);
     });
 
     it('a stop while the approval waits tells who was asked that it no longer waits (AFS-185)', async () => {

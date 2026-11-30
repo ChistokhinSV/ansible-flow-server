@@ -582,7 +582,12 @@ function Builds({
                 <td>
                   <BuildBadge build={b} pull={pull} />
                   {b.pruned && <div className="muted">image removed</div>}
-                  {b.error && <div className="bad-text">{b.error}</div>}
+                  {/* AFS-312: a sentence, as the banner says it. */}
+                  {b.error && (
+                    <div className="bad-text">
+                      {/[.!?…]$/.test(b.error) ? b.error : `${b.error}.`}
+                    </div>
+                  )}
                 </td>
                 <td>{b.image ? <code className="wrap">{b.image}</code> : ''}</td>
                 <td>{b.by}</td>

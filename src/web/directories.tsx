@@ -13,7 +13,7 @@ import { api } from './api';
 import { ask } from './confirm';
 import { followKey } from './flowFiles';
 import { MappingRows } from './signin';
-import { Field, Form, Labelled, Loading, messageOf, Time, useLoad } from './ui';
+import { Field, Form, Labelled, Loading, messageOf, Time, useLoad, useOpenerLanding } from './ui';
 
 type Draft = DirectoryInput & { id?: string; replacePassword: boolean };
 
@@ -338,14 +338,16 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
   const [editing, setEditing] = useState<Draft>();
   const [note, setNote] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
+  // AFS-312: after Add, Save, Cancel or Remove the focus goes back to a button of the section.
+  const landing = useOpenerLanding<HTMLElement>();
   const groupName = (id?: string) => groups.find((g) => g.id === id)?.name ?? 'a removed group';
   return (
-    <section className="panel" aria-labelledby="directories">
+    <section className="panel" aria-labelledby="directories" ref={landing.ref}>
       {/* AFS-102: the section's action at its head, as Add a provider is at the page's. */}
       <div className="section-head">
         <h2 id="directories">Directories (LDAP, Active Directory)</h2>
         {!editing && (
-          <button type="button" onClick={() => setEditing({ ...EMPTY })}>
+          <button type="button" data-opens="new" onClick={() => setEditing({ ...EMPTY })}>
             Add a directory
           </button>
         )}
@@ -360,10 +362,14 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
         <DirectoryForm
           draft={editing}
           groups={groups}
-          onCancel={() => setEditing(undefined)}
+          onCancel={() => {
+            setEditing(undefined);
+            landing.back(editing.id);
+          }}
           onDone={() => {
             setEditing(undefined);
             list.reload();
+            landing.back(editing.id);
           }}
         />
       )}
@@ -407,11 +413,17 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
           <TestBox id={d.id} />
           {note[d.id] && <p aria-live="polite">{note[d.id]}</p>}
           <div className="actions">
-            <button type="button" onClick={() => setEditing(draftOf(d))}>
+            <button
+              type="button"
+              data-opens={d.id}
+              aria-label={`Change ${d.name}`}
+              onClick={() => setEditing(draftOf(d))}
+            >
               Change
             </button>
             <button
               type="button"
+              aria-label={`Sync ${d.name} now`}
               onClick={async () => {
                 setNote((n) => ({ ...n, [d.id]: 'Syncing…' }));
                 const r = await api.syncDirectory(d.id).catch((e) => ({ message: messageOf(e) }));
@@ -435,10 +447,12 @@ export function DirectoriesSection({ groups }: { groups: Group[] }) {
                 try {
                   await api.deleteDirectory(d.id);
                   list.reload();
+                  landing.back();
                 } catch (e) {
                   setError(messageOf(e));
                 }
               }}
+              aria-label={`Remove ${d.name}`}
             >
               Remove
             </button>

@@ -1911,8 +1911,14 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
         <button
           type="button"
           className="wb-tool danger"
-          disabled={busy || run.cancelRequested}
-          onClick={() => act('cancel')}
+          // AFS-312: a phone shows only its icon. Not disabled once pressed (the focus would
+          // drop to the page's body): it says it is stopping instead.
+          title={run.cancelRequested ? 'Stopping: the run ends soon' : 'Stop the run'}
+          aria-disabled={busy || run.cancelRequested ? true : undefined}
+          data-run-stop
+          onClick={() => {
+            if (!busy && !run.cancelRequested) void act('cancel');
+          }}
         >
           <Icon name="stop" />
           <span className="wb-tool-label">Stop</span>

@@ -84,6 +84,12 @@ const endedWords = (run: RunFacts): string =>
       ? 'not decided in time'
       : (ENDED_WORDS[run.state] ?? run.state);
 
+/** AFS-312: a decided approval's mail subject starts with what was decided. */
+const DECIDED_SUBJECT: Record<string, string> = {
+  approved: 'Approved',
+  rejected: 'Rejected',
+  'timed out': 'Not decided in time',
+};
 const ENDED = new Set(['succeeded', 'failed', 'cancelled', 'lost']);
 const UNSUCCESSFUL = new Set(['failed', 'lost']);
 /** AFS-143: how a run ended, in the words the pages use. */
@@ -507,7 +513,8 @@ export class Notifier {
         ...(link ? [link] : []),
       ];
       const message: Message = {
-        subject: `Approval ${gate.status}: ${gate.title} - ${run.flowName} #${run.number}`,
+        // AFS-312: "Approved: Change approval - …", not "Approval approved: …".
+        subject: `${DECIDED_SUBJECT[gate.status] ?? `Approval ${gate.status}`}: ${gate.title} - ${run.flowName} #${run.number}`,
         text: lines.join('\n'),
         payload: this.envelope('approval.decided', {
           run: this.runPayload(run),

@@ -238,7 +238,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
         // One answer for a wrong login and a wrong password.
         return reply
           .code(401)
-          .send({ error: 'invalid_credentials', message: 'The login or the password is wrong' });
+          .send({ error: 'invalid_credentials', message: 'The login or the password is wrong.' });
       }
       // AFS-134: only whoever knows the password learns the account is disabled, and whom to ask.
       if (account.disabled === 1) {

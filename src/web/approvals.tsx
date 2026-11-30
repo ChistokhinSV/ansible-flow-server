@@ -5,7 +5,17 @@ import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { decidersWords } from '../server/approvals/types';
 import { ApiError, api, type Gate } from './api';
 import { Link, navigate, useSearch } from './router';
-import { ago, Loading, messageOf, PageHead, span, Time, useLoad, WorkspaceFilter } from './ui';
+import {
+  ago,
+  Loading,
+  messageOf,
+  PageHead,
+  span,
+  Time,
+  useFocusLanding,
+  useLoad,
+  WorkspaceFilter,
+} from './ui';
 
 /** AFS-133: the sidebar's count and other lists read again once a decision is made. */
 export const APPROVALS_CHANGED = 'afs-approvals-changed';
@@ -17,14 +27,25 @@ export const APPROVALS_CHANGED = 'afs-approvals-changed';
 function DecideForm({
   title,
   next,
+  of,
   onDecide,
 }: {
   title: string;
   /** AFS-146: where each decision sends the waiting hosts. */
   next?: Gate['next'] | undefined;
+  /** AFS-312: the run it is of ("Firewalls #12"), in the controls' names for a screen reader. */
+  of?: string | undefined;
   onDecide(decision: 'approved' | 'rejected', comment: string): Promise<void>;
 }) {
   const id = useId();
+  // AFS-312: Approve… and Reject… give way to the confirm and back: the focus goes along.
+  const land = useFocusLanding();
+  const confirmYes = useRef<HTMLButtonElement>(null);
+  const confirmNo = useRef<HTMLButtonElement>(null);
+  const approveButton = useRef<HTMLButtonElement>(null);
+  const rejectButton = useRef<HTMLButtonElement>(null);
+  // The visible words first (label in name), then the run.
+  const named = (words: string) => (of ? { 'aria-label': `${words} for ${of}` } : {});
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -39,6 +60,7 @@ function DecideForm({
       setError(messageOf(e));
       setBusy(false);
       setAsking(undefined);
+      land(() => approveButton.current);
     }
   };
   const ask = (decision: 'approved' | 'rejected', event?: FormEvent) => {
@@ -50,6 +72,8 @@ function DecideForm({
     }
     setError(undefined);
     setAsking(decision);
+    // A rejection, like other answers that cannot be taken back, starts on the way out.
+    land(() => (decision === 'rejected' ? confirmNo.current : confirmYes.current));
   };
   if (asking)
     return (
@@ -75,17 +99,25 @@ function DecideForm({
         <div className="actions">
           <button
             type="button"
+            ref={confirmYes}
             className={asking === 'approved' ? 'primary' : 'danger'}
             disabled={busy}
             onClick={() => void decide(asking)}
+            {...named(asking === 'approved' ? 'Approve' : 'Reject')}
           >
             {asking === 'approved' ? 'Approve' : 'Reject'}
           </button>
           <button
             type="button"
+            ref={confirmNo}
             className="neutral"
             disabled={busy}
-            onClick={() => setAsking(undefined)}
+            onClick={() => {
+              const was = asking;
+              setAsking(undefined);
+              land(() => (was === 'rejected' ? rejectButton.current : approveButton.current));
+            }}
+            {...named('Keep waiting')}
           >
             Keep waiting
           </button>
@@ -98,6 +130,7 @@ function DecideForm({
         <label htmlFor={`${id}-comment`}>Comment</label>
         <textarea
           id={`${id}-comment`}
+          {...named('Comment')}
           rows={2}
           value={comment}
           onChange={(e) => setComment(e.target.value)}
@@ -111,10 +144,22 @@ function DecideForm({
         </p>
       )}
       <div className="actions">
-        <button type="submit" className="primary" disabled={busy}>
+        <button
+          type="submit"
+          className="primary"
+          disabled={busy}
+          ref={approveButton}
+          {...named('Approve…')}
+        >
           Approve…
         </button>
-        <button type="button" disabled={busy} onClick={() => ask('rejected')}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => ask('rejected')}
+          ref={rejectButton}
+          {...named('Reject…')}
+        >
           Reject…
         </button>
       </div>
@@ -230,11 +275,14 @@ function GateCard({
   gate,
   mayDecide,
   why,
+  of,
   onDecide,
 }: {
   gate: Gate;
   mayDecide: boolean;
   why?: string;
+  /** AFS-312: the run it is of, where a page lists several runs' approvals. */
+  of?: string;
   onDecide(decision: 'approved' | 'rejected', comment: string): Promise<void>;
 }) {
   return (
@@ -284,7 +332,7 @@ function GateCard({
       {gate.status === 'waiting' && <Consequences gate={gate} />}
       {gate.status === 'waiting' &&
         (mayDecide ? (
-          <DecideForm title={gate.node.title} next={gate.next} onDecide={onDecide} />
+          <DecideForm title={gate.node.title} next={gate.next} of={of} onDecide={onDecide} />
         ) : (
           // AFS-193: why not (Who decides is already in the line above).
           <p className="muted" data-gate-why>
@@ -307,13 +355,18 @@ export function RunApprovals({
   inputs?: Record<string, unknown> | undefined;
 }) {
   const gates = useLoad(() => api.runApprovals(run), [run, changed]);
+  // AFS-312: once decided the form goes: the focus goes to the approvals' heading.
+  const land = useFocusLanding();
+  const heading = useRef<HTMLHeadingElement>(null);
   if (!gates.data?.length) return null;
   // One that waits is the tinted thing on the run's page (AFS-64).
   const waiting = gates.data.some((g) => g.status === 'waiting');
   const yours = gates.data.some((g) => g.status === 'waiting' && g.mayDecide);
   return (
     <section className={waiting ? 'panel decision' : 'panel'} aria-labelledby="run-approvals">
-      <h2 id="run-approvals">{yours ? 'Your approval' : 'Approvals'}</h2>
+      <h2 id="run-approvals" ref={heading} tabIndex={-1}>
+        {yours ? 'Your approval' : 'Approvals'}
+      </h2>
       {waiting && <InputsLine inputs={inputs} />}
       {gates.data.map((g) => (
         <GateCard
@@ -324,6 +377,7 @@ export function RunApprovals({
           onDecide={async (decision, comment) => {
             await api.decide(run, g.node.id, decision, comment);
             gates.reload();
+            land(() => heading.current);
           }}
         />
       ))}
@@ -345,6 +399,9 @@ export function ApprovalsPage() {
   }, [stale]);
   // AFS-133: what was just decided here, said until the next decision.
   const [decided, setDecided] = useState<{ text: string; run: string }>();
+  // AFS-312: the decided item leaves the list: the focus goes to what was said of it.
+  const land = useFocusLanding();
+  const decidedNote = useRef<HTMLParagraphElement>(null);
   // Runs reach approvals while the page is open: it looks again now and then.
   useEffect(() => {
     const timer = setInterval(list.reload, 15_000);
@@ -401,6 +458,7 @@ export function ApprovalsPage() {
         gate={a.gate}
         mayDecide={a.mayDecide}
         {...(a.why ? { why: a.why } : {})}
+        of={`${a.run.flow.name} #${a.run.number}`}
         onDecide={async (decision, comment) => {
           await api.decide(a.run.id, a.gate.node.id, decision, comment);
           setDecided({
@@ -408,6 +466,7 @@ export function ApprovalsPage() {
             run: a.run.id,
           });
           list.reload();
+          land(() => decidedNote.current);
         }}
       />
     </li>
@@ -431,7 +490,7 @@ export function ApprovalsPage() {
         <WorkspaceFilter workspaces={choices} chosen={stale ? undefined : chosen} />
       </PageHead>
       {decided && (
-        <p className="notice ok" role="status">
+        <p className="notice ok" role="status" ref={decidedNote} tabIndex={-1}>
           {decided.text} <Link to={`/runs/${decided.run}`}>Open the run</Link>
         </p>
       )}

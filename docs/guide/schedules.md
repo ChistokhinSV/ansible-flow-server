@@ -13,7 +13,9 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   (following daylight saving transitions), while the page displays next and past fire times in your
   local browser time zone too.
 - **Deleting** a schedule asks first; afterwards the focus is on the **Schedules** heading and a
-  screen reader hears which schedule was deleted.
+  screen reader hears which schedule was deleted. After **Add schedule**, **Save** or **Cancel** the
+  focus goes back to the button that opened the form (**Add schedule**, or the schedule's
+  **Change**).
 - **Who launched it**: a run a schedule started reads "scheduled" in its header and the Runs list.
   **Run again ▾** or **Launch for real** on it starts a run of the person who pressed it, not of the
   schedule.

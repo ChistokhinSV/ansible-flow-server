@@ -105,6 +105,15 @@ describe('the checks before a certificate is used', () => {
     expect(certificateProblems({ certificate: 'hello', key: pair.key })).toEqual([
       'The certificate is not PEM text: no BEGIN CERTIFICATE block',
     ]);
+    // AFS-312: a damaged block is said in words, not in OpenSSL's ("PEM routines::bad base64").
+    const broken = '-----BEGIN CERTIFICATE-----\nnot*base64*at*all\n-----END CERTIFICATE-----\n';
+    const said = certificateProblems({ certificate: broken, key: pair.key });
+    expect(said).toEqual([expect.stringMatching(/^The certificate cannot be read: its PEM block/)]);
+    expect(said.join(' ')).not.toMatch(/error:|routines/);
+    expect(
+      certificateProblems({ certificate: pair.certificate + broken, key: pair.key }).join(' '),
+    ).toMatch(/^Certificate 2 of the text cannot be read/);
+    expect(() => describeCertificate(broken)).toThrow(/PEM block is damaged/);
     expect(certificateProblems({ certificate: pair.certificate, key: 'hello' }).join(' ')).toMatch(
       /private key cannot be read/,
     );

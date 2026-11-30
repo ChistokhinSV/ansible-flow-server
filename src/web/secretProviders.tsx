@@ -19,7 +19,16 @@ import {
 import { api } from './api';
 import { ask } from './confirm';
 import { followKey } from './flowFiles';
-import { Field, Form, Labelled, Loading, messageOf, PageHead, useLoad } from './ui';
+import {
+  Field,
+  Form,
+  Labelled,
+  Loading,
+  messageOf,
+  PageHead,
+  useLoad,
+  useOpenerLanding,
+} from './ui';
 
 type Draft = {
   id?: string;
@@ -397,6 +406,8 @@ export function SecretProvidersPage() {
   const workspaces = useLoad(api.workspaces, []);
   const [editing, setEditing] = useState<Draft>();
   const [error, setError] = useState<string>();
+  // AFS-312: after Add, Save, Cancel or Remove the focus goes back to a button of the page.
+  const landing = useOpenerLanding();
   const workspaceName = (id: string) =>
     workspaces.data?.find((w) => w.id === id)?.name ?? 'a removed workspace';
   return (
@@ -407,7 +418,7 @@ export function SecretProvidersPage() {
         lead="A value is read when a run starts, used for that run only and never kept."
       >
         {!editing && (
-          <button type="button" onClick={() => setEditing({ ...EMPTY })}>
+          <button type="button" data-opens="new" onClick={() => setEditing({ ...EMPTY })}>
             Add a provider
           </button>
         )}
@@ -421,10 +432,14 @@ export function SecretProvidersPage() {
         <ProviderForm
           draft={editing}
           workspaces={workspaces.data ?? []}
-          onCancel={() => setEditing(undefined)}
+          onCancel={() => {
+            setEditing(undefined);
+            landing.back(editing.id);
+          }}
           onDone={() => {
             setEditing(undefined);
             list.reload();
+            landing.back(editing.id);
           }}
         />
       )}
@@ -481,7 +496,12 @@ export function SecretProvidersPage() {
           </dl>
           <TestBox provider={p} />
           <div className="actions">
-            <button type="button" onClick={() => setEditing(draftOf(p))}>
+            <button
+              type="button"
+              data-opens={p.id}
+              aria-label={`Change ${p.name}`}
+              onClick={() => setEditing(draftOf(p))}
+            >
               Change
             </button>
             <button
@@ -499,10 +519,12 @@ export function SecretProvidersPage() {
                 try {
                   await api.deleteSecretProvider(p.id);
                   list.reload();
+                  landing.back();
                 } catch (e) {
                   setError(messageOf(e));
                 }
               }}
+              aria-label={`Remove ${p.name}`}
             >
               Remove
             </button>

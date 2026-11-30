@@ -2,7 +2,7 @@
 // page (cards), an action's short form (only what it asks, what will happen in words, Run), and
 // the plain progress view of a run of it. No canvas, no YAML, no Ansible words. And the action's
 // settings, links and grants (AFS-201: on its own page, /actions/<id>/edit).
-import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { actionEditAddress } from '../server/actions/types';
 import { ActionLinks, ValueLink } from './actionLinks';
 import {
@@ -24,11 +24,13 @@ import { holdUnsaved, Link, navigate, useSearch } from './router';
 import { StateBadge, useMarkFailedRead } from './runs';
 import {
   ago,
+  Copyable,
   Labelled,
   Loading,
   messageOf,
   PageHead,
   Scroll,
+  useFocusLanding,
   useLoad,
   WorkspaceFilter,
 } from './ui';
@@ -266,6 +268,23 @@ function HostPicker({
     setQuery('');
   };
   const counter = field.max ? `${picked.length} of ${field.max}` : pickedWords(picked, sizes);
+  // AFS-312: a chip's × goes with its chip: the focus goes to the next chip's × (else the one
+  // before, else the search), not to the page's body.
+  const land = useFocusLanding();
+  const box = useRef<HTMLFieldSetElement>(null);
+  const takeOut = (n: string) => {
+    const at = picked.indexOf(n);
+    const rest = picked.filter((x) => x !== n);
+    onChange(rest.join(', '));
+    const next = rest[at] ?? rest[at - 1];
+    land(() =>
+      next
+        ? [...(box.current?.querySelectorAll('[data-picked]') ?? [])]
+            .find((chip) => chip.getAttribute('data-picked') === next)
+            ?.querySelector<HTMLButtonElement>('.chip-x')
+        : box.current?.querySelector<HTMLInputElement>('input[type=search]'),
+    );
+  };
   const described = [`${id}-count`, hint && `${id}-hint`, problem && `${id}-problem`]
     .filter(Boolean)
     .join(' ');
@@ -274,6 +293,7 @@ function HostPicker({
       className={`field host-picker${problem ? ' invalid' : ''}`}
       aria-describedby={described}
       data-picker={field.name}
+      ref={box}
     >
       <legend>
         {field.label}
@@ -289,7 +309,7 @@ function HostPicker({
               className="chip-x"
               aria-label={`Take out ${n}`}
               title={`Take out ${n}`}
-              onClick={() => onChange(picked.filter((x) => x !== n).join(', '))}
+              onClick={() => takeOut(n)}
             >
               ×
             </button>
@@ -623,6 +643,12 @@ export function ActionFormView({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string>();
+  // AFS-312: the link to copy by hand when the browser refuses the clipboard.
+  const [byHand, setByHand] = useState<string>();
+  // AFS-312: Run is disabled while it checks and asks: "Not now" (or Escape) gives the focus back
+  // to it once it is enabled again, not to the page's body.
+  const land = useFocusLanding();
+  const runButton = useRef<HTMLButtonElement>(null);
   const shown = only ? f.fields.filter((x) => only.includes(x.name)) : f.fields;
   const needsHosts = shown.some((x) => x.hosts);
   const hosts = useLoad(
@@ -689,8 +715,10 @@ export function ActionFormView({
             no: 'Not now',
             cancelFirst: f.mode === 'real',
           }))
-        )
+        ) {
+          land(() => runButton.current);
           return;
+        }
       }
       navigate(await startAction(id, values, from));
     } catch (e) {
@@ -758,7 +786,7 @@ export function ActionFormView({
             </p>
           )}
           <div className="actions">
-            <button type="submit" className="primary" disabled={busy}>
+            <button type="submit" className="primary" disabled={busy} ref={runButton}>
               {busy ? 'Starting…' : 'Run'}
             </button>
             {/* AFS-201: a person shares the action with what they filled in. */}
@@ -766,13 +794,14 @@ export function ActionFormView({
               <button
                 type="button"
                 onClick={async () => {
+                  const link = linkWithValues(window.location.origin, id, values);
+                  setByHand(undefined);
                   try {
-                    await navigator.clipboard.writeText(
-                      linkWithValues(window.location.origin, id, values),
-                    );
+                    await navigator.clipboard.writeText(link);
                     setCopied('Copied: the link opens this action with these values.');
                   } catch {
-                    setCopied('The link could not be copied here.');
+                    setCopied('The link could not be copied here: copy it from below.');
+                    setByHand(link);
                   }
                 }}
               >
@@ -786,6 +815,7 @@ export function ActionFormView({
               {copied}
             </p>
           )}
+          {byHand && <Copyable text={byHand} label="the link" />}
         </form>
       )}
       <p className="muted small">
