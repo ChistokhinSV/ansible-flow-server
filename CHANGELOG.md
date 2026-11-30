@@ -113,6 +113,20 @@ Carries Ansible Flow Designer 1.3.0-rc.2.
 - The API and MCP: a debug run paused where a step failed says `pausedAfter` with that step, not `pausedBefore`; the inbox says "paused after" it too.
 - The debugger: a long Watch value scrolls in its row, so Hosts and Pause points stay in sight; at a failure pause that cannot be retried, the status line gives the reason in a few words (the whole on hover); the Debug Console's prompt fits the panel at 1024 px.
 - The Save dialog and the draft's activity say "renamed Validate to Validate (e4 test)" for a step renamed, not "changed the name of" the new name.
+- The keyboard's focus no longer falls to the top of the page when the control it was on goes: after **Undo** (or when the "items marked read" line ends while it has the focus) it stays in the Inbox list; after **Give** on a workspace's Access tab it is on what Give said; after **Make token**, **I have copied it** and **Revoke** on the tokens tab it is on the token, **Make a token** or the note; **Fold the menu** and **Unfold the menu** hand it to the button that takes their place.
+- Inbox in one column (a phone, or a laptop with the menu open): Running now comes before Latest runs for the keyboard and screen readers too, not only on screen.
+- **Give access** no longer offers a level to someone who already has one on the same workspace or flow (only to refuse it): those levels are greyed out and the form offers **Change the level…**, which asks in their row.
+- Quick search: `#12` or `run 12` lists runs only (not a project whose key holds 12), the newest first; a group with one member says "1 member".
+- A group's page: the Members heading counts the group's members, with ticks not yet saved said beside it, and a **Find** that matches no one says so.
+- A workspace's tab says **Environments**, as the menu does.
+- An environment's spec: a field reached with Tab is scrolled clear of the Save and Build bar.
+- A build that fails says why in the build's own words (for example pip's "No matching distribution found for ansible-core==2.99.*"), not only "see its log"; its log says "1 collection".
+- Event streaming: a **Test** that could not send is a failed test in the audit log, a change names only the fields that changed, and the last Test line goes when the destination's settings are changed.
+- Sign-in: a provider's **Test** says it reads the issuer's discovery only, so a wrong client ID or secret is not taken as working. A directory whose "Where people are" is not there says so in Test and in **Sync now** (which disables nobody), not "Code: 0x20" or "0 of 0 people looked up". OpenLDAP's example of where people are is in its own form.
+- Sign-in: **Administrators only** for passwords is refused at once, with why, while no provider or directory is on; when one is, the question names them.
+- Notifications: your own test that could not be sent no longer marks the Delivery log; a test result after a shortened address no longer reads "…. Not reachable".
+- Secret providers: the Key field says it takes lower-case letters, digits and dashes, and a plain `http://` address warns that the sign-in and secrets would cross the network unencrypted.
+- The Server page has **Help**. The audit log's Detail column at 768 and 1024 px wide puts **All of it** under the detail instead of cutting the detail to two letters.
 
 ## 1.2.0 — A debugger, secret providers, event streaming, and pages arranged as an inbox and a workbench
 

@@ -195,7 +195,12 @@ function DirectoryForm({
             </button>
           </p>
         )}
-        {text('Where people are', 'userBase', 'OU=Staff,DC=example,DC=net')}
+        {/* AFS-307: an example in the kind's own form (OpenLDAP's is lower case, ou=people). */}
+        {text(
+          'Where people are',
+          'userBase',
+          ad ? 'OU=Staff,DC=example,DC=net' : 'ou=people,dc=example,dc=net',
+        )}
         {filter('Person filter', 'userFilter', '{login} is where the typed login goes')}
         {text(
           'Id attribute',

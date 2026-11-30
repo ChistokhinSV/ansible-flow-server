@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createGrant } from '../../src/server/access/grants';
 import { buildApp } from '../../src/server/app';
 import { createToken } from '../../src/server/auth/tokens';
-import { createGroup, createUser } from '../../src/server/auth/users';
+import { createGroup, createUser, setMembers } from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
@@ -60,6 +60,8 @@ for (const [name, config] of databases) {
     let source: TestRepo;
     let other: TestRepo;
     let runNumber = 0;
+    let coreConfig: Awaited<ReturnType<LaunchConfigs['create']>>;
+    let enqueueIn: (config: typeof coreConfig) => Promise<number>;
     const tokens: Record<string, string> = {};
     const db = () => database.db;
     const find = async (who: string, q: string) => {
@@ -109,22 +111,25 @@ for (const [name, config] of databases) {
         flowFile: 'flows/backup.flow.yaml',
         inputs: { devices: ['fw-edge-01'] },
       });
-      await configs.create(core.id, {
+      coreConfig = await configs.create(core.id, {
         name: 'Hello in ops',
         flowFile: 'flows/hello.flow.yaml',
         inputs: { devices: ['sw-01'] },
       });
       const queue = new RunQueue(db(), database.kind, key);
-      const prepared = await prepareLaunch({ db: db(), git, sync }, helloConfig, {}, false);
-      if (!prepared.ok) throw new Error(JSON.stringify(prepared.problems));
-      runNumber = (
-        await queue.enqueue(
-          prepared.launch,
-          withoutSecrets(prepared.launch, prepared.form.fields).inputs,
-          { id: 'x', login: 'dana' },
-          'Hello nightly',
-        )
-      ).number;
+      enqueueIn = async (config) => {
+        const prepared = await prepareLaunch({ db: db(), git, sync }, config, {}, false);
+        if (!prepared.ok) throw new Error(JSON.stringify(prepared.problems));
+        return (
+          await queue.enqueue(
+            prepared.launch,
+            withoutSecrets(prepared.launch, prepared.form.fields).inputs,
+            { id: 'x', login: 'dana' },
+            config.name,
+          )
+        ).number;
+      };
+      runNumber = await enqueueIn(helloConfig);
       await db()
         .insertInto('environment')
         .values({
@@ -154,7 +159,7 @@ for (const [name, config] of databases) {
           name: login === 'rita' ? 'Rita Okafor' : 'Omar Haddad',
           password: 'x'.repeat(12),
         });
-      await createGroup(db(), { name: 'netops' });
+      const netops = await createGroup(db(), { name: 'netops' });
       await createGrant(db(), net.id, { user: 'rita', level: 'rw' }, 'test');
       await createGrant(
         db(),
@@ -162,8 +167,14 @@ for (const [name, config] of databases) {
         { user: 'omar', level: 'operator', project: edge.id, flow: 'flows/hello.flow.yaml' },
         'test',
       );
-      for (const u of await db().selectFrom('user_account').select(['id', 'login']).execute())
+      const accounts = await db().selectFrom('user_account').select(['id', 'login']).execute();
+      for (const u of accounts)
         tokens[u.login] = (await createToken(db(), u.id, { name: 't' })).token;
+      await setMembers(
+        db(),
+        netops.id,
+        accounts.filter((u) => u.login === 'omar').map((u) => u.id),
+      );
       tokens['dana-net'] = (
         await createToken(
           db(),
@@ -242,7 +253,11 @@ for (const [name, config] of databases) {
         title: 'Omar Haddad',
         to: expect.stringMatching(/^\/admin\/people\//),
       });
-      expect((await find('dana', 'netops'))[0]).toMatchObject({ kind: 'group' });
+      // AFS-307: one member is one member.
+      expect((await find('dana', 'netops'))[0]).toMatchObject({
+        kind: 'group',
+        detail: 'group · 1 member',
+      });
       // An administrator sees both workspaces...
       expect((await find('dana', 'hello')).filter((h) => h.kind === 'flow')).toHaveLength(2);
       // ...a token made for net only finds net, and no people.
@@ -284,6 +299,19 @@ for (const [name, config] of databases) {
         })
         .execute();
       expect(await hit()).toBe('Network / Edge routers · rejected');
+    });
+
+    it('AFS-307: #N and run N name runs only, the newest first', async () => {
+      await createWorkspace(db(), { key: `lab-${runNumber}`, name: 'Lab' });
+      // The other workspace's first run has the same number, and is newer.
+      expect(await enqueueIn(coreConfig)).toBe(runNumber);
+      const hits = await find('dana', `#${runNumber}`);
+      expect(hits.map((h) => `${h.kind} ${h.detail.split(' · ')[0]}`)).toEqual([
+        'run Operations / Core switches',
+        'run Network / Edge routers',
+      ]);
+      expect((await find('dana', `run ${runNumber}`)).every((h) => h.kind === 'run')).toBe(true);
+      expect((await find('dana', `lab-${runNumber}`)).map((h) => h.kind)).toContain('workspace');
     });
   });
 }

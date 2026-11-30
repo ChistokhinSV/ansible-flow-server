@@ -407,11 +407,20 @@ describe('People and groups', () => {
     const members = (await screen.findByRole('heading', { name: /^Members/ })).closest(
       'section',
     ) as HTMLElement;
+    const heading = within(members).getByRole('heading');
     fireEvent.click(await within(members).findByLabelText(/Dana Reyes/));
+    // AFS-307: the heading counts the group's members; ticks not saved are said beside it.
+    expect(heading.textContent).toBe('Members (1) · 2 ticked, not saved');
     fireEvent.click(within(members).getByLabelText(/Omar Haddad/));
+    // A Find that matches no one says so.
+    const find = within(members).getByLabelText('Find');
+    fireEvent.change(find, { target: { value: 'zzz' } });
+    expect(within(members).getByText('No one matches “zzz”.')).toBeTruthy();
+    fireEvent.change(find, { target: { value: '' } });
     fireEvent.click(within(members).getByRole('button', { name: 'Save members' }));
     await within(members).findByText('Saved.');
     expect(sent('PUT /groups/g1/members')).toEqual([{ users: ['u1'] }]);
+    expect(heading.textContent).toBe('Members (1)');
 
     // The group's grants, each leading to its workspace.
     const named = screen

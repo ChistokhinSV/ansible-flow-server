@@ -499,8 +499,10 @@ export function StreamsPage() {
           </h2>
           <SinkForm
             {...(editing === 'new' ? {} : { sink: editing })}
-            onDone={() => {
+            onDone={(saved) => {
               setEditing(undefined);
+              // AFS-307: a test said how the old settings went: changed ones are not tested yet.
+              if (saved && tested?.id === saved.id) setTested(undefined);
               list.reload();
             }}
           />

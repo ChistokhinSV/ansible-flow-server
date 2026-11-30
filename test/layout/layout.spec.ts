@@ -160,6 +160,12 @@ function look() {
     const w = th.getBoundingClientRect().width;
     if (w < 80) out.push(`a column is squeezed to ${Math.round(w)}px: ${name(th)}`);
   }
+  // AFS-307: an audit entry's detail keeps room for its words beside All of it (it read "la…").
+  for (const f of document.querySelectorAll('main .audit-table .audit-facts')) {
+    if (!vis(f) || !(f.textContent ?? '').trim()) continue;
+    const w = f.getBoundingClientRect().width;
+    if (w < 60) out.push(`an audit detail is squeezed to ${Math.round(w)}px: ${name(f)}`);
+  }
   // AFS-305: a short label beside its control stays on one line (the certificate's "Or a file:"
   // broke letter by letter at 390).
   for (const l of document.querySelectorAll('main label.inline')) {
@@ -304,6 +310,22 @@ for (const [width, height] of SIZES)
             : 'Save and Build do not stay';
         });
         if (bar) found.push(bar);
+        // AFS-307: a field reached by Tab is scrolled clear of that bar, not left under it.
+        const fields = page.locator('.env-spec .form textarea');
+        for (let i = 0; i < (await fields.count()); i++) {
+          await fields.nth(i).focus();
+          const under = await page.evaluate(() => {
+            const at = document.activeElement as HTMLElement;
+            const bar = document.querySelector('.env-spec .form > .actions') as HTMLElement;
+            const a = at.getBoundingClientRect();
+            const b = bar.getBoundingClientRect();
+            return a.bottom > b.top + 1 && a.top < b.bottom - 1
+              ? `a focused field is under Save and Build: ${at.getAttribute('aria-label') ?? at.id}`
+              : '';
+          });
+          if (under) found.push(under);
+        }
+        await page.evaluate(() => window.scrollTo(0, 0));
       }
       // AFS-250, AFS-265: a debug run's reason (the status line) and toolbar are in sight without
       // scrolling. On a phone the workbench is tabs (Flow · Debug · Console); from tablet width up

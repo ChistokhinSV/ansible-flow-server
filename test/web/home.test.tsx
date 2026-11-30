@@ -361,7 +361,9 @@ describe('home, the inbox', () => {
     const said = await within(needs).findByRole('status');
     expect(said.textContent).toMatch(/^3 items marked read\./);
     expect(document.activeElement).toBe(said);
-    fireEvent.click(within(said).getByRole('button', { name: 'Undo' }));
+    const undo = within(said).getByRole('button', { name: 'Undo' });
+    undo.focus();
+    fireEvent.click(undo);
     await vi.waitFor(() => expect(unread).toEqual([marked[0]]));
     await vi.waitFor(() =>
       expect(needs.querySelectorAll('.inbox-items:not(.quiet) > li')).toHaveLength(
@@ -369,6 +371,70 @@ describe('home, the inbox', () => {
       ),
     );
     expect(within(needs).queryByRole('status')).toBeNull();
+    // AFS-307: Undo is gone with its note: the focus stays in the list, not on the page's body.
+    await vi.waitFor(() => {
+      expect(document.activeElement).not.toBe(document.body);
+      expect(needs.contains(document.activeElement)).toBe(true);
+    });
+  });
+
+  it('AFS-307: the note of what was marked read gives the focus back to the list when its time is up', async () => {
+    let shown = ITEMS;
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({ body: inbox(shown) }),
+      'POST /inbox/read': () => {
+        shown = ITEMS.filter((i) => i.kind !== 'draft');
+        return { body: { read: 1, ignored: 0 } };
+      },
+    };
+    render(<App />);
+    const needs = (await screen.findByRole('heading', { name: /^Needs you/ })).closest(
+      'section',
+    ) as HTMLElement;
+    fireEvent.click(
+      await within(needs).findByRole('checkbox', { name: ITEMS[4]?.title as string }),
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(within(needs).getByRole('button', { name: 'Mark 1 read' }));
+      const said = await within(needs).findByRole('status');
+      await vi.waitFor(() => expect(document.activeElement).toBe(said));
+      await vi.advanceTimersByTimeAsync(10_500);
+      await vi.waitFor(() => expect(within(needs).queryByRole('status')).toBeNull());
+      await vi.waitFor(() => expect(needs.contains(document.activeElement)).toBe(true));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('AFS-307: in one column, Running now comes before Latest runs in the page itself', async () => {
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [run(2, 'succeeded'), run(1, 'running')] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({ body: inbox(ITEMS) }),
+    };
+    // jsdom lays nothing out: the page is said to be as wide as a phone's.
+    const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('home') ? 358 : 0;
+      },
+    });
+    try {
+      render(<App />);
+      await screen.findByRole('heading', { name: 'Running now' });
+      const order = () => [...document.querySelectorAll('.home-split h2')].map((h) => h.id);
+      await vi.waitFor(() => expect(order()).toEqual(['needs', 'running', 'recent']));
+    } finally {
+      if (width) Object.defineProperty(HTMLElement.prototype, 'clientWidth', width);
+    }
   });
 
   it('narrows to one workspace, kept in the address', async () => {

@@ -1319,7 +1319,8 @@ for (const [name, config] of databases) {
           method: 'PATCH',
           url: `/api/v1/admin/streams/${id}`,
           headers: { cookie },
-          payload: { enabled: false },
+          // A form sends every field: only what differs is named in the audit log (AFS-307).
+          payload: { enabled: false, name: 'Collector', audit: true, maxAgeDays: 7 },
         });
         expect(changed.json()).toMatchObject({ enabled: false });
         const tested = await app.inject({
@@ -1354,6 +1355,11 @@ for (const [name, config] of databases) {
           id,
           name: 'Collector',
         });
+        expect(entries.find((e) => e.action === 'stream.change')?.detail).toMatchObject({
+          changed: ['enabled'],
+        });
+        // AFS-307: a test message that was not sent is a failed test, not "ok".
+        expect(entries.find((e) => e.action === 'stream.test')?.result).toBe('failed');
         expect(JSON.stringify(entries)).not.toContain('example-token-9');
         expect((await app.inject({ url: '/api/v1/admin/streams' })).statusCode).toBe(401);
       });

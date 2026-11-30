@@ -18,8 +18,9 @@ never writes the value to the database.
 
 Administrators add providers under **Govern › Server › Secret providers** (`/admin/secret-providers`):
 
-1. Pick the provider kind, display name, key, address (or AWS region), and optional custom CA
-   certificate.
+1. Pick the provider kind, display name, key (lower-case letters, digits and dashes), address (or
+   AWS region), and optional custom CA certificate. A plain `http://` address is warned about: the
+   provider's sign-in and every secret read from it would cross the network unencrypted.
 2. Enter the provider's authentication credentials (sealed with the master key) and select which
    **workspaces** are allowed to reference it.
 3. Click **Test the provider** (optionally supplying a test reference) to verify connectivity and

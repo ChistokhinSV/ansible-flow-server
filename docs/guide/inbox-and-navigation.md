@@ -7,7 +7,8 @@
 ## Side menu
 
 Once signed in, the side menu organizes everything into three groups plus your account menu (fold it
-to a compact icon rail with **«** at the bottom; on phones it collapses into **Menu**):
+to a compact icon rail with **«** at the bottom, which hands the keyboard's focus to **»** that
+unfolds it; on phones it collapses into **Menu**):
 
 - **Work** (spans _every_ workspace you can see):
   - **Inbox** (`/`): your daily triage home, badged with how many items need you and you have not
@@ -61,11 +62,12 @@ items leave **Needs you** and the menu's count at once, on every device you sign
   **Mark 3 read** (the button says how many; with none picked it is greyed out). The checkboxes
   are named by the item's title for screen readers.
 - After **Mark read** a line says how many were marked, and takes the focus so screen readers say
-  it. **Undo** on it brings the items back for 10 seconds.
+  it. **Undo** on it brings the items back for 10 seconds. After Undo, or when the line ends while
+  it has the focus, the focus goes back to the list.
 - `/?workspace=<key>` of a workspace you may not see (mistyped, or gone) says so, with a link back
   to every workspace.
 - Where the page is too narrow for two columns, **Running now** comes right after **Needs you**,
-  before **Latest runs**. On a phone, screen readers hear that something waits for you on the
+  before **Latest runs**, also for `Tab` and screen readers. On a phone, screen readers hear that something waits for you on the
   **Menu** button, where the dot shows.
 - Approvals for you and your paused runs have no checkbox: they leave when they are decided or
   continued.
@@ -78,7 +80,8 @@ items leave **Needs you** and the menu's count at once, on every device you sign
 ## Search, help and shortcuts
 
 - **Quick search** (`/` or `Ctrl+K`, works even when the flow canvas is focused): jump to
-  workspaces, projects, flows, launch configurations, runs (including `#12` by number),
+  workspaces, projects, flows, launch configurations, runs (`#12` or `run 12` lists only the runs
+  with that number, newest first),
   environments, actions, settings pages, **Help**, the **User guide**, **Access tokens**, and (for
   administrators) people and groups. Results whose name starts with or contains what you typed come
   first, before those that match only by other words.

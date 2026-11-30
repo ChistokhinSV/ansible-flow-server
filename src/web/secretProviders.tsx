@@ -2,7 +2,7 @@
 // Secrets Manager. Administrators add one (a form per kind), say which workspaces may use it, test
 // it (a sign-in, or a read of a reference: never the value), change and remove it. Its secret
 // part (token, API key, client key) goes in and is never shown again.
-import { useId, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 import type { Workspace } from '../server/projects/store';
 import {
   PROVIDER_KIND_NAME,
@@ -196,7 +196,9 @@ function ProviderForm({
           onChange={(e) => set({ key: e.target.value.toLowerCase() })}
           required
           pattern="[a-z0-9][a-z0-9\-]{0,39}"
-          hint="What credentials name it by; it cannot change while one reads from it"
+          // AFS-307: what a key may hold is said, not only the browser's "match the format".
+          title="Lower-case letters, digits and dashes, up to 40"
+          hint="What credentials name it by: lower-case letters, digits and dashes. It cannot change while a credential reads from it"
         />
         {SETTINGS[d.kind].map((name) => {
           // AFS-261: the AppRole mount is asked only of an AppRole sign-in.
@@ -238,20 +240,29 @@ function ProviderForm({
               />
             );
           return (
-            <Field
-              key={name}
-              label={SETTING_LABEL[name] ?? name}
-              name={name}
-              value={String(d.settings[name] ?? '')}
-              onChange={(e) => setting(name, e.target.value)}
-              required={
-                name === 'address'
-                  ? d.kind !== 'aws'
-                  : ['account', 'login', 'appId', 'region'].includes(name)
-              }
-              hint={name === 'address' ? ADDRESS_HINT[d.kind] : HINT[name]}
-              autoComplete="off"
-            />
+            <Fragment key={name}>
+              <Field
+                label={SETTING_LABEL[name] ?? name}
+                name={name}
+                value={String(d.settings[name] ?? '')}
+                onChange={(e) => setting(name, e.target.value)}
+                required={
+                  name === 'address'
+                    ? d.kind !== 'aws'
+                    : ['account', 'login', 'appId', 'region'].includes(name)
+                }
+                hint={name === 'address' ? ADDRESS_HINT[d.kind] : HINT[name]}
+                autoComplete="off"
+              />
+              {/* AFS-307: plain HTTP carries the sign-in and every secret read unencrypted. */}
+              {name === 'address' && /^http:\/\//i.test(String(d.settings.address ?? '')) && (
+                <p className="notice warn" data-plain-http>
+                  This address is plain http://: the provider's sign-in and every secret read from
+                  it cross the network unencrypted. Use https:// unless the network between them is
+                  trusted.
+                </p>
+              )}
+            </Fragment>
           );
         })}
         {/* AFS-261: a sign-in changed to one whose parts are not kept asks for its own. */}

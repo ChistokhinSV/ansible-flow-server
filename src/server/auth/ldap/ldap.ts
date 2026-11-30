@@ -282,6 +282,8 @@ export class LdapSignIn {
     let message: string;
     try {
       conn = await this.service(d);
+      // AFS-307: a base that is not there fails the sync, as it fails Test, not "0 of 0".
+      await conn.search(d.userBase, '(objectClass=*)', ['1.1'], { scope: 'base' });
       for (const p of people) {
         const binary = BINARY.has(d.idAttr.toLowerCase());
         let found: DirectoryEntry[];
@@ -324,10 +326,12 @@ export class LdapSignIn {
         if (p.disabled && p.disabled_source !== d.id) continue;
         await this.apply(d, person, p.login, false);
       }
-      message = `${checked} of ${people.length} people looked up${disabled ? `, ${disabled} disabled` : ''}`;
+      message = people.length
+        ? `${checked} of ${people.length} people looked up${disabled ? `, ${disabled} disabled` : ''}`
+        : 'Nobody to look up: no one has signed in with this directory yet';
     } catch (e) {
       this.deps.log.error({ err: e, directory: d.key }, 'A directory sync failed');
-      message = `The directory did not answer: ${(e as Error).message}`;
+      message = `Not synced, nobody disabled. ${directoryWords(e, d)}`;
     } finally {
       await conn?.close();
     }
@@ -379,17 +383,23 @@ export class LdapSignIn {
         },
       };
     } catch (e) {
-      return {
-        ok: false,
-        message:
-          e instanceof BadCredentials
-            ? 'The service account could not sign in: check its DN and password'
-            : `The directory did not answer as expected: ${(e as Error).message}`,
-      };
+      return { ok: false, message: directoryWords(e, d) };
     } finally {
       await conn?.close();
     }
   }
+}
+
+/**
+ * AFS-307: why a directory's Test or sync failed, in words: LDAP's noSuchObject (32, "Code: 0x20")
+ * says which base was not found.
+ */
+export function directoryWords(e: unknown, d: Pick<Directory, 'userBase' | 'bindDn'>): string {
+  if (e instanceof BadCredentials)
+    return 'The service account could not sign in: check its DN and password';
+  if ((e as { code?: unknown }).code === 32)
+    return `There is no ${d.userBase}${d.bindDn ? '' : ', or an anonymous search may not see it'}: check Where people are`;
+  return `The directory did not answer as expected: ${(e as Error).message}`;
 }
 
 /** Syncs the directories that are due, every minute; one at a time. */

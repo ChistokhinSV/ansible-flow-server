@@ -121,13 +121,41 @@ describe('sign-in with a provider', () => {
     });
 
     fireEvent.click(within(card).getByRole('button', { name: 'Test' }));
-    expect(await within(card).findByText(/It answers: https:\/\/login.example.net/)).toBeTruthy();
+    // AFS-307: only the issuer's discovery was read: the client's id and secret are not vouched for.
+    expect(
+      (await within(card).findByText(/^The issuer answers: https:\/\/login.example.net/))
+        .textContent,
+    ).toMatch(/Only its discovery was read: the client ID and secret are first checked/);
 
     // Passwords for administrators only.
     fireEvent.click(screen.getByLabelText(/Administrators only/));
     await waitFor(() =>
       expect(asked.find((a) => a.key === 'PUT /admin/sign-in')?.body).toEqual({ local: 'admins' }),
     );
+  });
+
+  it('AFS-307: Administrators only is refused, not asked, while no provider or directory is on', async () => {
+    let asks = 0;
+    vi.stubGlobal('confirm', () => {
+      asks += 1;
+      return true;
+    });
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /admin/oidc-providers': () => ({ body: [{ ...keycloak, enabled: false }] }),
+      'GET /admin/ldap-directories': () => ({ body: [] }),
+      'GET /groups': () => ({ body: [netops] }),
+      'GET /admin/sign-in': () => ({ body: { local: 'all' } }),
+      'PUT /admin/sign-in': (body) => ({ body }),
+    };
+    window.history.replaceState(null, '', '/admin/sign-in');
+    render(<App />);
+    fireEvent.click(await screen.findByLabelText(/Administrators only/));
+    const said = await screen.findByText(/^Not set: no sign-in provider or directory is on/);
+    expect(said.getAttribute('role')).toBe('alert');
+    expect(asks).toBe(0);
+    expect(asked.some((a) => a.key === 'PUT /admin/sign-in')).toBe(false);
   });
 
   it('an administrator adds an Active Directory from its preset, tests a login and syncs', async () => {
@@ -200,8 +228,12 @@ describe('sign-in with a provider', () => {
     // AFS-305: OpenLDAP shows nothing only Active Directory has; back to AD, it is there again.
     const adOnly = () => within(form).queryByLabelText(/disabled in Active Directory/);
     expect(adOnly()).toBeTruthy();
+    expect(within(form).getByText('OU=Staff,DC=example,DC=net')).toBeTruthy();
     type(/^Kind/, 'openldap');
     expect(adOnly()).toBeNull();
+    // AFS-307: OpenLDAP's example of where people are is in its own form.
+    expect(within(form).getByText('ou=people,dc=example,dc=net')).toBeTruthy();
+    expect(within(form).queryByText('OU=Staff,DC=example,DC=net')).toBeNull();
     expect(within(form).getByRole('option', { name: 'A search of the groups' })).toBeTruthy();
     type(/^Kind/, 'active-directory');
     expect(adOnly()).toBeTruthy();

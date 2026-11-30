@@ -96,8 +96,10 @@ export async function search(
   const q = question.trim();
   if (q.length < 2) return [];
   const hits: (SearchHit & { score: number })[] = [];
+  // AFS-307: `#12` and `run 12` name a run: a project whose key holds 12 is not what was asked.
+  const runOnly = /^(?:run\s+|#)\d{1,9}$/i.test(q);
   const add = (hit: SearchHit, s: number) => {
-    if (s > 0) hits.push({ ...hit, score: s });
+    if (s > 0 && (!runOnly || hit.kind === 'run')) hits.push({ ...hit, score: s });
   };
 
   const workspaces = (await listWorkspaces(db)).filter(
@@ -197,6 +199,8 @@ export async function search(
           'created_at',
         ])
         .where('number', '=', Number(number))
+        .orderBy('created_at', 'desc')
+        .limit(RECENT_RUNS)
         .execute()
     : db
         .selectFrom('run')
@@ -278,7 +282,7 @@ export async function search(
         {
           kind: 'group',
           title: g.name,
-          detail: `group · ${g.members.length} members`,
+          detail: `group · ${g.members.length === 1 ? '1 member' : `${g.members.length} members`}`,
           to: `/admin/groups/${enc(g.id)}`,
         },
         score(q, [g.name]),
@@ -286,7 +290,13 @@ export async function search(
   }
 
   // Best first; at most PER_KIND of a kind, IN_ALL in all.
-  hits.sort((a, b) => b.score - a.score || ORDER[a.kind] - ORDER[b.kind]);
+  // AFS-307: among runs as good as each other, the newest first.
+  hits.sort(
+    (a, b) =>
+      b.score - a.score ||
+      ORDER[a.kind] - ORDER[b.kind] ||
+      (a.kind === 'run' ? (b.at ?? '').localeCompare(a.at ?? '') : 0),
+  );
   const perKind = new Map<SearchKind, number>();
   const out: SearchHit[] = [];
   for (const { score: _s, ...hit } of hits) {

@@ -88,9 +88,15 @@ describe('secret providers', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add a provider' }));
     const form = screen.getByRole('region', { name: 'Add a secret provider' });
     fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Corp Vault' } });
-    fireEvent.change(within(form).getByLabelText('Address'), {
-      target: { value: 'https://vault.example.net:8200' },
-    });
+    // AFS-307: what a key may hold is said; plain http:// is warned about, https:// is not.
+    const key = within(form).getByLabelText('Key');
+    expect(key.getAttribute('title')).toBe('Lower-case letters, digits and dashes, up to 40');
+    expect(within(form).getByText(/lower-case letters, digits and dashes/)).toBeTruthy();
+    const address = within(form).getByLabelText('Address');
+    fireEvent.change(address, { target: { value: 'http://vault.example.net:8200' } });
+    expect(form.querySelector('[data-plain-http]')?.textContent).toMatch(/unencrypted/);
+    fireEvent.change(address, { target: { value: 'https://vault.example.net:8200' } });
+    expect(form.querySelector('[data-plain-http]')).toBeNull();
     fireEvent.change(within(form).getByLabelText('Role id'), { target: { value: 'role-1' } });
     const secretId = within(form).getByLabelText('Secret id') as HTMLInputElement;
     expect(secretId.type).toBe('password');

@@ -1171,7 +1171,11 @@ describe('signed in', () => {
 
     // Leaving with typing not sent asks first; staying keeps it.
     vi.stubGlobal('confirm', () => false);
-    fireEvent.click(screen.getByRole('link', { name: 'Execution environments' }));
+    fireEvent.click(
+      within(screen.getByRole('navigation', { name: 'Workspace' })).getByRole('link', {
+        name: 'Environments',
+      }),
+    );
     expect(window.location.pathname).toBe('/w/network');
     expect((screen.getByLabelText('Key') as HTMLInputElement).value).toBe('mirror');
 

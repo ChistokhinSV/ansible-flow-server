@@ -140,8 +140,13 @@ describe('My account', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Make a token' }));
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'laptop git' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Make token' }));
-    expect((await screen.findByRole('status')).textContent).toContain('afs_example-token');
+    const make = screen.getByRole('button', { name: 'Make token' });
+    make.focus();
+    fireEvent.click(make);
+    const box = await screen.findByRole('status');
+    expect(box.textContent).toContain('afs_example-token');
+    // AFS-307: the form went with the focus: it is on the token's box, not the page's body.
+    await waitFor(() => expect(document.activeElement).toBe(box));
     expect(asked.find((a) => a.key === 'POST /tokens')?.body).toEqual({
       name: 'laptop git',
       expiresInDays: 90,
@@ -154,13 +159,21 @@ describe('My account', () => {
     const tab = screen.getByRole('link', { name: /Access tokens/ });
     await waitFor(() => expect(tab.textContent).toBe('Access tokens1'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'I have copied it' }));
+    const copied = screen.getByRole('button', { name: 'I have copied it' });
+    copied.focus();
+    fireEvent.click(copied);
     expect(document.body.textContent).not.toContain('afs_example-token');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Make a token' })),
+    );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke laptop git' }));
+    const revoke = screen.getByRole('button', { name: 'Revoke laptop git' });
+    revoke.focus();
+    fireEvent.click(revoke);
     await screen.findByText('You have no token.');
     await waitFor(() => expect(tab.textContent).toBe('Access tokens0'));
-    // AFS-194: a note says it is done.
-    expect(screen.getByText('Revoked the token "laptop git": it no longer works.')).toBeTruthy();
+    // AFS-194: a note says it is done; AFS-307: it has the focus the revoked row had.
+    const note = screen.getByText('Revoked the token "laptop git": it no longer works.');
+    await waitFor(() => expect(document.activeElement).toBe(note));
   });
 });

@@ -187,6 +187,21 @@ describe('the side menu', () => {
     expect(within(theirs).queryByRole('link', { name: 'Add a workspace' })).toBeNull();
   });
 
+  it('AFS-307: Fold and Unfold give the focus to the button that takes their place', async () => {
+    window.history.replaceState(null, '', '/library');
+    routes = { ...as(dana), 'GET /workspaces': () => ({ body: [net, lab] }) };
+    render(<App />);
+    const fold = await screen.findByRole('button', { name: 'Fold the menu' });
+    fold.focus();
+    fireEvent.click(fold);
+    const unfold = await screen.findByRole('button', { name: 'Unfold the menu' });
+    await waitFor(() => expect(document.activeElement).toBe(unfold));
+    fireEvent.click(unfold);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fold the menu' })),
+    );
+  });
+
   it('two workspaces of one name are two choices in the switcher, each going to its own', async () => {
     const twin = { id: 'w3', key: 'lab-2', name: 'Lab', projects: 0 };
     routes = {
@@ -563,5 +578,11 @@ describe('Event streaming Test', () => {
     expect((screen.getByRole('button', { name: 'Test' }) as HTMLButtonElement).disabled).toBe(
       false,
     );
+
+    // AFS-307: the test said how the old settings went: once they are changed, it is not shown.
+    routes['PATCH /admin/streams/s1'] = () => ({ body: sink({}) });
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByText(/Test: Not sent: Nothing listens/)).toBeNull());
   });
 });
