@@ -69,7 +69,7 @@ export interface WorkbenchState {
   setTab(tab: PhoneTab): void;
 }
 
-/** Up to this width the side bar lies over the canvas; wider, it is beside it. */
+/** Up to this width the side bar is narrower, starts folded and has no splitter (AFS-304). */
 export const NOT_WIDE = '(max-width: 1100px)';
 /** Up to this width, the parts are tabs. */
 export const PHONE = '(max-width: 860px)';
@@ -83,7 +83,7 @@ export function useWorkbenchState(debug: boolean): WorkbenchState {
   const wideRef = useRef(wide);
   wideRef.current = wide;
   const [side, setSide] = useState<SideView>(debug ? 'debug' : 'details');
-  // Over the canvas (1100 px or less) it starts closed; beside it, as the person last left it.
+  // 1100 px or less it starts folded; wider, as the person last left it.
   const [sideOpen, setSideShown] = useState(() => wide && !keptFold(SIDE_FOLDED));
   const [panel, setPanelTab] = useState<PanelTab>(debug ? 'console' : 'terminal');
   const [panelOpen, setPanelShown] = useState(() => !keptFold(PANEL_FOLDED));
@@ -109,7 +109,7 @@ export function useWorkbenchState(debug: boolean): WorkbenchState {
     setSide('debug');
     setPanelTab('console');
   }, [debug]);
-  // The window crossed the width: beside the canvas it is as kept, over it closed (not at first: a
+  // The window crossed the width: wide it is as kept, narrower folded (not at first: a
   // pause may have opened it already).
   const wasWide = useRef(wide);
   useEffect(() => {
@@ -279,6 +279,15 @@ export function DebugWorkbench({
   useEffect(() => {
     tellToolbar();
   }, [tellToolbar]);
+  // AFS-304: the canvas hands Ctrl+B, Ctrl+J and Ctrl+Shift+D to the page while the workbench is
+  // there (and keeps them otherwise).
+  const tellKeys = useCallback(
+    () => tellFrame(frame(), { type: 'afs-workbench-keys', on: active && !phone }),
+    [frame, active, phone],
+  );
+  useEffect(() => {
+    tellKeys();
+  }, [tellKeys]);
 
   // What the canvas says.
   const sRef = useRef<DebugSession>(s);
@@ -299,6 +308,7 @@ export function DebugWorkbench({
       } | null;
       if (data?.type === 'afs-canvas-ready') {
         tellToolbar();
+        tellKeys();
         setCanvasDialog(false);
       } else if (data?.type === 'afs-canvas-dialog') setCanvasDialog(!!data.open);
       else if (data?.type === 'afs-node-selected') setSelected(data.node ?? undefined);
@@ -320,7 +330,7 @@ export function DebugWorkbench({
     };
     window.addEventListener('message', heard);
     return () => window.removeEventListener('message', heard);
-  }, [frame, tellToolbar, drives]);
+  }, [frame, tellToolbar, tellKeys, drives]);
 
   // F5 Continue or Pause, F10 Step, Shift+F5 Stop (F8 too, as the canvas has it).
   const paused = !!s.pause;
@@ -343,7 +353,11 @@ export function DebugWorkbench({
   stateRef.current = state;
   useEffect(() => {
     if (!active) return;
-    const onKey = (e: KeyboardEvent) => {
+    type FoldKey = Pick<
+      KeyboardEvent,
+      'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'preventDefault'
+    >;
+    const onKey = (e: FoldKey) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       const st = stateRef.current;
@@ -364,9 +378,29 @@ export function DebugWorkbench({
         st.setPanelOpen(!st.panelOpen);
       }
     };
+    // AFS-304: the same keys pressed while the canvas has the focus (its frame hands them over).
+    const fromFrame = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const from = frame()?.contentWindow;
+      if (!from || event.source !== from) return;
+      const data = event.data as { type?: string; key?: string; shift?: boolean } | null;
+      if (data?.type !== 'afs-workbench-key' || typeof data.key !== 'string') return;
+      onKey({
+        key: data.key,
+        shiftKey: !!data.shift,
+        ctrlKey: true,
+        metaKey: false,
+        altKey: false,
+        preventDefault: () => undefined,
+      });
+    };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [active, debug, hasViews]);
+    window.addEventListener('message', fromFrame);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('message', fromFrame);
+    };
+  }, [active, debug, hasViews, frame]);
 
   // AFS-288: someone who may only watch another person's debug run has one sentence in Run and
   // Debug and nothing to evaluate: the side bar folds (not kept) and the panel shows the Terminal.
@@ -482,7 +516,7 @@ export function DebugWorkbench({
 
   return (
     <div
-      className={`workbench${!active ? ' wb-off' : phone ? ' wb-phone' : wide ? ' wb-wide' : ' wb-overlay'}${
+      className={`workbench${!active ? ' wb-off' : phone ? ' wb-phone' : wide ? ' wb-wide' : ' wb-narrow'}${
         sideShown ? ' wb-side-open' : ''
       }${s.pause ? ' wb-paused' : ''}`}
       style={

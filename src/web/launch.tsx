@@ -1075,6 +1075,8 @@ export function LaunchConfigPage({
    * as in the designer's Debug dialog.
    */
   const [firstStep, setFirstStep] = useState(true);
+  /** AFS-304: why the tick came back: a debug run with no pause points pauses before step 1. */
+  const [firstStepWhy, setFirstStepWhy] = useState<string>();
   /** AFS-205: how long a pause waits (minutes); empty: the server's longest. */
   const [stepWait, setStepWait] = useState('');
   // AFS-205: this person's pause points on the flow, read once step by step is chosen.
@@ -1917,7 +1919,24 @@ export function LaunchConfigPage({
                           type="checkbox"
                           checked={firstStep}
                           data-launch-first-step
-                          onChange={(e) => setFirstStep(e.target.checked)}
+                          onChange={(e) => {
+                            const on = e.target.checked;
+                            setFirstStep(on);
+                            setFirstStepWhy(undefined);
+                            if (on || !stepFlow) return;
+                            // A debug run with no pause points pauses before step 1 (the server
+                            // refuses one that would never pause): the tick stays and says why.
+                            void api.pausePoints(stepFlow[0] ?? '', stepFlow[1] ?? '').then(
+                              (mine) => {
+                                if (mine?.points?.length) return;
+                                setFirstStep(true);
+                                setFirstStepWhy(
+                                  "You have no pause points on this flow: a debug run without them pauses before the first step. Add pause points on the flow's canvas to pause only there.",
+                                );
+                              },
+                              () => undefined,
+                            );
+                          }}
                         />
                         Pause before the first step
                       </label>
@@ -1941,6 +1960,11 @@ export function LaunchConfigPage({
                     </button>
                   )}
                 </div>
+                {firstStepWhy && (
+                  <p className="muted small" role="status" data-first-step-why>
+                    {firstStepWhy}
+                  </p>
+                )}
                 {!mayLaunch && (
                   <p className="muted">
                     You may see what would run; launching needs operator on this flow.

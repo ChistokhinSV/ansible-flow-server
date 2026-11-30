@@ -4471,14 +4471,10 @@ details.test-box {
   border-right: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
-.wb-overlay .wb-side {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 41px;
-  z-index: 5;
-  max-width: calc(100% - 64px);
-  box-shadow: 6px 0 16px -6px rgb(0 0 0 / 0.45);
+/* AFS-304: 861 to 1100 px the side bar is beside the canvas too, never over it (it hid the paused
+   step and the panel's tabs at 1024 x 768), and narrower: the canvas keeps two thirds. */
+.wb-narrow .wb-side {
+  width: min(var(--wb-side, 320px), 34%);
 }
 .wb-main {
   flex: 1;
@@ -4612,7 +4608,7 @@ details.test-box {
   outline: none;
   background: var(--accent);
 }
-.wb-overlay .splitter-vertical {
+.wb-narrow .splitter-vertical {
   display: none;
 }
 .wb-section > summary {
@@ -4920,9 +4916,6 @@ details.test-box {
   width: 20px;
   height: 20px;
 }
-.wb-overlay .wb-side {
-  left: 41px;
-}
 .wb-section > summary {
   display: flex;
   align-items: center;
@@ -5097,6 +5090,13 @@ details.test-box {
 .wb-status button.link {
   min-height: 0;
   padding: 0 2px;
+}
+/* AFS-304: on a phone the flow's page scrolls (its head is tall): a debug run's status line, the
+   only place its pause reason is said, stays at the window's bottom while the canvas goes on below. */
+.flow-stage .workbench.wb-phone:not(.wb-off) .wb-status {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
 }
 
 /* AFS-266: the app menu folds to an icon rail on a wide screen (the phone's menu stays as it is).
@@ -5339,11 +5339,6 @@ button.rail-item:hover:not(:disabled) {
 .side-end .menu-fold.icon-button {
   align-self: flex-start;
   margin: 4px 0 0 6px;
-}
-/* Over the canvas (861 to 1100 px) an open side bar covers its left part: the toolbar keeps to the
-   centre of what is left in sight. */
-.wb-overlay.wb-side-open .wb-float {
-  left: calc(var(--wb-side, 320px) + (100% - var(--wb-side, 320px)) / 2);
 }
 /* A finger needs a bigger target than a pointer. */
 .wb-phone .wb-tool.icon-button {

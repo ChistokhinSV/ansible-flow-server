@@ -34,7 +34,11 @@ export interface LauncherDeps {
   /** A run was launched: show it on the canvas, and the run list again. */
   launched(runId: string): void;
   /** Picks one of several configurations, or a new one; undefined: none (cancelled). */
-  choose(configs: ConfigChoice[]): Promise<ConfigChoice | 'new' | undefined>;
+  /** AFS-304: `purpose` names what the run is (a debug run), in the picker's title. */
+  choose(
+    configs: ConfigChoice[],
+    purpose?: 'debug' | 'step',
+  ): Promise<ConfigChoice | 'new' | undefined>;
   /** The name for a configuration saved from the dialog; undefined: cancelled. */
   askName(suggested: string): Promise<string | undefined>;
   /** Goes to a page of the server (the whole window, not the canvas's frame). */
@@ -121,7 +125,12 @@ export function launcher(deps: LauncherDeps) {
     const mine = (list.data as (ConfigChoice & { flowFile: string })[]).filter(
       (c) => c.flowFile === deps.path,
     );
-    const config = mine.length === 1 ? mine[0] : await deps.choose(mine);
+    const config =
+      mine.length === 1
+        ? mine[0]
+        : debug || step
+          ? await deps.choose(mine, debug ? 'debug' : 'step')
+          : await deps.choose(mine);
     if (!config) return;
     if (config === 'new') return newConfig();
     const id = encodeURIComponent(config.id);
@@ -324,7 +333,10 @@ export function launcher(deps: LauncherDeps) {
  * Asks which configuration to launch, in a dialog styled as the designer's own; resolves with the
  * one picked, or undefined on Cancel or Escape.
  */
-export function chooseConfig(configs: ConfigChoice[]): Promise<ConfigChoice | 'new' | undefined> {
+export function chooseConfig(
+  configs: ConfigChoice[],
+  purpose?: 'debug' | 'step',
+): Promise<ConfigChoice | 'new' | undefined> {
   return new Promise((resolve) => {
     const backdrop = document.createElement('div');
     backdrop.className = 'afd-modal-backdrop';
@@ -335,7 +347,13 @@ export function chooseConfig(configs: ConfigChoice[]): Promise<ConfigChoice | 'n
     box.setAttribute('aria-labelledby', 'afs-choose-title');
     const title = document.createElement('h2');
     title.id = 'afs-choose-title';
-    title.textContent = 'Which launch configuration?';
+    // AFS-304: Run > Debug… asks which configuration to debug with, not which to launch.
+    title.textContent =
+      purpose === 'debug'
+        ? 'Debug with which launch configuration?'
+        : purpose === 'step'
+          ? 'Run step by step with which launch configuration?'
+          : 'Which launch configuration?';
     const list = document.createElement('div');
     list.className = 'afs-choose';
     const done = (picked: ConfigChoice | 'new' | undefined) => {

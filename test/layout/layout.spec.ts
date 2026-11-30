@@ -374,8 +374,53 @@ for (const [width, height] of RUN_SIZES)
         found.push(
           `the status line ends ${Math.round(height - box.y - box.height)}px above the window's bottom`,
         );
+      // AFS-304: the side bar (open at the pause) is beside the canvas and the panel, never over
+      // them (at 1024 x 768 it hid the paused step and the panel's tabs), and the canvas keeps
+      // most of the room.
+      const side = await page.locator('.wb-side').boundingBox();
+      const canvasBox = await page.locator('.wb-canvas').boundingBox();
+      const tabs = await page.locator('.wb-panel [role="tablist"]').boundingBox();
+      const overlaps = (a: typeof side, b: typeof side) =>
+        !!a &&
+        !!b &&
+        a.x + a.width > b.x + 1 &&
+        b.x + b.width > a.x + 1 &&
+        a.y + a.height > b.y + 1 &&
+        b.y + b.height > a.y + 1;
+      if (overlaps(side, canvasBox)) found.push('the side bar lies over the canvas');
+      if (overlaps(side, tabs)) found.push("the side bar lies over the panel's tabs");
+      const bench = await page.locator('[data-workbench]').boundingBox();
+      if (canvasBox && bench && canvasBox.width < bench.width * 0.55)
+        found.push(
+          `the canvas is ${Math.round(canvasBox.width)}px wide in a ${Math.round(bench.width)}px workbench`,
+        );
       expect(found, `${name} at ${width} x ${height}`).toEqual([]);
     });
+
+// AFS-304: on a phone the flow's page scrolls (its head is tall), but a debug run's status line in
+// place there is in the window as the page opens, not below the fold.
+test('flowDebug at 390 x 844: the status line is in the window', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(stack.base + stack.pages?.flow);
+  await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
+  await expect(page.frameLocator('iframe.flow-frame').locator('.afd-center')).toBeAttached({
+    timeout: 45_000,
+  });
+  const id = stack.pages?.debugRun?.split('/').at(-1);
+  await page.waitForTimeout(1500);
+  await page.evaluate((run) => {
+    const frame = document.querySelector<HTMLIFrameElement>('iframe.flow-frame');
+    frame?.contentWindow?.postMessage({ type: 'afs-show-run', id: run }, location.origin);
+  }, id);
+  const status = page.locator('[data-debug-status]');
+  await expect(status).toBeVisible({ timeout: 45_000 });
+  await page.waitForTimeout(600);
+  const box = await status.boundingBox();
+  expect(
+    !!box && box.y >= 0 && box.y + box.height <= 844 + 0.5,
+    `the status line at ${JSON.stringify(box)} in an 844px window`,
+  ).toBe(true);
+});
 
 // AFS-169: the first change to a file brings Changes not saved without moving the editor.
 test('files: a change does not move the editor', async ({ page }) => {

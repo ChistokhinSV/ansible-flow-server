@@ -149,6 +149,16 @@ describe('words', () => {
         1000_000,
       ),
     ).toContain('1 of 6 hosts unreachable');
+    // AFS-304: why Retry is not offered is said in the line, not only in its tooltip.
+    expect(
+      reasonLine(
+        { ...pause, retryRefused: 'it failed outside the step’s rescue: use Run again' },
+        'Apply config',
+        1000_000,
+      ),
+    ).toBe(
+      'Paused after Apply config: 1 of 6 hosts failed (attempt 1) · no Retry: it failed outside the step’s rescue: use Run again · stops by itself in 60 min',
+    );
   });
 
   it('starts at the first failed or matching host, failed first in the list', () => {
