@@ -132,6 +132,25 @@ describe('Save to Library', () => {
     );
   });
 
+  it("shows no file for a key the server refuses, not the last good key's (AFS-308)", async () => {
+    const answer = routes['POST /drafts/d1/save-to-library'] as NonNullable<
+      (typeof routes)[string]
+    >;
+    routes['POST /drafts/d1/save-to-library'] = (body) =>
+      body?.key === 'Bad Key!'
+        ? { status: 422, body: { error: 'invalid', message: 'A key is lowercase letters' } }
+        : answer(body);
+    render(<SaveToLibrary draft={draft} node="n4" onDone={() => undefined} />);
+    expect(await screen.findByText('flows/backup-verify/backup-verify.flow.yaml')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Key'), { target: { value: 'Bad Key!' } });
+    expect(await screen.findByText('A key is lowercase letters')).toBeTruthy();
+    expect(screen.queryByText('flows/backup-verify/backup-verify.flow.yaml')).toBeNull();
+    expect(screen.queryByText(/pinned to version/)).toBeNull();
+    expect(
+      (screen.getByRole('button', { name: 'Save to library' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
   it('says plainly when you may not write to any library project', async () => {
     routes['GET /library/subflows'] = () => ({
       body: {

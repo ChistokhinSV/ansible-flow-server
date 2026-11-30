@@ -5,6 +5,7 @@
 // schedules made off, notes; the new branch) and Result (the branch and commit, what was made,
 // what is left, Check run on each configuration).
 import { type ReactNode, useId, useState } from 'react';
+import { draftReasons } from '../server/awx/draftWords';
 import { atLeast, useProjectAccess } from './access';
 import { api, call, type User } from './api';
 import { firstCheckOffer } from './firstCheck';
@@ -55,6 +56,7 @@ export interface PreviewItem {
     drafts: number;
     missing: string[];
     approvals: number;
+    awxOnly?: number;
   };
   notes: string[];
   config: { name: string; mode: 'check' };
@@ -217,6 +219,15 @@ export function AwxImportPage({
       project && step >= 2 ? await firstCheckOffer(project.id).catch(() => undefined) : undefined,
     [project?.id, step >= 2],
   ).data;
+  // AFS-308: a branch name that is taken is said before Import, which would refuse it.
+  const branches = useLoad(
+    async () =>
+      project && step === 2
+        ? (await api.branches(project.id).catch(() => undefined))?.branches
+        : [],
+    [project?.id, step === 2],
+  ).data;
+  const branchTaken = !!branches?.includes(branch.trim());
   const credentialId = credential || creds.data?.[0]?.id || '';
   const base = `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(key)}`;
 
@@ -604,12 +615,19 @@ export function AwxImportPage({
               value={branch}
               maxLength={255}
               onChange={(e) => setBranch(e.target.value)}
+              aria-invalid={branchTaken}
+              aria-describedby={branchTaken ? `${id}-branch-taken` : undefined}
             />
             <small className="muted">
               made from <strong>{preview.base?.branch ?? project.gitRef}</strong>; configurations
               point at it until it is merged
             </small>
           </div>
+          {branchTaken && (
+            <p className="bad-text small" id={`${id}-branch-taken`} role="alert">
+              There is a branch {branch.trim()} already: give the import another name.
+            </p>
+          )}
         </div>
         {(preview.notRead?.length || preview.failed?.length) && (
           <p className="notice warn">
@@ -634,11 +652,8 @@ export function AwxImportPage({
             <p className="muted">
               {item.flow.steps} step{item.flow.steps === 1 ? '' : 's'}
               {item.flow.drafts
-                ? `: ${item.flow.implemented} implemented, ${item.flow.drafts} draft${item.flow.drafts === 1 ? '' : 's'}`
+                ? `: ${item.flow.implemented} implemented, ${item.flow.drafts} draft${item.flow.drafts === 1 ? '' : 's'} (${draftReasons(item.flow)})`
                 : ', all implemented'}
-              {item.flow.missing.length
-                ? ` (${item.flow.missing.join(', ')} not in the repository)`
-                : ''}
               {item.flow.approvals
                 ? ` · ${item.flow.approvals} approval${item.flow.approvals === 1 ? '' : 's'}`
                 : ''}
@@ -808,7 +823,7 @@ export function AwxImportPage({
           <button
             type="button"
             className="primary"
-            disabled={busy || !branch.trim()}
+            disabled={busy || !branch.trim() || branchTaken}
             onClick={() => void runImport()}
             data-awx-import
           >

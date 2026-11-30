@@ -434,7 +434,10 @@ export async function draftMissing(
       if (node.type !== 'task' || !impl || (await found(impl))) continue;
       const params = Object.keys(impl.params ?? {});
       const said = `AWX ran the ${impl.kind} ${impl.ref}${params.length ? ` (with ${params.join(', ')})` : ''}, which is not in this repository: add it and bind the step, or import again.`;
-      node.intent = node.intent ? `${node.intent} ${said}` : said;
+      // AFS-308: AWX's description and these words are two sentences ("Save the running
+      // configuration. AWX ran …"), not one run together.
+      const own = node.intent?.trim();
+      node.intent = own ? `${/[.!?:]$/.test(own) ? own : `${own}.`} ${said}` : said;
       delete node.impl;
       node.status = 'draft';
       missing.push(plain(impl.ref));

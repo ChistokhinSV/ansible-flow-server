@@ -37,7 +37,8 @@ A sheet asks only what it cannot guess:
 - **Flow name**: from the playbook (`site.yml` is _Site_). The file is
   `flows/<key>/<key>.flow.yaml`; a key that is taken gets `-2`.
 - **Inventory**: the one `ansible.cfg` names, else the repository's only inventory, preselected;
-  with several, you pick one. With none, the sheet links to **Inventory › New inventory** and stops
+  with several, you pick one. The inventories the project's launch configurations use and INI or
+  YAML inventories at the top of the repository (such as `lab.ini`) are offered too. With none, the sheet links to **Inventory › New inventory** and stops
   there.
 - **Credentials**: the workspace's SSH key and login credentials, or **None**. None is allowed:
   hosts that need a password or key will be unreachable.
@@ -45,7 +46,7 @@ A sheet asks only what it cannot guess:
 
 **Make it and check** then does it all in one press: it imports the playbook as the importer below
 does, commits the flow (one commit, you its author), makes the launch configuration
-_Site (check)_ in Check mode, starts a check run, and opens the run. If something after the commit
+_Site (check)_ in Check mode (_Site (check 2)_ when that name is taken; the sheet says which), starts a check run, and opens the run. If something after the commit
 cannot be done (an input the flow needs a value for, say), the sheet says what was made and what is
 left, with a link to finish it. Check mode changes nothing on the hosts, except tasks marked
 `check_mode: false`.
@@ -94,11 +95,15 @@ four steps:
      drafts, and the playbooks the repository does not have. A step whose playbook (or a role its
      playbook names) is not in the repository is a draft in the flow file and counted as one: it is
      written without its binding, and its description names what AWX ran. A role of a collection
-     is not looked for.
+     is not looked for. A parallel or a join counts as implemented, as in the file. An AWX project
+     sync, inventory sync or system job is a draft too, said apart: it misses no playbook, a flow
+     just does not run it.
    - **Launch configuration**: the template's name, in Check mode.
    - **Inventory**: AWX's inventory mapped to a file of the repository: matched by name when one
      fits, else the one `ansible.cfg` names (listed once, marked "ansible.cfg's"), else the only
-     one, else you pick. The launch configuration names the inventory picked.
+     one, else the one the project's launch configurations use, else you pick. Every inventory of
+     the repository counts, also an INI or YAML one at its top such as `lab.ini`. The launch
+     configuration names the inventory picked.
    - **Credentials**: each AWX credential mapped to a workspace credential of its kind, or **Add
      later**. AWX never gives secret values, so none are copied.
    - **Start values** from the extra variables; secret-looking names are left out and listed.
@@ -106,8 +111,9 @@ four steps:
      by name.
    - **Schedules**: "every Saturday at 02:00, Europe/Berlin", made **turned off**. A rule the
      server's schedules cannot say ("every second Tuesday") is not imported, and is listed.
-   - **Into a new branch**: `awx-import-<date>`, made from the project's branch. You can change its
-     name; it is never the project's branch.
+   - **Into a new branch**: `awx-import-<date>` (`awx-import-<date>-2` and on when that branch
+     exists), made from the project's branch. You can change its name; it is never the project's
+     branch, and a name that is a branch already is said under the field before **Import**.
 4. **Result**: the branch and its one commit (you are its author; the message lists each template
    with its AWX id and flow file), the flows, the launch configurations (pointing at the branch) and
    the schedules, what is left to do (credentials to add, steps that are drafts, schedules turned

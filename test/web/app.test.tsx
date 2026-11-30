@@ -624,7 +624,7 @@ describe('signed in', () => {
     await waitFor(() => expect(asked[1]).toEqual(['patch', { gitRef: 'try/idea' }]));
 
     fireEvent.click(screen.getByRole('button', { name: 'New branch' }));
-    const name = screen.getByLabelText('Name', {
+    let name = screen.getByLabelText('Name', {
       selector: 'section[aria-labelledby=branches] input',
     });
     // AFS-192: a name git refuses is said at the field; the server is not asked.
@@ -632,6 +632,16 @@ describe('signed in', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Make the branch' }));
     expect(await screen.findByText(/A branch name is letters, digits/)).toBeTruthy();
     expect(asked).toHaveLength(2);
+    // AFS-308: Escape closes the form, and focus goes back to New branch.
+    fireEvent.keyDown(name, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Make the branch' })).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New branch' })),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'New branch' }));
+    name = screen.getByLabelText('Name', {
+      selector: 'section[aria-labelledby=branches] input',
+    });
     fireEvent.change(name, { target: { value: 'feature/ntp' } });
     fireEvent.click(screen.getByRole('button', { name: 'Make the branch' }));
     await waitFor(() =>

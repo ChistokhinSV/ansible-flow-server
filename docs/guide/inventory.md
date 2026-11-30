@@ -12,9 +12,12 @@ workspace). Everyone else changes the inventory in git, as before.
 ## Which inventory
 
 The **Inventory** list at the top offers what `ansible.cfg` names first ("named by ansible.cfg"),
-then the files that look like inventories: `hosts`, `inventory.*` at the top of the repository, and
-the files and folders under `inventory/` or `inventories/`. The tab starts at the one `ansible.cfg`
-names, else the only one, else the first.
+then the inventories the project's launch configurations run with ("used by Edge lab hosts"), then
+the files that look like inventories: `hosts`, `inventory.*` at the top of the repository, the files
+and folders under `inventory/` or `inventories/`, and any other INI or YAML file at the top of the
+repository that reads as an inventory, such as `lab.ini` (a playbook, a `tox.ini` or a variables
+file does not). The tab starts at the one `ansible.cfg` names, else one a launch configuration uses,
+else the first.
 
 A folder is read as Ansible reads a directory inventory: every file in it, with `host_vars/` and
 `group_vars/` beside it.
@@ -89,7 +92,7 @@ Changes pile up as a change set, kept in this browser until you save or discard 
 Files tab. A change that holds a secret value (a value replaced with **Replace**, a variable whose
 name looks like a secret such as `api_token` or `become_password`, or a map with such a key inside)
 is never written to the browser's storage: it stays on the page only, and the bar says so; reloading
-or closing the page drops it. Signing out forgets every change set this browser keeps (the Files
+or closing the page asks first, and then drops it. Signing out forgets every change set this browser keeps (the Files
 tab's too).
 
 The tree and the details show the inventory as it will be, with **new** on the hosts and groups the
@@ -109,7 +112,8 @@ The bar at the foot of the window says how many changes there are:
 
 From the keyboard, the tree moves as a tree view: the Up and Down arrows go from row to row, Home
 and End to the first and last, Right unfolds a group and Left folds it (or goes to its group). After
-**Add host** or **Add group**, the focus is on what was added.
+**Add host** or **Add group**, the focus is on what was added. **Move to group…**, **Add to group…**
+and **Rename** put the focus in the form they open; after **Remove**, it stays in the details.
 
 Leaving the page with changes not saved asks first.
 

@@ -25,6 +25,7 @@ import { signedIn } from '../auth/guards';
 import type { SessionUser } from '../auth/sessions';
 import { awxApi, awxReader, StartFromError } from '../drafts/startFrom';
 import { commitNew, credentialsOf, environmentsOf } from '../firstCheck/repo';
+import { usedInventories } from '../inventory/found';
 import { LaunchConfigs, LaunchError } from '../launch/configs';
 import type { PrepareDeps } from '../launch/prepare';
 import { BranchRefused, createBranch, deleteBranch } from '../projects/branches';
@@ -34,9 +35,11 @@ import { getProject, type Project, ProjectError } from '../projects/store';
 import { ScheduleError, type Schedules } from '../schedules/schedules';
 import { reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
+import { draftReasons } from './draftWords';
 import {
   type AwxImport,
   earlierImports,
+  freeBranch,
   getImport,
   type KeptItem,
   listImports,
@@ -356,7 +359,14 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
       try {
         const project = await projectOf(request.params.id);
         const body = request.body;
-        const branch = body.branch?.trim() || `awx-import-${new Date().toISOString().slice(0, 10)}`;
+        // AFS-308: a second import on the same day is offered a name that is free, not one
+        // Import would then refuse.
+        const branch =
+          body.branch?.trim() ||
+          freeBranch(
+            `awx-import-${new Date().toISOString().slice(0, 10)}`,
+            await git.branches(project.id).catch(() => []),
+          );
         const problem = refProblem(branch);
         if (problem) throw new StartFromError('refused', problem);
         let from: TemplateSource;
@@ -394,6 +404,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
           environments: await environmentsOf(db, project.workspace),
           earlier: await earlierImports(db, project.id),
           until,
+          used: (await usedInventories(db, project.id)).map((u) => u.path),
         });
         if (!read.items.length)
           throw new StartFromError(
@@ -549,7 +560,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
           done.push(out);
           if (item.flow.drafts)
             left.push(
-              `${item.name}: ${item.flow.drafts} step${item.flow.drafts === 1 ? ' is a draft' : 's are drafts'}${item.flow.missing.length ? ` (${item.flow.missing.join(', ')} not in the repository)` : ''}`,
+              `${item.name}: ${item.flow.drafts} step${item.flow.drafts === 1 ? ' is a draft' : 's are drafts'}: ${draftReasons(item.flow)}`,
             );
           const inputs = inputsOf(item);
           const unused = Object.keys(item.values ?? {}).filter((k) => !(k in inputs));

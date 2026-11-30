@@ -19,6 +19,7 @@ import {
 } from '@ansible-flow/core/inventory/plan';
 import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
+import { rootInventories } from './found';
 
 /** Ops in one save (ADR-0040 §1). */
 export const INVENTORY_MAX_OPS = 200;
@@ -129,11 +130,22 @@ export class Overlay {
   }
 }
 
-/** An inventory to choose: what ansible.cfg names, then the files that look like inventories. */
+/**
+ * An inventory to choose: what ansible.cfg names, what launch configurations use, then the files
+ * that look like inventories.
+ */
 export interface InventoryChoice {
   path: string;
   /** ansible.cfg names it. */
   named?: boolean;
+  /** AFS-308: the launch configurations of the project that run with it, by name. */
+  usedBy?: string[];
+}
+
+/** A launch configuration's inventory, by the configuration's name. */
+export interface UsedInventory {
+  path: string;
+  config: string;
 }
 
 export interface InventoryView {
@@ -147,21 +159,44 @@ export interface InventoryView {
 
 const cleanPath = (p: string) => p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
 
-/** The choices of a repository: ansible.cfg's first, then the launch form's guesses. */
-export async function inventoryChoices(overlay: Overlay): Promise<InventoryChoice[]> {
+const inRepo = (p: string) =>
+  !!p && !p.startsWith('/') && !p.startsWith('~') && !p.split('/').includes('..');
+
+/**
+ * The choices of a repository: ansible.cfg's first, then those launch configurations use (that
+ * the commit has), then the launch form's guesses, then root INI and YAML files that read as an
+ * inventory (AFS-308).
+ */
+export async function inventoryChoices(
+  overlay: Overlay,
+  used: readonly UsedInventory[] = [],
+): Promise<InventoryChoice[]> {
   const cfg = (await overlay.text('ansible.cfg')) ?? '';
-  const named = defaultInventory(cfg)
-    .map(cleanPath)
-    .filter((p) => p && !p.startsWith('/') && !p.startsWith('~') && !p.split('/').includes('..'));
+  const named = defaultInventory(cfg).map(cleanPath).filter(inRepo);
   const out: InventoryChoice[] = named.map((path) => ({ path, named: true }));
-  for (const path of inventoryCandidates(overlay.paths()))
-    if (!out.some((c) => c.path === path)) out.push({ path });
+  const add = (path: string) => {
+    let choice = out.find((c) => c.path === path);
+    if (!choice) {
+      choice = { path };
+      out.push(choice);
+    }
+    return choice;
+  };
+  const fs = overlay.fs();
+  for (const u of used) {
+    const path = cleanPath(u.path);
+    if (!inRepo(path) || !(await fs.kind(path))) continue;
+    const choice = add(path);
+    if (!choice.usedBy?.includes(u.config)) choice.usedBy = [...(choice.usedBy ?? []), u.config];
+  }
+  for (const path of inventoryCandidates(overlay.paths())) add(path);
+  for (const path of await rootInventories(overlay.paths(), (p) => overlay.text(p))) add(path);
   return out;
 }
 
-/** The one to start at: ansible.cfg's, else the only one, else the first. */
+/** The one to start at: ansible.cfg's, else one a configuration uses, else the first. */
 export const firstChoice = (choices: InventoryChoice[]): string | undefined =>
-  (choices.find((c) => c.named) ?? choices[0])?.path;
+  (choices.find((c) => c.named) ?? choices.find((c) => c.usedBy) ?? choices[0])?.path;
 
 /** No value of a masked variable reaches a page, whatever the model put beside it. */
 function withoutMasked(model: InventoryModel): InventoryModel {
@@ -243,8 +278,14 @@ export class Inventories {
     return new Overlay(this.git, project, commit, await this.git.tree(project, commit));
   }
 
-  view(project: string, commit: string, asked?: string, host?: string): Promise<InventoryView> {
-    const key = JSON.stringify([project, commit, asked ?? '', host ?? '']);
+  view(
+    project: string,
+    commit: string,
+    asked?: string,
+    host?: string,
+    used: readonly UsedInventory[] = [],
+  ): Promise<InventoryView> {
+    const key = JSON.stringify([project, commit, asked ?? '', host ?? '', used]);
     const had = this.kept.get(key);
     if (had) {
       this.kept.delete(key);
@@ -253,7 +294,7 @@ export class Inventories {
     }
     const built = (async (): Promise<InventoryView> => {
       const overlay = await this.overlay(project, commit);
-      const inventories = await inventoryChoices(overlay);
+      const inventories = await inventoryChoices(overlay, used);
       const inventory = asked ? cleanPath(asked) : firstChoice(inventories);
       if (!inventory) return { inventories };
       const { model, hostVarsLeftOut } = await modelOf(overlay, inventory, host);

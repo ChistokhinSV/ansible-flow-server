@@ -53,6 +53,20 @@ describe('the first-check sheet', () => {
     expect(screen.getByText('Site (check)')).toBeTruthy();
   });
 
+  it('says the launch configuration name the server will make, when one is taken (AFS-308)', () => {
+    render(
+      <FirstCheckSheet
+        workspace="network"
+        project={PROJECT}
+        playbook="site.yml"
+        offer={{ ...OFFER, configs: ['Site (check)'] }}
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.getByText('Site (check 2)')).toBeTruthy();
+    expect(screen.queryByText('Site (check)')).toBeNull();
+  });
+
   it('stops at no inventory with a link to make one', () => {
     render(
       <FirstCheckSheet

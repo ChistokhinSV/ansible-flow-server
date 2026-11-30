@@ -976,7 +976,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    "What a first check run of a playbook offers on a branch (`branch`, else the project's): the branch's playbooks, the repository's inventories (`cfgInventory`: the one ansible.cfg names), the workspace's machine credentials and environments, the image a run gets without one, and the flow files there are",
+    "What a first check run of a playbook offers on a branch (`branch`, else the project's): the branch's playbooks, the repository's inventories (`cfgInventory`: the one ansible.cfg names), the workspace's machine credentials and environments, the image a run gets without one, the flow files there are, and the project's launch configuration names (`configs`), so the configuration made is named as the server will name it",
     json(ANSWERS.firstCheckOffer),
   ),
   'POST /api/v1/projects/:id/first-check': S(

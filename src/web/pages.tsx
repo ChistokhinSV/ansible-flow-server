@@ -1181,6 +1181,13 @@ function BranchesPanel({
 }) {
   const [adding, setAdding] = useState(false);
   const [input, setInput] = useState({ name: '', from: project.gitRef });
+  // AFS-308: once the form closes (Cancel, Escape or made), focus goes back to New branch.
+  const newBranch = useRef<HTMLButtonElement>(null);
+  const wasAdding = useRef(false);
+  useEffect(() => {
+    if (wasAdding.current && !adding) newBranch.current?.focus();
+    wasAdding.current = adding;
+  }, [adding]);
   const [error, setError] = useState<string>();
   const remove = async (b: Branch) => {
     setError(undefined);
@@ -1219,7 +1226,7 @@ function BranchesPanel({
       <div className="section-head">
         <h2 id="branches">Branches</h2>
         {mayChange && branches.length > 0 && !adding && (
-          <button type="button" onClick={() => setAdding(true)}>
+          <button type="button" ref={newBranch} onClick={() => setAdding(true)}>
             New branch
           </button>
         )}

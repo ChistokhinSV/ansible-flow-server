@@ -5,6 +5,7 @@
 // Also: a new launch configuration of a flow that has none starts as the project's newest one.
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { freeConfigName } from '../server/firstCheck/names';
 import { api, call, type LaunchConfig, type Project } from './api';
 import { Link, navigate } from './router';
 import { messageOf, useLoad } from './ui';
@@ -19,6 +20,8 @@ export interface FirstCheckOffer {
   environments: { id: string; name: string }[];
   defaultImage: string;
   flows: string[];
+  /** The project's launch configuration names (AFS-308): the sheet says the free name. */
+  configs?: string[];
 }
 
 export interface FirstCheckDone {
@@ -153,7 +156,7 @@ export function FirstCheckSheet({
   const [problem, setProblem] = useState<string>();
   const [done, setDone] = useState<FirstCheckDone>();
   const file = freeFlowFile(name.trim() || nameOfPlaybook(playbook), offer.flows);
-  const configName = `${name.trim() || nameOfPlaybook(playbook)} (check)`;
+  const configName = freeConfigName(name.trim() || nameOfPlaybook(playbook), offer.configs ?? []);
   const base = `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(project.key)}`;
   const needsPick = !offer.cfgInventory && offer.inventories.length > 1 && !inventory;
 
