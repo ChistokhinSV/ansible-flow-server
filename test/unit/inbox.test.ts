@@ -22,6 +22,7 @@ import { markRead, pruneInboxReads } from '../../src/server/inbox/read';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
+import { inboxLine } from '../../src/server/mcp/routes';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -716,3 +717,32 @@ for (const [name, config] of databases) {
     });
   });
 }
+
+// AFS-321: the MCP inbox said "paused before" a step a debug run paused after (where it failed).
+describe('the inbox in MCP words', () => {
+  const item = (after: boolean) =>
+    ({
+      kind: 'paused',
+      id: 'r9',
+      title: 'Your run Edge outcomes #13 is paused',
+      since: '2026-11-30T10:00:00.000Z',
+      verbs: ['open'],
+      run: {
+        id: 'r9',
+        number: 13,
+        mode: 'check',
+        debug: true,
+        flow: { name: 'Edge outcomes' },
+      },
+      pause: { before: 'Apply config', ...(after ? { after: true } : {}) },
+    }) as unknown as InboxItem;
+
+  it('says paused after a step when the run paused after it', () => {
+    expect(inboxLine(item(true), 'https://afs.example.com')).toContain(
+      'is paused after "Apply config" (a debug run)',
+    );
+    expect(inboxLine(item(false), 'https://afs.example.com')).toContain(
+      'is paused before "Apply config"',
+    );
+  });
+});

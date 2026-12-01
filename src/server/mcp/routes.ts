@@ -359,7 +359,8 @@ export function inboxLine(item: InboxItem, origin: string): string {
       }`;
       break;
     case 'paused':
-      what = `Your run ${named} is paused before "${item.pause?.before}"${
+      // AFS-321: a debug run's failure pause waits after the step, as the inbox title says.
+      what = `Your run ${named} is paused ${item.pause?.after ? 'after' : 'before'} "${item.pause?.before}"${
         run?.debug ? ' (a debug run)' : ''
       }${item.pause?.stopsAt ? `; it stops by itself at ${item.pause.stopsAt}` : ''}`;
       break;
