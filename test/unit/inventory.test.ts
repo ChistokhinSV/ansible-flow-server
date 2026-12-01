@@ -13,7 +13,7 @@ import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { deepMasked, lineDiff, maskLine, maskText } from '../../src/server/inventory/inventory';
-import { maskListed } from '../../src/server/inventory/mcp';
+import { listInventory, maskListed } from '../../src/server/inventory/mcp';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -446,6 +446,28 @@ describe("the MCP list's values", () => {
     expect(shown).not.toContain('leak');
     expect(shown).toContain(`  - creds = {"user":"dana","password":"${HIDDEN}"}  (hosts.yml:4)`);
     expect(shown).toContain('  - site = "lab-a"  (hosts.yml:6)');
+  });
+});
+
+// AFS-319: the server's tool is read-only: it neither points to an edit it lacks nor ignores one.
+describe("the MCP tool's answer", () => {
+  const get = async (url: string) => {
+    const r = await call(lina, 'GET', url);
+    return { status: r.statusCode, json: r.json(), text: r.body };
+  };
+
+  it('says where inventories change, and refuses an argument it does not take', async () => {
+    const listed = await listInventory(git, get, project.id, { project: 'net/edge' });
+    expect(listed.isError).toBeUndefined();
+    expect(listed.text).not.toContain('action edit');
+    expect(listed.text).toContain("Changes: on the project's Inventory tab, or in git.");
+    const edit = await listInventory(git, get, project.id, {
+      project: 'net/edge',
+      action: 'edit',
+      ops: [{ op: 'add_host', host: 'sw-edge-03', group: 'edge' }],
+    });
+    expect(edit.isError).toBe(true);
+    expect(edit.text).toMatch(/^Unknown argument action: it takes project, inventory, host, group/);
   });
 });
 

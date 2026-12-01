@@ -138,5 +138,5 @@ recorded.
   designer's `inventory` tool takes them, with `preview: true` to see the diff without writing. See
   the [API reference](/docs/api).
 - Over MCP, the `inventory` tool lists a project's inventory (`project`: `network/edge`, and
-  optionally `inventory`, `host` or `group`). It does not change it: inventories change in git or on
-  this tab. See [REST API and agents](api-and-mcp.md).
+  optionally `inventory`, `host` or `group`; it refuses any other argument). It does not change it:
+  inventories change in git or on this tab. See [REST API and agents](api-and-mcp.md).
