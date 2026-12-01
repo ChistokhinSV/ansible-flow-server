@@ -2,9 +2,9 @@
 
 All notable changes to Ansible Flow Server.
 
-## Unreleased
+## 1.3.0 — An Inventory tab, import from AWX, a line per host, and the first check run in one press
 
-Carries Ansible Flow Designer 1.3.0-rc.6.
+Carries Ansible Flow Designer 1.3.0.
 
 ### Added
 
