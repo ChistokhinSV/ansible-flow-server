@@ -34,7 +34,7 @@ Carries Ansible Flow Designer 1.3.0-rc.5.
 
 ### Fixed
 
-- A **Stop** that ends a run at once (a run waiting at an approval, a check or debug run) no longer drops the keyboard's focus to the top of the page: it goes to the status line that says how the run ended.
+- On a run's page, a **Stop** that ends the run at once (a run waiting at an approval, a check or debug run) no longer drops the keyboard's focus to the top of the page: it goes to the status line that says how the run ended.
 - Import from AWX: when the page cannot read the repository's inventories, the preview says so and offers **Try again**, and **Import** waits; before, it offered only "Pick one" with nothing to pick, and the server refused the import.
 - The certificate page's reasons for refusing a certificate end with a full stop.
 - A workspace's **Credentials** table fits its box at 1024 px instead of scrolling a few pixels sideways.
@@ -55,10 +55,9 @@ Carries Ansible Flow Designer 1.3.0-rc.5.
 - **Copy a link with these values** shows the link to copy by hand when the browser does not let the page copy it.
 - **Debug this failure** on a run that failed in Check mode no longer says the failure may not show in Check mode.
 - Projects of one name in **Give access › On** are told apart by their keys; the sign-in page's wrong-password notice and an environment build's error end with a full stop; the audit log says when **Since** is after **Until**.
-
 - Inventory tab: the inventory list also offers the inventories the project's launch configurations run with ("used by …") and INI or YAML inventories at the top of the repository, such as `lab.ini`, not only files named `hosts` or `inventory`; a playbook or a tool's settings file is not listed. Make a flow and check it and Import from AWX offer the same inventories, so AWX import no longer calls one "the only inventory" when there are others.
 - Inventory tab: the change bar puts a space before what it says of secret values, and says "1 of them holds a secret value". Move to group… and Add to group… put the focus in their form, and after Remove the focus stays in the details instead of going to the page's top.
-- Import from AWX: with no inventory picked and no `ansible.cfg` that names one, **Import** waits for a pick and says why, instead of making a launch configuration that runs with no inventory; the server refuses such an import too. A repository with no inventory at all is still imported, and the preview and **Left to do** say its configurations have none.
+- Import from AWX: with no inventory picked (also for a template that has none in AWX) and no `ansible.cfg` that names one, **Import** waits for a pick and says why, instead of making a launch configuration that runs with no inventory; the server refuses such an import too. A repository with no inventory at all is still imported, and the preview and **Left to do** say its configurations have none.
 - Import from AWX: the preview names each launch configuration as the import makes it ("Demo Job Template 3" when the name is taken), and a branch name git does not allow is said under the field before **Import**. When Import is refused, the focus moves to the reason instead of the page's top.
 - Inventory tab: a change the server refuses is said without the internal change number and name ("An INI inventory holds simple values…"). In an INI inventory, a list or map added "next to the others" goes to `host_vars/` or `group_vars/` instead of being refused.
 - Inventory tab: the focus no longer falls to the page's top after closing the Save form with Escape or Cancel, after Discard, after Save, or after **Take back the last change**: it goes to the change bar, else the tree.
