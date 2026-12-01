@@ -425,6 +425,37 @@ for (const [dbName, config] of databases)
       const left = (await call(lina, 'GET', `/api/v1/projects/${project.id}/awx/imports`)).json();
       expect(left.imports.map((i: { state: string }) => i.state)).toEqual(['imported']);
     });
+
+    it('makes a template with no AWX inventory wait for a pick too (AFS-318)', async () => {
+      const exported = JSON.parse(readFileSync(join(FIXTURES, 'export.json'), 'utf8'));
+      for (const t of exported.job_templates) delete t.inventory;
+      const file = Buffer.from(JSON.stringify(exported)).toString('base64');
+      const r = await call(omar, 'POST', `/api/v1/projects/${project.id}/awx/previews`, {
+        source: { file },
+        templates: [{ kind: 'job', name: 'Firewall baseline' }],
+        branch: 'awx-import-no-awx-inventory',
+      });
+      expect(r.statusCode, r.body).toBe(201);
+      const preview = r.json();
+      expect(preview.items[0].inventory).toMatchObject({ awx: '' });
+      const refused = await call(omar, 'POST', `/api/v1/awx-imports/${preview.id}/import`, {
+        branch: 'awx-import-no-awx-inventory',
+        inventories: { '': '' },
+      });
+      expect(refused.statusCode, refused.body).toBe(422);
+      expect(refused.json().message).toMatch(
+        /Pick an inventory for Firewall baseline \(it has none/,
+      );
+      const picked = await call(omar, 'POST', `/api/v1/awx-imports/${preview.id}/import`, {
+        branch: 'awx-import-no-awx-inventory',
+        inventories: { '': 'inventories/lab-firewalls.yml' },
+      });
+      expect(picked.statusCode, picked.body).toBe(201);
+      const config = (
+        await call(omar, 'GET', `/api/v1/launch-configs/${picked.json().configs[0].id}`)
+      ).json();
+      expect(config.inventory).toBe('inventories/lab-firewalls.yml');
+    });
   });
 
 describe('AWX mappings in words', () => {
