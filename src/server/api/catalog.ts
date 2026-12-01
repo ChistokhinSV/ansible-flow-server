@@ -968,7 +968,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     A,
   )(
-    "Imports a kept preview into a new branch made from the project's (`branch`; never the project's own): one commit of every flow by you, a launch configuration per template (Check mode, on that branch) with `inventories` (AWX name to a repository file) and `credentials` (AWX name to a workspace credential; none: left to add), and its schedules turned off. `skip`: indexes of templates left out. Answers `{branch, commit, flows, configs, schedules, left}`; 409 when the branch exists or the preview was imported",
+    "Imports a kept preview into a new branch made from the project's (`branch`; never the project's own): one commit of every flow by you, a launch configuration per template (Check mode, on that branch) with `inventories` (AWX name to a repository file; an empty name for a template with none in AWX) and `credentials` (AWX name to a workspace credential; none: left to add), and its schedules turned off. `skip`: indexes of templates left out. Answers `{branch, commit, flows, configs, schedules, left}`; 409 when the branch exists or the preview was imported",
     json(ANSWERS.awxImported, 201),
   ),
   'GET /api/v1/projects/:id/first-check': S(

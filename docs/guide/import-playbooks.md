@@ -102,7 +102,8 @@ four steps:
      configuration of the project has already gets `2`, `3` and on ("Demo Job Template 3").
    - **Inventory**: AWX's inventory mapped to a file of the repository: matched by name when one
      fits, else the one `ansible.cfg` names (listed once, marked "ansible.cfg's"), else the only
-     one, else the one the project's launch configurations use, else you pick. Every inventory of
+     one, else the one the project's launch configurations use, else you pick. A template with no
+     inventory in AWX gets the same choice, shown as "none in AWX". Every inventory of
      the repository counts, also an INI or YAML one at its top such as `lab.ini`. The launch
      configuration names the inventory picked. With no `ansible.cfg` that names an inventory, a
      configuration without one would run with none: the card says **Pick one** in red and

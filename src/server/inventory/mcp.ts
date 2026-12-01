@@ -43,8 +43,17 @@ export async function listInventory(
   git: Git,
   get: (url: string) => Promise<Reply>,
   projectId: string,
-  input: { inventory?: unknown; host?: unknown; group?: unknown },
+  input: Record<string, unknown>,
 ): Promise<{ text: string; isError?: boolean }> {
+  // AFS-319: refused as the designer's tools refuse an unknown argument; `action: edit` with
+  // `ops` was ignored, and the listing came back as if it had worked.
+  const takes = Object.keys(INVENTORY_TOOL.inputSchema.properties);
+  const unknown = Object.keys(input).find((k) => !takes.includes(k));
+  if (unknown)
+    return {
+      text: `Unknown argument ${unknown}: it takes ${takes.join(', ')}. Inventories change on the project's Inventory tab, or in git.`,
+      isError: true,
+    };
   const inventory = typeof input.inventory === 'string' && input.inventory ? input.inventory : '';
   const r = await get(
     `/api/v1/projects/${encodeURIComponent(projectId)}/inventory${inventory ? `?inventory=${encodeURIComponent(inventory)}` : ''}`,
@@ -82,7 +91,13 @@ export async function listInventory(
       ...(typeof input.group === 'string' && input.group ? { group: input.group } : {}),
     },
   );
-  return { ...result, text: maskListed(result.text) };
+  // AFS-319: the designer's text ends with how to change it there (action edit), which this
+  // read-only tool does not have.
+  const text = result.text.replace(
+    'Details: action list with host or group. Changes: action edit with ops.',
+    "Details: host or group. Changes: on the project's Inventory tab, or in git.",
+  );
+  return { ...result, text: maskListed(text) };
 }
 
 /**

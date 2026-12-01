@@ -84,7 +84,10 @@ export interface AwxImportItem {
   /** What did not map one to one, in the importer's and the reader's words. */
   notes: string[];
   config: { name: string; mode: 'check' };
-  /** AWX's inventory by name, and the repository inventory suggested ('' none). */
+  /**
+   * AWX's inventory by name ('' when the template has none in AWX), and the repository inventory
+   * suggested ('' none). Absent in previews kept before AFS-318 for a template with none.
+   */
   inventory?: { awx: string; suggested?: string; why: string };
   credentials: CredentialMapping[];
   /** Extra variables copied as start values (names), and those left out as secret-looking. */
@@ -307,12 +310,14 @@ export function inventoryFor(
   used: readonly string[] = [],
 ): { suggested?: string; why: string } {
   const want = words(awx);
-  const match = paths.find((p) =>
-    p
-      .split('/')
-      .filter(Boolean)
-      .some((part) => words(part) === want),
-  );
+  const match = !want
+    ? undefined
+    : paths.find((p) =>
+        p
+          .split('/')
+          .filter(Boolean)
+          .some((part) => words(part) === want),
+      );
   if (match) return { suggested: match, why: 'matched by name' };
   if (cfg) return { suggested: '', why: `ansible.cfg names ${cfg}` };
   if (paths.length === 1) return { suggested: paths[0] as string, why: 'the only inventory' };
@@ -484,14 +489,12 @@ export async function previewItems(
       },
       notes: [...made.notes, ...settings.notes].slice(0, 40),
       config: { name: nextConfigName(src.name, configNames), mode: 'check' },
-      ...(settings.inventory
-        ? {
-            inventory: {
-              awx: settings.inventory,
-              ...inventoryFor(settings.inventory, inventories.paths, inventories.cfg, p.used),
-            },
-          }
-        : {}),
+      // AFS-318: a template with no inventory in AWX gets the same pick (awx ''): its
+      // configuration needs one as much as any other's.
+      inventory: {
+        awx: settings.inventory ?? '',
+        ...inventoryFor(settings.inventory ?? '', inventories.paths, inventories.cfg, p.used),
+      },
       credentials: settings.credentials.map((c) => credentialFor(c, p.credentials)),
       startValues: Object.keys(settings.extraVars),
       secretVars: settings.secretVars,

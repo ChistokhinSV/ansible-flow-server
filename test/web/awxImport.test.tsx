@@ -2,6 +2,7 @@
 // not imported.
 import { describe, expect, it } from 'vitest';
 import {
+  awxInventoryName,
   inventoryChoices,
   inventoryValue,
   inventoryWait,
@@ -39,6 +40,17 @@ describe('AWX import words', () => {
       awx: ['Lab'],
       pickable: false,
     });
+  });
+
+  it('waits for a pick for a template with no AWX inventory too (AFS-318)', () => {
+    const items = [{ inventory: { awx: '', suggested: 'a.ini', why: 'the only inventory' } }];
+    expect(unpickedInventories(items, { '': '' }, { inventories: ['a.ini'] })).toEqual({
+      awx: [''],
+      pickable: true,
+    });
+    expect(unpickedInventories(items, { '': 'a.ini' }, { inventories: ['a.ini'] }).awx).toEqual([]);
+    expect(awxInventoryName('')).toBe('none in AWX');
+    expect(awxInventoryName('Lab')).toBe('AWX “Lab”');
   });
 
   // AFS-315: a failed read of the repository's inventories left only "Pick one" and Import on; the

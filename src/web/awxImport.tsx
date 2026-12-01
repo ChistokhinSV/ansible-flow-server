@@ -145,6 +145,9 @@ export function inventoryChoices(
     .map((path) => ({ path, label: path === cfg ? `${path} (ansible.cfg's)` : path }));
 }
 
+/** AFS-318: how an AWX inventory is named; '' is a template that has none in AWX. */
+export const awxInventoryName = (awx: string) => (awx ? `AWX “${awx}”` : 'none in AWX');
+
 /** No choice made yet ('') is ansible.cfg's inventory, when it names one. */
 export const inventoryValue = (picked: string, cfg: string | undefined) => picked || cfg || '';
 
@@ -730,7 +733,7 @@ export function AwxImportPage({
                     <label htmlFor={`${id}-inv-${index}`}>Inventory</label>
                   </dt>
                   <dd className="awx-map">
-                    <span>AWX “{item.inventory.awx}” →</span>
+                    <span>{awxInventoryName(item.inventory.awx)} →</span>
                     <select
                       id={`${id}-inv-${index}`}
                       aria-invalid={
@@ -923,8 +926,9 @@ export function AwxImportPage({
         )}
         {waitsForPick && (
           <p className="notice warn" id={`${id}-import-waits`}>
-            Import waits for an inventory for AWX {unpicked.awx.map((a) => `“${a}”`).join(', ')}: no
-            ansible.cfg in the repository names one.
+            Import waits for an inventory for{' '}
+            {unpicked.awx.map((a) => (a ? `AWX “${a}”` : 'templates with none in AWX')).join(', ')}:
+            no ansible.cfg in the repository names one.
           </p>
         )}
         <div className="awx-buttons">

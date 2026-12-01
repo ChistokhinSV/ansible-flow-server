@@ -210,6 +210,23 @@ describe('Run again ▾', () => {
     yes = true;
   });
 
+  // AFS-323: check mode shows what would change; a step set to run in a check changes hosts.
+  it('Debug this failure of a check run says check mode shows what would change', async () => {
+    routes['GET /runs/r1'] = () => ({ body: { ...run, mode: 'check' } });
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    await screen.findByText(offer.line as string);
+    fireEvent.click(
+      within(await openMenu()).getByRole('menuitem', { name: 'Debug this failure…' }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Debug this failure' });
+    const check = within(dialog).getByRole('radio', { name: /^Check mode/ });
+    expect(check.parentElement?.textContent).toContain(
+      'Check mode: shows what would change, as the failed run did',
+    );
+    expect(dialog.textContent).not.toContain('changes nothing');
+  });
+
   it('AFS-253: offers only what the person may do, and says who may when nothing is left', async () => {
     routes['GET /runs/r1/relaunch'] = () => ({
       body: { ...offer, may: { again: false, change: true, debug: true, why: 'x' } },

@@ -537,13 +537,14 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
         const noInventory = new Set<KeptItem>();
         if (!repoInv.cfg)
           for (const item of items) {
-            if (!item.inventory) continue;
-            const chosen = body.inventories?.[item.inventory.awx] ?? item.inventory.suggested ?? '';
+            // AFS-318: a template with no AWX inventory is not let through: awx '' is its pick.
+            const awx = item.inventory?.awx ?? '';
+            const chosen = body.inventories?.[awx] ?? item.inventory?.suggested ?? '';
             if (chosen) continue;
             if (repoInv.paths.length)
               throw new StartFromError(
                 'refused',
-                `Pick an inventory for ${item.name} (AWX "${item.inventory.awx}"): the repository has no ansible.cfg that names one, so its configuration would run with none`,
+                `Pick an inventory for ${item.name} (${awx ? `AWX "${awx}"` : 'it has none in AWX'}): the repository has no ansible.cfg that names one, so its configuration would run with none`,
               );
             noInventory.add(item);
           }
@@ -603,9 +604,8 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
             left.push(
               `${item.name}: its launch configuration has no inventory, as the repository has none: add one to the repository and set it on the configuration`,
             );
-          const inventory = item.inventory
-            ? (body.inventories?.[item.inventory.awx] ?? item.inventory.suggested ?? '')
-            : '';
+          const inventory =
+            body.inventories?.[item.inventory?.awx ?? ''] ?? item.inventory?.suggested ?? '';
           const creds = item.credentials
             .map((c) => body.credentials?.[c.name] ?? '')
             .filter((id) => id && own.has(id));
