@@ -1,5 +1,6 @@
 // The image a launch in an environment gets (AFS-32): a registered image as it is, or the newest
-// good build whose image is still on the engine. Only database reads, so the launch code can ask
+// good build whose image is still on the engine (AFS-71: by its pushed name when it was pushed, so
+// a worker or AWX pulls the same image). Only database reads, so the launch code can ask
 // without the builder.
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
@@ -33,13 +34,13 @@ export async function environmentImage(
   }
   const good = await db
     .selectFrom('environment_build')
-    .select('image')
+    .select(['image', 'pushed_image'])
     .where('environment_id', '=', id)
     .where('state', '=', 'done')
     .where('pruned', '=', 0)
     .orderBy('number', 'desc')
     .executeTakeFirst();
   return good?.image
-    ? { ...known, image: good.image }
+    ? { ...known, image: good.pushed_image ?? good.image }
     : { ...known, why: `The environment ${env.name} has no successful build yet: build it first` };
 }

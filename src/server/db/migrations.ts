@@ -9,6 +9,21 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-71 (ADR-0041 §1.5): an environment may push its built images to a registry, signing in
+  // with a workspace credential of kind registry; each build records the name and digest it
+  // pushed, or the registry's answer when the push failed (the build's image stays usable).
+  '0050_environment_registry': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('environment').addColumn('registry', 'text').execute();
+      await db.schema
+        .alterTable('environment')
+        .addColumn('registry_credential_id', 'text')
+        .execute();
+      await db.schema.alterTable('environment_build').addColumn('pushed_image', 'text').execute();
+      await db.schema.alterTable('environment_build').addColumn('pushed_digest', 'text').execute();
+      await db.schema.alterTable('environment_build').addColumn('push_error', 'text').execute();
+    },
+  },
   // AFS-328 (ADR-0041 §1.3, §1.6, migrations): the workers that run jobs. Tokens are kept only as
   // hashes. `worker_command` holds what the server asks of a worker's jobs (stop, step, inspect),
   // in the database so any server node answers (used from the job protocol on). The built-in

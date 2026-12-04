@@ -44,6 +44,12 @@ export interface EnvironmentBuild {
   error?: string;
   /** The image was removed from the engine to make room (newer builds were kept). */
   pruned: boolean;
+  /** AFS-71: the name the image was pushed as, `<registry>/<workspace>-<environment>:<hash>`. */
+  pushedImage?: string;
+  /** AFS-71: the pushed image's digest (`sha256:…`), as the registry gave it. */
+  pushedDigest?: string;
+  /** AFS-71: why the push failed, in the registry's words. The local image stays usable. */
+  pushError?: string;
   by: string;
   createdAt: string;
   startedAt?: string;
@@ -61,7 +67,14 @@ export interface Environment {
   spec?: EnvironmentSpec;
   /** How many built images are kept on the engine; older ones are removed. */
   keep: number;
-  /** The image a launch gets now: the newest good build's, or the registered image. */
+  /** AFS-71: where good builds are pushed, as `registry.example.com/net`. */
+  registry?: string;
+  /** AFS-71: the workspace credential (kind registry) that signs in there. */
+  registryCredential?: string;
+  /**
+   * The image a launch gets now: the newest good build's (its pushed name when it was pushed), or
+   * the registered image.
+   */
   current?: string;
   /** The newest build, whatever its state. */
   latest?: EnvironmentBuild;
@@ -83,6 +96,9 @@ export interface EnvironmentInput {
   image?: string;
   spec?: EnvironmentSpec;
   keep?: number;
+  /** AFS-71: null or empty: not pushed. */
+  registry?: string | null;
+  registryCredential?: string | null;
 }
 
 /** AFS-33: one collection a flow needs, against what an image holds. */

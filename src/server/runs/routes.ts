@@ -140,7 +140,13 @@ export function registerRuns(
           .selectFrom('environment_build')
           .innerJoin('environment', 'environment.id', 'environment_build.environment_id')
           .select(['environment.id', 'environment.name', 'environment.workspace_id'])
-          .where('environment_build.image', '=', image)
+          // AFS-71: a launch names a pushed build by its pushed name.
+          .where((eb) =>
+            eb.or([
+              eb('environment_build.image', '=', image),
+              eb('environment_build.pushed_image', '=', image),
+            ]),
+          )
           .executeTakeFirst()))
       : undefined;
     // AFS-170: whether the image was the server's default is recorded when the run starts; runs

@@ -19,7 +19,7 @@ change a stored secret, send the whole secret again). Each secret field can be *
 | `become`            | `method`, `username` | `password`                 | Privilege escalation (`sudo`, `su`, `doas`, …)                                                                  |
 | `vault`             | `vaultId`            | `password`                 | Decrypting Ansible Vault files and variables                                                                    |
 | `env`               | Variable names       | Variable values            | Environment variables injected into runs and dynamic inventories                                                |
-| `registry`          | `host`, `username`   | `password`                 | Pulling execution environment images from private registries                                                    |
+| `registry`          | `host`, `username`   | `password`                 | Pulling execution environment images from private registries, and pushing built environments to one             |
 | `git_token`         | `username`           | `token`                    | Reading and pushing to private HTTPS Git repositories                                                           |
 | `awx`               | `url`                | `token`                    | [Importing AWX templates](import-playbooks.md#import-from-awx-or-automation-controller) (never exposed to runs) |
 | `netbox` / `zabbix` | `address`            | `token`                    | Posting [action](actions.md) results back to NetBox or Zabbix                                                   |

@@ -3,7 +3,10 @@
 //   1. `latest` and ranges are settled against the collection server into a lock;
 //   2. a Dockerfile is written from the lock (dockerfile.ts) and built, tagged by the lock's hash;
 //   3. the image is asked what it holds: ansible-core and its collections (the catalog);
-//   4. the environment's images beyond its `keep` newest builds are removed from the engine.
+//   4. with a registry (AFS-71), the image is tagged for it and pushed; a failed push leaves the
+//      build good, with the registry's answer, and launches keep the local image;
+//   5. the environment's images beyond its `keep` newest builds are removed from the engine (the
+//      local copies only: nothing is deleted from a registry).
 // For a registered image a "build" pulls it and reads its catalog. A build's output is kept in a
 // log file; a server that stops during a build marks it failed when it starts again.
 import { spawn } from 'node:child_process';
@@ -24,6 +27,8 @@ import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import { getWorkspace } from '../projects/store';
 import { type Engine, findEngine } from '../runs/executor';
+import { getCredential, reveal } from '../secrets/credentials';
+import type { MasterKey } from '../secrets/masterKey';
 import {
   builderFile,
   DEFAULT_BASE,
@@ -34,6 +39,7 @@ import {
   specProblems,
 } from './dockerfile';
 import { exactVersion, type Galaxy, GalaxyError, resolveVersion } from './galaxy';
+import { type PushSignIn, pushImage, registryProblem, signsInTo } from './push';
 import { DEFAULT_EE_IMAGE, isServerDefault } from './serverDefault';
 import type {
   BuildState,
@@ -96,16 +102,23 @@ const IMAGE = /^[A-Za-z0-9][\w.\-/:@]{0,299}$/;
 /** A build log is read back at most this long, its end. */
 const LOG_MAX = 1024 * 1024;
 
-/** Runs a command, its output going to `log`; resolves with its exit code (or a kill). */
+/**
+ * Runs a command, its output going to `log`; resolves with its exit code (or a kill). `input` goes
+ * to its standard input (a registry password, never an argument).
+ */
 export type Runner = (
   command: string,
   args: string[],
-  options: { log?: (chunk: string) => void; timeoutMs: number },
+  options: { log?: (chunk: string) => void; timeoutMs: number; input?: string },
 ) => Promise<{ code: number; stdout: string }>;
 
-const spawnRunner: Runner = (command, args, { log, timeoutMs }) =>
+const spawnRunner: Runner = (command, args, { log, timeoutMs, input }) =>
   new Promise((resolve) => {
     const child = spawn(command, args, { windowsHide: true });
+    if (input !== undefined) {
+      child.stdin.on('error', () => undefined);
+      child.stdin.end(input);
+    }
     let stdout = '';
     const timer = setTimeout(() => {
       log?.(`\nStopped after ${Math.round(timeoutMs / 60_000)} minutes.\n`);
@@ -182,6 +195,8 @@ export interface EnvironmentDeps {
   metrics?: MetricsSink;
   /** AFS-163: AFS_EE_IMAGE, the server's default image while no environment is picked for it. */
   defaultImage?: string;
+  /** AFS-71: opens the registry credential a push signs in with. */
+  key?: MasterKey;
 }
 
 export class Environments {
@@ -228,6 +243,9 @@ export class Environments {
       ...(row.catalog_json ? { catalog: JSON.parse(row.catalog_json) as ImageCatalog } : {}),
       ...(row.error ? { error: row.error } : {}),
       pruned: row.pruned === 1,
+      ...(row.pushed_image ? { pushedImage: row.pushed_image } : {}),
+      ...(row.pushed_digest ? { pushedDigest: row.pushed_digest } : {}),
+      ...(row.push_error ? { pushError: row.push_error } : {}),
       by: row.by_login,
       createdAt: row.created_at,
       ...(row.started_at ? { startedAt: row.started_at } : {}),
@@ -267,7 +285,7 @@ export class Environments {
         ? imageFailed
           ? undefined
           : (row.image ?? undefined)
-        : (good?.image ?? undefined);
+        : (good?.pushed_image ?? good?.image ?? undefined);
     return {
       id: row.id,
       workspace: row.workspace_id,
@@ -277,6 +295,8 @@ export class Environments {
       ...(row.image ? { image: row.image } : {}),
       ...(row.spec_json ? { spec: JSON.parse(row.spec_json) as EnvironmentSpec } : {}),
       keep: row.keep,
+      ...(row.registry ? { registry: row.registry } : {}),
+      ...(row.registry_credential_id ? { registryCredential: row.registry_credential_id } : {}),
       ...(current ? { current } : {}),
       ...(latest ? { latest: this.buildOf(latest) } : {}),
       ...(good?.catalog_json ? { catalog: JSON.parse(good.catalog_json) as ImageCatalog } : {}),
@@ -314,8 +334,9 @@ export class Environments {
     if (!row) return { why: 'The environment is gone' };
     if (row.kind === 'image') return { image: row.image ?? undefined };
     const good = await this.usable(id);
+    // AFS-71: the pushed name, so a worker (or AWX) can pull what the server runs.
     return good?.image
-      ? { image: good.image }
+      ? { image: good.pushed_image ?? good.image }
       : { why: `The environment ${row.name} has no successful build yet: build it first` };
   }
 
@@ -332,19 +353,58 @@ export class Environments {
     const keep = input.keep ?? before?.keep ?? 3;
     if (!Number.isInteger(keep) || keep < 1 || keep > 50)
       throw invalid('Keep 1 to 50 images', 'keep');
+    const registry =
+      (input.registry !== undefined ? input.registry : before?.registry)?.trim().toLowerCase() ||
+      null;
+    const credential =
+      (input.registryCredential !== undefined
+        ? input.registryCredential
+        : before?.registry_credential_id) || null;
     if (kind === 'image') {
       const image = input.image?.trim() ?? '';
       if (!IMAGE.test(image)) throw invalid('Not the name of a container image', 'image');
-      return { name, kind, keep, image, spec_json: null };
+      // A registered image comes from a registry already: only built images are pushed.
+      if (input.registry) throw invalid('Only an image built here is pushed', 'registry');
+      return { name, kind, keep, image, spec_json: null, registry: null, credential: null };
     }
     const spec = tidy(input.spec ?? (before?.spec_json ? JSON.parse(before.spec_json) : undefined));
     const problem = specProblems(spec)[0];
     if (problem) throw invalid(problem.message, problem.field);
-    return { name, kind, keep, image: null, spec_json: JSON.stringify(spec) };
+    if (registry) {
+      const bad = registryProblem(registry);
+      if (bad) throw invalid(bad, 'registry');
+    } else if (credential) throw invalid('Give the registry it signs in to', 'registry');
+    return {
+      name,
+      kind,
+      keep,
+      image: null,
+      spec_json: JSON.stringify(spec),
+      registry,
+      credential: registry ? credential : null,
+    };
+  }
+
+  /** AFS-71: the sign-in must be a registry credential of the same workspace, for that host. */
+  private async checkSignIn(
+    workspaceId: string,
+    registry: string | null,
+    credentialId: string | null,
+  ): Promise<void> {
+    if (!registry || !credentialId) return;
+    const c = await getCredential(this.db, credentialId);
+    if (!c || c.workspace !== workspaceId || c.kind !== 'registry')
+      throw invalid('The workspace has no such registry credential', 'registryCredential');
+    if (!signsInTo(c.fields.host ?? '', registry))
+      throw invalid(
+        `The credential ${c.name} signs in to ${c.fields.host}, not to ${registry.split('/')[0]}`,
+        'registryCredential',
+      );
   }
 
   async create(workspaceId: string, input: EnvironmentInput, by: string): Promise<Environment> {
     const c = this.checked(input);
+    await this.checkSignIn(workspaceId, c.registry, c.credential);
     const row: Row = {
       id: randomUUID(),
       workspace_id: workspaceId,
@@ -354,6 +414,8 @@ export class Environments {
       image: c.image,
       spec_json: c.spec_json,
       keep: c.keep,
+      registry: c.registry,
+      registry_credential_id: c.credential,
       created_by: by,
       created_at: now(),
       updated_at: now(),
@@ -386,9 +448,14 @@ export class Environments {
             : {}),
         ...(change.spec ? { spec: change.spec } : {}),
         ...(change.keep !== undefined ? { keep: change.keep } : {}),
+        ...(change.registry !== undefined ? { registry: change.registry } : {}),
+        ...(change.registryCredential !== undefined
+          ? { registryCredential: change.registryCredential }
+          : {}),
       },
       before,
     );
+    await this.checkSignIn(before.workspace_id, c.registry, c.credential);
     try {
       await this.db
         .updateTable('environment')
@@ -398,6 +465,8 @@ export class Environments {
           image: c.image,
           spec_json: c.spec_json,
           keep: c.keep,
+          registry: c.registry,
+          registry_credential_id: c.credential,
           ...(change.description !== undefined
             ? { description: change.description?.trim() || null }
             : {}),
@@ -443,8 +512,11 @@ export class Environments {
       await trx.deleteFrom('environment').where('id', '=', id).execute();
     });
     if (env.kind === 'spec')
-      for (const b of builds.filter((b) => b.image && !b.pruned))
+      for (const b of builds.filter((b) => b.image && !b.pruned)) {
         await this.removeImage(b.image as string);
+        // AFS-71: the local tag of the pushed name; the registry keeps its copy.
+        if (b.pushed_image) await this.removeImage(b.pushed_image);
+      }
     for (const b of builds) rmSync(this.buildDir(b.id), { recursive: true, force: true });
   }
 
@@ -517,6 +589,9 @@ export class Environments {
       catalog_json: null,
       error: null,
       pruned: 0,
+      pushed_image: null,
+      pushed_digest: null,
+      push_error: null,
       by_id: by.id,
       by_login: by.login,
       created_at: now(),
@@ -705,9 +780,18 @@ export class Environments {
       log(
         `  ansible-core ${catalog.ansibleCore}, ${plural(Object.keys(catalog.collections).length)}\n`,
       );
+      const pushed =
+        env.kind === 'spec' && env.registry
+          ? await this.push(env, image, b.id, log, timeoutMs)
+          : undefined;
       await end('done', {
         image,
         catalog_json: JSON.stringify(catalog),
+        ...(pushed
+          ? 'error' in pushed
+            ? { push_error: pushed.error }
+            : { pushed_image: pushed.image, pushed_digest: pushed.digest ?? null }
+          : {}),
         ...(lock
           ? {
               lock_json: JSON.stringify({
@@ -725,6 +809,54 @@ export class Environments {
       log(`\n${why}\n`);
       await end('failed', { error: why });
     }
+  }
+
+  /**
+   * AFS-71: pushes a good build's image to the environment's registry. A failure is the push
+   * step's, with the registry's answer: the build stays good and launches keep the local image.
+   */
+  private async push(
+    env: Row,
+    image: string,
+    buildId: string,
+    log: (text: string) => void,
+    timeoutMs: number,
+  ) {
+    const registry = env.registry as string;
+    let signIn: PushSignIn | undefined;
+    if (env.registry_credential_id) {
+      const failed = (why: string) => {
+        log(`\nThe push failed: ${why}\n`);
+        return { image, error: `The push failed: ${why}` };
+      };
+      if (!this.deps.key) return failed('the server cannot open credentials here');
+      let c: Awaited<ReturnType<typeof reveal>>;
+      try {
+        c = await reveal(this.db, this.deps.key, env.registry_credential_id);
+      } catch (e) {
+        // A secret provider that could not be read says so without the path (AFS-241).
+        return failed(`its registry credential could not be read: ${(e as Error).message}`);
+      }
+      if (!c || c.kind !== 'registry' || !c.fields.host || !c.fields.username)
+        return failed('its registry credential is gone: pick another one');
+      if (!c.secret.password) return failed(`the credential ${c.name} has no password`);
+      signIn = {
+        name: c.name,
+        host: c.fields.host,
+        username: c.fields.username,
+        password: c.secret.password,
+      };
+    }
+    return pushImage({
+      run: this.run,
+      engine: this.engine as Engine,
+      image,
+      registry,
+      ...(signIn ? { signIn } : {}),
+      dir: join(this.buildDir(buildId), 'registry'),
+      timeoutMs,
+      log,
+    });
   }
 
   private async removeImage(image: string): Promise<void> {
@@ -747,7 +879,11 @@ export class Environments {
     const kept = new Set(good.slice(0, env.keep).map((b) => b.image));
     for (const b of good.slice(env.keep)) {
       // The same spec builds the same tag: a kept build may share it.
-      if (b.image && !kept.has(b.image)) await this.removeImage(b.image);
+      if (b.image && !kept.has(b.image)) {
+        await this.removeImage(b.image);
+        // AFS-71: the local copy of the pushed name only; the registry keeps its own.
+        if (b.pushed_image) await this.removeImage(b.pushed_image);
+      }
       await this.db
         .updateTable('environment_build')
         .set({ pruned: 1 })

@@ -467,6 +467,17 @@ export async function deleteCredential(db: Db, id: string): Promise<void> {
         'in_use',
         `The launch configuration "${launch.name}" gives it to its runs: take it out there first`,
       );
+    // AFS-71: an environment's pushes sign in with it.
+    const environment = await trx
+      .selectFrom('environment')
+      .select('name')
+      .where('registry_credential_id', '=', id)
+      .executeTakeFirst();
+    if (environment)
+      throw new CredentialError(
+        'in_use',
+        `The environment ${environment.name} pushes its images with it: take it out there first`,
+      );
     const done = await trx.deleteFrom('credential').where('id', '=', id).executeTakeFirst();
     if (!done.numDeletedRows) throw new CredentialError('not_found', 'No such credential');
   });
