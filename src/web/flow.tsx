@@ -876,7 +876,9 @@ export function FlowPage({
           <DebugWorkbench
             active={inPlace}
             run={shownRun ?? NO_RUN}
-            step={fed.step ?? fed.view?.step}
+            // AFS-316: the step of the run shown before (stopped) went with no run for a moment
+            // after a new one started here, and asked for the flow of no project.
+            step={shownRun ? (fed.step ?? fed.view?.step) : undefined}
             debug
             going={runGoing}
             mayDrive={drivesShown}

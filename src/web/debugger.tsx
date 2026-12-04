@@ -535,7 +535,9 @@ export function useStepNames(
   const { project, commit } = run;
   const file = run.flow.file;
   useEffect(() => {
-    if (!wanted) return;
+    // AFS-316: the flow's page gives the workbench a run with no project for a moment (the run it
+    // showed is gone, the new one not read yet): no flow to ask for then.
+    if (!wanted || !project || !file) return;
     let live = true;
     api.flowView(project, file, commit).then(
       (v) => {
@@ -741,7 +743,7 @@ export function useDebugSession({
   const flowFile = run.flow.file;
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per flow
   useEffect(() => {
-    if (!mayDrive) return;
+    if (!mayDrive || !project || !flowFile) return;
     let live = true;
     forgetBrowserWatches(run);
     api.watches(project, flowFile).then(

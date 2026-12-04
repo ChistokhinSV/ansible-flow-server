@@ -770,6 +770,79 @@ describe("a debug run on the flow's page", () => {
     );
     expect(FakeStream.all).toHaveLength(1);
   });
+  it('AFS-316: a debug run started after a stopped one asks for no flow of an empty project', async () => {
+    width(1440);
+    FakeStream.all = [];
+    vi.stubGlobal('EventSource', FakeStream);
+    const project = {
+      id: 'p1',
+      workspace: 'w1',
+      key: 'edge',
+      name: 'Edge',
+      gitRef: 'main',
+      commit: run.commit,
+      sync: { state: 'ok' },
+    };
+    const before = { ...run, id: 'r0', number: 411, state: 'cancelled' } as Run;
+    const routes: Record<string, unknown> = {
+      'GET /workspaces/net/projects': [project],
+      'GET /projects/p1/flows': { flows: [{ file: FILE, name: 'Edge baseline', ok: true }] },
+      'GET /projects/p1/drafts': [],
+      'GET /projects/p1/launch-configs': [],
+      'GET /projects/p1/access': { admin: false, workspace: 'rw', approve: false, flows: {} },
+      'GET /runs/r0': before,
+      'GET /runs/r1': run,
+      'GET /projects/p1/watches?path=flows%2Fedge-baseline.flow.yaml': { exprs: [] },
+    };
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      urls.push(url);
+      const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+      const body = key.startsWith('GET /runs?') ? [] : routes[key];
+      return {
+        ok: body !== undefined,
+        status: body !== undefined ? 200 : 404,
+        json: async () => body ?? { message: 'no' },
+      } as Response;
+    });
+    render(
+      <FlowPage me={{ login: 'dana' }} workspace="net" project="edge" file={FILE} theme="dark" />,
+    );
+    const canvas = (await screen.findByTitle(/on the designer's canvas/)) as HTMLIFrameElement;
+    const frameWindow = canvas.contentWindow as Window;
+    vi.spyOn(frameWindow, 'postMessage').mockImplementation(() => undefined);
+    const fromCanvas = (data: Record<string, unknown>) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data,
+            origin: window.location.origin,
+            source: frameWindow,
+          }),
+        );
+      });
+    // The canvas shows the run stopped before: its view names where it stopped.
+    fromCanvas({ type: 'afs-watch-run', id: 'r0' });
+    await waitFor(() => expect(FakeStream.all).toHaveLength(1));
+    act(() => {
+      (FakeStream.all[0] as FakeStream).emit('run', before);
+      (FakeStream.all[0] as FakeStream).emit('view', {
+        state: 'cancelled',
+        step: { ...running, stopped: { node: PUSH, hosts, reason: 'driver' } },
+      });
+    });
+    // A new debug run starts there.
+    fromCanvas({ type: 'afs-run-started', id: 'r1' });
+    fromCanvas({ type: 'afs-watch-run', id: 'r1' });
+    await waitFor(() => expect(FakeStream.all).toHaveLength(2));
+    act(() => {
+      (FakeStream.all[1] as FakeStream).emit('run', run);
+      (FakeStream.all[1] as FakeStream).emit('view', { state: 'running', step: paused });
+    });
+    expect(await screen.findByRole('toolbar', { name: 'Debug' })).toBeTruthy();
+    expect(urls.filter((u) => u.includes('/projects//'))).toEqual([]);
+  });
+
   it('AFS-304: a run of yours debugged here (not launched here) stays in place once it ends', async () => {
     width(1440);
     FakeStream.all = [];
