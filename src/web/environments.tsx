@@ -109,6 +109,12 @@ export function WorkspaceEnvironments({
     <section className="panel" aria-labelledby="environments">
       <div className="panel-head">
         <h2 id="environments">Execution environments</h2>
+        {/* AFS-200: the fallback image, Galaxy and build timeout, for administrators. */}
+        {admin && (
+          <Link className="button" to="/admin/settings#environments">
+            Environment settings
+          </Link>
+        )}
         {mayManage && !adding && (
           <button type="button" onClick={() => setAdding(true)}>
             Add environment

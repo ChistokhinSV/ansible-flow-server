@@ -1583,6 +1583,23 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrator session',
     'server',
   )('Go back to the certificate that was in use before'),
+  // AFS-200 (ADR-0041 §4): audited as server.setting-change, one entry per setting.
+  'GET /api/v1/admin/settings': S(
+    'Settings',
+    'administrators',
+    'server',
+  )(
+    'Every setting of the server: its value in use and where it comes from (environment, page, default), its kind, range and help, a value waiting for the next start, and why one was refused',
+    one('Settings'),
+  ),
+  'PATCH /api/v1/admin/settings': S(
+    'Settings',
+    'administrators',
+    'server',
+  )(
+    'Change settings (`values`: a value as its variable would say it, `null` for the default, `{discard: true}` to drop a pending one); all or none: 422 with a problem per setting, 409 for one the environment sets or that is environment-only',
+    one('Settings'),
+  ),
 };
 
 /**

@@ -50,7 +50,7 @@ import { RunPage, RunsPage } from './runs';
 import { listenForSaveKey } from './saveKey';
 import { SearchBox } from './search';
 import { SecretProvidersPage } from './secretProviders';
-import { ServerPage } from './serverPage';
+import { SettingsPage } from './settingsPage';
 import { SignInPage } from './signin';
 import { StreamsPage } from './streams';
 import { applyTheme, nextTheme, storedTheme, type ThemeChoice } from './theme';
@@ -142,8 +142,9 @@ function Page({
   // AFS-241: where credentials may read their secrets from.
   if (path === '/admin/secret-providers') return me.admin ? <SecretProvidersPage /> : <AdminOnly />;
   if (path === '/admin/streams') return me.admin ? <StreamsPage /> : <AdminOnly />;
-  // AFS-274: Govern's Server: the server's parts, each with how it stands and its page.
-  if (path === '/admin/server') return me.admin ? <ServerPage /> : <AdminOnly />;
+  // AFS-200: Govern's Settings, which took the Server page's place (its old address opens it).
+  if (path === '/admin/settings' || path === '/admin/server')
+    return me.admin ? <SettingsPage /> : <AdminOnly />;
   if (path === '/admin/sign-in') return me.admin ? <SignInPage /> : <AdminOnly />;
   if (path === '/admin/people') return me.admin ? <PeoplePage tab="people" /> : <AdminOnly />;
   if (path === '/admin/groups') return me.admin ? <PeoplePage tab="groups" /> : <AdminOnly />;
@@ -508,8 +509,9 @@ const buildTab = (path: string) => {
   return m?.[1] ?? m?.[2];
 };
 
-/** The Server page's parts: the menu's Server is where any of them is. */
+/** Settings and the parts with their own page: the menu's Settings is where any of them is. */
 const SERVER_PAGES = [
+  '/admin/settings',
   '/admin/server',
   '/admin/sign-in',
   '/admin/secret-providers',
@@ -794,9 +796,9 @@ function Side({
             path.startsWith('/admin/groups'),
         },
         {
-          to: '/admin/server',
+          to: '/admin/settings',
           icon: 'server',
-          label: 'Server',
+          label: 'Settings',
           current: SERVER_PAGES.some((p) => path === p || path.startsWith(`${p}/`)),
         },
       ]

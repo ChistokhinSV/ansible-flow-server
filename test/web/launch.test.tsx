@@ -1294,7 +1294,7 @@ describe('AFS-208: launching says what it is about', () => {
     render(<App />);
     const groups = await screen.findByRole('group', { name: 'Groups for devices' });
     expect(within(groups).getByRole('button', { name: /edge/ }).textContent).toBe('edge · 1');
-    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Settings' }));
     fireEvent.change(await screen.findByLabelText(/^Inventory/), {
       target: { value: 'inventory.ini' },
     });

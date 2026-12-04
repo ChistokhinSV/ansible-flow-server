@@ -94,7 +94,7 @@ const HOST_OUTCOME = obj(
   { step: obj({ key: str, title: str }), error: str, notApproved: of('rejected', 'timed out') },
   'How one host of the run went',
 );
-const INBOX_KINDS = ['approval', 'paused', 'failed', 'draft', 'certificate', 'request'];
+const INBOX_KINDS = ['approval', 'paused', 'failed', 'draft', 'certificate', 'request', 'setting'];
 
 /** An object: the fields it always has, and those it may have. */
 export function obj(
@@ -425,7 +425,7 @@ export const SCHEMAS = {
       items: listOf(
         obj(
           {
-            kind: of('approval', 'paused', 'failed', 'draft', 'certificate', 'request'),
+            kind: of('approval', 'paused', 'failed', 'draft', 'certificate', 'request', 'setting'),
             id: {
               ...str,
               description:
@@ -467,6 +467,7 @@ export const SCHEMAS = {
             failure: obj({}, { error: str, hosts: obj({ total: int, failed: int }), lost: bool }),
             draft: obj({ id: str, file: str, flow: str, others: strings, behind: bool }),
             certificate: obj({ notAfter: time, daysLeft: int, names: strings }),
+            setting: obj({ refused: listOf(obj({ name: str, label: str, why: str })) }, {}),
           },
         ),
       ),
@@ -818,6 +819,41 @@ export const SCHEMAS = {
     },
     {},
     'A worker registered, and the registration token its first start spends',
+  ),
+  // AFS-200 (ADR-0041 §4): the server's settings, for administrators.
+  Settings: obj(
+    {
+      settings: listOf(
+        obj(
+          {
+            name: str,
+            label: str,
+            group: str,
+            help: str,
+            kind: of('now', 'restart', 'environment', 'secret'),
+            type: of('number', 'text', 'choice', 'choices', 'list'),
+            source: of('environment', 'page', 'default'),
+          },
+          {
+            unit: str,
+            min: int,
+            max: int,
+            choices: strings,
+            default: str,
+            defaultWords: str,
+            running: str,
+            pending: { type: ['string', 'null'] },
+            fixed: { const: true },
+            refused: str,
+            changed: obj({ by: str, at: time }),
+          },
+          'A setting: its value in use, where it comes from, and a value waiting for a restart',
+        ),
+      ),
+      restartNeeded: strings,
+    },
+    {},
+    "The server's settings, and those saved for the next start",
   ),
 } satisfies Record<string, JsonSchema>;
 

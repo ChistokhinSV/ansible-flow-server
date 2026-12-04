@@ -24,8 +24,9 @@ unfolds it; on phones it collapses into **Menu**):
   action's settings count as their workspace's), else the one you picked last. Switching workspaces
   keeps you on the same tab in the newly selected workspace.
 - **Govern** (administrators): **Access** (for the selected workspace), **Audit log**, **People**
-  (users, service accounts and groups) and **Server** (live overview linking Sign-in, Secret
-  providers, Server certificate, Notifications, Event streaming and Default image).
+  (users, service accounts and groups) and **Settings** (the server's settings, after a live
+  overview linking Sign-in, Secret providers, Server certificate, Notifications, Event streaming
+  and Default image).
 - **The dot**: **Inbox** gets a small dot when an approval waits for you or a run of yours is paused,
   and **Approvals** when an approval waits for you. Failed runs, drafts and the certificate notice
   are counted but get no dot: they wait for no one. The dot ripples three times when something new

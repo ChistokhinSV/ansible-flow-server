@@ -41,6 +41,8 @@ export interface InboxDeps {
   approvals: ApprovalLists;
   git?: Git;
   certificate?: () => CertificateInfo | undefined;
+  /** AFS-200: settings saved for a restart that the last start refused (settings/settings.ts). */
+  settingsRefused?: () => { name: string; label: string; why: string; at: string }[];
 }
 
 export interface Asker {
@@ -290,9 +292,33 @@ export async function inboxFor(
       certificate: { notAfter: info.notAfter, daysLeft: info.daysLeft, names: info.names },
     });
 
+  // AFS-200: a setting saved for a restart that the start refused, to the administrators, until
+  // it is saved again or discarded (not marked read: the server runs on without it).
+  const refused = who.admin && !who.only ? (deps.settingsRefused?.() ?? []) : [];
+  if (refused.length)
+    items.push({
+      kind: 'setting',
+      id: refused.map((r) => r.name).join(','),
+      title:
+        refused.length === 1
+          ? `A saved setting was refused at start: ${refused[0]?.label}`
+          : `${refused.length} saved settings were refused at start`,
+      since: refused.map((r) => r.at).sort()[0] || new Date(0).toISOString(),
+      verbs: ['open'],
+      setting: { refused: refused.map(({ name, label, why }) => ({ name, label, why })) },
+    });
+
   // What needs a decision first, then what waits on a run of one's own, then the rest; the
   // oldest first within each, as a queue is worked through.
-  const ORDER: InboxKind[] = ['approval', 'paused', 'failed', 'certificate', 'draft', 'request'];
+  const ORDER: InboxKind[] = [
+    'approval',
+    'paused',
+    'failed',
+    'certificate',
+    'setting',
+    'draft',
+    'request',
+  ];
   items.sort(
     (a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || a.since.localeCompare(b.since),
   );

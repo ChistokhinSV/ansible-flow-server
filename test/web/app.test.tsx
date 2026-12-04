@@ -286,7 +286,7 @@ describe('signed in', () => {
       within(screen.getByRole('navigation', { name: 'Govern' }))
         .getAllByRole('link')
         .map((l) => l.textContent),
-    ).toEqual(['Access', 'Audit log', 'People', 'Server']);
+    ).toEqual(['Access', 'Audit log', 'People', 'Settings']);
     first.unmount();
 
     routes = signedInAs(omar);
@@ -352,7 +352,7 @@ describe('signed in', () => {
       'page',
     );
     expect(screen.queryByText(/^git clone/)).toBeNull();
-    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    fireEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Settings' }));
     const clone = await screen.findByText(
       `git clone ${window.location.origin}/git/network/edge.git`,
     );
@@ -1485,7 +1485,7 @@ describe('AFS-266: the app menu folded to an icon rail', () => {
       'Environments',
       'Credentials',
     ]);
-    expect(labels('Govern')).toEqual(['Access', 'Audit log', 'People', 'Server']);
+    expect(labels('Govern')).toEqual(['Access', 'Audit log', 'People', 'Settings']);
     const icons = [...document.querySelectorAll<HTMLElement>('.side.rail .rail-item')];
     for (const i of icons) {
       expect(i.getAttribute('aria-label')).toBeTruthy();

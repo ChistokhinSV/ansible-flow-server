@@ -86,13 +86,13 @@ describe('help', () => {
     expect(help.getAttribute('href')).toBe(`${GUIDE}audit.md`);
   });
 
-  it('AFS-307: the Server page links its part of the guide too', async () => {
+  it('AFS-307, AFS-200: Settings (the old Server page) links its part of the guide too', async () => {
     routes = { 'GET /session': () => ({ body: dana }), 'GET /workspaces': () => ({ body: [] }) };
     window.history.replaceState(null, '', '/admin/server');
     render(<App />);
-    const heading = await screen.findByRole('heading', { name: 'Server' });
+    const heading = await screen.findByRole('heading', { name: 'Settings' });
     const help = within(heading.parentElement as HTMLElement).getByRole('link', { name: 'Help' });
-    expect(help.getAttribute('href')).toBe(`${GUIDE}operations.md`);
+    expect(help.getAttribute('href')).toBe(`${GUIDE}configuration.md`);
   });
 
   it('an address with no page says which, with the way home and help', async () => {

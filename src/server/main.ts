@@ -66,7 +66,7 @@ async function serve(config: Config): Promise<void> {
   const log = createLogger(config.log);
   let server: RunningServer;
   try {
-    server = await startServer(config, log);
+    server = await startServer(config, log, { env: process.env });
   } catch (e) {
     log.fatal({ err: e }, 'The server could not start');
     process.exitCode = 1;

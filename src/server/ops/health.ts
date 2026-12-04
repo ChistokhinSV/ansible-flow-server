@@ -16,6 +16,11 @@ export interface Readiness {
     data?: { state: CheckState; freeBytes?: number };
     engine?: { state: CheckState; engine: string };
   };
+  /**
+   * AFS-200: settings saved in the pages that wait for a restart, by name. It does not change the
+   * status: the server runs on with the values it started with.
+   */
+  restartNeeded?: string[];
 }
 
 export interface ReadinessDeps {
@@ -26,6 +31,8 @@ export interface ReadinessDeps {
   engine?: () => string | undefined;
   /** Below this much free space the server is degraded (AFS_MIN_FREE_MB). */
   minFreeBytes?: number;
+  /** AFS-200: the settings saved for the next start (settings/settings.ts). */
+  restartNeeded?: () => string[];
   log?: { error(o: object, m: string): void; warn(o: object, m: string): void };
 }
 
@@ -57,6 +64,7 @@ export async function readiness(d: ReadinessDeps): Promise<Readiness> {
     checks.engine = engine ? { state: 'ok', engine } : { state: 'warn', engine: 'none' };
   }
   const states = Object.values(checks).map((c) => c.state);
+  const restart = d.restartNeeded?.() ?? [];
   return {
     status: states.includes('fail')
       ? 'unavailable'
@@ -65,5 +73,6 @@ export async function readiness(d: ReadinessDeps): Promise<Readiness> {
         : 'ready',
     database: d.database.kind,
     checks,
+    ...(restart.length ? { restartNeeded: restart } : {}),
   };
 }

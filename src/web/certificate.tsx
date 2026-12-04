@@ -417,6 +417,25 @@ function Replace({
   );
 }
 
+/**
+ * AFS-200: settings of the address and TLS saved for the next start, said where they matter: the
+ * certificate is served on that address. Nothing when none waits (or Settings cannot be read).
+ */
+function RestartLine() {
+  const settings = useLoad(api.settings, []);
+  const waiting = (settings.data?.settings ?? []).filter(
+    (s) => s.group === 'Address and TLS' && s.pending !== undefined && !s.fixed,
+  );
+  if (!waiting.length) return null;
+  return (
+    <p className="notice warn" data-restart-line>
+      {waiting.length === 1 ? '1 saved setting waits' : `${waiting.length} saved settings wait`} for
+      a restart: {waiting.map((s) => s.label).join(', ')}.{' '}
+      <Link to="/admin/settings#address-and-tls">Settings</Link>
+    </p>
+  );
+}
+
 export function CertificatePage() {
   const load = useLoad(api.certificate, []);
   const [state, setState] = useState<CertificateState>();
@@ -442,6 +461,7 @@ export function CertificatePage() {
   return (
     <>
       <PageHead help="certificates.md" title="Server certificate" />
+      <RestartLine />
       <Loading state={load} />
       {state && (
         <>
