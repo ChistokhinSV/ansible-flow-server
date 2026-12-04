@@ -9,6 +9,79 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-328 (ADR-0041 §1.3, §1.6, migrations): the workers that run jobs. Tokens are kept only as
+  // hashes. `worker_command` holds what the server asks of a worker's jobs (stop, step, inspect),
+  // in the database so any server node answers (used from the job protocol on). The built-in
+  // worker's row (`server`) is made at start (workers/registry.ts), not here: a restore loads its
+  // rows into a database made by these changes, and would find the row there already.
+  '0047_worker': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('worker')
+        .addColumn('id', 'text', (c) => c.primaryKey())
+        .addColumn('name', 'text', (c) => c.notNull().unique())
+        .addColumn('built_in', 'integer', (c) => c.notNull().defaultTo(0))
+        .addColumn('tags_json', 'text', (c) => c.notNull())
+        .addColumn('workspaces_json', 'text')
+        .addColumn('slots', 'integer')
+        .addColumn('state', 'text', (c) => c.notNull())
+        .addColumn('token_hash', 'text')
+        .addColumn('prev_token_hash', 'text')
+        .addColumn('prev_until', 'text')
+        .addColumn('rotated_at', 'text')
+        .addColumn('rotate_due', 'integer', (c) => c.notNull().defaultTo(0))
+        .addColumn('version', 'text')
+        .addColumn('engine', 'text')
+        .addColumn('os', 'text')
+        .addColumn('address', 'text')
+        .addColumn('registered_at', 'text')
+        .addColumn('last_seen_at', 'text')
+        .addColumn('free_slots', 'integer')
+        .addColumn('disk_free_mb', 'integer')
+        .addColumn('images_json', 'text')
+        .addColumn('offline_told_at', 'text')
+        .addColumn('created_by', 'text')
+        .addColumn('created_at', 'text', (c) => c.notNull())
+        .addColumn('updated_at', 'text', (c) => c.notNull())
+        .execute();
+      await db.schema.createIndex('worker_token').on('worker').columns(['token_hash']).execute();
+      await db.schema
+        .createIndex('worker_prev_token')
+        .on('worker')
+        .columns(['prev_token_hash'])
+        .execute();
+      await db.schema
+        .createTable('worker_registration')
+        .addColumn('id', 'text', (c) => c.primaryKey())
+        .addColumn('token_hash', 'text', (c) => c.notNull().unique())
+        .addColumn('worker_id', 'text', (c) => c.notNull())
+        .addColumn('expires_at', 'text', (c) => c.notNull())
+        .addColumn('used_at', 'text')
+        .addColumn('created_by', 'text')
+        .addColumn('created_at', 'text', (c) => c.notNull())
+        .execute();
+      await db.schema
+        .createIndex('worker_registration_worker')
+        .on('worker_registration')
+        .columns(['worker_id'])
+        .execute();
+      await db.schema
+        .createTable('worker_command')
+        .addColumn('id', 'text', (c) => c.primaryKey())
+        .addColumn('worker_id', 'text', (c) => c.notNull())
+        .addColumn('run_id', 'text')
+        .addColumn('kind', 'text', (c) => c.notNull())
+        .addColumn('body_json', 'text')
+        .addColumn('at', 'text', (c) => c.notNull())
+        .addColumn('answered_at', 'text')
+        .execute();
+      await db.schema
+        .createIndex('worker_command_open')
+        .on('worker_command')
+        .columns(['worker_id', 'answered_at'])
+        .execute();
+    },
+  },
   // AFS-310: a debug run paused where a step failed waits after that step, not before it: the
   // record says which (1), so the API and MCP clients say "paused after" as the pages do.
   '0045_step_paused_after': {

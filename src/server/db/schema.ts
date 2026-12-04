@@ -801,7 +801,75 @@ export interface StreamDeliveryTable {
   sent_at: IsoTime | null;
 }
 
+/**
+ * AFS-328 (ADR-0041 §1): a worker that runs jobs. The built-in worker (`server`, the server's own
+ * executor) is a row too, with no token and no slots of its own (AFS_MAX_RUNS).
+ */
+export interface WorkerTable {
+  id: string;
+  /** Unique; `server` is the built-in worker's. */
+  name: string;
+  built_in: Flag;
+  tags_json: string;
+  /** The workspace ids it may run, as JSON; null: every workspace. */
+  workspaces_json: string | null;
+  /** Jobs at once, 1 to 32; null for the built-in worker. */
+  slots: number | null;
+  /** waiting (registration not spent), active, draining or revoked. */
+  state: string;
+  /** SHA-256 of the worker token; null until registered, and once revoked. */
+  token_hash: string | null;
+  /** The token before the last rotation, good until `prev_until`. */
+  prev_token_hash: string | null;
+  prev_until: IsoTime | null;
+  rotated_at: IsoTime | null;
+  /** 1: an administrator asked for a new token: the next heartbeat carries it. */
+  rotate_due: Flag;
+  version: string | null;
+  engine: string | null;
+  os: string | null;
+  /** The address its registration and last heartbeat came from. */
+  address: string | null;
+  registered_at: IsoTime | null;
+  last_seen_at: IsoTime | null;
+  free_slots: number | null;
+  disk_free_mb: number | null;
+  /** The images it holds ([{name, digest}], at most 200), as JSON. */
+  images_json: string | null;
+  /** When administrators were told it went offline (once per outage). */
+  offline_told_at: IsoTime | null;
+  created_by: string | null;
+  created_at: IsoTime;
+  updated_at: IsoTime;
+}
+
+/** AFS-328: a one-time registration token (`afsr_`), as a hash, good for an hour. */
+export interface WorkerRegistrationTable {
+  id: string;
+  token_hash: string;
+  worker_id: string;
+  expires_at: IsoTime;
+  used_at: IsoTime | null;
+  created_by: string | null;
+  created_at: IsoTime;
+}
+
+/** AFS-328: what the server asks of a worker's job, kept until the worker answers it. */
+export interface WorkerCommandTable {
+  id: string;
+  worker_id: string;
+  run_id: string | null;
+  /** stop, step, inspect, points. */
+  kind: string;
+  body_json: string | null;
+  at: IsoTime;
+  answered_at: IsoTime | null;
+}
+
 export interface Schema {
+  worker: WorkerTable;
+  worker_registration: WorkerRegistrationTable;
+  worker_command: WorkerCommandTable;
   stream_sink: StreamSinkTable;
   stream_delivery: StreamDeliveryTable;
   pause_point: PausePointTable;

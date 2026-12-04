@@ -28,7 +28,11 @@ export type Who =
   | 'rw on the workspace'
   // AFS-175: an action's grant, operator on its flow, or an administrator; the route checks it
   // (ADR-0036: the access levels do not know action grants).
-  | 'may run the action';
+  | 'may run the action'
+  // AFS-328 (ADR-0041 §0): a worker's own token (`afsw_`), which reaches only the worker routes;
+  // and a registration token (`afsr_`) in the body, spent once.
+  | 'worker'
+  | 'worker registration token';
 
 /**
  * Which workspace a route reaches, for a token made for one workspace: one named by a route
@@ -1357,6 +1361,97 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     'server',
   )('Sign in to the provider; with `ref`, read that secret too. The value is never answered'),
+  // AFS-328 (ADR-0041 §1.3, §6): workers, for administrators, and the worker's own routes.
+  'GET /api/v1/admin/workers': S(
+    'Workers',
+    'administrators',
+    'server',
+  )(
+    'Every worker, the built-in `server` first: its state (waiting, online, offline, update-needed, draining, drained, revoked), version, tags, workspaces, slots and slots used, last seen, engine',
+    list('Worker'),
+  ),
+  'POST /api/v1/admin/workers': S(
+    'Workers',
+    'administrator session',
+    'server',
+  )(
+    'Register a worker (`name`, `tags`, `workspaces`: `all` or ids or keys, `slots`: 1 to 32, default 2): `{worker, registration}`, the registration token shown this once, good for one hour and one use',
+    one('WorkerRegistration', 201),
+  ),
+  'GET /api/v1/admin/workers/:id': S(
+    'Workers',
+    'administrators',
+    'server',
+  )('One worker, with the images it holds', one('Worker')),
+  'PATCH /api/v1/admin/workers/:id': S(
+    'Workers',
+    'administrators',
+    'server',
+  )(
+    'Change a worker: name, tags, workspaces, slots (lowering slots stops no running job). Not the built-in worker: 409',
+    one('Worker'),
+  ),
+  'DELETE /api/v1/admin/workers/:id': S(
+    'Workers',
+    'administrators',
+    'server',
+  )(
+    'Remove a revoked or drained worker, or one that never started (409 otherwise); its runs keep its name',
+    EMPTY,
+  ),
+  'POST /api/v1/admin/workers/:id/registration': S(
+    'Workers',
+    'administrator session',
+    'server',
+  )(
+    'A new registration token for a worker that waits to start (the ones before stop working): `{worker, registration}`',
+    one('WorkerRegistration', 201),
+  ),
+  'POST /api/v1/admin/workers/:id/drain': S(
+    'Workers',
+    'administrators',
+    'server',
+  )(
+    'Drain a worker: it takes no new job and ends the ones it has, then shows drained',
+    one('Worker'),
+  ),
+  'POST /api/v1/admin/workers/:id/resume': S(
+    'Workers',
+    'administrators',
+    'server',
+  )('Resume a draining worker: it takes jobs again', one('Worker')),
+  'POST /api/v1/admin/workers/:id/revoke': S(
+    'Workers',
+    'administrators',
+    'server',
+  )(
+    'Revoke a worker: its token stops working at once, and it sends nothing more, late reports included. `?preview=true` changes nothing and names the runs it would lose',
+    json(ANSWERS.workerRevoke),
+  ),
+  'POST /api/v1/admin/workers/:id/rotate': S(
+    'Workers',
+    'administrator session',
+    'server',
+  )(
+    "A new token for a worker, carried by its next heartbeat's answer; the old one works 10 minutes more (tokens also rotate every 30 days by themselves)",
+    one('Worker'),
+  ),
+  'POST /api/v1/workers/register': S(
+    'Worker protocol',
+    'worker registration token',
+    'anyone',
+  )(
+    "A worker's first start: spends its registration token (`registration`, with its `version`, `engine` and `os`) and gets its id and worker token (`afsw_`). 401 when the token is spent, past its hour or unknown",
+    json(ANSWERS.workerRegistered),
+  ),
+  'POST /api/v1/worker/heartbeat': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    "Every 15 s, with the worker token as a bearer: its free slots, the jobs it holds, its images (at most 200), free disk, version and engine. The answer says whether to drain, carries a new token at rotation, and the server's version (a worker of another version takes no job)",
+    json(ANSWERS.workerHeartbeat),
+  ),
   // AFS-53: event streaming to syslog and OpenTelemetry.
   'GET /api/v1/admin/streams': S(
     'Event streaming',
@@ -1943,7 +2038,11 @@ export function openApi(routes: Seen[]): Record<string, unknown> {
             }),
         '4XX': { $ref: '#/components/responses/Refused' },
       },
-      ...(doc.who === 'anyone' || doc.who === 'push hook token' ? { security: [] } : {}),
+      ...(doc.who === 'anyone' ||
+      doc.who === 'push hook token' ||
+      doc.who === 'worker registration token'
+        ? { security: [] }
+        : {}),
     };
   }
   const meta = serverMeta();

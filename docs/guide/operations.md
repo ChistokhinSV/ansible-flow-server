@@ -19,7 +19,8 @@ is for, how it stands now, and a link to its page. **Help** beside the title ope
   with `Authorization: Bearer <token>` (`404` when unset, `401` on wrong token) — covering runs by
   state (`afs_runs`), queue depth, run and EE build duration histograms, waiting approvals,
   notification deliveries, event stream backlogs, certificate expiry
-  (`afs_certificate_expiry_seconds`), HTTP latency and Node.js process stats. Metric labels never
+  (`afs_certificate_expiry_seconds`), [workers](workers.md) by state (`afs_workers`) and their
+  slots (`afs_worker_slots`), HTTP latency and Node.js process stats. Metric labels never
   include user-typed flow or host names.
 
 ## Backup and restore

@@ -8,6 +8,8 @@ export const EVENTS = [
   'certificate.expiring',
   // AFS-53: an event streaming destination has sent nothing for 15 minutes.
   'stream.failing',
+  // AFS-328: a worker has sent no heartbeat for 10 minutes.
+  'worker.offline',
   'test',
 ] as const;
 export type EventKind = (typeof EVENTS)[number];

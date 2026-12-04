@@ -426,7 +426,8 @@ describe('the inventory change set (AFS-302)', () => {
     await waitFor(() =>
       expect(document.querySelector('.inv-tree')?.contains(document.activeElement)).toBe(true),
     );
-  });
+    // Several waits in a row: on a loaded CI runner this passes 5 s while each wait is fine.
+  }, 15_000);
 
   it('words a refusal and an INI file for the person (AFS-313)', () => {
     expect(

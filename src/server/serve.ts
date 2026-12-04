@@ -47,6 +47,7 @@ import { SecretResolver } from './secrets/providers/resolver';
 import { Streamer } from './stream/streamer';
 import { type CertificateInfo, certificateProblems, certificatesOf } from './tls/certificates';
 import { CertificateStore } from './tls/store';
+import { WorkerRegistry } from './workers/registry';
 
 /** A certificate this close to its end is warned about, at start and once a day. */
 export const EXPIRY_WARNING_DAYS = 30;
@@ -246,6 +247,12 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
       maxRuns: config.maxRuns,
       perProject: config.maxRunsPerProject,
     });
+    // AFS-328: the workers; the built-in one has AFS_MAX_RUNS slots.
+    const workers = new WorkerRegistry(db, {
+      version: meta.version,
+      builtInSlots: config.maxRuns,
+    });
+    await workers.ensureBuiltIn();
     // AFS-29: what happens is told by email and webhook, from an outbox in the database.
     // AFS-176: and to NetBox and Zabbix, with a credential read when a message is sent.
     const replyCredential: ReplyCredential = async (id) => {
@@ -316,6 +323,16 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
         },
         (e) => log.error({ err: e }, 'Timing out approvals failed'),
       );
+      // AFS-328: a worker silent for 10 minutes is told to the administrators, once per outage.
+      void workers.offlineDue().then(
+        (gone) => {
+          for (const w of gone) {
+            log.warn({ worker: w.name, lastSeen: w.lastSeenAt }, 'A worker is offline');
+            notify.workerOffline(w);
+          }
+        },
+        (e) => log.error({ err: e }, 'Looking for offline workers failed'),
+      );
       void runs.expire().then(
         (n) => {
           if (n.requeued || n.lost || n.cancelled)
@@ -345,6 +362,7 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
       version: meta.version,
       designer: meta.designer.version,
       certificateEnds: () => (served ? new Date(served.info.notAfter) : undefined),
+      workers: () => workers.list(),
     });
     // AFS-32: execution environments are built on the same engine as runs, one at a time.
     environments = new Environments({
@@ -361,6 +379,7 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
       log,
       database,
       metrics,
+      workers,
       ...(config.metricsToken ? { metricsToken: config.metricsToken } : {}),
       readiness: {
         dataDir: config.dataDir,
