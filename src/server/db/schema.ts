@@ -15,6 +15,22 @@ export interface SettingTable {
 /** 0 or 1. */
 export type Flag = number;
 
+/**
+ * AFS-200 (ADR-0041 §4): a setting given in the Settings page. `value_json`: the value in use, as
+ * its variable would say it (JSON text; a secret's sealed); null: none (the default). `pending`:
+ * a value of a setting that needs a restart, saved and applied at the next start (JSON; `null` in
+ * it: back to the default then); null: none waits. `refused`: why the pending value was not
+ * applied at the last start.
+ */
+export interface ServerSettingTable {
+  name: string;
+  value_json: string | null;
+  pending: string | null;
+  refused: string | null;
+  changed_by: string | null;
+  changed_at: IsoTime | null;
+}
+
 /** A person who signs in, or (later) a service account. */
 export interface UserAccountTable {
   id: string;
@@ -870,6 +886,7 @@ export interface Schema {
   worker: WorkerTable;
   worker_registration: WorkerRegistrationTable;
   worker_command: WorkerCommandTable;
+  server_setting: ServerSettingTable;
   stream_sink: StreamSinkTable;
   stream_delivery: StreamDeliveryTable;
   pause_point: PausePointTable;

@@ -10,7 +10,9 @@ export type SearchKind =
   | 'run'
   | 'environment'
   | 'user'
-  | 'group';
+  | 'group'
+  // AFS-200: a setting of the server (administrators).
+  | 'setting';
 
 export interface SearchHit {
   kind: SearchKind;

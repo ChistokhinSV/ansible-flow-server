@@ -56,6 +56,8 @@ import { registerSearch } from './search/routes';
 import type { MasterKey } from './secrets/masterKey';
 import { registerSecretProviders } from './secrets/providers/routes';
 import { registerCredentials } from './secrets/routes';
+import { registerSettings } from './settings/routes';
+import type { ServerSettings } from './settings/settings';
 import { registerStreams } from './stream/routes';
 import type { Streamer } from './stream/streamer';
 import { type CertificateDeps, registerCertificate } from './tls/routes';
@@ -120,6 +122,11 @@ export interface AppDeps {
   metricsToken?: string;
   /** AFS-328: the workers; without it, one on the database with this server's defaults. */
   workers?: WorkerRegistry;
+  /**
+   * AFS-200: the settings saved in the pages, and their page. Settings that change at once are
+   * read from `deps` where they are used (serve.ts gives getters), never copied here.
+   */
+  settings?: ServerSettings;
 }
 
 export interface MetaReply extends ServerMeta {
@@ -178,7 +185,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
           oidc: {
             key: deps.masterKey,
             log: deps.log,
-            ...(deps.publicUrl ? { publicUrl: deps.publicUrl } : {}),
+            get publicUrl() {
+              return deps.publicUrl;
+            },
           },
           // AFS-31: directories, with the server's own connections unless a test plays one.
           ldap: new LdapSignIn({
@@ -253,7 +262,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(deps.runs ? { queue: deps.runs } : {}),
       ...(deps.dev ? { dev: deps.dev } : {}),
       ...(deps.inventory ? { inventory: deps.inventory } : {}),
-      ...(deps.stepTimeoutMinutes ? { stepTimeoutMinutes: deps.stepTimeoutMinutes } : {}),
+      get stepTimeoutMinutes() {
+        return deps.stepTimeoutMinutes;
+      },
       vars,
     });
     // AFS-214, AFS-240: Run again, of some hosts, step by step: through the launch's checks.
@@ -263,7 +274,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         git: deps.projects.git,
         sync: deps.projects.sync,
         queue: deps.runs,
-        ...(deps.stepTimeoutMinutes ? { stepTimeoutMinutes: deps.stepTimeoutMinutes } : {}),
+        get stepTimeoutMinutes() {
+          return deps.stepTimeoutMinutes;
+        },
       });
     // AFS-46: import AWX or AAP templates: flows on a new branch, configurations, schedules (off).
     registerAwxImport(app, {
@@ -306,7 +319,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerMcp(app, {
       db: deps.database.db,
       git: deps.projects.git,
-      ...(deps.publicUrl ? { publicUrl: deps.publicUrl } : {}),
+      get publicUrl() {
+        return deps.publicUrl;
+      },
     });
   if (deps.masterKey) {
     registerCredentials(app, { db: deps.database.db, key: deps.masterKey });
@@ -346,6 +361,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       approvals,
       ...(deps.projects ? { git: deps.projects.git } : {}),
       ...(certificate ? { certificate: () => certificate.current()?.info } : {}),
+      ...(deps.settings ? { settingsRefused: () => deps.settings?.refusedAtStart() ?? [] } : {}),
     });
   }
   if (deps.certificate) registerCertificate(app, deps.certificate);
@@ -369,7 +385,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       db: deps.database.db,
       key: deps.masterKey,
       notifier: deps.notifier,
-      ...(deps.publicUrl ? { publicUrl: deps.publicUrl } : {}),
+      get publicUrl() {
+        return deps.publicUrl;
+      },
     });
   // AFS-53: event streaming's destinations.
   if (deps.masterKey)
@@ -397,11 +415,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const ready = await readiness({
       database: deps.database,
       ...(deps.readiness ?? {}),
+      ...(deps.settings ? { restartNeeded: () => deps.settings?.restartNeeded() ?? [] } : {}),
       log: app.log,
     });
     return reply.code(ready.status === 'unavailable' ? 503 : 200).send(ready);
   });
-  deps.metrics?.register(app, deps.metricsToken);
+  deps.metrics?.register(app, () => deps.metricsToken);
+  registerSettings(app, deps.settings);
 
   app.get(
     '/api/v1/meta',

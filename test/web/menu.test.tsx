@@ -77,7 +77,7 @@ describe('the side menu', () => {
       ['Access', '/w/net/-/access'],
       ['Audit log', '/admin/audit'],
       ['People', '/admin/people'],
-      ['Server', '/admin/server'],
+      ['Settings', '/admin/settings'],
     ]);
   });
 
@@ -159,7 +159,7 @@ describe('the side menu', () => {
     expect(within(build).getByRole('link', { name: 'Add a workspace' }).getAttribute('href')).toBe(
       '/workspaces',
     );
-    expect(links('Govern').map(([label]) => label)).toEqual(['Audit log', 'People', 'Server']);
+    expect(links('Govern').map(([label]) => label)).toEqual(['Audit log', 'People', 'Settings']);
   });
 
   it('folded to a rail with no workspace yet, an administrator’s Build still offers to add one', async () => {
@@ -373,7 +373,7 @@ describe('the menu’s dot', () => {
   });
 });
 
-describe('the Server page', () => {
+describe('Settings: the parts with their own page', () => {
   it('says how each part of the server stands, with its page; for administrators only', async () => {
     routes = {
       ...as(dana),
@@ -400,11 +400,11 @@ describe('the Server page', () => {
     };
     window.history.replaceState(null, '', '/admin/certificate');
     const first = render(<App />);
-    // The certificate's page is one of the Server's: the menu's Server is current there.
+    // AFS-200: the certificate's page is one of Settings' parts: the menu's Settings is current there.
     await waitFor(() =>
       expect(
         within(screen.getByRole('navigation', { name: 'Govern' }))
-          .getByRole('link', { name: 'Server' })
+          .getByRole('link', { name: 'Settings' })
           .getAttribute('aria-current'),
       ).toBe('page'),
     );
@@ -412,7 +412,7 @@ describe('the Server page', () => {
 
     window.history.replaceState(null, '', '/admin/server');
     render(<App />);
-    await screen.findByRole('heading', { level: 1, name: 'Server' });
+    await screen.findByRole('heading', { level: 1, name: 'Settings' });
     const table = screen.getByRole('table');
     await waitFor(() => expect(table.textContent).toContain('ends in 12 days'));
     const rows = [...table.querySelectorAll('tbody tr')].map((r) => [

@@ -61,6 +61,13 @@ const PAGES: { title: string; words: string; to: string; admin?: boolean }[] = [
     to: '/admin/streams',
     admin: true,
   },
+  // AFS-200: the server's settings; each setting is found by the server's search too.
+  {
+    title: 'Settings',
+    words: 'settings server configuration environment variables restart timeout retention limits',
+    to: '/admin/settings',
+    admin: true,
+  },
 ];
 
 const KIND_LABEL: Record<string, string> = {
@@ -74,6 +81,7 @@ const KIND_LABEL: Record<string, string> = {
   environment: 'environment',
   user: 'person',
   group: 'group',
+  setting: 'setting',
 };
 
 /** AFS-142: the message the designer's frame sends when / or Ctrl+K is pressed in it. */

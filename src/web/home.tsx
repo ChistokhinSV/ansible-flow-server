@@ -233,7 +233,12 @@ function itemWords(item: InboxItem): { what: ReactNode; facts: string[] } {
     default:
       return {
         what: <strong>{item.title}</strong>,
-        facts: [place, ...(item.certificate?.names.slice(0, 1) ?? [])],
+        facts: [
+          place,
+          ...(item.certificate?.names.slice(0, 1) ?? []),
+          // AFS-200: why a setting saved for the restart was refused.
+          ...(item.setting?.refused.map((r) => `${r.label}: ${r.why}`) ?? []),
+        ],
       };
   }
 }
@@ -303,10 +308,12 @@ function InboxRow({
         ? draftAddress(item)
         : v === 'replace'
           ? '/admin/certificate'
-          : run
-            ? // Run again opens the run's own Run again menu: its choices and questions live there.
-              `${runAddress(run)}${v === 'runAgain' ? '?again=1' : ''}`
-            : '/';
+          : item.kind === 'setting'
+            ? '/admin/settings'
+            : run
+              ? // Run again opens the run's own Run again menu: its choices and questions live there.
+                `${runAddress(run)}${v === 'runAgain' ? '?again=1' : ''}`
+              : '/';
     return (
       <Link key={v} to={to} className={className} aria-label={label}>
         {VERB_WORDS[v]}

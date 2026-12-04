@@ -94,12 +94,22 @@ function pairs(fields: Fields, prefix = ''): string[] {
   });
 }
 
-export function createLogger(options: LoggerOptions, bindings: Fields = {}): Logger {
+export function createLogger(
+  options: LoggerOptions,
+  bindings: Fields = {},
+  /** AFS-200: one level for a logger and its children, so a level changed in the pages holds. */
+  shared: { level: string } = { level: options.level },
+): Logger {
   const write = options.write ?? ((line: string) => process.stdout.write(`${line}\n`));
   const now = options.now ?? (() => new Date());
-  const logger: Logger = {
-    level: options.level,
-    child: (more) => createLogger(options, { ...bindings, ...more }),
+  const logger = {
+    get level() {
+      return shared.level;
+    },
+    set level(level: string) {
+      shared.level = level;
+    },
+    child: (more: Fields) => createLogger(options, { ...bindings, ...more }, shared),
     silent: () => undefined,
   } as Logger;
   const at = (level: Exclude<LogLevel, 'silent'>): LogFn => {

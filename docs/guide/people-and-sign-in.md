@@ -97,7 +97,7 @@ Administrators configure external sign-in under **Govern › Server › Sign-in*
   whether it offers PKCE); the client ID and secret are first checked at a real sign-in
   (Authorization Code + PKCE), so sign in once in a private window to try them. Untick **People
   may sign in with it** to turn a provider off: nobody signs in with it and it leaves the sign-in
-  page. The **Server** page counts the providers and directories that are off.
+  page. The **Settings** page counts the providers and directories that are off.
 - **LDAP / Active Directory**: start from the Active Directory or OpenLDAP preset (`ldaps://` or
   StartTLS), bind DN, search base/filter (including nested AD group matching) and group mappings.
   What only Active Directory has (disabled accounts, nested groups) is offered for it only.

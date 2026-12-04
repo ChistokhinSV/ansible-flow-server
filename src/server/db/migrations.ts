@@ -82,6 +82,22 @@ const MIGRATIONS: Record<string, Migration> = {
         .execute();
     },
   },
+  // AFS-200 (ADR-0041 §4): settings given in the Settings page, one row each: the value in use,
+  // a value waiting for a restart, and why such a value was refused at the last start. The
+  // `setting` table stays for what the server remembers about itself.
+  '0046_server_setting': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('server_setting')
+        .addColumn('name', 'text', (c) => c.primaryKey())
+        .addColumn('value_json', 'text')
+        .addColumn('pending', 'text')
+        .addColumn('refused', 'text')
+        .addColumn('changed_by', 'text')
+        .addColumn('changed_at', 'text')
+        .execute();
+    },
+  },
   // AFS-310: a debug run paused where a step failed waits after that step, not before it: the
   // record says which (1), so the API and MCP clients say "paused after" as the pages do.
   '0045_step_paused_after': {

@@ -1,8 +1,8 @@
 // Starts the server and says how to stop it. main.ts calls it with the settings and stops it on a
 // signal; tests call it with their own.
-import { type FSWatcher, mkdirSync, readFileSync, watch } from 'node:fs';
+import { existsSync, type FSWatcher, mkdirSync, readFileSync, watch } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { isIP } from 'node:net';
+import { createServer as createTcpServer, isIP } from 'node:net';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import tls from 'node:tls';
@@ -21,7 +21,7 @@ import { openDatabase } from './db/database';
 import { migrate } from './db/migrations';
 import { instanceId } from './db/settings';
 import { Environments } from './environments/environments';
-import { galaxyClient } from './environments/galaxy';
+import { type Galaxy, galaxyClient } from './environments/galaxy';
 import { serverDefault } from './environments/serverDefault';
 import { pruneInboxReads } from './inbox/read';
 import { flowAt } from './launch/configs';
@@ -44,6 +44,7 @@ import { checkKey, gitAuthOf, reveal } from './secrets/credentials';
 import { SealError } from './secrets/crypto';
 import { loadMasterKey, type MasterKey } from './secrets/masterKey';
 import { SecretResolver } from './secrets/providers/resolver';
+import { type Env, ServerSettings, type StartProbe } from './settings/settings';
 import { Streamer } from './stream/streamer';
 import { type CertificateInfo, certificateProblems, certificatesOf } from './tls/certificates';
 import { CertificateStore } from './tls/store';
@@ -124,18 +125,110 @@ function redirectServer(config: Config, httpsPort: number): Server {
   });
 }
 
+/** Authorities of an internal network, for what the server connects to (git, sign-in, mail). */
+function trustAuthorities(file: string, log: Logger): void {
+  const extra = certificatesOf(readFileSync(file, 'utf8'));
+  if (extra.length === 0) throw new Error(`AFS_CA_FILE has no certificate: ${file}`);
+  tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...extra]);
+  log.info({ file, authorities: extra.length }, 'Also trusting the authorities');
+}
+
+/** Whether a port can be listened on now: the reason it cannot, or undefined. */
+function portFree(host: string, port: number): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const probe = createTcpServer();
+    probe.once('error', (e: NodeJS.ErrnoException) =>
+      resolve(
+        e.code === 'EADDRINUSE'
+          ? `port ${port} is in use`
+          : e.code === 'EADDRNOTAVAIL'
+            ? `${host} is not an address of this machine`
+            : `port ${port} on ${host} cannot be used (${e.code ?? e.message})`,
+      ),
+    );
+    probe.listen(port, host, () => probe.close(() => resolve(undefined)));
+  });
+}
+
+/**
+ * AFS-200: what a setting saved for this start needs beyond loadConfig's check: its port free,
+ * its file there. A value that fails is refused, and the server starts with the value it had.
+ */
+export const startProbe: StartProbe = async (name, next) => {
+  if (name === 'AFS_HOST' || name === 'AFS_PORT')
+    return next.port ? portFree(next.host, next.port) : undefined;
+  if (name === 'AFS_HTTP_PORT' && next.httpPort) return portFree(next.host, next.httpPort);
+  if (name === 'AFS_CA_FILE' && next.caFile) {
+    if (!existsSync(next.caFile)) return `${next.caFile} is not there`;
+    try {
+      if (certificatesOf(readFileSync(next.caFile, 'utf8')).length === 0)
+        return `${next.caFile} has no certificate`;
+    } catch (e) {
+      return `${next.caFile} cannot be read (${(e as Error).message})`;
+    }
+  }
+  return undefined;
+};
+
+export interface StartOptions {
+  /**
+   * AFS-200: the environment the settings were read from (main.ts: the process's, with .env). A
+   * variable set there wins over the Settings page. Default: none (tests give their config).
+   */
+  env?: Env;
+  /** Checks of values saved for this start (default: ports free, files there). */
+  probe?: StartProbe;
+}
+
 /** Rejects when the server cannot start; whatever it had opened by then is closed again. */
-export async function startServer(config: Config, log: Logger): Promise<RunningServer> {
+export async function startServer(
+  given: Config,
+  log: Logger,
+  options: StartOptions = {},
+): Promise<RunningServer> {
   const meta = serverMeta();
   log.info({ version: meta.version, designer: meta.designer.version }, `${meta.name} starts`);
 
-  if (config.caFile) {
-    // Authorities of an internal network, for what the server connects to (git, sign-in, mail).
-    const extra = certificatesOf(readFileSync(config.caFile, 'utf8'));
-    if (extra.length === 0) throw new Error(`AFS_CA_FILE has no certificate: ${config.caFile}`);
-    tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...extra]);
-    log.info({ file: config.caFile, authorities: extra.length }, 'Also trusting the authorities');
+  // The environment's authorities first: a PostgreSQL database may need them.
+  if (given.caFile) trustAuthorities(given.caFile, log);
+
+  // AFS-200: the database before the rest, for the settings saved in the pages: they apply over
+  // the environment's defaults (the environment wins), and those saved for a restart apply now.
+  const database = openDatabase(given.database);
+  let settings: ServerSettings;
+  try {
+    await database.ping();
+    const applied = await migrate(database.db as never);
+    log.info(
+      {
+        kind: database.kind,
+        where:
+          given.database.kind === 'sqlite'
+            ? given.database.file
+            : withoutPassword(given.database.url),
+        changes: applied.length,
+      },
+      'Database ready',
+    );
+    settings = await ServerSettings.start({
+      db: database.db,
+      env: options.env ?? {},
+      base: given,
+      log,
+      probe: options.probe ?? startProbe,
+    });
+  } catch (e) {
+    await database.close().catch(() => undefined);
+    throw e;
   }
+  // The config in use: changed in place when a setting that applies at once changes, so what
+  // reads it where it is used (not a copy) follows.
+  const config = settings.config;
+  log.level = config.log.level;
+  settings.onChange = () => {
+    log.level = config.log.level;
+  };
+  if (config.caFile && config.caFile !== given.caFile) trustAuthorities(config.caFile, log);
 
   // The master key: made at a first start (the database checks it below). It is needed before
   // the certificate, whose private keys it seals (AFS-62).
@@ -175,7 +268,6 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
     warnOfExpiry();
   }
 
-  const database = openDatabase(config.database);
   let app: ReturnType<typeof buildApp> | undefined;
   let redirect: Server | undefined;
   let watcher: FSWatcher | undefined;
@@ -192,19 +284,6 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
   const hub = new RunHub();
   let projects: ProjectSync | undefined;
   try {
-    await database.ping();
-    const applied = await migrate(database.db as never);
-    log.info(
-      {
-        kind: database.kind,
-        where:
-          config.database.kind === 'sqlite'
-            ? config.database.file
-            : withoutPassword(config.database.url),
-        changes: applied.length,
-      },
-      'Database ready',
-    );
     const git = new Git({
       reposDir: join(config.dataDir, 'repos'),
       allowLocal: config.gitLocal,
@@ -236,6 +315,8 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
         );
       throw e;
     }
+    // AFS-200: secret settings saved in the pages (the metrics token) open with the key.
+    settings.openSecrets(masterKey);
     if (masterKey.source === 'generated')
       log.warn(
         { file: masterKey.file, key: masterKey.id },
@@ -243,9 +324,14 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
       );
     else log.info({ key: masterKey.id, from: masterKey.source }, 'Master key ready');
     const db = database.db;
+    // AFS-200: getters, here and below: a setting changed in the pages applies from the next use.
     const runs = new RunQueue(db, database.kind, masterKey, {
-      maxRuns: config.maxRuns,
-      perProject: config.maxRunsPerProject,
+      get maxRuns() {
+        return config.maxRuns;
+      },
+      get perProject() {
+        return config.maxRunsPerProject;
+      },
     });
     // AFS-328: the workers; the built-in one has AFS_MAX_RUNS slots.
     const workers = new WorkerRegistry(db, {
@@ -274,8 +360,12 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
       ],
       log,
       {
-        keepDays: config.notificationsKeepDays,
-        ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
+        get keepDays() {
+          return config.notificationsKeepDays;
+        },
+        get publicUrl() {
+          return config.publicUrl;
+        },
       },
     );
     notifier = notify;
@@ -365,26 +455,40 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
       workers: () => workers.list(),
     });
     // AFS-32: execution environments are built on the same engine as runs, one at a time.
+    let galaxy: { url: string; client: Galaxy } | undefined;
     environments = new Environments({
       db,
       log,
-      galaxy: galaxyClient(config.galaxyUrl),
+      get galaxy() {
+        if (galaxy?.url !== config.galaxyUrl)
+          galaxy = { url: config.galaxyUrl, client: galaxyClient(config.galaxyUrl) };
+        return galaxy.client;
+      },
       dir: join(config.dataDir, 'environments'),
       engine: config.containerEngine,
-      timeoutMs: config.buildTimeoutMinutes * 60_000,
+      get timeoutMs() {
+        return config.buildTimeoutMinutes * 60_000;
+      },
       metrics,
-      defaultImage: config.eeImage,
+      get defaultImage() {
+        return config.eeImage;
+      },
     });
     app = buildApp({
       log,
       database,
       metrics,
       workers,
-      ...(config.metricsToken ? { metricsToken: config.metricsToken } : {}),
+      get metricsToken() {
+        return config.metricsToken;
+      },
+      settings,
       readiness: {
         dataDir: config.dataDir,
         engine: () => executor?.engineName,
-        minFreeBytes: (config.minFreeMb ?? 1024) * 1024 * 1024,
+        get minFreeBytes() {
+          return (config.minFreeMb ?? 1024) * 1024 * 1024;
+        },
       },
       projects: {
         git,
@@ -401,7 +505,9 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
         // AFS-179: variables, evaluate and watch at a debug run's pause.
         inspect: (run, ask) => executor?.inspect(run, ask) ?? Promise.resolve(undefined),
       },
-      stepTimeoutMinutes: config.runStepTimeoutMinutes ?? 60,
+      get stepTimeoutMinutes() {
+        return config.runStepTimeoutMinutes ?? 60;
+      },
       // AFS-76: module catalogs from images, for editing in the pages.
       catalog: {
         get: (image) =>
@@ -430,8 +536,15 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
         defaultNames: selfSignedNames(config),
         ...(publicHost(config) ? { host: publicHost(config) } : {}),
       },
-      dev: { maxBytes: config.devBundleMaxMb * 1024 * 1024, keepHours: config.devKeepHours },
-      ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
+      dev: {
+        maxBytes: config.devBundleMaxMb * 1024 * 1024,
+        get keepHours() {
+          return config.devKeepHours;
+        },
+      },
+      get publicUrl() {
+        return config.publicUrl;
+      },
       trustedProxies: config.trustedProxies,
       // Plain HTTP by the server itself is only for behind a proxy that does HTTPS; when the
       // settings say people come over plain HTTP, the cookie must travel that way too.
@@ -473,15 +586,23 @@ export async function startServer(config: Config, log: Logger): Promise<RunningS
       {
         dataDir: config.dataDir,
         engine: config.containerEngine,
-        image: config.eeImage,
+        get image() {
+          return config.eeImage;
+        },
         // AFS-163: an environment an administrator picked, else AFS_EE_IMAGE.
         defaultImage: async () => (await serverDefault(database.db, config.eeImage)).image,
         ...(config.engineDataDir ? { engineDataDir: config.engineDataDir } : {}),
         worker: `server:${await instanceId(database.db)}`,
-        slots: config.maxRuns,
-        timeoutMs: config.runTimeoutMinutes * 60_000,
+        get slots() {
+          return config.maxRuns;
+        },
+        get timeoutMs() {
+          return config.runTimeoutMinutes * 60_000;
+        },
         // AFS-182: the value each step's inputs had per host, unless AFS_RUN_RECORD_INPUTS=false.
-        recordInputs: config.runRecordInputs !== false,
+        get recordInputs() {
+          return config.runRecordInputs !== false;
+        },
         // AFS-116: where runs reach this server (AFS_RUN_URL, else the public address), and
         // whether they check its certificate (AFS_RUN_VERIFY_TLS, else unless it is self-signed).
         server: () => {

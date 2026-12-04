@@ -264,6 +264,16 @@ for (const [name, config] of databases) {
       const scoped = await find('dana-net', 'hello');
       expect(scoped.filter((h) => h.kind === 'flow')).toHaveLength(1);
       expect(await find('dana-net', 'omar')).toEqual([]);
+      // AFS-200: the server's settings, for administrators: by name, variable or help words.
+      expect(await find('dana', 'run timeout')).toContainEqual({
+        kind: 'setting',
+        title: 'Settings › Runs › Run timeout',
+        detail: 'AFS_RUN_TIMEOUT_MINUTES',
+        to: '/admin/settings#AFS_RUN_TIMEOUT_MINUTES',
+      });
+      expect((await find('dana', 'AFS_LAST_RESORT_WHEN'))[0]).toMatchObject({ kind: 'setting' });
+      expect((await find('rita', 'run timeout')).filter((h) => h.kind === 'setting')).toEqual([]);
+      expect((await find('dana-net', 'timeout')).filter((h) => h.kind === 'setting')).toEqual([]);
       expect(await find('rita', 'h')).toEqual([]);
       // AFS-170: a path or SQL-like question is matched as typed: nothing has it here.
       expect(await find('dana', '../')).toEqual([]);

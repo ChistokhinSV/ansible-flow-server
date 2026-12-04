@@ -91,6 +91,7 @@ import type {
   SecretProviderInput,
   SecretRef,
 } from '../server/secrets/providers/types';
+import type { SettingChange, SettingsView } from '../server/settings/types';
 import type { Sink, SinkInput, SinkTest } from '../server/stream/types';
 import type { CertificateInfo, CertificateState } from '../server/tls/types';
 import { answerWords } from './answer';
@@ -1120,6 +1121,11 @@ export const api = {
   removeStream: (id: string) => call<void>('DELETE', `/admin/streams/${encodeURIComponent(id)}`),
   testStream: (id: string) =>
     call<SinkTest>('POST', `/admin/streams/${encodeURIComponent(id)}/test`),
+
+  // AFS-200: the server's settings (administrators).
+  settings: () => call<SettingsView>('GET', '/admin/settings'),
+  saveSettings: (values: Record<string, SettingChange>) =>
+    call<SettingsView>('PATCH', '/admin/settings', { values }),
 
   // The server certificate (administrators, AFS-54).
   certificate: () => call<CertificateState>('GET', '/admin/certificate'),

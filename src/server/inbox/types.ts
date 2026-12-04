@@ -1,6 +1,14 @@
 // AFS-212: what `GET /api/v1/inbox` answers (inbox.ts). Kept apart, with no imports, so the
 // pages' build reads the types without the server's code.
-export type InboxKind = 'approval' | 'paused' | 'failed' | 'draft' | 'certificate' | 'request';
+export type InboxKind =
+  | 'approval'
+  | 'paused'
+  | 'failed'
+  | 'draft'
+  | 'certificate'
+  | 'request'
+  // AFS-200: a setting saved for a restart was refused at start (to administrators).
+  | 'setting';
 export type InboxVerb =
   | 'review'
   | 'open'
@@ -58,6 +66,8 @@ export interface InboxItem {
   /** A draft the asker changed and nobody saved: whether the flow moved on since it began. */
   draft?: { id: string; file: string; flow: string; others: string[]; behind: boolean };
   certificate?: { notAfter: string; daysLeft: number; names: string[] };
+  /** AFS-200: the settings saved for a restart that the last start refused, and why. */
+  setting?: { refused: { name: string; label: string; why: string }[] };
 }
 
 export interface InboxDay {

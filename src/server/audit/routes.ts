@@ -187,6 +187,9 @@ export const ACTIONS: Record<string, Action> = {
   'POST /api/v1/admin/certificate/install': { action: 'certificate.install', id: 'none' },
   'POST /api/v1/admin/certificate/self-signed': { action: 'certificate.self-signed', id: 'none' },
   'POST /api/v1/admin/certificate/rollback': { action: 'certificate.rollback', id: 'none' },
+  // AFS-200: the route records each setting changed (old and new, pending or not); a secret's
+  // value never ("replaced").
+  'PATCH /api/v1/admin/settings': { action: 'server.setting-change', id: 'none', self: true },
   // AFS-30: sign-in providers, and who may sign in with a password.
   'POST /api/v1/admin/oidc-providers': { action: 'oidc-provider.create', id: 'reply' },
   'PATCH /api/v1/admin/oidc-providers/:id': { action: 'oidc-provider.change', id: at() },

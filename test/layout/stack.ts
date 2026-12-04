@@ -511,7 +511,8 @@ async function seed(
     // AFS-289: a guide page whose tables start with setting names (AFS_EE_IMAGE), and admin pages
     // the round-3 exploration found cut or out of line.
     guideConfig: '/help/guide/configuration.md',
-    server: '/admin/server',
+    // AFS-200: Govern › Settings, which took the Server page's place.
+    settings: '/admin/settings',
     // AFS-305: the certificate page, whose "Or a file:" broke letter by letter on a phone.
     certificate: '/admin/certificate',
     streams: '/admin/streams',

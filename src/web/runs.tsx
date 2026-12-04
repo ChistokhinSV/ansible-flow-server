@@ -594,7 +594,14 @@ export function RunsPage({ me }: { me: User }) {
 
   return (
     <>
-      <PageHead help="runs.md" title="Runs" />
+      <PageHead help="runs.md" title="Runs">
+        {/* AFS-200: run timeouts, limits and the queue's last resort, for administrators. */}
+        {me.admin && (
+          <Link className="button" to="/admin/settings#runs">
+            Run settings
+          </Link>
+        )}
+      </PageHead>
       {nowhere && actionRuns && (
         <p className="empty">
           The runs you started of an action are on <Link to="/actions">Actions</Link>: each action's

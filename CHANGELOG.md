@@ -10,6 +10,13 @@ All notable changes to Ansible Flow Server.
 - Administrators are told by email and webhook when a worker has been offline for 10 minutes, once per outage.
 - `/metrics` counts workers by state and each worker's slots in use and free.
 - The audit log records workers registered, started for the first time, changed, drained, resumed, revoked, removed and their tokens rotated; never a token.
+- **Govern › Settings**: administrators see and change the server's settings in the pages, grouped (address and TLS, runs, the last-resort worker, retention, environments, storage, logs and metrics) with a search. A setting the environment gives is shown fixed with its variable and cannot be changed there. Most settings apply at once; those that need a restart (such as the listen address, ports and TLS) are saved as pending, with the running and saved values side by side, **Discard**, and a banner until the restart. A pending value that the server cannot use at its next start is not applied: it is marked refused on the page and in the administrators' Inbox, and the server starts with the old value. Changes pile up until **Save**, which saves all or none and says why at each refused row. The database, master key, data folder and env file stay environment-only and are never shown when secret; the metrics token can be replaced or removed, never read. Each change is in the audit log, and the menu's search finds settings by name, variable or help. The API: `GET` and `PATCH /api/v1/admin/settings`.
+- Settings for the last-resort worker (`AFS_LAST_RESORT`, `AFS_LAST_RESORT_WHEN`, `AFS_LAST_RESORT_WAIT_MINUTES`) are checked and kept, ready for the queue to use.
+- `/readyz` lists the saved settings that wait for a restart.
+
+### Changed
+
+- The menu's **Server** item is now **Settings**: the overview of the parts with their own page comes first on it. The old `/admin/server` address opens it.
 
 ### Fixed
 

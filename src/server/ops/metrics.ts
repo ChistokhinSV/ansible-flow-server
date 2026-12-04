@@ -273,10 +273,14 @@ export class Metrics implements MetricsSink {
     });
   }
 
-  /** `/metrics`: 404 without a token set, 401 without the right one. */
-  register(app: FastifyInstance, token: string | undefined): void {
-    const wanted = token ? Buffer.from(token) : undefined;
+  /**
+   * `/metrics`: 404 without a token set, 401 without the right one. AFS-200: the token is asked
+   * for at each request, so one replaced in the Settings page is used at once.
+   */
+  register(app: FastifyInstance, token: string | undefined | (() => string | undefined)): void {
     app.get('/metrics', async (request, reply) => {
+      const now = typeof token === 'function' ? token() : token;
+      const wanted = now ? Buffer.from(now) : undefined;
       if (!wanted) return reply.code(404).send({ error: 'not_found', message: 'No metrics here' });
       const given = Buffer.from(
         /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? '',

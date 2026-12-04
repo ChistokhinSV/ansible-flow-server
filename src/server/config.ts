@@ -87,7 +87,19 @@ export interface Config {
   engineDataDir?: string;
   database: { kind: 'sqlite'; file: string } | { kind: 'postgres'; url: string };
   log: { level: LogLevel; format: 'text' | 'json' };
+  /**
+   * AFS-200 (ADR-0041 §2): where a run goes after every target of its configuration
+   * (AFS_LAST_RESORT): `worker:<name>`, `tags:<a,b>` or `none`; when it moves there
+   * (AFS_LAST_RESORT_WHEN) and after how long (AFS_LAST_RESORT_WAIT_MINUTES). Kept and checked
+   * here; the queue of 1.4 reads them.
+   */
+  lastResort?: string;
+  lastResortWhen?: LastResortCondition[];
+  lastResortWaitMinutes?: number;
 }
+
+export const LAST_RESORT_CONDITIONS = ['offline', 'busy', 'draining', 'update-needed'] as const;
+export type LastResortCondition = (typeof LAST_RESORT_CONDITIONS)[number];
 
 export class ConfigError extends Error {
   constructor(readonly problems: string[]) {
@@ -279,6 +291,37 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const format = (text('AFS_LOG_FORMAT') ?? 'text').toLowerCase();
   if (format !== 'text' && format !== 'json')
     problems.push(`AFS_LOG_FORMAT is "${format}": use text or json`);
+  // AFS-200: the last resort of the queue (ADR-0041 §2).
+  const lastResort = text('AFS_LAST_RESORT') ?? 'worker:server';
+  const resortName = /^worker:([A-Za-z0-9][\w.-]{0,62})$/.exec(lastResort);
+  const resortTags = /^tags:(.+)$/.exec(lastResort);
+  const tagsOk =
+    !!resortTags &&
+    (resortTags[1] ?? '').split(',').every((t) => /^[a-z0-9][a-z0-9._-]{0,62}$/.test(t.trim()));
+  if (lastResort !== 'none' && !resortName && !tagsOk)
+    problems.push(
+      `AFS_LAST_RESORT is "${lastResort}": use worker:<name>, tags:<a,b> (lower-case tags) or none`,
+    );
+  const whenText = (text('AFS_LAST_RESORT_WHEN') ?? 'offline').toLowerCase();
+  const lastResortWhen = [
+    ...new Set(
+      whenText
+        .split(',')
+        .map((w) => w.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (
+    lastResortWhen.length === 0 ||
+    !lastResortWhen.every((w) => (LAST_RESORT_CONDITIONS as readonly string[]).includes(w))
+  )
+    problems.push(
+      `AFS_LAST_RESORT_WHEN is "${whenText}": one or more of ${LAST_RESORT_CONDITIONS.join(', ')}, separated by commas`,
+    );
+  const waitText = text('AFS_LAST_RESORT_WAIT_MINUTES') ?? '5';
+  const lastResortWaitMinutes = Number(waitText);
+  if (!/^\d+$/.test(waitText) || lastResortWaitMinutes > 1440)
+    problems.push(`AFS_LAST_RESORT_WAIT_MINUTES is "${waitText}": minutes, from 0 to 1440`);
 
   if (problems.length) throw new ConfigError(problems);
   return {
@@ -316,6 +359,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ...(engineDataDir ? { engineDataDir: engineDataDir.replace(/\/+$/, '') } : {}),
     database,
     log: { level: level as LogLevel, format: format as 'text' | 'json' },
+    lastResort: resortTags
+      ? `tags:${(resortTags[1] ?? '')
+          .split(',')
+          .map((t) => t.trim())
+          .join(',')}`
+      : lastResort,
+    lastResortWhen: lastResortWhen as LastResortCondition[],
+    lastResortWaitMinutes,
   };
 }
 

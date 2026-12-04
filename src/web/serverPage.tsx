@@ -1,10 +1,11 @@
-// AFS-274 (ADR-0039 §10): the Server page, Govern's last item. The parts of the server an
-// administrator looks after, each with how it stands now and the page that changes it; the five
-// pages keep their own addresses. It reads what those pages read: no API of its own.
+// AFS-274 (ADR-0039 §10): the parts of the server an administrator looks after, each with how it
+// stands now and the page that changes it; the pages keep their own addresses. It reads what those
+// pages read: no API of its own. AFS-200 (ADR-0041 §4): the first group of Govern › Settings,
+// which took the Server page's place.
 import type { ReactNode } from 'react';
 import { api } from './api';
 import { Link } from './router';
-import { PageHead, Scroll, useLoad } from './ui';
+import { Scroll, useLoad } from './ui';
 
 /** Where the guide says how an environment becomes the server's default image. */
 const DEFAULT_IMAGE_GUIDE = '/help/guide/environments.md#default-image-and-awx-export';
@@ -22,7 +23,7 @@ function stateOf<T>(load: { data?: T; error?: string }, words: (data: T) => Reac
   return words(load.data);
 }
 
-export function ServerPage() {
+export function ServerParts() {
   const providers = useLoad(api.oidcProviders, []);
   const directories = useLoad(api.directories, []);
   const secrets = useLoad(api.secretProviders, []);
@@ -104,35 +105,32 @@ export function ServerPage() {
     },
   ];
   return (
-    <>
-      <PageHead help="operations.md" title="Server" />
-      <div className="ledger">
-        <div className="ledger-head">
-          <h2>Parts of the server</h2>
-        </div>
-        <Scroll>
-          <table className="server-parts">
-            <thead>
-              <tr>
-                <th scope="col">Part</th>
-                <th scope="col">What it is</th>
-                <th scope="col">Now</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.part}>
-                  <td>
-                    <Link to={r.to}>{r.part}</Link>
-                  </td>
-                  <td className="muted">{r.does}</td>
-                  <td>{r.now}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Scroll>
+    <div className="ledger" id="parts">
+      <div className="ledger-head">
+        <h2>Parts with their own page</h2>
       </div>
-    </>
+      <Scroll>
+        <table className="server-parts">
+          <thead>
+            <tr>
+              <th scope="col">Part</th>
+              <th scope="col">What it is</th>
+              <th scope="col">Now</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.part}>
+                <td>
+                  <Link to={r.to}>{r.part}</Link>
+                </td>
+                <td className="muted">{r.does}</td>
+                <td>{r.now}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Scroll>
+    </div>
   );
 }

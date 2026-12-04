@@ -1,6 +1,7 @@
 // Search as you type (AFS-69): one question, a short ranked list of what it names, each with the
 // page it opens. Only what the person may see: the same access checks the lists use (AFS-27);
-// people and groups for administrators only. Settings pages are found by the pages themselves.
+// people, groups and the server's settings for administrators only. Settings pages are found by
+// the pages themselves.
 //   Workspaces and projects: by key and name.
 //   Flows: by name, key and file, at each visible project's commit (the cached flow list).
 //   Launch configurations: by name and flow file.
@@ -8,6 +9,7 @@
 //   Runs: by number (`12`, `#12`, `run 12`), and the newest runs by flow and configuration name.
 //   Execution environments: by name.
 //   People (login, name, email) and groups (name).
+//   AFS-200: the server's settings (name, variable, help): "Settings › Runs › Run timeout".
 import type { Kysely } from 'kysely';
 import type { Access } from '../access/grants';
 import { enabledActions, mayRun } from '../actions/store';
@@ -16,6 +18,7 @@ import type { Schema } from '../db/schema';
 import type { ProjectFlows } from '../projects/flows';
 import { listProjects, listWorkspaces } from '../projects/store';
 import { stateWord } from '../runs/words';
+import { SETTINGS } from '../settings/registry';
 import type { SearchHit, SearchKind } from './types';
 
 export type { SearchHit, SearchKind } from './types';
@@ -75,6 +78,7 @@ const ORDER: Record<SearchKind, number> = {
   environment: 5,
   user: 6,
   group: 7,
+  setting: 8,
 };
 
 export interface SearchDeps {
@@ -286,6 +290,16 @@ export async function search(
           to: `/admin/groups/${enc(g.id)}`,
         },
         score(q, [g.name]),
+      );
+    for (const s of SETTINGS)
+      add(
+        {
+          kind: 'setting',
+          title: `Settings › ${s.group} › ${s.label}`,
+          detail: s.name,
+          to: `/admin/settings#${s.name}`,
+        },
+        score(q, [s.label, s.name, s.help]),
       );
   }
 

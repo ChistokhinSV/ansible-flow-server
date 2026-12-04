@@ -275,6 +275,10 @@ export function AuditPage() {
   return (
     <>
       <PageHead help="audit.md" title="Audit log">
+        {/* AFS-200: how long entries are kept. */}
+        <Link className="button" to="/admin/settings#retention">
+          Retention
+        </Link>
         <a className="button" href={auditExport({ ...filter, format: 'csv' })} download>
           Export CSV
         </a>

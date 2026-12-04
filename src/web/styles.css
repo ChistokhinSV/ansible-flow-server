@@ -7426,3 +7426,156 @@ button.awx-step.done:hover {
   padding: 0 8px;
   font-size: 12px;
 }
+
+/* AFS-200 (ADR-0041 §4): Govern › Settings. A row per setting in three columns (name and help,
+   value and where it comes from, its mark); one column on a phone. The save bar keeps to the
+   bottom of the window on wide screens and follows the last group on a phone. */
+.settings-restart {
+  margin: 0 0 12px;
+}
+.settings-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.settings-search input {
+  flex: 1 1 260px;
+  max-width: 420px;
+  min-width: 0;
+}
+.settings-group {
+  scroll-margin-top: 64px;
+}
+.setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 150px);
+  gap: 6px 16px;
+  align-items: start;
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  scroll-margin-top: 64px;
+}
+.ledger-head + .setting {
+  border-top: 0;
+}
+.setting-marked {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.setting:target {
+  background: var(--raised);
+}
+.setting-label {
+  display: block;
+  font-weight: 600;
+}
+.setting-help {
+  overflow-wrap: anywhere;
+}
+.setting-var {
+  display: block;
+  margin-top: 2px;
+  color: var(--faint);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.setting-value {
+  min-width: 0;
+}
+.setting-value input:not([type="checkbox"]),
+.setting-value select {
+  max-width: 100%;
+}
+.setting-value input[type="text"],
+.setting-value input[type="password"] {
+  width: 100%;
+}
+.setting-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.setting-number {
+  width: 110px;
+}
+.setting-fixed {
+  display: inline-block;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px dashed var(--input-border);
+  border-radius: 6px;
+  color: var(--fg2);
+  overflow-wrap: anywhere;
+}
+.setting-source {
+  margin-top: 3px;
+  color: var(--faint);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.setting-source b {
+  color: var(--muted);
+  font-weight: 600;
+}
+.setting-refused,
+.setting-problem {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+.setting-mark {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.badge.setting-changed {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: none;
+}
+.setting-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.settings-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.settings-bar-words {
+  display: flex;
+  flex: 1 1 320px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-bar .actions {
+  margin-left: auto;
+}
+@media (max-width: 760px) {
+  .setting {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-bar {
+    position: static;
+  }
+}

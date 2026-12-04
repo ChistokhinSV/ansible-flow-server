@@ -2,11 +2,14 @@
 
 [The guide](README.md)
 
-## The Server page
+## The Settings page
 
-Administrators open **Server** in the menu's Govern group: one row per part of the server (sign-in,
-secret providers, the certificate, notifications, event streaming, the default image), what each
-is for, how it stands now, and a link to its page. **Help** beside the title opens this page.
+Administrators open **Settings** in the menu's Govern group (it took the place of **Server**). It
+starts with one row per part of the server that has its own page (sign-in, secret providers, the
+certificate, notifications, event streaming, the default image): what each is for, how it stands
+now, and a link to its page. Below come the server's settings, changed in place; see
+[Configuration](configuration.md#the-settings-page). `/readyz` lists the saved settings that wait
+for a restart under `restartNeeded`.
 
 ## Health checks and metrics
 
