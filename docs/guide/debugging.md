@@ -134,6 +134,11 @@ cannot retry in place — use **Run again** instead.
 In the API and MCP, a debug run paused where a step failed has `pausedAfter` (that step's title)
 instead of `pausedBefore`.
 
+Pause points name steps by their ids. In the API (`/pause-points`, a launch's `step.points`, new
+points for a run going, Run again) a step's key, such as `facts`, is taken as that step when no
+other step of the flow has the same key. A point that names no step of the flow is refused (`422`,
+naming the point) instead of being kept where the run would never pause.
+
 The [API reference](/docs/api) lists `/api/v1/runs/:id/inspect`, `/debug`, `/step`, `/pause-points`
 and `/watches` and who may call each (for MCP `run_inspect`, see
 [REST API and agents](api-and-mcp.md)).

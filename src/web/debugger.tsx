@@ -147,9 +147,11 @@ export function stoppedLine(
   const failed = (stopped.failed ?? []).map((f) => (typeof f === 'string' ? f : f.host));
   const by = stopped.reason === 'timeout' ? ' (nobody answered the pause)' : '';
   if (stopped.after) {
-    const rest = stopped.hosts.filter((h) => !failed.includes(h));
-    const lost = failed.filter((h) => out.has(h)).length;
-    const bad = failed.length - lost;
+    // AFS-322: a host Ansible could not reach at the step is said so, also when the engine names
+    // it among the hosts that went on (by the step's unreachable port, wired or not).
+    const rest = stopped.hosts.filter((h) => !failed.includes(h) && !out.has(h));
+    const lost = [...new Set([...failed, ...stopped.hosts])].filter((h) => out.has(h)).length;
+    const bad = failed.filter((h) => !out.has(h)).length;
     const parts = [
       ...(bad ? [`${plural(bad, 'host')} failed`] : []),
       ...(lost ? [bad ? `${lost} unreachable` : `${plural(lost, 'host')} unreachable`] : []),
@@ -535,7 +537,9 @@ export function useStepNames(
   const { project, commit } = run;
   const file = run.flow.file;
   useEffect(() => {
-    if (!wanted) return;
+    // AFS-316: the flow's page gives the workbench a run with no project for a moment (the run it
+    // showed is gone, the new one not read yet): no flow to ask for then.
+    if (!wanted || !project || !file) return;
     let live = true;
     api.flowView(project, file, commit).then(
       (v) => {
@@ -741,7 +745,7 @@ export function useDebugSession({
   const flowFile = run.flow.file;
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per flow
   useEffect(() => {
-    if (!mayDrive) return;
+    if (!mayDrive || !project || !flowFile) return;
     let live = true;
     forgetBrowserWatches(run);
     api.watches(project, flowFile).then(

@@ -420,6 +420,28 @@ describe('AFS-249: the panel words', () => {
     );
   });
 
+  it('AFS-322: a host unreachable at the step, named among those that went on, reads unreachable', () => {
+    const problems = {
+      [APPLY]: {
+        'sw-edge-04': { status: 'failed' },
+        'fw-gone': { status: 'unreachable' },
+      },
+    };
+    expect(
+      stoppedLine(
+        {
+          node: APPLY,
+          hosts: ['sw-edge-01', 'sw-edge-02', 'fw-gone'],
+          reason: 'driver',
+          after: true,
+          failed: ['sw-edge-04'],
+        },
+        'Apply config',
+        unreachableAt(APPLY, new Map(), problems),
+      ),
+    ).toBe('Stopped after Apply config · 1 host failed, 1 unreachable, 2 stopped after it');
+  });
+
   it('after a Retry the pause still counts all the hosts it holds', () => {
     const retried = { ...pause, hosts: ['edge-02'], attempt: 2 };
     expect(reasonLine(retried, 'Apply config', 1000_000, { hosts: pause.hosts })).toContain(
