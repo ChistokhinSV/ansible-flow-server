@@ -1,10 +1,11 @@
 # ADR-0041: 1.4: distributed workers
 
-- Status: accepted with changes (2026-12-04, epic AFS-221). The product owner took every proposal
-  except open questions 5, 9, 10 and 14, which changed: see "Decisions of the product owner". The
-  sections below say the decided design. New questions those answers raise are at the end. The
-  mock-ups are in `docs/design/1.4/`. The acceptance scenarios are in the KB under the roadmap
-  ("1.4 Distributed workers: user scenarios").
+- Status: accepted (2026-12-04, epic AFS-221). The product owner took every proposal except open
+  questions 5, 9, 10 and 14, which changed, then answered the questions those answers raised, two
+  of them with changes (where runs go: ordered targets with conditions): see "Decisions of the
+  product owner". The sections below say the decided design; nothing is left open. The mock-ups
+  are in `docs/design/1.4/`. The acceptance scenarios are in the KB under the roadmap ("1.4
+  Distributed workers: user scenarios").
 - Builds on: ADR-0012 (the viewer), ADR-0021 (approvals by segment), ADR-0023 (MCP), ADR-0038
   (debugger, external secrets, streaming), ADR-0039 (Control Room 3, the menu), ADR-0040 (1.3).
   In the designer: the scenario tests (AFD-58, AFD-114, AFD-116) and the step driver (designer
@@ -185,9 +186,9 @@ The built-in worker's slots are `AFS_MAX_RUNS`.
 beside its running jobs. Options considered:
 
 1. **No local queue (chosen).** Every job that is not running is in the server's queue, where any
-   worker with the tags can take it, the fallback (section 2) can move it, Stop cancels it at once,
-   and the queue view says truthfully why it waits. A worker that loses contact holds no job it
-   has not started.
+   worker of its targets can take it, it can move to a fallback target (section 2), Stop cancels
+   it at once, and the queue view says truthfully why it waits. A worker that loses contact holds
+   no job it has not started.
 2. **A small bounded local queue** (one or two jobs claimed ahead, their snapshot and image fetched
    while the slots are busy). It saves the seconds of unpacking and pulling, but a job sitting
    behind a long run on one worker waits there while another worker is free, and a worker that
@@ -271,70 +272,95 @@ All calls carry the worker token. Calls about one job carry the job's lease toke
 - `/metrics` gains `afs_workers{state}`, `afs_worker_slots{worker,used}` and
   `afs_queue_waiting{reason}`.
 
-### 2. Targeting: tags, the queue view, no match
+### 2. Targeting: tags, targets, the queue view, no match
 
 **Tags** are short lowercase words (`site-a`, `zone-dmz`, `gpu`): letters, digits and `-`, at most
 32 characters, at most 16 per worker.
 
 - **A worker has tags.** The built-in worker has `server`.
-- **A launch configuration has worker tags** (mock-up `launch-tags`), on its Settings beside the
-  image. Empty means "the default tags", the setting **Default worker tags** (default `server`).
-  So a 1.3 configuration keeps running on the server, and a new worker gets no run it was not meant
-  for (open question 3).
-- **Matching:** a worker may take a job when it has **every** tag the job asks for (open question
-  4), it may run the job's workspace, it has a free slot, its version matches, and it holds or can
-  pull the image (section 1.5).
-- **Actions and schedules** use their configuration's tags. Dev runs from VS Code (AFS-26) use the
-  configuration's tags too. Approvals' later segments (section 3) use the run's tags as they were
-  at launch.
-- **The run keeps the tags it was launched with** (`run.worker_tags_json`), so changing a
-  configuration does not move runs already queued.
+- **Matching:** a worker may take a job when it is in the job's target (below: it is the named
+  worker, or it has **every** tag of a tag target, open question 4), it may run the job's
+  workspace, it has a free slot, its version matches, and it holds or can pull the image (section
+  1.5).
 - **Which worker:** among the workers that may take a job, the job goes to whoever claims first.
   A worker claims only with a free slot, so a busy worker asks less often. The oldest queued job
   goes first, as today, and a job no worker can take does not hold back others behind it.
 
-**The launch form** says where the run will go: "Runs on a worker tagged `site-a`: dc-east-1 (1 of
-2 slots free), dc-east-2 (offline). If none is online for 5 minutes: on `server`". When no online
-worker has the tags, it says so before Launch.
+**Targets** (decided, new questions 1 and 2). A launch configuration says where its runs go as an
+ordered list of **targets** (mock-up `launch-tags`), on its Settings beside the image:
 
-**Fallback** (decided, open question 5). Our reading of the product owner's answer: a launch
-configuration has **fallback tags**, a second set of tags used when no worker with its own tags is
-online; it is not one named worker (new question 1).
+- **The main target**, then up to four **fallback targets**. Each target is either **a named
+  worker** (`dc-east-1`) or **a set of tags** (`site-a`: every worker with all of them, a pool).
+  One configuration so describes a pool of workers and where to go when it is not there, in one
+  place.
+- **Each fallback has a condition and a wait:** it is used when the target before it has met one
+  of its conditions for its wait without a break. The conditions, each about the workers of the
+  target that may run the job:
 
-- **On the launch configuration** (mock-up `launch-tags`): **Fallback tags** and **Wait before
-  fallback**. Both start empty, which means the server's settings: **Fallback worker tags**
-  (`AFS_FALLBACK_WORKER_TAGS`, default `server`) and **Fallback wait** (`AFS_FALLBACK_WAIT_MINUTES`,
-  default 5). A configuration can say **No fallback**: then its runs only wait.
-- **When it falls back:** a queued run whose tags have no **online** worker that may run it (its
-  workspace, its version, its image place) for the whole wait is moved to the fallback tags, once.
-  Workers that are online but busy do not count as missing: the run waits for a slot, since a slot
-  frees itself (new question 2).
-- **It is said:** the run records it ("Fell back to `server` after 5 minutes: no worker tagged
-  `site-a` was online"); the queue view, the run's page and the audit (`run.fallback`) say so, and
-  the run's page names the worker it then ran on.
-- **Real runs fall back too**, as the configuration says; whoever sets the configuration sees the
-  fallback and the wait on its Settings and in the launch form (new question 3 asks whether real
-  runs should need a person's yes instead).
-- **Per job:** an approval's next segment and a probe fall back the same way, each by itself.
-  Scenario checks use their own tags (section 5) and the server's fallback.
-- **After the fallback** the run waits for a fallback worker. The **queue wait** (setting, default
-  60 minutes, counted from the launch) is the limit for both: then the run fails, "No worker tagged
-  `site-a` or `server` took it in 60 minutes", and the inbox says so.
+| Condition       | The target before it…                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `offline`       | has no such worker online: offline (no heartbeat for 45 s), revoked or removed. Also when it cannot run the job's image (section 1.5) |
+| `busy`          | has workers online, and every slot of theirs is taken by other jobs                                                                   |
+| `draining`      | has online workers, all of them draining or drained                                                                                   |
+| `update-needed` | has online workers, all of them needing an update to the server's version                                                             |
 
-**No match at launch:** no worker at all is registered with the tags or with the fallback tags (a
-typo, a removed worker): the launch is refused with 422, "No worker has the tags `site-b`. Tags in
-use: server, site-a, zone-dmz". A schedule's launch fails the same way and is told to its owner as
-a failed schedule run is today.
+- **Defaults:** a new fallback's condition is `offline` only, and its wait 5 minutes. When the
+  main target is merely busy, the run waits in the queue for that worker or pool; it moves on only
+  when a fallback says `busy`.
+- **Reached targets stay open:** a run that moved to a fallback may still be taken by any target
+  it reached before. When the main worker comes back first, it takes the run. A run moves forward
+  one target at a time, never back, each move recorded.
+- **The project's limit** (`AFS_MAX_RUNS_PER_PROJECT`) is not `busy`: moving would not help, so a
+  run waiting for its project waits where it is.
+- **The last resort** comes from the server's settings (section 4): a target, a condition and a
+  wait, by default the built-in worker `server`, `offline`, 5 minutes. It is used after the last
+  target of the configuration, as one more fallback. A configuration may turn it off (**No last
+  resort**): then its runs only wait. A last resort that is already one of the configuration's
+  targets is not added twice.
+- **A configuration with no targets** has one main target, the setting **Default worker tags**
+  (default `server`), and the last resort. So a 1.3 configuration keeps running on the server, and
+  a new worker gets no run it was not meant for (open question 3).
+- **A named worker** is kept by its id, so renaming it changes nothing. A removed or revoked one
+  counts as `offline`, and the configuration's Settings and the Workers page say which
+  configurations name it. Revoking or draining a worker that is some configuration's only target
+  says so before it is done ("Edge baseline (real) names only dc-east-1, and has no last resort").
+- **Actions and schedules** use their configuration's targets. Dev runs from VS Code (AFS-26) use
+  the configuration's targets too.
+- **The run keeps the targets it was launched with** (`run.targets_json`, the last resort
+  resolved), so changing a configuration or the settings does not move runs already queued.
+- **Per job:** an approval's next segment and a probe are new jobs: each starts again at the main
+  target and walks the list by itself. Scenario checks go to their own setting's tags (section 5),
+  then the last resort.
+- **It is said:** each move is recorded on the run ("Moved to `site-a` at 21:43: dc-east-1 was busy
+  for 5 minutes"); the queue view, the run's page and the audit (`run.fallback`) say so, and the
+  run's page names the worker it then ran on.
+- **Real runs move too**, as the configuration says; whoever sets the configuration sees its
+  targets and conditions on its Settings and in the launch form.
+- **The queue wait** (setting, default 60 minutes, counted from the launch) limits the whole list:
+  then the run fails, "No target took it in 60 minutes: dc-east-1 (busy), `site-a` (busy),
+  dc-west-1 (offline), `server` (not reached)", and the inbox says so.
+
+**The launch form** says where the run will go: "Runs on dc-east-1 (1 of 2 slots free). If it is
+offline or busy for 5 minutes: a worker tagged `site-a`. If those are offline for 10 minutes:
+dc-west-1. Last: `server`". When the main target has no worker online, it says so before Launch.
+
+**No match at launch:** no target of the configuration, the last resort included, has a
+registered worker that may run the workspace (a typo, removed workers): the launch is refused with
+422, "No worker can run this: dc-east-9 is not registered, no worker has the tags `site-b`, and
+the configuration has no last resort". A schedule's launch fails the same way and is told to its
+owner as a failed schedule run is today. Saving a configuration with a target no worker matches is
+allowed, with a warning, since the worker may be registered later.
 
 **The queue view** (mock-up `queue`): **Runs › Queue**, for anyone, showing the queued runs they
 may see, oldest first:
 
 - the run, its flow and configuration, who launched it, how long it has waited;
-- the tags it asks for;
-- **why it waits**, in plain words: "waiting for a slot: dc-east-1 runs 2 of 2", "the project
-  network/edge runs 1 of 1 at once", "no worker tagged `site-a` is online (dc-east-1 last seen 6
-  minutes ago); falls back to `server` in 3 minutes", "fell back to `server`: waiting for a slot",
-  "Edge EE is built on the server only";
+- its targets, the one it has reached marked;
+- **why it waits**, in plain words: "waiting for a slot: dc-east-1 runs 2 of 2; moves to `site-a`
+  in 3 minutes if it stays busy", "the project network/edge runs 1 of 1 at once", "no worker tagged
+  `zone-dmz` can take it: dmz-1 needs an update; no fallback, no last resort", "moved to dc-west-1
+  after 10 minutes: no worker tagged `site-a` was online; waiting for a slot", "Edge EE is built on
+  the server only";
 - **Stop** for those who may stop it, as on the run's page.
 
 Administrators also see a strip of the workers with their free slots above the list.
@@ -356,7 +382,7 @@ lost.
 2. **It starts nothing else.** A job it claimed but had not started (preparing) is dropped: its
    `start` call cannot be answered, and the worker never runs a device-touching step without that
    answer. On the server that job's lease ends and it goes back to the queue (at most 3 attempts,
-   as today), where another worker, or the fallback, takes it. It claims nothing new.
+   as today), where another worker of its targets takes it. It claims nothing new.
 3. **It keeps the report** of each started job in a spool in its data folder: every event in order
    with its `seq` and the worker's time, each segment end and the finish. Events are masked before
    they are spooled, as before they are sent, and the job's secret folder is removed when the job
@@ -438,7 +464,7 @@ read (ADR-0040 §8).
 **Run again on another worker** (a person's choice, never by itself):
 
 - The lost report offers **Run again on another worker…**: the Run again dialog (ADR-0038) with the
-  run's tags (or fallback tags) and "not on dc-east-2" while that worker is out of contact or
+  run's targets and "not on dc-east-2" while that worker is out of contact or
   revoked. The hosts start as **not finished** (in progress or not reached), a new host set beside
   ADR-0038's; all hosts or a choice are one click away.
 - **A real run asks to confirm**, naming the hosts that were part-way: "sw-edge-03 was in Apply
@@ -483,9 +509,9 @@ run out of contact waits for its contact limit instead).
 
 - At a gate the worker calls `wait`, frees the slot and removes the job's folder and secrets. The
   decision is the server's, as today.
-- The next segment goes back to the queue with the run's tags. **Any** worker with those tags may
-  take it, not only the first one (open question 11). It gets a fresh snapshot of the same commit,
-  fresh secrets and the carried host sets. The run's page names the worker per segment.
+- The next segment goes back to the queue with the run's targets, from the main target (section
+  2). **Any** worker of them may take it, not only the first one (open question 11). It gets a
+  fresh snapshot of the same commit, fresh secrets and the carried host sets. The run's page names the worker per segment.
 - A check run passes its approvals by itself (as today), so it is one job.
 
 **Probes** (the launch dialog's hosts, AFS-67) run where the run would run: as a short job of kind
@@ -556,16 +582,17 @@ effect without a restart.
 
 **New settings (1.4):**
 
-| Setting                      | Variable                    | Default  | Meaning                                                                                 |
-| ---------------------------- | --------------------------- | -------- | --------------------------------------------------------------------------------------- |
-| Built-in worker              | `AFS_BUILTIN_WORKER`        | `on`     | `off`: the server runs no job itself                                                    |
-| Built-in worker tags         | `AFS_BUILTIN_WORKER_TAGS`   | `server` | The built-in worker's tags                                                              |
-| Default worker tags          | `AFS_DEFAULT_WORKER_TAGS`   | `server` | The tags of a configuration that names none                                             |
-| Queue wait                   | `AFS_QUEUE_WAIT_MINUTES`    | `60`     | How long a run waits for a worker before it fails (`1`–`10080`)                         |
-| Fallback worker tags         | `AFS_FALLBACK_WORKER_TAGS`  | `server` | Where a run goes when no worker with its tags is online (section 2); empty: no fallback |
-| Fallback wait                | `AFS_FALLBACK_WAIT_MINUTES` | `5`      | How long no worker with the tags is online before the run falls back (`0`–`1440`)       |
-| Scenarios on push            | `AFS_SCENARIOS_ON_PUSH`     | `on`     | Check scenarios on each new commit of a project's branch (section 5)                    |
-| Scenario check workers' tags | `AFS_SCENARIO_WORKER_TAGS`  | `server` | Where scenario checks run                                                               |
+| Setting                      | Variable                       | Default         | Meaning                                                                                                       |
+| ---------------------------- | ------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------- |
+| Built-in worker              | `AFS_BUILTIN_WORKER`           | `on`            | `off`: the server runs no job itself                                                                          |
+| Built-in worker tags         | `AFS_BUILTIN_WORKER_TAGS`      | `server`        | The built-in worker's tags                                                                                    |
+| Default worker tags          | `AFS_DEFAULT_WORKER_TAGS`      | `server`        | The main target of a configuration that names none                                                            |
+| Queue wait                   | `AFS_QUEUE_WAIT_MINUTES`       | `60`            | How long a run waits for a worker before it fails (`1`–`10080`)                                               |
+| Last resort                  | `AFS_LAST_RESORT`              | `worker:server` | Where a run goes after every target of its configuration (section 2): `worker:<name>`, `tags:<a,b>` or `none` |
+| Last resort condition        | `AFS_LAST_RESORT_WHEN`         | `offline`       | When a run moves to it: any of `offline`, `busy`, `draining`, `update-needed`                                 |
+| Last resort wait             | `AFS_LAST_RESORT_WAIT_MINUTES` | `5`             | How long the condition holds before the run moves to it (`0`–`1440`)                                          |
+| Scenarios on push            | `AFS_SCENARIOS_ON_PUSH`        | `on`            | Check scenarios on each new commit of a project's branch (section 5)                                          |
+| Scenario check workers' tags | `AFS_SCENARIO_WORKER_TAGS`     | `server`        | Where scenario checks run                                                                                     |
 
 On the worker (environment only): `AFS_SERVER_URL`, `AFS_REGISTRATION_TOKEN`,
 `AFS_SERVER_FINGERPRINT`, `AFS_CA_FILE`, `AFS_WORKER_DATA_DIR`, `AFS_WORKER_CACHE_MB`,
@@ -660,7 +687,7 @@ the page, the guide's table and the `.env.example` checks are made from it, so t
 | `GET /api/v1/projects/:id/scenarios?path=&commit=`               | ro                   | One flow's check at a commit (default: the branch's newest): per scenario the verdict, the engine, hosts expected and actual, the summary |
 | `GET /api/v1/projects/:id/scenarios/history?path=&branch=&skip=` | ro                   | The commits that changed the flow or its scenarios, with each verdict                                                                     |
 | `POST /api/v1/projects/:id/scenarios/checks` `{path, commit?}`   | operator on the flow | Checks now: simulation in the answer, the Ansible job queued. `{check, simulated, job}`                                                   |
-| `PATCH /api/v1/launch-configs/:id` (changed)                     | as today             | `workerTags` and `requireScenarios` (both additive)                                                                                       |
+| `PATCH /api/v1/launch-configs/:id` (changed)                     | as today             | `targets`, `lastResort` and `requireScenarios` (additive)                                                                                 |
 
 **Migration:** `0049_scenario_check`, a table `scenario_check`: id, project, commit, flow path,
 scenario key, state (`queued`, `running`, `passed`, `failed`, `error`), `simulated_json`,
@@ -675,17 +702,17 @@ is audited as refused launches are, with "scenarios not passed".
 
 **API**, besides the routes above:
 
-| Route                                                          | Who                  | What                                                                                                                                                    |
-| -------------------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/admin/workers`                                    | admin                | Workers with state, version, tags, workspaces, slots used, last seen, engine, the jobs they hold                                                        |
-| `POST /api/v1/admin/workers` `{name, tags, workspaces, slots}` | admin                | Registers one: `{worker, registration}` (the token shown once)                                                                                          |
-| `GET`, `PATCH`, `DELETE /api/v1/admin/workers/:id`             | admin                | One worker; change name, tags, workspaces, slots; remove one with no job                                                                                |
-| `POST /api/v1/admin/workers/:id/{drain,resume,revoke,rotate}`  | admin                | As in section 1.3. `revoke` with `preview` names the runs it would lose                                                                                 |
-| `GET /api/v1/worker-tags?workspace=`                           | rw on the workspace  | The tags of the workers that may run that workspace, with how many are online: for the configuration form                                               |
-| `GET /api/v1/queue`                                            | signed in            | The queued runs the person may see, with tags and the reason each waits                                                                                 |
-| `GET /api/v1/runs/:id` (changed)                               | as today             | `worker` (name), `workerTags`, `fellBack`, `segments[].worker`, `contact` (`lostAt`, `limit`), `lostReport`, `lateReport` and `changedTwice` (additive) |
-| `POST /api/v1/runs/:id/give-up`                                | operator on the flow | Marks an out-of-contact run lost now (section 3)                                                                                                        |
-| `POST /api/v1/runs/:id/relaunch` (changed)                     | as today             | `hosts: 'not-finished'` and `avoidWorker` (additive)                                                                                                    |
+| Route                                                          | Who                  | What                                                                                                                                                                              |
+| -------------------------------------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/admin/workers`                                    | admin                | Workers with state, version, tags, workspaces, slots used, last seen, engine, the jobs they hold                                                                                  |
+| `POST /api/v1/admin/workers` `{name, tags, workspaces, slots}` | admin                | Registers one: `{worker, registration}` (the token shown once)                                                                                                                    |
+| `GET`, `PATCH`, `DELETE /api/v1/admin/workers/:id`             | admin                | One worker; change name, tags, workspaces, slots; remove one with no job                                                                                                          |
+| `POST /api/v1/admin/workers/:id/{drain,resume,revoke,rotate}`  | admin                | As in section 1.3. `revoke` with `preview` names the runs it would lose                                                                                                           |
+| `GET /api/v1/worker-targets?workspace=`                        | rw on the workspace  | The workers that may run that workspace (name, tags, state, free slots) and the tags in use with how many are online: for the configuration form                                  |
+| `GET /api/v1/queue`                                            | signed in            | The queued runs the person may see, with their targets, the one reached, and the reason each waits                                                                                |
+| `GET /api/v1/runs/:id` (changed)                               | as today             | `worker` (name), `targets` (each with when it was reached), `moves`, `segments[].worker`, `contact` (`lostAt`, `limit`), `lostReport`, `lateReport` and `changedTwice` (additive) |
+| `POST /api/v1/runs/:id/give-up`                                | operator on the flow | Marks an out-of-contact run lost now (section 3)                                                                                                                                  |
+| `POST /api/v1/runs/:id/relaunch` (changed)                     | as today             | `hosts: 'not-finished'` and `avoidWorker` (additive)                                                                                                                              |
 
 **MCP** (open question 18):
 
@@ -708,8 +735,8 @@ is audited as refused launches are, with "scenarios not passed".
 | `worker.token-rotate`     | By the schedule or by whom                                                                 |
 | `worker.remove`           | Who                                                                                        |
 | `run.secrets-sent`        | The run, the worker, the credential names (never values). One per attempt                  |
-| `run.launch` (changed)    | Gains the worker tags asked for, the fallback tags and the wait                            |
-| `run.fallback`            | A run moved to its fallback tags: why, after how long                                      |
+| `run.launch` (changed)    | Gains the targets with their conditions and waits, and the last resort                     |
+| `run.fallback`            | A run moved to its next target: from, to, the condition that held, for how long            |
 | `run.out-of-contact`      | The server: the run, the worker, the step, the last contact                                |
 | `run.contact-back`        | The worker: how late, how many events                                                      |
 | `run.give-up`             | Who marked an out-of-contact run lost                                                      |
@@ -770,11 +797,12 @@ New numbers only; `0045_step_paused_after` is the newest released.
   `body_json`, at, `answered_at`): commands and `inspect` answers pass through the database so any
   server answers (1.5's HA needs it).
 - `0048_run_worker`: `run` gains `kind` (`flow`, `scenarios`, `probe`; default `flow`),
-  `worker_tags_json`, `fallback_json` (tags, wait, when it fell back), `worker_id`, `events_seq`,
-  `contact_lost_at`, `lost_reason`, `late_report_json`, and `segments_json` gains the worker per
-  segment; `launch_config` gains `worker_tags_json`, `fallback_tags_json` (null: the server's;
-  empty: none) and `fallback_wait_minutes`. Jobs of kind `scenarios` and `probe` take no run
-  number and are left out of Runs, the inbox and retention per flow.
+  `targets_json` (the targets with their conditions and waits, and the last resort, as launched),
+  `target_reached` (the index reached), `target_since`, `moves_json` (from, to, condition, wait,
+  when), `worker_id`, `events_seq`, `contact_lost_at`, `lost_reason`, `late_report_json`, and
+  `segments_json` gains the worker per segment; `launch_config` gains `targets_json` (null: the
+  default tags) and `last_resort` (null: the server's setting; `none`). Jobs of kind `scenarios`
+  and `probe` take no run number and are left out of Runs, the inbox and retention per flow.
 - `0046_server_setting` (section 4).
 - `0049_scenario_check` (section 5).
 
@@ -782,7 +810,8 @@ New numbers only; `0045_step_paused_after` is the newest released.
 
 - **No worker registered:** the built-in worker has `server`, the default tags are `server`, so
   every run goes where it went. Pages show no worker column until a remote worker exists.
-- **Existing configurations** have no tags and keep running on the server.
+- **Existing configurations** have no targets and keep running on the server (the default tags,
+  then the last resort, both `server`).
 - **The `/step` and `/inspect` routes** keep their requests and answers. The 409 "goes on another
   server" is still answered for a run held by the built-in worker of another server node (one node
   in 1.4).
@@ -800,8 +829,12 @@ New numbers only; `0045_step_paused_after` is the newest released.
     409;
   - expiry: not started → queued (3 attempts), started → out of contact → lost at the contact
     limit, Give up, revoke; scenario check → queued again;
-  - fallback: after the wait with no online worker, not when workers are busy; once; the queue
-    wait over both; per configuration and from the settings;
+  - targets (fake clock): a fallback after its condition held for its wait, and not after a
+    break; `offline` by default, so a busy main target makes the run wait; `busy`, `draining`
+    and `update-needed` when asked; a named worker and a tag pool; reached targets stay open (the
+    main worker back first takes the run); one move at a time; the last resort after the last
+    target, not added twice, turned off per configuration; the project's limit is not `busy`;
+    the queue wait over the whole list; each job of a run walks the list from the main target;
   - late reports: before the limit (the run goes on or ends), after lost, after a run again (both
     kept, hosts changed twice found), after revoke (refused); Stop while out of contact;
   - the worker's spool (fake clock and a cut network): it finishes the started job, drops the
@@ -844,9 +877,12 @@ New numbers only; `0045_step_paused_after` is the newest released.
   ends. That is the product owner's choice over stopping a playbook mid-change. The page says so
   plainly, Stop waits for the worker, and Run again before the report asks to confirm and marks
   hosts changed twice when the report comes.
-- **Fallback sends a run to a worker that may not reach its devices** (a site's worker is down and
-  `server` cannot reach the site). Those hosts are then unreachable, which the run says per host.
-  The configuration shows its fallback, and **No fallback** is one choice away.
+- **A fallback sends a run to a worker that may not reach its devices** (a site's worker is down
+  and `server` cannot reach the site). Those hosts are then unreachable, which the run says per
+  host. The configuration shows its targets, the default condition is `offline` only, and **No
+  last resort** is one choice away.
+- **A long target list hides where runs go.** At most four fallbacks, the launch form and the
+  queue say the path in words, and every move is recorded and audited.
 - **Pending restart settings** can make the server answer at another address after a restart. The
   page says what changes before saving, and a value that fails at start is not applied.
 - **Images only on the server:** without AFS-71, remote workers run only registry images. The
@@ -880,9 +916,9 @@ Every proposal below was accepted as proposed, except 5, 9, 10 and 14:
 2. Versions: exactly the server's version.
 3. Configurations with no tags: the default tags, `server`.
 4. Tag matching: every tag.
-5. **Changed.** No worker online with the configuration's tags: the run falls back to fallback
-   tags after a wait. Both are on the launch configuration, with defaults from server settings
-   (section 2). Per-worker slots, editable; no local queue on the worker (section 1.3).
+5. **Changed.** No worker online with the configuration's tags: the run falls back after a wait.
+   Refined in the second round: ordered targets (section 2). Per-worker slots, editable; no local
+   queue on the worker (section 1.3).
 6. Administrators register workers.
 7. Secrets resolved on the server, sent per job, never kept.
 8. AFS-71 (push environments to a registry) joins 1.4; AFS-72 stays out.
@@ -962,7 +998,28 @@ Every proposal below was accepted as proposed, except 5, 9, 10 and 14:
       release after 1.4;
     - AFS-216 (approval decision brief) and AFS-218 (Ask): **no**, backlog.
 
-## New open questions (raised by the answers to 5, 9, 10 and 14)
+## Decisions of the product owner, second round (2026-12-04)
+
+The questions raised by the answers to 5, 9, 10 and 14 (listed below) were answered. 3 to 10 were
+accepted as proposed; 1 and 2 changed:
+
+1. **Changed.** Fallback is both a named worker and tags: an ordered list of targets on the launch
+   configuration, a main target then fallback targets, each a named worker or a set of tags, each
+   fallback with a condition saying when to move on to it. The server's settings define the last
+   resort, used when every target is used up, by default the built-in worker `server` (section 2).
+2. **Changed.** The condition is set per fallback target. Default: `offline` only. A merely busy
+   main target makes the run wait in the queue for that worker or pool (section 2).
+3. Real runs move to fallback targets by themselves, as their configuration says.
+4. The contact limit: the run timeout plus 15 minutes.
+5. Give up on it: operators of the flow and administrators, with a warning.
+6. The worker's spool: 500 MB, past it the first and last 10 MB of output and every step record.
+7. A pending restart setting that fails at start: the previous value, the pending one marked
+   refused, the administrators told.
+8. The database address, the master key, the data folder and the env file stay environment-only.
+9. Run again of a lost run: the hosts not finished, on another worker of the run's targets.
+10. Hosts changed twice: said on both runs, in the inbox and the audit, nothing more.
+
+## Questions of the second round (answered 2026-12-04: see above)
 
 1. **Fallback, our reading:** fallback **tags** on the launch configuration (default from the
    setting, `server`), not one named worker (proposed). Is that the intended reading, or should a

@@ -159,7 +159,30 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 .dd { position:absolute; background:var(--panel); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow); padding:4px; min-width:260px; font-size:13px; z-index:3; }
 .dd div { padding:5px 10px; border-radius:5px; display:flex; justify-content:space-between; gap:12px; }
 .dd div.hi { background:var(--raised); outline:1px solid var(--accent); }
+.tgs { margin:6px 0 0; }
+.tg { display:grid; grid-template-columns:24px minmax(140px,1.1fr) minmax(170px,1.5fr) 84px auto; gap:6px 12px; align-items:start; padding:9px 0; border-bottom:1px solid var(--line); }
+.tg.last { border-bottom:0; background:transparent; }
+.tg .tn { font-weight:600; color:var(--muted); padding-top:24px; text-align:center; }
+.tg .tl { font-size:11.5px; color:var(--muted); margin-bottom:3px; }
+.tg .tb { display:flex; gap:4px; padding-top:20px; justify-content:flex-end; }
+.tg .tb .btn { padding:2px 8px; }
+.conds { display:flex; flex-wrap:wrap; gap:4px; }
+.cond { border:1px solid var(--border); border-radius:12px; padding:1px 8px; font-size:12px; color:var(--muted); white-space:nowrap; }
+.cond.on { border-color:var(--accent); background:var(--raised); color:inherit; }
+.cond.on::before { content:"\2713 "; color:var(--accent); }
+.seg { display:inline-flex; border:1px solid var(--border); border-radius:6px; overflow:hidden; font-size:12px; }
+.seg span { padding:2px 8px; }
+.seg span.on { background:var(--raised); outline:1px solid var(--accent); }
+.path { display:inline-flex; flex-wrap:wrap; gap:3px; align-items:center; font-size:12.5px; }
+.path .r { font-weight:600; border-bottom:2px solid var(--accent); }
+.path .x { color:var(--faint); }
 @media (max-width: 760px) {
+  .tg { grid-template-columns:24px minmax(0,1fr) auto; }
+  .tg > div:nth-child(2) { grid-column:2 / 4; }
+  .tg > div:nth-child(3), .tg > div:nth-child(4) { grid-column:2 / 4; }
+  .tg .tb { grid-column:2 / 4; grid-row:auto; padding-top:0; justify-content:flex-start; }
+  .tg .tn { padding-top:20px; }
+  .tg.main > div:nth-child(3), .tg.main > div:nth-child(4), .tg.main .tb { display:none; }
   .set { grid-template-columns:1fr; }
   .kv { grid-template-columns:1fr; }
   .kv > span:nth-child(odd) { margin-top:6px; }
@@ -191,18 +214,40 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
  <section class="panel">
   <div class="field"><span class="lab">Flow</span><div class="input">flows/edge-baseline/edge-baseline.flow.yaml</div></div>
   <div class="field"><span class="lab">Image</span><div class="input">Edge EE (registry.example.com/net/edge-ee:2026.11)</div></div>
-  <div class="field" style="position:relative"><span class="lab">Worker tags</span>
-   <div class="input"><span class="chip">site-a &times;</span> <span class="faint">zo|</span></div>
-   <div class="dd" style="top:58px;left:0" role="listbox" aria-label="Tags">
-    <div class="hi"><span>zone-dmz</span><span class="faint">1 worker, update needed</span></div>
+  <h3 style="margin:14px 0 2px">Where runs go</h3>
+  <span class="help">In order. A run moves to the next target when the one before it meets a condition for the wait. Targets it reached may still take it.</span>
+  <div class="tgs">
+   <div class="tg main">
+    <span class="tn">1</span>
+    <div><div class="tl">Main</div><div class="input"><span class="faint">Worker</span> dc-east-1</div></div>
+    <div><div class="tl">When</div><div class="faint" style="padding:5px 0">First</div></div>
+    <div><div class="tl">Wait</div><div class="faint" style="padding:5px 0">&ndash;</div></div>
+    <div class="tb"></div>
    </div>
-   <span class="help" style="margin-top:34px">Runs on a worker with every tag. Empty: the default tags (<code>server</code>).</span>
+   <div class="tg">
+    <span class="tn">2</span>
+    <div><div class="tl">Fallback</div><div class="input"><span class="faint">Tags</span> <span class="chip">site-a</span></div><div class="src">dc-east-1, dc-east-2</div></div>
+    <div><div class="tl">When dc-east-1 is</div><div class="conds"><span class="cond on">offline</span><span class="cond on">busy</span><span class="cond">draining</span><span class="cond">update needed</span></div></div>
+    <div><div class="tl">For</div><span class="input sm" style="width:46px">5</span> min</div>
+    <div class="tb"><button type="button" class="btn q" aria-label="Move up" title="Move up">&uarr;</button><button type="button" class="btn q" aria-label="Remove target" title="Remove target">&times;</button></div>
+   </div>
+   <div class="tg">
+    <span class="tn">3</span>
+    <div><div class="tl">Fallback</div><div class="input"><span class="faint">Worker</span> dc-west-1</div></div>
+    <div><div class="tl">When <code>site-a</code> is</div><div class="conds"><span class="cond on">offline</span><span class="cond">busy</span><span class="cond">draining</span><span class="cond">update needed</span></div></div>
+    <div><div class="tl">For</div><span class="input sm" style="width:46px">10</span> min</div>
+    <div class="tb"><button type="button" class="btn q" aria-label="Move up" title="Move up">&uarr;</button><button type="button" class="btn q" aria-label="Remove target" title="Remove target">&times;</button></div>
+   </div>
+   <div class="tg last">
+    <span class="tn">&infin;</span>
+    <div><div class="tl">Last resort</div><div class="input fixed"><span class="faint">Worker</span> server</div><div class="src">From the server's settings</div></div>
+    <div><div class="tl">When dc-west-1 is</div><div class="conds"><span class="cond on">offline</span></div></div>
+    <div><div class="tl">For</div><span class="faint">5 min</span></div>
+    <div class="tb"><span class="seg"><span class="on">Server's</span><span>None</span></span></div>
+   </div>
   </div>
-  <div class="row" style="gap:12px;align-items:flex-start">
-   <div class="field" style="flex:1;min-width:180px"><span class="lab">Fallback tags</span><div class="input faint">server (the server's setting)</div><span class="help">Used when no worker tagged <code>site-a</code> is online. <a href="./">No fallback</a></span></div>
-   <div class="field" style="width:170px"><span class="lab">Wait before fallback</span><div class="input faint">5 minutes (setting)</div></div>
-  </div>
-  <div class="note info" style="margin-top:4px">Runs go to a worker tagged <code>site-a</code>: <b>dc-east-1</b> (online, 0 of 2 free) or <b>dc-east-2</b> (offline 6 minutes). If none is online for 5 minutes, they go to <code>server</code>, real runs included. Busy workers do not make it fall back.</div>
+  <div class="row" style="margin:6px 0 10px"><span class="btn">+ Add fallback</span><span class="help">Up to 4. A new one: offline only, 5 minutes.</span></div>
+  <div class="note info">Runs go to <b>dc-east-1</b> (online, 0 of 2 free). If it is offline or busy for 5 minutes: a worker tagged <code>site-a</code>. If those are offline for 10 minutes: <b>dc-west-1</b>. Then <code>server</code>. Real runs too.</div>
   <div class="field" style="margin-top:12px"><span class="lab">Scenarios</span>
    <div class="row" style="gap:8px"><span class="input" style="min-height:16px;width:16px;padding:0;background:var(--accent)"></span> Real runs need passing scenarios</div>
    <span class="help">A real launch is refused unless the commit's scenarios passed in Ansible. Now: <b style="color:var(--ok)">passed 5 of 5</b> at a1b2c3d. Check runs are not affected.</span>
@@ -211,12 +256,14 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
  </section>
  <section class="panel">
   <h2>Workers for network</h2>
-  <table><thead><tr><th>Tag</th><th>Workers</th></tr></thead><tbody>
-   <tr><td><span class="chip">server</span></td><td>server (built in), online</td></tr>
-   <tr><td><span class="chip">site-a</span></td><td>dc-east-1 online, dc-east-2 offline</td></tr>
-   <tr><td><span class="chip">zone-dmz</span></td><td>dmz-1, update needed</td></tr>
+  <table class="stack"><thead><tr><th>Worker</th><th>Tags</th><th>Now</th></tr></thead><tbody>
+   <tr><td>server <span class="faint">built in</span></td><td><span class="chip">server</span></td><td><span class="st on">3 of 4 free</span></td></tr>
+   <tr><td>dc-east-1</td><td><span class="chip">site-a</span></td><td><span class="st on">0 of 2 free</span></td></tr>
+   <tr><td>dc-east-2</td><td><span class="chip">site-a</span></td><td><span class="st off">offline 6 min</span></td></tr>
+   <tr><td>dc-west-1</td><td><span class="chip">site-b</span></td><td><span class="st on">2 of 2 free</span></td></tr>
+   <tr><td>dmz-1</td><td><span class="chip">zone-dmz</span></td><td><span class="st warn">update needed</span></td></tr>
   </tbody></table>
-  <p class="help">Only the tags of workers that may run this workspace are offered. A tag no worker has is refused when you save.</p>
+  <p class="help">Only workers that may run this workspace are offered. A target no worker matches is saved with a warning.</p>
  </section>
 </div>
 </main>

@@ -159,7 +159,30 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 .dd { position:absolute; background:var(--panel); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow); padding:4px; min-width:260px; font-size:13px; z-index:3; }
 .dd div { padding:5px 10px; border-radius:5px; display:flex; justify-content:space-between; gap:12px; }
 .dd div.hi { background:var(--raised); outline:1px solid var(--accent); }
+.tgs { margin:6px 0 0; }
+.tg { display:grid; grid-template-columns:24px minmax(140px,1.1fr) minmax(170px,1.5fr) 84px auto; gap:6px 12px; align-items:start; padding:9px 0; border-bottom:1px solid var(--line); }
+.tg.last { border-bottom:0; background:transparent; }
+.tg .tn { font-weight:600; color:var(--muted); padding-top:24px; text-align:center; }
+.tg .tl { font-size:11.5px; color:var(--muted); margin-bottom:3px; }
+.tg .tb { display:flex; gap:4px; padding-top:20px; justify-content:flex-end; }
+.tg .tb .btn { padding:2px 8px; }
+.conds { display:flex; flex-wrap:wrap; gap:4px; }
+.cond { border:1px solid var(--border); border-radius:12px; padding:1px 8px; font-size:12px; color:var(--muted); white-space:nowrap; }
+.cond.on { border-color:var(--accent); background:var(--raised); color:inherit; }
+.cond.on::before { content:"\2713 "; color:var(--accent); }
+.seg { display:inline-flex; border:1px solid var(--border); border-radius:6px; overflow:hidden; font-size:12px; }
+.seg span { padding:2px 8px; }
+.seg span.on { background:var(--raised); outline:1px solid var(--accent); }
+.path { display:inline-flex; flex-wrap:wrap; gap:3px; align-items:center; font-size:12.5px; }
+.path .r { font-weight:600; border-bottom:2px solid var(--accent); }
+.path .x { color:var(--faint); }
 @media (max-width: 760px) {
+  .tg { grid-template-columns:24px minmax(0,1fr) auto; }
+  .tg > div:nth-child(2) { grid-column:2 / 4; }
+  .tg > div:nth-child(3), .tg > div:nth-child(4) { grid-column:2 / 4; }
+  .tg .tb { grid-column:2 / 4; grid-row:auto; padding-top:0; justify-content:flex-start; }
+  .tg .tn { padding-top:20px; }
+  .tg.main > div:nth-child(3), .tg.main > div:nth-child(4), .tg.main .tb { display:none; }
   .set { grid-template-columns:1fr; }
   .kv { grid-template-columns:1fr; }
   .kv > span:nth-child(odd) { margin-top:6px; }
@@ -191,20 +214,21 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
  <span class="w"><span class="st on">server</span><span class="slots"><i class="u"></i><i></i><i></i><i></i></span>3 free</span>
  <span class="w"><span class="st on">dc-east-1</span><span class="slots"><i class="u"></i><i class="u"></i></span>full</span>
  <span class="w"><span class="st off">dc-east-2</span>offline 6 min</span>
+ <span class="w"><span class="st on">dc-west-1</span><span class="slots"><i class="u"></i><i class="u"></i></span>full</span>
  <span class="w"><span class="st warn">dmz-1</span>update needed</span>
 </div>
 <section class="panel" style="padding:4px 6px">
 <table class="stack">
-<thead><tr><th>Run</th><th>Flow and configuration</th><th>Tags</th><th>Waits</th><th>Why it waits</th><th></th></tr></thead>
+<thead><tr><th>Run</th><th>Flow and configuration</th><th>Where it may go</th><th>Waits</th><th>Why it waits</th><th></th></tr></thead>
 <tbody>
-<tr><td><a href="./">#413</a> <span class="badge">Real</span></td><td>Edge VLAN change<div class="help">Edge VLAN change &middot; Dana Whitfield</div></td><td><span class="chip">site-a</span></td><td>4 min</td><td>Waiting for a slot: dc-east-1 runs 2 of 2; dc-east-2 is offline. No fallback while dc-east-1 is online.</td><td><span class="btn q">Stop</span></td></tr>
-<tr><td><a href="./">#88</a> <span class="badge">Real</span></td><td>Firewall rules<div class="help">FW push &middot; schedule Nightly</div></td><td><span class="chip">zone-dmz</span></td><td>12 min</td><td>No worker tagged <code>zone-dmz</code> can take it: dmz-1 needs an update to 1.4.1. FW push has no fallback. Fails after 120 min.</td><td><span class="btn q">Stop</span></td></tr>
-<tr><td><a href="./">#416</a> <span class="badge">Real</span></td><td>Branch VLAN change<div class="help">Branch VLAN &middot; Sam Okafor</div></td><td><span class="chip">site-b</span> &rarr; <span class="chip">server</span></td><td>7 min</td><td>Fell back to <code>server</code> after 5 min: no worker tagged <code>site-b</code> was online (lab-1 draining). Waiting for a slot.</td><td><span class="btn q">Stop</span></td></tr>
-<tr><td><a href="./">#414</a> <span class="badge check">Check</span></td><td>Core backup<div class="help">Core backup (check) &middot; Sam Okafor</div></td><td><span class="chip">server</span></td><td>1 min</td><td>The project network/core runs 1 of 1 at once.</td><td><span class="btn q">Stop</span></td></tr>
-<tr><td><a href="./">#415</a> <span class="badge check">Check</span></td><td>Edge baseline<div class="help">Edge lab (check) &middot; Sam Okafor</div></td><td><span class="chip">lab</span></td><td>30 s</td><td>Lab EE is built on the server only: push it to a registry, or run it on <code>server</code>.</td><td><span class="btn q">Stop</span></td></tr>
+<tr><td><a href="./">#413</a> <span class="badge">Real</span></td><td>Edge VLAN change<div class="help">Edge baseline (real) &middot; Dana Whitfield</div></td><td><span class="path"><span class="r">dc-east-1</span><span class="x">&rarr;</span><span class="chip">site-a</span><span class="x">&rarr;</span>dc-west-1<span class="x">&rarr;</span>server</span></td><td>2 min</td><td>Waiting for a slot: dc-east-1 runs 2 of 2. Moves to <code>site-a</code> in 3 min if it stays busy.</td><td><span class="btn q">Stop</span></td></tr>
+<tr><td><a href="./">#416</a> <span class="badge">Real</span></td><td>Edge VLAN change<div class="help">Edge baseline (real) &middot; Sam Okafor</div></td><td><span class="path">dc-east-1<span class="x">&rarr;</span><span class="chip">site-a</span><span class="x">&rarr;</span><span class="r">dc-west-1</span><span class="x">&rarr;</span>server</span></td><td>17 min</td><td>Moved to <code>site-a</code> after 5 min (dc-east-1 offline), then to dc-west-1 after 10 min (no worker tagged <code>site-a</code> online). Waiting for a slot; dc-east-1 or <code>site-a</code> may still take it.</td><td><span class="btn q">Stop</span></td></tr>
+<tr><td><a href="./">#88</a> <span class="badge">Real</span></td><td>Firewall rules<div class="help">FW push &middot; schedule Nightly</div></td><td><span class="path"><span class="r"><span class="chip">zone-dmz</span></span></span></td><td>12 min</td><td>No worker tagged <code>zone-dmz</code> can take it: dmz-1 needs an update to 1.4.1. FW push has no fallback and no last resort. Fails after 120 min.</td><td><span class="btn q">Stop</span></td></tr>
+<tr><td><a href="./">#414</a> <span class="badge check">Check</span></td><td>Core backup<div class="help">Core backup (check) &middot; Sam Okafor</div></td><td><span class="path"><span class="r"><span class="chip">server</span></span></span></td><td>1 min</td><td>The project network/core runs 1 of 1 at once. This does not move it.</td><td><span class="btn q">Stop</span></td></tr>
+<tr><td><a href="./">#415</a> <span class="badge check">Check</span></td><td>Edge baseline<div class="help">Edge lab (check) &middot; Sam Okafor</div></td><td><span class="path"><span class="r"><span class="chip">lab</span></span><span class="x">&rarr;</span>server</span></td><td>1 min</td><td>Lab EE is built on the server only, so no worker tagged <code>lab</code> can run it. Moves to <code>server</code> in 4 min.</td><td><span class="btn q">Stop</span></td></tr>
 </tbody></table>
 </section>
-<p class="help">Oldest first. A run nobody can take does not hold back the ones behind it.</p>
+<p class="help">Oldest first. A run nobody can take does not hold back the ones behind it. The underlined target is the one reached; a run moves on only as its configuration says.</p>
 </main>
 </div>
 </div>
