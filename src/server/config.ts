@@ -96,6 +96,13 @@ export interface Config {
   lastResort?: string;
   lastResortWhen?: LastResortCondition[];
   lastResortWaitMinutes?: number;
+  /**
+   * AFS-330 (ADR-0041 §2): the main target of a launch configuration that names none
+   * (AFS_DEFAULT_WORKER_TAGS, default `server`), and how long a run waits for a worker before it
+   * fails (AFS_QUEUE_WAIT_MINUTES, default 60).
+   */
+  defaultWorkerTags?: string[];
+  queueWaitMinutes?: number;
 }
 
 export const LAST_RESORT_CONDITIONS = ['offline', 'busy', 'draining', 'update-needed'] as const;
@@ -322,6 +329,28 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const lastResortWaitMinutes = Number(waitText);
   if (!/^\d+$/.test(waitText) || lastResortWaitMinutes > 1440)
     problems.push(`AFS_LAST_RESORT_WAIT_MINUTES is "${waitText}": minutes, from 0 to 1440`);
+  // AFS-330: where runs of a configuration with no targets go, and how long any run may wait.
+  const defaultTagsText = (text('AFS_DEFAULT_WORKER_TAGS') ?? 'server').toLowerCase();
+  const defaultWorkerTags = [
+    ...new Set(
+      defaultTagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (
+    !defaultWorkerTags.length ||
+    defaultWorkerTags.length > 16 ||
+    !defaultWorkerTags.every((t) => /^[a-z0-9][a-z0-9._:-]{0,39}$/.test(t))
+  )
+    problems.push(
+      `AFS_DEFAULT_WORKER_TAGS is "${defaultTagsText}": 1 to 16 lower-case tags, separated by commas`,
+    );
+  const queueWaitText = text('AFS_QUEUE_WAIT_MINUTES') ?? '60';
+  const queueWaitMinutes = Number(queueWaitText);
+  if (!/^\d+$/.test(queueWaitText) || queueWaitMinutes < 1 || queueWaitMinutes > 10_080)
+    problems.push(`AFS_QUEUE_WAIT_MINUTES is "${queueWaitText}": minutes, from 1 to 10080`);
 
   if (problems.length) throw new ConfigError(problems);
   return {
@@ -367,6 +396,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       : lastResort,
     lastResortWhen: lastResortWhen as LastResortCondition[],
     lastResortWaitMinutes,
+    defaultWorkerTags,
+    queueWaitMinutes,
   };
 }
 

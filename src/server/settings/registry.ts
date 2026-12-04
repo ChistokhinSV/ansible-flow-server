@@ -218,6 +218,30 @@ const DEFS: Def[] = [
     default: '5',
     field: 'lastResortWaitMinutes',
   },
+  // AFS-330 (ADR-0041 §2): the queue's own settings.
+  {
+    name: 'AFS_DEFAULT_WORKER_TAGS',
+    label: 'Default worker tags',
+    group: 'Workers and queue',
+    help: 'Where runs of a launch configuration that names no targets go: workers with all these tags.',
+    kind: 'now',
+    type: 'list',
+    default: 'server',
+    get: (c) => c.defaultWorkerTags?.join(','),
+    set: fields('defaultWorkerTags'),
+  },
+  {
+    name: 'AFS_QUEUE_WAIT_MINUTES',
+    label: 'Queue wait',
+    group: 'Workers and queue',
+    help: 'How long a run waits for a worker, over all its targets, before it fails.',
+    kind: 'now',
+    ...minutes,
+    min: 1,
+    max: 10_080,
+    default: '60',
+    field: 'queueWaitMinutes',
+  },
   // Retention
   {
     name: 'AFS_RUNS_KEEP_DAYS',

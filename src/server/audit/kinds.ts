@@ -156,6 +156,8 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'worker.resume': 'resumed a worker',
   'worker.revoke': 'revoked a worker',
   'worker.token-rotate': "rotated a worker's token",
+  // AFS-330: the queue moved a run to its next target (the server is the actor).
+  'run.fallback': 'moved a run to its next target',
 };
 
 /**

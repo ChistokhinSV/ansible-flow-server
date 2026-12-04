@@ -1619,6 +1619,22 @@ export const ROUTES: Record<string, RouteDoc> = {
     "Every 15 s, with the worker token as a bearer: its free slots, the jobs it holds, its images (at most 200), free disk, version and engine. The answer says whether to drain, carries a new token at rotation, and the server's version (a worker of another version takes no job)",
     json(ANSWERS.workerHeartbeat),
   ),
+  // AFS-330 (ADR-0041 §2, §6): the queue view, and where a configuration's runs may go.
+  'GET /api/v1/queue': S(
+    'Runs',
+    'signed in',
+    'self',
+  )(
+    'The queued runs you may see, oldest first: each with its targets (the reached ones marked) and why it waits, in words; administrators also get the workers with their free slots',
+    json(ANSWERS.queue),
+  ),
+  'GET /api/v1/worker-targets': S('Workers', 'rw on the workspace', {
+    projectQuery: 'project',
+    workspaceQuery: 'workspace',
+  })(
+    "What a launch configuration's targets are chosen from (`workspace`: its id or key): the workers that may run the workspace's jobs with their tags, state and free slots, the tags in use with how many workers are online, the default worker tags and the server's last resort",
+    json(ANSWERS.workerTargets),
+  ),
   // AFS-53: event streaming to syslog and OpenTelemetry.
   'GET /api/v1/admin/streams': S(
     'Event streaming',

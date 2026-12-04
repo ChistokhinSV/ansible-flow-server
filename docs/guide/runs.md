@@ -25,6 +25,36 @@ the project's **Overview** (**Add a launch configuration**).
 | **Inputs**          | Default values for the flow's inputs (secret-looking inputs are typed at launch, never saved)          |
 | **Credentials**     | Workspace [credentials](credentials.md) mounted for the run (SSH, login, become, vault, env, registry) |
 | **Notify**          | Users or groups [notified](notifications.md) when a run fails or whenever it ends                      |
+| **Targets**         | Where runs go: a main target and up to four fallbacks (see [Where runs go](#where-runs-go))            |
+
+### Where runs go
+
+Through the API (`targets` when creating or changing a configuration), a configuration names a
+**main target** and up to four **fallbacks**. Each target is one [worker](workers.md) (by name) or a
+set of worker tags (any worker that has all of them). A fallback says when it is used: when the
+target before it is `offline` (the default), `busy`, `draining` or `update-needed` for its wait
+(`waitMinutes`, 5 unless set) without a break.
+
+```json
+{
+  "targets": [
+    { "tags": ["dc-east"] },
+    { "worker": "sw-edge-01", "when": ["offline", "busy"], "waitMinutes": 10 }
+  ]
+}
+```
+
+- A run moves one target at a time and never back; the targets it reached stay open to it, so a
+  slot freed on the main target still takes it.
+- The server's **last resort** (`AFS_LAST_RESORT`, see [Configuration](configuration.md)) is added
+  after the last target, unless the configuration sets `"lastResort": "none"`.
+- A configuration without targets runs on the server's built-in worker, as before workers.
+- A launch is refused (`422`) when no target, the last resort included, has a registered worker
+  that may run the workspace.
+- `GET /api/v1/worker-targets?workspace=<key>` (`rw` on the workspace) lists the workers and tags
+  to choose from, with the default tags and the last resort.
+
+> The launch configuration's page does not show targets yet: set them through the API.
 
 ### Launching a run
 
@@ -51,8 +81,21 @@ Open a launch configuration's **Launch** tab (or click **Run** directly on a flo
 
 ![A run on the workbench: Details on the left, canvas in the middle, Terminal below](images/run.png)
 
-Queued runs execute up to `AFS_MAX_RUNS` (default `4`) across the server and
+Queued runs execute up to `AFS_MAX_RUNS` (default `4`) on the server's built-in worker and
 `AFS_MAX_RUNS_PER_PROJECT` (`1`) per project.
+
+`GET /api/v1/queue` lists the queued runs you may see, oldest first, with their targets, the one
+reached, and why each waits, such as:
+
+- `dc-east-1 is offline; moves to server in 3 minutes if it stays offline`
+- `waiting for a slot: dc-east-1 runs 2 of 2`
+- `the project network runs 1 of 1 at once (AFS_MAX_RUNS_PER_PROJECT)`
+- `network-ee is built on the server only: push it to a registry`
+
+Administrators also get each worker's slots in use and free. A run records the worker it ran on
+(`ranOn`) and each move to a fallback (`moves`); the [audit log](audit.md) records the moves as
+`run.fallback`. Once a remote worker is registered, a run no target took within the queue wait
+(`AFS_QUEUE_WAIT_MINUTES`, 60 minutes) fails, naming the targets and how each stood.
 
 | State                              | Meaning                                                                                                                              |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |

@@ -18,6 +18,7 @@ import type { FlowError } from '../flowErrors';
 import { type Git, GitError, refProblem } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
+import type { RunQueue } from '../runs/queue';
 import { flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 
 /** What a launch may say beyond its configuration. */
@@ -137,6 +138,11 @@ export interface PrepareDeps {
   db: Kysely<Schema>;
   git: Git;
   sync: ProjectSync;
+  /**
+   * AFS-330: with the queue, a launch no target of whose configuration has a registered worker
+   * that may run the workspace is refused (ADR-0041 §2, "No match at launch").
+   */
+  queue?: Pick<RunQueue, 'targetProblem'>;
 }
 
 /** How far `stepsOf` lists: enough to see what a run does, short enough to read beside a form. */
@@ -295,6 +301,8 @@ export async function prepareLaunch(
         message: 'A credential of this configuration is gone',
       });
   }
+  const nowhere = await deps.queue?.targetProblem(config.id, project.workspace);
+  if (nowhere) problems.push({ field: 'targets', message: nowhere });
   if (problems.length || 'error' in read) return { ok: false, problems, form };
 
   return {

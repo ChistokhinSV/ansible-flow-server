@@ -325,18 +325,45 @@ export async function startServer(
     else log.info({ key: masterKey.id, from: masterKey.source }, 'Master key ready');
     const db = database.db;
     // AFS-200: getters, here and below: a setting changed in the pages applies from the next use.
-    const runs = new RunQueue(db, database.kind, masterKey, {
-      get maxRuns() {
-        return config.maxRuns;
+    const runs = new RunQueue(
+      db,
+      database.kind,
+      masterKey,
+      {
+        get maxRuns() {
+          return config.maxRuns;
+        },
+        get perProject() {
+          return config.maxRunsPerProject;
+        },
       },
-      get perProject() {
-        return config.maxRunsPerProject;
+      // AFS-330: where runs go (ADR-0041 §2), from the settings as they are at each claim and tick.
+      {
+        version: meta.version,
+        get defaultTags() {
+          return config.defaultWorkerTags;
+        },
+        get lastResort() {
+          return config.lastResort;
+        },
+        get lastResortWhen() {
+          return config.lastResortWhen;
+        },
+        get lastResortWaitMinutes() {
+          return config.lastResortWaitMinutes;
+        },
+        get queueWaitMinutes() {
+          return config.queueWaitMinutes;
+        },
       },
-    });
-    // AFS-328: the workers; the built-in one has AFS_MAX_RUNS slots.
+    );
+    // AFS-328: the workers; the built-in one has AFS_MAX_RUNS slots. AFS-330: read where used, so
+    // a change on the Settings page reaches its slots at once, as it reaches the queue.
     const workers = new WorkerRegistry(db, {
       version: meta.version,
-      builtInSlots: config.maxRuns,
+      get builtInSlots() {
+        return config.maxRuns;
+      },
     });
     await workers.ensureBuiltIn();
     // AFS-29: what happens is told by email and webhook, from an outbox in the database.
@@ -429,6 +456,14 @@ export async function startServer(
             log.warn(n, 'Runs whose worker stopped answering');
         },
         (e) => log.error({ err: e }, 'Looking for runs whose worker went away failed'),
+      );
+      // AFS-330: queued runs move along their targets, or fail after the queue wait.
+      void runs.advance().then(
+        (n) => {
+          if (n.moved) log.info({ runs: n.moved }, 'Runs moved to their next target');
+          if (n.failed) log.warn({ runs: n.failed }, 'Runs no target took within the queue wait');
+        },
+        (e) => log.error({ err: e }, 'Moving queued runs along their targets failed'),
       );
     }, 15_000);
     leases.unref();

@@ -261,6 +261,42 @@ const SAVED_FILES = {
 };
 
 /** Resources other answers add to. */
+// AFS-330 (ADR-0041 §2): where runs go.
+const condition = of('offline', 'busy', 'draining', 'update-needed');
+const TARGET_RULE = {
+  when: { ...listOf(condition), description: 'A fallback: the conditions of the target before it' },
+  waitMinutes: { ...int, description: 'A fallback: how long a condition holds before the move' },
+};
+const RUN_TARGET = obj(
+  {},
+  {
+    worker: { ...str, description: 'A worker, by id' },
+    name: { ...str, description: "The worker's name at launch" },
+    tags: { ...strings, description: 'Every worker with all these tags' },
+    ...TARGET_RULE,
+    lastResort: { const: true },
+  },
+  'A target of a run: a worker or a set of tags',
+);
+const MOVE = obj(
+  { from: int, to: int, condition, minutes: int, at: time },
+  {},
+  'A run moved to its next target: from and to (indexes), the condition that held, for how long',
+);
+const TARGET_WORKER = obj(
+  {
+    id: str,
+    name: str,
+    builtIn: bool,
+    tags: strings,
+    state: of('online', 'offline', 'draining', 'update-needed'),
+    slots: int,
+    free: int,
+  },
+  {},
+  'A worker, with its free slots',
+);
+
 const BASES = {
   TokenInfo: obj(
     {
@@ -518,6 +554,15 @@ export const SCHEMAS = {
         ...of('step', 'continue', 'pause', 'stop', 'retry'),
         description: 'The command just sent',
       },
+      workerTargets: {
+        ...listOf(RUN_TARGET),
+        description:
+          'Where it may go, as launched: the main target, the fallbacks, the last resort',
+      },
+      targetReached: { ...int, description: 'The index of the target it reached' },
+      targetReachedAt: time,
+      moves: listOf(MOVE),
+      ranOn: { ...obj({ id: str, name: str }), description: 'The worker that took it last' },
     },
     'A run of a flow',
   ),
@@ -728,6 +773,21 @@ export const SCHEMAS = {
       credentialNames: strings,
       environmentInfo: obj({ name: str }, { image: str, why: str }),
       flowGone: str,
+      targets: {
+        ...listOf(
+          obj(
+            {},
+            {
+              worker: { ...str, description: 'A worker, by id' },
+              workerName: { ...str, description: 'Its name now (absent: removed)' },
+              tags: strings,
+              ...TARGET_RULE,
+            },
+          ),
+        ),
+        description: 'Where its runs go: the main target, then up to four fallbacks',
+      },
+      lastResort: { const: 'none', description: "Its runs never go to the server's last resort" },
     },
     'A launch configuration: a flow of a project with what its runs start with',
   ),
@@ -1907,6 +1967,38 @@ export const ANSWERS = {
     { checked: int, disabled: int, message: str },
     {},
     'The people of the directory checked',
+  ),
+  // AFS-330: the queue view, and what a configuration's targets are chosen from.
+  queue: obj(
+    {
+      runs: listOf(
+        obj(
+          {
+            run: ref('Run'),
+            targets: listOf({
+              ...RUN_TARGET,
+              required: ['reached'],
+              properties: { ...(RUN_TARGET.properties as object), reached: bool },
+            }),
+            reached: int,
+            reason: { ...str, description: 'Why it waits, in words' },
+            waitingSince: time,
+          },
+          {},
+        ),
+      ),
+    },
+    { workers: { ...listOf(TARGET_WORKER), description: 'For administrators' } },
+    'The queued runs you may see, oldest first',
+  ),
+  workerTargets: obj(
+    {
+      workers: listOf(TARGET_WORKER),
+      tags: listOf(obj({ tag: str, workers: int, online: int })),
+      defaultTags: strings,
+    },
+    { lastResort: obj({ target: RUN_TARGET, label: str }) },
+    "The workers that may run the workspace's jobs, the tags in use, the defaults",
   ),
   certificateHistory: listOf(
     obj(
