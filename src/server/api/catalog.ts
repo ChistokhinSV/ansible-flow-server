@@ -7,6 +7,7 @@ import type { Kysely } from 'kysely';
 import { accessOf, atLeast, type Level } from '../access/grants';
 import { READS } from '../audit/routes';
 import type { Schema } from '../db/schema';
+import { type McpToolDoc, mcpTools } from '../mcp/routes';
 import { serverMeta } from '../meta';
 import { ANSWERS, type Answer, EMPTY, EVENTS, json, list, one, SCHEMAS } from './schemas';
 
@@ -124,13 +125,21 @@ export const ROUTES: Record<string, RouteDoc> = {
     'anyone',
     'anyone',
   )('What the server is: name, version, API', one('Meta')),
-  'GET /api/v1/openapi.json': S('Server', 'anyone', 'anyone')('This API as an OpenAPI document'),
-  'GET /api/v1/setup': S('Server', 'anyone', 'anyone')('Whether the first administrator is needed'),
+  'GET /api/v1/openapi.json': S(
+    'Server',
+    'anyone',
+    'anyone',
+  )('This API as an OpenAPI document', json(ANSWERS.openApi)),
+  'GET /api/v1/setup': S(
+    'Server',
+    'anyone',
+    'anyone',
+  )('Whether the first administrator is needed', json(ANSWERS.setupNeeded)),
   'POST /api/v1/setup': S(
     'Server',
     'anyone',
     'anyone',
-  )('Make the first administrator with the setup code from the log'),
+  )('Make the first administrator with the setup code from the log', one('User', 201)),
 
   'POST /api/v1/session': S(
     'Session',
@@ -150,7 +159,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Session',
     'session',
     'self',
-  )('Change your own name and email address; a webhook only as an administrator'),
+  )('Change your own name and email address; a webhook only as an administrator', one('User')),
   'PUT /api/v1/session/password': S(
     'Session',
     'session',
@@ -162,6 +171,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'self',
   )(
     'Your own access, workspace by workspace (level, flows of your own, approves, through), and the administrators who give access',
+    json(ANSWERS.myAccess),
   ),
 
   'GET /api/v1/tokens': S('Tokens', 'signed in', 'self')('Your access tokens', list('TokenInfo')),
@@ -232,12 +242,16 @@ export const ROUTES: Record<string, RouteDoc> = {
     'server',
   )(
     'What one person reaches, workspace by workspace: level, flows of their own, approves, through; `admin` for an administrator',
+    one('UserReach'),
   ),
   'GET /api/v1/groups/:id/grants': S(
     'People',
     'administrators',
     'server',
-  )('The grants that name a group, in every workspace: workspace, level, the flow when on one'),
+  )(
+    'The grants that name a group, in every workspace: workspace, level, the flow when on one',
+    json(ANSWERS.groupGrants),
+  ),
   'GET /api/v1/groups/:id/action-grants': S(
     'People',
     'administrators',
@@ -280,7 +294,10 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Projects',
     'administrators',
     W,
-  )("Read a repository's address before a project mirrors it: whether it answers, its branches"),
+  )(
+    "Read a repository's address before a project mirrors it: whether it answers, its branches",
+    json(ANSWERS.repositoryCheck),
+  ),
   'GET /api/v1/projects/:id': S(
     'Projects',
     'signed in',
@@ -296,51 +313,72 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     P,
   )('Delete a project (refused while runs go)', EMPTY),
-  'POST /api/v1/projects/:id/sync': S('Projects', 'administrators', P)('Look at the source now'),
+  'POST /api/v1/projects/:id/sync': S(
+    'Projects',
+    'administrators',
+    P,
+  )('Look at the source now', one('Project')),
   'GET /api/v1/projects/:id/host-key': S(
     'Projects',
     'signed in',
     P,
-  )("The SSH host key the server trusts for the project's ssh source (fingerprints)"),
+  )(
+    "The SSH host key the server trusts for the project's ssh source (fingerprints)",
+    json(ANSWERS.hostKey),
+  ),
   'POST /api/v1/projects/:id/host-key/forget': S(
     'Projects',
     'administrators',
     P,
   )(
     'Forget the trusted host key of the ssh source (after a change you expected) and look again: the key found is trusted',
+    one('Project'),
   ),
   'GET /api/v1/samples': S(
     'Projects',
     'signed in',
     'server',
-  )('The sample projects a hosted project can start from'),
+  )('The sample projects a hosted project can start from', json(ANSWERS.samples)),
   'POST /api/v1/projects/:id/start': S(
     'Projects',
     'signed in',
     P,
-  )('The first commit of a hosted project with none: {"sample"}, or a zip or tar.gz as the body'),
+  )(
+    'The first commit of a hosted project with none: {"sample"}, or a zip or tar.gz as the body',
+    one('Project', 201),
+  ),
   'GET /api/v1/projects/:id/branches': S(
     'Projects',
     'signed in',
     P,
   )(
     "A project's branches: names, and each with its newest commit, commits not on the project's branch and the launch configurations that run it",
+    json(ANSWERS.branches),
   ),
   'POST /api/v1/projects/:id/branches': S(
     'Projects',
     'signed in',
     P,
-  )('Make a branch from a branch or a commit (at the source first for a project with one)'),
+  )(
+    'Make a branch from a branch or a commit (at the source first for a project with one)',
+    json(ANSWERS.branchChanged, 201),
+  ),
   'DELETE /api/v1/projects/:id/branches': S(
     'Projects',
     'signed in',
     P,
-  )("Delete a branch (?name=, ?force=true for one with commits not on the project's branch)"),
+  )(
+    "Delete a branch (?name=, ?force=true for one with commits not on the project's branch)",
+    json(ANSWERS.branchChanged),
+  ),
   'GET /api/v1/projects/:id/pushes': S(
     'Projects',
     'signed in',
     P,
-  )('Pushes through the server, newest first: who, how (`kind`), the new commit and its message'),
+  )(
+    'Pushes through the server, newest first: who, how (`kind`), the new commit and its message',
+    list('Push'),
+  ),
   'GET /api/v1/projects/:id/flows': S(
     'Projects',
     'signed in',
@@ -360,7 +398,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     P,
   )(
     "The module catalog of a flow's image as the designer asks it while showing the flow (search, doc, names, status); 202 while it is first read",
-    json(ANSWERS.catalog),
+    { ...json(ANSWERS.catalog), also: 202 },
   ),
   'GET /api/v1/projects/:id/events': S(
     'Projects',
@@ -376,6 +414,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     P,
   )(
     "The flows that differ between `from` and the project's commit (or `to`): added, changed or removed, and who changed them",
+    json(ANSWERS.flowChanges),
   ),
   'GET /api/v1/projects/:id/flows/history': S(
     'Projects',
@@ -388,6 +427,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     P,
   )(
     "The commits of the project's branch (or ?branch=, or up to ?commit=), newest first: ?q= keeps those whose message, author, hash or changed files have its words; ?path= a flow's commits (its flow and scenarios files); `next` is the ?skip= of the next page",
+    json(ANSWERS.commits),
   ),
   'GET /api/v1/projects/:id/commits/:commit': S(
     'Projects',
@@ -395,6 +435,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     P,
   )(
     'One commit: author, time, message, and the files it changed (added, changed, removed or renamed from another path; flows with their title)',
+    json(ANSWERS.commit),
   ),
   'GET /api/v1/projects/:id/flows/commit': S(
     'Projects',
@@ -421,23 +462,34 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Files',
     'signed in',
     P,
-  )("The files of the project's branch (or ?branch=): path, size, program or link"),
+  )(
+    "The files of the project's branch (or ?branch=): path, size, program or link",
+    json(ANSWERS.files),
+  ),
   'GET /api/v1/projects/:id/files/content': S(
     'Files',
     'signed in',
     P,
-  )('A file at a commit: text as text/plain, anything else (or ?download=true) as a download'),
+  )('A file at a commit: text as text/plain, anything else (or ?download=true) as a download', {
+    text: 'text/plain',
+    description:
+      'The file as text; a file that is not text (or with download) comes as application/octet-stream',
+  }),
   'GET /api/v1/projects/:id/files/history': S(
     'Files',
     'signed in',
     P,
-  )('The commits that changed a file or folder up to a commit, newest first'),
+  )(
+    'The commits that changed a file or folder up to a commit, newest first',
+    json(ANSWERS.fileHistory),
+  ),
   'POST /api/v1/projects/:id/vars': S(
     'Files',
     'signed in',
     P,
   )(
     "Where a value comes from: the variables the repository defines at a commit (the inventory a run uses, or ansible.cfg's; group_vars and host_vars; the `roles` and the playbooks and task files (`files`) a flow runs), with file, line and precedence; never a secret value",
+    json(ANSWERS.varIndex),
   ),
   'POST /api/v1/projects/:id/files': S(
     'Files',
@@ -445,6 +497,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     P,
   )(
     'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base`. Configurations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`)',
+    { ...json(ANSWERS.filesSaved, 201), also: 200 },
   ),
   // AFS-225 (ADR-0040 §1): the inventory editor.
   'GET /api/v1/projects/:id/inventory': S(
@@ -453,6 +506,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     P,
   )(
     "The project's inventory at a commit (?commit=, default the branch's newest; ?inventory= another one than ansible.cfg names): its sources (and whether each can be changed here, else why), groups as a tree, hosts with their groups, variables with the file and line each is written at (values of vaulted and secret-looking names masked), problems, and `inventories`, the files to choose from; ?host= reads one host's variables of a large inventory",
+    json(ANSWERS.inventory),
   ),
   'POST /api/v1/projects/:id/inventory/changes': S(
     'Inventory',
@@ -460,6 +514,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     P,
   )(
     "Change the inventory: the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var with `where`, remove_var), all or none, at `base`, as one commit by you (`create` makes a new YAML inventory first). With `preview`: the diff per file (masked), the lines saying each change and the inventory as it would be; nothing is written. 409 when the branch changed the same files since `base`; 422 with the reason for an op that cannot be done (`choose`: the files a new group could go to)",
+    { ...json(ANSWERS.inventoryChanged, 201), also: 200 },
   ),
   // AFS-202 (ADR-0040 §2): Save to Library.
   'POST /api/v1/drafts/:id/save-to-library': S(
@@ -468,40 +523,46 @@ export const ROUTES: Record<string, RouteDoc> = {
     D,
   )(
     "Save a subflow of the draft (`node`: its id) to a library project (`library`: `<workspace>/<project>`, rw on its workspace) as the flow `flows/<key>/<key>.flow.yaml`: its inputs and outputs become the flow's, and steps that run this repository's playbooks or roles are drafts there. One commit by you in the library project; with `link` (the default), the draft's subflow becomes the library's copy, pinned to that version and commit (an edit of the draft, taken back with undo). With `preview`: the file, version, contract, needs and whether the key is taken; nothing is written. 409 when the key is taken and `replace` is not set (a replace makes the next version); 403 without rw on the library's workspace",
+    { ...json(ANSWERS.librarySaved, 201), also: 200 },
   ),
   'GET /api/v1/projects/:id/drafts': S(
     'Editing',
     'signed in',
     P,
-  )('The flows being edited in the pages, each with who has edited it'),
+  )('The flows being edited in the pages, each with who has edited it', list('Draft')),
   'POST /api/v1/projects/:id/drafts': S(
     'Editing',
     'signed in',
     P,
-  )("Open the flow's draft (`path`), made from the project's commit when there is none"),
+  )("Open the flow's draft (`path`), made from the project's commit when there is none", {
+    ...one('Draft', 201),
+    also: 200,
+  }),
   'GET /api/v1/drafts/:id': S(
     'Editing',
     'signed in',
     D,
-  )('A draft, and its flow as the designer shows it'),
+  )('A draft, and its flow as the designer shows it', json(ANSWERS.draftShown)),
   'GET /api/v1/drafts/:id/events': S(
     'Editing',
     'signed in',
     D,
   )(
     'A draft as it changes, as server-sent events: `draft`, `edit` (who, which steps and fields, the flow after), `people`, `saving` (send what is being typed, then answer `/flushed`), `saved`, `discarded`; `tab` names the page',
+    EVENTS('draft (the draft and its flow), edit, people, saving, saved, discarded'),
   ),
   'POST /api/v1/drafts/:id/commands': S(
     'Editing',
     'signed in',
     D,
-  )("One of the designer's commands, on the draft as it is now"),
+  )("One of the designer's commands, on the draft as it is now", json(ANSWERS.draftEdited)),
   'POST /api/v1/drafts/:id/undo': S(
     'Editing',
     'signed in',
     D,
   )(
     "Take back the caller's own last edit (`nothing` when there is none); refused when someone changed the same place since",
+    json(ANSWERS.draftUndone),
   ),
   'POST /api/v1/drafts/:id/redo': S(
     'Editing',
@@ -509,24 +570,36 @@ export const ROUTES: Record<string, RouteDoc> = {
     D,
   )(
     "Bring back what the caller's own last undo took, while they made no edit since (`nothing` when there is none); refused when someone changed the same place since",
+    json(ANSWERS.draftUndone),
   ),
-  'POST /api/v1/drafts/:id/tidy': S('Editing', 'signed in', D)('Lay out a level (`level`) again'),
+  'POST /api/v1/drafts/:id/tidy': S(
+    'Editing',
+    'signed in',
+    D,
+  )('Lay out a level (`level`) again', json(ANSWERS.draftEdited)),
   'POST /api/v1/drafts/:id/here': S(
     'Editing',
     'signed in',
     D,
-  )('Say the caller is in the draft, and which step they have selected (`node`)'),
+  )(
+    'Say the caller is in the draft, and which step they have selected (`node`)',
+    json(ANSWERS.draftPeople),
+  ),
   'POST /api/v1/drafts/:id/flushed': S(
     'Editing',
     'signed in',
     D,
-  )("Say a page sent what it was typing for a save (the `saving` event's `flush` and `stream`)"),
+  )(
+    "Say a page sent what it was typing for a save (the `saving` event's `flush` and `stream`)",
+    EMPTY,
+  ),
   'POST /api/v1/drafts/:id/save': S(
     'Editing',
     'signed in',
     D,
   )(
     "Save the draft as one commit on the project's branch (merged first when the branch moved; `choices` keeps the draft's or the branch's side per conflict, `force` the draft's side of the rest)",
+    json(ANSWERS.draftSaved),
   ),
   'DELETE /api/v1/drafts/:id': S(
     'Editing',
@@ -534,6 +607,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     D,
   )(
     "Discard the draft (the other pages send what they are typing first; `tab` names the caller's page); it can be brought back for 15 minutes",
+    EMPTY,
   ),
   'POST /api/v1/projects/:id/drafts/restore': S(
     'Editing',
@@ -541,6 +615,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     P,
   )(
     "Bring back a draft of the flow (`path`) discarded in the last 15 minutes (`draft`, its old id), as the flow's draft again with its edits and who made them; when the flow has a new draft, merged into it (`merged`; `kept` lists the places where the new draft's value stayed); asked again, it answers the draft it went to",
+    json(ANSWERS.draftRestored),
   ),
   'GET /api/v1/drafts/:id/summary': S(
     'Editing',
@@ -548,6 +623,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     D,
   )(
     "What the draft changes against the commit it began at, step by step (and notes and the flow's fields), with who changed each place, the steps moved on the canvas and by whom (`moves`) and the files Save adds (`files`); `changed` says whether there is anything to save",
+    json(ANSWERS.draftSummary),
   ),
   'POST /api/v1/drafts/:id/leave': S(
     'Editing',
@@ -555,50 +631,76 @@ export const ROUTES: Record<string, RouteDoc> = {
     D,
   )(
     "Say the caller's page (`tab`) left the draft; a draft that changes nothing, with nobody else in it, is dropped (`dropped`)",
+    json(ANSWERS.draftLeft),
   ),
   'GET /api/v1/drafts/:id/start-from': S(
     'Editing',
     'signed in',
     D,
-  )("What an empty flow can start from: samples, the repository's playbooks, AWX credentials"),
+  )(
+    "What an empty flow can start from: samples, the repository's playbooks, AWX credentials",
+    json(ANSWERS.startChoices),
+  ),
   'GET /api/v1/drafts/:id/start-from/awx': S(
     'Editing',
     'signed in',
     D,
-  )("An AWX credential's workflow and job templates (`credential`)"),
+  )("An AWX credential's workflow and job templates (`credential`)", json(ANSWERS.startAwx)),
   'POST /api/v1/drafts/:id/start-from': S(
     'Editing',
     'signed in',
     D,
-  )('An empty flow made from a sample, a playbook of the repository or an AWX template'),
+  )(
+    'An empty flow made from a sample, a playbook of the repository or an AWX template',
+    json(ANSWERS.started),
+  ),
   'POST /api/v1/drafts/:id/catalog': S(
     'Editing',
     'signed in',
     D,
   )(
     "The module catalog of the flow's image, as the designer asks it (search, doc, names, status, rebuild); 202 while it is first read",
+    { ...json(ANSWERS.catalog), also: 202 },
   ),
   'POST /api/v1/projects/:id/hook': S(
     'Projects',
     'administrators',
     P,
-  )('Make (or replace) the push hook token; shown once'),
-  'DELETE /api/v1/projects/:id/hook': S('Projects', 'administrators', P)('Remove the push hook'),
+  )('Make (or replace) the push hook token; shown once', json(ANSWERS.pushHook, 201)),
+  'DELETE /api/v1/projects/:id/hook': S(
+    'Projects',
+    'administrators',
+    P,
+  )('Remove the push hook', EMPTY),
   'POST /api/v1/hooks/projects/:id/push': S(
     'Projects',
     'push hook token',
     'anyone',
-  )('Called by the git host on a push: the server looks at the source'),
+  )('Called by the git host on a push: the server looks at the source', {
+    ...json(ANSWERS.hookHeard, 202),
+    also: 200,
+  }),
 
   'GET /git/:workspace/:repo/info/refs': S('Git', 'signed in', { gitWorkspace: 'workspace' })(
     'git smart HTTP: what the repository has (clone, fetch, push)',
+    {
+      text: 'application/x-git-upload-pack-advertisement',
+      description:
+        "git's smart HTTP: the refs (application/x-git-receive-pack-advertisement for a push)",
+    },
   ),
   'POST /git/:workspace/:repo/git-upload-pack': S('Git', 'signed in', {
     gitWorkspace: 'workspace',
-  })('git smart HTTP: clone and fetch'),
+  })('git smart HTTP: clone and fetch', {
+    text: 'application/x-git-upload-pack-result',
+    description: "git's smart HTTP: a fetch's pack",
+  }),
   'POST /git/:workspace/:repo/git-receive-pack': S('Git', 'administrators', {
     gitWorkspace: 'workspace',
-  })('git smart HTTP: push'),
+  })('git smart HTTP: push', {
+    text: 'application/x-git-receive-pack-result',
+    description: "git's smart HTTP: what the push did",
+  }),
 
   'GET /api/v1/workspaces/:id/credentials': S(
     'Credentials',
@@ -630,12 +732,18 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Credentials',
     'administrators',
     W,
-  )('The secret providers open to the workspace: what a credential may read its secrets from'),
+  )(
+    'The secret providers open to the workspace: what a credential may read its secrets from',
+    json(ANSWERS.secretProviderChoices),
+  ),
   'POST /api/v1/workspaces/:id/secret-refs/test': S(
     'Credentials',
     'administrators',
     W,
-  )('Test read of a reference to a secret provider: whether it reads, never the value'),
+  )(
+    'Test read of a reference to a secret provider: whether it reads, never the value',
+    json(ANSWERS.tested),
+  ),
 
   'GET /api/v1/projects/:id/launch-configs': S(
     'Launch configurations',
@@ -890,6 +998,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     P,
   )(
     'Who an approval of a flow (`path`) asks when its approvers are empty: the people and groups holding approve on the flow or its workspace, by name; and whether the workspace lets who launched a run decide it (`selfApprove`)',
+    json(ANSWERS.approvers),
   ),
   'GET /api/v1/projects/:id/pause-points': S(
     'Runs',
@@ -929,6 +1038,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     R,
   )(
     "What Run again offers: the run's hosts in sets (failed, unreachable, stopped, handled, notOk) with the step each went wrong at, the outcome line, what a host limit changes in the flow (`risks`), and its approvals",
+    json(ANSWERS.relaunchOffer),
   ),
   'GET /api/v1/projects/:id/awx/templates': S(
     'Projects',
@@ -1012,31 +1122,41 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Access',
     'administrators',
     W,
-  )('The grants of a workspace: who has which level, on it or on one flow'),
+  )('The grants of a workspace: who has which level, on it or on one flow', list('Grant')),
   'POST /api/v1/workspaces/:id/grants': S(
     'Access',
     'administrators',
     W,
-  )('Give a user or group a level (ro, operator, rw, approve) on the workspace or one flow'),
+  )(
+    'Give a user or group a level (ro, operator, rw, approve) on the workspace or one flow',
+    one('Grant', 201),
+  ),
   'PATCH /api/v1/grants/:id': S('Access', 'administrators', { grant: 'id' })(
     "Change a grant's level (ro, operator, rw) in place; approve is given and taken back on its own",
+    one('Grant'),
   ),
-  'DELETE /api/v1/grants/:id': S('Access', 'administrators', { grant: 'id' })('Take a grant back'),
+  'DELETE /api/v1/grants/:id': S('Access', 'administrators', { grant: 'id' })(
+    'Take a grant back',
+    EMPTY,
+  ),
   'GET /api/v1/workspaces/:id/access': S(
     'Access',
     'administrators',
     W,
-  )('Who can do what in a workspace, as their grants and groups come out'),
+  )('Who can do what in a workspace, as their grants and groups come out', json(ANSWERS.whoCan)),
   'GET /api/v1/workspaces/:id/recipients': S(
     'Launch configurations',
     'signed in',
     W,
-  )('Whom a launch configuration can tell: logins (with names) and group names, no addresses'),
+  )(
+    'Whom a launch configuration can tell: logins (with names) and group names, no addresses',
+    json(ANSWERS.recipients),
+  ),
   'GET /api/v1/projects/:id/access': S(
     'Access',
     'signed in',
     P,
-  )('What you may do in a project: your level on it and on each flow'),
+  )('What you may do in a project: your level on it and on each flow', json(ANSWERS.projectAccess)),
   // AFS-212: across workspaces, as the Work pages are (ADR-0039 §10); a token made for one
   // workspace is narrowed to it by the route itself.
   'GET /api/v1/inbox': S(
@@ -1097,54 +1217,69 @@ export const ROUTES: Record<string, RouteDoc> = {
     'server',
   )(
     'The audit log, newest first, filtered; `before` for older entries; `refs`: the workspaces, projects, launch configurations and runs it names by id that still exist (name, page)',
+    json(ANSWERS.audit),
   ),
   'GET /api/v1/audit/export': S(
     'Audit',
     'administrators',
     'server',
-  )('The audit log as a CSV or JSON file'),
+  )('The audit log as a CSV or JSON file', {
+    text: 'text/csv',
+    description:
+      'The entries as CSV; with format=json, as a JSON array of entries (application/json)',
+  }),
   'POST /api/v1/projects/:id/dev-bundles': S(
     'Launch',
     'signed in',
     P,
   )(
     'Send unpushed work as a git bundle (application/x-git-bundle, one ref) for a dev run: a check run of it',
+    json(ANSWERS.devBundle, 201),
   ),
   'GET /api/v1/notifications': S(
     'Notifications',
     'administrators',
     'server',
-  )('The delivery log: each message, where it went, and how; newest first, filtered'),
+  )(
+    'The delivery log: each message, where it went, and how; newest first, filtered',
+    list('Delivery'),
+  ),
   'POST /api/v1/notifications/:id/retry': S(
     'Notifications',
     'administrators',
     'server',
-  )('Try a message that was given up on again'),
+  )('Try a message that was given up on again', EMPTY),
   'GET /api/v1/notifications/settings': S(
     'Notifications',
     'administrators',
     'server',
-  )('How the server sends: the mail server (never its password), whether webhooks are signed'),
+  )(
+    'How the server sends: the mail server (never its password), whether webhooks are signed',
+    one('NotifySettings'),
+  ),
   'PUT /api/v1/notifications/smtp': S(
     'Notifications',
     'administrator session',
     'server',
-  )('Set the mail server email goes through'),
+  )('Set the mail server email goes through', one('NotifySettings')),
   'DELETE /api/v1/notifications/smtp': S(
     'Notifications',
     'administrator session',
     'server',
-  )('Turn email off (forget the mail server)'),
+  )('Turn email off (forget the mail server)', EMPTY),
   'POST /api/v1/notifications/webhook-key': S(
     'Notifications',
     'administrator session',
     'server',
-  )('A new key webhooks are signed with, shown in this answer only; the old one stops working'),
+  )(
+    'A new key webhooks are signed with, shown in this answer only; the old one stops working',
+    json(ANSWERS.webhookKey, 201),
+  ),
   'POST /api/v1/notifications/test': S(
     'Notifications',
     'administrators',
     'server',
-  )('Send a test message now, by email or webhook, and say how it went'),
+  )('Send a test message now, by email or webhook, and say how it went', one('Delivery')),
   'GET /api/v1/workspaces/:id/environments': S(
     'Environments',
     'signed in',
@@ -1207,13 +1342,17 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Environments',
     'signed in',
     E,
-  )('The environment as ansible-builder v3 reads it, for AWX or AAP'),
+  )('The environment as ansible-builder v3 reads it, for AWX or AAP', {
+    text: 'application/yaml',
+    description: "ansible-builder's file for the environment's image",
+  }),
   'GET /api/v1/default-environment': S(
     'Environments',
     'signed in',
     'self',
   )(
     "The server's default image: what runs get when their launch configuration names no environment or image; the environment picked for it, else AFS_EE_IMAGE",
+    json(ANSWERS.serverDefault),
   ),
   'PUT /api/v1/default-environment': S(
     'Environments',
@@ -1221,6 +1360,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'server',
   )(
     "Pick the environment whose image is the server's default (`environment`: its id), or null for AFS_EE_IMAGE",
+    json(ANSWERS.serverDefault),
   ),
   'GET /api/v1/search': S(
     'Search',
@@ -1228,6 +1368,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'self',
   )(
     'What the words name, among what the caller may see: workspaces, projects, flows, launch configurations, runs (by number too), environments; people and groups for administrators. Each with the page it opens',
+    list('SearchHit'),
   ),
   'GET /api/v1/galaxy/search': S(
     'Environments',
@@ -1235,6 +1376,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'self',
   )(
     'Collections on the collection server (AFS_GALAXY_URL) whose name or description has the words: newest version, description',
+    json(ANSWERS.collections),
   ),
   'GET /api/v1/launch-configs/:id/environment-check': S(
     'Environments',
@@ -1250,6 +1392,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     C,
   )(
     "Make an environment for the configuration's flow (`name`), its spec from what the flow needs, and build it; rw on the workspace",
+    one('Environment', 201),
   ),
   'GET /api/v1/launch-configs/:id/schedules': S(
     'Schedules',
@@ -1289,78 +1432,102 @@ export const ROUTES: Record<string, RouteDoc> = {
     'anyone',
   )(
     'How people may sign in: with a password (everyone, or administrators only) and which providers',
+    json(ANSWERS.signInMethods),
   ),
   'GET /api/v1/auth/oidc/:key/start': S(
     'Session',
     'anyone',
     'anyone',
-  )('Sign in with a provider: to its sign-in page (`return`: the page to come back to)'),
+  )('Sign in with a provider: to its sign-in page (`return`: the page to come back to)', {
+    redirect: 'to the provider (or back to the sign-in page, with what went wrong)',
+  }),
   'GET /api/v1/auth/oidc/:key/callback': S(
     'Session',
     'anyone',
     'anyone',
-  )('Back from the provider: a session, then the page asked for (the provider calls this)'),
+  )('Back from the provider: a session, then the page asked for (the provider calls this)', {
+    redirect:
+      'signed in, to the page asked for (or back to the sign-in page, with what went wrong)',
+  }),
   'GET /api/v1/admin/oidc-providers': S(
     'Sign-in',
     'administrators',
     'server',
-  )('The sign-in providers, each with the address to register at the provider (`redirectUri`)'),
+  )(
+    'The sign-in providers, each with the address to register at the provider (`redirectUri`)',
+    list('OidcProvider'),
+  ),
   'POST /api/v1/admin/oidc-providers': S(
     'Sign-in',
     'administrator session',
     'server',
   )(
     'Add a provider: issuer, client id and secret, scopes, the groups claim and what its values are here',
+    one('OidcProvider', 201),
   ),
-  'GET /api/v1/admin/oidc-providers/:id': S('Sign-in', 'administrators', 'server')('One provider'),
+  'GET /api/v1/admin/oidc-providers/:id': S(
+    'Sign-in',
+    'administrators',
+    'server',
+  )('One provider', one('OidcProvider')),
   'PATCH /api/v1/admin/oidc-providers/:id': S(
     'Sign-in',
     'administrator session',
     'server',
-  )('Change a provider; a secret left out is kept, null removes it'),
+  )('Change a provider; a secret left out is kept, null removes it', one('OidcProvider')),
   'DELETE /api/v1/admin/oidc-providers/:id': S(
     'Sign-in',
     'administrator session',
     'server',
-  )('Remove a provider; its people stay, the groups and administrator rights it gave go'),
+  )('Remove a provider; its people stay, the groups and administrator rights it gave go', EMPTY),
   'POST /api/v1/admin/oidc-providers/:id/test': S(
     'Sign-in',
     'administrators',
     'server',
-  )('Whether the provider answers its discovery, and what it offers'),
+  )('Whether the provider answers its discovery, and what it offers', json(ANSWERS.oidcTest)),
   // AFS-241: secret providers (HashiCorp Vault, CyberArk Conjur and CCP, AWS Secrets Manager).
   'GET /api/v1/admin/secret-providers': S(
     'Secret providers',
     'administrators',
     'server',
-  )('The secret providers credentials may read their secrets from (never their own secrets)'),
+  )(
+    'The secret providers credentials may read their secrets from (never their own secrets)',
+    list('SecretProvider'),
+  ),
   'POST /api/v1/admin/secret-providers': S(
     'Secret providers',
     'administrator session',
     'server',
   )(
     'Add a secret provider: its kind, address, CA, timeout, its own settings, its secret part (never shown again) and the workspaces that may use it',
+    one('SecretProvider', 201),
   ),
   'GET /api/v1/admin/secret-providers/:id': S(
     'Secret providers',
     'administrators',
     'server',
-  )('One secret provider, with the credentials that read from it (`uses`)'),
+  )('One secret provider, with the credentials that read from it (`uses`)', one('SecretProvider')),
   'PATCH /api/v1/admin/secret-providers/:id': S(
     'Secret providers',
     'administrator session',
     'server',
-  )('Change a secret provider; a secret part left out is kept, one given replaces it whole'),
+  )(
+    'Change a secret provider; a secret part left out is kept, one given replaces it whole',
+    one('SecretProvider'),
+  ),
   'DELETE /api/v1/admin/secret-providers/:id': S(
     'Secret providers',
     'administrator session',
     'server',
-  )('Remove a secret provider (refused while a credential reads from it)'),
+  )('Remove a secret provider (refused while a credential reads from it)', EMPTY),
   'POST /api/v1/admin/secret-providers/:id/test': S(
     'Secret providers',
     'administrators',
     'server',
-  )('Sign in to the provider; with `ref`, read that secret too. The value is never answered'),
+  )(
+    'Sign in to the provider; with `ref`, read that secret too. The value is never answered',
+    json(ANSWERS.tested),
+  ),
   // AFS-328 (ADR-0041 §1.3, §6): workers, for administrators, and the worker's own routes.
   'GET /api/v1/admin/workers': S(
     'Workers',
@@ -1457,68 +1624,80 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Event streaming',
     'administrators',
     'server',
-  )('The event streaming destinations, each with its backlog, drops, last success and last error'),
+  )(
+    'The event streaming destinations, each with its backlog, drops, last success and last error',
+    list('EventStream'),
+  ),
   'POST /api/v1/admin/streams': S(
     'Event streaming',
     'administrator session',
     'server',
   )(
     'Add a destination: a syslog receiver (TLS, TCP or UDP) or an OpenTelemetry collector (OTLP/HTTP JSON), and what it gets (audit entries, runs)',
+    one('EventStream', 201),
   ),
   'GET /api/v1/admin/streams/:id': S(
     'Event streaming',
     'administrators',
     'server',
-  )('One destination'),
+  )('One destination', one('EventStream')),
   'PATCH /api/v1/admin/streams/:id': S(
     'Event streaming',
     'administrator session',
     'server',
-  )('Change a destination; a header sent without its value keeps the value it has'),
+  )(
+    'Change a destination; a header sent without its value keeps the value it has',
+    one('EventStream'),
+  ),
   'DELETE /api/v1/admin/streams/:id': S(
     'Event streaming',
     'administrator session',
     'server',
-  )('Remove a destination and what waits to go to it'),
+  )('Remove a destination and what waits to go to it', EMPTY),
   'POST /api/v1/admin/streams/:id/test': S(
     'Event streaming',
     'administrators',
     'server',
-  )('Send a test message to a destination now, and say how it went'),
+  )('Send a test message to a destination now, and say how it went', json(ANSWERS.tested)),
   // AFS-31: LDAP and Active Directory directories.
   'GET /api/v1/admin/ldap-directories': S(
     'Sign-in',
     'administrators',
     'server',
-  )('The LDAP and Active Directory directories people sign in with, in the order they are tried'),
+  )(
+    'The LDAP and Active Directory directories people sign in with, in the order they are tried',
+    list('LdapDirectory'),
+  ),
   'POST /api/v1/admin/ldap-directories': S(
     'Sign-in',
     'administrator session',
     'server',
   )(
     'Add a directory: address, service account, where people and groups are, what the groups are here',
+    one('LdapDirectory', 201),
   ),
   'GET /api/v1/admin/ldap-directories/:id': S(
     'Sign-in',
     'administrators',
     'server',
-  )('One directory'),
+  )('One directory', one('LdapDirectory')),
   'PATCH /api/v1/admin/ldap-directories/:id': S(
     'Sign-in',
     'administrator session',
     'server',
-  )('Change a directory; a bind password left out is kept, null removes it'),
+  )('Change a directory; a bind password left out is kept, null removes it', one('LdapDirectory')),
   'DELETE /api/v1/admin/ldap-directories/:id': S(
     'Sign-in',
     'administrator session',
     'server',
-  )('Remove a directory; its people stay, the groups, rights and disabling it gave go'),
+  )('Remove a directory; its people stay, the groups, rights and disabling it gave go', EMPTY),
   'POST /api/v1/admin/ldap-directories/:id/test': S(
     'Sign-in',
     'administrators',
     'server',
   )(
     'Whether the service account binds; with `login`, the entry found and its groups (no password)',
+    json(ANSWERS.ldapTest),
   ),
   'POST /api/v1/admin/ldap-directories/:id/sync': S(
     'Sign-in',
@@ -1526,43 +1705,54 @@ export const ROUTES: Record<string, RouteDoc> = {
     'server',
   )(
     "Bring the directory's people in step now: names, groups, administrator; those it no longer has are disabled",
+    json(ANSWERS.ldapSync),
   ),
   'GET /api/v1/admin/sign-in': S(
     'Sign-in',
     'administrators',
     'server',
-  )('Who may sign in with a password here'),
+  )('Who may sign in with a password here', json(ANSWERS.localSignIn)),
   'PUT /api/v1/admin/sign-in': S(
     'Sign-in',
     'administrator session',
     'server',
-  )('Passwords for everyone (`all`) or administrators only (`admins`)'),
+  )('Passwords for everyone (`all`) or administrators only (`admins`)', json(ANSWERS.localSignIn)),
   'GET /api/v1/certificate.pem': S(
     'Certificate',
     'anyone',
     'anyone',
-  )('The server certificate in use, for git and scripts to trust a self-signed one'),
+  )('The server certificate in use, for git and scripts to trust a self-signed one', {
+    text: 'application/x-pem-file',
+    description: 'The certificate in use (404 when the server does not serve HTTPS itself)',
+  }),
   'GET /api/v1/admin/certificate': S(
     'Certificate',
     'administrators',
     'server',
-  )('The server certificate in use, the one before it, a waiting request, and whether TLS is on'),
+  )(
+    'The server certificate in use, the one before it, a waiting request, and whether TLS is on',
+    one('CertificateState'),
+  ),
   'GET /api/v1/admin/certificate/history': S(
     'Certificate',
     'administrators',
     'server',
-  )('Every change made to the server certificate, newest first'),
+  )('Every change made to the server certificate, newest first', json(ANSWERS.certificateHistory)),
   'GET /api/v1/admin/certificate/request.pem': S(
     'Certificate',
     'administrators',
     'server',
-  )('The waiting certificate request, as a file for a certificate authority'),
+  )('The waiting certificate request, as a file for a certificate authority', {
+    text: 'application/pkcs10',
+    description: 'The request that waits, as a file',
+  }),
   'POST /api/v1/admin/certificate/request': S(
     'Certificate',
     'administrator session',
     'server',
   )(
     'Make a new key and a request for a certificate authority (`names`, `organization`); the key stays with the server',
+    one('CertificateState', 201),
   ),
   'POST /api/v1/admin/certificate/install': S(
     'Certificate',
@@ -1570,6 +1760,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'server',
   )(
     'Install a signed certificate (its chain may follow it), with its key or for the waiting request or the key in use; 422 with every reason it is refused',
+    one('CertificateState'),
   ),
   'POST /api/v1/admin/certificate/self-signed': S(
     'Certificate',
@@ -1577,12 +1768,13 @@ export const ROUTES: Record<string, RouteDoc> = {
     'server',
   )(
     'Replace the certificate with a new self-signed one (`names`, else the names the server is reached by)',
+    one('CertificateState'),
   ),
   'POST /api/v1/admin/certificate/rollback': S(
     'Certificate',
     'administrator session',
     'server',
-  )('Go back to the certificate that was in use before'),
+  )('Go back to the certificate that was in use before', one('CertificateState')),
   // AFS-200 (ADR-0041 §4): audited as server.setting-change, one entry per setting.
   'GET /api/v1/admin/settings': S(
     'Settings',
@@ -1979,18 +2171,74 @@ export function answered(answer: Answer): Record<string, unknown> {
         content: { 'text/event-stream': { schema: { type: 'string' } } },
       },
     };
+  if ('redirect' in answer)
+    return {
+      '302': {
+        description: `A redirect: ${answer.redirect}`,
+        headers: { Location: { schema: { type: 'string' }, description: 'Where to' } },
+      },
+    };
   const status = answer.status ?? 200;
+  const content = { 'application/json': { schema: answer.json } };
   return {
-    [String(status)]: {
-      description: answer.description ?? STATUS_WORDS[status],
-      content: { 'application/json': { schema: answer.json } },
-    },
-    ...(answer.also ? { [String(answer.also)]: { description: 'Nothing to say' } } : {}),
+    [String(status)]: { description: answer.description ?? STATUS_WORDS[status], content },
+    ...(answer.also === 204
+      ? { '204': { description: 'Nothing to say' } }
+      : answer.also
+        ? { [String(answer.also)]: { description: STATUS_WORDS[answer.also], content } }
+        : {}),
   };
 }
 
 /** A route's parameters, `:id` as OpenAPI writes it (`{id}`). */
 const openPath = (url: string) => url.replace(/:([A-Za-z_]+)/g, '{$1}');
+
+/** A text as one line of a Markdown list: a line end would end the item. */
+const oneLine = (text: string) => text.replace(/\s*\n\s*/g, ' ');
+
+/**
+ * AFS-199: the MCP tools on the API reference page, from the list /mcp itself lists: a section of
+ * the document's description (Scalar shows it first, under Introduction) with a line per tool, and each tool's input schema as a model, `mcp.<tool>`, which Scalar draws as it draws
+ * the answers' schemas. Not operations: a tool is called through /mcp, not at an address of its
+ * own, so Test Request has nothing to send.
+ */
+export function mcpSection(tools: McpToolDoc[] = mcpTools()): {
+  text: string;
+  models: Record<string, Record<string, unknown>>;
+} {
+  const needs = {
+    mcpApprovals: 'a token that allows approvals',
+    mcpRunControl: 'a token that allows run control',
+  };
+  const text = [
+    '## MCP tools',
+    '',
+    'Agents (Claude Code, Codex, Cursor) call these tools at `/mcp` (MCP over Streamable HTTP) with an access token as a bearer token: they act as its owner, with the same access, limits and audit as this API. The input of each is the model `mcp.<tool>` under Models.',
+    '',
+    // A list, not a table: Scalar's narrow middle column squeezed the names of a table to a
+    // letter a line beside the long descriptions.
+    ...tools.map(
+      (t) =>
+        `- **\`${t.name}\`** (${t.readOnly ? 'reads' : 'changes'}${t.needs ? `; listed only for ${needs[t.needs]}` : ''}): ${oneLine(t.description)}`,
+    ),
+  ].join('\n');
+  const models = Object.fromEntries(
+    tools.map((t) => {
+      // The schema's own dialect is the document's (2020-12): a $schema of its own is left out.
+      const { $schema: _dialect, ...schema } = t.inputSchema;
+      // Scalar names a model by its title: the key, so the tools stand together under Models.
+      return [
+        `mcp.${t.name}`,
+        {
+          ...schema,
+          title: `mcp.${t.name}`,
+          description: `The input of the MCP tool \`${t.name}\` (${t.title}): ${t.description}`,
+        },
+      ];
+    }),
+  );
+  return { text, models };
+}
 
 /** The OpenAPI 3.1 document of the routes the server has. */
 export function openApi(routes: Seen[]): Record<string, unknown> {
@@ -2006,13 +2254,17 @@ export function openApi(routes: Seen[]): Record<string, unknown> {
     ] as const) {
       const properties = (part?.properties ?? {}) as Record<string, unknown>;
       const required = (part?.required ?? []) as string[];
-      for (const [name, property] of Object.entries(properties))
+      for (const [name, property] of Object.entries(properties)) {
+        // AFS-199: routes share a params schema (an environment's routes name `build` too); a
+        // path parameter is one the address has.
+        if (where === 'path' && !route.url.split('/').includes(`:${name}`)) continue;
         parameters.push({
           name,
           in: where,
           required: where === 'path' || required.includes(name),
           schema: property,
         });
+      }
     }
     // A path parameter without a schema of its own is still a parameter.
     for (const name of route.url.match(/:([A-Za-z_]+)/g) ?? [])
@@ -2063,20 +2315,20 @@ export function openApi(routes: Seen[]): Record<string, unknown> {
     };
   }
   const meta = serverMeta();
+  const mcp = mcpSection();
   return {
     openapi: '3.1.0',
     info: {
       title: 'Ansible Flow Server API',
       version: meta.version,
       license: { name: 'MIT', identifier: 'MIT' },
-      description:
-        'Sign in with a personal access token as a bearer token (`Authorization: Bearer afs_...`), or with the session cookie of the pages. A token made for one workspace reaches only that workspace; a read-only token only reads.',
+      description: `Sign in with a personal access token as a bearer token (\`Authorization: Bearer afs_...\`), or with the session cookie of the pages. A token made for one workspace reaches only that workspace; a read-only token only reads.\n\n${mcp.text}`,
     },
     // AFS-199: this server, wherever it is reached (behind a TLS proxy too): the pages' Try it
     // and generated clients send to the address the document came from.
     servers: [{ url: '/', description: 'This server' }],
     components: {
-      schemas: SCHEMAS,
+      schemas: { ...SCHEMAS, ...mcp.models },
       responses: {
         Refused: {
           description: 'Refused: what was wrong, in words fit to show',

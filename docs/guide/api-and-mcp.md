@@ -10,7 +10,12 @@ specification (`GET /api/v1/openapi.json`).
 Open **Help › API reference** ([/docs/api](/docs/api)) for interactive documentation served locally
 by the server:
 
-- Browse endpoints by subject with request/response schemas and `curl` examples.
+- Browse endpoints by subject with request/response schemas and `curl` examples. Every route says
+  what it answers; files, git and exports say their media type, and the OIDC sign-in addresses are
+  redirects.
+- **MCP tools**, at the top of the page: every tool of [/mcp](#agents-mcp) with what it does,
+  whether it reads or changes, and which need a token that allows approvals or run control. Each
+  tool's input is the model `mcp.<tool>` under **Models**.
 - Click **Test Request** to call this server directly using your current browser session, or select
   **token** under **Authentication** and paste an [access token](people-and-sign-in.md#access-tokens)
   (kept in page memory only) to test scoped or read-only permissions. Write requests (`POST`, `PUT`,

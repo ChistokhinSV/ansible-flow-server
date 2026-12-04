@@ -310,6 +310,45 @@ export const SERVER_TOOLS: ServerTool[] = [
   },
 ];
 
+/** AFS-199: a tool of the MCP endpoint, as the API reference lists it. */
+export interface McpToolDoc {
+  name: string;
+  title: string;
+  description: string;
+  readOnly: boolean;
+  inputSchema: Record<string, unknown>;
+  /** Listed only for a token made to allow it. */
+  needs?: 'mcpApprovals' | 'mcpRunControl';
+}
+
+/** The token setting a tool needs before tools/list shows it, if any. */
+const needsOf = (name: string): McpToolDoc['needs'] =>
+  name === 'approval_decide'
+    ? 'mcpApprovals'
+    : name === 'run_step' || name === 'run_inspect'
+      ? 'mcpRunControl'
+      : undefined;
+
+/**
+ * AFS-199: every tool /mcp can list, with its input schema, for the API reference page: the
+ * designer's flow tools that read, then the server's. A token sees those its settings allow.
+ */
+export function mcpTools(): McpToolDoc[] {
+  return [
+    ...TOOL_SPECS.filter((s) => READ_TOOLS.includes(s.name)).map((s) => ({
+      name: s.name,
+      title: s.title,
+      description: s.description,
+      readOnly: true,
+      inputSchema: s.inputSchema as Record<string, unknown>,
+    })),
+    ...SERVER_TOOLS.map((t) => {
+      const needs = needsOf(t.name);
+      return { ...t, ...(needs ? { needs } : {}) };
+    }),
+  ];
+}
+
 export interface McpDeps {
   db: Kysely<Schema>;
   git: Git;
@@ -835,11 +874,10 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           inputSchema: s.inputSchema as { type: 'object' },
           annotations: { title: s.title, readOnlyHint: true, openWorldHint: false },
         })),
-        ...SERVER_TOOLS.filter(
-          (t) =>
-            (t.name !== 'approval_decide' || user.token?.mcpApprovals) &&
-            ((t.name !== 'run_step' && t.name !== 'run_inspect') || user.token?.mcpRunControl),
-        ).map((t) => ({
+        ...SERVER_TOOLS.filter((t) => {
+          const needs = needsOf(t.name);
+          return !needs || user.token?.[needs];
+        }).map((t) => ({
           name: t.name,
           title: t.title,
           description: t.description,
