@@ -39,6 +39,7 @@ import {
   PageHead,
   ProjectName,
   Time,
+  useFocusLanding,
   useLoad,
   WorkspaceName,
 } from './ui';
@@ -482,6 +483,20 @@ export function FlowPage({
   /** AFS-310: a debug run going that someone else drives, shown on the canvas but not debugged here. */
   const watchedDebug =
     !!shownRun?.step?.debug && runGoing && !debugHere && !drivesShown && !editing && !at;
+  // AFS-320: as on the run's page (AFS-315), a Stop that ends the run here at once takes its
+  // button away with the focus on it: the focus goes to the status line that says how it ended.
+  const land = useFocusLanding();
+  const goingHere = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const id = shownRun?.id;
+    if (id && goingHere.current === id && !runGoing && shownRun?.state === 'cancelled')
+      land(
+        () =>
+          stage.current?.querySelector<HTMLElement>('[data-debug-reason]') ??
+          document.querySelector<HTMLElement>('.flow-head h1'),
+      );
+    goingHere.current = runGoing ? id : undefined;
+  }, [shownRun?.id, shownRun?.state, runGoing, land]);
   // AFS-304: a run debugged here stays in place once it ends (its outcome, Restart, Ctrl+B), as one
   // launched here does: who drives it no longer counts then.
   const placedId = inPlace ? shownRun?.id : undefined;
