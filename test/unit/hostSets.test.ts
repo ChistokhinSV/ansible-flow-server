@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
   chosenHosts,
+  droppedUnreachable,
   type FlowEdge,
   type FlowStep,
   hostSets,
@@ -428,6 +429,52 @@ describe('host sets of real runs (AFS-256)', () => {
       'None of the 4 hosts went well: 1 failed at Push baseline, 3 stopped before the end (after Push baseline)',
     );
     expect(chosenHosts(sets, 'not-ok')).toEqual(ALL);
+  });
+
+  it('AFS-322: Stop at a failure pause: a host Ansible could not reach there is unreachable, not stopped', () => {
+    const { view } = real('stop-at-failure');
+    const PUSH = '01JEDGN0000000000000000002';
+    const s = view.summary as NonNullable<ViewOfHosts['summary']>;
+    const gone: ViewOfHosts = {
+      ...view,
+      summary: {
+        ...s,
+        hosts: [...(s.hosts ?? []), 'fw-gone'],
+        nodes: { [PUSH]: { ...s.nodes?.[PUSH], unreachable: ['fw-gone'] } },
+        problems: {
+          [PUSH]: {
+            ...s.problems?.[PUSH],
+            'fw-gone': {
+              task: '[push] Push baseline',
+              status: 'unreachable',
+              msg: 'ssh: connect to host 192.0.2.1 port 22: Connection timed out',
+            },
+          },
+        },
+      },
+      step: {
+        ...view.step,
+        stopped: {
+          ...view.step?.stopped,
+          hosts: [...(view.step?.stopped?.hosts ?? []), 'fw-gone'],
+        },
+      },
+    };
+    const sets = hostSets(gone, edge.nodes, true, edge.edges);
+    expect(sets.unreachable.map((h) => [h.host, h.title])).toEqual([['fw-gone', 'Push baseline']]);
+    expect(sets.stopped.map((h) => h.host)).toEqual(['sw-edge-01', 'sw-edge-03', 'sw-edge-04']);
+    expect(outcomeLine(sets)).toBe(
+      'None of the 5 hosts went well: 1 failed at Push baseline, 1 unreachable, 3 stopped before the end (after Push baseline)',
+    );
+    // Its unreachable port wired on to another step: it went on, and stopped there like the others.
+    const wiredOn = [
+      ...edge.edges,
+      {
+        from: { node: PUSH, port: 'unreachable' },
+        to: { node: '01JEDGN0000000000000000004', port: 'in' },
+      },
+    ];
+    expect(droppedUnreachable(gone, edge.nodes, wiredOn)).toEqual([]);
   });
 
   it('Retry, then Stop, every host failing: each failed at the step', () => {

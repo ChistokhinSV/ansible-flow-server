@@ -40,7 +40,7 @@ export interface FlowStep {
   title?: string;
   type?: string;
   settings?: { rolling?: string | number } & Record<string, unknown>;
-  subflow?: { nodes?: FlowStep[] };
+  subflow?: { nodes?: FlowStep[]; edges?: FlowEdge[] };
 }
 
 interface Problem {
@@ -141,6 +141,38 @@ function index(
   return out;
 }
 
+/**
+ * AFS-322: the hosts of a run that ended before its outcome play (stopped, or stopped early) that
+ * Ansible could not reach at a step and that went on from it by no wire: the outcome play would
+ * have said "unreachable" for them, as it does when the run goes to its end. The engine records
+ * such a host on the step's unreachable port (wired or not), with an UNREACHABLE problem there.
+ * `nodes`, `edges`: the flow's top level; the wires of inner levels are read from its subflows.
+ * Without wires every such host is taken as unreachable.
+ */
+export function droppedUnreachable(
+  view: ViewOfHosts | undefined,
+  nodes: readonly FlowStep[] = [],
+  edges: readonly FlowEdge[] = [],
+): string[] {
+  const s = view?.summary ?? {};
+  const wired = new Set<string>();
+  const collect = (level: readonly FlowEdge[], inner: readonly FlowStep[]) => {
+    for (const e of level) wired.add(`${e.from.node} ${e.from.port}`);
+    for (const n of inner) if (n.subflow) collect(n.subflow.edges ?? [], n.subflow.nodes ?? []);
+  };
+  collect(edges, nodes);
+  /** The host went on from the step by a port that is wired to another step. */
+  const wentOn = (node: string, host: string) =>
+    [s.nodes?.[node], s.exits?.[node]]
+      .flatMap((ports) => Object.entries(ports ?? {}))
+      .some(([port, list]) => list.includes(host) && wired.has(`${node} ${port}`));
+  const out = new Set<string>();
+  for (const [node, byHost] of Object.entries(s.problems ?? {}))
+    for (const [host, p] of Object.entries(byHost))
+      if (p?.status === 'unreachable' && named(host) && !wentOn(node, host)) out.add(host);
+  return [...out];
+}
+
 /** Every step id of a flow, inner levels too (pause points are checked against these). */
 export function stepIds(nodes: readonly FlowStep[]): Set<string> {
   return new Set(index(nodes).keys());
@@ -158,7 +190,13 @@ export function hostSets(
   stopped = false,
   edges: readonly FlowEdge[] = [],
 ): HostSets {
-  const s = view?.summary ?? {};
+  const summary = view?.summary ?? {};
+  // AFS-322: a run that ended before its outcome play did not say which hosts Ansible could not
+  // reach; stopping it does not change how they ended.
+  const dropped = summary.stoppedEarly || stopped ? droppedUnreachable(view, nodes, edges) : [];
+  const s = dropped.length
+    ? { ...summary, unreachable: [...new Set([...(summary.unreachable ?? []), ...dropped])] }
+    : summary;
   const stepStopped = view?.step?.stopped;
   // AFS-256: the engine names the hosts that failed at the pause; older designers said more.
   const failedAtPause = (stepStopped?.failed ?? [])

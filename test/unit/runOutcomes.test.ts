@@ -316,6 +316,57 @@ describe('one line per host (AFS-213)', () => {
     expect(outcomeWords(line as never)).toBe('sw-edge-01: stopped at Approve the change');
   });
 
+  it('says unreachable for a host Ansible could not reach at the step a debug run was stopped after (AFS-322)', async () => {
+    const run = await ended(
+      {
+        ...VIEW,
+        state: 'error',
+        summary: {
+          hosts: ['sw-edge-01', 'sw-edge-05', 'fw-01'],
+          nodes: {
+            [PING]: {
+              ok_hosts: ['sw-edge-01'],
+              failed_hosts: ['sw-edge-05'],
+              unreachable: ['fw-01'],
+            },
+          },
+          outcome: {},
+          failures: [],
+          unreachable: [],
+          stoppedEarly: false,
+          timings: { [PING]: { start: 1, end: 2 } },
+          problems: { [PING]: VIEW.summary.problems[PING] },
+        },
+        stoppedAt: PING,
+        step: {
+          pauses: 1,
+          every: false,
+          points: [],
+          debug: true,
+          stopped: {
+            node: PING,
+            hosts: ['sw-edge-01', 'fw-01'],
+            reason: 'driver',
+            after: true,
+            failed: ['sw-edge-05'],
+          },
+        },
+      },
+      'cancelled',
+    );
+    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string; outcome: string; step?: { key: string }; error?: string }[];
+    };
+    const by = new Map(body.hosts.map((h) => [h.name, h]));
+    expect(by.get('fw-01')).toMatchObject({
+      outcome: 'unreachable',
+      step: { key: 'ping' },
+      error: 'Connection refused on 192.0.2.30:22',
+    });
+    expect(by.get('sw-edge-05')?.outcome).toBe('failed');
+    expect(by.get('sw-edge-01')?.outcome).toBe('stopped');
+  });
+
   it('is empty while the run goes, and 404 for no run', async () => {
     const r = await get('/api/v1/runs/nope/hosts');
     expect(r.status).toBe(404);

@@ -147,9 +147,11 @@ export function stoppedLine(
   const failed = (stopped.failed ?? []).map((f) => (typeof f === 'string' ? f : f.host));
   const by = stopped.reason === 'timeout' ? ' (nobody answered the pause)' : '';
   if (stopped.after) {
-    const rest = stopped.hosts.filter((h) => !failed.includes(h));
-    const lost = failed.filter((h) => out.has(h)).length;
-    const bad = failed.length - lost;
+    // AFS-322: a host Ansible could not reach at the step is said so, also when the engine names
+    // it among the hosts that went on (by the step's unreachable port, wired or not).
+    const rest = stopped.hosts.filter((h) => !failed.includes(h) && !out.has(h));
+    const lost = [...new Set([...failed, ...stopped.hosts])].filter((h) => out.has(h)).length;
+    const bad = failed.filter((h) => !out.has(h)).length;
     const parts = [
       ...(bad ? [`${plural(bad, 'host')} failed`] : []),
       ...(lost ? [bad ? `${lost} unreachable` : `${plural(lost, 'host')} unreachable`] : []),

@@ -17,7 +17,13 @@ import type { FastifyInstance } from 'fastify';
 import { signedIn } from '../auth/guards';
 import { flowAt } from '../launch/configs';
 import type { Git } from '../projects/git';
-import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from './hostSets';
+import {
+  droppedUnreachable,
+  type FlowEdge,
+  type FlowStep,
+  hostSets,
+  type ViewOfHosts,
+} from './hostSets';
 import { ACTIVE, type Run, type RunQueue } from './queue';
 
 /** One host's line, as the API gives it. */
@@ -68,7 +74,19 @@ export async function runOutcomes(
     ]),
   ].filter((h) => h && !skipped.has(h));
   const secrets = await secretInputs(deps.queue, run);
-  const summary = v.summary;
+  // AFS-322: a stopped run's hosts Ansible could not reach read unreachable, as they do when the
+  // run goes to its end (its outcome play says so then).
+  const dropped =
+    run.state === 'cancelled' || v.summary.stoppedEarly
+      ? droppedUnreachable(
+          v as ViewOfHosts,
+          doc.nodes as unknown as FlowStep[],
+          (doc.edges ?? []) as FlowEdge[],
+        )
+      : [];
+  const summary: RunSummary = dropped.length
+    ? { ...v.summary, unreachable: [...new Set([...(v.summary.unreachable ?? []), ...dropped])] }
+    : v.summary;
   const approvals = doc.nodes.filter((n) => n.type === 'approval').map((n) => n.id);
   // AFS-305: a host its approval did not let on says so, as the run's header does.
   const notApproved = (line: HostOutcomeLine): HostOutcomeLine => {
