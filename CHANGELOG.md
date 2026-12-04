@@ -12,6 +12,12 @@ All notable changes to Ansible Flow Server.
 - The audit log records workers registered, started for the first time, changed, drained, resumed, revoked, removed and their tokens rotated; never a token.
 - **Govern › Settings**: administrators see and change the server's settings in the pages, grouped (address and TLS, runs, the last-resort worker, retention, environments, storage, logs and metrics) with a search. A setting the environment gives is shown fixed with its variable and cannot be changed there. Most settings apply at once; those that need a restart (such as the listen address, ports and TLS) are saved as pending, with the running and saved values side by side, **Discard**, and a banner until the restart. A pending value that the server cannot use at its next start is not applied: it is marked refused on the page and in the administrators' Inbox, and the server starts with the old value. Changes pile up until **Save**, which saves all or none and says why at each refused row. The database, master key, data folder and env file stay environment-only and are never shown when secret; the metrics token can be replaced or removed, never read. Each change is in the audit log, and the menu's search finds settings by name, variable or help. The API: `GET` and `PATCH /api/v1/admin/settings`.
 - Settings for the last-resort worker (`AFS_LAST_RESORT`, `AFS_LAST_RESORT_WHEN`, `AFS_LAST_RESORT_WAIT_MINUTES`) are checked and kept, ready for the queue to use.
+- Launch configurations say where their runs go, through the API: a main target and up to four fallbacks, each a named worker or a set of worker tags. A fallback is used when the target before it stays offline (or busy, draining or waiting for an update, as chosen) for its wait, 5 minutes unless set; a run moves one target at a time and keeps the ones it reached. The server's last resort is added at the end unless the configuration says **No last resort**. A configuration without targets runs on the server as before.
+- A launch is refused, with the reason, when no target of its configuration, the last resort included, has a worker that may run the workspace.
+- The queue, through the API (`GET /api/v1/queue`): the waiting runs you may see, oldest first, with their targets and why each waits (no worker online, waiting for a slot, the project's limit, an image built on the server only, when it moves on and to where). Administrators also see each worker's free slots. `GET /api/v1/worker-targets` lists the workers and tags a workspace's configurations can target.
+- A run records the worker it ran on and each move to a fallback; the audit log records the moves. A run no target took within the queue wait (`AFS_QUEUE_WAIT_MINUTES`, 60 minutes) fails with the targets it tried, once a remote worker is registered.
+- Settings **Default worker tags** and **Queue wait**.
+- A job whose environment was built on the server and not pushed to a registry waits for the server's own worker; a remote worker is never given it.
 - `/readyz` lists the saved settings that wait for a restart.
 - The API reference (Help › API reference) lists the MCP tools: what each does, whether it reads or changes, which need a token that allows approvals or run control, and each tool's input as a model.
 - The API reference describes the answer of every route of the API: drafts, files, history and branches, inventory, access, the audit log, notifications, sign-in providers and directories, secret providers, event streaming, the certificate, search and environments too. The OIDC sign-in's two addresses are described as the redirects they are.
@@ -19,6 +25,7 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- `AFS_MAX_RUNS` is the server's own worker's slots, and a change on the Settings page reaches them at once.
 - The menu's **Server** item is now **Settings**: the overview of the parts with their own page comes first on it. The old `/admin/server` address opens it.
 
 ### Fixed

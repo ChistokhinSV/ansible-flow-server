@@ -85,6 +85,32 @@ const CONFIG = {
       { type: 'null' },
     ],
   },
+  // AFS-330: where its runs go: a main target and up to four fallbacks; null: the default tags.
+  targets: {
+    anyOf: [
+      {
+        type: 'array',
+        maxItems: 5,
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            worker: text(64, 1),
+            tags: { type: 'array', maxItems: 16, items: text(40, 1) },
+            when: {
+              type: 'array',
+              maxItems: 4,
+              items: { type: 'string', enum: ['offline', 'busy', 'draining', 'update-needed'] },
+            },
+            waitMinutes: { type: 'integer', minimum: 0, maximum: 1440 },
+          },
+        },
+      },
+      { type: 'null' },
+    ],
+  },
+  // AFS-330: none: no last resort; null: the server's.
+  lastResort: { anyOf: [{ type: 'string', enum: ['none'] }, { type: 'null' }] },
 };
 const REQUEST = {
   type: 'object',

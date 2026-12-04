@@ -14,10 +14,39 @@ import type { RunNotify } from '../notify/types';
 import { type Git, refProblem } from '../projects/git';
 import { getProject, type Project } from '../projects/store';
 import type { LastRun } from '../runs/cursor';
+import {
+  CONDITIONS,
+  type Condition,
+  MAX_FALLBACKS,
+  MAX_TAGS,
+  MAX_WAIT_MINUTES,
+  TAG,
+  type TargetSpec,
+} from '../runs/targets';
 import type { CredentialKind } from '../secrets/credentials';
 import { KIND_NAME } from '../secrets/kinds';
 
 export type RunMode = 'check' | 'real';
+
+/**
+ * AFS-330 (ADR-0041 §2): where a configuration's runs go: a worker (its id, and its name now:
+ * absent when it was removed) or a set of tags; a fallback's condition and wait.
+ */
+export interface ConfigTarget {
+  worker?: string;
+  workerName?: string;
+  tags?: string[];
+  when?: Condition[];
+  waitMinutes?: number;
+}
+
+/** A target as given: a worker by id or name, or tags. */
+export interface TargetInput {
+  worker?: string;
+  tags?: string[];
+  when?: Condition[];
+  waitMinutes?: number;
+}
 
 export interface LaunchConfig {
   id: string;
@@ -46,6 +75,13 @@ export interface LaunchConfig {
   credentials: string[];
   /** AFS-29: whom its runs tell, and when; absent: nobody. */
   notify?: RunNotify;
+  /**
+   * AFS-330: its targets, the main one first, then up to four fallbacks; absent: the server's
+   * default worker tags.
+   */
+  targets?: ConfigTarget[];
+  /** AFS-330: `none`: its runs only wait, never go to the server's last resort. */
+  lastResort?: 'none';
   createdAt: string;
   updatedAt: string;
   /**
@@ -92,6 +128,10 @@ export interface LaunchConfigInput {
   credentials?: string[];
   /** null: nobody is told. */
   notify?: RunNotify | null;
+  /** AFS-330: null: the default worker tags. */
+  targets?: TargetInput[] | null;
+  /** AFS-330: `none`, or null: the server's last resort. */
+  lastResort?: 'none' | null;
 }
 
 type Db = Kysely<Schema>;
@@ -183,7 +223,15 @@ export class LaunchConfigs {
     return byConfig;
   }
 
-  private of(row: Row, credentials: string[]): LaunchConfig {
+  /** AFS-330: the workers' names by id, for the targets that name one. */
+  private async workerNames(rows: Row[]): Promise<Map<string, string>> {
+    if (!rows.some((r) => r.targets_json)) return new Map();
+    const workers = await this.db.selectFrom('worker').select(['id', 'name']).execute();
+    return new Map(workers.map((w) => [w.id, w.name]));
+  }
+
+  private of(row: Row, credentials: string[], workers = new Map<string, string>()): LaunchConfig {
+    const targets = row.targets_json ? (JSON.parse(row.targets_json) as TargetSpec[]) : undefined;
     return {
       id: row.id,
       project: row.project_id,
@@ -200,6 +248,15 @@ export class LaunchConfigs {
       inputs: JSON.parse(row.inputs_json) as Record<string, unknown>,
       credentials,
       ...(row.notify_json ? { notify: JSON.parse(row.notify_json) as RunNotify } : {}),
+      ...(targets
+        ? {
+            targets: targets.map((t) => {
+              const name = t.worker ? workers.get(t.worker) : undefined;
+              return { ...t, ...(name ? { workerName: name } : {}) };
+            }),
+          }
+        : {}),
+      ...(row.last_resort === 'none' ? { lastResort: 'none' as const } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -213,7 +270,8 @@ export class LaunchConfigs {
       .orderBy('name')
       .execute();
     const credentials = await this.credentialsOf(rows.map((r) => r.id));
-    return rows.map((row) => this.of(row, credentials.get(row.id) ?? []));
+    const workers = await this.workerNames(rows);
+    return rows.map((row) => this.of(row, credentials.get(row.id) ?? [], workers));
   }
 
   async get(id: string): Promise<LaunchConfig | undefined> {
@@ -222,7 +280,9 @@ export class LaunchConfigs {
       .selectAll()
       .where('id', '=', id)
       .executeTakeFirst();
-    return row ? this.of(row, (await this.credentialsOf([id])).get(id) ?? []) : undefined;
+    return row
+      ? this.of(row, (await this.credentialsOf([id])).get(id) ?? [], await this.workerNames([row]))
+      : undefined;
   }
 
   /**
@@ -399,6 +459,11 @@ export class LaunchConfigs {
         );
       if (to.length) notify = { when: input.notify.when, to };
     }
+    const targets = input.targets?.length
+      ? await this.checkedTargets(input.targets, current)
+      : undefined;
+    if (input.lastResort != null && input.lastResort !== 'none')
+      throw invalid('lastResort is none, or null for the server’s last resort', 'lastResort');
     return {
       name,
       description: input.description?.trim() || null,
@@ -413,8 +478,72 @@ export class LaunchConfigs {
       run_limit: limit ?? null,
       inputs_json: JSON.stringify(inputs),
       notify_json: notify ? JSON.stringify(notify) : null,
+      targets_json: targets ? JSON.stringify(targets) : null,
+      last_resort: input.lastResort === 'none' ? 'none' : null,
       credentials,
     };
+  }
+
+  /**
+   * AFS-330: the targets as kept: a main one and up to four fallbacks, each one worker (named by
+   * id or name; it must be registered: kept by its id, so a rename changes nothing) or 1 to 16
+   * tags (no worker need have them yet: one may be registered later); a fallback's condition
+   * (offline by default) and wait (5 minutes by default, 0 to 1440).
+   */
+  private async checkedTargets(
+    given: TargetInput[],
+    current?: LaunchConfig,
+  ): Promise<TargetSpec[]> {
+    // A worker it named already is kept, revoked or removed: such a target counts as offline.
+    const kept = new Set((current?.targets ?? []).flatMap((t) => (t.worker ? [t.worker] : [])));
+    if (given.length > MAX_FALLBACKS + 1)
+      throw invalid(`A main target and at most ${MAX_FALLBACKS} fallbacks`, 'targets');
+    const workers = await this.db
+      .selectFrom('worker')
+      .select(['id', 'name', 'state'])
+      .where('state', '!=', 'revoked')
+      .execute();
+    const out: TargetSpec[] = [];
+    for (const [i, t] of given.entries()) {
+      const which = i === 0 ? 'The main target' : `Fallback ${i}`;
+      const worker = t.worker?.trim();
+      const tags = [...new Set((t.tags ?? []).map((x) => x.trim().toLowerCase()))];
+      if (!!worker === tags.length > 0)
+        throw invalid(`${which} is one worker or a set of tags`, 'targets');
+      let place: TargetSpec;
+      if (worker) {
+        const found =
+          workers.find((w) => w.id === worker) ??
+          workers.find((w) => w.name === worker.toLowerCase());
+        if (!found && !kept.has(worker))
+          throw invalid(`${which}: no worker ${worker.slice(0, 64)}`, 'targets');
+        place = { worker: found?.id ?? worker };
+      } else {
+        if (tags.length > MAX_TAGS) throw invalid(`${which}: at most ${MAX_TAGS} tags`, 'targets');
+        const bad = tags.find((x) => !TAG.test(x));
+        if (bad !== undefined)
+          throw invalid(`${which}: "${bad.slice(0, 40)}" is not a tag`, 'targets');
+        place = { tags: tags.sort() };
+      }
+      if (
+        out.some((o) =>
+          o.worker ? o.worker === place.worker : o.tags?.join() === place.tags?.join(),
+        )
+      )
+        throw invalid(`${which} is already a target before it`, 'targets');
+      if (i === 0) {
+        out.push(place);
+        continue;
+      }
+      const when = [...new Set(t.when ?? [])];
+      if (when.some((w) => !(CONDITIONS as readonly string[]).includes(w)))
+        throw invalid(`${which}: a condition is ${CONDITIONS.join(', ')}`, 'targets');
+      const wait = t.waitMinutes ?? 5;
+      if (!Number.isInteger(wait) || wait < 0 || wait > MAX_WAIT_MINUTES)
+        throw invalid(`${which}: a wait is 0 to ${MAX_WAIT_MINUTES} minutes`, 'targets');
+      out.push({ ...place, when: when.length ? when : ['offline'], waitMinutes: wait });
+    }
+    return out;
   }
 
   private async write(configId: string, credentials: string[], db: Db): Promise<void> {
@@ -475,6 +604,11 @@ export class LaunchConfigs {
       inputs: change.inputs ?? current.inputs,
       credentials: change.credentials ?? current.credentials,
       notify: change.notify !== undefined ? change.notify : current.notify,
+      targets:
+        change.targets !== undefined
+          ? change.targets
+          : current.targets?.map(({ workerName: _name, ...t }) => t),
+      lastResort: change.lastResort !== undefined ? change.lastResort : current.lastResort,
     };
     const { credentials, ...columns } = await this.checked(
       project,

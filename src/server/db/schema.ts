@@ -349,6 +349,10 @@ export interface LaunchConfigTable {
   inputs_json: string;
   /** AFS-29: who its runs tell, and when ({when, to}), as JSON; null: nobody. */
   notify_json: string | null;
+  /** AFS-330: where its runs go, as a JSON list of targets; null: the default worker tags. */
+  targets_json: string | null;
+  /** AFS-330: `none`: no last resort; null: the server's setting. */
+  last_resort: string | null;
   created_at: IsoTime;
   updated_at: IsoTime;
 }
@@ -437,6 +441,30 @@ export interface RunTable {
   relaunch_of_json: string | null;
   /** AFS-240: the hosts it runs on (a subset of the run it is again), as a JSON list; null: all. */
   limit_hosts_json: string | null;
+  /** AFS-330 (ADR-0041): `flow`, `scenarios` or `probe`; flow runs only so far. */
+  kind: string;
+  /**
+   * AFS-330: the worker targets it was launched with, the last resort resolved, as a JSON list
+   * (runs/targets.ts); null: a run from before targets, which only the built-in worker takes.
+   */
+  worker_targets_json: string | null;
+  /** The index of the target it reached (0: the main one), and when. */
+  target_reached: number | null;
+  target_since: string | null;
+  /** Since when the next target's condition holds about the reached one; null: it does not. */
+  target_held_since: string | null;
+  /** When it last joined the queue (launch, or back from an approval): the queue wait counts. */
+  queued_at: string | null;
+  /** Its moves along the targets, as a JSON list (runs/targets.ts Move). */
+  moves_json: string | null;
+  /** The worker that took it last, by id and by its name then. */
+  worker_id: string | null;
+  worker_name: string | null;
+  /** The job protocol's (AFS-331): the last event batch kept, contact lost, the reports. */
+  events_seq: number | null;
+  contact_lost_at: string | null;
+  lost_reason: string | null;
+  late_report_json: string | null;
 }
 
 /** AFS-175: a launch configuration marked as an action: what its runners see and choose. */

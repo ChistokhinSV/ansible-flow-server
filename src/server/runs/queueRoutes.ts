@@ -1,0 +1,68 @@
+// AFS-330 (ADR-0041 §2, §6): the queue view (Runs › Queue) and what a launch configuration's
+// targets are chosen from. Reads only: runs move along their targets on the server's ticker.
+import type { FastifyInstance } from 'fastify';
+import type { Kysely } from 'kysely';
+import { accessOf, atLeast } from '../access/grants';
+import { signedIn } from '../auth/guards';
+import type { Schema } from '../db/schema';
+import { getWorkspace } from '../projects/store';
+import type { RunQueue } from './queue';
+import { forReader } from './stepping';
+
+export function registerQueue(
+  app: FastifyInstance,
+  deps: { db: Kysely<Schema>; queue: RunQueue },
+): void {
+  const { db, queue } = deps;
+
+  /**
+   * The queued runs the person may see, oldest first, with their targets and why each waits;
+   * administrators also get the workers with their free slots.
+   */
+  app.get('/api/v1/queue', async (request, reply) => {
+    const me = signedIn(request, reply);
+    if (!me) return reply;
+    const access = await accessOf(db, request);
+    const runs = await queue.queueView(access?.visible());
+    return {
+      runs: runs.map((r) => ({ ...r, run: forReader(r.run, me) })),
+      ...(me.admin ? { workers: await queue.workerSlots() } : {}),
+    };
+  });
+
+  /**
+   * The workers that may run a workspace's jobs and the tags in use, with the server's default
+   * tags and last resort: for a launch configuration's targets. rw on the workspace.
+   */
+  app.get<{ Querystring: { workspace: string } }>(
+    '/api/v1/worker-targets',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['workspace'],
+          properties: { workspace: { type: 'string', minLength: 1, maxLength: 64 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      const access = await accessOf(db, request);
+      const space = await getWorkspace(db, request.query.workspace);
+      // One the person may not see is not said to be there, as one that does not exist.
+      if (!space || !access?.sees(space.id))
+        return reply.code(404).send({
+          error: 'not_found',
+          message: `There is no workspace ${request.query.workspace}`,
+        });
+      if (!atLeast(access.onWorkspace(space.id), 'rw'))
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'Choosing where runs go needs rw on the workspace',
+        });
+      return queue.workerTargets(space.id);
+    },
+  );
+}

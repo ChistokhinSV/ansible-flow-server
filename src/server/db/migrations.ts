@@ -9,6 +9,36 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-330 (ADR-0041 §2, migrations): where runs go. A run keeps the worker targets it was
+  // launched with (`worker_targets_json`: `targets_json` holds the hosts it starts on since 0008),
+  // how far along them it is and since when, its moves, and the worker that took it (its name
+  // too: a removed worker's runs keep it). A launch configuration keeps its targets and whether
+  // it has a last resort. The columns of the job protocol (kind, events, contact, the lost and
+  // late reports) come here too, as the ADR numbers them, for the tickets that use them.
+  '0048_run_worker': {
+    async up(db: Kysely<unknown>) {
+      const run = (name: string, type: 'text' | 'integer') =>
+        db.schema.alterTable('run').addColumn(name, type).execute();
+      await db.schema
+        .alterTable('run')
+        .addColumn('kind', 'text', (c) => c.notNull().defaultTo('flow'))
+        .execute();
+      await run('worker_targets_json', 'text');
+      await run('target_reached', 'integer');
+      await run('target_since', 'text');
+      await run('target_held_since', 'text');
+      await run('queued_at', 'text');
+      await run('moves_json', 'text');
+      await run('worker_id', 'text');
+      await run('worker_name', 'text');
+      await run('events_seq', 'integer');
+      await run('contact_lost_at', 'text');
+      await run('lost_reason', 'text');
+      await run('late_report_json', 'text');
+      await db.schema.alterTable('launch_config').addColumn('targets_json', 'text').execute();
+      await db.schema.alterTable('launch_config').addColumn('last_resort', 'text').execute();
+    },
+  },
   // AFS-71 (ADR-0041 §1.5): an environment may push its built images to a registry, signing in
   // with a workspace credential of kind registry; each build records the name and digest it
   // pushed, or the registry's answer when the push failed (the build's image stays usable).

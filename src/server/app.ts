@@ -47,6 +47,7 @@ import type { CatalogState } from './runs/catalogs';
 import type { RunHub } from './runs/hub';
 import { registerRunHosts } from './runs/outcomes';
 import type { RunQueue } from './runs/queue';
+import { registerQueue } from './runs/queueRoutes';
 import { registerRelaunch } from './runs/relaunch';
 import { registerRuns } from './runs/routes';
 import { registerStepping, type Stepper } from './runs/stepping';
@@ -338,6 +339,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       deps.database.db,
       notifier ? (run, gate) => notifier.approvalCancelled(run, gate) : undefined,
     );
+    // AFS-330: the queue view, and the workers and tags a configuration's targets name.
+    registerQueue(app, { db: deps.database.db, queue: deps.runs });
     // AFS-177: Step, Continue, Pause, Stop; each person's pause points per flow.
     registerStepping(app, {
       queue: deps.runs,
@@ -404,7 +407,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       deps.workers ??
       new WorkerRegistry(deps.database.db, {
         version: serverMeta().version,
-        builtInSlots: deps.runs?.limits.maxRuns ?? 4,
+        // AFS-330: read where used: the queue's limits are getters on the settings.
+        get builtInSlots() {
+          return deps.runs?.limits.maxRuns ?? 4;
+        },
       }),
   });
 

@@ -14,12 +14,34 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql } from 'kysely';
+import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
+import { serverMeta } from '../meta';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
 import { type LastRun, readBefore } from './cursor';
 import { hostCounts } from './hostCounts';
+import {
+  BUILT_IN,
+  DEFAULT_SETTINGS,
+  type JobFacts,
+  labelOf,
+  lastResortOf,
+  type Move,
+  mayRunWorkspace,
+  mayTake,
+  nextStep,
+  noWorkerProblem,
+  ONLINE_MS,
+  queueWaitFailure,
+  type RunTarget,
+  resolveTargets,
+  type TargetSettings,
+  type TargetSpec,
+  type WorkerSnap,
+  waitReason,
+} from './targets';
 import { stoppedBy } from './words';
 
 export type { LastRun };
@@ -128,6 +150,17 @@ export interface Run {
    * limit): how many, and the first of them by name.
    */
   hostLimit?: { count: number; hosts: string[] };
+  /**
+   * AFS-330 (ADR-0041 §2): where it may go: its worker targets as launched (the last resort
+   * resolved), the index of the one it reached and when, and its moves along them. (`targets`
+   * is the hosts it starts on.) Absent on runs from before targets.
+   */
+  workerTargets?: RunTarget[];
+  targetReached?: number;
+  targetReachedAt?: string;
+  moves?: Move[];
+  /** AFS-330: the worker that took it last, by id and by its name then. */
+  ranOn?: { id: string; name: string };
 }
 
 /** AFS-251: how many host names a run's `hostLimit` says (a run again may take thousands). */
@@ -198,7 +231,7 @@ export interface Job {
 }
 
 export interface QueueLimits {
-  /** Runs at once on this server (all workers together). */
+  /** AFS-330: the built-in worker's slots (AFS_MAX_RUNS); a remote worker has its own. */
   maxRuns: number;
   /** Runs at once of one project: two runs on the same devices at once is rarely meant. */
   perProject: number;
@@ -237,8 +270,99 @@ export interface RunFilter {
   visible?: { workspaces: string[]; flows: [string, string][] };
 }
 
+/**
+ * AFS-330: the settings targets are resolved and judged with (getters, so a change in the pages
+ * applies at the next claim or tick), and the server's version (a worker of another takes no job).
+ */
+export interface TargetingOptions extends Partial<TargetSettings> {
+  version?: string;
+  /** How long a run waits for a worker, over all its targets, before it fails. */
+  queueWaitMinutes?: number;
+}
+
+/** AFS-330: a queued run as the queue view shows it. */
+export interface QueuedRun {
+  run: Run;
+  /** Its targets, each marked when the run reached it. */
+  targets: (RunTarget & { reached: boolean })[];
+  reached: number;
+  /** Why it waits, in one line. */
+  reason: string;
+  /** Since it joined the queue (launch, or back from an approval). */
+  waitingSince: string;
+}
+
+/** AFS-330: a worker a launch configuration of a workspace may name, as its form shows it. */
+export interface TargetWorker {
+  id: string;
+  name: string;
+  builtIn: boolean;
+  tags: string[];
+  state: 'online' | 'offline' | 'draining' | 'update-needed';
+  slots: number;
+  free: number;
+}
+
+export interface WorkerTargets {
+  workers: TargetWorker[];
+  /** The tags those workers have, with how many have each and how many of those are online. */
+  tags: { tag: string; workers: number; online: number }[];
+  /** Where runs of a configuration that names no targets go. */
+  defaultTags: string[];
+  /** The server's last resort; absent: none. */
+  lastResort?: { target: RunTarget; label: string };
+}
+
 type Db = Kysely<Schema>;
 type Row = Schema['run'];
+/** A run's worker targets; null for a run from before targets (only the built-in takes it). */
+const targetsOfRow = (row: Pick<Row, 'worker_targets_json'>): RunTarget[] | null =>
+  row.worker_targets_json ? (JSON.parse(row.worker_targets_json) as RunTarget[]) : null;
+const movesOfRow = (row: Pick<Row, 'moves_json'>): Move[] =>
+  row.moves_json ? (JSON.parse(row.moves_json) as Move[]) : [];
+/** What the queue knows of the runs it looks at: workspaces and projects, and server-only images. */
+interface Facts {
+  projects: Map<string, { workspace: string; name: string }>;
+  localImages: Map<string, string>;
+}
+const jobOf = (row: Pick<Row, 'project_id' | 'ee_image'>, facts: Facts): JobFacts => {
+  const local = row.ee_image ? facts.localImages.get(row.ee_image) : undefined;
+  return {
+    workspace: facts.projects.get(row.project_id)?.workspace ?? '',
+    ...(local ? { localImage: local } : {}),
+  };
+};
+const targetWorker = (w: WorkerSnap): TargetWorker => ({
+  id: w.id,
+  name: w.name,
+  builtIn: w.builtIn,
+  tags: w.tags,
+  state: !w.online
+    ? 'offline'
+    : w.draining
+      ? 'draining'
+      : w.updateNeeded
+        ? 'update-needed'
+        : 'online',
+  slots: w.slots,
+  free: Math.max(0, w.slots - w.used),
+});
+/** AFS-330: the queue's columns of a run that joins the queue with these targets. */
+const freshRun = (targets: RunTarget[], at: string) => ({
+  kind: 'flow',
+  worker_targets_json: JSON.stringify(targets),
+  target_reached: 0,
+  target_since: at,
+  target_held_since: null,
+  queued_at: at,
+  moves_json: null,
+  worker_id: null,
+  worker_name: null,
+  events_seq: null,
+  contact_lost_at: null,
+  lost_reason: null,
+  late_report_json: null,
+});
 const iso = (at: Date) => at.toISOString();
 const later = (at: Date, ms: number) => new Date(at.getTime() + ms).toISOString();
 const context = (id: string) => `run:${id}`;
@@ -264,7 +388,151 @@ export class RunQueue {
     private readonly kind: 'sqlite' | 'postgres',
     private readonly key: MasterKey,
     readonly limits: QueueLimits = { maxRuns: 4, perProject: 1 },
+    readonly targeting: TargetingOptions = {},
   ) {}
+
+  /** AFS-330: the targeting settings now, with their defaults. */
+  private settings(): TargetSettings & { queueWaitMinutes: number } {
+    const t = this.targeting;
+    return {
+      defaultTags: t.defaultTags?.length ? t.defaultTags : DEFAULT_SETTINGS.defaultTags,
+      lastResort: t.lastResort ?? DEFAULT_SETTINGS.lastResort,
+      lastResortWhen: t.lastResortWhen?.length ? t.lastResortWhen : DEFAULT_SETTINGS.lastResortWhen,
+      lastResortWaitMinutes: t.lastResortWaitMinutes ?? DEFAULT_SETTINGS.lastResortWaitMinutes,
+      queueWaitMinutes: t.queueWaitMinutes ?? 60,
+    };
+  }
+
+  /**
+   * AFS-330: every worker as the queue judges it now: the built-in one (always there, with
+   * AFS_MAX_RUNS slots, even before its row is made) and the registered ones, with the runs each
+   * holds. A run from before workers (no worker id) is the built-in worker's.
+   */
+  private async workersNow(db: Db, now: Date): Promise<WorkerSnap[]> {
+    const rows = await db
+      .selectFrom('worker')
+      .selectAll()
+      .orderBy('built_in', 'desc')
+      .orderBy('name')
+      .execute();
+    const held = await db
+      .selectFrom('run')
+      .select(['worker_id', (eb) => eb.fn.countAll().as('n')])
+      .where('state', '=', 'running')
+      .groupBy('worker_id')
+      .execute();
+    const used = new Map<string, number>();
+    for (const r of held) {
+      const id = r.worker_id ?? BUILT_IN;
+      used.set(id, (used.get(id) ?? 0) + Number(r.n));
+    }
+    const version = this.targeting.version ?? serverMeta().version;
+    const parse = (text: string | null) => {
+      try {
+        return text ? (JSON.parse(text) as string[]) : null;
+      } catch {
+        return null;
+      }
+    };
+    const snaps: WorkerSnap[] = rows.map((row) => {
+      const builtIn = row.built_in === 1;
+      const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
+      const online =
+        builtIn ||
+        ((row.state === 'active' || row.state === 'draining') && now.getTime() - seen <= ONLINE_MS);
+      return {
+        id: row.id,
+        name: row.name,
+        builtIn,
+        tags: parse(row.tags_json) ?? [],
+        workspaces: parse(row.workspaces_json),
+        slots: builtIn ? this.limits.maxRuns : (row.slots ?? 1),
+        used: used.get(row.id) ?? 0,
+        registered: row.state !== 'revoked',
+        online,
+        draining: !builtIn && row.state === 'draining',
+        updateNeeded: !builtIn && online && row.version !== version,
+      };
+    });
+    if (!snaps.some((w) => w.builtIn))
+      snaps.unshift({
+        id: BUILT_IN,
+        name: BUILT_IN,
+        builtIn: true,
+        tags: [BUILT_IN],
+        workspaces: null,
+        slots: this.limits.maxRuns,
+        used: used.get(BUILT_IN) ?? 0,
+        registered: true,
+        online: true,
+        draining: false,
+        updateNeeded: false,
+      });
+    return snaps;
+  }
+
+  /**
+   * AFS-330: the workspaces and names of the runs' projects, and which of their images are built
+   * on the server only (an environment's build not pushed to a registry, ADR-0041 §1.5).
+   */
+  private async factsOf(db: Db, rows: Pick<Row, 'project_id' | 'ee_image'>[]): Promise<Facts> {
+    const ids = [...new Set(rows.map((r) => r.project_id))];
+    const projects = ids.length
+      ? await db
+          .selectFrom('project')
+          .select(['id', 'workspace_id', 'name'])
+          .where('id', 'in', ids)
+          .execute()
+      : [];
+    const images = [...new Set(rows.map((r) => r.ee_image).filter((i): i is string => !!i))];
+    const builds = images.length
+      ? await db
+          .selectFrom('environment_build')
+          .innerJoin('environment', 'environment.id', 'environment_build.environment_id')
+          .select(['environment_build.image', 'environment_build.pushed_image', 'environment.name'])
+          // A registered image's looks are not builds: it comes from a registry anyway.
+          .where('environment.kind', '!=', 'image')
+          .where((eb) =>
+            eb.or([
+              eb('environment_build.image', 'in', images),
+              eb('environment_build.pushed_image', 'in', images),
+            ]),
+          )
+          .execute()
+      : [];
+    const localImages = new Map<string, string>();
+    for (const image of images) {
+      const built = builds.find((b) => b.image === image);
+      if (built && !builds.some((b) => b.pushed_image === image))
+        localImages.set(image, built.name);
+    }
+    return {
+      projects: new Map(projects.map((p) => [p.id, { workspace: p.workspace_id, name: p.name }])),
+      localImages,
+    };
+  }
+
+  /**
+   * AFS-330: the targets a launch of this configuration gets now: its own (or the default tags)
+   * and the last resort, as the settings say.
+   */
+  private async targetsFor(db: Db, config: string | null): Promise<RunTarget[]> {
+    const row = config
+      ? await db
+          .selectFrom('launch_config')
+          .select(['targets_json', 'last_resort'])
+          .where('id', '=', config)
+          .executeTakeFirst()
+      : undefined;
+    const workers = await db.selectFrom('worker').select(['id', 'name']).execute();
+    if (!workers.some((w) => w.id === BUILT_IN)) workers.push({ id: BUILT_IN, name: BUILT_IN });
+    return resolveTargets(
+      row?.targets_json ? (JSON.parse(row.targets_json) as TargetSpec[]) : null,
+      row?.last_resort === 'none',
+      this.settings(),
+      workers,
+    );
+  }
 
   private ended(ids: string[]): void {
     for (const id of ids) this.onEnded?.(id);
@@ -328,6 +596,17 @@ export class RunQueue {
         ? { relaunchOf: JSON.parse(row.relaunch_of_json) as RelaunchOf }
         : {}),
       ...(row.limit_hosts_json ? { hostLimit: hostLimitOf(row.limit_hosts_json) } : {}),
+      ...(row.worker_targets_json
+        ? {
+            workerTargets: targetsOfRow(row) ?? [],
+            targetReached: row.target_reached ?? 0,
+            ...(row.target_since ? { targetReachedAt: row.target_since } : {}),
+            ...(row.moves_json ? { moves: movesOfRow(row) } : {}),
+          }
+        : {}),
+      ...(row.worker_id
+        ? { ranOn: { id: row.worker_id, name: row.worker_name ?? row.worker_id } }
+        : {}),
     };
   }
 
@@ -350,6 +629,7 @@ export class RunQueue {
         .executeTakeFirst();
       const id = randomUUID();
       const at = iso(now);
+      const targets = await this.targetsFor(trx, launch.config);
       const row: Row = {
         id,
         number: Number(last?.n ?? 0) + 1,
@@ -399,6 +679,7 @@ export class RunQueue {
         step_paused_after: null,
         relaunch_of_json: null,
         limit_hosts_json: null,
+        ...freshRun(targets, at),
       };
       await trx.insertInto('run').values(row).execute();
       return this.of(row);
@@ -578,14 +859,23 @@ export class RunQueue {
    * there is none. A run of a project that has as many runs going as it may waits its turn,
    * and does not hold back runs of other projects behind it.
    */
-  async claim(worker: string, now = new Date()): Promise<Job | undefined> {
-    const job = await this.claimed(worker, now);
+  async claim(worker: string, now = new Date(), workerId = BUILT_IN): Promise<Job | undefined> {
+    const job = await this.claimed(worker, now, workerId);
     if (job) this.onStarted?.(job.run.id);
     return job;
   }
 
-  private claimed(worker: string, now: Date): Promise<Job | undefined> {
+  /**
+   * AFS-330: `workerId` is the worker that claims (the built-in `server` unless a remote worker
+   * does): it takes the oldest run it may, by the run's reached targets, the workspace, its slots
+   * and the image (ADR-0041 §2). A run it may not take does not hold back the others.
+   */
+  private claimed(worker: string, now: Date, workerId: string): Promise<Job | undefined> {
     return this.locked(async (trx) => {
+      const workers = await this.workersNow(trx, now);
+      const me = workers.find((w) => w.id === workerId);
+      if (!me?.registered || !me.online || me.draining || me.updateNeeded || me.used >= me.slots)
+        return undefined;
       const running = await trx
         .selectFrom('run')
         .select(['project_id', (eb) => eb.fn.countAll().as('n')])
@@ -593,8 +883,6 @@ export class RunQueue {
         .groupBy('project_id')
         .execute();
       const byProject = new Map(running.map((r) => [r.project_id, Number(r.n)]));
-      const total = [...byProject.values()].reduce((a, b) => a + b, 0);
-      if (total >= this.limits.maxRuns) return undefined;
       const queued = await trx
         .selectFrom('run')
         .selectAll()
@@ -603,9 +891,14 @@ export class RunQueue {
         .orderBy('number')
         .limit(500)
         .execute();
-      const next = queued.find(
-        (row) => (byProject.get(row.project_id) ?? 0) < this.limits.perProject,
-      );
+      const facts = await this.factsOf(trx, queued);
+      const next = queued.find((row) => {
+        if ((byProject.get(row.project_id) ?? 0) >= this.limits.perProject) return false;
+        const targets = targetsOfRow(row);
+        // A run from before targets: the built-in worker's, as it was.
+        if (!targets) return me.builtIn;
+        return mayTake(me, targets, row.target_reached ?? 0, jobOf(row, facts));
+      });
       if (!next) return undefined;
       const token = randomBytes(24).toString('base64url');
       const leaseUntil = later(now, LEASE_MS);
@@ -618,6 +911,10 @@ export class RunQueue {
           lease_owner: worker.slice(0, 200),
           lease_token: token,
           lease_until: leaseUntil,
+          // AFS-330: the run records its worker (kept after it ends, as its page says).
+          worker_id: me.id,
+          worker_name: me.name,
+          target_held_since: null,
           updated_at: iso(now),
         })
         .where('id', '=', next.id)
@@ -764,7 +1061,7 @@ export class RunQueue {
    * AFS-28: the segments a run of a flow with approvals has run, in order, each with the
    * designer's folder of its events. A run without approvals has none (its folder is run_dir).
    */
-  async segments(id: string): Promise<{ name: string; dir: string }[]> {
+  async segments(id: string): Promise<{ name: string; dir: string; worker?: string }[]> {
     const row = await this.db
       .selectFrom('run')
       .select('segments_json')
@@ -784,10 +1081,12 @@ export class RunQueue {
       const row = await this.leased(trx, id, token, now);
       if (!row) return false;
       const list = row.segments_json ? JSON.parse(row.segments_json) : [];
+      // AFS-330: each segment says the worker it ran on (an approval's next one may go elsewhere).
+      const on = row.worker_name ? { worker: row.worker_name } : {};
       await trx
         .updateTable('run')
         .set({
-          segments_json: JSON.stringify([...list, segment]),
+          segments_json: JSON.stringify([...list, { ...segment, ...on }]),
           run_dir: segment.dir,
           ...(row.started_at ? {} : { started_at: iso(now) }),
           updated_at: iso(now),
@@ -838,6 +1137,8 @@ export class RunQueue {
         .executeTakeFirst();
       const fresh = randomUUID();
       const at = iso(now);
+      // AFS-330: a run again is a new launch: the targets its configuration gives now.
+      const targets = await this.targetsFor(trx, old.config_id);
       // The inputs are sealed to their run: opened from the old one, sealed to the new one.
       const inputs = plan?.inputs
         ? JSON.stringify(plan.inputs)
@@ -910,6 +1211,7 @@ export class RunQueue {
         step_json: step,
         step_paused: null,
         step_paused_after: null,
+        ...freshRun(targets, at),
       };
       await trx.insertInto('run').values(row).execute();
       return this.of(row);
@@ -982,12 +1284,22 @@ export class RunQueue {
     });
   }
 
-  /** A waiting run goes on: back in the queue, for the next worker to continue it. */
+  /**
+   * A waiting run goes on: back in the queue, for the next worker to continue it. AFS-330: the next
+   * segment is a job of its own: it starts again at the main target and walks the list by itself.
+   */
   resume(id: string, now = new Date()): Promise<boolean> {
     return this.locked(async (trx) => {
       const done = await trx
         .updateTable('run')
-        .set({ state: 'queued', updated_at: iso(now) })
+        .set({
+          state: 'queued',
+          target_reached: 0,
+          target_since: iso(now),
+          target_held_since: null,
+          queued_at: iso(now),
+          updated_at: iso(now),
+        })
         .where('id', '=', id)
         .where('state', '=', 'waiting')
         .executeTakeFirst();
@@ -1050,6 +1362,221 @@ export class RunQueue {
     if (endedNow) this.ended([id]);
     else if (run?.state === 'running' && run.cancelRequested) this.onStopAsked?.(id);
     return run;
+  }
+
+  /**
+   * AFS-330 (ADR-0041 §2): moves queued runs along their targets, and fails those no target took
+   * within the queue wait. On the leases' ticker (serve.ts). A run moves one target at a time,
+   * once the next target's condition held of the reached one for its wait without a break; each
+   * move is recorded on the run and in the audit (`run.fallback`). A server with no remote worker
+   * has no queue wait, as before workers: its runs wait for the built-in worker's slots.
+   */
+  async advance(now = new Date()): Promise<{ moved: number; failed: number }> {
+    const audits: { row: Row; move: Move; targets: RunTarget[] }[] = [];
+    const failed: string[] = [];
+    await this.locked(async (trx) => {
+      const queued = await trx
+        .selectFrom('run')
+        .selectAll()
+        .where('state', '=', 'queued')
+        .where('worker_targets_json', 'is not', null)
+        .orderBy('created_at')
+        .limit(500)
+        .execute();
+      if (!queued.length) return;
+      const workers = await this.workersNow(trx, now);
+      const facts = await this.factsOf(trx, queued);
+      const waitMinutes = this.settings().queueWaitMinutes;
+      const remote = workers.some((w) => !w.builtIn);
+      for (const row of queued) {
+        const targets = targetsOfRow(row) ?? [];
+        const reached = row.target_reached ?? 0;
+        const job = jobOf(row, facts);
+        const since = Date.parse(row.queued_at ?? row.created_at);
+        if (remote && now.getTime() - since >= waitMinutes * 60_000) {
+          await trx
+            .updateTable('run')
+            .set({
+              state: 'failed',
+              ended_at: iso(now),
+              error: queueWaitFailure(waitMinutes, targets, reached, workers, job).slice(0, 2000),
+              updated_at: iso(now),
+            })
+            .where('id', '=', row.id)
+            .where('state', '=', 'queued')
+            .execute();
+          failed.push(row.id);
+          continue;
+        }
+        const step = nextStep(targets, reached, row.target_held_since, workers, job, now);
+        if (step.move) {
+          const move: Move = {
+            from: reached,
+            to: step.move.to,
+            condition: step.move.condition,
+            minutes: step.move.minutes,
+            at: iso(now),
+          };
+          await trx
+            .updateTable('run')
+            .set({
+              target_reached: step.move.to,
+              target_since: iso(now),
+              target_held_since: null,
+              moves_json: JSON.stringify([...movesOfRow(row), move]),
+              updated_at: iso(now),
+            })
+            .where('id', '=', row.id)
+            .execute();
+          audits.push({ row, move, targets });
+        } else if (step.heldSince !== row.target_held_since)
+          await trx
+            .updateTable('run')
+            .set({ target_held_since: step.heldSince })
+            .where('id', '=', row.id)
+            .execute();
+      }
+    });
+    for (const { row, move, targets } of audits) {
+      const from = targets[move.from];
+      const to = targets[move.to];
+      await recordAudit(this.db, {
+        at: move.at,
+        actor: null,
+        source: 'server',
+        action: 'run.fallback',
+        object: { type: 'run', id: row.id, name: `${row.flow_name} #${row.number}` },
+        result: 'ok',
+        detail: {
+          from: from ? labelOf(from) : String(move.from),
+          to: to ? labelOf(to) : String(move.to),
+          condition: move.condition,
+          minutes: move.minutes,
+          ...(to?.lastResort ? { lastResort: true } : {}),
+        },
+      }).catch(() => undefined);
+    }
+    this.ended(failed);
+    return { moved: audits.length, failed: failed.length };
+  }
+
+  /**
+   * AFS-330: the queued runs someone may see (`visible`, as for lists; absent: all), oldest
+   * first, with their targets and why each waits.
+   */
+  async queueView(
+    visible?: { workspaces: string[]; flows: [string, string][] },
+    now = new Date(),
+  ): Promise<QueuedRun[]> {
+    const rows = await this.db
+      .selectFrom('run')
+      .selectAll()
+      .where('state', '=', 'queued')
+      .orderBy('created_at')
+      .orderBy('number')
+      .limit(500)
+      .execute();
+    if (!rows.length) return [];
+    const facts = await this.factsOf(this.db, rows);
+    const seen = rows.filter((row) => {
+      if (!visible) return true;
+      const workspace = facts.projects.get(row.project_id)?.workspace;
+      return (
+        (!!workspace && visible.workspaces.includes(workspace)) ||
+        visible.flows.some(([p, f]) => p === row.project_id && f === row.flow_file)
+      );
+    });
+    if (!seen.length) return [];
+    const workers = await this.workersNow(this.db, now);
+    const running = await this.db
+      .selectFrom('run')
+      .select(['project_id', (eb) => eb.fn.countAll().as('n')])
+      .where('state', '=', 'running')
+      .groupBy('project_id')
+      .execute();
+    const byProject = new Map(running.map((r) => [r.project_id, Number(r.n)]));
+    const builtIn = workers.find((w) => w.builtIn) as WorkerSnap;
+    return seen.map((row) => {
+      // A run from before targets waits for the built-in worker, as it did.
+      const targets = targetsOfRow(row) ?? [{ worker: builtIn.id, name: builtIn.name }];
+      const reached = row.target_reached ?? 0;
+      const limit = this.limits.perProject;
+      const full = (byProject.get(row.project_id) ?? 0) >= limit;
+      return {
+        run: this.of(row),
+        targets: targets.map((t, i) => ({ ...t, reached: i <= reached })),
+        reached,
+        reason: waitReason({
+          targets,
+          reached,
+          heldSince: row.target_held_since,
+          moves: movesOfRow(row),
+          workers,
+          job: jobOf(row, facts),
+          now,
+          ...(full
+            ? {
+                projectFull: {
+                  name: facts.projects.get(row.project_id)?.name ?? row.project_id,
+                  limit,
+                },
+              }
+            : {}),
+        }),
+        waitingSince: row.queued_at ?? row.created_at,
+      };
+    });
+  }
+
+  /**
+   * AFS-330: why a launch of this configuration in this workspace could never run: no target of
+   * it, the last resort included, has a registered worker that may run the workspace (the launch
+   * is refused, 422). Undefined when one has.
+   */
+  async targetProblem(
+    config: string,
+    workspace: string,
+    now = new Date(),
+  ): Promise<string | undefined> {
+    const targets = await this.targetsFor(this.db, config);
+    const row = await this.db
+      .selectFrom('launch_config')
+      .select('last_resort')
+      .where('id', '=', config)
+      .executeTakeFirst();
+    const workers = await this.workersNow(this.db, now);
+    return noWorkerProblem(targets, workers, { workspace }, row?.last_resort === 'none');
+  }
+
+  /** AFS-330: every registered worker with its free slots, for the queue view's strip. */
+  async workerSlots(now = new Date()): Promise<TargetWorker[]> {
+    return (await this.workersNow(this.db, now)).filter((w) => w.registered).map(targetWorker);
+  }
+
+  /**
+   * AFS-330: the workers that may run a workspace's jobs and the tags they have, with the server's
+   * default tags and last resort: what a launch configuration's targets are chosen from.
+   */
+  async workerTargets(workspace: string, now = new Date()): Promise<WorkerTargets> {
+    const workers = (await this.workersNow(this.db, now)).filter(
+      (w) => w.registered && mayRunWorkspace(w, workspace),
+    );
+    const settings = this.settings();
+    const tags = new Map<string, { workers: number; online: number }>();
+    for (const w of workers)
+      for (const tag of w.tags) {
+        const n = tags.get(tag) ?? { workers: 0, online: 0 };
+        n.workers++;
+        if (w.online) n.online++;
+        tags.set(tag, n);
+      }
+    const resort = lastResortOf(settings, workers);
+    return {
+      workers: workers.map(targetWorker),
+      tags: [...tags].map(([tag, n]) => ({ tag, ...n })).sort((a, b) => a.tag.localeCompare(b.tag)),
+      defaultTags: settings.defaultTags,
+      ...(resort ? { lastResort: { target: resort, label: labelOf(resort) } } : {}),
+    };
   }
 
   /**
