@@ -1,8 +1,10 @@
 # ADR-0041: 1.4: distributed workers
 
-- Status: proposed (2026-12-04, epic AFS-221), for the product owner's review. The mock-ups are in
-  `docs/design/1.4/`. The acceptance scenarios are in the KB under the roadmap ("1.4 Distributed
-  workers: user scenarios"). The open questions are at the end; each has a proposed default.
+- Status: accepted with changes (2026-12-04, epic AFS-221). The product owner took every proposal
+  except open questions 5, 9, 10 and 14, which changed: see "Decisions of the product owner". The
+  sections below say the decided design. New questions those answers raise are at the end. The
+  mock-ups are in `docs/design/1.4/`. The acceptance scenarios are in the KB under the roadmap
+  ("1.4 Distributed workers: user scenarios").
 - Builds on: ADR-0012 (the viewer), ADR-0021 (approvals by segment), ADR-0023 (MCP), ADR-0038
   (debugger, external secrets, streaming), ADR-0039 (Control Room 3, the menu), ADR-0040 (1.3).
   In the designer: the scenario tests (AFD-58, AFD-114, AFD-116) and the step driver (designer
@@ -80,11 +82,12 @@ What is there today, read at `main` (server 1.3.1, designer 1.3.1):
   set go to it.
 - **One queue.** Runs, scenario checks and probes are jobs in the `run` table, claimed with a lease.
   Nothing keeps a second queue.
-- **Never run twice.** A job that started (`start` answered true) and lost its worker is `lost`.
-  It is never given to another worker, whatever its mode. Only scenario checks, which touch no
-  device, are given again (section 3).
-- **The worker holds nothing between jobs** but its token, its image cache and a cache of
-  repository snapshots by commit. Secrets come per job and go when the job ends.
+- **Never started again by itself.** A job that started (`start` answered true) stays with its
+  worker. When the worker falls silent the run is **out of contact**, not lost, and its worker may
+  still finish it and report late. Only a person starts it again elsewhere (section 3). Scenario
+  checks, which touch no device, are the exception: they are given again.
+- **The worker holds nothing between jobs** but its token, its image cache, a cache of
+  repository snapshots by commit, and the reports it could not send yet (section 3). Secrets come per job and go when the job ends.
 - **Pull only.** A worker opens every connection, over HTTPS, to the server. The server never
   connects to a worker, so a worker behind NAT or a firewall that allows only outgoing HTTPS works.
 - **Every new route is listed in `api/catalog.ts`** with its access level, its audit action and its
@@ -139,7 +142,7 @@ An administrator registers a worker on **Workers › Register a worker** (mock-u
 `worker-register`):
 
 - **Name** (`dc-east-1`, unique), **tags** (section 2), **workspaces** it may run (all, or a
-  list), **slots** (jobs at once, default 2).
+  list), **slots** (jobs at once, default 2; see "Slots" below).
 - **Register** makes a **registration token** (`afsr_…`): one use, valid for 1 hour, shown once.
   The dialog shows it inside a ready command:
 
@@ -165,11 +168,34 @@ An administrator registers a worker on **Workers › Register a worker** (mock-u
 - **Rotation:** every 30 days the heartbeat's answer carries a new worker token. The old one keeps
   working for 10 minutes, so a worker that misses the answer is not locked out. An administrator
   can also press **Rotate token** on the worker's page.
-- **Revoke** (the worker's page): the token stops working at once. The worker's running jobs lose
-  their leases and become `lost` after the lease (60 s). Revoking asks first and names those runs.
+- **Revoke** (the worker's page): the token stops working at once, so the worker can send no late
+  report either. Its started runs become `lost` at once, and its claimed jobs that had not started
+  go back to the queue. Revoking asks first, names those runs, and says that what the worker still
+  holds will never arrive.
 - **Drain:** the worker takes no new job, ends the ones it has, and then shows "drained". Used
   before an update. **Resume** undoes it.
 - **Remove:** a revoked or drained worker with no job can be removed. Its runs keep its name.
+
+**Slots: the per-worker job limit.** A worker runs up to its **slots** jobs at once, set at
+registration and editable on its page (1 to 32). A paused debug run holds its slot. Lowering the
+slots never stops a running job: the worker takes no new one until it is under the new number.
+The built-in worker's slots are `AFS_MAX_RUNS`.
+
+**No local queue.** A worker claims a job only when it has a free slot, and holds nothing waiting
+beside its running jobs. Options considered:
+
+1. **No local queue (chosen).** Every job that is not running is in the server's queue, where any
+   worker with the tags can take it, the fallback (section 2) can move it, Stop cancels it at once,
+   and the queue view says truthfully why it waits. A worker that loses contact holds no job it
+   has not started.
+2. **A small bounded local queue** (one or two jobs claimed ahead, their snapshot and image fetched
+   while the slots are busy). It saves the seconds of unpacking and pulling, but a job sitting
+   behind a long run on one worker waits there while another worker is free, and a worker that
+   falls silent holds jobs nobody else may take until their leases end. The seconds saved are small
+   next to a run, and the snapshot and image caches already save most of them.
+
+Between `claim` and `start` (unpacking, pulling, writing secrets) a job is "preparing" and holds a
+slot; that is the only time a worker holds a job it has not started.
 
 **Workers registered by workspace administrators** for their own workspaces would spread the
 load of running workers, but they would run code of other workspaces only if an administrator
@@ -194,18 +220,18 @@ allowed it. In 1.4 only administrators register workers (open question 6).
 
 All calls carry the worker token. Calls about one job carry the job's lease token too.
 
-| Route                                                                   | What                                                                                                                                                                                                                                                   |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST /api/v1/workers/register` `{registration, version, engine, os}`   | Spends a registration token: `{id, token, heartbeatSec, leaseSec}`. 401 when it is spent or out of date                                                                                                                                                |
-| `POST /api/v1/worker/heartbeat` `{jobs: [{id, token}], free, images?}`  | Every 15 s. Keeps every lease the worker holds, in one call. Answers per job `{ok, cancel}`, and `{drain, token?, fingerprints?, settings}`: a new token at rotation, the certificate fingerprints, the timeouts                                       |
-| `POST /api/v1/worker/claim` `{free, wait?}`                             | The oldest job the worker may take (section 2), with its lease: run, kind, lease token, the image, inputs (secrets left out), `limitHosts`. Waits up to 25 s for one (long poll). 204: none                                                            |
-| `GET /api/v1/worker/commands?wait=25`                                   | What the server asks of the worker's jobs: `stop`, `step` (`step`, `continue`, `pause`, `retry`), `inspect` with its request id, `points` (pause points changed). Long poll; a command is answered by the next event batch or the next `commands` call |
-| `GET /api/v1/worker/jobs/:id/snapshot`                                  | The repository at the job's commit, as a `tar.gz` (`git archive`), or a dev run's bundle (AFS-26). The worker keeps snapshots by commit, up to `AFS_WORKER_CACHE_MB` (2 GB), oldest out                                                                |
-| `POST /api/v1/worker/jobs/:id/secrets`                                  | The job's credentials, resolved now (vault and external providers included), the registry sign-in and the run token for the collection. **Once per attempt**: a second call is 409. Only while the lease holds and the job has not ended               |
-| `POST /api/v1/worker/jobs/:id/start`                                    | `start(id, token)`: from here a lost worker makes the job `lost`. The worker runs nothing that touches a device before this answers true                                                                                                               |
-| `POST /api/v1/worker/jobs/:id/events` `{seq, items}`                    | What the job says, in order: views (at most 2 a second), output lines, step records, `inspect` answers, segment ends. `seq` makes a resend harmless. Answers the last `seq` kept. 409 when the lease is not this worker's                              |
-| `POST /api/v1/worker/jobs/:id/wait` `{gate}`                            | The run stops at an approval gate (`wait`). The worker frees the slot and removes the job's folder and secrets                                                                                                                                         |
-| `POST /api/v1/worker/jobs/:id/finish` `{outcome, error?, hosts?, view}` | `finish`: how it ended. The server writes the record and tells the hub                                                                                                                                                                                 |
+| Route                                                                   | What                                                                                                                                                                                                                                                                                                                                               |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/workers/register` `{registration, version, engine, os}`   | Spends a registration token: `{id, token, heartbeatSec, leaseSec}`. 401 when it is spent or out of date                                                                                                                                                                                                                                            |
+| `POST /api/v1/worker/heartbeat` `{jobs: [{id, token}], free, images?}`  | Every 15 s. Keeps every lease the worker holds, in one call. Answers per job `{ok, cancel}`, and `{drain, token?, fingerprints?, settings}`: a new token at rotation, the certificate fingerprints, the timeouts                                                                                                                                   |
+| `POST /api/v1/worker/claim` `{free, wait?}`                             | The oldest job the worker may take (section 2), with its lease: run, kind, lease token, the image, inputs (secrets left out), `limitHosts`. Waits up to 25 s for one (long poll). 204: none                                                                                                                                                        |
+| `GET /api/v1/worker/commands?wait=25`                                   | What the server asks of the worker's jobs: `stop`, `step` (`step`, `continue`, `pause`, `retry`), `inspect` with its request id, `points` (pause points changed). Long poll; a command is answered by the next event batch or the next `commands` call                                                                                             |
+| `GET /api/v1/worker/jobs/:id/snapshot`                                  | The repository at the job's commit, as a `tar.gz` (`git archive`), or a dev run's bundle (AFS-26). The worker keeps snapshots by commit, up to `AFS_WORKER_CACHE_MB` (2 GB), oldest out                                                                                                                                                            |
+| `POST /api/v1/worker/jobs/:id/secrets`                                  | The job's credentials, resolved now (vault and external providers included), the registry sign-in and the run token for the collection. **Once per attempt**: a second call is 409. Only while the lease holds and the job has not ended                                                                                                           |
+| `POST /api/v1/worker/jobs/:id/start`                                    | `start(id, token)`: from here the job is the worker's alone; if the worker falls silent the run is out of contact (section 3). The worker runs nothing that touches a device before this answers true                                                                                                                                              |
+| `POST /api/v1/worker/jobs/:id/events` `{seq, items, late?}`             | What the job says, in order: views (at most 2 a second), output lines, step records, `inspect` answers, segment ends, each with the worker's time. `seq` makes a resend harmless. Answers the last `seq` kept. A started job's token stays good for its report after contact is lost (section 3); 409 for a token of an attempt that never started |
+| `POST /api/v1/worker/jobs/:id/wait` `{gate}`                            | The run stops at an approval gate (`wait`). The worker frees the slot and removes the job's folder and secrets                                                                                                                                                                                                                                     |
+| `POST /api/v1/worker/jobs/:id/finish` `{outcome, error?, hosts?, view}` | `finish`: how it ended. The server writes the record and tells the hub                                                                                                                                                                                                                                                                             |
 
 - **Snapshots, not git.** The worker never clones. It needs no git credential, and hosted projects
   (which live only on the server) work the same as mirrored ones. Library copies are inside the
@@ -268,17 +294,37 @@ All calls carry the worker token. Calls about one job carry the job's lease toke
   goes first, as today, and a job no worker can take does not hold back others behind it.
 
 **The launch form** says where the run will go: "Runs on a worker tagged `site-a`: dc-east-1 (1 of
-2 slots free), dc-east-2 (offline)". When no online worker has the tags, it says so before Launch:
-"No worker tagged `site-a` is online. The run will wait in the queue."
+2 slots free), dc-east-2 (offline). If none is online for 5 minutes: on `server`". When no online
+worker has the tags, it says so before Launch.
 
-**No match:**
+**Fallback** (decided, open question 5). Our reading of the product owner's answer: a launch
+configuration has **fallback tags**, a second set of tags used when no worker with its own tags is
+online; it is not one named worker (new question 1).
 
-- **No worker at all is registered with the tags** (a typo, a removed worker): the launch is
-  refused with 422, "No worker has the tags `site-b`. Tags in use: server, site-a, zone-dmz". A
-  schedule's launch fails the same way and is told to its owner as a failed schedule run is today.
-- **Workers have the tags, none online or free:** the run waits in the queue. After the **queue
-  wait** (setting, default 60 minutes) it fails: "No worker tagged `site-a` took it in 60 minutes".
-  The run's page and the inbox say so.
+- **On the launch configuration** (mock-up `launch-tags`): **Fallback tags** and **Wait before
+  fallback**. Both start empty, which means the server's settings: **Fallback worker tags**
+  (`AFS_FALLBACK_WORKER_TAGS`, default `server`) and **Fallback wait** (`AFS_FALLBACK_WAIT_MINUTES`,
+  default 5). A configuration can say **No fallback**: then its runs only wait.
+- **When it falls back:** a queued run whose tags have no **online** worker that may run it (its
+  workspace, its version, its image place) for the whole wait is moved to the fallback tags, once.
+  Workers that are online but busy do not count as missing: the run waits for a slot, since a slot
+  frees itself (new question 2).
+- **It is said:** the run records it ("Fell back to `server` after 5 minutes: no worker tagged
+  `site-a` was online"); the queue view, the run's page and the audit (`run.fallback`) say so, and
+  the run's page names the worker it then ran on.
+- **Real runs fall back too**, as the configuration says; whoever sets the configuration sees the
+  fallback and the wait on its Settings and in the launch form (new question 3 asks whether real
+  runs should need a person's yes instead).
+- **Per job:** an approval's next segment and a probe fall back the same way, each by itself.
+  Scenario checks use their own tags (section 5) and the server's fallback.
+- **After the fallback** the run waits for a fallback worker. The **queue wait** (setting, default
+  60 minutes, counted from the launch) is the limit for both: then the run fails, "No worker tagged
+  `site-a` or `server` took it in 60 minutes", and the inbox says so.
+
+**No match at launch:** no worker at all is registered with the tags or with the fallback tags (a
+typo, a removed worker): the launch is refused with 422, "No worker has the tags `site-b`. Tags in
+use: server, site-a, zone-dmz". A schedule's launch fails the same way and is told to its owner as
+a failed schedule run is today.
 
 **The queue view** (mock-up `queue`): **Runs › Queue**, for anyone, showing the queued runs they
 may see, oldest first:
@@ -287,7 +333,8 @@ may see, oldest first:
 - the tags it asks for;
 - **why it waits**, in plain words: "waiting for a slot: dc-east-1 runs 2 of 2", "the project
   network/edge runs 1 of 1 at once", "no worker tagged `site-a` is online (dc-east-1 last seen 6
-  minutes ago)", "Edge EE is built on the server only";
+  minutes ago); falls back to `server` in 3 minutes", "fell back to `server`: waiting for a slot",
+  "Edge EE is built on the server only";
 - **Stop** for those who may stop it, as on the run's page.
 
 Administrators also see a strip of the workers with their free slots above the list.
@@ -298,37 +345,122 @@ lists gain a **Worker** column (hidden at 390 px) and a filter.
 
 ### 3. Failure handling
 
-**A worker goes away mid-run** (crash, reboot, network cut):
+**A worker falls silent** (crash, reboot, network cut). Decided (open questions 9 and 10): the
+worker finishes what it started and reports later; the server waits for it before calling the run
+lost.
 
-1. Its heartbeats stop, so the job's lease runs out after 60 s.
-2. `expire()` then does as today: **not started** → back in the queue (at most 3 attempts), with
-   "dc-east-1 went away before the run started; queued again". **Started** → `lost`, with "Lost:
-   the worker dc-east-1 stopped answering during Apply config at 14:02. Hosts may be part-way
-   through; read the output before running it again". Lost runs are never started again. **Run
-   again** is the person's choice, as today.
-3. **The worker stops on its own** when it cannot reach the server: if no heartbeat has been
-   answered for 50 s, it stops the playbook and the container. So a cut-off worker does not go on
-   changing devices that the server has called lost (open question 9). When it reaches the server
-   again, its heartbeat is answered `ok: false` for that job.
-4. **What it saw is kept:** a worker that comes back after its job was lost may still post the
-   events it holds for that job. The server adds them to the output under "Received from
-   dc-east-1 after the run was lost", and the run stays `lost`. The worker keeps at most 20 MB of
-   unsent events per job on disk.
+**On the worker, while it cannot reach the server:**
 
-**A network blip** shorter than 50 s: events are resent with their `seq`, nothing is lost, the run
-goes on.
+1. **It finishes the jobs it started**, under the run timeout and the step timeout, which it
+   enforces itself.
+2. **It starts nothing else.** A job it claimed but had not started (preparing) is dropped: its
+   `start` call cannot be answered, and the worker never runs a device-touching step without that
+   answer. On the server that job's lease ends and it goes back to the queue (at most 3 attempts,
+   as today), where another worker, or the fallback, takes it. It claims nothing new.
+3. **It keeps the report** of each started job in a spool in its data folder: every event in order
+   with its `seq` and the worker's time, each segment end and the finish. Events are masked before
+   they are spooled, as before they are sent, and the job's secret folder is removed when the job
+   ends, as always. The spool holds up to `AFS_WORKER_SPOOL_MB` (500 MB) in all; past it, a job
+   keeps its first and last 10 MB of output and every view, step record and finish, and the report
+   says how many lines were dropped (new question 6).
+4. **At a gate or a pause:** a real run that reaches an approval ends that segment and keeps it in
+   the report; the gate opens on the server only when the report arrives (its timeout counts from
+   then). A debug or step run paused waits for commands it cannot get, until the step timeout
+   stops it.
+5. **When it reaches the server again** it sends each job's spooled report, oldest first, then its
+   heartbeats as usual. Its token is still good unless revoked.
 
-**Fencing:** every job call carries the lease token. A worker whose lease ran out and whose job
-went back to the queue gets 409 on every call for it, and stops it if it was somehow still
-preparing (it never `start`ed, so no device was touched).
+**On the server:**
 
-**Stop and cancel:** Stop sets `cancel_requested` as today, and `onStopAsked` wakes the worker's
-`commands` long poll with `stop`, so the run stops within a second or two. If that call is not
-open, the next heartbeat (15 s) answers `cancel`. A queued run that no worker took is cancelled at
-once, as today.
+| State (word on the pages) | When                                                                                                    | What the run's page says                                                                                                                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| running                   | heartbeats come                                                                                         | as today                                                                                                                                                                                                    |
+| **out of contact**        | a started job's lease ran out (60 s without a heartbeat)                                                | "Out of contact: dc-east-2 was last heard at 22:14, during Apply config. It finishes the run and reports when it reconnects. If nothing comes by 02:15 the run is lost." Hosts read "not known since 22:14" |
+| running again, or ended   | the report arrives before the limit                                                                     | the output fills in, marked "reported at 22:41 by dc-east-2 (27 minutes late)"; the run goes on or ends with the reported outcome                                                                           |
+| **lost**                  | nothing came by the **contact limit**, or a person pressed **Give up on it**, or the worker was revoked | the lost report (below)                                                                                                                                                                                     |
+
+- **The contact limit** is the end of the run's own timeout (its start plus `AFS_RUN_TIMEOUT_MINUTES`)
+  plus 15 minutes. The worker stops the run at its timeout itself, so after that nothing can still
+  be changing devices; only the report is missing (new question 4).
+- **Out of contact is a kind of running** in the database (`state = 'running'` with
+  `contact_lost_at`), so it still counts against the project's limit (it may still be changing the
+  same devices), and lists, filters and the API show it as "out of contact".
+- **Not started** jobs whose lease ran out go back to the queue at once, as today: "dc-east-2 went
+  away before the run started; queued again".
+- **Who is told:** the person who launched it and the flow's operators get an inbox item ("Out of
+  contact"), and a notification `run.out-of-contact` once; the worker's own offline alert (section
+  1.7) goes to administrators.
+- **Give up on it** (operator on the flow, or an administrator): marks an out-of-contact run lost
+  now, so it can be run again elsewhere before the limit. It asks first: "dc-east-2 may still be
+  running it. If it is, hosts can be changed twice when you run it again".
+
+**Stop while out of contact:** Stop is recorded at once ("Stop asked by Dana Whitfield at 22:20")
+and the page says "dc-east-2 is out of contact: it stops the run when it reconnects, and may change
+hosts until then". The command waits in `worker_command`. On reconnect the first heartbeat answers
+`cancel`, and the worker stops the run if it is still going. If the report shows the run had
+already ended, the reported outcome stands, and the page says "Stop asked at 22:20, after the run
+had ended at 22:18 (reported late)". Stop on a run whose worker was revoked is not needed: it is
+lost.
+
+**A network blip** shorter than the lease (60 s): events are resent with their `seq`, nothing is
+lost, the run never shows out of contact.
+
+**Fencing:** every job call carries the lease token. A token of an attempt that never started gets
+409 on every call, and the worker drops that job (it touched no device). The token of the attempt
+that started stays good for that run's report (events, segment ends, finish) whatever the run's
+state, until the worker is revoked; it never gets new secrets, snapshots or commands after the run
+ended.
+
+**Late reports** (a report that arrives after the run left `running`):
+
+- **The run was lost and nobody ran it again:** the report is added to the output under "Received
+  from dc-east-2 at 06:40, after the run was lost", the host lines are filled in from it, and the
+  run stays `lost` with "its worker reported later: succeeded on 3 hosts, failed on 1". The run's
+  record keeps both: lost at 02:15, reported at 06:40.
+- **The run was lost and run again** (below): both runs are kept as they are, and both say plainly
+  what happened (section "A late report after a run again").
+- **Audit:** `run.out-of-contact` (the server: run, worker, step, last contact), `run.contact-back`
+  (the worker: how late, how many events), `run.late-report` (after lost: the run, the worker, the
+  outcome reported, the counts, and the run again's id if any), `run.give-up` (who).
+
+**The lost report** (mock-up `run-worker`), on the run's page, in the inbox item and in the
+`run.ended` notification:
+
+- the worker, its last contact, and why it is lost (the limit passed, given up by whom, the worker
+  revoked);
+- **how far it got:** the step the run was in, and per host its last known place: "changed at
+  Apply config", "in Apply config when contact was lost", "not reached";
+- the hosts that may be part-way through, said first.
+
+Runs lists gain a **lost** filter (and **out of contact**), and Home's inbox lists lost runs until
+read (ADR-0040 §8).
+
+**Run again on another worker** (a person's choice, never by itself):
+
+- The lost report offers **Run again on another worker…**: the Run again dialog (ADR-0038) with the
+  run's tags (or fallback tags) and "not on dc-east-2" while that worker is out of contact or
+  revoked. The hosts start as **not finished** (in progress or not reached), a new host set beside
+  ADR-0038's; all hosts or a choice are one click away.
+- **A real run asks to confirm**, naming the hosts that were part-way: "sw-edge-03 was in Apply
+  config when contact was lost. Running it again may apply the change twice. Run again on 2 hosts
+  for real?". A check run does not ask.
+- The new run records `relaunchOf` with the hosts it took, as today.
+
+**A late report after a run again:**
+
+- The first run's late report is kept on the first run, marked "Received from dc-east-2 at 23:20,
+  after #418 was started on dc-east-1 at 23:05". The first run stays lost.
+- **Both runs say it at the top**, in the same words: "Hosts changed by both runs: sw-edge-03 was
+  changed by #406 at 22:16 (reported late) and by #418 at 23:06. Check these devices." The hosts
+  come from both runs' per-host outcomes (changed in both).
+- An inbox item goes to who launched each run and to the flow's operators, and stays until read.
+  The audit's `run.late-report` names both runs and the hosts changed twice.
+- Nothing is undone or run by the server: what to do with a device changed twice is a person's
+  call.
 
 **Run timeout:** `AFS_RUN_TIMEOUT_MINUTES` is enforced by the worker (it stops the run) and by the
-server (it marks the run failed if the worker did not end it within 2 minutes after).
+server (a run still in contact that the worker did not end within 2 minutes after is failed; a
+run out of contact waits for its contact limit instead).
 
 **Debug runs and step-by-step runs on a worker:**
 
@@ -340,9 +472,11 @@ server (it marks the run failed if the worker did not end it within 2 minutes af
   on a LAN; the page shows a spinner after 300 ms. 1.2's 409 rule ("goes on another server")
   is gone for runs on workers: any server answers, since the command and the answer pass through
   the database (this is also what 1.5's HA needs).
-- **The worker goes away during a pause:** the run is stopped, not lost, since it changed nothing
-  since its last step: "Stopped: the worker dc-east-1 went away while the run was paused before
-  Apply config". This is the same rule as `pausedGone` for a server restart.
+- **The worker falls silent during a pause:** the run is out of contact like any other. The
+  worker waits at the pause until the step timeout, then stops the run and reports: "Stopped by
+  the step timeout on dc-east-1 while out of contact, paused before Apply config". If the worker
+  itself restarted, it has no driver left: it reports the run stopped, as `pausedGone` does for a
+  server restart.
 - `AFS_RUN_STEP_TIMEOUT_MINUTES` applies as today; the worker enforces it.
 
 **Approvals:**
@@ -387,11 +521,34 @@ or systemd units as they are, and a value in git cannot be changed behind it.
 
 **Three kinds of settings:**
 
-| Kind            | Settings                                                                                                                                                                                                                                                                                                                                                                                                                         | In the page                                                                                                         |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| At once         | `AFS_PUBLIC_URL`, `AFS_RUN_URL`, `AFS_RUN_VERIFY_TLS`, `AFS_EE_IMAGE`, `AFS_GALAXY_URL`, `AFS_BUILD_TIMEOUT_MINUTES`, `AFS_MAX_RUNS`, `AFS_MAX_RUNS_PER_PROJECT`, `AFS_RUN_TIMEOUT_MINUTES`, `AFS_RUN_STEP_TIMEOUT_MINUTES`, `AFS_RUN_RECORD_INPUTS`, the four `*_KEEP_*` retentions, `AFS_DEV_BUNDLE_MAX_MB`, `AFS_DEV_KEEP_HOURS`, `AFS_ARCHIVE_MAX_MB`, `AFS_MIN_FREE_MB`, `AFS_LOG_LEVEL`, and the new worker settings below | A field, checked as the environment's value is (the same code), saved with **Save**, used from the next job or tick |
-| After a restart | `AFS_HOST`, `AFS_PORT`, `AFS_HTTP_PORT`, `AFS_TLS`, `AFS_TRUSTED_PROXIES`, `AFS_CA_FILE`, `AFS_CONTAINER_ENGINE`, `AFS_ENGINE_DATA_DIR`, `AFS_GIT_LOCAL`, `AFS_LOG_FORMAT`                                                                                                                                                                                                                                                       | Read-only, with "change it in the environment and restart" (open question 14)                                       |
-| Never shown     | `AFS_DATABASE_URL` (shown as "PostgreSQL at db.example.com" or "SQLite", never the password), `AFS_MASTER_KEY`, `AFS_MASTER_KEY_FILE` (its path only), `AFS_METRICS_TOKEN` ("set" or "not set", **Replace** writes a new one), `AFS_DATA_DIR`, `AFS_ENV_FILE`                                                                                                                                                                    | As said in the first column                                                                                         |
+| Kind             | Settings                                                                                                                                                                                                                                                                                                                                                                                                                         | In the page                                                                                                                                                            |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| At once          | `AFS_PUBLIC_URL`, `AFS_RUN_URL`, `AFS_RUN_VERIFY_TLS`, `AFS_EE_IMAGE`, `AFS_GALAXY_URL`, `AFS_BUILD_TIMEOUT_MINUTES`, `AFS_MAX_RUNS`, `AFS_MAX_RUNS_PER_PROJECT`, `AFS_RUN_TIMEOUT_MINUTES`, `AFS_RUN_STEP_TIMEOUT_MINUTES`, `AFS_RUN_RECORD_INPUTS`, the four `*_KEEP_*` retentions, `AFS_DEV_BUNDLE_MAX_MB`, `AFS_DEV_KEEP_HOURS`, `AFS_ARCHIVE_MAX_MB`, `AFS_MIN_FREE_MB`, `AFS_LOG_LEVEL`, and the new worker settings below | A field, checked as the environment's value is (the same code), saved with **Save**, used from the next job or tick                                                    |
+| After a restart  | `AFS_HOST`, `AFS_PORT`, `AFS_HTTP_PORT`, `AFS_TLS`, `AFS_TRUSTED_PROXIES`, `AFS_CA_FILE`, `AFS_CONTAINER_ENGINE`, `AFS_ENGINE_DATA_DIR`, `AFS_GIT_LOCAL`, `AFS_LOG_FORMAT`                                                                                                                                                                                                                                                       | A field, checked as at start, saved as a **pending** value: the row shows the running value and the saved one, "applies at the next start" (decided, open question 14) |
+| Environment only | `AFS_DATABASE_URL` (shown as "PostgreSQL at db.example.com" or "SQLite", never the password), `AFS_MASTER_KEY`, `AFS_MASTER_KEY_FILE` (its path only), `AFS_DATA_DIR`, `AFS_ENV_FILE`                                                                                                                                                                                                                                            | Read-only: they say where the database, the data and the keys are, so the server needs them before it can read anything stored (new question 8)                        |
+| Secret           | `AFS_METRICS_TOKEN` ("set" or "not set")                                                                                                                                                                                                                                                                                                                                                                                         | **Replace** writes a new one; its value is never shown                                                                                                                 |
+
+**Settings that need a restart** (decided, open question 14):
+
+- Editable by administrators, as the others. **Save** keeps the value as **pending**. The row then
+  shows both: "Running: 8443 · Saved: 9443, applies at the next start", with **Discard** to drop
+  the pending value. A banner at the top of Settings, and a line on the Server certificate and
+  Workers pages where it matters, says "2 saved settings wait for a restart: Listen port, Trusted
+  proxies".
+- **The environment still wins** (open question 13 stands): a setting given by a variable has no
+  field, with "set by `AFS_PORT`", and a pending value saved before the variable was set is shown
+  as "saved here, not used: the environment sets it".
+- **Before saving, the page says what will change:** a new port or address says the new address
+  people and workers will need ("Workers call https://flows.example.com:9443 after the restart:
+  change `AFS_SERVER_URL` on 3 workers"); turning TLS off says workers need a proxy's HTTPS.
+- **At the next start** the server applies each pending value after checking it again. A pending
+  value that fails there (a port in use, a CA file gone) is not applied: the server starts with the
+  value it ran with before, keeps the pending one marked "refused at start: port 9443 is in use",
+  and tells the administrators. It never stops for a value saved in the page, so a wrong value
+  cannot lock everyone out (new question 7). An invalid **environment** value still halts startup,
+  as today.
+- The server does not restart itself. `/readyz` and the Server page say "restart needed" while a
+  pending value waits.
 
 A setting of the first kind that cannot change at once in the code today (a limit read at start)
 is changed so that it is read where it is used. Each one gets a test that changes it and sees the
@@ -399,39 +556,44 @@ effect without a restart.
 
 **New settings (1.4):**
 
-| Setting                      | Variable                   | Default  | Meaning                                                              |
-| ---------------------------- | -------------------------- | -------- | -------------------------------------------------------------------- |
-| Built-in worker              | `AFS_BUILTIN_WORKER`       | `on`     | `off`: the server runs no job itself                                 |
-| Built-in worker tags         | `AFS_BUILTIN_WORKER_TAGS`  | `server` | The built-in worker's tags                                           |
-| Default worker tags          | `AFS_DEFAULT_WORKER_TAGS`  | `server` | The tags of a configuration that names none                          |
-| Queue wait                   | `AFS_QUEUE_WAIT_MINUTES`   | `60`     | How long a run waits for a worker before it fails (`1`–`10080`)      |
-| Scenarios on push            | `AFS_SCENARIOS_ON_PUSH`    | `on`     | Check scenarios on each new commit of a project's branch (section 5) |
-| Scenario check workers' tags | `AFS_SCENARIO_WORKER_TAGS` | `server` | Where scenario checks run                                            |
+| Setting                      | Variable                    | Default  | Meaning                                                                                 |
+| ---------------------------- | --------------------------- | -------- | --------------------------------------------------------------------------------------- |
+| Built-in worker              | `AFS_BUILTIN_WORKER`        | `on`     | `off`: the server runs no job itself                                                    |
+| Built-in worker tags         | `AFS_BUILTIN_WORKER_TAGS`   | `server` | The built-in worker's tags                                                              |
+| Default worker tags          | `AFS_DEFAULT_WORKER_TAGS`   | `server` | The tags of a configuration that names none                                             |
+| Queue wait                   | `AFS_QUEUE_WAIT_MINUTES`    | `60`     | How long a run waits for a worker before it fails (`1`–`10080`)                         |
+| Fallback worker tags         | `AFS_FALLBACK_WORKER_TAGS`  | `server` | Where a run goes when no worker with its tags is online (section 2); empty: no fallback |
+| Fallback wait                | `AFS_FALLBACK_WAIT_MINUTES` | `5`      | How long no worker with the tags is online before the run falls back (`0`–`1440`)       |
+| Scenarios on push            | `AFS_SCENARIOS_ON_PUSH`     | `on`     | Check scenarios on each new commit of a project's branch (section 5)                    |
+| Scenario check workers' tags | `AFS_SCENARIO_WORKER_TAGS`  | `server` | Where scenario checks run                                                               |
 
 On the worker (environment only): `AFS_SERVER_URL`, `AFS_REGISTRATION_TOKEN`,
 `AFS_SERVER_FINGERPRINT`, `AFS_CA_FILE`, `AFS_WORKER_DATA_DIR`, `AFS_WORKER_CACHE_MB`,
+`AFS_WORKER_SPOOL_MB`,
 `AFS_CONTAINER_ENGINE`, `AFS_LOG_LEVEL`, `AFS_LOG_FORMAT`.
 
 **Saving:** changes pile up in the page until **Save** ("Save 2 changes"), which checks each value
 with the same rules as at start and refuses all of them with each problem named (422). **Reset**
 on a row returns it to its default. Leaving the page with unsaved changes asks first.
 
-**Audit:** `server.setting-change` with the setting, the old and new values, and who. The
+**Audit:** `server.setting-change` with the setting, the old and new values, whether it is
+pending, and who; `server.setting-applied` (the server, at start) for each pending value applied or
+refused. The
 metrics token's value never appears ("replaced"). The settings page shows the last change of each
 row ("set here by Dana Whitfield, 2 December").
 
 **Data and API:**
 
-| Route                                     | Who   | What                                                                                                                                                                                |
-| ----------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/admin/settings`              | admin | Every setting: name, variable, group, help, kind (`now`, `restart`, `hidden`), type and range, value (or how it is shown), `source` (`environment`, `page`, `default`), last change |
-| `PATCH /api/v1/admin/settings` `{values}` | admin | Sets values (`null` resets one). All or none: 422 with a problem per name. 409 for one the environment sets. Answers the settings as `GET` does                                     |
+| Route                                     | Who   | What                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/v1/admin/settings`              | admin | Every setting: name, variable, group, help, kind (`now`, `restart`, `environment`, `secret`), type and range, `running` value and `pending` value (or how they are shown), `source` (`environment`, `page`, `default`), last change, `refused` (why a pending value was not applied) |
+| `PATCH /api/v1/admin/settings` `{values}` | admin | Sets values (`null` resets one, `{discard: true}` drops a pending one). All or none: 422 with a problem per name. 409 for one the environment sets or an environment-only one. Answers the settings as `GET` does                                                                    |
 
 The settings and their rules are described once in code (`config.ts` gains a table of settings);
 the page, the guide's table and the `.env.example` checks are made from it, so they cannot drift.
 
-**Migration:** `0046_server_setting`, a table `server_setting` (name, `value_json`, `changed_by`,
-`changed_at`). The existing `setting` table stays for what the server remembers about itself.
+**Migration:** `0046_server_setting`, a table `server_setting` (name, `value_json`, `pending`,
+`refused`, `changed_by`, `changed_at`). The existing `setting` table stays for what the server remembers about itself.
 
 ### 5. Scenario tests on the server (AFS-45)
 
@@ -513,15 +675,17 @@ is audited as refused launches are, with "scenarios not passed".
 
 **API**, besides the routes above:
 
-| Route                                                          | Who                 | What                                                                                                      |
-| -------------------------------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/admin/workers`                                    | admin               | Workers with state, version, tags, workspaces, slots used, last seen, engine, the jobs they hold          |
-| `POST /api/v1/admin/workers` `{name, tags, workspaces, slots}` | admin               | Registers one: `{worker, registration}` (the token shown once)                                            |
-| `GET`, `PATCH`, `DELETE /api/v1/admin/workers/:id`             | admin               | One worker; change name, tags, workspaces, slots; remove one with no job                                  |
-| `POST /api/v1/admin/workers/:id/{drain,resume,revoke,rotate}`  | admin               | As in section 1.3. `revoke` with `preview` names the runs it would lose                                   |
-| `GET /api/v1/worker-tags?workspace=`                           | rw on the workspace | The tags of the workers that may run that workspace, with how many are online: for the configuration form |
-| `GET /api/v1/queue`                                            | signed in           | The queued runs the person may see, with tags and the reason each waits                                   |
-| `GET /api/v1/runs/:id` (changed)                               | as today            | `worker` (name), `workerTags`, `segments[].worker` (additive)                                             |
+| Route                                                          | Who                  | What                                                                                                                                                    |
+| -------------------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/admin/workers`                                    | admin                | Workers with state, version, tags, workspaces, slots used, last seen, engine, the jobs they hold                                                        |
+| `POST /api/v1/admin/workers` `{name, tags, workspaces, slots}` | admin                | Registers one: `{worker, registration}` (the token shown once)                                                                                          |
+| `GET`, `PATCH`, `DELETE /api/v1/admin/workers/:id`             | admin                | One worker; change name, tags, workspaces, slots; remove one with no job                                                                                |
+| `POST /api/v1/admin/workers/:id/{drain,resume,revoke,rotate}`  | admin                | As in section 1.3. `revoke` with `preview` names the runs it would lose                                                                                 |
+| `GET /api/v1/worker-tags?workspace=`                           | rw on the workspace  | The tags of the workers that may run that workspace, with how many are online: for the configuration form                                               |
+| `GET /api/v1/queue`                                            | signed in            | The queued runs the person may see, with tags and the reason each waits                                                                                 |
+| `GET /api/v1/runs/:id` (changed)                               | as today             | `worker` (name), `workerTags`, `fellBack`, `segments[].worker`, `contact` (`lostAt`, `limit`), `lostReport`, `lateReport` and `changedTwice` (additive) |
+| `POST /api/v1/runs/:id/give-up`                                | operator on the flow | Marks an out-of-contact run lost now (section 3)                                                                                                        |
+| `POST /api/v1/runs/:id/relaunch` (changed)                     | as today             | `hosts: 'not-finished'` and `avoidWorker` (additive)                                                                                                    |
 
 **MCP** (open question 18):
 
@@ -534,20 +698,25 @@ is audited as refused launches are, with "scenarios not passed".
 
 **Audit:**
 
-| Action                    | When, and what it records                                                               |
-| ------------------------- | --------------------------------------------------------------------------------------- |
-| `worker.register`         | A registration made: name, tags, workspaces, slots, who                                 |
-| `worker.registered`       | A worker spent its registration: its id, version, engine, the address it came from      |
-| `worker.change`           | Name, tags, workspaces or slots changed: old and new                                    |
-| `worker.drain`, `.resume` | Who                                                                                     |
-| `worker.revoke`           | Who, and the runs it held                                                               |
-| `worker.token-rotate`     | By the schedule or by whom                                                              |
-| `worker.remove`           | Who                                                                                     |
-| `run.secrets-sent`        | The run, the worker, the credential names (never values). One per attempt               |
-| `run.launch` (changed)    | Gains the worker tags asked for                                                         |
-| `run.lost`                | A run lost with its worker: the worker and the step it was at (the server is the actor) |
-| `server.setting-change`   | Section 4                                                                               |
-| `scenarios.check`         | Section 5                                                                               |
+| Action                    | When, and what it records                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------------ |
+| `worker.register`         | A registration made: name, tags, workspaces, slots, who                                    |
+| `worker.registered`       | A worker spent its registration: its id, version, engine, the address it came from         |
+| `worker.change`           | Name, tags, workspaces or slots changed: old and new                                       |
+| `worker.drain`, `.resume` | Who                                                                                        |
+| `worker.revoke`           | Who, and the runs it held                                                                  |
+| `worker.token-rotate`     | By the schedule or by whom                                                                 |
+| `worker.remove`           | Who                                                                                        |
+| `run.secrets-sent`        | The run, the worker, the credential names (never values). One per attempt                  |
+| `run.launch` (changed)    | Gains the worker tags asked for, the fallback tags and the wait                            |
+| `run.fallback`            | A run moved to its fallback tags: why, after how long                                      |
+| `run.out-of-contact`      | The server: the run, the worker, the step, the last contact                                |
+| `run.contact-back`        | The worker: how late, how many events                                                      |
+| `run.give-up`             | Who marked an out-of-contact run lost                                                      |
+| `run.lost`                | A run lost: the worker, the step, why (limit, given up, revoked) (the server is the actor) |
+| `run.late-report`         | A report after the run was lost: outcome, counts, the run again and hosts changed twice    |
+| `server.setting-change`   | Section 4                                                                                  |
+| `scenarios.check`         | Section 5                                                                                  |
 
 Event streaming (AFS-53) sends the new actions as it sends the others.
 
@@ -581,8 +750,11 @@ AFD ticket.
      claim by tags and workspaces, the queue view, the launch form's line. The built-in worker
      still the only one: everything behaves as 1.3.
    - AFS-50 part 2, the worker: the job protocol, `afs worker`, registration, the Workers pages,
-     revoke and rotation, the self-stop on lost contact, debug through `commands`.
-   - AFS-71 (push environments to a registry), if the product owner takes it (open question 8).
+     revoke and rotation, out of contact and late reports, the lost report and Run again on another
+     worker, debug through `commands`.
+   - AFS-71 (push environments to a registry), decided into 1.4.
+   - AFS-199 and AFS-245 (API documentation and response schemas) along with each new route; AFD-275
+     (script step) in the designer, in parallel.
 3. Designer D1 to D4, then a designer release candidate.
 4. The server moves its pin, then AFS-45 (scenarios: checks, the tab, the rule, MCP).
 5. UI exploration until clean (AFS-229), and the release through staging.
@@ -598,8 +770,10 @@ New numbers only; `0045_step_paused_after` is the newest released.
   `body_json`, at, `answered_at`): commands and `inspect` answers pass through the database so any
   server answers (1.5's HA needs it).
 - `0048_run_worker`: `run` gains `kind` (`flow`, `scenarios`, `probe`; default `flow`),
-  `worker_tags_json`, `worker_id`, `events_seq`, `segments_json` gains the worker per segment;
-  `launch_config` gains `worker_tags_json`. Jobs of kind `scenarios` and `probe` take no run
+  `worker_tags_json`, `fallback_json` (tags, wait, when it fell back), `worker_id`, `events_seq`,
+  `contact_lost_at`, `lost_reason`, `late_report_json`, and `segments_json` gains the worker per
+  segment; `launch_config` gains `worker_tags_json`, `fallback_tags_json` (null: the server's;
+  empty: none) and `fallback_wait_minutes`. Jobs of kind `scenarios` and `probe` take no run
   number and are left out of Runs, the inbox and retention per flow.
 - `0046_server_setting` (section 4).
 - `0049_scenario_check` (section 5).
@@ -624,13 +798,20 @@ New numbers only; `0045_step_paused_after` is the newest released.
     take does not hold back others;
   - lease fencing: events, finish and secrets with an old lease token are 409; secrets twice is
     409;
-  - expiry: not started → queued (3 attempts), started → lost, paused → stopped, scenario check →
-    queued again; late events of a lost run are kept and marked;
-  - the worker's self-stop timer (fake clock): 50 s without an answered heartbeat stops the job;
+  - expiry: not started → queued (3 attempts), started → out of contact → lost at the contact
+    limit, Give up, revoke; scenario check → queued again;
+  - fallback: after the wait with no online worker, not when workers are busy; once; the queue
+    wait over both; per configuration and from the settings;
+  - late reports: before the limit (the run goes on or ends), after lost, after a run again (both
+    kept, hosts changed twice found), after revoke (refused); Stop while out of contact;
+  - the worker's spool (fake clock and a cut network): it finishes the started job, drops the
+    preparing one, keeps the report within its size, and sends it in order on reconnect;
+  - pending settings: saved, shown beside the running value, applied at start, refused at start
+    without halting;
   - token rotation overlap and revoke; registration spent once and out of date after an hour;
   - the certificate fingerprint pin and its renewal window;
-  - settings: every setting's check is the one used at start; environment wins; restart and hidden
-    kinds refuse a change; each "at once" setting takes effect without a restart;
+  - settings: every setting's check is the one used at start; environment wins; environment-only
+    ones refuse a change; each "at once" setting takes effect without a restart;
   - scenarios: the key reuse, the push trigger, the rule on real launches (by hand, schedule, MCP,
     action), a flow with no scenarios file.
 - **Integration (in-process HTTP, no Docker):** a fake worker drives the job protocol against the
@@ -638,14 +819,17 @@ New numbers only; `0045_step_paused_after` is the newest released.
   pause with `inspect`, Stop within 2 s, a worker cut off and coming back.
 - **Docker (`*Docker.test.ts`):** the server and a worker as two containers on one engine, a
   fixture flow on `localhost` hosts: a real run on the worker; `docker kill` of the worker before
-  `start` (taken again by the built-in worker) and after `start` (lost, never run again); a
-  scenario check on the worker. When Docker Desktop is off, the same suite runs on the lab VM's
+  `start` (taken again by the built-in worker); a network cut after `start` (`docker network
+  disconnect`) for longer than the lease, so the run is out of contact, finishes on the worker and
+  reports after reconnect; the same with Give up and a Run again on the built-in worker before the
+  report (both runs marked); a scenario check on the worker. When Docker Desktop is off, the same suite runs on the lab VM's
   Docker, as the other Docker suites do.
 - **A second host:** a worker on a second machine on another network (the project's lab VM),
   reached through NAT, against the staging server: registration with the fingerprint pin, a run
   against devices only that network reaches, a network cut (firewall drop on the worker's host)
-  that the worker survives under 50 s and stops at after, a certificate renewal on staging with
-  the pinned worker online.
+  under the lease (nothing shows) and for 10 minutes (out of contact, finished, late report), the
+  fallback to `server` while that worker is down, a certificate renewal on staging with the pinned
+  worker online.
 - **Layout check (`test/layout`):** Settings, Workers, the registration dialog, a worker's page,
   the queue, the launch configuration's tags and the Scenarios tab, at 390, 1024, 1280×720 and
   1440 px, in both themes.
@@ -656,8 +840,15 @@ New numbers only; `0045_step_paused_after` is the newest released.
 
 - **A worker that cannot reach the run URL** breaks flows that use the collection (launch or wait
   for another flow). The worker's page and the run's output say so; the guide says to open it.
-- **The self-stop kills a playbook mid-change** on a flaky link. That is chosen over a worker that
-  goes on unseen while the server calls its run lost. The 50 s grace and resends cover blips.
+- **A worker out of contact goes on changing devices unseen** until it reports or its run timeout
+  ends. That is the product owner's choice over stopping a playbook mid-change. The page says so
+  plainly, Stop waits for the worker, and Run again before the report asks to confirm and marks
+  hosts changed twice when the report comes.
+- **Fallback sends a run to a worker that may not reach its devices** (a site's worker is down and
+  `server` cannot reach the site). Those hosts are then unreachable, which the run says per host.
+  The configuration shows its fallback, and **No fallback** is one choice away.
+- **Pending restart settings** can make the server answer at another address after a restart. The
+  page says what changes before saving, and a value that fails at start is not applied.
 - **Images only on the server:** without AFS-71, remote workers run only registry images. The
   queue's reason and the launch form's line say so before anything runs.
 - **One server's long polls:** each worker holds two open requests. 100 workers are 200 open
@@ -674,13 +865,48 @@ New numbers only; `0045_step_paused_after` is the newest released.
 - **High availability** of the server (1.5, AFS-51): workers already talk to the database through
   any server, and commands pass through the database, but more than one server node is not tested
   in 1.4.
+- A bounded local queue on workers (section 1.3, Slots).
 - Workers resolving secret providers themselves (open question 7), building environments,
   updating themselves, or starting jobs as Kubernetes pods.
 - Scheduled rebuilds of environments (AFS-72).
 - Scenario editing in the pages: scenarios change in git, in VS Code or through an agent's
   `flow_scenarios`.
 
-## Open questions for the product owner
+## Decisions of the product owner (2026-12-04)
+
+Every proposal below was accepted as proposed, except 5, 9, 10 and 14:
+
+1. Packaging: the server's own package, run as `afs worker`.
+2. Versions: exactly the server's version.
+3. Configurations with no tags: the default tags, `server`.
+4. Tag matching: every tag.
+5. **Changed.** No worker online with the configuration's tags: the run falls back to fallback
+   tags after a wait. Both are on the launch configuration, with defaults from server settings
+   (section 2). Per-worker slots, editable; no local queue on the worker (section 1.3).
+6. Administrators register workers.
+7. Secrets resolved on the server, sent per job, never kept.
+8. AFS-71 (push environments to a registry) joins 1.4; AFS-72 stays out.
+9. **Changed.** A worker that cannot reach the server finishes the jobs it started, starts no
+   other, keeps their reports and sends them on reconnect. The server shows the run as out of
+   contact and calls it lost only at the contact limit (section 3).
+10. **Changed.** A lost run gets a lost report (where it was, how far it got per host) and offers
+    Run again on another worker, a person's choice, confirmed for real runs. A late report after a
+    run again is kept on both runs, with the hosts changed twice said plainly (section 3).
+11. Approvals: the next segment on any worker with the run's tags.
+12. Probes on a worker with the configuration's tags.
+13. Settings: the environment wins.
+14. **Changed.** Settings that need a restart are editable, saved as pending values shown beside
+    the running ones, applied at the next start; the environment still wins (section 4).
+15. Scenarios on each new commit of the project's branch, reusing verdicts.
+16. "Real runs need passing scenarios": a configuration switch, off by default, no scenarios
+    counting as not passing.
+17. The scenario image: the newest configuration's, else the only environment, else the default.
+18. MCP: `run_status` names the worker, a read-only `scenarios` tool, no worker or settings tools.
+19. Menu: Settings in Govern in the Server item's place, and a Workers item.
+20. Backlog: AFS-199, AFS-245 and AFD-275 (designer only) join 1.4; AFS-178/AFD-348,
+    AFS-179/AFD-347, AFS-216 and AFS-218 do not.
+
+## Open questions for the product owner (answered 2026-12-04: see "Decisions of the product owner")
 
 1. **Worker packaging:** the server's own image and package, run as `afs worker` (proposed), or a
    separate small worker image?
@@ -735,3 +961,33 @@ New numbers only; `0045_step_paused_after` is the newest released.
     - AFS-179 and AFD-347 (the debugger's set variable, Step Into and Out): **no**, a debugger
       release after 1.4;
     - AFS-216 (approval decision brief) and AFS-218 (Ask): **no**, backlog.
+
+## New open questions (raised by the answers to 5, 9, 10 and 14)
+
+1. **Fallback, our reading:** fallback **tags** on the launch configuration (default from the
+   setting, `server`), not one named worker (proposed). Is that the intended reading, or should a
+   configuration name one fallback worker?
+2. **When to fall back:** only when no worker with the tags is **online** for the wait; busy
+   workers make the run wait for a slot (proposed). Or also fall back when all are busy for the
+   wait?
+3. **Real runs and fallback:** real runs fall back by themselves, as their configuration says
+   (proposed). Or should a real run that would fall back wait for a person's yes (an inbox item),
+   and only check runs fall back by themselves?
+4. **The contact limit:** an out-of-contact run is lost at the end of its run timeout plus 15
+   minutes (proposed). Or a separate setting (for example 24 hours, for sites that reconnect
+   late)?
+5. **Give up on it:** operators of the flow and administrators may mark an out-of-contact run
+   lost before the limit, with a warning (proposed). Or administrators only, or not at all?
+6. **The worker's spool:** 500 MB per worker; past it a job keeps its first and last 10 MB of
+   output and every step record and result (proposed). Enough?
+7. **A pending restart setting that fails at start:** the server starts with its previous value,
+   keeps the pending one marked refused and tells the administrators (proposed). Or halt, as for
+   an invalid environment value?
+8. **Environment-only settings:** the database address, the master key, the data folder and the
+   env file stay environment-only, because the server needs them before it can read stored
+   settings (proposed). Agreed?
+9. **Run again of a lost run:** starts with the hosts not finished (in progress or not reached),
+   on another worker with the run's tags (proposed). Or all hosts by default?
+10. **Hosts changed twice:** said on both runs, in the inbox and the audit, nothing more
+    (proposed). Should it also block the flow's next real run on those hosts until someone marks
+    them checked?

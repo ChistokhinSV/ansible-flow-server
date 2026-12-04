@@ -154,7 +154,7 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 .verdict { display:flex; gap:8px; align-items:center; padding:6px 8px; border-radius:6px; }
 .verdict.on { background:var(--raised); outline:1px solid var(--accent); }
 .verdict .sha { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; color:var(--muted); }
-.out { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; background:var(--code-bg); border-radius:6px; padding:8px 10px; line-height:1.55; }
+.out { white-space:pre-wrap; font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; background:var(--code-bg); border-radius:6px; padding:8px 10px; line-height:1.55; }
 .out .late { color:var(--warn); }
 .dd { position:absolute; background:var(--panel); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow); padding:4px; min-width:260px; font-size:13px; z-index:3; }
 .dd div { padding:5px 10px; border-radius:5px; display:flex; justify-content:space-between; gap:12px; }
@@ -186,7 +186,7 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 <main class="page">
 <div class="crumb">Work</div>
 <h1>Runs</h1>
-<div class="tabs"><span>All runs</span><span class="on">Queue (4)</span><span>Paused (1)</span></div>
+<div class="tabs"><span>All runs</span><span class="on">Queue (5)</span><span>Paused (1)</span><span>Out of contact (1)</span></div>
 <div class="strip">
  <span class="w"><span class="st on">server</span><span class="slots"><i class="u"></i><i></i><i></i><i></i></span>3 free</span>
  <span class="w"><span class="st on">dc-east-1</span><span class="slots"><i class="u"></i><i class="u"></i></span>full</span>
@@ -197,8 +197,9 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 <table class="stack">
 <thead><tr><th>Run</th><th>Flow and configuration</th><th>Tags</th><th>Waits</th><th>Why it waits</th><th></th></tr></thead>
 <tbody>
-<tr><td><a href="./">#413</a> <span class="badge">Real</span></td><td>Edge VLAN change<div class="help">Edge VLAN change &middot; Dana Whitfield</div></td><td><span class="chip">site-a</span></td><td>4 min</td><td>Waiting for a slot: dc-east-1 runs 2 of 2; dc-east-2 is offline.</td><td><span class="btn q">Stop</span></td></tr>
-<tr><td><a href="./">#88</a> <span class="badge">Real</span></td><td>Firewall rules<div class="help">FW push &middot; schedule Nightly</div></td><td><span class="chip">zone-dmz</span></td><td>12 min</td><td>No worker tagged <code>zone-dmz</code> can take it: dmz-1 needs an update to 1.4.1. Fails after 120 min.</td><td><span class="btn q">Stop</span></td></tr>
+<tr><td><a href="./">#413</a> <span class="badge">Real</span></td><td>Edge VLAN change<div class="help">Edge VLAN change &middot; Dana Whitfield</div></td><td><span class="chip">site-a</span></td><td>4 min</td><td>Waiting for a slot: dc-east-1 runs 2 of 2; dc-east-2 is offline. No fallback while dc-east-1 is online.</td><td><span class="btn q">Stop</span></td></tr>
+<tr><td><a href="./">#88</a> <span class="badge">Real</span></td><td>Firewall rules<div class="help">FW push &middot; schedule Nightly</div></td><td><span class="chip">zone-dmz</span></td><td>12 min</td><td>No worker tagged <code>zone-dmz</code> can take it: dmz-1 needs an update to 1.4.1. FW push has no fallback. Fails after 120 min.</td><td><span class="btn q">Stop</span></td></tr>
+<tr><td><a href="./">#416</a> <span class="badge">Real</span></td><td>Branch VLAN change<div class="help">Branch VLAN &middot; Sam Okafor</div></td><td><span class="chip">site-b</span> &rarr; <span class="chip">server</span></td><td>7 min</td><td>Fell back to <code>server</code> after 5 min: no worker tagged <code>site-b</code> was online (lab-1 draining). Waiting for a slot.</td><td><span class="btn q">Stop</span></td></tr>
 <tr><td><a href="./">#414</a> <span class="badge check">Check</span></td><td>Core backup<div class="help">Core backup (check) &middot; Sam Okafor</div></td><td><span class="chip">server</span></td><td>1 min</td><td>The project network/core runs 1 of 1 at once.</td><td><span class="btn q">Stop</span></td></tr>
 <tr><td><a href="./">#415</a> <span class="badge check">Check</span></td><td>Edge baseline<div class="help">Edge lab (check) &middot; Sam Okafor</div></td><td><span class="chip">lab</span></td><td>30 s</td><td>Lab EE is built on the server only: push it to a registry, or run it on <code>server</code>.</td><td><span class="btn q">Stop</span></td></tr>
 </tbody></table>

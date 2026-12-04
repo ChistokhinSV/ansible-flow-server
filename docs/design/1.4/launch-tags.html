@@ -154,7 +154,7 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 .verdict { display:flex; gap:8px; align-items:center; padding:6px 8px; border-radius:6px; }
 .verdict.on { background:var(--raised); outline:1px solid var(--accent); }
 .verdict .sha { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; color:var(--muted); }
-.out { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; background:var(--code-bg); border-radius:6px; padding:8px 10px; line-height:1.55; }
+.out { white-space:pre-wrap; font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; background:var(--code-bg); border-radius:6px; padding:8px 10px; line-height:1.55; }
 .out .late { color:var(--warn); }
 .dd { position:absolute; background:var(--panel); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow); padding:4px; min-width:260px; font-size:13px; z-index:3; }
 .dd div { padding:5px 10px; border-radius:5px; display:flex; justify-content:space-between; gap:12px; }
@@ -198,7 +198,11 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
    </div>
    <span class="help" style="margin-top:34px">Runs on a worker with every tag. Empty: the default tags (<code>server</code>).</span>
   </div>
-  <div class="note info" style="margin-top:4px">Runs go to a worker tagged <code>site-a</code>: <b>dc-east-1</b> (online, 0 of 2 free) or <b>dc-east-2</b> (offline 6 minutes). Edge EE is in a registry, so both can pull it.</div>
+  <div class="row" style="gap:12px;align-items:flex-start">
+   <div class="field" style="flex:1;min-width:180px"><span class="lab">Fallback tags</span><div class="input faint">server (the server's setting)</div><span class="help">Used when no worker tagged <code>site-a</code> is online. <a href="./">No fallback</a></span></div>
+   <div class="field" style="width:170px"><span class="lab">Wait before fallback</span><div class="input faint">5 minutes (setting)</div></div>
+  </div>
+  <div class="note info" style="margin-top:4px">Runs go to a worker tagged <code>site-a</code>: <b>dc-east-1</b> (online, 0 of 2 free) or <b>dc-east-2</b> (offline 6 minutes). If none is online for 5 minutes, they go to <code>server</code>, real runs included. Busy workers do not make it fall back.</div>
   <div class="field" style="margin-top:12px"><span class="lab">Scenarios</span>
    <div class="row" style="gap:8px"><span class="input" style="min-height:16px;width:16px;padding:0;background:var(--accent)"></span> Real runs need passing scenarios</div>
    <span class="help">A real launch is refused unless the commit's scenarios passed in Ansible. Now: <b style="color:var(--ok)">passed 5 of 5</b> at a1b2c3d. Check runs are not affected.</span>

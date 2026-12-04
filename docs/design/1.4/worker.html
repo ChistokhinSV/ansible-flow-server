@@ -154,7 +154,7 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 .verdict { display:flex; gap:8px; align-items:center; padding:6px 8px; border-radius:6px; }
 .verdict.on { background:var(--raised); outline:1px solid var(--accent); }
 .verdict .sha { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; color:var(--muted); }
-.out { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; background:var(--code-bg); border-radius:6px; padding:8px 10px; line-height:1.55; }
+.out { white-space:pre-wrap; font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; background:var(--code-bg); border-radius:6px; padding:8px 10px; line-height:1.55; }
 .out .late { color:var(--warn); }
 .dd { position:absolute; background:var(--panel); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow); padding:4px; min-width:260px; font-size:13px; z-index:3; }
 .dd div { padding:5px 10px; border-radius:5px; display:flex; justify-content:space-between; gap:12px; }
@@ -193,6 +193,7 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
  <div>
   <section class="panel" style="margin-bottom:14px">
    <h2>Running now</h2>
+   <div class="help" style="margin-bottom:6px">Takes a job only with a free slot; no job waits on the worker.</div>
    <table class="stack"><thead><tr><th>Run</th><th>Flow</th><th>Where</th><th>Since</th><th></th></tr></thead><tbody>
     <tr><td><a href="./">#412</a> <span class="badge">Real</span></td><td>Edge baseline</td><td>Apply config, 3 of 6 hosts</td><td>14:02</td><td><span class="btn q">Stop</span></td></tr>
     <tr><td><a href="./">#87</a> <span class="badge check">Check</span></td><td>Firewall rules</td><td>paused before Push policy (debug)</td><td>13:55</td><td><span class="btn q">Stop</span></td></tr>
@@ -203,7 +204,7 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
    <table class="stack"><thead><tr><th>Job</th><th>What</th><th>Ended</th><th>How</th></tr></thead><tbody>
     <tr><td><a href="./">#411</a></td><td>Edge baseline (real)</td><td>13:40</td><td><span class="badge ok">succeeded</span></td></tr>
     <tr><td>scenarios</td><td>Edge baseline at a1b2c3d</td><td>13:31</td><td><span class="badge ok">5 of 5 passed</span></td></tr>
-    <tr><td><a href="./">#406</a></td><td>Edge VLAN change (real)</td><td>yesterday 22:14</td><td><span class="badge bad">lost</span> <span class="help">stopped answering during Apply config; it stopped the run itself after 50 s</span></td></tr>
+    <tr><td><a href="./">#406</a></td><td>Edge change window (real)</td><td>yesterday 22:18</td><td><span class="badge bad">lost</span> <span class="help">out of contact from 22:14, given up at 22:40; reported at 23:20 that it finished: changed 2 hosts, 1 failed</span></td></tr>
     <tr><td>probe</td><td>Edge baseline: what will this touch</td><td>yesterday 22:10</td><td><span class="badge">answered</span></td></tr>
    </tbody></table>
   </section>
@@ -214,7 +215,8 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
    <div class="kv">
     <span>Tags</span><span><span class="chip">site-a</span></span>
     <span>Workspaces</span><span>network</span>
-    <span>Jobs at once</span><span><span class="slots"><i class="u"></i><i class="u"></i></span> 2 of 2 in use</span>
+    <span>Slots</span><span><span class="slots"><i class="u"></i><i class="u"></i></span> 2 of 2 in use &middot; <a href="./">Change</a></span>
+    <span>Unsent reports</span><span>none (spool 0 of 500 MB)</span>
     <span>Version</span><span>1.4.1, the server's</span>
     <span>Engine</span><span>Docker 27.3 on Linux x86_64</span>
     <span>Calls from</span><span>192.0.2.41</span>

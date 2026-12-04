@@ -154,7 +154,7 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 .verdict { display:flex; gap:8px; align-items:center; padding:6px 8px; border-radius:6px; }
 .verdict.on { background:var(--raised); outline:1px solid var(--accent); }
 .verdict .sha { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; color:var(--muted); }
-.out { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; background:var(--code-bg); border-radius:6px; padding:8px 10px; line-height:1.55; }
+.out { white-space:pre-wrap; font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; background:var(--code-bg); border-radius:6px; padding:8px 10px; line-height:1.55; }
 .out .late { color:var(--warn); }
 .dd { position:absolute; background:var(--panel); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow); padding:4px; min-width:260px; font-size:13px; z-index:3; }
 .dd div { padding:5px 10px; border-radius:5px; display:flex; justify-content:space-between; gap:12px; }
@@ -186,6 +186,7 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 <main class="page">
 <div class="crumb">Govern</div>
 <h1>Settings</h1>
+<div class="note">1 saved setting waits for a restart: <b>Listen port</b> (running 8443, saved 9443). The server does not restart by itself.</div>
 <div class="row" style="margin-bottom:12px">
  <input class="input" style="flex:1;max-width:420px;font:inherit" type="search" aria-label="Search settings" placeholder="Search settings: name, variable or help">
  <span class="help">A setting given by the environment wins over this page.</span>
@@ -239,16 +240,25 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 </section>
 
 <section class="panel">
- <h3 style="margin-top:0">Not changed here</h3>
- <div class="set">
-  <div><div class="nm">Listen port</div><div class="var">AFS_PORT</div></div>
-  <div><span class="input fixed sm">8443</span><div class="src">Needs a restart: change it in the environment and restart the server.</div></div>
-  <div><span class="badge ro">after a restart</span></div>
+ <h3 style="margin-top:0">Address and TLS (after a restart)</h3>
+ <div class="set chg">
+  <div><div class="nm">Listen port</div><div class="help">The port the server answers on.</div><div class="var">AFS_PORT</div></div>
+  <div><span class="input sm">9443</span><div class="src"><b>Running: 8443</b> &middot; Saved: 9443 by Dana Whitfield on 4 December, <b>applies at the next start</b>. People and 3 workers will need https://flows.example.com:9443.</div></div>
+  <div><span class="badge warn">pending restart</span> <a href="./">Discard</a></div>
  </div>
  <div class="set">
+  <div><div class="nm">Trusted proxies</div><div class="help">Proxies allowed to say the client's address when TLS is off.</div><div class="var">AFS_TRUSTED_PROXIES</div></div>
+  <div><span class="input fixed">192.0.2.10</span><div class="src">set by <b>AFS_TRUSTED_PROXIES</b> in the environment, which wins.</div></div>
+  <div><span class="badge ro">environment</span></div>
+ </div>
+</section>
+
+<section class="panel">
+ <h3 style="margin-top:0">Storage and database</h3>
+ <div class="set">
   <div><div class="nm">Database</div><div class="var">AFS_DATABASE_URL</div></div>
-  <div>PostgreSQL at db.example.com<div class="src">The address and password are never shown.</div></div>
-  <div><span class="badge ro">never shown</span></div>
+  <div>PostgreSQL at db.example.com<div class="src">Environment only: the server needs it before it can read stored settings. The password is never shown.</div></div>
+  <div><span class="badge ro">environment only</span></div>
  </div>
  <div class="set">
   <div><div class="nm">Metrics token</div><div class="var">AFS_METRICS_TOKEN</div></div>

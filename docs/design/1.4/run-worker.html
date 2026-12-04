@@ -154,7 +154,7 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 .verdict { display:flex; gap:8px; align-items:center; padding:6px 8px; border-radius:6px; }
 .verdict.on { background:var(--raised); outline:1px solid var(--accent); }
 .verdict .sha { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; color:var(--muted); }
-.out { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; background:var(--code-bg); border-radius:6px; padding:8px 10px; line-height:1.55; }
+.out { white-space:pre-wrap; font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-size:12px; background:var(--code-bg); border-radius:6px; padding:8px 10px; line-height:1.55; }
 .out .late { color:var(--warn); }
 .dd { position:absolute; background:var(--panel); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow); padding:4px; min-width:260px; font-size:13px; z-index:3; }
 .dd div { padding:5px 10px; border-radius:5px; display:flex; justify-content:space-between; gap:12px; }
@@ -186,32 +186,41 @@ pre.code { font-family:"IBM Plex Mono", ui-monospace, Consolas, monospace; font-
 <main class="page">
 <div class="crumb"><a href="./">Runs</a> &rsaquo; network &rsaquo; edge</div>
 <div class="row" style="justify-content:space-between"><h1>#406 Edge change window <span class="badge">Real</span> <span class="badge bad">lost</span></h1>
-<div class="row" style="gap:8px"><span class="btn">Run again&hellip;</span></div></div>
-<div class="note bad">Lost: the worker <b>dc-east-2</b> stopped answering during <b>Apply config</b> at 22:14. Hosts may be part-way through; read the output before running it again. It is not started again by itself.</div>
+<div class="row" style="gap:8px"><span class="btn">Run again on another worker&hellip;</span></div></div>
+<div class="note bad"><b>Hosts changed by both runs:</b> sw-edge-03 was changed by #406 at 22:16 (reported late) and by <a href="./">#418</a> at 23:06; sw-edge-04 by #406 at 22:17 (reported late) and by #418 at 23:07. Check these devices.</div>
 <div class="cols act">
  <section class="panel">
-  <h2>Output</h2>
+  <h2>Lost report</h2>
+  <div class="help" style="margin-bottom:8px">dc-east-2 was out of contact from 22:14, during <b>Apply config</b>. Dana Whitfield gave up on it at 22:40 (the limit was 02:15). #418 ran it again on dc-east-1 at 23:05 for the hosts not finished. dc-east-2 reported at 23:20.</div>
+  <table class="stack"><thead><tr><th>Host</th><th>When contact was lost</th><th>Reported late</th></tr></thead><tbody>
+   <tr><td>sw-edge-01</td><td>changed at Apply config</td><td>&ndash;</td></tr>
+   <tr><td>sw-edge-02</td><td>changed at Apply config</td><td>&ndash;</td></tr>
+   <tr><td>sw-edge-03</td><td><b>in Apply config</b></td><td>changed at 22:16 <span class="badge warn">also #418</span></td></tr>
+   <tr><td>sw-edge-04</td><td>not reached</td><td>changed at 22:17 <span class="badge warn">also #418</span></td></tr>
+   <tr><td>fw-01</td><td>not reached</td><td>failed at Apply config: &ldquo;Timeout waiting for the prompt&rdquo;</td></tr>
+  </tbody></table>
+  <h3>Output</h3>
 <div class="out">TASK [Apply config] ****************************************
 changed: [sw-edge-01]
 changed: [sw-edge-02]
-<span class="faint">-- 22:14:07 the server lost contact with dc-east-2 --</span>
-<span class="late">-- Received from dc-east-2 after the run was lost (22:19) --</span>
-<span class="late">changed: [sw-edge-03]</span>
-<span class="late">Stopped by dc-east-2: no answer from the server for 50 s</span></div>
-  <h3>Hosts</h3>
-  <div style="font-size:13px;line-height:1.7">sw-edge-01: changed<br>sw-edge-02: changed<br>sw-edge-03: changed (reported late)<br>sw-edge-04: not reached<br>fw-01: not reached</div>
+<span class="faint">-- 22:14:07 out of contact with dc-east-2 --</span>
+<span class="faint">-- 22:40 given up by Dana Whitfield; run lost --</span>
+<span class="late">-- Received from dc-east-2 at 23:20, after #418 was started on dc-east-1 at 23:05 --</span>
+<span class="late">changed: [sw-edge-03]   (22:16)</span>
+<span class="late">changed: [sw-edge-04]   (22:17)</span>
+<span class="late">fatal: [fw-01]: Timeout waiting for the prompt   (22:18)</span></div>
  </section>
  <section class="panel">
   <h2>Details</h2>
   <div class="kv">
    <span>Launched</span><span>Dana Whitfield, 21:58</span>
-   <span>Worker tags</span><span><span class="chip">site-a</span></span>
+   <span>Worker tags</span><span><span class="chip">site-a</span>, fallback <span class="chip">server</span></span>
    <span>Ran on</span><span>Before Approve change: <b>dc-east-1</b><br>After approval: <b>dc-east-2</b></span>
-   <span>Image</span><span>Edge EE 2026.11</span>
+   <span>Lost</span><span>given up at 22:40 by Dana Whitfield</span>
+   <span>Reported late</span><span>23:20: ended 22:18, changed 2 hosts, 1 failed</span>
+   <span>Run again</span><span><a href="./">#418</a> on dc-east-1, 3 hosts not finished</span>
    <span>Commit</span><span><code>a1b2c3d</code> on main</span>
-   <span>Scenarios</span><span><span style="color:var(--ok)">passed 5 of 5</span> at a1b2c3d</span>
   </div>
-  <p class="help">An approval's later steps may run on any worker with the run's tags.</p>
  </section>
 </div>
 </main>
