@@ -8,6 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { streamStats } from '../stream/store';
+import { WORKER_STATES, type WorkerInfo } from '../workers/types';
 
 /** What the executor and the environment builder tell the metrics. */
 export interface MetricsSink {
@@ -36,6 +37,8 @@ export class Metrics implements MetricsSink {
     designer: string;
     /** When the certificate in use ends; undefined behind a proxy (AFS_TLS=off). */
     certificateEnds?: () => Date | undefined;
+    /** AFS-328: the workers and their health (workers/registry.ts). */
+    workers?: () => Promise<WorkerInfo[]>;
   }) {
     const registers = [this.registry];
     const db = source.db;
@@ -174,6 +177,44 @@ export class Metrics implements MetricsSink {
           );
       },
     });
+    // AFS-328 (ADR-0041 §1.7): workers by state, and each one's slots used and free. A worker
+    // is named by its name: an administrator's short label for a machine (`dc-east-1`), of a
+    // checked shape, not something typed about devices or flows.
+    const listWorkers = source.workers;
+    if (listWorkers) {
+      const workers = (() => {
+        let last: { at: number; rows: Promise<WorkerInfo[]> } | undefined;
+        return () => {
+          if (!last || Date.now() - last.at > 1000) last = { at: Date.now(), rows: listWorkers() };
+          return last.rows;
+        };
+      })();
+      new Gauge({
+        name: 'afs_workers',
+        help: 'Workers by state (waiting, online, offline, update-needed, draining, drained, revoked)',
+        labelNames: ['state'],
+        registers,
+        async collect() {
+          const all = await workers();
+          for (const state of WORKER_STATES)
+            this.set({ state }, all.filter((w) => w.state === state).length);
+        },
+      });
+      new Gauge({
+        name: 'afs_worker_slots',
+        help: 'Slots of each worker that is not revoked: used (true) and free (false)',
+        labelNames: ['worker', 'used'],
+        registers,
+        async collect() {
+          this.reset();
+          for (const w of await workers()) {
+            if (w.state === 'revoked') continue;
+            this.set({ worker: w.name, used: 'true' }, w.used);
+            this.set({ worker: w.name, used: 'false' }, Math.max(0, w.slots - w.used));
+          }
+        },
+      });
+    }
     const ends = source.certificateEnds;
     if (ends)
       new Gauge({

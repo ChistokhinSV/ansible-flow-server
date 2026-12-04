@@ -774,12 +774,87 @@ export const SCHEMAS = {
     },
     'How a run of an action goes, in words',
   ),
+  // AFS-328 (ADR-0041 §1): a worker, as administrators see it; never its token.
+  Worker: obj(
+    {
+      id: str,
+      name: str,
+      builtIn: bool,
+      state: of('waiting', 'online', 'offline', 'update-needed', 'draining', 'drained', 'revoked'),
+      draining: bool,
+      tags: strings,
+      allWorkspaces: bool,
+      workspaces: listOf(PLACE),
+      slots: int,
+      used: int,
+      createdAt: time,
+    },
+    {
+      createdBy: str,
+      version: str,
+      engine: str,
+      os: str,
+      registeredAt: time,
+      lastSeenAt: time,
+      diskFreeMb: int,
+      tokenAt: { ...time, description: 'When its token was last made' },
+      rotationDue: { ...bool, description: 'A new token waits for its next heartbeat' },
+      registrationExpiresAt: time,
+      imageCount: int,
+      images: listOf(obj({ name: str }, { digest: str })),
+    },
+    'A worker that runs jobs (never its token)',
+  ),
+  WorkerRegistration: obj(
+    {
+      worker: ref('Worker'),
+      registration: obj(
+        {
+          token: { ...str, description: 'afsr_…: shown this once, works once, for an hour' },
+          expiresAt: time,
+        },
+        {},
+      ),
+    },
+    {},
+    'A worker registered, and the registration token its first start spends',
+  ),
 } satisfies Record<string, JsonSchema>;
 
 export type SchemaName = keyof typeof SCHEMAS;
 
 // Answers of one route each, kept here with the resources they are made of.
 export const ANSWERS = {
+  // AFS-328: what revoking a worker loses (with `preview`, would lose).
+  workerRevoke: obj(
+    {
+      worker: ref('Worker'),
+      runs: listOf(obj({ id: str, number: int, flow: str })),
+    },
+    {},
+    'The worker, and the runs it held: lost at a revoke',
+  ),
+  workerRegistered: obj(
+    {
+      id: str,
+      name: str,
+      token: { ...str, description: 'afsw_…: the worker token, kept by the worker alone' },
+      heartbeatSec: int,
+      leaseSec: int,
+    },
+    {},
+    'The worker, its token and its timings',
+  ),
+  workerHeartbeat: obj(
+    {
+      drain: bool,
+      jobs: listOf(obj({ id: str, ok: bool, cancel: bool })),
+      serverVersion: str,
+      settings: obj({ heartbeatSec: int, leaseSec: int }),
+    },
+    { token: { ...str, description: 'A new worker token (rotation): send it from now on' } },
+    'What the worker is to do',
+  ),
   hostOutput: obj({ entries: listOf(open(obj({}))) }, {}, "One host's output in one step"),
   hostSteps: obj(
     { steps: listOf(obj({ node: str, step: str, entries: listOf(open(obj({}))) })) },

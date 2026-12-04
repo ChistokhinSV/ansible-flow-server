@@ -60,6 +60,8 @@ import { registerStreams } from './stream/routes';
 import type { Streamer } from './stream/streamer';
 import { type CertificateDeps, registerCertificate } from './tls/routes';
 import { webHandler } from './web';
+import { WorkerRegistry } from './workers/registry';
+import { registerWorkers } from './workers/routes';
 
 export interface AppDeps {
   log: Logger;
@@ -116,6 +118,8 @@ export interface AppDeps {
   /** AFS-37: /metrics, for whoever has the token (AFS_METRICS_TOKEN). */
   metrics?: Metrics;
   metricsToken?: string;
+  /** AFS-328: the workers; without it, one on the database with this server's defaults. */
+  workers?: WorkerRegistry;
 }
 
 export interface MetaReply extends ServerMeta {
@@ -374,6 +378,17 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       key: deps.masterKey,
       ...(deps.streamer ? { streamer: deps.streamer } : {}),
     });
+
+  // AFS-328: workers, for administrators, and the worker's own registration and heartbeat.
+  registerWorkers(app, {
+    db: deps.database.db,
+    registry:
+      deps.workers ??
+      new WorkerRegistry(deps.database.db, {
+        version: serverMeta().version,
+        builtInSlots: deps.runs?.limits.maxRuns ?? 4,
+      }),
+  });
 
   app.get('/healthz', async () => ({ status: 'ok' }));
 

@@ -202,6 +202,21 @@ export const ACTIONS: Record<string, Action> = {
     id: 'none',
     parent: 'workspace',
   },
+  // AFS-328: workers. Their routes record their own entries (the worker's name, what it may run,
+  // old and new); here only refusals. A heartbeat is not audited; a rotation it carries is.
+  'POST /api/v1/admin/workers': { action: 'worker.register', id: 'reply', self: true },
+  'POST /api/v1/admin/workers/:id/registration': {
+    action: 'worker.register',
+    id: at(),
+    self: true,
+  },
+  'PATCH /api/v1/admin/workers/:id': { action: 'worker.change', id: at(), self: true },
+  'DELETE /api/v1/admin/workers/:id': { action: 'worker.remove', id: at(), self: true },
+  'POST /api/v1/admin/workers/:id/drain': { action: 'worker.drain', id: at(), self: true },
+  'POST /api/v1/admin/workers/:id/resume': { action: 'worker.resume', id: at(), self: true },
+  'POST /api/v1/admin/workers/:id/revoke': { action: 'worker.revoke', id: at(), self: true },
+  'POST /api/v1/admin/workers/:id/rotate': { action: 'worker.token-rotate', id: at(), self: true },
+  'POST /api/v1/workers/register': { action: 'worker.registered', id: 'none', self: true },
   // AFS-31: directories.
   'POST /api/v1/admin/ldap-directories': { action: 'ldap-directory.create', id: 'reply' },
   'PATCH /api/v1/admin/ldap-directories/:id': { action: 'ldap-directory.change', id: at() },
@@ -239,6 +254,9 @@ export const READS = new Set([
   // AFS-299: a person's own reading of their inbox (ADR-0040 §8: not audited).
   'POST /api/v1/inbox/read',
   'POST /api/v1/inbox/unread',
+  // AFS-328: a worker's heartbeat, every 15 s: kept on the worker's row, not in the log. The
+  // token rotation it may carry is recorded (worker.token-rotate).
+  'POST /api/v1/worker/heartbeat',
 ]);
 
 const CHANGES = ['POST', 'PUT', 'PATCH', 'DELETE'];
@@ -389,6 +407,10 @@ async function nameOf(
     case 'ldap-directory':
       return one(
         db.selectFrom('ldap_directory').select('name as n').where('id', '=', id).executeTakeFirst(),
+      );
+    case 'worker':
+      return one(
+        db.selectFrom('worker').select('name as n').where('id', '=', id).executeTakeFirst(),
       );
     case 'stream':
       return one(

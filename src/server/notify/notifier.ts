@@ -5,6 +5,7 @@
 //   run.ended              as a launch configuration says: when its runs fail, or whenever they end
 //   certificate.expiring   the server certificate nears its end: the administrators, once per step
 //   stream.failing         an event stream sent nothing for 15 minutes: the administrators, once per spell
+//   worker.offline         a worker sent no heartbeat for 10 minutes: the administrators, once per outage
 // Events are written to the outbox (store.ts) and sent from there by the channels, with tries again
 // on failures that can pass. What happens never waits for its notification, and never fails
 // because of one: an error here is logged.
@@ -721,6 +722,45 @@ export class Notifier {
       await enqueue(
         this.db,
         { kind: 'stream.failing', message, dedupe: `stream-failing:${sink.id}:${sink.since}` },
+        placesOf(await adminContacts(this.db)),
+      );
+    });
+  }
+
+  /**
+   * AFS-328: a worker has sent no heartbeat for 10 minutes: the administrators are told, once for
+   * each outage (`lastSeenAt` names it).
+   */
+  workerOffline(worker: { id: string; name: string; lastSeenAt?: string; tags: string[] }): void {
+    this.track('worker.offline', async () => {
+      const link = this.link('/admin/workers');
+      const since = worker.lastSeenAt ? readable(worker.lastSeenAt) : 'its registration';
+      const subject = `Worker ${worker.name} has been offline since ${since}`;
+      const lines = [
+        `${subject}.`,
+        ...(worker.tags.length ? [`Tags: ${worker.tags.join(', ')}`] : []),
+        'It takes no job while it is offline. Jobs it started are out of contact until it reports, or until their limit.',
+        ...(link ? [link] : []),
+      ];
+      const message: Message = {
+        subject,
+        text: lines.join('\n'),
+        payload: this.envelope('worker.offline', {
+          worker: {
+            id: worker.id,
+            name: worker.name,
+            tags: worker.tags,
+            ...(worker.lastSeenAt ? { lastSeenAt: worker.lastSeenAt } : {}),
+          },
+        }),
+      };
+      await enqueue(
+        this.db,
+        {
+          kind: 'worker.offline',
+          message,
+          dedupe: `worker-offline:${worker.id}:${worker.lastSeenAt ?? ''}`,
+        },
         placesOf(await adminContacts(this.db)),
       );
     });

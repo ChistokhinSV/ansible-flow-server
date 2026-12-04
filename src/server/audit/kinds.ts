@@ -32,6 +32,7 @@ export const AUDIT_KINDS: Record<string, string> = {
   'master-key': 'master key',
   library: 'the flow library',
   audit: 'audit log exports',
+  worker: 'workers',
 };
 
 /**
@@ -144,6 +145,14 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'workspace.change': 'changed a workspace',
   'workspace.create': 'added a workspace',
   'workspace.delete': 'deleted a workspace',
+  'worker.change': 'changed a worker',
+  'worker.drain': 'drained a worker',
+  'worker.register': 'registered a worker',
+  'worker.registered': 'a worker started for the first time',
+  'worker.remove': 'removed a worker',
+  'worker.resume': 'resumed a worker',
+  'worker.revoke': 'revoked a worker',
+  'worker.token-rotate': "rotated a worker's token",
 };
 
 /**
