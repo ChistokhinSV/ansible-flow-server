@@ -7579,3 +7579,316 @@ button.awx-step.done:hover {
     position: static;
   }
 }
+
+/* === AFS-329: Govern › Workers, Register a worker, a worker's page (.wk-) ===================== */
+/* VS Code's density: 13px text, rows about 22px. */
+.wk-list table {
+  font-size: 13px;
+}
+.wk-list th,
+.wk-list td {
+  padding: 3px 14px 3px 0;
+  line-height: 16px;
+  vertical-align: top;
+}
+.wk-list td:first-child a {
+  font-weight: 500;
+}
+.wk-built-in {
+  margin-left: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+}
+.wk-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+/* A state's mark beside its word (never colour alone): dot, ring, square. */
+.wk-mark {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.wk-mark.on {
+  background: var(--ok);
+}
+.wk-mark.off {
+  background: var(--bad);
+}
+.wk-mark.warn {
+  background: var(--warn);
+}
+.wk-mark.ring {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+.wk-mark.ring.warn {
+  box-shadow: inset 0 0 0 1.5px var(--warn);
+}
+.wk-mark.square {
+  border-radius: 1px;
+}
+.wk-more {
+  font-size: 12px;
+  white-space: normal;
+  min-width: 12rem;
+}
+.wk-slots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.wk-boxes {
+  display: inline-flex;
+  gap: 3px;
+}
+.wk-boxes i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+.wk-boxes i.used {
+  background: var(--accent);
+  box-shadow: none;
+}
+.wk-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.wk-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.wk-note {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.wk-foot {
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.wk-status {
+  font-size: 13px;
+}
+
+/* A worker's page: its details beside its images; one column on a phone or a tablet. */
+.wk-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 0 32px;
+  align-items: start;
+}
+.wk-columns > .panel {
+  min-width: 0;
+}
+/* Side by side, the two start at one line: no hairline between them. */
+.wk-columns > .panel + .panel {
+  border-top: 0;
+  padding-top: 0;
+}
+.wk-columns h2 {
+  font-size: 14px;
+}
+.wk-facts {
+  font-size: 13px;
+  gap: 3px 16px;
+}
+.wk-images ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.wk-images li + li {
+  margin-top: 6px;
+}
+.wk-images code,
+.wk-digest {
+  overflow-wrap: anywhere;
+}
+.wk-digest {
+  font-size: 12px;
+}
+@media (max-width: 1100px) {
+  .wk-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wk-columns > .panel + .panel {
+    border-top: 1px solid var(--line);
+    padding-top: 1.75rem;
+  }
+}
+
+/* The dialogs: register, the one-time token, revoke. A phone gets the whole window. */
+dialog.wk-dialog {
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  font-size: 13px;
+}
+dialog.wk-dialog.wk-token {
+  width: min(44rem, calc(100vw - 2rem));
+}
+dialog.wk-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+dialog.wk-dialog p {
+  overflow-wrap: anywhere;
+}
+dialog.wk-dialog .form {
+  gap: 10px;
+}
+dialog.wk-dialog :is(input:not([type="radio"], [type="checkbox"]), select) {
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 13px;
+}
+dialog.wk-dialog .field label,
+dialog.wk-dialog legend {
+  font-size: 13px;
+}
+.wk-tag-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background: var(--input-bg);
+}
+.wk-tag-field:focus-within {
+  outline: 2px solid var(--accent);
+}
+.wk-tag-field input:not([type="radio"], [type="checkbox"]) {
+  flex: 1 1 8rem;
+  min-width: 6rem;
+  min-height: 24px;
+  border: 0;
+  background: none;
+  padding: 0 4px;
+}
+.wk-tag-field input:focus-visible {
+  outline: none;
+}
+button.wk-tag-x {
+  min-height: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+}
+button.wk-tag-x:hover {
+  background: var(--button-hover);
+  color: var(--fg);
+}
+.wk-spaces .choice {
+  font-size: 13px;
+}
+.wk-space-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding-left: 22px;
+}
+.wk-summary {
+  margin: 0 0 10px;
+}
+.wk-engines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.wk-engines .chip {
+  padding: 2px 12px;
+}
+pre.wk-command {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--code-bg);
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  /* The command keeps its lines; a long token or address breaks rather than widen the dialog. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wk-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 8px 0 0;
+}
+.wk-copy button {
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.wk-sub {
+  margin: 14px 0 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.wk-needs {
+  margin: 0;
+  padding-left: 18px;
+}
+.wk-needs li {
+  overflow-wrap: anywhere;
+}
+.wk-info {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg);
+  border-radius: 4px;
+}
+.wk-actions {
+  justify-content: flex-end;
+  margin: 12px 0 0;
+}
+.wk-runs {
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+@media (max-width: 600px) {
+  dialog.wk-dialog,
+  dialog.wk-dialog.wk-token {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100%;
+    max-height: 100%;
+    margin: 0;
+    border-radius: 0;
+  }
+}

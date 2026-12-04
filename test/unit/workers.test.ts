@@ -229,7 +229,13 @@ for (const [name, config] of databases) {
       const late = await call('POST', `/api/v1/admin/workers/${worker.id}/registration`, admin);
       expect(late.statusCode).toBe(409);
       const one = (await call('GET', `/api/v1/admin/workers/${worker.id}`, admin)).json();
-      expect(one).toMatchObject({ state: 'online', version: VERSION, engine: 'docker 27.3' });
+      // AFS-329: the worker's page says where it calls from.
+      expect(one).toMatchObject({
+        state: 'online',
+        version: VERSION,
+        engine: 'docker 27.3',
+        address: '127.0.0.1',
+      });
     });
 
     it('takes heartbeats with the worker token only, and says its health from them', async () => {

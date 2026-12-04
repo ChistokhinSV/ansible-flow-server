@@ -286,7 +286,7 @@ describe('signed in', () => {
       within(screen.getByRole('navigation', { name: 'Govern' }))
         .getAllByRole('link')
         .map((l) => l.textContent),
-    ).toEqual(['Access', 'Audit log', 'People', 'Settings']);
+    ).toEqual(['Access', 'Audit log', 'People', 'Workers', 'Settings']);
     first.unmount();
 
     routes = signedInAs(omar);
@@ -1485,7 +1485,7 @@ describe('AFS-266: the app menu folded to an icon rail', () => {
       'Environments',
       'Credentials',
     ]);
-    expect(labels('Govern')).toEqual(['Access', 'Audit log', 'People', 'Settings']);
+    expect(labels('Govern')).toEqual(['Access', 'Audit log', 'People', 'Workers', 'Settings']);
     const icons = [...document.querySelectorAll<HTMLElement>('.side.rail .rail-item')];
     for (const i of icons) {
       expect(i.getAttribute('aria-label')).toBeTruthy();
