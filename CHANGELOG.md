@@ -2,6 +2,15 @@
 
 All notable changes to Ansible Flow Server.
 
+## Unreleased
+
+### Fixed
+
+- On a flow's page, a **Stop** that ends a debug run at once no longer drops the keyboard's focus to the top of the page: it goes to the status line that says how the run ended, as on a run's page.
+- A host that could not be reached at a step now reads "unreachable" when a debug run is stopped at that step's failure pause (in the host lines, the run's outcome line and the status line), not "stopped": stopping the run does not change how the host ended.
+- Starting a debug run on a flow's page right after another one no longer makes a failing request for a flow with no project.
+- Pause points given to the API by a step's key (such as `facts`) now pause at that step when only one step of the flow has that key; a pause point that names no step of the flow is refused with its name, instead of being kept where a run never pauses. This holds for kept pause points, a launch, new points for a run going and Run again; step ids keep working.
+
 ## 1.3.0 — An Inventory tab, import from AWX, a line per host, and the first check run in one press
 
 Carries Ansible Flow Designer 1.3.0.
