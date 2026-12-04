@@ -47,6 +47,45 @@ function Later() {
   );
 }
 
+// AFS-336: Discard draws the page twice: first still with the preview's row (selected, so the focus
+// lands on it), then without it. The focus must not stay on the body when that row goes.
+function TwoDraws() {
+  const land = useFocusLanding();
+  const [stage, setStage] = useState<'changed' | 'first' | 'done'>('changed');
+  return (
+    <>
+      <div className="tree">
+        {stage !== 'done' && (
+          <button type="button" className="row selected">
+            sw-edge-03
+          </button>
+        )}
+        <button type="button" className="row">
+          fw-01
+        </button>
+      </div>
+      {stage === 'changed' && (
+        <button
+          type="button"
+          onClick={() => {
+            setStage('first');
+            land(
+              () =>
+                document.querySelector<HTMLElement>('.tree .row.selected') ??
+                document.querySelector<HTMLElement>('.tree .row'),
+            );
+          }}
+        >
+          Discard
+        </button>
+      )}
+      <button type="button" onClick={() => setStage('done')}>
+        Preview gone
+      </button>
+    </>
+  );
+}
+
 afterEach(cleanup);
 
 describe('useFocusLanding', () => {
@@ -74,5 +113,17 @@ describe('useFocusLanding', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Tree' })),
     );
+  });
+
+  it('lands again when the page takes the landed target away right after (AFS-336)', async () => {
+    render(<TwoDraws />);
+    const discard = screen.getByRole('button', { name: 'Discard' });
+    discard.focus();
+    fireEvent.click(discard);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('sw-edge-03'));
+    act(() => {
+      screen.getByRole('button', { name: 'Preview gone' }).click();
+    });
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('fw-01'));
   });
 });

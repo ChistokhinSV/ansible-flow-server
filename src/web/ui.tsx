@@ -136,22 +136,40 @@ const focusLost = (): boolean => {
  * moved on is not pulled back). It waits a few seconds for the page to read its data again.
  */
 export function useFocusLanding(): (target: () => HTMLElement | null | undefined) => void {
-  const want = useRef<{ target: () => HTMLElement | null | undefined; until: number }>(undefined);
+  const want = useRef<{
+    target: () => HTMLElement | null | undefined;
+    until: number;
+    /** Set once landed: until then a focus lost again is landed again. */
+    settle?: number;
+  }>(undefined);
   const [, setTick] = useState(0);
   useEffect(() => {
     const pending = want.current;
     if (!pending) return;
-    if (Date.now() > pending.until) {
+    const now = Date.now();
+    if (now > pending.until) {
       want.current = undefined;
       return;
     }
-    const to = focusLost() ? pending.target() : undefined;
+    const lost = focusLost();
+    // AFS-336: a page can draw twice after one action (Discard: once with the old preview, then
+    // without it). The first draw's target is taken away by the second and the focus falls to the
+    // body; watching a moment after landing puts it on the target the page shows now.
+    if (pending.settle !== undefined && !lost) {
+      if (now > pending.settle) {
+        want.current = undefined;
+        return;
+      }
+      const again = setTimeout(() => setTick((n) => n + 1), 50);
+      return () => clearTimeout(again);
+    }
+    const to = lost ? pending.target() : undefined;
     // AFS-312: a control still disabled (Run while its page works) is waited for, not tried.
     if (to && !(to as HTMLButtonElement).disabled) {
-      want.current = undefined;
       to.focus({ preventScroll: true });
       to.scrollIntoView?.({ block: 'nearest' });
-      return;
+      pending.settle = now + SETTLE_MS;
+      pending.until = Math.max(pending.until, pending.settle);
     }
     // Not yet: the old control still holds the focus, or the target is not drawn or enabled.
     // Try again shortly: waiting for the page's next render alone missed it when none came.
@@ -163,6 +181,9 @@ export function useFocusLanding(): (target: () => HTMLElement | null | undefined
     setTick((n) => n + 1);
   }, []);
 }
+
+/** How long after landing the focus is put back if the page takes its target away. */
+const SETTLE_MS = 1_000;
 
 /**
  * AFS-312: a section whose forms open from its buttons (its Add, marked `data-opens="new"`, and
