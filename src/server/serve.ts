@@ -473,6 +473,7 @@ export async function startServer(
       get defaultImage() {
         return config.eeImage;
       },
+      key: masterKey,
     });
     app = buildApp({
       log,

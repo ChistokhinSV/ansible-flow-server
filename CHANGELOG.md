@@ -15,6 +15,7 @@ All notable changes to Ansible Flow Server.
 - `/readyz` lists the saved settings that wait for a restart.
 - The API reference (Help › API reference) lists the MCP tools: what each does, whether it reads or changes, which need a token that allows approvals or run control, and each tool's input as a model.
 - The API reference describes the answer of every route of the API: drafts, files, history and branches, inventory, access, the audit log, notifications, sign-in providers and directories, secret providers, event streaming, the certificate, search and environments too. The OIDC sign-in's two addresses are described as the redirects they are.
+- An environment built from a spec can push each good build to a registry, signing in with a workspace registry credential. The build shows the name it was pushed as and the image's digest, and launches get that name, so remote workers and AWX can pull the same image. A push that fails leaves the build good, with the registry's answer, and runs on the server keep the local image. Removing old builds deletes only the server's local copies.
 
 ### Changed
 

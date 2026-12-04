@@ -20,6 +20,24 @@ export function registryOf(image: string): string {
   return image.includes('/') && (/[.:]/.test(first) || first === 'localhost') ? first : 'docker.io';
 }
 
+/** The registry host a credential names, without a scheme or a trailing slash. */
+export const registryHost = (host: string) => host.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+
+/**
+ * An engine command with a sign-in folder of its own: docker takes `--config <dir>` before the
+ * command; podman takes `--authfile <dir>/auth.json` after it (AFS-71 pushes the same way).
+ */
+export function withSignInFolder(command: Engine, dir: string, args: string[]): string[] {
+  const [verb, ...rest] = args;
+  return command === 'podman'
+    ? [verb as string, '--authfile', join(dir, 'auth.json'), ...rest]
+    : ['--config', dir, ...args];
+}
+
+/** The engine's `login` arguments; the password goes on its input, never as an argument. */
+export const loginArgs = (command: Engine, dir: string, username: string, host: string) =>
+  withSignInFolder(command, dir, ['login', '--username', username, '--password-stdin', host]);
+
 /** Runs the engine with `input` on its standard input; resolves with its code and what it said. */
 function engine(
   command: Engine,
@@ -61,25 +79,20 @@ export async function pullWithSignIn(
   timeoutMs = 30 * 60_000,
 ): Promise<string> {
   const host = registryOf(image);
-  const wanted = signIn.host.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+  const wanted = registryHost(signIn.host);
   if (wanted !== host && !(host === 'docker.io' && /(^|\.)docker\.io$/.test(wanted)))
     return `registry "${signIn.name}" is for ${wanted}; the image is from ${host}: not used`;
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const clean = (text: string) =>
     text.split(signIn.password).join('***').trim().split('\n').at(-1) ?? '';
   try {
-    const where = command === 'podman' ? ['--authfile', join(dir, 'auth.json')] : ['--config', dir];
-    // docker takes --config before the command; podman takes --authfile after it.
-    const login =
-      command === 'podman'
-        ? ['login', ...where, '--username', signIn.username, '--password-stdin', wanted]
-        : [...where, 'login', '--username', signIn.username, '--password-stdin', wanted];
+    const login = loginArgs(command, dir, signIn.username, wanted);
     const signedIn = await engine(command, login, signIn.password, 120_000);
     if (signedIn.code !== 0)
       throw new Error(
         `Signing in to ${wanted} as ${signIn.username} failed: ${clean(signedIn.said)}`,
       );
-    const pull = command === 'podman' ? ['pull', ...where, image] : [...where, 'pull', image];
+    const pull = withSignInFolder(command, dir, ['pull', image]);
     const pulled = await engine(command, pull, undefined, timeoutMs);
     if (pulled.code !== 0) throw new Error(`The image could not be pulled: ${clean(pulled.said)}`);
     return `registry "${signIn.name}": signed in to ${wanted} as ${signIn.username}, image pulled`;

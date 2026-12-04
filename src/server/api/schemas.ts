@@ -367,6 +367,16 @@ export const SCHEMAS = {
       error: str,
       startedAt: time,
       endedAt: time,
+      pushedImage: {
+        ...str,
+        description: 'AFS-71: the name the image was pushed as, `<registry>/<repo>:<hash>`',
+      },
+      pushedDigest: { ...str, description: "AFS-71: the pushed image's digest, `sha256:…`" },
+      pushError: {
+        ...str,
+        description:
+          "AFS-71: why the push failed, in the registry's words; the local image stays usable",
+      },
     },
     "A build of an environment's image",
   ),
@@ -392,6 +402,14 @@ export const SCHEMAS = {
       usedByConfigs: listOf(
         obj({ id: str, name: str, projectKey: str }, {}, 'A launch configuration that runs in it'),
       ),
+      registry: {
+        ...str,
+        description: 'AFS-71: where good builds are pushed, as `registry.example.com/net`',
+      },
+      registryCredential: {
+        ...str,
+        description: 'AFS-71: the registry credential of the workspace that signs in there',
+      },
     },
     'An execution environment of a workspace: an image built from a spec, or one registered',
   ),

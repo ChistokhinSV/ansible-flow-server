@@ -234,9 +234,14 @@ const lines = (text: string) =>
 function specBody(
   keep: number,
   spec: Omit<EnvironmentSpec, 'caCertificates'> & { caCertificates?: string },
+  push: { registry?: string; registryCredential?: string },
 ) {
+  // AFS-71: an empty registry is no push, and then no credential either.
+  const registry = push.registry?.trim().toLowerCase() || null;
   return {
     keep,
+    registry,
+    registryCredential: (registry && push.registryCredential) || null,
     spec: {
       baseImage: spec.baseImage,
       ansibleCore: spec.ansibleCore,
@@ -309,22 +314,37 @@ function SpecForm({
   const [system, setSystem] = useState(spec.system.join('\n'));
   const [ca, setCa] = useState(spec.caCertificates ?? '');
   const [keep, setKeep] = useState(env.keep);
+  const [registry, setRegistry] = useState(env.registry ?? '');
+  const [registryCredential, setRegistryCredential] = useState(env.registryCredential ?? '');
   const [saved, setSaved] = useState(false);
   const [more, setMore] = useState(!!spec.caCertificates);
+  const [pushing, setPushing] = useState(!!env.registry);
+  // AFS-71: the workspace's registry sign-ins a push may use (read once the fold is open).
+  const signIns = useLoad(
+    () =>
+      pushing
+        ? api.credentials(env.workspace).then((all) => all.filter((c) => c.kind === 'registry'))
+        : Promise.resolve([]),
+    [pushing, env.workspace],
+  );
   // Set by the build button, which submits the form: the same checks, then the build.
   const building = useRef(false);
   const set = (i: number, part: 'name' | 'version', v: string) =>
     setCollections(collections.map((c, j) => (j === i ? { ...c, [part]: v } : c)));
-  const body = specBody(keep, {
-    baseImage: base,
-    ansibleCore: core,
-    collections,
-    python: lines(python),
-    system: lines(system),
-    caCertificates: ca,
-  });
+  const body = specBody(
+    keep,
+    {
+      baseImage: base,
+      ansibleCore: core,
+      collections,
+      python: lines(python),
+      system: lines(system),
+      caCertificates: ca,
+    },
+    { registry, registryCredential },
+  );
   const draft = JSON.stringify(body);
-  const dirty = draft !== JSON.stringify(specBody(env.keep, spec));
+  const dirty = draft !== JSON.stringify(specBody(env.keep, spec, env));
   const save = async () => {
     const changed = await api.changeEnvironment(env.id, body);
     onSaved(changed);
@@ -521,6 +541,49 @@ function SpecForm({
           </Labelled>
         </div>
       </Fold>
+      {/* AFS-71: so remote workers and AWX can pull what is built here. */}
+      <Fold summary="Push to a registry" open={pushing} onToggle={setPushing}>
+        <div className="form wide">
+          <Field
+            label="Registry"
+            name="registry"
+            value={registry}
+            onChange={(e) => setRegistry(e.target.value)}
+            maxLength={200}
+            spellCheck={false}
+            placeholder="registry.example.com/net"
+            hint="Each good build is pushed there as <registry>/<workspace>-<environment>:<hash>, and launches get that name. Empty: not pushed."
+          />
+          <Labelled
+            label="Sign in with"
+            name="registryCredential"
+            hint="A registry credential of the workspace for that host. None: the push signs in as no one."
+          >
+            {(props) => (
+              <select
+                {...props}
+                name="registryCredential"
+                value={registryCredential}
+                onChange={(e) => setRegistryCredential(e.target.value)}
+              >
+                <option value="">none</option>
+                {(signIns.data ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                    {c.fields.host ? ` (${c.fields.host})` : ''}
+                  </option>
+                ))}
+                {/* One the list does not have (no access to read it) stays chosen. */}
+                {registryCredential &&
+                  signIns.data &&
+                  !signIns.data.some((c) => c.id === registryCredential) && (
+                    <option value={registryCredential}>the credential chosen before</option>
+                  )}
+              </select>
+            )}
+          </Labelled>
+        </div>
+      </Fold>
       {saved && (
         <p className="notice ok" role="status">
           Saved. Build to make an image from it.
@@ -595,7 +658,28 @@ function Builds({
                     </div>
                   )}
                 </td>
-                <td>{b.image ? <code className="wrap">{b.image}</code> : ''}</td>
+                <td>
+                  {b.image ? <code className="wrap">{b.image}</code> : ''}
+                  {/* AFS-71: the name it was pushed as, which launches get. */}
+                  {b.pushedImage && (
+                    <div className="muted">
+                      pushed as <code className="wrap">{b.pushedImage}</code>
+                      {b.pushedDigest && (
+                        <>
+                          {' '}
+                          <code className="wrap" title={b.pushedDigest}>
+                            {b.pushedDigest.slice(0, 19)}
+                          </code>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {b.pushError && (
+                    <div className="bad-text">
+                      {b.pushError.replace(/\.$/, '')}. Runs on this server use the local image.
+                    </div>
+                  )}
+                </td>
                 <td>{b.by}</td>
                 <td>
                   <button
@@ -675,7 +759,10 @@ function BuildStatus({ env, newest }: { env: Environment; newest?: EnvironmentBu
     <p className={`notice ${changed ? 'warn' : 'ok'}`} role="status">
       {pull ? 'Pulled: pull' : 'Built: build'} {newest.number},{' '}
       <Time at={newest.endedAt ?? newest.createdAt} />
-      {newest.image === env.current ? ', is the image runs get now' : ''}.
+      {(newest.pushedImage ?? newest.image) === env.current ? ', is the image runs get now' : ''}.
+      {newest.pushError
+        ? ` ${newest.pushError.replace(/\.$/, '')}. Runs on this server use the local image.`
+        : ''}
       {pull
         ? ''
         : changed

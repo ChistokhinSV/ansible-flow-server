@@ -1293,7 +1293,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     W,
   )(
-    'Add an execution environment: a spec the server builds (`kind: spec`), or a registered image (`kind: image`)',
+    'Add an execution environment: a spec the server builds (`kind: spec`), or a registered image (`kind: image`). A spec with `registry` (and a `registryCredential` of kind registry) pushes each good build there, and launches get the pushed name',
     one('Environment', 201),
   ),
   'GET /api/v1/environments/:id': S(
@@ -1322,7 +1322,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     E,
   )(
-    'Its builds, newest first: state, image, the versions settled (lock), what the image holds (catalog)',
+    'Its builds, newest first: state, image, the versions settled (lock), what the image holds (catalog), and the pushed name and digest (or why the push failed)',
     list('EnvironmentBuild'),
   ),
   'POST /api/v1/environments/:id/builds': S(

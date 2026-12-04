@@ -45,6 +45,9 @@ const FIELDS = {
   image: text(300),
   spec: SPEC,
   keep: { type: 'integer', minimum: 1, maximum: 50 },
+  // AFS-71: where good builds are pushed, and the registry credential that signs in there.
+  registry: { type: ['string', 'null'], maxLength: 200 },
+  registryCredential: { anyOf: [id, { type: 'null' }] },
 };
 const STATUS: Record<EnvironmentError['code'], number> = {
   invalid: 400,

@@ -613,6 +613,9 @@ export interface EnvironmentTable {
   image: string | null;
   spec_json: string | null;
   keep: number;
+  /** AFS-71: where good builds are pushed (`registry.example.com/net`), and who signs in there. */
+  registry: string | null;
+  registry_credential_id: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -630,6 +633,10 @@ export interface EnvironmentBuildTable {
   catalog_json: string | null;
   error: string | null;
   pruned: number;
+  /** AFS-71: the name and digest pushed to the environment's registry, or why the push failed. */
+  pushed_image: string | null;
+  pushed_digest: string | null;
+  push_error: string | null;
   by_id: string;
   by_login: string;
   created_at: string;

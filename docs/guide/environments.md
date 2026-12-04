@@ -21,6 +21,28 @@ Environments**, editors (`rw` on the workspace) manage two kinds of environments
   **Pull** fetches and indexes its collections; private registries authenticate with a workspace
   `registry` [credential](credentials.md) on the launch configuration.
 
+## Pushing built images to a registry
+
+A spec environment can push each good build to a registry, so that remote workers and AWX pull the
+same image the server runs. Open **Push to a registry** in its spec:
+
+- **Registry**: where to push, as `host[:port][/path]` in lower case, for example
+  `registry.example.com/net`. Each good build is tagged
+  `<registry>/<workspace>-<environment>:<hash>` and pushed. Leave it empty to keep images on the
+  server only.
+- **Sign in with**: a workspace `registry` [credential](credentials.md) for that host, or none for a
+  registry that takes pushes without signing in. Its password goes to the container engine on its
+  input, never in a command line, a log or a build's output.
+
+The build then shows the name it was pushed as and the image's digest, and launches get the pushed
+name. A push that fails (a refused sign-in, no right to push) leaves the build good: its row says
+the registry's answer, and runs on the server keep using the local image. Fix the cause and build
+again. A change to the registry or its credential applies from the next build.
+
+Removing old builds beyond **Images kept** deletes only the server's local copies. The pushed images
+stay in the registry. A credential an environment pushes with cannot be deleted until the
+environment uses another one.
+
 An environment's page names the launch configurations that run in it under **Used by**, each a
 link to its settings: an environment in use is deleted only after they run in another one.
 
