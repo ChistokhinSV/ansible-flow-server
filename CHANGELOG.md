@@ -4,6 +4,8 @@ All notable changes to Ansible Flow Server.
 
 ## Unreleased
 
+Carries Ansible Flow Designer 1.3.1-rc.1.
+
 ### Fixed
 
 - On a flow's page, a **Stop** that ends a debug run at once no longer drops the keyboard's focus to the top of the page: it goes to the status line that says how the run ended, as on a run's page.
