@@ -2,9 +2,9 @@
 
 All notable changes to Ansible Flow Server.
 
-## Unreleased
+## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 
-Carries Ansible Flow Designer 1.3.1-rc.1.
+Carries Ansible Flow Designer 1.3.1.
 
 ### Fixed
 

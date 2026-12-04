@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+No changes: released with Ansible Flow Server 1.3.1.
+
 ## 1.3.0
 
 No changes: released with Ansible Flow Server 1.3.0.
