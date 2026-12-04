@@ -11,6 +11,10 @@ All notable changes to Ansible Flow Server.
 - `/metrics` counts workers by state and each worker's slots in use and free.
 - The audit log records workers registered, started for the first time, changed, drained, resumed, revoked, removed and their tokens rotated; never a token.
 
+### Fixed
+
+- After Discard on an inventory's change bar, the keyboard focus could fall to the page instead of the tree.
+
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 
 Carries Ansible Flow Designer 1.3.1.
