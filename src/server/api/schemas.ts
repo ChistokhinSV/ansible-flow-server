@@ -10,14 +10,24 @@ export type JsonSchema = Record<string, unknown>;
 
 /** What a route answers when it answers. */
 export type Answer =
-  /** JSON, with the status it answers with (200 unless said). */
-  | { json: JsonSchema; status?: 200 | 201 | 202; description?: string; also?: 204 }
+  /**
+   * JSON, with the status it answers with (200 unless said); `also`: another 2xx it may answer
+   * with (204: nothing; another: the same schema).
+   */
+  | {
+      json: JsonSchema;
+      status?: 200 | 201 | 202;
+      description?: string;
+      also?: 200 | 201 | 202 | 204;
+    }
   /** Nothing: 204. */
   | { empty: true; description?: string }
   /** Text, of this media type. */
   | { text: string; description: string }
   /** Server-sent events. */
-  | { events: string };
+  | { events: string }
+  /** AFS-245: a redirect (302) of a browser's sign-in, to where it says. */
+  | { redirect: string };
 
 const ref = (name: string): JsonSchema => ({ $ref: `#/components/schemas/${name}` });
 
@@ -136,6 +146,119 @@ const lastRun = obj(
   'The newest run, of the runs the person asking may see',
 );
 const person = obj({ id: str, login: str }, { name: str });
+
+// AFS-245 (round 2): pieces of the answers of drafts, files, history, access, sign-in, the
+// certificate, notifications, the audit log and search.
+const nullable = (schema: JsonSchema): JsonSchema => ({ oneOf: [schema, { type: 'null' }] });
+const level = of('ro', 'operator', 'rw');
+const editor = obj({ id: str, login: str, name: str });
+const WORKSPACE_NAME = obj({ id: str, key: str, name: str }, {}, 'A workspace, by its name');
+/** What one person reaches in one workspace (access/types.ts Reach). */
+const levelOnWorkspace = {
+  ...nullable(level),
+  description: 'The level on the workspace; null: none',
+};
+const REACH = {
+  approve: bool,
+  flows: listOf(
+    obj(
+      { project: str, projectId: str, file: str, level: nullable(level) },
+      {},
+      'A flow with a grant of its own',
+    ),
+  ),
+  actions: listOf(
+    obj(
+      { config: str, title: str, projectKey: str, through: str },
+      {},
+      'An action an action grant lets them run',
+    ),
+  ),
+  through: { ...strings, description: 'Whose grants gave it: user:dana, group:netops' },
+};
+const USER_REACH = {
+  always: {
+    admin: bool,
+    workspaces: listOf(obj({ workspace: WORKSPACE_NAME, level: levelOnWorkspace, ...REACH })),
+  },
+  maybe: { approves: bool },
+};
+/** A host of a run that ended, where it stopped (runs/hostSets.ts HostAt). */
+const HOST_AT = obj(
+  { host: str },
+  {
+    node: str,
+    title: str,
+    task: str,
+    msg: str,
+    after: { const: true },
+    waiting: { const: true },
+    notApproved: of('rejected', 'timed out'),
+  },
+);
+/** What one edit of a draft did, in words (drafts/drafts.ts EditChange). */
+const EDIT_CHANGE = {
+  always: { kind: of('added', 'removed', 'changed'), fields: strings },
+  maybe: { step: str, note: str, was: str },
+};
+const COMMIT_SUMMARY = {
+  commit: str,
+  parents: strings,
+  author: str,
+  at: time,
+  subject: str,
+};
+const fileChange = of('added', 'changed', 'removed', 'renamed');
+const CERTIFICATE_INFO = obj(
+  {
+    subject: str,
+    issuer: str,
+    names: strings,
+    notBefore: time,
+    notAfter: time,
+    daysLeft: int,
+    selfSigned: bool,
+    fingerprint: { ...str, description: 'SHA-256, as browsers show it' },
+    chain: { ...int, description: 'Certificates that follow it in the file' },
+  },
+  {},
+  'A certificate',
+);
+const mapping = obj({ value: str }, { group: str, admin: bool });
+const okMessage = obj({ ok: bool, message: str }, {}, 'Whether it worked, in words');
+const AWX_TEMPLATE = obj(
+  { kind: of('job', 'workflow'), id: int, name: str, survey: bool, schedules: int },
+  { description: str, playbook: str, steps: int, before: str },
+);
+const LIBRARY_PLAN = obj(
+  {
+    library: str,
+    workspace: str,
+    file: str,
+    key: str,
+    name: str,
+    version: int,
+    subflow: obj({ key: str, title: str }),
+    contract: obj({ inputs: strings, outputs: strings }),
+    needs: listOf(open(obj({ missing: bool }))),
+    reads: listOf(open(obj({}))),
+    message: str,
+  },
+  { taken: open(obj({})) },
+  'What saving a subflow to a library would do (preview): nothing is saved',
+);
+const LIBRARY_SAVED = obj(
+  {
+    library: obj({ project: str, file: str, commit: str, from: str, version: int }),
+    linked: bool,
+  },
+  { notLinked: str },
+  'The subflow saved to the library',
+);
+const SAVED_FILES = {
+  always: { branch: str, files: strings },
+  maybe: { commit: str, unchanged: { const: true } },
+};
 
 /** Resources other answers add to. */
 const BASES = {
@@ -855,6 +978,269 @@ export const SCHEMAS = {
     {},
     "The server's settings, and those saved for the next start",
   ),
+  // AFS-245 (round 2): access, drafts, history, sign-in, the certificate, notifications, the audit
+  // log, search.
+  Grant: obj(
+    {
+      id: str,
+      principal: obj({ type: of('user', 'group'), id: str, name: str }),
+      level: of('ro', 'operator', 'rw', 'approve'),
+      workspace: str,
+      createdAt: time,
+      createdBy: str,
+    },
+    { flow: obj({ project: str, projectKey: str, file: str }, {}, 'A grant on one flow') },
+    'A grant: an access level in a workspace (or on one flow) for a person or a group',
+  ),
+  UserReach: obj(
+    USER_REACH.always,
+    USER_REACH.maybe,
+    'What one person reaches, workspace by workspace; an administrator reaches all, without rows',
+  ),
+  Draft: obj(
+    {
+      id: str,
+      project: str,
+      file: str,
+      baseCommit: str,
+      revision: int,
+      createdAt: time,
+      updatedAt: time,
+      editors: { ...listOf(editor), description: 'Everyone who changed it, the first first' },
+    },
+    {},
+    'A draft: a flow edited on the server, not saved yet',
+  ),
+  DraftPerson: obj(
+    { login: str, name: str, at: { ...int, description: 'When they last said so (ms)' } },
+    { node: str, tabs: int, saving: bool, discarding: bool },
+    'Someone in a draft',
+  ),
+  Branch: obj(
+    { name: str, commit: str, author: str, at: time, subject: str, ahead: int },
+    { project: { const: true }, configurations: strings },
+    'A branch of a project, with its newest commit',
+  ),
+  Push: obj(
+    { id: str, ref: str, login: str, at: time },
+    {
+      from: str,
+      to: str,
+      name: str,
+      kind: of('push', 'save', 'files', 'branch', 'start'),
+      message: str,
+    },
+    'A branch changed by a push or on the pages: who, from which commit to which',
+  ),
+  Delivery: obj(
+    {
+      id: str,
+      event: str,
+      channel: str,
+      recipient: str,
+      target: { ...str, description: "The address (a webhook's without its path)" },
+      subject: str,
+      status: of('pending', 'sent', 'failed'),
+      attempts: int,
+      createdAt: time,
+    },
+    { run: str, nextAt: time, lastError: str, sentAt: time },
+    'One message to one place, as the delivery log shows it',
+  ),
+  NotifySettings: obj(
+    { webhookKey: { ...bool, description: 'Webhooks are signed: whether there is a key' } },
+    {
+      smtp: obj(
+        {
+          host: str,
+          port: int,
+          security: of('tls', 'starttls', 'none'),
+          from: str,
+          hasPassword: bool,
+        },
+        { user: str },
+        'The mail server; its password is never shown',
+      ),
+      publicUrl: str,
+    },
+    'How the server sends notifications',
+  ),
+  AuditEntry: obj(
+    {
+      id: str,
+      at: time,
+      actor: nullable(obj({ id: nullable(str), login: str })),
+      source: str,
+      action: { ...str, description: '<object>.<verb>: run.launch, user.change' },
+      object: obj({ type: str }, { id: str, name: str }),
+      result: str,
+    },
+    { token: str, status: int, ip: str, request: str, detail: values },
+    'An entry of the audit log',
+  ),
+  OidcProvider: obj(
+    {
+      id: str,
+      key: str,
+      name: str,
+      issuer: str,
+      clientId: str,
+      hasSecret: { ...bool, description: 'Whether a client secret is kept (never shown)' },
+      scopes: str,
+      groupsClaim: str,
+      loginClaim: str,
+      enabled: bool,
+      mappings: listOf(mapping),
+      createdAt: time,
+      updatedAt: time,
+    },
+    { redirectUri: { ...str, description: 'Where the provider sends people back' } },
+    'An OIDC sign-in provider',
+  ),
+  LdapDirectory: obj(
+    {
+      id: str,
+      key: str,
+      name: str,
+      position: int,
+      url: str,
+      startTls: bool,
+      hasBindPassword: { ...bool, description: 'Whether a bind password is kept (never shown)' },
+      userBase: str,
+      userFilter: str,
+      idAttr: str,
+      loginAttr: str,
+      nameAttr: str,
+      emailAttr: str,
+      groupMode: of('memberof', 'search'),
+      adDisabled: bool,
+      syncMinutes: int,
+      enabled: bool,
+      mappings: listOf(mapping),
+      createdAt: time,
+      updatedAt: time,
+    },
+    { bindDn: str, groupBase: str, groupFilter: str, lastSyncAt: time, lastSyncResult: str },
+    'An LDAP or Active Directory directory people sign in with',
+  ),
+  SecretProvider: obj(
+    {
+      id: str,
+      key: str,
+      name: str,
+      kind: of('vault', 'conjur', 'ccp', 'aws'),
+      settings: obj(
+        {},
+        {
+          address: str,
+          ca: str,
+          timeoutS: int,
+          auth: of('approle', 'token'),
+          authMount: str,
+          namespace: str,
+          kvMount: str,
+          account: str,
+          login: str,
+          appId: str,
+          clientCert: str,
+          region: str,
+        },
+      ),
+      has: { ...strings, description: 'The names of the secret parts it keeps, never values' },
+      workspaces: { ...strings, description: 'The workspaces whose credentials may read from it' },
+      createdAt: time,
+      updatedAt: time,
+    },
+    {
+      uses: listOf(
+        obj({ id: str, name: str, workspace: str, workspaceKey: str }, {}, 'A credential'),
+      ),
+    },
+    'An external secret provider credentials read from',
+  ),
+  EventStream: obj(
+    {
+      id: str,
+      name: str,
+      type: of('syslog', 'otlp'),
+      enabled: bool,
+      audit: bool,
+      runs: bool,
+      maxBacklog: int,
+      maxAgeDays: int,
+      status: obj(
+        { backlog: int, dropped: int },
+        {
+          oldestAt: time,
+          lastSuccessAt: time,
+          lastError: str,
+          lastErrorAt: time,
+          failingSince: time,
+          nextTryAt: time,
+        },
+      ),
+      createdAt: time,
+      updatedAt: time,
+    },
+    {
+      syslog: obj(
+        {
+          host: str,
+          port: int,
+          transport: of('tls', 'tcp', 'udp'),
+          facility: int,
+          enterprise: int,
+          bom: bool,
+          framing: of('octet', 'lf'),
+          windowSeconds: int,
+        },
+        { ca: str, hostname: str },
+      ),
+      otlp: obj(
+        {
+          endpoint: str,
+          gzip: bool,
+          timeoutSeconds: int,
+          hostNames: bool,
+          maxHostEvents: int,
+          headers: { ...strings, description: "The headers' names; their values are never shown" },
+        },
+        { ca: str, environment: str },
+      ),
+    },
+    'An event streaming destination: syslog or OpenTelemetry',
+  ),
+  CertificateState: obj(
+    { tls: of('on', 'off'), defaultNames: strings },
+    {
+      current: obj({ source: of('self-signed', 'installed'), info: CERTIFICATE_INFO }),
+      previous: CERTIFICATE_INFO,
+      request: { ...str, description: 'A request waits for its signed certificate (PEM)' },
+      host: str,
+    },
+    "The server's certificate: the one in use, the one before, a request that waits",
+  ),
+  SearchHit: obj(
+    {
+      kind: of(
+        'workspace',
+        'project',
+        'flow',
+        'launch-config',
+        'action',
+        'run',
+        'environment',
+        'user',
+        'group',
+        'setting',
+      ),
+      title: str,
+      detail: str,
+      to: { ...str, description: 'The page it opens' },
+    },
+    { at: time },
+    'Something a search found',
+  ),
 } satisfies Record<string, JsonSchema>;
 
 export type SchemaName = keyof typeof SCHEMAS;
@@ -1136,4 +1522,379 @@ export const ANSWERS = {
     "The library projects' subflows the person may read, and those projects (with no subflow too)",
   ),
   librarySubflow: open(obj({})),
+  // AFS-245 (round 2): answers of one route each.
+  openApi: obj(
+    {
+      openapi: str,
+      info: open(obj({ title: str, version: str })),
+      servers: listOf(open(obj({ url: str }))),
+      components: open(obj({})),
+      security: listOf(open(obj({}))),
+      paths: open(obj({})),
+    },
+    { tags: listOf(open(obj({ name: str }))) },
+    'This API as an OpenAPI 3.1 document',
+  ),
+  setupNeeded: obj({ needed: bool }, {}, 'Whether the first administrator is still to be made'),
+  myAccess: obj(
+    { ...USER_REACH.always, administrators: strings },
+    USER_REACH.maybe,
+    'Your own access, workspace by workspace, and the administrators who give access',
+  ),
+  groupGrants: listOf(
+    obj(
+      {
+        id: str,
+        level: of('ro', 'operator', 'rw', 'approve'),
+        workspace: WORKSPACE_NAME,
+        createdAt: time,
+        createdBy: str,
+      },
+      { flow: obj({ project: str, projectKey: str, file: str }) },
+      'A grant that names the group, with its workspace',
+    ),
+  ),
+  whoCan: listOf(
+    obj(
+      {
+        user: obj({ id: str, login: str, name: str }),
+        admin: bool,
+        disabled: bool,
+        service: bool,
+        workspace: levelOnWorkspace,
+        ...REACH,
+      },
+      {},
+      'Who can do what in the workspace: one person',
+    ),
+  ),
+  recipients: listOf(
+    obj(
+      { name: str, kind: of('group', 'user') },
+      { label: str },
+      'Someone a launch configuration may tell: a login or a group name',
+    ),
+  ),
+  projectAccess: obj(
+    {
+      admin: bool,
+      workspace: nullable(level),
+      approve: bool,
+      flows: {
+        type: 'object',
+        additionalProperties: nullable(level),
+        description: 'Your level on each flow, by file',
+      },
+      flowOnly: { ...bool, description: 'You have grants on some flows only: these are they' },
+      operatorsDebug: bool,
+    },
+    {},
+    'What you may do in this project',
+  ),
+  approvers: obj(
+    { approvers: strings, selfApprove: bool },
+    {},
+    "Who may decide a flow's approvals, and whether who launches may decide too",
+  ),
+  relaunchOffer: obj(
+    { risks: strings, approvals: strings },
+    {
+      sets: obj({
+        total: int,
+        failed: listOf(HOST_AT),
+        unreachable: listOf(HOST_AT),
+        stopped: listOf(HOST_AT),
+        handled: listOf(HOST_AT),
+        notOk: strings,
+      }),
+      line: str,
+      may: obj({ again: bool, change: bool, debug: bool }, { why: str }),
+    },
+    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals',
+  ),
+  repositoryCheck: obj(
+    { ok: bool },
+    { branches: strings, message: str },
+    'Whether the repository answers, and its branches',
+  ),
+  hostKey: obj(
+    { keys: strings },
+    { host: str },
+    "The SSH host keys trusted for the project's source",
+  ),
+  samples: listOf(obj({ key: str, name: str, description: str }, {}, 'A sample project')),
+  branches: obj(
+    { branches: strings },
+    { details: listOf(ref('Branch')) },
+    "A project's branches (with their newest commits, for who may see the repository)",
+  ),
+  branchChanged: obj({ name: str, commit: str }, {}, 'The branch, and its commit'),
+  flowChanges: obj(
+    {
+      from: str,
+      to: str,
+      flows: listOf(
+        obj(
+          { file: str, change: of('added', 'changed', 'removed'), authors: strings },
+          { at: time, commit: str },
+          'A flow changed in between, and who changed it',
+        ),
+      ),
+    },
+    {},
+    'The flows changed between two commits',
+  ),
+  commits: obj(
+    {
+      branch: str,
+      commits: listOf(
+        obj(COMMIT_SUMMARY, {
+          files: listOf(obj({ file: str, change: of('added', 'changed', 'removed') })),
+        }),
+      ),
+    },
+    { commit: str, next: { ...int, description: 'The skip of the next page' } },
+    'Commits, newest first, a page at a time',
+  ),
+  commit: obj(
+    {
+      ...COMMIT_SUMMARY,
+      body: str,
+      files: listOf(
+        obj({ file: str, change: fileChange }, { from: str, flow: { const: true }, title: str }),
+      ),
+    },
+    { more: { ...int, description: 'Files changed past the list' } },
+    'One commit: who, when, its message and the files it changed',
+  ),
+  pushHook: obj(
+    { token: { ...str, description: 'Shown this once' }, url: str, headers: strings },
+    { signature: str },
+    'The push hook: its address and token',
+  ),
+  hookHeard: obj({ status: of('accepted', 'pong') }, {}, 'Heard: the server looks at the source'),
+  files: obj(
+    {
+      branch: str,
+      files: listOf(
+        obj({ path: str, size: int }, { executable: { const: true }, link: { const: true } }),
+      ),
+    },
+    { commit: str },
+    "A branch's files",
+  ),
+  fileHistory: listOf(
+    obj({ commit: str, author: str, at: time, subject: str }, {}, 'A commit that changed it'),
+  ),
+  varIndex: obj(
+    { commit: str, index: open(obj({}, {}, "The designer's variable index")) },
+    {},
+    'Where the values of a commit come from',
+  ),
+  filesSaved: obj(
+    SAVED_FILES.always,
+    {
+      ...SAVED_FILES.maybe,
+      repointed: listOf(obj({ id: str, name: str, from: str, to: str })),
+      turnedOff: listOf(obj({ id: str, name: str, why: str })),
+    },
+    'The commit made (201), or nothing to change (200)',
+  ),
+  inventory: obj(
+    {
+      branch: str,
+      commit: str,
+      inventories: listOf(obj({ path: str }, { named: bool, usedBy: strings })),
+      mayChange: bool,
+    },
+    {
+      inventory: str,
+      model: open(obj({}, {}, 'The inventory: groups, hosts and their variables')),
+      hostVarsLeftOut: bool,
+    },
+    "A project's inventory as its files have it",
+  ),
+  inventoryChanged: {
+    anyOf: [
+      obj(
+        {
+          base: str,
+          lines: strings,
+          files: listOf(
+            obj(
+              {
+                path: str,
+                lines: listOf(obj({ type: of(' ', '-', '+'), text: str }, { line: int })),
+              },
+              { from: str, added: bool },
+            ),
+          ),
+        },
+        { model: open(obj({})), hostVarsLeftOut: bool },
+        'What the change would write (preview)',
+      ),
+      obj(SAVED_FILES.always, { ...SAVED_FILES.maybe, lines: strings }, 'The commit made'),
+    ],
+  },
+  librarySaved: { anyOf: [LIBRARY_PLAN, LIBRARY_SAVED] },
+  draftShown: obj(
+    {
+      draft: ref('Draft'),
+      snapshot: open(obj({}, {}, 'The flow as the canvas shows it')),
+      changed: bool,
+    },
+    {},
+    'A draft and its flow',
+  ),
+  draftEdited: obj({ revision: int }, { created: str, pasted: strings }, "The draft's revision"),
+  draftUndone: obj(
+    { revision: int, steps: strings },
+    {
+      nothing: { const: true },
+      message: str,
+      started: obj({ what: str, steps: int }),
+      changes: listOf(obj(EDIT_CHANGE.always, EDIT_CHANGE.maybe)),
+      wires: int,
+    },
+    'What was taken back (or done again)',
+  ),
+  draftPeople: obj({ people: listOf(ref('DraftPerson')) }, {}, 'Who is in the draft'),
+  draftSaved: {
+    anyOf: [
+      obj(
+        { commit: str },
+        { unchanged: { const: true }, coAuthors: strings, added: strings },
+        'The commit made',
+      ),
+      obj(
+        {
+          saved: { const: false },
+          message: str,
+          conflicts: listOf(
+            obj({ id: str, label: str, draft: nullable(str), branch: nullable(str) }),
+          ),
+        },
+        { revision: int },
+        'Not saved: the places both changed (with answerConflicts)',
+      ),
+    ],
+  },
+  draftRestored: obj(
+    {
+      id: str,
+      project: str,
+      file: str,
+      baseCommit: str,
+      revision: int,
+      createdAt: time,
+      updatedAt: time,
+      editors: listOf(editor),
+    },
+    { merged: bool, kept: strings },
+    'The draft brought back (or the one it was merged into)',
+  ),
+  draftSummary: obj(
+    {
+      changed: bool,
+      changes: listOf(obj({ ...EDIT_CHANGE.always, by: strings }, EDIT_CHANGE.maybe)),
+      wires: int,
+    },
+    { moves: obj({ steps: int, by: strings }), files: strings },
+    'What the draft changes against its commit, and who changed each',
+  ),
+  draftLeft: obj({ dropped: bool }, {}, 'Whether the draft was dropped (it changed nothing)'),
+  startChoices: obj(
+    {
+      samples: listOf(obj({ key: str, name: str, description: str })),
+      playbooks: strings,
+      awx: listOf(obj({ id: str, name: str, url: str })),
+    },
+    {},
+    'What a new flow may start from',
+  ),
+  startAwx: obj({ templates: listOf(AWX_TEMPLATE) }, {}, 'The templates of an AWX'),
+  started: obj(
+    { revision: int, steps: int, notes: strings },
+    {},
+    'The draft, started from a sample, a playbook or a template',
+  ),
+  secretProviderChoices: listOf(
+    obj({ key: str, name: str, kind: str }, {}, 'A secret provider the workspace may use'),
+  ),
+  tested: okMessage,
+  audit: obj(
+    {
+      entries: listOf(ref('AuditEntry')),
+      refs: {
+        type: 'object',
+        description: 'What the page names by id: its name and page, while it exists',
+        additionalProperties: obj({
+          type: of('workspace', 'project', 'launch-config', 'run'),
+          name: str,
+          path: str,
+        }),
+      },
+      people: { ...textMap, description: 'The names of the people on the page, by id' },
+    },
+    { next: { ...str, description: 'The cursor of the next page' } },
+    'A page of the audit log, newest first',
+  ),
+  webhookKey: obj({ key: { ...str, description: 'Shown this once' } }, {}, 'The new webhook key'),
+  devBundle: obj(
+    {
+      id: str,
+      project: str,
+      commit: str,
+      size: int,
+      createdBy: str,
+      createdAt: time,
+      expiresAt: time,
+    },
+    {},
+    'A dev bundle taken: work not pushed, for check runs',
+  ),
+  serverDefault: obj(
+    { image: str, configured: str },
+    {
+      environment: obj({ id: str, name: str, workspace: str }, { workspaceKey: str }),
+      why: str,
+    },
+    "The server's default image, and the environment picked for it",
+  ),
+  collections: listOf(
+    obj({ name: str, version: str }, { description: str, requiresAnsible: str }, 'A collection'),
+  ),
+  signInMethods: obj(
+    { local: of('all', 'admins'), providers: listOf(obj({ key: str, name: str })) },
+    {},
+    'How people may sign in',
+  ),
+  localSignIn: obj({ local: of('all', 'admins') }, {}, 'Who may sign in with a password'),
+  oidcTest: obj(
+    { ok: bool },
+    { message: str, issuer: str, authorizationEndpoint: str, userinfo: bool, pkce: bool },
+    'Whether the provider answers as one should',
+  ),
+  ldapTest: obj(
+    { ok: bool, message: str },
+    {
+      person: obj(
+        { dn: str, disabled: bool, groups: strings, mapped: strings },
+        { login: str, name: str, email: str },
+      ),
+    },
+    'Whether the directory answers, and with a login, the entry found',
+  ),
+  ldapSync: obj(
+    { checked: int, disabled: int, message: str },
+    {},
+    'The people of the directory checked',
+  ),
+  certificateHistory: listOf(
+    obj(
+      { at: time, action: str, by: str },
+      { subject: str, fingerprint: str, notAfter: time },
+      'A change of the certificate',
+    ),
+  ),
 } satisfies Record<string, JsonSchema>;

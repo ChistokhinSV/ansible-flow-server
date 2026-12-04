@@ -24,6 +24,7 @@ import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKe
 import { CertificateStore } from '../../src/server/tls/store';
 import { emptyPeople, emptyWorkspaces } from './helpers/clean';
 import { grant } from './helpers/grant';
+import { openApiProblems } from './helpers/openapiCheck';
 
 const PASSWORD = 'correct horse battery staple';
 const bytes = newKey();
@@ -154,6 +155,8 @@ for (const [name, config] of databases) {
         0,
       );
       expect(documented).toBe(count);
+      // AFS-199: the document as served (with the routes' parameters and bodies) is a good one.
+      expect(openApiProblems(doc)).toEqual([]);
     });
 
     it('service accounts: no password, tokens made for them by an administrator', async () => {

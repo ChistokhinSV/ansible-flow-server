@@ -52,13 +52,18 @@ export function checkAnswers(app: FastifyInstance): void {
     const key = `${request.method} ${route}`;
     const answer = ROUTES[key]?.returns;
     const status = reply.statusCode;
-    if (!answer || status < 200 || status > 299) return payload;
+    // A redirect is checked too: a sign-in that answers 200 in place of sending the browser on is
+    // wrong.
+    const redirect = 'redirect' in (answer ?? {});
+    if (!answer || status < 200 || status > (redirect ? 399 : 299)) return payload;
     const said =
       'json' in answer
         ? [answer.status ?? 200, ...(answer.also ? [answer.also] : [])]
         : 'empty' in answer
           ? [204]
-          : [200];
+          : 'redirect' in answer
+            ? [302]
+            : [200];
     if (!said.includes(status)) {
       problems.push(`${key}: answered ${status}, the catalog says ${said.join(' or ')}`);
       return payload;
