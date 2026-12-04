@@ -50,6 +50,8 @@ export interface WorkerInfo {
   os?: string;
   registeredAt?: string;
   lastSeenAt?: string;
+  /** The address its last call came from (its first start, then each heartbeat). */
+  address?: string;
   diskFreeMb?: number;
   /** When its token was last made (registration or rotation). */
   tokenAt?: string;

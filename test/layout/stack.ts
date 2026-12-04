@@ -465,6 +465,46 @@ async function seed(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ login: 'mia', password: 'not-her-password' }),
   });
+  // AFS-329: workers: one started with images (its page), one with a long name waiting to
+  // start, one draining with many tags. A started one spends its registration and heartbeats
+  // as a worker does (it shows offline once the suite runs past 45 s: the page is the same size).
+  const { version } = await call('GET', '/meta');
+  const startWorker = async (input: object, images: { name: string; digest?: string }[] = []) => {
+    const made = await call('POST', '/admin/workers', input);
+    const started = await fetch(`${base}/api/v1/workers/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        registration: made.registration.token,
+        version,
+        engine: 'docker 27.3',
+        os: 'linux x64',
+      }),
+    }).then((r) => r.json());
+    await fetch(`${base}/api/v1/worker/heartbeat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${started.token}` },
+      body: JSON.stringify({ free: 1, images, diskFreeMb: 38_000 }),
+    });
+    return made.worker.id as string;
+  };
+  const fwWorker = await startWorker(
+    { name: 'fw-01', tags: ['site-a', 'zone-dmz'], workspaces: ['network'], slots: 2 },
+    [
+      { name: `registry.example.com/net/${LONG}:2026.11`, digest: `sha256:${'ab'.repeat(32)}` },
+      { name: 'ghcr.io/ansible/community-ansible-dev-tools:latest' },
+    ],
+  );
+  const draining = await startWorker({
+    name: 'sw-edge-01',
+    tags: ['site-b', 'lab', 'gpu', 'zone-core', 'zone-edge-east', 'rack-14'],
+    slots: 12,
+  });
+  await call('POST', `/admin/workers/${draining}/drain`);
+  const waiting = await call('POST', '/admin/workers', {
+    name: 'platform-network-automation-eastern-datacenter-edge-switches',
+    tags: ['site-c'],
+  });
   const actionRun = await call('POST', `/actions/${edgeConfig.id}/run`, {
     inputs: { devices: 'sw-edge-01', site: 'Berlin' },
   });
@@ -535,6 +575,11 @@ async function seed(
     // AFS-225: the Inventory tab, a host picked (its variables, a masked one, where each is).
     inventory: '/w/network/edge/inventory?inventory=inventories/lab.yml',
     // AFS-202: a flow of a library project, edited (its subflows may be saved to the library).
+    // AFS-329: Govern › Workers, a started worker's page, one waiting to start, the built-in one.
+    workers: '/admin/workers',
+    worker: `/admin/workers/${fwWorker}`,
+    workerWaiting: `/admin/workers/${waiting.worker.id}`,
+    workerBuiltIn: '/admin/workers/server',
     libraryEdit:
       '/w/network/patterns/flow/flows/firewall-upgrade/firewall-upgrade.flow.yaml?edit=1',
   };

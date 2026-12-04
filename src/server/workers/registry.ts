@@ -256,6 +256,7 @@ export class WorkerRegistry {
             }),
         ...(row.registered_at ? { registeredAt: row.registered_at } : {}),
         ...(row.last_seen_at ? { lastSeenAt: row.last_seen_at } : {}),
+        ...(row.address && !row.built_in ? { address: row.address } : {}),
         ...(row.disk_free_mb !== null ? { diskFreeMb: row.disk_free_mb } : {}),
         ...(row.rotated_at ? { tokenAt: row.rotated_at } : {}),
         ...(row.rotate_due ? { rotationDue: true } : {}),

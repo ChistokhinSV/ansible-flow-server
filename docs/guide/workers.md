@@ -13,7 +13,52 @@ online, and has `AFS_MAX_RUNS` slots. A server with no other worker behaves as b
 > This part of the server keeps the register of workers, their tokens and their health. Remote
 > workers do not take jobs yet: every run still goes to the built-in worker.
 
-## Register a worker
+## The Workers pages
+
+**Govern › Workers** (administrators) lists every worker, the built-in `server` first:
+
+| Worker     | State                                                              | Tags     | Workspaces | Jobs   | Version | Last seen |
+| ---------- | ------------------------------------------------------------------ | -------- | ---------- | ------ | ------- | --------- |
+| server     | online                                                             | server   | all        | 1 of 4 | 1.4.1   | now       |
+| fw-01      | online                                                             | site-a   | Network    | 2 of 2 | 1.4.1   | 4 s ago   |
+| sw-edge-01 | offline, last seen 6 min ago                                       | site-a   | Network    | –      | 1.4.1   | 6 min ago |
+| dmz-1      | update needed: the server is 1.4.1. It takes no job until updated. | zone-dmz | all        | 0 of 2 | 1.4.0   | 9 s ago   |
+| lab-1      | draining: ends its 1 job, takes no new one.                        | lab      | Lab        | 1 of 3 | 1.4.1   | 2 s ago   |
+
+Each state is a word beside a mark, never a colour alone. A worker that is offline is also named in
+a note above the list. The page reads the list again every 15 seconds.
+
+**Register a worker…** asks for the worker's name, tags (type one and press Enter; Backspace in the
+empty box takes the last one back), the workspaces it may run and its slots. **Register** then shows
+the command that starts it, for Docker or Podman, with the registration token inside it:
+
+```sh
+docker run -d --name afs-worker --restart unless-stopped   -v /var/run/docker.sock:/var/run/docker.sock   -v afs-worker:/data   -e AFS_SERVER_URL=https://flows.example.com:8443   -e AFS_REGISTRATION_TOKEN=afsr_…   -e AFS_SERVER_FINGERPRINT=sha256:4F:9A:0C:…:21:7E   ghcr.io/chistokhinsv/ansible-flow-server:1.4.1 worker
+```
+
+- The server's address is the one the page was opened at; the image is of the server's version.
+- `AFS_SERVER_FINGERPRINT` is there when the server's certificate is self-signed: it pins that
+  certificate, so the worker needs no CA file. A certificate a CA signed needs no pin.
+- **Copy command** copies it. The token is shown only in this dialog: once it is closed, nothing
+  shows it again. A worker that does not start within the hour gets **New token** on its page.
+
+**A worker's page** (click its name) shows its state, its details (tags, workspaces, slots in use,
+version, engine, the address it calls from, last heartbeat, when it was registered and by whom,
+when its token was made, free disk) and the images it holds. Its buttons:
+
+| Button        | When                        | What                                                                     |
+| ------------- | --------------------------- | ------------------------------------------------------------------------ |
+| Edit…         | not revoked                 | Change its name, tags, workspaces and slots                              |
+| New token     | waiting to start            | A new registration token, in the command, shown once; the old one stops  |
+| Drain, Resume | started                     | Take no new job and end the ones it has; Resume takes jobs again         |
+| Rotate token  | started                     | A new worker token with its next heartbeat; the old one works 10 minutes |
+| Revoke…       | started                     | Asks first and names the runs the worker holds; its token stops at once  |
+| Remove        | waiting, drained or revoked | Takes it off the list (asks first); its runs keep its name               |
+
+The built-in worker's page says what it is and offers no button: its slots are `AFS_MAX_RUNS`
+([Settings](configuration.md)).
+
+## Register a worker through the API
 
 Only administrators register workers, from a signed-in session (a personal access token may not):
 

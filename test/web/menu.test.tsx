@@ -77,6 +77,7 @@ describe('the side menu', () => {
       ['Access', '/w/net/-/access'],
       ['Audit log', '/admin/audit'],
       ['People', '/admin/people'],
+      ['Workers', '/admin/workers'],
       ['Settings', '/admin/settings'],
     ]);
   });
@@ -159,7 +160,12 @@ describe('the side menu', () => {
     expect(within(build).getByRole('link', { name: 'Add a workspace' }).getAttribute('href')).toBe(
       '/workspaces',
     );
-    expect(links('Govern').map(([label]) => label)).toEqual(['Audit log', 'People', 'Settings']);
+    expect(links('Govern').map(([label]) => label)).toEqual([
+      'Audit log',
+      'People',
+      'Workers',
+      'Settings',
+    ]);
   });
 
   it('folded to a rail with no workspace yet, an administrator’s Build still offers to add one', async () => {

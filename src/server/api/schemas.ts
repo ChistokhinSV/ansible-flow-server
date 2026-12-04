@@ -938,6 +938,7 @@ export const SCHEMAS = {
       os: str,
       registeredAt: time,
       lastSeenAt: time,
+      address: { ...str, description: 'Where its last call came from' },
       diskFreeMb: int,
       tokenAt: { ...time, description: 'When its token was last made' },
       rotationDue: { ...bool, description: 'A new token waits for its next heartbeat' },

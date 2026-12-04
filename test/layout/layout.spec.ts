@@ -844,6 +844,93 @@ for (const width of [390, 1024] as const)
     expect(await page.evaluate(look), `the install form at ${width}px`).toEqual([]);
   });
 
+// AFS-329: Register a worker, its form and then its one-time token in the command, over the
+// Workers page: all of it in the window, nothing off its side, at every size in both themes. The
+// registration is answered here, so the suite registers no worker per size.
+for (const [width, height] of SIZES)
+  test(`workers: the Register dialog at ${width} x ${height}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await page.route('**/api/v1/admin/workers', (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({
+            status: 201,
+            json: {
+              worker: {
+                id: 'w-new',
+                name: 'sw-edge-02',
+                builtIn: false,
+                state: 'waiting',
+                draining: false,
+                tags: ['site-c', 'zone-edge-east'],
+                allWorkspaces: true,
+                workspaces: [],
+                slots: 2,
+                used: 0,
+                createdAt: new Date().toISOString(),
+              },
+              registration: {
+                token: `afsr_${'x'.repeat(43)}`,
+                expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+              },
+            },
+          })
+        : route.fallback(),
+    );
+    await page.goto(`${stack.base}${stack.pages.workers}`);
+    await page.getByRole('button', { name: 'Register a worker…' }).click({ timeout: 45_000 });
+    const form = page.getByRole('dialog', { name: 'Register a worker' });
+    await expect(form.getByRole('textbox', { name: 'Name' })).toBeFocused();
+    const fits = async (what: string, dialog: typeof form) => {
+      await page.waitForTimeout(300);
+      if (shots) {
+        mkdirSync(shots, { recursive: true });
+        await page.screenshot({
+          path: join(shots, `${info.project.name}-${width}x${height}-worker-${what}.png`),
+        });
+      }
+      // The page's own look is for the page: under a modal, its table cells are covered on
+      // purpose. Here: every control of the dialog is whole in the window, none past its side.
+      const found = await dialog.evaluate((d) => {
+        const out: string[] = [];
+        const W = window.innerWidth;
+        for (const e of d.querySelectorAll('a,button,input,select,textarea,pre,label')) {
+          const r = e.getBoundingClientRect();
+          if (r.width === 0) continue;
+          if (r.left < -1 || r.right > W + 1 || r.right > d.getBoundingClientRect().right + 1)
+            out.push(
+              `off the side: ${e.tagName.toLowerCase()} "${(e.textContent ?? '').trim().slice(0, 30)}" at x=${Math.round(r.left)}..${Math.round(r.right)}`,
+            );
+        }
+        return out;
+      });
+      const box = await dialog.boundingBox();
+      if (
+        !box ||
+        box.x < 0 ||
+        box.y < 0 ||
+        box.x + box.width > width + 0.5 ||
+        box.y + box.height > height + 0.5
+      )
+        found.push(`the ${what} dialog is not all in the window: ${JSON.stringify(box)}`);
+      // Its insides fit its width: nothing scrolls it sideways.
+      const over = await dialog.evaluate((d) => d.scrollWidth - d.clientWidth);
+      if (over > 1) found.push(`the ${what} dialog scrolls ${over}px sideways`);
+      return found;
+    };
+    const found = await fits('register', form);
+    await form.getByRole('textbox', { name: 'Name' }).fill('sw-edge-02');
+    await form.getByRole('textbox', { name: 'Tags' }).fill('site-c');
+    await page.keyboard.press('Enter');
+    await form.getByRole('button', { name: 'Register' }).click();
+    const token = page.getByRole('dialog', { name: 'sw-edge-02 is registered' });
+    await expect(token.getByRole('button', { name: 'Copy command' })).toBeFocused();
+    found.push(...(await fits('token', token)));
+    await page.keyboard.press('Escape');
+    await expect(token).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Register a worker…' })).toBeFocused();
+    expect(found, `the Register dialog at ${width} x ${height}`).toEqual([]);
+  });
+
 // AFS-315: the credentials table at laptop and desktop widths fits its box: a key in use by three
 // configurations (Delete off, the widest buttons) and one read from a secret provider were 8px too
 // wide at 1024 and scrolled sideways inside it.

@@ -55,6 +55,7 @@ import { SignInPage } from './signin';
 import { StreamsPage } from './streams';
 import { applyTheme, nextTheme, storedTheme, type ThemeChoice } from './theme';
 import { BarSlot, Icon, type IconName, keepFold, keptFold, useFocusLanding, useLoad } from './ui';
+import { WorkerPage, WorkersPage } from './workers';
 
 type Session =
   | { state: 'loading' }
@@ -145,6 +146,10 @@ function Page({
   // AFS-200: Govern's Settings, which took the Server page's place (its old address opens it).
   if (path === '/admin/settings' || path === '/admin/server')
     return me.admin ? <SettingsPage /> : <AdminOnly />;
+  // AFS-329: Govern › Workers, and one worker's page (the worker.offline alert links the list).
+  if (path === '/admin/workers') return me.admin ? <WorkersPage /> : <AdminOnly />;
+  const worker = match('/admin/workers/:id', path);
+  if (worker?.id) return me.admin ? <WorkerPage id={worker.id} /> : <AdminOnly />;
   if (path === '/admin/sign-in') return me.admin ? <SignInPage /> : <AdminOnly />;
   if (path === '/admin/people') return me.admin ? <PeoplePage tab="people" /> : <AdminOnly />;
   if (path === '/admin/groups') return me.admin ? <PeoplePage tab="groups" /> : <AdminOnly />;
@@ -794,6 +799,12 @@ function Side({
             path === '/admin' ||
             path.startsWith('/admin/people') ||
             path.startsWith('/admin/groups'),
+        },
+        {
+          to: '/admin/workers',
+          icon: 'workers',
+          label: 'Workers',
+          current: path.startsWith('/admin/workers'),
         },
         {
           to: '/admin/settings',
