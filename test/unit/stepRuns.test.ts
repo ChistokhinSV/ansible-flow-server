@@ -292,6 +292,50 @@ describe('the API', () => {
   });
 });
 
+describe('AFS-324: pause points name steps of the flow', () => {
+  it('takes a step key as its step, and refuses a point on no step, naming it', async () => {
+    const at = `/api/v1/projects/${project.id}/pause-points?path=flows/hello.flow.yaml`;
+    const put = (points: unknown[]) =>
+      app.inject({ method: 'PUT', url: at, headers: as('omar'), payload: { points } });
+    // The key of Read a few facts is that step; its id and key together are one point.
+    const keyed = await put(['facts', PING, FACTS]);
+    expect(keyed.statusCode).toBe(200);
+    expect(keyed.json()).toEqual({ points: [FACTS, PING] });
+    const unknown = await put([PING, 'nope']);
+    expect(unknown.statusCode).toBe(422);
+    expect(unknown.json().message).toMatch(/^The pause point nope is not a step of the flow/);
+    // Kept as they were.
+    expect((await app.inject({ url: at, headers: as('omar') })).json().points).toEqual([
+      FACTS,
+      PING,
+    ]);
+    await put([]);
+
+    // Launching: the run gets the step's id, or is not queued.
+    await clear();
+    const made = await launch('omar', { step: { points: ['facts'] } });
+    expect(made.statusCode).toBe(201);
+    expect(made.json().step.points).toEqual([FACTS]);
+    const refused = await launch('omar', { step: { points: ['01NOSUCHSTEP0000000000000'] } });
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json()).toMatchObject({
+      field: 'step',
+      message: expect.stringContaining('01NOSUCHSTEP0000000000000'),
+    });
+
+    // New points for a run going here.
+    const job = await queue.claim('w');
+    expect(job?.run.id).toBe(made.json().id);
+    await queue.start(made.json().id, job?.token as string);
+    driving.set(made.json().id, { paused: true, sent: [] });
+    expect((await step('omar', made.json().id, { points: ['ping'] })).statusCode).toBe(202);
+    expect((await step('omar', made.json().id, { points: ['nope'] })).statusCode).toBe(422);
+    expect(driving.get(made.json().id)?.sent).toEqual([`points:${PING}`]);
+    driving.delete(made.json().id);
+    await queue.finish(made.json().id, job?.token as string, 'succeeded');
+  });
+});
+
 describe('MCP', () => {
   const agent = async (token: string) => {
     const client = new Client({ name: 'test-agent', version: '1.0.0' });

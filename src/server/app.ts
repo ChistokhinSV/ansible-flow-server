@@ -326,6 +326,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(deps.hub ? { hub: deps.hub } : {}),
       ...(deps.stepper ? { stepper: deps.stepper } : {}),
       ...(notifier ? { gateClosed: (run, gate) => notifier.approvalCancelled(run, gate) } : {}),
+      ...(deps.projects ? { git: deps.projects.git } : {}),
     });
     const approvals = registerApprovals(app, {
       db: deps.database.db,

@@ -35,10 +35,14 @@ import { closeGates } from '../approvals/gates';
 import { signedIn } from '../auth/guards';
 import type { SessionUser } from '../auth/sessions';
 import type { Schema } from '../db/schema';
+import { flowAt } from '../launch/configs';
 import type { StepAsked, StepRequest } from '../launch/prepare';
-import { getWorkspace } from '../projects/store';
+import type { Git } from '../projects/git';
+import { getProject, getWorkspace } from '../projects/store';
 import { pointsProblem } from './condition';
 import { debugKept } from './debugStore';
+import type { FlowStep } from './hostSets';
+import { pointsOnSteps } from './pointSteps';
 
 export type { StepRequest };
 
@@ -277,6 +281,20 @@ export interface StepRouteDeps {
   stepper?: Stepper;
   /** AFS-185: an approval closed because its run was stopped. */
   gateClosed?: (run: string, gate: string) => void;
+  /** AFS-324: the projects' repositories: pause points are checked against the flow's steps. */
+  git?: Git;
+}
+
+/** AFS-324: a flow's steps at a commit; undefined when it cannot be read there. */
+export async function stepsAt(
+  git: Git | undefined,
+  project: string,
+  commit: string | undefined,
+  file: string,
+): Promise<FlowStep[] | undefined> {
+  if (!git || !commit) return undefined;
+  const flow = await flowAt(git, project, commit, file).catch(() => undefined);
+  return flow && 'doc' in flow && flow.doc ? (flow.doc.nodes as unknown as FlowStep[]) : undefined;
 }
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
@@ -331,7 +349,7 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
       const me = signedIn(request, reply);
       if (!me) return reply;
       const { command, failures } = request.body ?? {};
-      const points = request.body?.points ? normalPoints(request.body.points) : undefined;
+      let points = request.body?.points ? normalPoints(request.body.points) : undefined;
       if (!command && !points && !failures)
         return reply.code(400).send({
           error: 'invalid',
@@ -357,6 +375,14 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
         return refuse('Retry is offered at a failure pause of a debug run');
       if (failures && !run.step.debug) return refuse('Pause on failure needs a debug run');
       if (!ACTIVE.includes(run.state)) return refuse('The run has ended');
+      // AFS-324: a step's key is its step; a point on no step of the run's flow is refused.
+      if (points?.length) {
+        const steps = await stepsAt(deps.git, run.project, run.commit, run.flow.file);
+        const on = steps ? pointsOnSteps(points, steps) : { points };
+        if ('error' in on)
+          return reply.code(422).send({ error: 'invalid', message: on.error, field: 'points' });
+        points = on.points;
+      }
       const driven = await deps.stepper?.drive(
         run.id,
         {
@@ -508,10 +534,25 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
     async (request, reply) => {
       const me = signedIn(request, reply);
       if (!me) return reply;
-      const points = normalPoints(request.body.points);
+      let points = normalPoints(request.body.points);
       // AFS-310: a condition that cannot parse is refused, not kept to never match.
       const broken = pointsProblem(points);
       if (broken) return reply.code(400).send({ error: 'invalid', message: broken });
+      // AFS-324: a step's key is its step; a point on no step of the flow (at the project's
+      // commit) is refused, naming it.
+      if (points.length) {
+        const project = await getProject(db, request.params.id);
+        const steps = await stepsAt(
+          deps.git,
+          request.params.id,
+          project?.commit,
+          request.query.path,
+        );
+        const on = steps ? pointsOnSteps(points, steps) : { points };
+        if ('error' in on)
+          return reply.code(422).send({ error: 'invalid', message: on.error, field: 'points' });
+        points = on.points;
+      }
       // AFS-179: the failure filters are kept beside them; none sent: as they were.
       const failures =
         request.body.failures ??

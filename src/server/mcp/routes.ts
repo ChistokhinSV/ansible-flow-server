@@ -152,7 +152,7 @@ export const SERVER_TOOLS: ServerTool[] = [
           type: 'array',
           items: { type: 'string' },
           description:
-            'Step by step, pausing only before these steps (node ids, as run_status shows them)',
+            'Step by step, pausing only before these steps (node ids, as run_status shows them, or a step key when only one step has it)',
         },
       },
       ['run'],

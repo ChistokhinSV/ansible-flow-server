@@ -11,7 +11,6 @@
 // commit than the configuration names or for a dev run, and its inputs read again as the flow's
 // types. Approvals are asked again: a run's approvals are its own. `{}` is 1.1's Run again.
 import { inputText } from '@ansible-flow/core/run/launch';
-import { pointNode } from '@ansible-flow/core/run/step';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
 import { signedIn } from '../auth/guards';
@@ -32,10 +31,10 @@ import {
   type RelaunchBody,
   type RelaunchMay,
   type RelaunchOffer,
-  stepIds,
   type ViewOfHosts,
 } from './hostSets';
 import { putBackWords, runOutcomes } from './outcomes';
+import { pointsOnSteps } from './pointSteps';
 import {
   ACTIVE,
   stepAsked as askedOf,
@@ -393,15 +392,16 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
 
     // The flow at the commit that runs: its steps for the pause points, its titles for the sets.
     const nodes = await nodesAt(old, launch.commit);
+    // AFS-324: a step's key is its step, as when launching.
     if (step?.points.length) {
-      const known = stepIds(nodes ?? []);
-      const missing = step.points.map(pointNode).find((p) => !known.has(p));
-      if (missing)
+      const on = pointsOnSteps(step.points, nodes ?? []);
+      if ('error' in on)
         return refuse(
           422,
-          `A pause point (${missing}) is not a step of the flow at commit ${launch.commit.slice(0, 12)}`,
+          `A pause point (${on.point}) is not a step of the flow at commit ${launch.commit.slice(0, 12)}`,
           'step',
         );
+      step = { ...step, points: on.points };
     }
 
     // Which hosts.

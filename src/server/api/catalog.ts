@@ -861,7 +861,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     R,
   )(
-    'Drive a step-by-step run: `command` step (run the next step, pause again), continue (run on to a pause point), pause (pause before the next step), stop (end before the next step), retry (a debug run paused where hosts failed: run the step again on them; changes on hosts are not undone); `points`: new pause points (node ids, or in a debug run {node, condition, hits, log}); `failures` {failed, unreachable}: which failures pause a debug run. A debug run is driven by who launched it and administrators (Stop: operators too)',
+    'Drive a step-by-step run: `command` step (run the next step, pause again), continue (run on to a pause point), pause (pause before the next step), stop (end before the next step), retry (a debug run paused where hosts failed: run the step again on them; changes on hosts are not undone); `points`: new pause points (step ids, or a step key when only one step has it; in a debug run also {node, condition, hits, log}; a point on no step of the flow of the run: 422); `failures` {failed, unreachable}: which failures pause a debug run. A debug run is driven by who launched it and administrators (Stop: operators too)',
     one('Run', 202),
   ),
   'POST /api/v1/runs/:id/inspect': S(
@@ -900,7 +900,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    'Keep your pause points on a flow (`path`, body `points`: node ids, or {node, condition, hits, log} for debug runs; `failures` {failed, unreachable}: which failures pause your debug runs); your step-by-step runs of it going now get them too',
+    'Keep your pause points on a flow (`path`, body `points`: step ids, or a step key when only one step has it, or {node, condition, hits, log} for debug runs; a point on no step of the flow: 422; `failures` {failed, unreachable}: which failures pause your debug runs); your step-by-step runs of it going now get them too',
     json(ANSWERS.pausePoints),
   ),
   'GET /api/v1/projects/:id/watches': S(

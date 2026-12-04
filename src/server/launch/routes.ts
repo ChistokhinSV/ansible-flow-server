@@ -20,6 +20,7 @@ import { environmentImage } from '../environments/image';
 import { GitError } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
+import { pointsOnSteps } from '../runs/pointSteps';
 import { lastRuns, type RunQueue } from '../runs/queue';
 import {
   debugRefusal,
@@ -27,6 +28,7 @@ import {
   STEP_TIMEOUT_MINUTES,
   type StepRequest,
   stepAsked,
+  stepsAt,
 } from '../runs/stepping';
 import { flowAt, type LaunchConfigInput, LaunchConfigs, LaunchError } from './configs';
 import type { FactsReply, InventoryAnswer, InventoryQuestion } from './facts';
@@ -655,12 +657,27 @@ export function registerLaunch(
           problems: prepared.problems,
           ...(prepared.form ? { form: prepared.form } : {}),
         });
+      // AFS-324: a step's key is its step; a pause point on no step of the flow that runs is
+      // refused, naming it (the run would never pause there).
+      let stepped = step;
+      if (step?.points.length) {
+        const steps = await stepsAt(
+          deps.git,
+          config.project,
+          prepared.launch.commit,
+          config.flowFile,
+        );
+        const on = steps ? pointsOnSteps(step.points, steps) : { points: step.points };
+        if ('error' in on)
+          return reply.code(422).send({ error: 'invalid', message: on.error, field: 'step' });
+        stepped = { ...step, points: on.points };
+      }
       const shown = withoutSecrets(prepared.launch, prepared.form.fields).inputs;
       const run = await queue.enqueue(
         {
           ...prepared.launch,
           ...(body.dev ? { dev: body.dev } : {}),
-          ...(step ? { step } : {}),
+          ...(stepped ? { step: stepped } : {}),
         },
         shown,
         me,
