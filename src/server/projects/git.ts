@@ -779,6 +779,33 @@ export class Git {
     );
   }
 
+  /**
+   * AFS-331 (ADR-0041 §1.5): the repository's files at `commit` as a tar.gz (`git archive`), for
+   * a remote worker's job: it never clones, so it needs no git credential. A stream: a large
+   * repository is not held in memory. Fails (an error on the stream) when the commit is missing.
+   */
+  archive(projectId: string, commit: string): NodeJS.ReadableStream {
+    if (!COMMIT.test(commit)) throw new GitError('Not a commit');
+    const child = spawn(
+      'git',
+      [...this.base(), '--git-dir', this.mirror(projectId), 'archive', '--format=tar.gz', commit],
+      { windowsHide: true, env: this.env() },
+    );
+    const timer = setTimeout(() => child.kill(), FETCH_TIMEOUT_MS);
+    let said = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (said.length < 4000) said += chunk.toString('utf8');
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0)
+        child.stdout.destroy(
+          new GitError(scrub(said).split(/\r?\n/).filter(Boolean).at(-1) ?? 'Git failed'),
+        );
+    });
+    return child.stdout;
+  }
+
   /** Removes a working folder made by `checkout`. */
   async removeCheckout(projectId: string, dir: string): Promise<void> {
     const mirror = this.mirror(projectId);

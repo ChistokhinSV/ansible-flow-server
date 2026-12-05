@@ -11,7 +11,17 @@
 //   POST   /api/v1/admin/workers/:id/rotate          a new token at its next heartbeat
 // For workers, with their own tokens (never a person's):
 //   POST   /api/v1/workers/register                  spend a registration token
-//   POST   /api/v1/worker/heartbeat                  every 15 s: health, drain, a new token
+//   POST   /api/v1/worker/heartbeat                  every 15 s: health, drain, a new token, leases
+// AFS-331, the job protocol (each call about a job carries its lease token, `x-afs-lease`):
+//   POST   /api/v1/worker/claim                      the oldest job it may take (long poll)
+//   GET    /api/v1/worker/commands?wait=25           what the server asks of its jobs (long poll)
+//   GET    /api/v1/worker/jobs/:id/snapshot          the commit's files, tar.gz (git archive)
+//   POST   /api/v1/worker/jobs/:id/secrets           the job's secrets, once per attempt
+//   POST   /api/v1/worker/jobs/:id/start             from here the job is the worker's alone
+//   POST   /api/v1/worker/jobs/:id/segments          a segment of a flow with approvals begins
+//   POST   /api/v1/worker/jobs/:id/events            what the job says, in order ({seq, items})
+//   POST   /api/v1/worker/jobs/:id/wait              the run waits at an approval
+//   POST   /api/v1/worker/jobs/:id/finish            how it ended
 // Tokens are never logged and never kept: the answer that carries one is the only place it is.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
@@ -20,7 +30,9 @@ import { recordAudit } from '../audit/store';
 import { administrator, inSession } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
 import type { Schema } from '../db/schema';
+import type { RunQueue } from '../runs/queue';
 import { LEASE_MS } from '../runs/queue';
+import { type EventItem, JobRefused, MAX_ITEMS, MAX_WAIT_SEC, type WorkerJobs } from './jobs';
 import {
   HEARTBEAT_SEC,
   type HeartbeatReport,
@@ -37,6 +49,10 @@ import type { WorkerInfo, WorkerInput } from './types';
 export interface WorkerDeps {
   db: Kysely<Schema>;
   registry: WorkerRegistry;
+  /** AFS-331: the job protocol; without it workers take no job (the routes answer 503). */
+  jobs?: WorkerJobs;
+  /** AFS-331: a revoke loses the worker's started runs and gives back the others. */
+  queue?: RunQueue;
 }
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
@@ -220,7 +236,13 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
         return worker ? { worker, runs } : missing(reply);
       }
       const worker = await registry.revoke(id);
-      await audit(request, 'worker.revoke', worker, { runs: runs.map((r) => r.id) });
+      // AFS-331: its started runs are lost at once (it can send nothing more); the jobs it had
+      // not started go back to the queue for another worker.
+      const released = await deps.queue?.releaseWorker(id, worker.name);
+      await audit(request, 'worker.revoke', worker, {
+        runs: runs.map((r) => r.id),
+        ...(released ? { lost: released.lost, requeued: released.requeued } : {}),
+      });
       return { worker, runs };
     }),
   );
@@ -367,5 +389,275 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
         });
       return answer;
     },
+  );
+
+  // --- AFS-331: the job protocol
+
+  /** The worker a call comes from, by its token; refused (401, 429) otherwise. */
+  const workerOf = async (request: FastifyRequest, reply: FastifyReply) => {
+    const address = `ip:${request.ip}`;
+    if (tooMany(reply, address)) return undefined;
+    const token = workerTokenOf(request.headers.authorization);
+    const auth = token ? await registry.authenticate(token) : undefined;
+    if (!auth) {
+      refused(reply, address, 'The worker token is not valid, or was revoked');
+      return undefined;
+    }
+    return {
+      id: auth.row.id,
+      name: auth.row.name,
+      state: auth.row.state,
+      version: auth.row.version,
+    };
+  };
+  const leaseOf = (request: FastifyRequest) => {
+    const lease = request.headers['x-afs-lease'];
+    return typeof lease === 'string' ? lease : '';
+  };
+  /** A job route: the worker, the job and its lease, and the job's refusals as answers. */
+  const job =
+    <R extends FastifyRequest<{ Params: { id: string } }>>(
+      handler: (
+        worker: { id: string; name: string },
+        jobs: WorkerJobs,
+        request: R,
+        reply: FastifyReply,
+      ) => Promise<unknown>,
+    ) =>
+    async (request: R, reply: FastifyReply) => {
+      const worker = await workerOf(request, reply);
+      if (!worker) return reply;
+      if (!deps.jobs)
+        return reply
+          .code(503)
+          .send({ error: 'no_jobs', message: 'This server gives no jobs to workers' });
+      try {
+        return await handler(worker, deps.jobs, request, reply);
+      } catch (e) {
+        if (e instanceof JobRefused)
+          return reply.code(e.status).send({ error: e.code, message: e.message });
+        throw e;
+      }
+    };
+  const JOB = {
+    params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] },
+    headers: {
+      type: 'object',
+      properties: { 'x-afs-lease': text(200, 1) },
+      required: ['x-afs-lease'],
+    },
+  };
+  const OK = { ok: true };
+
+  app.post<{ Body: { free: number; wait?: number } }>(
+    '/api/v1/worker/claim',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['free'],
+          properties: {
+            free: { type: 'integer', minimum: 0, maximum: MAX_SLOTS },
+            wait: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SEC },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const worker = await workerOf(request, reply);
+      if (!worker) return reply;
+      const jobs = deps.jobs;
+      // No local queue: a worker claims only with a free slot (ADR-0041 §1.3).
+      // Draining, or of another version than the server's (update needed): it takes no job.
+      if (
+        !jobs ||
+        request.body.free < 1 ||
+        worker.state !== 'active' ||
+        worker.version !== registry.options.version
+      )
+        return reply.code(204).send();
+      const until = Date.now() + (request.body.wait ?? 0) * 1000;
+      for (;;) {
+        const got = await jobs.claim(worker);
+        if (got) return got;
+        if (Date.now() >= until || request.raw.socket?.destroyed === true)
+          return reply.code(204).send();
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    },
+  );
+
+  app.get<{ Querystring: { wait?: number } }>(
+    '/api/v1/worker/commands',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { wait: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SEC } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const worker = await workerOf(request, reply);
+      if (!worker) return reply;
+      if (!deps.jobs) return { commands: [] };
+      return {
+        commands: await deps.jobs.commands(
+          worker,
+          request.query.wait ?? 0,
+          () => request.raw.socket?.destroyed === true,
+        ),
+      };
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    '/api/v1/worker/jobs/:id/snapshot',
+    { schema: JOB },
+    job(async (worker, jobs, request, reply) => {
+      const stream = await jobs.snapshot(worker, request.params.id, leaseOf(request));
+      return reply.header('content-type', 'application/gzip').send(stream);
+    }),
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/api/v1/worker/jobs/:id/secrets',
+    { schema: JOB },
+    job((worker, jobs, request) => jobs.secrets(worker, request.params.id, leaseOf(request))),
+  );
+
+  app.post<{ Params: { id: string }; Body: { dir: string } }>(
+    '/api/v1/worker/jobs/:id/start',
+    {
+      schema: {
+        ...JOB,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['dir'],
+          properties: { dir: text(200, 1) },
+        },
+      },
+    },
+    job(async (worker, jobs, request) => {
+      await jobs.start(worker, request.params.id, leaseOf(request), request.body.dir);
+      return OK;
+    }),
+  );
+
+  app.post<{ Params: { id: string }; Body: { name: string; dir: string } }>(
+    '/api/v1/worker/jobs/:id/segments',
+    {
+      schema: {
+        ...JOB,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['name', 'dir'],
+          properties: { name: text(200, 1), dir: text(200, 1) },
+        },
+      },
+    },
+    job(async (worker, jobs, request) => {
+      const { name, dir } = request.body;
+      await jobs.segment(worker, request.params.id, leaseOf(request), name, dir);
+      return OK;
+    }),
+  );
+
+  app.post<{ Params: { id: string }; Body: { seq: number; items: EventItem[]; late?: boolean } }>(
+    '/api/v1/worker/jobs/:id/events',
+    {
+      // Output and the designer's events files: a large batch is still one batch.
+      bodyLimit: 64 * 1024 * 1024,
+      schema: {
+        ...JOB,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['seq', 'items'],
+          properties: {
+            seq: { type: 'integer', minimum: 1 },
+            late: { type: 'boolean' },
+            items: {
+              type: 'array',
+              maxItems: MAX_ITEMS,
+              items: {
+                type: 'object',
+                required: ['kind'],
+                properties: {
+                  kind: { type: 'string', enum: ['output', 'view', 'state', 'events'] },
+                  text: { type: 'string' },
+                  view: { type: 'object' },
+                  dir: text(200, 1),
+                  at: text(40),
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    job((worker, jobs, request) =>
+      jobs.events(
+        worker,
+        request.params.id,
+        leaseOf(request),
+        request.body.seq,
+        request.body.items,
+      ),
+    ),
+  );
+
+  app.post<{ Params: { id: string }; Body: Parameters<WorkerJobs['wait']>[3] }>(
+    '/api/v1/worker/jobs/:id/wait',
+    {
+      bodyLimit: 16 * 1024 * 1024,
+      schema: {
+        ...JOB,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            gate: { type: 'object' },
+            view: { type: 'object' },
+            control: { type: 'object' },
+            said: text(2000),
+          },
+        },
+      },
+    },
+    job(async (worker, jobs, request) => {
+      await jobs.wait(worker, request.params.id, leaseOf(request), request.body);
+      return OK;
+    }),
+  );
+
+  app.post<{ Params: { id: string }; Body: Parameters<WorkerJobs['finish']>[3] }>(
+    '/api/v1/worker/jobs/:id/finish',
+    {
+      bodyLimit: 16 * 1024 * 1024,
+      schema: {
+        ...JOB,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['outcome'],
+          properties: {
+            outcome: { type: 'string', enum: ['succeeded', 'failed', 'cancelled'] },
+            error: text(4000),
+            view: { type: 'object' },
+            endedAt: text(40),
+            output: { type: 'string', maxLength: 1024 * 1024 },
+          },
+        },
+      },
+    },
+    job(async (worker, jobs, request) => {
+      await jobs.finish(worker, request.params.id, leaseOf(request), request.body);
+      return OK;
+    }),
   );
 }

@@ -158,6 +158,10 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'worker.token-rotate': "rotated a worker's token",
   // AFS-330: the queue moved a run to its next target (the server is the actor).
   'run.fallback': 'moved a run to its next target',
+  // AFS-331: a remote worker's jobs.
+  'run.secrets-sent': "sent a run's secrets to its worker",
+  'run.out-of-contact': "lost contact with a run's worker",
+  'run.contact-back': "heard again from a run's worker",
 };
 
 /**

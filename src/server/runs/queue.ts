@@ -278,6 +278,22 @@ export interface TargetingOptions extends Partial<TargetSettings> {
   version?: string;
   /** How long a run waits for a worker, over all its targets, before it fails. */
   queueWaitMinutes?: number;
+  /**
+   * AFS-331 (ADR-0041 §3): the run timeout (AFS_RUN_TIMEOUT_MINUTES): a remote worker's run out of
+   * contact is lost at its attempt's start plus this plus 15 minutes (the contact limit).
+   */
+  runTimeoutMinutes?: number;
+}
+
+/** AFS-331: past the run's own timeout, how long the server still waits for its report. */
+export const CONTACT_GRACE_MS = 15 * 60_000;
+
+/** AFS-331: a run out of contact or back in contact, for the audit log (the server is the actor). */
+export interface ContactChange {
+  run: { id: string; number: number; flow: string };
+  worker: { id: string; name: string };
+  /** When the lease ran out: the last contact. */
+  lostAt: string;
 }
 
 /** AFS-330: a queued run as the queue view shows it. */
@@ -363,6 +379,13 @@ const freshRun = (targets: RunTarget[], at: string) => ({
   lost_reason: null,
   late_report_json: null,
 });
+/**
+ * AFS-331: a run a remote worker holds (not the built-in one, nor a run from before workers):
+ * its started attempt keeps its token for its report when contact is lost (ADR-0041 §3).
+ */
+const remoteOf = (row: Pick<Row, 'worker_id'>) => !!row.worker_id && row.worker_id !== BUILT_IN;
+/** AFS-331: the attempt began (`start` answered true): `events_seq` is null until then. */
+const startedNow = (row: Pick<Row, 'events_seq'>) => row.events_seq !== null;
 const iso = (at: Date) => at.toISOString();
 const later = (at: Date, ms: number) => new Date(at.getTime() + ms).toISOString();
 const context = (id: string) => `run:${id}`;
@@ -382,6 +405,8 @@ export class RunQueue {
   onStopAsked?: (id: string) => void;
   /** AFS-53: told of each run a worker took (again, when its first worker went away). */
   onStarted?: (id: string) => void;
+  /** AFS-331: told of each remote worker's run that went out of contact (its lease ran out). */
+  onOutOfContact?: (change: ContactChange) => void;
 
   constructor(
     private readonly db: Db,
@@ -897,6 +922,9 @@ export class RunQueue {
         const targets = targetsOfRow(row);
         // A run from before targets: the built-in worker's, as it was.
         if (!targets) return me.builtIn;
+        // AFS-331: step-by-step and debug runs stay with the built-in worker until their commands
+        // pass through workers (ADR-0041 §3, a later ticket).
+        if (!me.builtIn && row.step_json) return false;
         return mayTake(me, targets, row.target_reached ?? 0, jobOf(row, facts));
       });
       if (!next) return undefined;
@@ -915,6 +943,9 @@ export class RunQueue {
           worker_id: me.id,
           worker_name: me.name,
           target_held_since: null,
+          // AFS-331: a new attempt: not started, in contact.
+          events_seq: null,
+          contact_lost_at: null,
           updated_at: iso(now),
         })
         .where('id', '=', next.id)
@@ -940,12 +971,146 @@ export class RunQueue {
     });
   }
 
-  /** The run, when the token is its lease's and the lease has not run out. */
+  /**
+   * The run, when the token is its lease's and the lease has not run out. AFS-331: or when a
+   * remote worker's attempt started under that token: its report is taken after contact was lost
+   * (ADR-0041 §3, fencing), until the run leaves `running`.
+   */
   private async leased(trx: Db, id: string, token: string, now: Date): Promise<Row | undefined> {
     const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
     if (row?.state !== 'running' || !row.lease_token || row.lease_token !== token) return undefined;
-    if (!row.lease_until || row.lease_until <= iso(now)) return undefined;
-    return row;
+    if (row.lease_until && row.lease_until > iso(now)) return row;
+    return remoteOf(row) && startedNow(row) ? row : undefined;
+  }
+
+  /**
+   * AFS-331: a remote worker's call about its job: the run when its token holds (as `leased`), with
+   * the lease kept and the run back in contact. `contactBack`: when contact was lost, if it was.
+   */
+  attempt(
+    id: string,
+    token: string,
+    now = new Date(),
+  ): Promise<
+    | {
+        run: Run;
+        started: boolean;
+        seq: number | null;
+        projectId: string;
+        runDir: string | null;
+        worker: { id: string; name: string };
+        contactBack?: string;
+      }
+    | undefined
+  > {
+    return this.locked(async (trx) => {
+      const row = await this.leased(trx, id, token, now);
+      if (!row) return undefined;
+      await trx
+        .updateTable('run')
+        .set({ lease_until: later(now, LEASE_MS), contact_lost_at: null, updated_at: iso(now) })
+        .where('id', '=', id)
+        .execute();
+      return {
+        run: this.of(row),
+        started: startedNow(row),
+        seq: row.events_seq,
+        projectId: row.project_id,
+        runDir: row.run_dir,
+        worker: { id: row.worker_id ?? BUILT_IN, name: row.worker_name ?? BUILT_IN },
+        ...(row.contact_lost_at ? { contactBack: row.contact_lost_at } : {}),
+      };
+    });
+  }
+
+  /**
+   * AFS-331: the last event batch kept of a run's attempt is `seq` now. False when the batch
+   * before it is not the last kept (a resend of one kept, or one out of order).
+   */
+  async keepSeq(id: string, token: string, seq: number): Promise<boolean> {
+    const done = await this.db
+      .updateTable('run')
+      .set({ events_seq: seq })
+      .where('id', '=', id)
+      .where('lease_token', '=', token)
+      .where('events_seq', '=', seq - 1)
+      .executeTakeFirst();
+    return Number(done.numUpdatedRows) === 1;
+  }
+
+  /**
+   * AFS-331 (ADR-0041 §1.3): the runs a worker holds now (claimed, started or out of contact):
+   * what a revoke would lose or give back.
+   */
+  async heldRuns(
+    workerId: string,
+  ): Promise<{ id: string; number: number; flow: string; started: boolean }[]> {
+    const rows = await this.db
+      .selectFrom('run')
+      .select(['id', 'number', 'flow_name', 'events_seq'])
+      .where('state', '=', 'running')
+      .where('worker_id', '=', workerId)
+      .orderBy('created_at')
+      .execute();
+    return rows.map((r) => ({
+      id: r.id,
+      number: r.number,
+      flow: r.flow_name,
+      started: r.events_seq !== null,
+    }));
+  }
+
+  /**
+   * AFS-331 (ADR-0041 §1.3): a worker was revoked: its started runs are lost at once (it can send
+   * nothing more), and the jobs it claimed but had not started go back to the queue.
+   */
+  async releaseWorker(
+    workerId: string,
+    workerName: string,
+    now = new Date(),
+  ): Promise<{ lost: string[]; requeued: string[] }> {
+    const out = { lost: [] as string[], requeued: [] as string[] };
+    if (workerId === BUILT_IN) return out;
+    await this.locked(async (trx) => {
+      const rows = await trx
+        .selectFrom('run')
+        .selectAll()
+        .where('state', '=', 'running')
+        .where('worker_id', '=', workerId)
+        .execute();
+      const released = {
+        lease_owner: null,
+        lease_token: null,
+        lease_until: null,
+        contact_lost_at: null,
+        updated_at: iso(now),
+      };
+      for (const row of rows) {
+        if (startedNow(row)) {
+          await trx
+            .updateTable('run')
+            .set({
+              ...released,
+              state: 'lost',
+              ended_at: iso(now),
+              lost_reason: 'revoked',
+              error: `The worker ${workerName} was revoked while the run was going: what it did is not known`,
+            })
+            .where('id', '=', row.id)
+            .execute();
+          out.lost.push(row.id);
+        } else {
+          await trx
+            .updateTable('run')
+            .set({ ...released, state: 'queued' })
+            .where('id', '=', row.id)
+            .execute();
+          out.requeued.push(row.id);
+        }
+      }
+    });
+    this.ended(out.lost);
+    return out;
   }
 
   /**
@@ -956,17 +1121,25 @@ export class RunQueue {
     id: string,
     token: string,
     now = new Date(),
-  ): Promise<{ ok: false } | { ok: true; cancel: boolean; leaseUntil: string }> {
+  ): Promise<
+    { ok: false } | { ok: true; cancel: boolean; leaseUntil: string; contactBack?: string }
+  > {
     return this.locked(async (trx) => {
       const row = await this.leased(trx, id, token, now);
       if (!row) return { ok: false as const };
       const leaseUntil = later(now, LEASE_MS);
       await trx
         .updateTable('run')
-        .set({ lease_until: leaseUntil, updated_at: iso(now) })
+        // AFS-331: a remote worker heard from again is back in contact.
+        .set({ lease_until: leaseUntil, contact_lost_at: null, updated_at: iso(now) })
         .where('id', '=', id)
         .execute();
-      return { ok: true as const, cancel: row.cancel_requested === 1, leaseUntil };
+      return {
+        ok: true as const,
+        cancel: row.cancel_requested === 1,
+        leaseUntil,
+        ...(row.contact_lost_at ? { contactBack: row.contact_lost_at } : {}),
+      };
     });
   }
 
@@ -983,6 +1156,8 @@ export class RunQueue {
         .set({
           ...(row.started_at ? {} : { started_at: iso(now) }),
           ...(runDir ? { run_dir: runDir } : {}),
+          // AFS-331: this attempt started: no event batch kept yet.
+          ...(startedNow(row) ? {} : { events_seq: 0 }),
           updated_at: iso(now),
         })
         .where('id', '=', id)
@@ -1089,6 +1264,8 @@ export class RunQueue {
           segments_json: JSON.stringify([...list, { ...segment, ...on }]),
           run_dir: segment.dir,
           ...(row.started_at ? {} : { started_at: iso(now) }),
+          // AFS-331: a flow with approvals begins with its first segment (it has no start).
+          ...(startedNow(row) ? {} : { events_seq: 0 }),
           updated_at: iso(now),
         })
         .where('id', '=', id)
@@ -1245,6 +1422,7 @@ export class RunQueue {
           ended_at: iso(now),
           started_at: row.started_at ?? iso(now),
           error: state === 'succeeded' ? null : (why?.slice(0, 2000) ?? null),
+          contact_lost_at: null,
           lease_owner: null,
           lease_token: null,
           lease_until: null,
@@ -1273,6 +1451,7 @@ export class RunQueue {
         .set({
           state: 'waiting',
           started_at: row.started_at ?? iso(now),
+          contact_lost_at: null,
           lease_owner: null,
           lease_token: null,
           lease_until: null,
@@ -1350,12 +1529,28 @@ export class RunQueue {
           })
           .where('id', '=', id)
           .execute();
-      else if (row.state === 'running' && row.cancel_requested === 0)
+      else if (row.state === 'running' && row.cancel_requested === 0) {
         await trx
           .updateTable('run')
           .set({ cancel_requested: 1, cancelled_by: by, updated_at: iso(now) })
           .where('id', '=', id)
           .execute();
+        // AFS-331: a remote worker hears it through its commands at once, not at its next
+        // heartbeat (which says it too, after a reconnect).
+        if (remoteOf(row) && row.worker_id)
+          await trx
+            .insertInto('worker_command')
+            .values({
+              id: randomUUID(),
+              worker_id: row.worker_id,
+              run_id: id,
+              kind: 'stop',
+              body_json: null,
+              at: iso(now),
+              answered_at: null,
+            })
+            .execute();
+      }
       const after = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
       return after ? this.of(after) : undefined;
     });
@@ -1583,8 +1778,14 @@ export class RunQueue {
    * Runs whose lease ran out: the worker stopped answering. Not started yet: back in the queue
    * (or cancelled, if that was asked; or lost after MAX_ATTEMPTS). Started: lost.
    */
-  async expire(now = new Date()): Promise<{ requeued: number; lost: number; cancelled: number }> {
+  async expire(now = new Date()): Promise<{
+    requeued: number;
+    lost: number;
+    cancelled: number;
+    outOfContact: number;
+  }> {
     const gone: string[] = [];
+    const contact: ContactChange[] = [];
     const result = await this.locked(async (trx) => {
       const rows = await trx
         .selectFrom('run')
@@ -1592,7 +1793,8 @@ export class RunQueue {
         .where('state', '=', 'running')
         .where('lease_until', '<=', iso(now))
         .execute();
-      const counts = { requeued: 0, lost: 0, cancelled: 0 };
+      const counts = { requeued: 0, lost: 0, cancelled: 0, outOfContact: 0 };
+      const timeoutMs = (this.targeting.runTimeoutMinutes ?? 120) * 60_000;
       for (const row of rows) {
         const released = {
           lease_owner: null,
@@ -1600,9 +1802,52 @@ export class RunQueue {
           lease_until: null,
           updated_at: iso(now),
         };
+        // AFS-331 (ADR-0041 §3): a remote worker's started attempt is out of contact, not lost:
+        // the worker finishes it and reports when it reconnects. Lost only at the contact limit
+        // (the attempt's start, the run timeout, 15 minutes more), when nothing came.
+        if (remoteOf(row) && startedNow(row)) {
+          const from = Date.parse(row.claimed_at ?? row.started_at ?? row.created_at);
+          const lastContact = row.contact_lost_at ?? (row.lease_until as string);
+          if (now.getTime() >= from + timeoutMs + CONTACT_GRACE_MS) {
+            const heard = new Date(lastContact).toISOString().slice(11, 16);
+            await trx
+              .updateTable('run')
+              .set({
+                ...released,
+                state: 'lost',
+                ended_at: iso(now),
+                lost_reason: 'limit',
+                error:
+                  `The worker ${row.worker_name ?? ''} was out of contact since ${heard} UTC and sent no report by the contact limit: what it did is not known`.replace(
+                    '  ',
+                    ' ',
+                  ),
+              })
+              .where('id', '=', row.id)
+              .execute();
+            counts.lost++;
+            gone.push(row.id);
+          } else if (!row.contact_lost_at) {
+            await trx
+              .updateTable('run')
+              .set({ contact_lost_at: lastContact, updated_at: iso(now) })
+              .where('id', '=', row.id)
+              .execute();
+            counts.outOfContact++;
+            contact.push({
+              run: { id: row.id, number: row.number, flow: row.flow_name },
+              worker: { id: row.worker_id as string, name: row.worker_name ?? '' },
+              lostAt: lastContact,
+            });
+          }
+          continue;
+        }
+        // A remote attempt that never started went away before it changed anything: it is given
+        // again, even when an earlier segment of the run started (AFS-331).
+        const begun = remoteOf(row) ? false : !!row.started_at;
         // AFS-177: a step-by-step run paused when its worker went away waited for a person and
         // changed nothing since its last step: it is stopped (it cannot go on), not lost.
-        if (row.started_at && row.step_paused)
+        if (begun && row.step_paused)
           await trx
             .updateTable('run')
             .set({
@@ -1618,7 +1863,7 @@ export class RunQueue {
             })
             .where('id', '=', row.id)
             .execute();
-        else if (row.started_at)
+        else if (begun)
           await trx
             .updateTable('run')
             .set({
@@ -1656,16 +1901,27 @@ export class RunQueue {
             .set({ ...released, state: 'queued' })
             .where('id', '=', row.id)
             .execute();
-        if (row.started_at && row.step_paused) counts.cancelled++;
-        else if (row.started_at || (row.cancel_requested !== 1 && row.attempts >= MAX_ATTEMPTS))
+        if (begun && row.step_paused) counts.cancelled++;
+        else if (begun || (row.cancel_requested !== 1 && row.attempts >= MAX_ATTEMPTS))
           counts.lost++;
         else if (row.cancel_requested === 1) counts.cancelled++;
         else counts.requeued++;
-        if (row.started_at || row.cancel_requested === 1 || row.attempts >= MAX_ATTEMPTS)
-          gone.push(row.id);
+        if (begun || row.cancel_requested === 1 || row.attempts >= MAX_ATTEMPTS) gone.push(row.id);
       }
       return counts;
     });
+    for (const c of contact) {
+      await recordAudit(this.db, {
+        at: iso(now),
+        actor: null,
+        source: 'server',
+        action: 'run.out-of-contact',
+        object: { type: 'run', id: c.run.id, name: `${c.run.flow} #${c.run.number}` },
+        result: 'ok',
+        detail: { worker: c.worker.name, lastContact: c.lostAt },
+      }).catch(() => undefined);
+      this.onOutOfContact?.(c);
+    }
     this.ended(gone);
     return result;
   }

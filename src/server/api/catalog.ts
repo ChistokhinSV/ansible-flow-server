@@ -1619,6 +1619,77 @@ export const ROUTES: Record<string, RouteDoc> = {
     "Every 15 s, with the worker token as a bearer: its free slots, the jobs it holds, its images (at most 200), free disk, version and engine. The answer says whether to drain, carries a new token at rotation, and the server's version (a worker of another version takes no job)",
     json(ANSWERS.workerHeartbeat),
   ),
+  // AFS-331 (ADR-0041 §1.5): the job protocol. Every call about a job carries its lease token
+  // (`x-afs-lease`); a job the worker no longer holds answers 409.
+  'POST /api/v1/worker/claim': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    'Take the oldest job the worker may run (`free`: its free slots, at least 1; `wait`: up to 25 s for one). The job comes with its lease; 204 when there is none, or the worker drains or must update',
+    { json: ANSWERS.workerJob, also: 204 },
+  ),
+  'GET /api/v1/worker/commands': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    "What the server asks of the worker's jobs (`stop`), each given once; `wait` up to 25 s for one",
+    json(ANSWERS.workerCommands),
+  ),
+  'GET /api/v1/worker/jobs/:id/snapshot': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )("The repository's files at the run's commit, as tar.gz", {
+    text: 'application/gzip',
+    description: "The repository's files at the run's commit (git archive)",
+  }),
+  'POST /api/v1/worker/jobs/:id/secrets': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    "The job's credentials, secret inputs and run token, once per attempt and before it starts (409 after). Audited by name",
+    json(ANSWERS.workerSecrets),
+  ),
+  'POST /api/v1/worker/jobs/:id/start': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    "The job begins to change things (`dir`: its run folder name): from here it is the worker's alone, also out of contact",
+    json(ANSWERS.workerOk),
+  ),
+  'POST /api/v1/worker/jobs/:id/segments': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )('A segment of a flow with approvals begins (`name`, `dir`)', json(ANSWERS.workerOk)),
+  'POST /api/v1/worker/jobs/:id/events': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    'What the job says, in order: `seq` numbers the batches from 1, a batch sent again is kept once; `items` of output, view, state and events. Masked with the secrets sent',
+    json(ANSWERS.workerEvents),
+  ),
+  'POST /api/v1/worker/jobs/:id/wait': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    'The run waits at an approval (`gate`, `view`, `control`, `said`): it leaves the worker until it is decided',
+    json(ANSWERS.workerOk),
+  ),
+  'POST /api/v1/worker/jobs/:id/finish': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    'How the job ended (`outcome`, `error`, `view`, `endedAt`; `output`: what a job that never started said): the server writes the record',
+    json(ANSWERS.workerOk),
+  ),
   // AFS-330 (ADR-0041 §2, §6): the queue view, and where a configuration's runs may go.
   'GET /api/v1/queue': S(
     'Runs',

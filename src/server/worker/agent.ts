@@ -1,0 +1,475 @@
+// AFS-331 (ADR-0041 §1): `afs worker`, a worker on another machine. It registers once with its
+// registration token, keeps its worker token in its data folder, heartbeats every 15 s (keeping
+// the leases of its jobs, taking a new token at rotation and the server's fingerprints), claims a
+// job only when it has a free slot (no local queue), and runs each through the same executor as
+// the server, over a RemoteLink.
+//
+// Out of contact (ADR-0041 §3): its started jobs run to their end, it starts no new one, and what
+// they say is spooled (AFS_WORKER_SPOOL_MB) and sent on reconnect. Lease tokens live in memory
+// only: a spool left by a stopped worker cannot be sent, and goes at the next start. The server
+// says what became of such runs (AFS-332).
+
+import { readFileSync } from 'node:fs';
+import { rm, statfs, utimes, writeFile } from 'node:fs/promises';
+import { platform, release } from 'node:os';
+import { join } from 'node:path';
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
+import type { Logger } from '../log';
+import { serverMeta } from '../meta';
+import { type Engine, Executor, type ExecutorOptions, hide } from '../runs/executor';
+import type { Job } from '../runs/queue';
+import { certificatesOf } from '../tls/certificates';
+import type { WorkerJob } from '../workers/jobs';
+import type { HeartbeatAnswer } from '../workers/registry';
+import { type Reply, ServerClient, Unreachable } from './client';
+import { normalFingerprint, type WorkerConfig } from './config';
+import { Outbox, type Route, type Sent, SpoolBudget } from './outbox';
+import { RemoteLink } from './remoteLink';
+import { Snapshots } from './snapshots';
+import { readState, type WorkerState, writeState } from './state';
+
+/** The process ends with this when the server refuses the worker's token for good. */
+export const EXIT_REFUSED = 3;
+
+export interface AgentOptions {
+  /** Tests: what runs the flow (the executor's runner). */
+  runner?: ExecutorOptions['runner'];
+  /** Tests: faster loops. */
+  heartbeatMs?: number;
+  claimWaitSec?: number;
+  pauseMs?: number;
+}
+
+interface Going {
+  job: WorkerJob;
+  link: RemoteLink;
+  outbox: Outbox;
+}
+
+export class WorkerAgent {
+  readonly client: ServerClient;
+  private state: WorkerState | undefined;
+  private readonly pins = new Set<string>();
+  private executor: Executor | undefined;
+  private engine: Engine | undefined;
+  private readonly snapshots: Snapshots;
+  private readonly budget: SpoolBudget;
+  private readonly going = new Map<string, Going>();
+  /** Outboxes of jobs over here that still have something to send. */
+  private readonly sending = new Set<Outbox>();
+  private slots = 1;
+  private drain = false;
+  private updateNeeded = false;
+  private contact = true;
+  private stopping = false;
+  private refusedWhy: string | undefined;
+  private heartbeatMs = 15_000;
+  private timers: NodeJS.Timeout[] = [];
+  private loops: Promise<void>[] = [];
+  private readonly version = serverMeta().version;
+  private ended: (code: number) => void = () => undefined;
+  /** Resolves with the exit code when the worker stops. */
+  readonly done: Promise<number>;
+
+  constructor(
+    private readonly config: WorkerConfig,
+    private readonly log: Logger,
+    private readonly options: AgentOptions = {},
+  ) {
+    if (config.fingerprint) this.pins.add(config.fingerprint);
+    this.client = new ServerClient({
+      base: config.serverUrl,
+      pins: () => this.pins,
+      token: () => this.state?.token,
+    });
+    this.snapshots = new Snapshots(config.dataDir, config.cacheBytes);
+    this.budget = new SpoolBudget(config.spoolBytes);
+    this.done = new Promise((resolve) => {
+      this.ended = resolve;
+    });
+  }
+
+  get name(): string | undefined {
+    return this.state?.name;
+  }
+
+  /** Jobs running here now. */
+  get running(): number {
+    return this.going.size;
+  }
+
+  private get spoolDir(): string {
+    return join(this.config.dataDir, 'spool');
+  }
+
+  async start(): Promise<void> {
+    const { config, log } = this;
+    if (config.caFile) {
+      const extra = certificatesOf(readFileSync(config.caFile, 'utf8'));
+      if (extra.length === 0) throw new Error(`AFS_CA_FILE has no certificate: ${config.caFile}`);
+      setDefaultCACertificates([...getCACertificates('default'), ...extra]);
+      log.info({ authorities: extra.length }, 'Also trusting the authorities of AFS_CA_FILE');
+    }
+    // Whatever a stopped worker left: run folders, half-fetched snapshots, a spool it cannot send
+    // (its lease tokens were in memory), secret folders of jobs it was running.
+    await this.snapshots.sweep();
+    await rm(this.spoolDir, { recursive: true, force: true });
+    await rm(join(config.dataDir, 'secrets-tmp'), { recursive: true, force: true });
+    await rm(join(config.dataDir, 'runs'), { recursive: true, force: true });
+
+    this.state = readState(config.dataDir);
+    if (this.state && this.state.server !== config.serverUrl.origin) {
+      // The token is never sent to another server than the one it came from.
+      log.warn(
+        { kept: this.state.server, now: config.serverUrl.origin },
+        'The worker token in the data folder is for another server: registering again',
+      );
+      this.state = undefined;
+    }
+    for (const pin of this.state?.pins ?? []) this.pins.add(pin);
+
+    const executor = new Executor(
+      { log },
+      {
+        dataDir: config.dataDir,
+        engine: this.options.runner ? 'docker' : config.engine,
+        image: '',
+        ...(config.engineDataDir ? { engineDataDir: config.engineDataDir } : {}),
+        worker: `worker:${this.state?.name ?? 'new'}`,
+        get slots() {
+          return 1;
+        },
+        timeoutMs: 120 * 60_000,
+        ...(this.options.runner ? { runner: this.options.runner } : {}),
+      },
+    );
+    this.engine = await executor.start();
+    if (!this.engine)
+      throw new Error('No container engine answers: a worker needs docker or podman');
+    this.executor = executor;
+
+    if (!this.state) await this.register();
+    log.info(
+      { worker: this.state?.name, server: config.serverUrl.origin, engine: this.engine },
+      'The worker is running',
+    );
+    await this.heartbeat();
+    if (this.refusedWhy) return;
+    const tick = setInterval(
+      () => void this.heartbeat(),
+      this.options.heartbeatMs ?? this.heartbeatMs,
+    );
+    tick.unref();
+    this.timers.push(tick);
+    this.loops.push(this.claimLoop(), this.commandLoop());
+  }
+
+  private async register(): Promise<void> {
+    const token = this.config.registrationToken;
+    if (!token)
+      throw new Error(
+        'This worker has no token yet: give it its registration token (AFS_REGISTRATION_TOKEN) from the Workers page',
+      );
+    const reply = await this.client.call<{
+      id: string;
+      name: string;
+      token: string;
+      heartbeatSec: number;
+      message?: string;
+    }>('POST', '/api/v1/workers/register', {
+      body: {
+        registration: token,
+        version: this.version,
+        engine: this.engine ?? '',
+        os: `${platform()} ${release()}`.slice(0, 100),
+      },
+    });
+    const got = reply.body;
+    if (reply.status !== 200 || !got?.token)
+      throw new Error(
+        `The server refused the registration token: ${got?.message ?? `status ${reply.status}`}. Make a new one on the worker's page`,
+      );
+    this.state = {
+      server: this.config.serverUrl.origin,
+      id: got.id,
+      name: got.name,
+      token: got.token,
+      ...(this.pins.size ? { pins: [...this.pins] } : {}),
+    };
+    writeState(this.config.dataDir, this.state);
+    if (got.heartbeatSec) this.heartbeatMs = got.heartbeatSec * 1000;
+    this.log.info(
+      { worker: got.name },
+      'Registered with the server: the token is kept in the data folder',
+    );
+  }
+
+  private setContact(ok: boolean): void {
+    if (ok === this.contact) return;
+    this.contact = ok;
+    if (ok) {
+      this.log.info({ waiting: this.waitingReports() }, 'In contact with the server again');
+      for (const o of this.sending) o.retry();
+    } else
+      this.log.warn(
+        { running: this.going.size },
+        'The server cannot be reached: running jobs go on, no new job is taken, their reports wait',
+      );
+  }
+
+  private waitingReports(): number {
+    return [...this.sending].reduce((n, o) => n + o.waiting, 0);
+  }
+
+  /** The server refused the token (revoked, or unknown): everything stops. */
+  private refused(why: string): void {
+    if (this.refusedWhy) return;
+    this.refusedWhy = why;
+    this.log.error(
+      { worker: this.state?.name },
+      `${why}. The worker stops: register it again on the Workers page`,
+    );
+    for (const g of this.going.values()) this.executor?.abort(g.job.run.id, 'lost');
+    void this.stop().then(() => this.ended(EXIT_REFUSED));
+  }
+
+  private free(): number {
+    return Math.max(0, this.slots - this.going.size);
+  }
+
+  async heartbeat(): Promise<void> {
+    if (this.stopping || !this.state) return;
+    // The container's health check reads when the worker last went round (it is alive).
+    await this.touchHealth();
+    const disk = await statfs(this.config.dataDir).catch(() => undefined);
+    let reply: Reply<HeartbeatAnswer & { message?: string }>;
+    try {
+      reply = await this.client.call('POST', '/api/v1/worker/heartbeat', {
+        body: {
+          free: this.free(),
+          jobs: [...this.going.values()].map((g) => ({ id: g.job.run.id, token: g.job.token })),
+          version: this.version,
+          ...(this.engine ? { engine: this.engine } : {}),
+          os: `${platform()} ${release()}`.slice(0, 100),
+          ...(disk ? { diskFreeMb: Math.floor((disk.bavail * disk.bsize) / 1048576) } : {}),
+        },
+        timeoutMs: 20_000,
+      });
+    } catch (e) {
+      if (e instanceof Unreachable) {
+        this.log.debug({ why: e.message }, 'A heartbeat did not reach the server');
+        this.setContact(false);
+        return;
+      }
+      throw e;
+    }
+    if (reply.status === 401) return this.refused('The server refused the worker token');
+    const answer = reply.body;
+    if (reply.status !== 200 || !answer) {
+      this.log.warn({ status: reply.status }, 'The server did not take the heartbeat');
+      return;
+    }
+    this.setContact(true);
+    let changed = false;
+    if (answer.token && answer.token !== this.state.token) {
+      // Rotation: from now on the new one. The old one works 10 minutes more on the server.
+      this.state = { ...this.state, token: answer.token };
+      changed = true;
+      this.log.info('The server gave the worker a new token');
+    }
+    const named = (answer.fingerprints ?? [])
+      .map((f) => normalFingerprint(f))
+      .filter((f): f is string => !!f);
+    // The fingerprints the server names now, besides the one this worker was started with: a
+    // renewed certificate is taken while both are named.
+    if (named.length) {
+      const next = [
+        ...new Set([...(this.config.fingerprint ? [this.config.fingerprint] : []), ...named]),
+      ];
+      const before = [...this.pins].sort().join();
+      if (next.sort().join() !== before) {
+        this.pins.clear();
+        for (const p of next) this.pins.add(p);
+        this.state = { ...this.state, pins: named };
+        changed = true;
+      }
+    }
+    if (changed) writeState(this.config.dataDir, this.state);
+    if (answer.settings?.heartbeatSec) this.heartbeatMs = answer.settings.heartbeatSec * 1000;
+    this.slots = Math.max(1, Math.min(32, answer.slots ?? this.slots));
+    if (answer.drain !== this.drain)
+      this.log.info(answer.drain ? 'Draining: no new job is taken' : 'Taking jobs again');
+    this.drain = answer.drain;
+    const update = answer.serverVersion !== this.version;
+    if (update && !this.updateNeeded)
+      this.log.warn(
+        { server: answer.serverVersion, worker: this.version },
+        'The server is of another version: this worker takes no job until it is updated',
+      );
+    this.updateNeeded = update;
+    for (const j of answer.jobs ?? []) {
+      if (!j.ok) this.executor?.abort(j.id, 'lost');
+      else if (j.cancel) this.executor?.abort(j.id, 'cancel');
+    }
+  }
+
+  private async touchHealth(): Promise<void> {
+    const file = join(this.config.dataDir, 'health');
+    const now = new Date();
+    await utimes(file, now, now).catch(() => writeFile(file, '', { mode: 0o600 }).catch(() => {}));
+  }
+
+  private pause(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const t = setTimeout(resolve, ms);
+      t.unref?.();
+    });
+  }
+
+  private async claimLoop(): Promise<void> {
+    const pauseMs = this.options.pauseMs ?? 2_000;
+    while (!this.stopping) {
+      if (!this.contact || this.drain || this.updateNeeded || this.free() < 1) {
+        await this.pause(pauseMs);
+        continue;
+      }
+      const wait = this.options.claimWaitSec ?? 25;
+      let reply: Reply<WorkerJob & { message?: string }>;
+      try {
+        reply = await this.client.call('POST', '/api/v1/worker/claim', {
+          body: { free: this.free(), wait },
+          timeoutMs: (wait + 30) * 1000,
+        });
+      } catch (e) {
+        if (e instanceof Unreachable) this.setContact(false);
+        else this.log.error({ err: e }, 'Claiming a job failed');
+        await this.pause(pauseMs);
+        continue;
+      }
+      if (this.stopping) return;
+      if (reply.status === 401) return this.refused('The server refused the worker token');
+      if (reply.status === 200 && reply.body?.run) this.launch(reply.body);
+      else if (reply.status !== 204) {
+        this.log.warn({ status: reply.status, why: reply.body?.message }, 'A claim was refused');
+        await this.pause(pauseMs);
+      }
+    }
+  }
+
+  private async commandLoop(): Promise<void> {
+    const pauseMs = this.options.pauseMs ?? 2_000;
+    while (!this.stopping) {
+      if (!this.contact || this.going.size === 0) {
+        await this.pause(pauseMs);
+        continue;
+      }
+      const wait = this.options.claimWaitSec ?? 25;
+      let reply: Reply<{ commands: { run: string; kind: string; body?: { by?: string } }[] }>;
+      try {
+        reply = await this.client.call('GET', `/api/v1/worker/commands?wait=${wait}`, {
+          timeoutMs: (wait + 30) * 1000,
+        });
+      } catch (e) {
+        if (!(e instanceof Unreachable)) this.log.error({ err: e }, 'Reading commands failed');
+        await this.pause(pauseMs);
+        continue;
+      }
+      if (reply.status === 401) return this.refused('The server refused the worker token');
+      for (const c of reply.body?.commands ?? []) {
+        if (c.kind !== 'stop') continue;
+        const going = this.going.get(c.run);
+        if (going && c.body?.by) going.link.stopBy = c.body.by;
+        this.executor?.abort(c.run, 'cancel');
+      }
+      if (reply.status !== 200) await this.pause(pauseMs);
+    }
+  }
+
+  /** Sends one entry of a job's outbox: how the server took it. */
+  private async send(job: WorkerJob, route: Route, body: unknown): Promise<Sent> {
+    const reply = await this.client
+      .call<{ message?: string }>(
+        'POST',
+        `/api/v1/worker/jobs/${encodeURIComponent(job.run.id)}/${route}`,
+        {
+          body,
+          lease: job.token,
+        },
+      )
+      .catch((e) => {
+        if (e instanceof Unreachable) return undefined;
+        throw e;
+      });
+    if (!reply) return 'unreachable';
+    if (reply.status === 200) return 'ok';
+    if (reply.status === 401) {
+      this.refused('The server refused the worker token');
+      return 'gone';
+    }
+    if (reply.status === 409) {
+      this.log.warn(
+        { run: job.run.id, why: reply.body?.message },
+        "The server says the job is not this worker's any more",
+      );
+      return 'gone';
+    }
+    if (reply.status === 429 || reply.status >= 500) return 'unreachable';
+    return 'refused';
+  }
+
+  private launch(job: WorkerJob): void {
+    const executor = this.executor as Executor;
+    const say = this.log.child({ run: job.run.id, number: job.run.number });
+    const hidden: string[] = [];
+    const outbox = new Outbox({
+      dir: join(this.spoolDir, job.run.id),
+      budget: this.budget,
+      send: (route, body) => this.send(job, route, body),
+      mask: (text) => hide(text, hidden),
+      log: say,
+      gone: () => executor.abort(job.run.id, 'lost'),
+      contact: (ok) => this.setContact(ok),
+    });
+    const link = new RemoteLink({
+      client: this.client,
+      job,
+      snapshots: this.snapshots,
+      outbox,
+      log: say,
+      hidden,
+    });
+    this.going.set(job.run.id, { job, link, outbox });
+    this.sending.add(outbox);
+    say.info({ flow: job.run.flow.name }, 'Took a job');
+    const run: Job = {
+      run: job.run,
+      token: job.token,
+      leaseUntil: job.leaseUntil,
+      inputs: job.inputs,
+      ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
+    };
+    void executor
+      .runJob(run, link)
+      .catch((e) => say.error({ err: e }, 'A job ended badly'))
+      .finally(() => {
+        // The slot is free; what the job said is still being sent, also out of contact.
+        this.going.delete(job.run.id);
+        void outbox.close().finally(() => {
+          this.sending.delete(outbox);
+          hidden.length = 0;
+        });
+      });
+  }
+
+  /** Stops taking jobs, stops those going (as the server does at shutdown), sends what it can. */
+  async stop(graceMs = 5_000): Promise<void> {
+    if (this.stopping) return;
+    this.stopping = true;
+    for (const t of this.timers) clearInterval(t);
+    await this.executor?.stop().catch(() => undefined);
+    // What is left to send gets a moment; past it, it is lost with the process (its tokens are).
+    await Promise.race([Promise.all([...this.sending].map((o) => o.sent())), this.pause(graceMs)]);
+    this.client.close();
+    this.ended(this.refusedWhy ? EXIT_REFUSED : 0);
+  }
+}

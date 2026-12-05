@@ -6,7 +6,7 @@
 // credentials, start the run, keep the lease alive (and stop when someone cancels, the lease is
 // lost or the run takes too long), say how it ended, clean up.
 import { execFile } from 'node:child_process';
-import { createWriteStream, existsSync, readFileSync, type WriteStream } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { chown, cp, mkdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,24 +41,21 @@ import {
   segmentsSummary,
 } from '@ansible-flow/node/run/segments';
 import type { Kysely } from 'kysely';
-import { approvalsOf, approvedPath, gatesOf, lastGate, openGate } from '../approvals/gates';
-import { createRunToken, revokeRunTokens } from '../auth/tokens';
+import { approvedPath } from '../approvals/gates';
 import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
 import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import type { Git } from '../projects/git';
-import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
-import { reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
-import { SecretResolver } from '../secrets/providers/resolver';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
-import { AGENT_FAILURES, CredentialProblem, registrySignIn, runCredentials } from './credentials';
+import { AGENT_FAILURES, CredentialProblem } from './credentials';
 import { type KeptOp, keepDebug } from './debugStore';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
+import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
 import { runLimit, withLimit } from './limit';
 import { failStranded, strandedHosts } from './outcomes';
 import { type InventoryAnswer, InventoryProbes, type InventoryQuestion } from './probes';
@@ -75,7 +72,7 @@ import {
   skippedTarget,
   titleOf,
 } from './words';
-import { rootFromGenerated, Workdirs, writeGenerated } from './workdir';
+import { rootFromGenerated, type Workdir, Workdirs, writeGenerated } from './workdir';
 
 /** How often the worker says it still has a run. */
 export const HEARTBEAT_MS = 15_000;
@@ -180,12 +177,23 @@ export interface ExecutorOptions {
   collectionDir?: string;
 }
 
+/** Where a run's output is kept on this server (the executor's and the workers' runs alike). */
+export function outputFileOf(dataDir: string, runId: string): string {
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(runId)) throw new Error('Not a run id');
+  return join(dataDir, 'output', `${runId}.log`);
+}
+
+/**
+ * What the executor works with. The server gives everything; a remote worker (AFS-331, `afs
+ * worker`) has no database, repositories or queue of its own: it gives only `log`, and runs each
+ * job through a link to the server (`runJob`).
+ */
 export interface ExecutorDeps {
-  db: Kysely<Schema>;
-  git: Git;
-  sync: ProjectSync;
-  queue: RunQueue;
-  key: MasterKey;
+  db?: Kysely<Schema>;
+  git?: Git;
+  sync?: ProjectSync;
+  queue?: RunQueue;
+  key?: MasterKey;
   log: Logger;
   /** Where what a going run says is heard by those who watch it. */
   hub?: RunHub;
@@ -196,7 +204,7 @@ export interface ExecutorDeps {
 }
 
 /** Why a run was stopped from outside. */
-type Stop = 'cancel' | 'lost' | 'timeout' | 'shutdown';
+export type Stop = 'cancel' | 'lost' | 'timeout' | 'shutdown';
 
 const run = (command: string, args: string[], timeoutMs = 15_000) =>
   new Promise<string>((resolve, reject) =>
@@ -277,10 +285,11 @@ export class Executor implements Stepper {
   private engine: Engine | undefined;
   /** AFS-76: module catalogs read from images, for editing in the pages. */
   private readonly catalogs: ModuleCatalogs;
-  private readonly workdirs: Workdirs;
+  /** The server's checkouts and inventory probes; a remote worker has neither (AFS-331). */
+  private readonly workdirs: Workdirs | undefined;
   private readonly probeDir: string;
   private readonly outputDir: string;
-  private readonly probes: InventoryProbes;
+  private readonly probes: InventoryProbes | undefined;
   /** AFS-35: a path of the data folder as the engine's machine has it (found at start). */
   private toHost: ToHost = sameAs;
   /** AFS-116: the Ansible collection in the data folder (where run containers can mount it). */
@@ -294,13 +303,17 @@ export class Executor implements Stepper {
     private readonly deps: ExecutorDeps,
     private readonly options: ExecutorOptions,
   ) {
-    this.workdirs = new Workdirs(join(options.dataDir, 'work'), deps.git, deps.sync);
+    this.workdirs =
+      deps.git && deps.sync
+        ? new Workdirs(join(options.dataDir, 'work'), deps.git, deps.sync)
+        : undefined;
     this.serverImage = options.image;
     // AFS-131: a stop asked on this server stops the run at once, not at the next heartbeat.
     // AFS-177: a paused step-by-step run is stopped where it waits (its stats written), not killed.
-    deps.queue.onStopAsked = (id) => {
-      if (!this.stopPaused(id)) this.active.get(id)?.abort('cancel');
-    };
+    if (deps.queue)
+      deps.queue.onStopAsked = (id) => {
+        if (!this.stopPaused(id)) this.active.get(id)?.abort('cancel');
+      };
     this.probeDir = join(options.dataDir, 'probe');
     this.outputDir = join(options.dataDir, 'output');
     const version = collectionVersion(this.collectionSource());
@@ -315,17 +328,20 @@ export class Executor implements Stepper {
         ? { collection: { version, dir: () => this.collectionMount(), dest: COLLECTION_DEST } }
         : {}),
     });
-    this.probes = new InventoryProbes({
-      engine: () => (this.options.runner ? undefined : this.engine),
-      toHost: () => this.toHost,
-      probeDir: this.probeDir,
-      workdirs: this.workdirs,
-      db: deps.db,
-      key: deps.key,
-      labels: [this.label],
-      secretsDir: join(options.dataDir, 'secrets-tmp'),
-      log: deps.log,
-    });
+    this.probes =
+      this.workdirs && deps.db && deps.key
+        ? new InventoryProbes({
+            engine: () => (this.options.runner ? undefined : this.engine),
+            toHost: () => this.toHost,
+            probeDir: this.probeDir,
+            workdirs: this.workdirs,
+            db: deps.db,
+            key: deps.key,
+            labels: [this.label],
+            secretsDir: join(options.dataDir, 'secrets-tmp'),
+            log: deps.log,
+          })
+        : undefined;
   }
 
   /**
@@ -383,6 +399,7 @@ export class Executor implements Stepper {
   async inventory(
     q: Omit<InventoryQuestion, 'image'> & { image?: string },
   ): Promise<InventoryAnswer> {
+    if (!this.probes) throw new Error('This worker reads no inventory here');
     return this.probes.ask({ ...q, image: q.image ?? (await this.defaultImage()) });
   }
 
@@ -438,8 +455,7 @@ export class Executor implements Stepper {
 
   /** Where a run's output is kept. */
   outputFile(runId: string): string {
-    if (!/^[A-Za-z0-9-]{1,64}$/.test(runId)) throw new Error('Not a run id');
-    return join(this.outputDir, `${runId}.log`);
+    return outputFileOf(this.options.dataDir, runId);
   }
 
   /** The label every container of this worker has, to find what a stopped server left. */
@@ -493,11 +509,14 @@ export class Executor implements Stepper {
       if (ids.length)
         this.deps.log.warn({ containers: ids.length }, 'Removed containers a stopped server left');
     }
-    const folders = await this.workdirs.sweep();
+    const folders = (await this.workdirs?.sweep()) ?? 0;
     if (folders) this.deps.log.info({ folders }, 'Removed run folders a stopped server left');
-    this.timer = setInterval(() => void this.fill(), this.options.pollMs ?? POLL_MS);
-    this.timer.unref();
-    void this.fill();
+    // AFS-331: a remote worker claims over HTTPS (worker/agent.ts) and hands each job to runJob.
+    if (this.deps.queue) {
+      this.timer = setInterval(() => void this.fill(), this.options.pollMs ?? POLL_MS);
+      this.timer.unref();
+      void this.fill();
+    }
     this.deps.log.info(
       { engine: this.engine, image: await this.defaultImage(), slots: this.options.slots },
       'Taking runs',
@@ -507,26 +526,76 @@ export class Executor implements Stepper {
 
   /** Takes queued runs while there is room. */
   async fill(): Promise<void> {
-    if (this.filling || this.stopping || !this.engine) return;
+    const queue = this.deps.queue;
+    if (this.filling || this.stopping || !this.engine || !queue) return;
     this.filling = true;
     try {
       // AFS-163: kept fresh for the module catalogs, which cannot wait to ask.
       await this.defaultImage();
       while (!this.stopping && this.active.size < this.options.slots) {
-        const job = await this.deps.queue.claim(this.options.worker);
+        // AFS-331: the built-in worker `server` claims through the queue's one claim, in process.
+        const job = await queue.claim(this.options.worker);
         if (!job) break;
-        let abort: (why: Stop) => void = () => undefined;
-        const stopped = new Promise<Stop>((resolve) => {
-          abort = resolve;
-        });
-        const done = this.handle(job, stopped).finally(() => this.active.delete(job.run.id));
-        this.active.set(job.run.id, { abort, done });
+        void this.runJob(job, this.localLink(job));
       }
     } catch (e) {
       this.deps.log.error({ err: e }, 'Taking a run from the queue failed');
     } finally {
       this.filling = false;
     }
+  }
+
+  /** The built-in worker's link to the server for one job: the queue and the database. */
+  private localLink(job: Job): JobLink {
+    const { db, queue, key, hub, metrics, approvalWaiting } = this.deps;
+    if (!db || !queue || !key || !this.workdirs) throw new Error('Not a server');
+    return new LocalLink(job, {
+      db,
+      queue,
+      key,
+      log: this.deps.log,
+      workdirs: this.workdirs,
+      ...(hub ? { hub } : {}),
+      ...(metrics ? { metrics } : {}),
+      ...(approvalWaiting ? { approvalWaiting } : {}),
+      ...(this.options.secretCaller ? { secretCaller: this.options.secretCaller } : {}),
+      outputFile: this.outputFile(job.run.id),
+      defaultImage: () => this.defaultImage(),
+      ...(this.options.server ? { server: this.options.server } : {}),
+      tokenUntil: () => new Date(Date.now() + this.options.timeoutMs + 15 * 60_000),
+      handled: Date.now(),
+    });
+  }
+
+  /** Jobs going here now. */
+  get running(): number {
+    return this.active.size;
+  }
+
+  /**
+   * AFS-331: runs a job through its link to the server (in process, or a remote worker's); the
+   * promise settles when the job is over here.
+   */
+  runJob(job: Job, link: JobLink): Promise<void> {
+    let abort: (why: Stop) => void = () => undefined;
+    const stopped = new Promise<Stop>((resolve) => {
+      abort = resolve;
+    });
+    const done = this.handle(job, stopped, link).finally(() => this.active.delete(job.run.id));
+    this.active.set(job.run.id, { abort, done });
+    return done;
+  }
+
+  /**
+   * AFS-331: stops a job going here from outside (a remote worker's server said stop, or the
+   * lease is gone); a paused step-by-step run is stopped where it waits. False: not going here.
+   */
+  abort(runId: string, why: Stop): boolean {
+    const going = this.active.get(runId);
+    if (!going) return false;
+    if (why === 'cancel' && this.stopPaused(runId)) return true;
+    going.abort(why);
+    return true;
   }
 
   /**
@@ -555,7 +624,7 @@ export class Executor implements Stepper {
     // AFS-205: kept with the run (its page says how many and whose), not only sent to it.
     if (ask.points || ask.failures)
       await this.deps.queue
-        .keepControl(run, going.driver.control(), ask.points ? by : undefined)
+        ?.keepControl(run, going.driver.control(), ask.points ? by : undefined)
         .catch(() => undefined);
     if (ask.command) {
       if (ask.command === 'stop') going.stopBy = by;
@@ -563,7 +632,7 @@ export class Executor implements Stepper {
       // name is read first, so the line comes before what the step prints.
       const said =
         ask.command !== 'stop' && going.say
-          ? `${STEP_WORD[ask.command]} by ${await this.deps.queue.personName(by).catch(() => by)}`
+          ? `${STEP_WORD[ask.command]} by ${(await this.deps.queue?.personName(by).catch(() => by)) ?? by}`
           : undefined;
       const failed = await going.driver.send(ask.command);
       if (failed) return { error: failed, paused };
@@ -586,9 +655,16 @@ export class Executor implements Stepper {
     // AFS-249: a scope opened (its first page) is kept too, so a run that ended shows the values
     // its pauses showed, not only their types and sizes.
     const opened = op === 'vars' && !!args.scope && !args.path?.length && !args.start;
-    if (pause && !answer.error && !answer.gone && (op === 'scopes' || op === 'watch' || opened))
+    const db = this.deps.db;
+    if (
+      db &&
+      pause &&
+      !answer.error &&
+      !answer.gone &&
+      (op === 'scopes' || op === 'watch' || opened)
+    )
       await keepDebug(
-        this.deps.db,
+        db,
         run,
         { pause: pause.id, node: pause.node, play: pause.play },
         {
@@ -616,12 +692,12 @@ export class Executor implements Stepper {
     clearInterval(this.timer);
     for (const going of this.active.values()) going.abort('shutdown');
     await Promise.allSettled([...this.active.values()].map((g) => g.done));
-    await this.probes.stop();
+    await this.probes?.stop();
   }
 
-  private async handle(job: Job, stopped: Promise<Stop>): Promise<void> {
-    const { queue, log } = this.deps;
-    const { run: r, token } = job;
+  private async handle(job: Job, stopped: Promise<Stop>, link: JobLink): Promise<void> {
+    const { log } = this.deps;
+    const { run: r } = job;
     const say = log.child({ run: r.id, number: r.number });
     let why: Stop | undefined;
     /**
@@ -630,7 +706,7 @@ export class Executor implements Stepper {
      */
     let lastRunning: string | undefined;
     /** AFS-177: a step-by-step run: what it was asked for, and what its driver said last. */
-    const stepRec = r.step ? await queue.stepRecord(r.id).catch(() => undefined) : undefined;
+    const stepRec = r.step ? await link.stepRecord().catch(() => undefined) : undefined;
     let control: StepRecord['control'] | undefined = stepRec?.control;
     /** AFS-214: what a debug run (Debug this failure) asked the engine for, as it was asked. */
     // AFS-179: a debug run gets the engine's debugger (AFD_DEBUG) and its failure filters.
@@ -644,31 +720,34 @@ export class Executor implements Stepper {
     /** AFS-177: who sent Stop to it (the run says who stopped it). */
     let stepStopBy: string | undefined;
     const controller = new AbortController();
-    const handled = Date.now();
     void stopped.then((s) => {
       why ??= s;
       controller.abort();
     });
-    const heartbeat = setInterval(() => {
-      void queue.heartbeat(r.id, token).then(
-        (beat) => {
-          if (!beat.ok) {
-            why ??= 'lost';
-            controller.abort();
-          } else if (beat.cancel && !this.stopPaused(r.id)) {
-            why ??= 'cancel';
-            controller.abort();
-          }
-        },
-        (e) => say.warn({ err: e }, 'A heartbeat failed'),
-      );
-    }, this.options.heartbeatMs ?? HEARTBEAT_MS);
+    // AFS-331: a remote worker keeps every lease it holds in its own heartbeat (one call).
+    const beat = link.beat?.bind(link);
+    const heartbeat = beat
+      ? setInterval(() => {
+          void beat().then(
+            (answer) => {
+              if (!answer.ok) {
+                why ??= 'lost';
+                controller.abort();
+              } else if (answer.cancel && !this.stopPaused(r.id)) {
+                why ??= 'cancel';
+                controller.abort();
+              }
+            },
+            (e) => say.warn({ err: e }, 'A heartbeat failed'),
+          );
+        }, this.options.heartbeatMs ?? HEARTBEAT_MS)
+      : undefined;
+    const timeoutMs = link.timeoutMs ?? this.options.timeoutMs;
     const timeout = setTimeout(() => {
       why ??= 'timeout';
       controller.abort();
-    }, this.options.timeoutMs);
+    }, timeoutMs);
 
-    let output: WriteStream | undefined;
     let written = 0;
     let hidden: string[] = [];
     // AFS-132: the last lines that read as an error, for a run that ends before Ansible says why.
@@ -692,7 +771,6 @@ export class Executor implements Stepper {
     /** The flow's steps, once it is read: a stopped or failed run names its step. */
     let steps: Parameters<typeof titleOf>[0] = [];
     const line = (text: string) => {
-      if (!output) return;
       const said = hide(stripAnsi(text), hidden).trim();
       const target = skippedTarget(said);
       if (target) skipped.add(target);
@@ -709,8 +787,7 @@ export class Executor implements Stepper {
       const shown = `${safe === plain ? text : safe}\n`;
       written += shown.length;
       const kept = written > MAX_OUTPUT ? '… the output is longer than is kept\n' : shown;
-      output.write(kept);
-      this.deps.hub?.publish(r.id, { kind: 'output', text: kept });
+      link.output(kept);
     };
     /**
      * `said`: AFS-177: a step-by-step run that stopped at a step boundary says so in its own words
@@ -744,16 +821,11 @@ export class Executor implements Stepper {
       else if (outcome === 'cancelled' && why === 'shutdown' && error) line(error);
       else if (outcome === 'cancelled') {
         const step = titleOf(steps, at);
-        const login = (await queue.get(r.id).catch(() => undefined))?.cancelledBy;
         // AFS-185: by name, as the page says it, not by login.
-        const by = login ? await queue.personName(login).catch(() => login) : undefined;
+        const by = await link.stoppedBy().catch(() => undefined);
         line(`Stopped${by ? ` by ${by}` : ' on request'}${step ? ` during ${step}` : ''}`);
       }
-      const done = await queue.finish(r.id, token, outcome, error, ended, kept);
-      this.deps.hub?.ended(r.id);
-      // AFS-37: from the run's first start (a run that waited for approval spans several).
-      const began = r.startedAt ? Date.parse(r.startedAt) : handled;
-      this.deps.metrics?.runEnded(r.mode, outcome, (ended.getTime() - began) / 1000);
+      const done = await link.finish(outcome, error, ended, kept);
       if (!done) say.warn('The lease ran out before the run could be recorded');
       say.info({ outcome, ...(error ? { why: error } : {}) }, 'Run ended');
     };
@@ -768,26 +840,23 @@ export class Executor implements Stepper {
       if (why === 'timeout')
         return [
           'failed',
-          `Stopped: the run took longer than ${Math.round(this.options.timeoutMs / 60_000)} minutes`,
+          `Stopped: the run took longer than ${Math.round(timeoutMs / 60_000)} minutes`,
         ];
-      return ['failed', 'The server stopped during the run'];
+      // AFS-331: a remote worker that stops says so (the server goes on).
+      return ['failed', `The ${link.local ? 'server' : 'worker'} stopped during the run`];
     };
 
-    let workdir: Awaited<ReturnType<Workdirs['checkout']>> | undefined;
+    let workdir: Workdir | undefined;
     let cleanup: (() => Promise<void>) | undefined;
-    /** AFS-241: reads the run's secrets from providers, once; closed as the run ends. */
-    let resolver: SecretResolver | undefined;
+    /** AFS-241: the run's secrets, read once; closed as the run ends. */
+    let secrets: JobSecrets | undefined;
     try {
-      output = createWriteStream(this.outputFile(r.id), { flags: 'a', mode: 0o600 });
-      const project = await getProject(this.deps.db, r.project);
-      if (!project) return await finish('failed', 'The project is gone');
+      // The commit's files (AFS-331: on a remote worker, the server's snapshot of the commit).
+      workdir = await link.workdir();
+      if (!workdir) return await finish('failed', 'The project is gone');
       line(
         `Run ${r.number} of ${r.flow.name} (${r.flow.file}) at ${r.commit.slice(0, 12)}, ${r.mode}`,
       );
-
-      // The commit's files: the project's own folder for its branch, else one for this run.
-      const lasting = r.ref === project.gitRef && r.commit === project.commit;
-      workdir = await this.workdirs.checkout(project.id, r.commit, lasting, r.id);
       if (controller.signal.aborted) return await finish(...stoppedWhy());
 
       // The flow's code, generated fresh: the run does what the flow says at this commit.
@@ -813,21 +882,18 @@ export class Executor implements Stepper {
 
       // Credentials: variables, the vault password, a key file, the container's environment.
       // AFS-163: a run without its own image gets the server's default now, kept on the run.
-      const image = r.eeImage ?? (await this.defaultImage());
-      if (!r.eeImage) {
-        await queue.keepImage(r.id, image);
-        line(`The server's default image: ${image}`);
-      }
+      const { image, serverDefault } = await link.image();
+      if (serverDefault) line(`The server's default image: ${image}`);
       // AFS-196: which targets the inventory does not have, asked beside the run (its probe is
       // the launch dialog's, often still up), so What ran names them even when Ansible is silent.
       const readMissing =
         this.options.missingTargets ??
-        (this.options.runner
+        (this.options.runner || !link.local
           ? undefined
           : (q: Omit<InventoryQuestion, 'image'> & { image: string }) =>
               this.inventory(q).then((a) => a.facts?.unknown ?? []));
       missing = readMissing?.({
-        project: project.id,
+        project: r.project,
         commit: r.commit,
         doc,
         inputs: job.inputs,
@@ -839,13 +905,9 @@ export class Executor implements Stepper {
       // user (below) already needs the image.
       // AFS-241: the parts of its credentials taken from secret providers are read now, as the run
       // really starts, once, before any container: a read that fails ends the run here.
-      resolver = new SecretResolver(this.deps.db, this.deps.key, {
-        log: say,
-        run: { id: r.id, number: r.number },
-        ...(this.options.secretCaller ? { caller: this.options.secretCaller } : {}),
-      });
-      for (const id of r.credentials) await reveal(this.deps.db, this.deps.key, id, resolver);
-      const signIn = await registrySignIn(this.deps.db, this.deps.key, r.credentials, resolver);
+      // AFS-331: a remote worker gets them from the server once per attempt, never kept.
+      secrets = await link.secrets();
+      const signIn = secrets.signIn;
       if (signIn && this.engine && !this.options.runner) {
         try {
           line(
@@ -861,21 +923,21 @@ export class Executor implements Stepper {
         }
       }
       const owner = await this.ownerOf(image);
-      const creds = await runCredentials(
-        this.deps.db,
-        this.deps.key,
-        r.credentials,
+      const creds = await secrets.credentials(
         join(this.options.dataDir, 'secrets-tmp', r.id),
         owner,
-        resolver,
       );
       cleanup = creds.cleanup;
-      const inputs = { ...job.inputs, ...creds.vars };
+      const inputs = { ...job.inputs, ...secrets.inputs, ...creds.vars };
       // AFS-241: values read from providers, and each value inside a JSON one.
-      const external = resolver.hidden();
+      const external = secrets.external();
       hidden = [
         ...creds.secrets,
         ...external,
+        // AFS-331: a remote job's secret inputs, which its claim left out.
+        ...Object.values(secrets.inputs)
+          .map((v) => String(v))
+          .filter((v) => v.length >= 4),
         ...Object.entries(inputs)
           .filter(([name]) => /pass|secret|token|key/i.test(name))
           .map(([, v]) => String(v))
@@ -887,18 +949,13 @@ export class Executor implements Stepper {
       // token of this run (as whoever launched it, on this workspace, deciding no approval), so a
       // flow can launch or wait for another flow with no settings. Gone when the run stops.
       const collection = this.options.runner ? undefined : await this.collectionMount();
-      const server = this.options.server?.();
+      const server = await link.runServer();
       const serverEnv: Record<string, string> = {};
       if (server) {
-        const token = await createRunToken(
-          this.deps.db,
-          { id: r.id, number: r.number, by: r.requestedBy.id, workspace: project.workspace },
-          new Date(Date.now() + this.options.timeoutMs + 15 * 60_000),
-        );
         serverEnv.AFS_URL = server.url;
-        serverEnv.AFS_TOKEN = token;
+        serverEnv.AFS_TOKEN = server.token;
         serverEnv.AFS_VALIDATE_CERTS = server.verifyTls ? 'true' : 'false';
-        hidden.push(token);
+        hidden.push(server.token);
         line(
           `Server for the Ansible collection: ${server.url}${server.verifyTls ? '' : ' (certificate not checked)'}, with a token of this run`,
         );
@@ -945,7 +1002,7 @@ export class Executor implements Stepper {
           });
       if (controller.signal.aborted) return await finish(...stoppedWhy());
       const runner = this.options.runner ?? runFlow;
-      const storage = join(this.options.dataDir, 'runs', project.id);
+      const storage = join(this.options.dataDir, 'runs', r.project);
       const folder = (runId: string) => join(runsDir(storage, doc.flow.id), runId);
       const root = workdir.dir;
       let agentFailure: string | undefined;
@@ -967,15 +1024,9 @@ export class Executor implements Stepper {
           ? { node, title: pathOf(steps, node) ?? node, ...(pause?.id ? { id: pause.id } : {}) }
           : undefined;
         // AFS-205: the record changes both ways (paused, and going on after Step or Continue),
-        // so the pages stop saying "Paused before" once it goes on.
-        void queue
-          .setPaused(r.id, token, pausedAt?.title ?? null, pause?.kind === 'failure')
-          .catch(() => undefined)
-          .then(() => this.deps.hub?.publish(r.id, { kind: 'state' }));
-        // What the run did so far is in its record while it waits: a server that goes away
-        // leaves the run's page that much. The run's own output says it paused (its line once,
-        // in order with the step before: AFS-205).
-        if (pausedAt) void queue.saveView(r.id, view).catch(() => undefined);
+        // and what the run did so far is kept while it waits. The run's own output says it
+        // paused (its line once, in order with the step before).
+        link.paused(pausedAt?.title ?? null, pause?.kind === 'failure', view);
       };
       const runOnce = (
         runId: string,
@@ -1003,7 +1054,9 @@ export class Executor implements Stepper {
             keepRuns: 1000,
             inputs: runInputs,
             ...(creds.vaultPassword !== undefined ? { vaultPassword: creds.vaultPassword } : {}),
-            ...(this.options.recordInputs === false ? { recordInputs: false } : {}),
+            ...((link.recordInputs ?? this.options.recordInputs) === false
+              ? { recordInputs: false }
+              : {}),
             // AFS-177: step by step; a later segment starts with what the driver said last.
             ...(stepRec
               ? {
@@ -1024,7 +1077,7 @@ export class Executor implements Stepper {
             report: (v) => {
               if (v.summary?.running) lastRunning = v.summary.running;
               const view = shown(v);
-              this.deps.hub?.publish(r.id, { kind: 'view', view });
+              link.view(view);
               if (stepRec) notePause(v.step?.paused, view);
             },
             // AFS-177: the run's driver, kept while its process goes; its last word is kept after.
@@ -1081,8 +1134,9 @@ export class Executor implements Stepper {
         if (stepStopped) {
           const title = titleOf(steps, stepStopped.node) ?? 'its next step';
           // Stop on its page (cancel) of a paused run reaches it as the driver's stop too.
-          const login = stepStopBy ?? (await queue.get(r.id).catch(() => undefined))?.cancelledBy;
-          const by = login ? await queue.personName(login).catch(() => login) : undefined;
+          const by = stepStopBy
+            ? await link.name(stepStopBy)
+            : await link.stoppedBy().catch(() => undefined);
           // AFS-256: Stop at a failure pause stops after the step its hosts ran, not before it.
           const where = stepStopped.after ? 'after' : 'before';
           const words =
@@ -1152,20 +1206,20 @@ export class Executor implements Stepper {
       }
       if (segments.length === 0) {
         const runId = runName(r);
-        if (!(await queue.start(r.id, token, new Date(), folder(runId)))) {
+        if (!(await link.start(folder(runId)))) {
           why ??= 'lost';
           return;
         }
-        this.deps.hub?.publish(r.id, { kind: 'state' });
+        link.state();
         return await ended(await runOnce(runId, playbook, inputs, (v) => v), true);
       }
 
       // AFS-28: a flow with approvals runs segment by segment. Where this run is: at the start,
       // or after the gate decided last (a resumed run).
-      const gate = await lastGate(this.deps.db, r.id);
+      const gate = await link.lastGate();
       if (gate?.status === 'waiting') {
         // Taken while it still waits (it should not be): it goes back to waiting.
-        await queue.wait(r.id, token);
+        await link.release();
         return;
       }
       const decision: GateDecision | undefined = !gate
@@ -1195,18 +1249,22 @@ export class Executor implements Stepper {
       const generated = posix.dirname(playbook);
       const eventsOf = async (dirs: string[]) =>
         Promise.all(dirs.map((d) => readFile(join(d, 'events.jsonl'), 'utf8').catch(() => '')));
-      const before = await queue.segments(r.id);
+      // The events of the segments before this job (AFS-331: they may have run on another
+      // worker: the server gives them), then those this job ran.
+      const earlierEvents = await link.earlierEvents();
+      const mine: string[] = [];
+      const allEvents = async () => [...earlierEvents, ...(await eventsOf(mine))];
       while (segment) {
         const current = segment;
         const runId = runName(r, current.name);
-        if (!(await queue.addSegment(r.id, token, { name: current.name, dir: folder(runId) }))) {
+        if (!(await link.addSegment({ name: current.name, dir: folder(runId) }))) {
           why ??= 'lost';
           return;
         }
-        this.deps.hub?.publish(r.id, { kind: 'state' });
+        link.state();
         line(`Segment ${current.name}`);
-        const earlier = segmentsSummary(await eventsOf(before.map((b) => b.dir)), code.routes);
-        const approvals = approvalsOf(await gatesOf(this.deps.db, r.id));
+        const earlier = segmentsSummary(await allEvents(), code.routes);
+        const approvals = await link.approvals();
         const withApprovals = Object.keys(approvals).length ? { approvals } : {};
         // What the canvas shows while a segment runs: the segments before it, and this one.
         // AFS-132: until the segment has a summary of its own, the earlier ones' stays shown.
@@ -1222,12 +1280,12 @@ export class Executor implements Stepper {
           inside,
         );
         inside = undefined;
-        before.push({ name: current.name, dir: folder(runId) });
+        mine.push(folder(runId));
         const text = (await eventsOf([folder(runId)]))[0] ?? '';
         const outcome = segmentOutcome(current, text);
         const whole: RunView = {
           ...view,
-          summary: segmentsSummary(await eventsOf(before.map((b) => b.dir)), code.routes),
+          summary: segmentsSummary(await allEvents(), code.routes),
           ...withApprovals,
         };
         if (why) return await finish(...stoppedWhy(), whole);
@@ -1242,41 +1300,32 @@ export class Executor implements Stepper {
         if (current.gate && outcome.waiting) {
           const node = doc.nodes.find((n) => n.id === current.gate);
           const seconds = durationSeconds(node?.settings?.timeout);
-          const opened = await openGate(this.deps.db, {
-            run: r.id,
-            node: {
-              id: current.gate,
-              key: node?.key ?? current.gate,
-              title: node?.title ?? 'Approval',
+          const title = node?.title ?? 'Approval';
+          const deadline = seconds
+            ? new Date(Date.now() + seconds * 1000).toISOString()
+            : undefined;
+          // The gate opens on the server; the run waits there, holding no worker. AFS-177: what
+          // the driver said last goes on in the segment after the decision.
+          const waited = await link.wait(
+            {
+              node: { id: current.gate, key: node?.key ?? current.gate, title },
+              segment: current.name,
+              carried: outcome.carried,
+              ...(deadline ? { deadline } : {}),
+              ...(node?.approval ? { approval: node.approval } : {}),
+              ...(node?.intent ? { intent: node.intent } : {}),
+              next: nextSteps(doc, current.gate),
+              after: approvedPath(doc, current.gate),
             },
-            segment: current.name,
-            carried: outcome.carried,
-            ...(seconds ? { deadline: new Date(Date.now() + seconds * 1000) } : {}),
-            ...(node?.approval ? { approval: node.approval } : {}),
-            ...(node?.intent ? { intent: node.intent } : {}),
-            next: nextSteps(doc, current.gate),
-            after: approvedPath(doc, current.gate),
-          });
-          const waiting: RunView = {
-            ...whole,
-            state: 'running',
-            approvals: approvalsOf(await gatesOf(this.deps.db, r.id)),
-          };
-          await queue.saveView(r.id, waiting);
-          // AFS-177: what the driver said last goes on in the segment after the decision.
-          if (stepRec && control) await queue.keepControl(r.id, control);
-          if (!(await queue.wait(r.id, token))) {
+            whole,
+            stepRec && control ? control : undefined,
+            () => line(`Waiting for approval: ${title}${deadline ? ` (until ${deadline})` : ''}`),
+          );
+          if (!waited.ok) {
             why ??= 'lost';
             return;
           }
-          const until = opened.deadline ? ` (until ${opened.deadline})` : '';
-          line(`Waiting for approval: ${opened.node.title}${until}`);
-          this.deps.hub?.publish(r.id, { kind: 'view', view: waiting });
-          // AFS-147: the run is not going here any more: its view is the record's from now on,
-          // so a stop while it waits (which writes the record) is what the canvas shows.
-          this.deps.hub?.ended(r.id);
-          say.info({ gate: opened.node.key }, 'Run waits for approval');
-          this.deps.approvalWaiting?.(r.id, opened.id);
+          say.info({ gate: node?.key ?? current.gate }, 'Run waits for approval');
           return;
         }
         if (current.gate)
@@ -1301,13 +1350,13 @@ export class Executor implements Stepper {
     } finally {
       clearInterval(heartbeat);
       clearTimeout(timeout);
-      // AFS-116: the run's token ends with this turn (a run waiting for a person gets a new one).
-      await revokeRunTokens(this.deps.db, r.id).catch(() => undefined);
+      // The key file and the secret folder go, whatever ended the run.
       await cleanup?.().catch(() => undefined);
       // AFS-241: Vault tokens the run signed in with are revoked; the values are dropped.
-      await resolver?.close().catch(() => undefined);
+      await secrets?.close().catch(() => undefined);
       await workdir?.release().catch(() => undefined);
-      await new Promise<void>((resolve) => (output ? output.end(resolve) : resolve()));
+      // AFS-116: the run's token ends with this turn (a run waiting for a person gets a new one).
+      await link.close().catch(() => undefined);
     }
   }
 }

@@ -1351,11 +1351,61 @@ export const ANSWERS = {
       drain: bool,
       jobs: listOf(obj({ id: str, ok: bool, cancel: bool })),
       serverVersion: str,
-      settings: obj({ heartbeatSec: int, leaseSec: int }),
+      settings: obj({ heartbeatSec: int, leaseSec: int }, { runTimeoutMinutes: int }),
     },
-    { token: { ...str, description: 'A new worker token (rotation): send it from now on' } },
+    {
+      token: { ...str, description: 'A new worker token (rotation): send it from now on' },
+      slots: { ...int, description: 'AFS-331: the slots the worker has now (1 to 32)' },
+      fingerprints: {
+        ...listOf(str),
+        description:
+          "AFS-331: the server certificates' SHA-256 fingerprints a pinned worker may trust now",
+      },
+    },
     'What the worker is to do',
   ),
+  // AFS-331 (ADR-0041 §1.5): the job protocol.
+  workerJob: obj(
+    {
+      protocol: int,
+      kind: of('flow'),
+      run: ref('Run'),
+      token: { ...str, description: "The job's lease token: send it as x-afs-lease" },
+      leaseUntil: str,
+      image: str,
+      serverDefault: bool,
+      inputs: open(obj({})),
+      timeoutMinutes: int,
+      recordInputs: bool,
+    },
+    {
+      limitHosts: listOf(str),
+      gate: open(obj({})),
+      approvals: open(obj({})),
+      earlierEvents: listOf(str),
+    },
+    'A job the worker takes: the run, its lease and what it needs but its secrets',
+  ),
+  workerSecrets: obj(
+    {
+      credentials: listOf(open(obj({}))),
+      external: listOf(str),
+      inputs: open(obj({})),
+    },
+    { server: obj({ url: str, verifyTls: bool, token: str }) },
+    "The job's secrets: sent once per attempt, never kept on the worker's disk",
+  ),
+  workerEvents: obj({ kept: int }, {}, 'The last batch the server kept'),
+  workerCommands: obj(
+    {
+      commands: listOf(
+        obj({ id: str, run: str, kind: str }, { body: open(obj({})) }, 'One command, given once'),
+      ),
+    },
+    {},
+    'What the server asks of the jobs',
+  ),
+  workerOk: obj({ ok: bool }, {}, 'Done'),
   hostOutput: obj({ entries: listOf(open(obj({}))) }, {}, "One host's output in one step"),
   hostSteps: obj(
     { steps: listOf(obj({ node: str, step: str, entries: listOf(open(obj({}))) })) },

@@ -1,0 +1,327 @@
+// AFS-331 (ADR-0041 §1): what a run's worker asks of the server while it runs a job, in one
+// place, so the executor's code is the same on the server and on a remote worker. The built-in
+// worker `server` talks to the queue and the database in process (LocalLink, here); a remote
+// worker talks to the job routes over HTTPS (worker/remoteLink.ts).
+import { createWriteStream, type WriteStream } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
+import type { Kysely } from 'kysely';
+import { approvalsOf, gatesOf, lastGate, type NewGate, openGate } from '../approvals/gates';
+import type { Gate } from '../approvals/types';
+import { createRunToken, revokeRunTokens } from '../auth/tokens';
+import type { Schema } from '../db/schema';
+import type { Logger } from '../log';
+import type { MetricsSink } from '../ops/metrics';
+import { getProject } from '../projects/store';
+import { reveal } from '../secrets/credentials';
+import type { MasterKey } from '../secrets/masterKey';
+import type { Caller } from '../secrets/providers/clients';
+import { SecretResolver } from '../secrets/providers/resolver';
+import { type RunCredentials, registrySignIn, runCredentials } from './credentials';
+import type { RunHub } from './hub';
+import type { Job, Outcome, RunQueue, StepRecord } from './queue';
+import type { RegistrySignIn } from './registry';
+import type { Workdir, Workdirs } from './workdir';
+
+/** The last approval of a run: where a resumed run goes on from. */
+export type LastGate = Pick<
+  Gate,
+  'status' | 'segment' | 'node' | 'decidedBy' | 'decidedByName' | 'comment'
+> & { carried: Record<string, unknown> };
+
+/** An approval the run reached, as the worker says it (the server opens the gate). */
+export type GateSpec = Omit<NewGate, 'run' | 'deadline'> & { deadline?: string };
+
+/** The job's secrets, read once per attempt: never kept past the job. */
+export interface JobSecrets {
+  signIn?: RegistrySignIn;
+  /** Secret inputs a remote job's claim left out (none in process). */
+  inputs: Record<string, unknown>;
+  /** The credentials as the run's container needs them, in `secretsDir`. */
+  credentials(secretsDir: string, owner?: { uid: number; gid: number }): Promise<RunCredentials>;
+  /** Values read from secret providers (and each value inside a JSON one). */
+  external(): string[];
+  /** Ends what reading them opened (Vault tokens are revoked); the values are dropped. */
+  close(): Promise<void>;
+}
+
+export interface JobLink {
+  /** In process (the built-in worker): this server's probes read the inventory beside the run. */
+  readonly local: boolean;
+  /** The run timeout for this job, when the server gives it (a remote worker's). */
+  readonly timeoutMs?: number;
+  /** Whether the run records its inputs per host, when the server gives it. */
+  readonly recordInputs?: boolean;
+  /** Keeps the lease, every heartbeat; absent: the worker's own heartbeat keeps it. */
+  beat?(): Promise<{ ok: boolean; cancel: boolean }>;
+  /** A line of the run's output, already masked and within the size kept. */
+  output(text: string): void;
+  /** What the run looks like now (the designer's view). */
+  view(view: RunView): void;
+  /** The run's record changed (it started, a segment began). */
+  state(): void;
+  stepRecord(): Promise<StepRecord | undefined>;
+  /** The repository at the run's commit; undefined when its project is gone. */
+  workdir(): Promise<Workdir | undefined>;
+  /** The image it runs in: its own, else the server's default now (kept on the run). */
+  image(): Promise<{ image: string; serverDefault: boolean }>;
+  secrets(): Promise<JobSecrets>;
+  /** AFS-116: where a run reaches the server, with a token of the run; none without an address. */
+  runServer(): Promise<{ url: string; verifyTls: boolean; token: string } | undefined>;
+  /** The run begins to change anything: false when the worker no longer holds it. */
+  start(dir: string): Promise<boolean>;
+  addSegment(segment: { name: string; dir: string }): Promise<boolean>;
+  /** AFS-177: a step-by-step run's pause (null: going on), with the view so far. */
+  paused(title: string | null, after: boolean, view?: RunView): void;
+  keepControl(control: StepRecord['control']): Promise<void>;
+  /** Who asked the run to stop, by name; undefined: nobody. */
+  stoppedBy(): Promise<string | undefined>;
+  /** A person's name by their login. */
+  name(login: string): Promise<string>;
+  lastGate(): Promise<LastGate | undefined>;
+  approvals(): Promise<Record<string, RunApproval>>;
+  /** The events of the segments run before this job, oldest first. */
+  earlierEvents(): Promise<string[]>;
+  /** Taken while its approval still waits: it goes back to waiting. */
+  release(): Promise<boolean>;
+  /** The run reached an approval: the gate opens and the run waits, holding no worker. */
+  wait(
+    gate: GateSpec,
+    whole: RunView,
+    control: StepRecord['control'] | undefined,
+    /** Says in the run's output that it waits, once the wait holds (before watchers are let go). */
+    announce: () => void,
+  ): Promise<{ ok: boolean; view: RunView }>;
+  finish(
+    outcome: Outcome,
+    error: string | undefined,
+    ended: Date,
+    view?: RunView,
+  ): Promise<boolean>;
+  /** The job is over here: its run token ends, its output is closed. */
+  close(): Promise<void>;
+}
+
+export interface LocalLinkDeps {
+  db: Kysely<Schema>;
+  queue: RunQueue;
+  key: MasterKey;
+  log: Logger;
+  workdirs: Workdirs;
+  hub?: RunHub;
+  metrics?: MetricsSink;
+  approvalWaiting?: (run: string, gate: string) => void;
+  secretCaller?: Caller;
+  /** The run's output file. */
+  outputFile: string;
+  /** The server's default image now. */
+  defaultImage: () => Promise<string>;
+  server?: () => { url: string; verifyTls: boolean } | undefined;
+  /** When the run's token ends: past its timeout. */
+  tokenUntil: () => Date;
+  /** When the worker took the job (the run's time when it has none of its own). */
+  handled: number;
+}
+
+/** The built-in worker's link: the queue, the hub and the database, in process. */
+export class LocalLink implements JobLink {
+  readonly local = true;
+  private readonly out: WriteStream;
+  private project: Awaited<ReturnType<typeof getProject>> | undefined;
+
+  constructor(
+    private readonly job: Job,
+    private readonly deps: LocalLinkDeps,
+  ) {
+    this.out = createWriteStream(deps.outputFile, { flags: 'a', mode: 0o600 });
+  }
+
+  private get id(): string {
+    return this.job.run.id;
+  }
+
+  beat() {
+    return this.deps.queue.heartbeat(this.id, this.job.token).then((b) => ({
+      ok: b.ok,
+      cancel: b.ok && b.cancel,
+    }));
+  }
+
+  output(text: string): void {
+    this.out.write(text);
+    this.deps.hub?.publish(this.id, { kind: 'output', text });
+  }
+
+  view(view: RunView): void {
+    this.deps.hub?.publish(this.id, { kind: 'view', view });
+  }
+
+  state(): void {
+    this.deps.hub?.publish(this.id, { kind: 'state' });
+  }
+
+  stepRecord() {
+    return this.deps.queue.stepRecord(this.id);
+  }
+
+  async workdir(): Promise<Workdir | undefined> {
+    const r = this.job.run;
+    this.project = await getProject(this.deps.db, r.project);
+    if (!this.project) return undefined;
+    // The commit's files: the project's own folder for its branch, else one for this run.
+    const lasting = r.ref === this.project.gitRef && r.commit === this.project.commit;
+    return this.deps.workdirs.checkout(this.project.id, r.commit, lasting, r.id);
+  }
+
+  async image() {
+    const own = this.job.run.eeImage;
+    if (own) return { image: own, serverDefault: false };
+    // AFS-163: a run without its own image gets the server's default now, kept on the run.
+    const image = await this.deps.defaultImage();
+    await this.deps.queue.keepImage(this.id, image);
+    return { image, serverDefault: true };
+  }
+
+  async secrets(): Promise<JobSecrets> {
+    const { db, key } = this.deps;
+    const r = this.job.run;
+    // AFS-241: the parts of its credentials taken from secret providers are read now, as the run
+    // really starts, once, before any container: a read that fails ends the run here.
+    const resolver = new SecretResolver(db, key, {
+      log: this.deps.log.child({ run: r.id, number: r.number }),
+      run: { id: r.id, number: r.number },
+      ...(this.deps.secretCaller ? { caller: this.deps.secretCaller } : {}),
+    });
+    try {
+      for (const id of r.credentials) await reveal(db, key, id, resolver);
+      const signIn = await registrySignIn(db, key, r.credentials, resolver);
+      return {
+        ...(signIn ? { signIn } : {}),
+        inputs: {},
+        credentials: (dir, owner) => runCredentials(db, key, r.credentials, dir, owner, resolver),
+        external: () => resolver.hidden(),
+        close: () => resolver.close(),
+      };
+    } catch (e) {
+      await resolver.close().catch(() => undefined);
+      throw e;
+    }
+  }
+
+  async runServer() {
+    const server = this.deps.server?.();
+    if (!server) return undefined;
+    const r = this.job.run;
+    const workspace =
+      this.project?.workspace ?? (await getProject(this.deps.db, r.project))?.workspace ?? '';
+    // AFS-116: a token of this run (as whoever launched it, on this workspace, deciding no
+    // approval), so a flow can launch or wait for another flow. Gone when the run stops.
+    const token = await createRunToken(
+      this.deps.db,
+      { id: r.id, number: r.number, by: r.requestedBy.id, workspace },
+      this.deps.tokenUntil(),
+    );
+    return { ...server, token };
+  }
+
+  start(dir: string) {
+    return this.deps.queue.start(this.id, this.job.token, new Date(), dir);
+  }
+
+  addSegment(segment: { name: string; dir: string }) {
+    return this.deps.queue.addSegment(this.id, this.job.token, segment);
+  }
+
+  paused(title: string | null, after: boolean, view?: RunView): void {
+    // AFS-205: the record changes both ways (paused, and going on after Step or Continue), so the
+    // pages stop saying "Paused before" once it goes on.
+    void this.deps.queue
+      .setPaused(this.id, this.job.token, title, after)
+      .catch(() => undefined)
+      .then(() => this.deps.hub?.publish(this.id, { kind: 'state' }));
+    // What the run did so far is in its record while it waits: a server that goes away leaves
+    // the run's page that much.
+    if (title && view) void this.deps.queue.saveView(this.id, view).catch(() => undefined);
+  }
+
+  keepControl(control: StepRecord['control']) {
+    return this.deps.queue.keepControl(this.id, control);
+  }
+
+  async stoppedBy() {
+    const login = (await this.deps.queue.get(this.id).catch(() => undefined))?.cancelledBy;
+    // AFS-185: by name, as the page says it, not by login.
+    return login ? await this.name(login) : undefined;
+  }
+
+  name(login: string) {
+    return this.deps.queue.personName(login).catch(() => login);
+  }
+
+  lastGate() {
+    return lastGate(this.deps.db, this.id);
+  }
+
+  async approvals() {
+    return approvalsOf(await gatesOf(this.deps.db, this.id));
+  }
+
+  async earlierEvents(): Promise<string[]> {
+    const before = await this.deps.queue.segments(this.id);
+    return Promise.all(
+      before.map((b) => readFile(join(b.dir, 'events.jsonl'), 'utf8').catch(() => '')),
+    );
+  }
+
+  release() {
+    return this.deps.queue.wait(this.id, this.job.token);
+  }
+
+  async wait(
+    gate: GateSpec,
+    whole: RunView,
+    control: StepRecord['control'] | undefined,
+    announce: () => void,
+  ) {
+    const { db, queue } = this.deps;
+    const { deadline, ...rest } = gate;
+    const opened = await openGate(db, {
+      ...rest,
+      run: this.id,
+      ...(deadline ? { deadline: new Date(deadline) } : {}),
+    });
+    const waiting: RunView = {
+      ...whole,
+      state: 'running',
+      approvals: approvalsOf(await gatesOf(db, this.id)),
+    };
+    await queue.saveView(this.id, waiting);
+    // AFS-177: what the driver said last goes on in the segment after the decision.
+    if (control) await queue.keepControl(this.id, control);
+    if (!(await queue.wait(this.id, this.job.token))) return { ok: false, view: waiting };
+    announce();
+    this.deps.hub?.publish(this.id, { kind: 'view', view: waiting });
+    // AFS-147: the run is not going here any more: its view is the record's from now on, so a
+    // stop while it waits (which writes the record) is what the canvas shows.
+    this.deps.hub?.ended(this.id);
+    this.deps.approvalWaiting?.(this.id, opened.id);
+    return { ok: true, view: waiting };
+  }
+
+  async finish(outcome: Outcome, error: string | undefined, ended: Date, view?: RunView) {
+    const r = this.job.run;
+    const done = await this.deps.queue.finish(this.id, this.job.token, outcome, error, ended, view);
+    this.deps.hub?.ended(this.id);
+    // AFS-37: from the run's first start (a run that waited for approval spans several).
+    const began = r.startedAt ? Date.parse(r.startedAt) : this.deps.handled;
+    this.deps.metrics?.runEnded(r.mode, outcome, (ended.getTime() - began) / 1000);
+    return done;
+  }
+
+  async close(): Promise<void> {
+    // AFS-116: the run's token ends with this turn (a run waiting for a person gets a new one).
+    await revokeRunTokens(this.deps.db, this.id).catch(() => undefined);
+    await new Promise<void>((resolve) => this.out.end(resolve));
+  }
+}

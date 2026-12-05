@@ -63,6 +63,7 @@ import { registerStreams } from './stream/routes';
 import type { Streamer } from './stream/streamer';
 import { type CertificateDeps, registerCertificate } from './tls/routes';
 import { webHandler } from './web';
+import type { WorkerJobs } from './workers/jobs';
 import { WorkerRegistry } from './workers/registry';
 import { registerWorkers } from './workers/routes';
 
@@ -123,6 +124,8 @@ export interface AppDeps {
   metricsToken?: string;
   /** AFS-328: the workers; without it, one on the database with this server's defaults. */
   workers?: WorkerRegistry;
+  /** AFS-331: the job protocol for remote workers; without it they are given no job. */
+  workerJobs?: WorkerJobs;
   /**
    * AFS-200: the settings saved in the pages, and their page. Settings that change at once are
    * read from `deps` where they are used (serve.ts gives getters), never copied here.
@@ -412,6 +415,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
           return deps.runs?.limits.maxRuns ?? 4;
         },
       }),
+    ...(deps.workerJobs ? { jobs: deps.workerJobs } : {}),
+    ...(deps.runs ? { queue: deps.runs } : {}),
   });
 
   app.get('/healthz', async () => ({ status: 'ok' }));

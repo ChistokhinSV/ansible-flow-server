@@ -192,8 +192,18 @@ for (const [name, config] of databases) {
       const j1 = await q.claim('w1', T0);
       const j2 = await q.claim('w1', T0);
       expect(await q.start(started?.id as string, j2?.token as string, at(5))).toBe(true);
-      expect(await q.expire(at(LEASE_MS - 1))).toEqual({ requeued: 0, lost: 0, cancelled: 0 });
-      expect(await q.expire(at(LEASE_MS))).toEqual({ requeued: 1, lost: 1, cancelled: 0 });
+      expect(await q.expire(at(LEASE_MS - 1))).toEqual({
+        requeued: 0,
+        lost: 0,
+        cancelled: 0,
+        outOfContact: 0,
+      });
+      expect(await q.expire(at(LEASE_MS))).toEqual({
+        requeued: 1,
+        lost: 1,
+        cancelled: 0,
+        outOfContact: 0,
+      });
       expect(await q.get(fresh?.id as string)).toMatchObject({ state: 'queued', attempts: 1 });
       expect((await q.get(fresh?.id as string))?.worker).toBeUndefined();
       const lost = await q.get(started?.id as string);
@@ -258,7 +268,12 @@ for (const [name, config] of databases) {
       const other = await q.claim('w2', at(20));
       expect(other?.run.id).toBe(notStarted?.id);
       await q.cancel(notStarted?.id as string, 'dana', at(21));
-      expect(await q.expire(at(20 + LEASE_MS))).toEqual({ requeued: 0, lost: 0, cancelled: 1 });
+      expect(await q.expire(at(20 + LEASE_MS))).toEqual({
+        requeued: 0,
+        lost: 0,
+        cancelled: 1,
+        outOfContact: 0,
+      });
       expect((await q.get(notStarted?.id as string))?.state).toBe('cancelled');
     });
 
@@ -295,7 +310,12 @@ for (const [name, config] of databases) {
       expect(await q.heartbeat(gate?.id as string, job?.token as string, at(14))).toEqual({
         ok: false,
       });
-      expect(await q.expire(at(10 * LEASE_MS))).toEqual({ requeued: 1, lost: 0, cancelled: 0 });
+      expect(await q.expire(at(10 * LEASE_MS))).toEqual({
+        requeued: 1,
+        lost: 0,
+        cancelled: 0,
+        outOfContact: 0,
+      });
       expect((await q.get(gate?.id as string))?.state).toBe('waiting');
 
       expect(await q.resume(gate?.id as string, at(20))).toBe(true);

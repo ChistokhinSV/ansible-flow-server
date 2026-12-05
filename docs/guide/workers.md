@@ -10,9 +10,9 @@ firewall that allows only outgoing HTTPS works.
 The server's own executor is the **built-in worker** `server`. It is always listed first, always
 online, and has `AFS_MAX_RUNS` slots. A server with no other worker behaves as before.
 
-> Remote workers do not take jobs yet: every run still goes to the built-in worker. Launch
-> configurations can already name workers and tags as their targets (see
-> [Where runs go](runs.md#where-runs-go)).
+Launch configurations name the workers and tags their runs go to (see
+[Where runs go](runs.md#where-runs-go)). Step-by-step and debug runs still go to the built-in
+worker only.
 
 ## Targets and the last resort
 
@@ -96,6 +96,73 @@ data folder. A registration not spent in time stops working: make another with
 
 The server keeps only hashes of both tokens and never writes either to its log or the audit log.
 
+## Run a worker
+
+On a machine with Docker (or Podman) that reaches the server over HTTPS:
+
+```sh
+docker run -d --name afs-worker --restart unless-stopped   -v /var/run/docker.sock:/var/run/docker.sock   -v afs-worker:/data   -e AFS_SERVER_URL=https://flows.example.com:8443   -e AFS_REGISTRATION_TOKEN=afsr_...   ghcr.io/chistokhinsv/ansible-flow-server:<version> worker
+```
+
+Use the server's version: a worker of another version takes no job (`update-needed`). Outside a
+container, `node dist/server.js worker` in the server's folder does the same, with the same settings.
+
+| Setting                  | Default       | What                                                                            |
+| ------------------------ | ------------- | ------------------------------------------------------------------------------- |
+| `AFS_SERVER_URL`         | (required)    | The server's address, `https://…` (plain `http://` only to `localhost`)         |
+| `AFS_REGISTRATION_TOKEN` | (first start) | The registration token, spent at the first start; not needed after              |
+| `AFS_SERVER_FINGERPRINT` |               | The server certificate's SHA-256, for a self-signed certificate                 |
+| `AFS_CA_FILE`            |               | A PEM bundle of private authorities, trusted besides the system's               |
+| `AFS_WORKER_DATA_DIR`    | `/data`       | Its state: the worker token, the snapshot cache, the spool                      |
+| `AFS_WORKER_CACHE_MB`    | `2048`        | Repository snapshots kept, newest used last out                                 |
+| `AFS_WORKER_SPOOL_MB`    | `500`         | Reports kept while the server cannot be reached                                 |
+| `AFS_CONTAINER_ENGINE`   | `auto`        | `docker`, `podman` or `auto`                                                    |
+| `AFS_ENGINE_DATA_DIR`    | auto-detected | The data folder as the engine's machine sees it, when the worker cannot find it |
+| `AFS_LOG_LEVEL`          | `info`        | `trace` to `fatal`                                                              |
+| `AFS_LOG_FORMAT`         | `text`        | `text` or `json`                                                                |
+
+How it works:
+
+- **Registration:** at its first start the worker spends the registration token and keeps its
+  worker token in `worker.json` in its data folder (mode 0600). The token is sent only to the
+  server it came from: a worker pointed at another address registers again.
+- **Jobs:** it takes a job only when it has a free slot, and holds none waiting. For each job it
+  fetches the files of the run's commit (no git, no git credential: snapshots are kept by commit),
+  then the job's secrets, once, then runs the flow in its own engine, in the run's image.
+- **Secrets** are never logged, never kept between jobs and never in the spool. The run's
+  credential files exist in `secrets-tmp/` of the data folder while the job runs (the engine must
+  be able to mount them) and are removed at its end, and at every start. To keep them off disk
+  altogether, mount a memory file system of the host there, for example
+  `-v /dev/shm/afs-worker:/data/secrets-tmp`. The server records each sending as
+  `run.secrets-sent`, with the credentials' names.
+- **Stop** reaches the worker at once; a revoke stops it (it exits, with code 3) and its started
+  runs are `lost`.
+- **Health:** in the image, the container's health check says whether the worker is going round
+  its heartbeat.
+
+### The server's certificate
+
+The worker checks the server's certificate against the system's authorities and `AFS_CA_FILE`.
+For a self-signed certificate, `AFS_SERVER_FINGERPRINT` (as the Workers page or
+`openssl x509 -noout -fingerprint -sha256` shows it, `sha256:4F:9A:…` or plain hex) also lets it
+through. The fingerprint adds trust; it never turns the check off. The heartbeat's answer names the
+fingerprint of the certificate in use, and the one before it for 7 days after a change; the worker
+keeps them. A worker pinned to a self-signed certificate that is replaced cannot reach the server
+until it is given the new fingerprint.
+
+### When the server cannot be reached
+
+- Jobs that started go on to their end; the worker takes no new job.
+- What they say (output, views, the end) is kept in the spool of the data folder, in order, and
+  sent when the server answers again. Past `AFS_WORKER_SPOOL_MB`, a job's output keeps its first
+  part and its last 10 MB, and says how many lines were left out; its end is always kept.
+- On the server, the run stays `running`, out of contact, until the worker reports again
+  (`run.out-of-contact` and `run.contact-back` in the audit log), or for the run timeout plus
+  15 minutes, after which it is `lost`.
+- A job that had not started when contact was lost goes back to the queue for any worker.
+- The spool lives as long as the worker's process: a worker restarted while out of contact cannot
+  send what it kept, and removes it.
+
 ## Worker tokens
 
 - A worker token reaches the worker's own routes and nothing else: no project, run, person or
@@ -138,4 +205,5 @@ its free disk space, version and engine.
 - [The audit log](audit.md) records `worker.register`, `worker.registered` (the worker's first
   start, with its version, engine and address), `worker.change` (old and new), `worker.drain`,
   `worker.resume`, `worker.revoke`, `worker.token-rotate` (by an administrator, or by the 30-day
-  schedule) and `worker.remove`.
+  schedule) and `worker.remove`; for runs on workers, `run.secrets-sent`, `run.out-of-contact` and
+  `run.contact-back`.

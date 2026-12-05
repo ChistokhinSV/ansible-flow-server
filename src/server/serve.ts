@@ -35,7 +35,7 @@ import { smtpForSending, webhookKey } from './notify/settings';
 import { Metrics } from './ops/metrics';
 import { Git } from './projects/git';
 import { ProjectSync } from './projects/sync';
-import { Executor } from './runs/executor';
+import { Executor, outputFileOf } from './runs/executor';
 import { RunHub } from './runs/hub';
 import { RunQueue } from './runs/queue';
 import { pruneRuns } from './runs/retention';
@@ -48,6 +48,7 @@ import { type Env, ServerSettings, type StartProbe } from './settings/settings';
 import { Streamer } from './stream/streamer';
 import { type CertificateInfo, certificateProblems, certificatesOf } from './tls/certificates';
 import { CertificateStore } from './tls/store';
+import { WorkerJobs } from './workers/jobs';
 import { WorkerRegistry } from './workers/registry';
 
 /** A certificate this close to its end is warned about, at start and once a day. */
@@ -355,6 +356,10 @@ export async function startServer(
         get queueWaitMinutes() {
           return config.queueWaitMinutes;
         },
+        // AFS-331: a worker out of contact has its runs this long (plus 15 minutes) at most.
+        get runTimeoutMinutes() {
+          return config.runTimeoutMinutes;
+        },
       },
     );
     // AFS-328: the workers; the built-in one has AFS_MAX_RUNS slots. AFS-330: read where used, so
@@ -363,6 +368,18 @@ export async function startServer(
       version: meta.version,
       get builtInSlots() {
         return config.maxRuns;
+      },
+      runTimeoutMinutes: () => config.runTimeoutMinutes,
+      // AFS-331 (ADR-0041 §1.4): a pinned worker may trust the certificate in use, and the one
+      // before it for 7 days after a switch, so a renewal does not cut it off.
+      fingerprints: () => {
+        if (config.tls !== 'on') return [];
+        const now = store.current();
+        if (!now) return [];
+        const since = store.inUseSince();
+        const before = store.previous();
+        const recent = since && Date.now() - since.getTime() < 7 * 24 * 3_600_000;
+        return [now.info.fingerprint, ...(before && recent ? [before.fingerprint] : [])];
       },
     });
     await workers.ensureBuiltIn();
@@ -452,7 +469,7 @@ export async function startServer(
       );
       void runs.expire().then(
         (n) => {
-          if (n.requeued || n.lost || n.cancelled)
+          if (n.requeued || n.lost || n.cancelled || n.outOfContact)
             log.warn(n, 'Runs whose worker stopped answering');
         },
         (e) => log.error({ err: e }, 'Looking for runs whose worker went away failed'),
@@ -510,11 +527,35 @@ export async function startServer(
       },
       key: masterKey,
     });
+    // AFS-331: the job protocol of remote workers: they claim from the same queue.
+    const workerJobs = new WorkerJobs({
+      db,
+      queue: runs,
+      git,
+      key: masterKey,
+      log,
+      dataDir: config.dataDir,
+      hub,
+      ...(metrics ? { metrics } : {}),
+      approvalWaiting: (run, gate) => notify.approvalWaiting(run, gate),
+      outputFile: (id) => outputFileOf(config.dataDir, id),
+      defaultImage: async () => (await serverDefault(database.db, config.eeImage)).image,
+      server: () => {
+        const url = config.runUrl ?? config.publicUrl;
+        if (!url) return undefined;
+        const selfSigned = config.tls === 'on' && !!store.current()?.info.selfSigned;
+        return { url, verifyTls: config.runVerifyTls ?? !selfSigned };
+      },
+      timeoutMinutes: () => config.runTimeoutMinutes,
+      recordInputs: () => config.runRecordInputs !== false,
+    });
+    workers.options.jobBeats = (worker, jobs) => workerJobs.beats(worker, jobs);
     app = buildApp({
       log,
       database,
       metrics,
       workers,
+      workerJobs,
       get metricsToken() {
         return config.metricsToken;
       },

@@ -261,6 +261,15 @@ export const READS = new Set([
   // AFS-328: a worker's heartbeat, every 15 s: kept on the worker's row, not in the log. The
   // token rotation it may carry is recorded (worker.token-rotate).
   'POST /api/v1/worker/heartbeat',
+  // AFS-331: the job protocol. The run keeps what its worker says (events, the record); what
+  // matters is audited by name: run.secrets-sent, run.out-of-contact, run.contact-back.
+  'POST /api/v1/worker/claim',
+  'POST /api/v1/worker/jobs/:id/secrets',
+  'POST /api/v1/worker/jobs/:id/start',
+  'POST /api/v1/worker/jobs/:id/segments',
+  'POST /api/v1/worker/jobs/:id/events',
+  'POST /api/v1/worker/jobs/:id/wait',
+  'POST /api/v1/worker/jobs/:id/finish',
 ]);
 
 const CHANGES = ['POST', 'PUT', 'PATCH', 'DELETE'];

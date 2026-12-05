@@ -52,6 +52,11 @@ named.
 
 The **In Settings** column says how each setting changes on the Settings page (below).
 
+A [worker](workers.md#run-a-worker) (`worker`) reads only its own settings: `AFS_SERVER_URL`,
+`AFS_REGISTRATION_TOKEN`, `AFS_SERVER_FINGERPRINT`, `AFS_CA_FILE`, `AFS_WORKER_DATA_DIR`,
+`AFS_WORKER_CACHE_MB`, `AFS_WORKER_SPOOL_MB`, `AFS_CONTAINER_ENGINE`, `AFS_ENGINE_DATA_DIR`, and the
+log settings.
+
 ## The Settings page
 
 Administrators find every setting under **Govern › Settings** (`/admin/settings`; the old

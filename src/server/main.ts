@@ -3,6 +3,7 @@
 //   node dist/server.js check <flows>   read flow files and say what they are (no server)
 //   node dist/server.js cert <command>  the server's certificate (tls/cli.ts)
 //   node dist/server.js user <command>  the people who sign in (auth/cli.ts)
+//   node dist/server.js worker          a worker of another server (worker/agent.ts, AFS-331)
 import { existsSync, readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { auditCommand, changes } from './audit/cli';
@@ -17,6 +18,8 @@ import { opsCommand } from './ops/cli';
 import { secretsCommand } from './secrets/cli';
 import { type RunningServer, startServer } from './serve';
 import { certCommand } from './tls/cli';
+import { EXIT_REFUSED, WorkerAgent } from './worker/agent';
+import { loadWorkerConfig, WorkerConfigError } from './worker/config';
 
 /** How long a shutdown may take before the process ends anyway. */
 const SHUTDOWN_MS = 15_000;
@@ -133,8 +136,47 @@ async function audited(config: Config, command: string, args: string[]): Promise
   }
 }
 
+/**
+ * AFS-331: `worker`: runs jobs of the server at AFS_SERVER_URL. It has no database and no settings
+ * of the server's: only its own environment (worker/config.ts).
+ */
+async function worker(): Promise<void> {
+  const envFile = process.env.AFS_ENV_FILE ?? '.env';
+  if (existsSync(envFile)) process.loadEnvFile(envFile);
+  let config: ReturnType<typeof loadWorkerConfig>;
+  try {
+    config = loadWorkerConfig();
+  } catch (e) {
+    console.error(e instanceof WorkerConfigError ? e.message : e);
+    process.exitCode = 2;
+    return;
+  }
+  const log = createLogger(config.log, { role: 'worker' });
+  const agent = new WorkerAgent(config, log);
+  try {
+    await agent.start();
+  } catch (e) {
+    log.fatal({ err: e }, 'The worker could not start');
+    await agent.stop(0).catch(() => undefined);
+    process.exitCode = 1;
+    return;
+  }
+  const stop = (signal: string) => {
+    log.info({ signal }, 'The worker stops');
+    const timer = setTimeout(() => process.exit(1), SHUTDOWN_MS);
+    timer.unref();
+    void agent.stop();
+  };
+  process.on('SIGINT', () => stop('SIGINT'));
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  const code = await agent.done;
+  process.exitCode = code;
+  if (code === EXIT_REFUSED) process.exit(code);
+}
+
 const [command, ...rest] = process.argv.slice(2);
 if (command === 'check') process.exitCode = checkFlows(rest);
+else if (command === 'worker') await worker();
 else if (
   command === undefined ||
   command === 'cert' ||
@@ -156,7 +198,7 @@ else if (
   }
 } else {
   console.error(
-    `Unknown command "${command}". Use no command to start the server, or: check <flow files>, cert <command>, user <command>, secrets <command>, backup <file>, restore <file>`,
+    `Unknown command "${command}". Use no command to start the server, or: worker, check <flow files>, cert <command>, user <command>, secrets <command>, backup <file>, restore <file>`,
   );
   process.exitCode = 2;
 }
