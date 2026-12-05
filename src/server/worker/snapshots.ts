@@ -1,0 +1,123 @@
+// AFS-331 (ADR-0041 §1.5): a worker's copies of the repositories it runs. The server sends the
+// files of a commit (`git archive`, tar.gz); the worker keeps each commit's archive, newest used
+// last out, up to AFS_WORKER_CACHE_MB, and unpacks it into a folder of the run's own, removed
+// when the job is over (the flow's code is generated into it).
+import { mkdir, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
+import { join } from 'node:path';
+import * as tar from 'tar';
+import type { Workdir } from '../runs/workdir';
+
+const SAFE = /^[A-Za-z0-9._-]{1,128}$/;
+
+export class Snapshots {
+  private readonly cacheDir: string;
+  private readonly workDir: string;
+  /** Archives being fetched now: two jobs of one commit fetch it once. */
+  private readonly fetching = new Map<string, Promise<string>>();
+  /** Archives a job is unpacking now: never removed under it. */
+  private readonly inUse = new Map<string, number>();
+
+  constructor(
+    dataDir: string,
+    private readonly maxBytes: number,
+  ) {
+    this.cacheDir = join(dataDir, 'snapshots');
+    this.workDir = join(dataDir, 'work');
+  }
+
+  /** Removes the run folders a stopped worker left, and archives half fetched. */
+  async sweep(): Promise<void> {
+    await rm(this.workDir, { recursive: true, force: true });
+    await mkdir(this.workDir, { recursive: true, mode: 0o700 });
+    await mkdir(this.cacheDir, { recursive: true, mode: 0o700 });
+    for (const name of await readdir(this.cacheDir).catch(() => []))
+      if (name.endsWith('.part')) await rm(join(this.cacheDir, name), { force: true });
+  }
+
+  /**
+   * The commit's files in a folder of the run's own. `fetch` writes the archive into the file it
+   * is given (the server's snapshot route); it is called only when the cache has no copy.
+   */
+  async workdir(
+    project: string,
+    commit: string,
+    runId: string,
+    fetch: (file: string) => Promise<void>,
+  ): Promise<Workdir> {
+    const key = `${project}-${commit}`;
+    if (!SAFE.test(key) || !SAFE.test(runId)) throw new Error('Not a project, commit or run id');
+    const archive = await this.archive(key, fetch);
+    this.inUse.set(key, (this.inUse.get(key) ?? 0) + 1);
+    const dir = join(this.workDir, `run-${runId}`);
+    try {
+      await rm(dir, { recursive: true, force: true });
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      // Paths are kept inside the folder (no absolute paths, no `..`), as for a backup.
+      await tar.extract({ file: archive, cwd: dir, strict: true, preservePaths: false } as never);
+    } catch (e) {
+      await rm(dir, { recursive: true, force: true });
+      throw e;
+    } finally {
+      const n = (this.inUse.get(key) ?? 1) - 1;
+      if (n > 0) this.inUse.set(key, n);
+      else this.inUse.delete(key);
+    }
+    return { dir, release: () => rm(dir, { recursive: true, force: true }) };
+  }
+
+  private async archive(key: string, fetch: (file: string) => Promise<void>): Promise<string> {
+    const file = join(this.cacheDir, `${key}.tar.gz`);
+    const kept = await stat(file).catch(() => undefined);
+    if (kept) {
+      // Used now: the last to go.
+      const now = new Date();
+      await utimes(file, now, now).catch(() => undefined);
+      return file;
+    }
+    const going = this.fetching.get(key);
+    if (going) return going;
+    const work = (async () => {
+      const part = `${file}.${process.pid}.${Date.now()}.part`;
+      try {
+        await mkdir(this.cacheDir, { recursive: true, mode: 0o700 });
+        await fetch(part);
+        await rename(part, file);
+      } finally {
+        await rm(part, { force: true });
+      }
+      await this.trim(key);
+      return file;
+    })();
+    this.fetching.set(key, work);
+    try {
+      return await work;
+    } finally {
+      this.fetching.delete(key);
+    }
+  }
+
+  /** Oldest used out, until the cache is within its size (the one just fetched stays). */
+  private async trim(keep: string): Promise<void> {
+    const names = (await readdir(this.cacheDir).catch(() => [])).filter((n) =>
+      n.endsWith('.tar.gz'),
+    );
+    const files = (
+      await Promise.all(
+        names.map(async (name) => {
+          const s = await stat(join(this.cacheDir, name)).catch(() => undefined);
+          return s ? { name, size: s.size, used: s.mtimeMs } : undefined;
+        }),
+      )
+    )
+      .filter((f) => f !== undefined)
+      .sort((a, b) => a.used - b.used);
+    let total = files.reduce((n, f) => n + f.size, 0);
+    for (const f of files) {
+      if (total <= this.maxBytes) break;
+      const key = f.name.slice(0, -'.tar.gz'.length);
+      if (key === keep || this.inUse.has(key)) continue;
+      await rm(join(this.cacheDir, f.name), { force: true });
+      total -= f.size;
+    }
+  }
+}

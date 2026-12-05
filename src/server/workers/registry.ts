@@ -5,8 +5,8 @@
 // (`afsw_`) is given to the worker when it spends its registration, and a new one comes in a
 // heartbeat's answer every 30 days (the old one keeps working for 10 minutes).
 //
-// No job is given to a worker yet: claiming by tags, workspaces and slots comes with the queue's
-// ticket, the job protocol after it.
+// Jobs go to workers through the queue (runs/queue.ts) and the job protocol (workers/jobs.ts,
+// AFS-331): a heartbeat keeps every lease the worker holds, in one call.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Kysely } from 'kysely';
 import type { Schema, WorkerTable } from '../db/schema';
@@ -82,8 +82,21 @@ export interface HeartbeatAnswer {
   token?: string;
   /** The server's version: a worker of another takes no job (update needed). */
   serverVersion: string;
-  settings: { heartbeatSec: number; leaseSec: number };
+  /** AFS-331: the jobs it may run at once (its slots, as set on its page). */
+  slots: number;
+  /**
+   * AFS-331 (ADR-0041 §1.4): the fingerprints of the server's certificates a pinned worker may
+   * trust: the one in use, and the one before it for 7 days after a change.
+   */
+  fingerprints?: string[];
+  settings: { heartbeatSec: number; leaseSec: number; runTimeoutMinutes?: number };
 }
+
+/** AFS-331: what the heartbeat answers per job, from the queue. */
+export type JobBeats = (
+  worker: { id: string; name: string },
+  jobs: { id: string; token: string }[],
+) => Promise<{ id: string; ok: boolean; cancel: boolean }[]>;
 
 /** Why a heartbeat carried a new token, for the audit log. */
 export type Rotation = 'schedule' | 'asked' | 'again';
@@ -102,6 +115,12 @@ export interface RegistryOptions {
   version: string;
   /** The built-in worker's slots (AFS_MAX_RUNS). */
   builtInSlots: number;
+  /** AFS-331: keeps the leases a heartbeat names (the queue); without it none holds. */
+  jobBeats?: JobBeats;
+  /** AFS-331: the certificate fingerprints a pinned worker may trust now. */
+  fingerprints?: () => string[];
+  /** AFS-331: the run timeout workers enforce themselves (AFS_RUN_TIMEOUT_MINUTES). */
+  runTimeoutMinutes?: () => number;
 }
 
 export class WorkerRegistry {
@@ -523,11 +542,18 @@ export class WorkerRegistry {
   }
 
   /**
-   * The runs a revoke would lose. None yet: workers take no job until the queue gives them one
-   * (the queue's ticket fills this in).
+   * AFS-331: the runs a worker holds now (claimed or started, in contact or not): what a revoke
+   * would lose (the started ones) or give back to the queue.
    */
-  async heldRuns(_id: string): Promise<{ id: string; number: number; flow: string }[]> {
-    return [];
+  async heldRuns(id: string): Promise<{ id: string; number: number; flow: string }[]> {
+    const rows = await this.db
+      .selectFrom('run')
+      .select(['id', 'number', 'flow_name'])
+      .where('state', '=', 'running')
+      .where('worker_id', '=', id)
+      .orderBy('created_at')
+      .execute();
+    return rows.map((r) => ({ id: r.id, number: r.number, flow: r.flow_name }));
   }
 
   /** Its token stops working at once (the one before a rotation too), and its registrations. */
@@ -720,14 +746,25 @@ export class WorkerRegistry {
       }
     }
     await this.db.updateTable('worker').set(set).where('id', '=', row.id).execute();
+    const named = report.jobs ?? [];
+    const jobs = this.options.jobBeats
+      ? await this.options.jobBeats({ id: row.id, name: row.name }, named)
+      : named.map((j) => ({ id: j.id, ok: false, cancel: false }));
+    const fingerprints = this.options.fingerprints?.() ?? [];
+    const timeout = this.options.runTimeoutMinutes?.();
     return {
       answer: {
         drain: row.state === 'draining',
-        // No job is leased to a worker yet: none it names holds.
-        jobs: (report.jobs ?? []).map((j) => ({ id: j.id, ok: false, cancel: false })),
+        jobs,
         ...(token ? { token } : {}),
         serverVersion: this.options.version,
-        settings: { heartbeatSec: HEARTBEAT_SEC, leaseSec: LEASE_MS / 1000 },
+        slots: this.slotsOf(row),
+        ...(fingerprints.length ? { fingerprints } : {}),
+        settings: {
+          heartbeatSec: HEARTBEAT_SEC,
+          leaseSec: LEASE_MS / 1000,
+          ...(timeout ? { runTimeoutMinutes: timeout } : {}),
+        },
       },
       ...(rotated ? { rotated } : {}),
     };

@@ -136,6 +136,19 @@ export async function registrySignIn(
   return undefined;
 }
 
+/** AFS-331: the registry sign-in among credentials already read (as `registrySignIn` finds it). */
+export function signInOf(revealed: Revealed[]): RegistrySignIn | undefined {
+  for (const c of revealed)
+    if (c.kind === 'registry' && c.fields.host && c.fields.username && c.secret.password)
+      return {
+        name: c.name,
+        host: c.fields.host,
+        username: c.fields.username,
+        password: c.secret.password,
+      };
+  return undefined;
+}
+
 /**
  * AFS-67: the variables of a run's `env` credentials, for reading its inventory (a dynamic source
  * may need a token): `-e NAME` options, the values in the engine's own environment.
@@ -175,6 +188,44 @@ export async function runCredentials(
    */
   resolver?: SecretResolver,
 ): Promise<RunCredentials> {
+  return credentialsFor(
+    await revealAll(db, key, ids, resolver),
+    secretsDir,
+    owner,
+    resolver?.hidden() ?? [],
+  );
+}
+
+/**
+ * AFS-331: a run's credentials read in full, in their order (a remote worker gets these in a
+ * job's secrets answer, and makes its container's files from them with `credentialsFor`).
+ */
+export async function revealAll(
+  db: Kysely<Schema>,
+  key: MasterKey,
+  ids: string[],
+  resolver?: SecretResolver,
+): Promise<Revealed[]> {
+  const revealed: Revealed[] = [];
+  for (const id of ids) {
+    const credential = await reveal(db, key, id, resolver);
+    if (!credential) throw new CredentialProblem('A credential of the run is gone');
+    revealed.push(credential);
+  }
+  return revealed;
+}
+
+/**
+ * Makes read credentials what a run's container needs: on the server for its own runs, and on a
+ * remote worker from a job's secrets answer (AFS-331). `external`: the values read from secret
+ * providers (each value inside a JSON one too), masked by the engine as "external".
+ */
+export async function credentialsFor(
+  revealed: Revealed[],
+  secretsDir: string,
+  owner: { uid: number; gid: number } | undefined,
+  external: string[],
+): Promise<RunCredentials> {
   const result: RunCredentials = {
     vars: {},
     options: [],
@@ -184,12 +235,6 @@ export async function runCredentials(
     notes: [],
     cleanup: async () => undefined,
   };
-  const revealed: Revealed[] = [];
-  for (const id of ids) {
-    const credential = await reveal(db, key, id, resolver);
-    if (!credential) throw new CredentialProblem('A credential of the run is gone');
-    revealed.push(credential);
-  }
   const secret = (value: string | undefined) => {
     if (value) result.secrets.push(value);
     return value;
@@ -275,7 +320,6 @@ export async function runCredentials(
   // of their own in the run's credential folder, named by AFD_EXTERNAL_SECRETS_FILE: the engine
   // masks them as "external" in every event. Not AFD_SECRETS_FILE, which is also given to Ansible
   // as extra variables.
-  const external = resolver?.hidden() ?? [];
   if (external.length) {
     await mkdir(secretsDir, { recursive: true, mode: 0o700 });
     await chmod(secretsDir, 0o700);

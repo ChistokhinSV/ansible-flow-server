@@ -50,6 +50,8 @@ EXPOSE 8443
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
   CMD ["node", "healthcheck.mjs"]
 
+# No command starts the server. `worker` starts a worker of another server instead (AFS-331):
+# AFS_SERVER_URL and AFS_REGISTRATION_TOKEN, its state in /data, the engine's socket mounted.
 ENTRYPOINT ["node", "dist/server.js"]
 
 LABEL org.opencontainers.image.title="Ansible Flow Server" \

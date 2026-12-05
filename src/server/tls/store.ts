@@ -188,6 +188,17 @@ export class CertificateStore {
     return this.read('certificate.pem');
   }
 
+  /** AFS-331: when the pair in use was put in use (undefined when not known). */
+  inUseSince(): Date | undefined {
+    try {
+      const at = (JSON.parse(this.read('state.json') ?? '{}') as { at?: string }).at;
+      const when = at ? new Date(at) : undefined;
+      return when && !Number.isNaN(when.getTime()) ? when : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** The pair that was in use before the current one, if it is kept. */
   previous(): CertificateInfo | undefined {
     const certificate = this.read('previous-certificate.pem');
