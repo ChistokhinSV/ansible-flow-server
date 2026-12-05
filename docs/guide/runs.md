@@ -29,16 +29,40 @@ the project's **Overview** (**Add a launch configuration**).
 
 ### Where runs go
 
-Through the API (`targets` when creating or changing a configuration), a configuration names a
-**main target** and up to four **fallbacks**. Each target is one [worker](workers.md) (by name) or a
-set of worker tags (any worker that has all of them). A fallback says when it is used: when the
-target before it is `offline` (the default), `busy`, `draining` or `update-needed` for its wait
-(`waitMinutes`, 5 unless set) without a break.
+A configuration's **Settings** say where its runs go, under **Where runs go**, beside the image:
+
+| #   | Target                           | When the one before is | For    |
+| --- | -------------------------------- | ---------------------- | ------ |
+| 1   | Worker `fw-01` (main)            | first                  |        |
+| 2   | Tags `site-a`: fw-01, sw-edge-01 | offline, busy          | 5 min  |
+| 3   | Worker `sw-edge-02`              | offline                | 10 min |
+| ∞   | Last resort: `server`            | offline (the server's) | 5 min  |
+
+- The **main target**, then up to four **fallbacks** (**+ Add fallback**). Each is a **Worker**
+  (its name, offered from the workers that may run the workspace) or **Tags** (Enter or a comma adds
+  a tag, Backspace in the empty box removes the last; every worker with all of them).
+- Under each target the page names the workers it matches now. A target no registered worker
+  matches (a typo, a worker not registered yet) is said in a warning; it can still be saved.
+- A fallback says **when** the target before it is `offline` (the default), `busy`, `draining` or
+  `update needed`, and **for** how many minutes without a break (5 unless set, 0 to 1440). **↑**
+  moves a target up (the conditions stay with their place); **×** removes one. With no target
+  left, runs go to the server's **default worker tags**.
+- The server's **last resort** ends the list, with its condition and wait from
+  [Settings](configuration.md); **No last resort** turns it off: runs no target takes only wait,
+  then fail after the queue wait.
+- A line under the rows says it all in words: "Runs go to fw-01. If it is offline or busy for 5
+  minutes: a worker tagged `site-a`. Last: server, if the one before is offline for 5 minutes."
+  **Workers for network** lists the workers that may run the workspace, their tags and how many
+  slots they have free. The lists need `rw` on the workspace; without it, a worker is typed by name.
+- The launch form's **What will run** says the same under **Where**, and people who may not change
+  the settings read it under **Where runs go**.
+
+Through the API, `targets` when creating or changing a configuration:
 
 ```json
 {
   "targets": [
-    { "tags": ["dc-east"] },
+    { "tags": ["site-a"] },
     { "worker": "sw-edge-01", "when": ["offline", "busy"], "waitMinutes": 10 }
   ]
 }
@@ -53,8 +77,6 @@ target before it is `offline` (the default), `busy`, `draining` or `update-neede
   that may run the workspace.
 - `GET /api/v1/worker-targets?workspace=<key>` (`rw` on the workspace) lists the workers and tags
   to choose from, with the default tags and the last resort.
-
-> The launch configuration's page does not show targets yet: set them through the API.
 
 ### Launching a run
 
@@ -84,8 +106,13 @@ Open a launch configuration's **Launch** tab (or click **Run** directly on a flo
 Queued runs execute up to `AFS_MAX_RUNS` (default `4`) on the server's built-in worker and
 `AFS_MAX_RUNS_PER_PROJECT` (`1`) per project.
 
-`GET /api/v1/queue` lists the queued runs you may see, oldest first, with their targets, the one
-reached, and why each waits, such as:
+**Runs › Queue** (`/runs/queue`) lists the queued runs you may see, oldest first: the run and its
+mode, the flow and configuration with who launched it, **Where it may go** (its targets in order,
+the one it reached underlined, those not reached yet greyed), how long it **waits**, and **Why it
+waits** in one line. **Stop** is there for who may stop the run (operator on its flow). Above the
+list, administrators see each worker with its free slots as boxes ("2 free", "full", "offline",
+"update needed"). The page reads the queue again every 10 seconds. `GET /api/v1/queue` gives the
+same, with why each waits, such as:
 
 - `dc-east-1 is offline; moves to server in 3 minutes if it stays offline`
 - `waiting for a slot: dc-east-1 runs 2 of 2`
@@ -94,7 +121,12 @@ reached, and why each waits, such as:
 
 Administrators also get each worker's slots in use and free. A run records the worker it ran on
 (`ranOn`) and each move to a fallback (`moves`); the [audit log](audit.md) records the moves as
-`run.fallback`. Once a remote worker is registered, a run no target took within the queue wait
+`run.fallback`, and a launch's entry (`run.launch`) records its targets with their conditions and
+waits. A run's **What ran** says **Where it may go** (the target it reached underlined, and when),
+**Why it waits** while it is queued, each move ("Moved to `site-a` at 21:43: fw-01 was busy for 5
+minutes") and **Ran on** (the worker, and the tags it was taken for). A run of a configuration that
+names no targets says only where it ran. The MCP tool `run_status` says why a queued run waits
+(`waits`) and the worker a run ran on (`worker`). Once a remote worker is registered, a run no target took within the queue wait
 (`AFS_QUEUE_WAIT_MINUTES`, 60 minutes) fails, naming the targets and how each stood.
 
 | State                              | Meaning                                                                                                                              |

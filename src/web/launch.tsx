@@ -34,6 +34,7 @@ import { noHostWhy } from './noHost';
 import { Link, navigate, useUnsaved } from './router';
 import { ModeBadge, OlderRuns, RunList, RunWords, useRunPages } from './runs';
 import { SchedulesSection } from './schedules';
+import { draftsOf, inputsOf, TargetsEditor, useTargetChoices, WhereWords } from './targets';
 import {
   ago,
   Breadcrumb,
@@ -833,6 +834,15 @@ function WillRun({
         </dd>
         <dt>Credentials</dt>
         <dd>{credentials.length ? credentials.join(', ') : 'none'}</dd>
+        {/* AFS-337 (ADR-0041 §2): the launch form says where the run will go. */}
+        {(c.targets?.length || c.lastResort === 'none') && (
+          <>
+            <dt>Where</dt>
+            <dd data-will-where>
+              <WhereWords targets={c.targets} noLastResort={c.lastResort === 'none'} />
+            </dd>
+          </>
+        )}
         <dt>Approvals</dt>
         <dd data-will-approvals>
           {!approvals.length
@@ -931,6 +941,11 @@ function SettingsFacts({
       )}
       <dt>Image</dt>
       <dd>{c.eeImage ? <code>{c.eeImage}</code> : "the server's default"}</dd>
+      {/* AFS-337: where its runs go. */}
+      <dt>Where runs go</dt>
+      <dd data-where>
+        <WhereWords targets={c.targets} noLastResort={c.lastResort === 'none'} />
+      </dd>
       {c.limit && (
         <>
           <dt>Limit</dt>
@@ -2091,9 +2106,13 @@ function ConfigForm({
   }>();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  // AFS-337: where its runs go: the targets as rows, and the last resort or none.
+  const [targets, setTargets] = useState(() => draftsOf(existing?.targets));
+  const [noResort, setNoResort] = useState(existing?.lastResort === 'none');
+  const choices = useTargetChoices(workspace);
   // AFS-150: what the form holds now against what was saved (or first shown): leaving with a
   // difference asks first, on the Settings tab of a configuration as on a new one.
-  const holds = JSON.stringify([input, tellWhen, tellTo]);
+  const holds = JSON.stringify([input, tellWhen, tellTo, targets, noResort]);
   const [kept, setKept] = useState(holds);
   const release = useUnsaved(holds !== kept);
   // AFS-208: without an ansible.cfg nothing names the inventory: a new configuration starts with
@@ -2110,7 +2129,7 @@ function ConfigForm({
     const next = { ...input, inventory: onlyInventory };
     setInput(next);
     // Not typed by anyone: leaving the form does not ask about it.
-    if (holds === kept) setKept(JSON.stringify([next, tellWhen, tellTo]));
+    if (holds === kept) setKept(JSON.stringify([next, tellWhen, tellTo, targets, noResort]));
   }, [onlyInventory]);
   // AFS-94: the image is asked for only when "an image by name" is what runs get.
   const [byImage, setByImage] = useState(!existing?.environment && !!existing?.eeImage);
@@ -2131,7 +2150,7 @@ function ConfigForm({
     setInput(next);
     setByImage(!sameAs.environment && !!sameAs.eeImage);
     setSame(sameAs);
-    setKept(JSON.stringify([next, tellWhen, tellTo]));
+    setKept(JSON.stringify([next, tellWhen, tellTo, targets, noResort]));
   }, [sameAs]);
   const startEmpty = () => {
     const next = {
@@ -2144,7 +2163,7 @@ function ConfigForm({
     setInput(next);
     setByImage(false);
     setSame(undefined);
-    setKept(JSON.stringify([next, tellWhen, tellTo]));
+    setKept(JSON.stringify([next, tellWhen, tellTo, targets, noResort]));
   };
   const set = (key: keyof LaunchConfigInput, value: unknown) => {
     setSaved(false);
@@ -2188,6 +2207,8 @@ function ConfigForm({
           .filter(Boolean);
         return tellWhen && to.length ? { when: tellWhen, to } : null;
       })(),
+      targets: inputsOf(targets),
+      lastResort: noResort ? 'none' : null,
     };
     try {
       const done = existing
@@ -2222,6 +2243,8 @@ function ConfigForm({
       'limit',
       'credentials',
       'notify',
+      'targets',
+      'lastResort',
     ].includes(problem.field)
       ? problem.message
       : undefined;
@@ -2464,6 +2487,19 @@ function ConfigForm({
           </Labelled>
         )}
       </div>
+      <TargetsEditor
+        drafts={targets}
+        noLastResort={noResort}
+        choices={choices.data}
+        workspace={workspace}
+        problem={at('targets') ?? at('lastResort')}
+        onChange={(drafts, none) => {
+          setSaved(false);
+          setTargets(drafts);
+          setNoResort(none);
+          setProblem((p) => (p?.field === 'targets' || p?.field === 'lastResort' ? undefined : p));
+        }}
+      />
       <fieldset className="choices grid" aria-describedby="credentials-hint">
         <legend>Credentials the run gets</legend>
         <Loading state={credentials} />

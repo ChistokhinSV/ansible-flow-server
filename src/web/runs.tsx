@@ -31,6 +31,7 @@ import { Link, navigate, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
 import { RunStepBar } from './stepBar';
+import { RunsTabs, RunWhereFacts } from './targets';
 import type { ThemeChoice } from './theme';
 import {
   ago,
@@ -602,6 +603,8 @@ export function RunsPage({ me }: { me: User }) {
           </Link>
         )}
       </PageHead>
+      {/* AFS-337: every run, and the queue with why each run waits. */}
+      {!nowhere && <RunsTabs current="" />}
       {nowhere && actionRuns && (
         <p className="empty">
           The runs you started of an action are on <Link to="/actions">Actions</Link>: each action's
@@ -1871,6 +1874,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           </dd>
           <dt>Credentials</dt>
           <dd>{(run.credentialNames ?? run.credentials).join(', ') || 'none'}</dd>
+          {/* AFS-337 (ADR-0041 §2): where it may go, why it waits, its moves, its worker. */}
+          <RunWhereFacts run={run} />
         </dl>
         {/* AFS-147: the inputs it ran with (secret ones as ***): what Run again reuses. */}
         <h3>Inputs</h3>

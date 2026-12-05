@@ -53,6 +53,7 @@ import { SecretProvidersPage } from './secretProviders';
 import { SettingsPage } from './settingsPage';
 import { SignInPage } from './signin';
 import { StreamsPage } from './streams';
+import { QueuePage } from './targets';
 import { applyTheme, nextTheme, storedTheme, type ThemeChoice } from './theme';
 import { BarSlot, Icon, type IconName, keepFold, keptFold, useFocusLanding, useLoad } from './ui';
 import { WorkerPage, WorkersPage } from './workers';
@@ -119,6 +120,8 @@ function Page({
   if (linked?.id) return <ActionLinkPage id={linked.id} />;
   if (path === '/workspaces') return <Workspaces me={me} />;
   if (path === '/runs') return <RunsPage me={me} />;
+  // AFS-337: Runs › Queue (before /runs/:id: no run has the id "queue").
+  if (path === '/runs/queue') return <QueuePage />;
   const one = match('/runs/:id', path);
   if (one?.id) return <RunPage id={one.id} me={me} theme={theme} />;
   if (path === '/account') return <Account me={me} tab="profile" />;
@@ -1205,7 +1208,7 @@ export function App() {
   const kind =
     /\/flow\//.test(path) || path === '/docs/api'
       ? 'page wide'
-      : match('/runs/:id', path)
+      : match('/runs/:id', path) && path !== '/runs/queue'
         ? 'page run'
         : match('/w/:workspace/:project/files', path) ||
             match('/w/:workspace/:project/inventory', path)

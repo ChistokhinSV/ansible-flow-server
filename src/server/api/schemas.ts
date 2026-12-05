@@ -1985,7 +1985,7 @@ export const ANSWERS = {
             reason: { ...str, description: 'Why it waits, in words' },
             waitingSince: time,
           },
-          {},
+          { mayStop: { ...bool, description: 'Whether you may stop it' } },
         ),
       ),
     },
