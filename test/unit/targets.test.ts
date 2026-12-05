@@ -668,6 +668,48 @@ describe.skipIf(!databases[0]?.[1])('targets over HTTP', () => {
     });
   });
 
+  // AFS-337: Stop is offered on the queue page to who may stop a run; the launch's audit entry
+  // says where the run may go.
+  it('says who may stop a queued run, and audits a launch with its targets', async () => {
+    const made = await call('POST', `/api/v1/projects/${project.id}/launch-configs`, admin, {
+      name: 'Audited',
+      flowFile: 'ping.flow.yaml',
+      inputs: { devices: ['fw-01'] },
+      targets: [{ worker: 'dc-east-1' }, { tags: ['site-a'], when: ['busy'], waitMinutes: 10 }],
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const launched = await call(
+      'POST',
+      `/api/v1/launch-configs/${made.json().id}/launch`,
+      admin,
+      {},
+    );
+    expect(launched.statusCode, launched.body).toBe(201);
+    const entry = (await listAudit(db(), { action: 'run.launch' })).entries.find(
+      (e) => e.object?.id === launched.json().id,
+    );
+    expect(entry?.detail).toMatchObject({
+      targets:
+        'dc-east-1; `site-a` if busy for 10 minutes; server (last resort) if offline for 5 minutes',
+    });
+    const mine = (who: string) =>
+      call('GET', '/api/v1/queue', who).then((r) =>
+        r.json().runs.find((q: { run: { id: string } }) => q.run.id === launched.json().id),
+      );
+    expect(await mine(member)).toMatchObject({ mayStop: true });
+    expect(await mine(admin)).toMatchObject({ mayStop: true });
+    await createUser(db(), { login: 'kai', name: 'kai', password: PASSWORD, admin: false });
+    await grant(db(), 'net', 'kai', 'ro');
+    const reader = await app.inject({
+      method: 'POST',
+      url: '/api/v1/session',
+      payload: { login: 'kai', password: PASSWORD },
+    });
+    const kai =
+      /afs_session=[^;]*/.exec([reader.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
+    expect(await mine(kai)).toMatchObject({ mayStop: false });
+  });
+
   it('lists the workers and tags a configuration may name, to rw on the workspace', async () => {
     expect((await call('GET', '/api/v1/worker-targets?workspace=net', member)).statusCode).toBe(
       403,

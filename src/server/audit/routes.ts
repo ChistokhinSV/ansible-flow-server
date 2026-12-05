@@ -9,6 +9,7 @@ import { administrator } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { viaMcp } from '../mcp/mark';
 import { titleOf } from '../projects/historyRoutes';
+import { type RunTarget, targetsWords } from '../runs/targets';
 import { auditRefs } from './refs';
 import {
   type AuditEntry,
@@ -790,6 +791,10 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
       (answer.mode === 'real' || answer.mode === 'check')
     )
       detail.mode = answer.mode;
+    // AFS-337 (ADR-0041 §6): where the run may go, as launched: each target with its condition
+    // and wait, and the last resort, in the words the pages use.
+    if (spec.action === 'run.launch' && Array.isArray(answer.workerTargets))
+      detail.targets = targetsWords(answer.workerTargets as RunTarget[]);
     // AFS-28: the decision is one of two words, and the approval is named by its node.
     if (spec.action === 'approval.decide') {
       const said = request.body as { decision?: unknown; comment?: unknown } | undefined;

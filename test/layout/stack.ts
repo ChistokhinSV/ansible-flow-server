@@ -505,6 +505,18 @@ async function seed(
     name: 'platform-network-automation-eastern-datacenter-edge-switches',
     tags: ['site-c'],
   });
+  // AFS-337: where runs go: the hello configuration names fw-01, then a pool tagged site-b when
+  // it is offline or busy for 10 minutes, then a long tag no worker has yet (a warning on its
+  // Settings); a run of it waits in the queue, saying why.
+  const placed = await call('PATCH', `/launch-configs/${config.id}`, {
+    targets: [
+      { worker: 'fw-01' },
+      { tags: ['site-b', 'zone-edge-east'], when: ['offline', 'busy'], waitMinutes: 10 },
+      { tags: ['platform-network-automation-eastern-dc'], when: ['offline'], waitMinutes: 1440 },
+    ],
+  });
+  if (!placed.targets) throw new Error('The configuration kept no targets');
+  const targeted = await call('POST', `/launch-configs/${config.id}/launch`, {});
   const actionRun = await call('POST', `/actions/${edgeConfig.id}/run`, {
     inputs: { devices: 'sw-edge-01', site: 'Berlin' },
   });
@@ -580,6 +592,10 @@ async function seed(
     worker: `/admin/workers/${fwWorker}`,
     workerWaiting: `/admin/workers/${waiting.worker.id}`,
     workerBuiltIn: '/admin/workers/server',
+    // AFS-337: Runs › Queue, and a queued run of a configuration with targets (its Settings are
+    // launchSettings, with the targets editor).
+    queue: '/runs/queue',
+    targetsRun: `/runs/${targeted.id}`,
     libraryEdit:
       '/w/network/patterns/flow/flows/firewall-upgrade/firewall-upgrade.flow.yaml?edit=1',
   };

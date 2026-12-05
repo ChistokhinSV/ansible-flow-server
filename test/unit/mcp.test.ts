@@ -244,6 +244,8 @@ for (const [name, config] of databases) {
       expect(launched).toMatchObject({ state: 'queued', flow: 'Engine test · approval segments' });
       const status = await json(omar, 'run_status', { run: launched.run });
       expect(status).toMatchObject({ id: launched.run, state: 'queued', approvals: [] });
+      // AFS-337: a queued run says why it waits, in the queue's words.
+      expect(status.waits).toMatch(/server/);
       const listed = await json(omar, 'run_list', { project: 'net/edge' });
       expect(listed.runs[0]).toMatchObject({ id: launched.run, by: 'omar', config: 'Change' });
       expect(listed.next).toBeUndefined();

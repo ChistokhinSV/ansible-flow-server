@@ -24,8 +24,30 @@ export function registerQueue(
     if (!me) return reply;
     const access = await accessOf(db, request);
     const runs = await queue.queueView(access?.visible());
+    // AFS-337: Stop is offered to who may stop the run: operator on its flow (or administrator).
+    const projects = [...new Set(runs.map((r) => r.run.project))];
+    const workspaceOf = new Map(
+      projects.length
+        ? (
+            await db
+              .selectFrom('project')
+              .select(['id', 'workspace_id'])
+              .where('id', 'in', projects)
+              .execute()
+          ).map((p) => [p.id, p.workspace_id] as const)
+        : [],
+    );
+    const mayStop = (run: { project: string; flow: { file: string } }) => {
+      if (me.admin) return true;
+      const workspace = workspaceOf.get(run.project);
+      return (
+        !!access &&
+        !!workspace &&
+        atLeast(access.onFlow(workspace, run.project, run.flow.file), 'operator')
+      );
+    };
     return {
-      runs: runs.map((r) => ({ ...r, run: forReader(r.run, me) })),
+      runs: runs.map((r) => ({ ...r, run: forReader(r.run, me), mayStop: mayStop(r.run) })),
       ...(me.admin ? { workers: await queue.workerSlots() } : {}),
     };
   });

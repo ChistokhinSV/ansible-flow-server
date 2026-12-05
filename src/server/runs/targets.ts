@@ -391,3 +391,18 @@ export function noWorkerProblem(
   const resort = targets.some((t) => t.lastResort);
   return `No worker can run this: ${why.join(', ')}${resort ? '' : noLastResort ? ', and the configuration has no last resort' : ', and there is no last resort'}`;
 }
+
+/**
+ * AFS-337 (ADR-0041 §6): a run's targets in one line, for the audit of its launch: each in order
+ * with the condition and wait that move a run to it, the last resort said as such.
+ */
+export function targetsWords(targets: RunTarget[]): string {
+  return targets
+    .map((t, i) => {
+      const name = `${labelOf(t)}${t.lastResort ? ' (last resort)' : ''}`;
+      if (i === 0) return name;
+      const when = (t.when?.length ? t.when : DEFAULT_WHEN).map((c) => WAS[c]).join(' or ');
+      return `${name} if ${when} for ${plural(t.waitMinutes ?? DEFAULT_WAIT_MINUTES, 'minute')}`;
+    })
+    .join('; ');
+}

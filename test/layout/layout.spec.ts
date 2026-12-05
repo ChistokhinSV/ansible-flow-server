@@ -220,6 +220,17 @@ for (const [width, height] of SIZES)
         await expect(page.locator('.host-picker .picker-list button').first()).toBeVisible({
           timeout: 45_000,
         });
+      // AFS-337: the targets editor with its workers listed open, the queue's rows, and the
+      // targets of a queued run: each looked at once read.
+      if (name === 'launchSettings') {
+        await expect(page.locator('.tg-row').first()).toBeVisible({ timeout: 45_000 });
+        await page.locator('.tg-workers summary').click();
+        await expect(page.locator('.tg-workers table')).toBeVisible({ timeout: 45_000 });
+      }
+      if (name === 'queue')
+        await expect(page.locator('[data-queued]').first()).toBeVisible({ timeout: 45_000 });
+      if (name === 'targetsRun')
+        await expect(page.locator('[data-run-targets]').first()).toBeAttached({ timeout: 45_000 });
       // Lists and chips that come after the first answer.
       await page.waitForTimeout(600);
       if (shots) {
