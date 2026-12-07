@@ -470,8 +470,10 @@ export function relaunchWords(of: NonNullable<Run['relaunchOf']>): string {
       ? ''
       : of.hosts === 'not-ok'
         ? ` on the ${hostsWord(of.count)} that did not go well`
-        : of.hosts === 'chosen'
-          ? ` on ${hostsWord(of.count)}`
-          : ` on the ${hostsWord(of.count)} that ${of.hosts === 'failed' ? 'failed' : of.hosts === 'unreachable' ? 'could not be reached' : 'stopped before the end'}`;
+        : of.hosts === 'not-finished'
+          ? ` on the ${hostsWord(of.count)} that did not finish`
+          : of.hosts === 'chosen'
+            ? ` on ${hostsWord(of.count)}`
+            : ` on the ${hostsWord(of.count)} that ${of.hosts === 'failed' ? 'failed' : of.hosts === 'unreachable' ? 'could not be reached' : 'stopped before the end'}`;
   return `Run again of #${of.number}${which}`;
 }

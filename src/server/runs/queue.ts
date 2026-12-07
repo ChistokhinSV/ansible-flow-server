@@ -20,6 +20,15 @@ import type { PreparedLaunch, StepAsked } from '../launch/prepare';
 import { serverMeta } from '../meta';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
+import {
+  bothChanged,
+  type ChangedTwice,
+  type ContactRecord,
+  contactOf,
+  type LateReport,
+  type LostReason,
+  type LostReport,
+} from './contact';
 import { type LastRun, readBefore } from './cursor';
 import { hostCounts } from './hostCounts';
 import {
@@ -162,6 +171,27 @@ export interface Run {
   moves?: Move[];
   /** AFS-330: the worker that took it last, by id and by its name then. */
   ranOn?: { id: string; name: string };
+  /**
+   * AFS-332 (ADR-0041 §3): a running run whose remote worker fell silent (out of contact): when
+   * it was last heard from, the contact limit (lost then if nothing comes), its worker, and the
+   * step it was in (on one run's page).
+   */
+  contact?: { lostAt: string; limit: string; worker: string; step?: string };
+  /** AFS-332: a run lost with its worker: why, when, who gave up on it, its last contact. */
+  lost?: {
+    reason: LostReason;
+    at: string;
+    by?: string;
+    lastContact?: string;
+    limit?: string;
+    worker?: string;
+  };
+  /** AFS-332: how far a lost (or out-of-contact) run got, per host (on one run's page). */
+  lostReport?: LostReport;
+  /** AFS-332: what its worker reported after the run was lost. */
+  lateReport?: LateReport;
+  /** AFS-332: hosts this run and another both changed (a late report after a run again). */
+  changedTwice?: ChangedTwice[];
 }
 
 /** AFS-251: how many host names a run's `hostLimit` says (a run again may take thousands). */
@@ -171,8 +201,10 @@ export const HOST_LIMIT_SHOWN = 20;
 export interface RelaunchOf {
   id: string;
   number: number;
-  hosts: 'all' | 'not-ok' | 'failed' | 'unreachable' | 'stopped' | 'chosen';
+  hosts: 'all' | 'not-ok' | 'failed' | 'unreachable' | 'stopped' | 'chosen' | 'not-finished';
   count?: number;
+  /** AFS-332: a run again of a lost run on another worker: not on this one. */
+  avoidWorker?: { id: string; name: string };
 }
 
 /**
@@ -250,7 +282,7 @@ export interface RunFilter {
    * state is `running`); `waiting` has those too: both wait for a person. AFS-232: `going` is a
    * run queued or running and not paused (Home's "still go").
    */
-  state?: RunState | 'rejected' | 'paused' | 'going';
+  state?: RunState | 'rejected' | 'paused' | 'going' | 'out-of-contact';
   /** Runs of this launch configuration (its id). */
   config?: string;
   /** Runs this person asked for (their login). */
@@ -385,6 +417,20 @@ const freshRun = (targets: RunTarget[], at: string) => ({
  * its started attempt keeps its token for its report when contact is lost (ADR-0041 §3).
  */
 const remoteOf = (row: Pick<Row, 'worker_id'>) => !!row.worker_id && row.worker_id !== BUILT_IN;
+/** AFS-332: the targets without the one naming `worker` alone (all of them when none is left). */
+const withoutWorker = (targets: RunTarget[], worker: string | undefined): RunTarget[] => {
+  const kept = worker ? targets.filter((t) => t.worker !== worker) : targets;
+  return kept.length ? kept : targets;
+};
+/** AFS-332: the worker a run again of a lost run keeps away from (Run again on another worker). */
+const avoidedBy = (row: Pick<Row, 'relaunch_of_json'>): string | undefined => {
+  if (!row.relaunch_of_json?.includes('avoidWorker')) return undefined;
+  try {
+    return (JSON.parse(row.relaunch_of_json) as RelaunchOf).avoidWorker?.id;
+  } catch {
+    return undefined;
+  }
+};
 /** AFS-331: the attempt began (`start` answered true): `events_seq` is null until then. */
 const startedNow = (row: Pick<Row, 'events_seq'>) => row.events_seq !== null;
 const iso = (at: Date) => at.toISOString();
@@ -408,6 +454,10 @@ export class RunQueue {
   onStarted?: (id: string) => void;
   /** AFS-331: told of each remote worker's run that went out of contact (its lease ran out). */
   onOutOfContact?: (change: ContactChange) => void;
+  /** AFS-332: told of each run lost with its remote worker (why, and who gave up on it). */
+  onLost?: (id: string, why: LostReason, by?: string) => void;
+  /** AFS-332: told of hosts a lost run (reported late) and its run again both changed. */
+  onChangedTwice?: (found: { lost: string; again: string; hosts: string[] }) => void;
 
   constructor(
     private readonly db: Db,
@@ -633,7 +683,33 @@ export class RunQueue {
       ...(row.worker_id
         ? { ranOn: { id: row.worker_id, name: row.worker_name ?? row.worker_id } }
         : {}),
+      ...this.contactFacts(row),
     };
+  }
+
+  /** AFS-332: the contact limit of a remote worker's attempt: its start, the run timeout, 15 minutes. */
+  private limitOf(row: Pick<Row, 'claimed_at' | 'started_at' | 'created_at'>): number {
+    const from = Date.parse(row.claimed_at ?? row.started_at ?? row.created_at);
+    return from + (this.targeting.runTimeoutMinutes ?? 120) * 60_000 + CONTACT_GRACE_MS;
+  }
+
+  /** AFS-332: out of contact now, lost with its worker, its late report, hosts changed twice. */
+  private contactFacts(row: Row): Partial<Run> {
+    const record = contactOf(row.late_report_json);
+    const out: Partial<Run> = {};
+    if (row.state === 'running' && row.contact_lost_at)
+      out.contact = {
+        lostAt: row.contact_lost_at,
+        limit: new Date(this.limitOf(row)).toISOString(),
+        worker: row.worker_name ?? row.worker_id ?? '',
+      };
+    if (row.state === 'lost' && record.lost) {
+      const { report: _report, byName, by, ...lost } = record.lost;
+      out.lost = { ...lost, ...(by ? { by: byName ?? by } : {}) };
+    }
+    if (record.late) out.lateReport = record.late;
+    if (record.changedTwice?.length) out.changedTwice = record.changedTwice;
+    return out;
   }
 
   /**
@@ -789,6 +865,9 @@ export class RunQueue {
           eb.and([eb('state', '=', 'running'), eb('step_paused', 'is not', null)]),
         ]),
       );
+    // AFS-332: a run out of contact is running, with its worker fallen silent.
+    else if (filter.state === 'out-of-contact')
+      query = query.where('state', '=', 'running').where('contact_lost_at', 'is not', null);
     else if (filter.state) query = query.where('state', '=', filter.state);
     if (filter.config) query = query.where('config_id', '=', filter.config);
     if (filter.by) query = query.where('requested_login', '=', filter.by);
@@ -923,6 +1002,8 @@ export class RunQueue {
         const targets = targetsOfRow(row);
         // A run from before targets: the built-in worker's, as it was.
         if (!targets) return me.builtIn;
+        // AFS-332: a run again of a lost run on another worker is not the lost run's worker's.
+        if (avoidedBy(row) === me.id) return false;
         return mayTake(me, targets, row.target_reached ?? 0, jobOf(row, facts));
       });
       if (!next) return undefined;
@@ -1092,6 +1173,17 @@ export class RunQueue {
               state: 'lost',
               ended_at: iso(now),
               lost_reason: 'revoked',
+              // AFS-332: kept with its lost report; the token goes (a revoked worker sends nothing).
+              ...(row.contact_lost_at ? { contact_lost_at: row.contact_lost_at } : {}),
+              late_report_json: JSON.stringify({
+                ...contactOf(row.late_report_json),
+                lost: {
+                  reason: 'revoked',
+                  at: iso(now),
+                  ...(row.contact_lost_at ? { lastContact: row.contact_lost_at } : {}),
+                  worker: workerName,
+                },
+              } satisfies ContactRecord),
               error: `The worker ${workerName} was revoked while the run was going: what it did is not known`,
             })
             .where('id', '=', row.id)
@@ -1107,8 +1199,272 @@ export class RunQueue {
         }
       }
     });
+    for (const id of out.lost) {
+      const run = await this.get(id);
+      if (run) await this.auditLost(run, workerName, 'revoked', now);
+      this.onLost?.(id, 'revoked');
+    }
     this.ended(out.lost);
     return out;
+  }
+
+  /** AFS-332: `run.lost` in the audit log (the server is the actor). */
+  private async auditLost(
+    run: { id: string; number: number; flow: string | { name: string } },
+    worker: string,
+    reason: LostReason,
+    now: Date,
+    step?: string,
+  ): Promise<void> {
+    const flow = typeof run.flow === 'string' ? run.flow : run.flow.name;
+    await recordAudit(this.db, {
+      at: iso(now),
+      actor: null,
+      source: 'server',
+      action: 'run.lost',
+      object: { type: 'run', id: run.id, name: `${flow} #${run.number}` },
+      result: 'ok',
+      detail: { worker, why: reason, ...(step ? { step } : {}) },
+    }).catch(() => undefined);
+  }
+
+  /** AFS-332: what a run keeps of being out of contact and lost. */
+  async contactRecord(id: string): Promise<ContactRecord> {
+    const row = await this.db
+      .selectFrom('run')
+      .select('late_report_json')
+      .where('id', '=', id)
+      .executeTakeFirst();
+    return contactOf(row?.late_report_json);
+  }
+
+  /** AFS-332: changes what a run keeps of being lost (`change` gets the record as it is now). */
+  async keepContact(id: string, change: (record: ContactRecord) => ContactRecord): Promise<void> {
+    await this.locked(async (trx) => {
+      const row = await trx
+        .selectFrom('run')
+        .select('late_report_json')
+        .where('id', '=', id)
+        .executeTakeFirst();
+      if (!row) return;
+      await trx
+        .updateTable('run')
+        .set({ late_report_json: JSON.stringify(change(contactOf(row.late_report_json))) })
+        .where('id', '=', id)
+        .execute();
+    });
+  }
+
+  /**
+   * AFS-332 (ADR-0041 §3): Give up on it. An out-of-contact run is lost now, so it can be run again
+   * elsewhere before its contact limit. `report`: how far it got, as the server knows it now.
+   * Undefined when there is no such run; false when it is not out of contact.
+   */
+  async giveUp(
+    id: string,
+    by: { login: string; name: string },
+    report?: LostReport,
+    now = new Date(),
+  ): Promise<Run | false | undefined> {
+    let lostRun: Row | undefined;
+    const answer = await this.locked(async (trx) => {
+      const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
+      if (!row) return undefined;
+      if (row.state !== 'running' || !row.contact_lost_at || !remoteOf(row)) return false as const;
+      const heard = row.contact_lost_at.slice(11, 16);
+      await trx
+        .updateTable('run')
+        .set({
+          state: 'lost',
+          ended_at: iso(now),
+          lost_reason: 'given-up',
+          lease_owner: null,
+          lease_until: null,
+          // The started attempt's token stays, for its report that may come late.
+          late_report_json: JSON.stringify({
+            ...contactOf(row.late_report_json),
+            lost: {
+              reason: 'given-up',
+              at: iso(now),
+              by: by.login,
+              byName: by.name,
+              lastContact: row.contact_lost_at,
+              limit: new Date(this.limitOf(row)).toISOString(),
+              ...(row.worker_name ? { worker: row.worker_name } : {}),
+              ...(report ? { report } : {}),
+            },
+          } satisfies ContactRecord),
+          error: `${by.name} gave up on it: the worker ${row.worker_name ?? ''} was out of contact since ${heard} UTC, and what it did since is not known`,
+          updated_at: iso(now),
+        })
+        .where('id', '=', id)
+        .execute();
+      lostRun = (await trx
+        .selectFrom('run')
+        .selectAll()
+        .where('id', '=', id)
+        .executeTakeFirst()) as Row;
+      return this.of(lostRun);
+    });
+    if (answer && lostRun)
+      await this.auditLost(answer, lostRun.worker_name ?? '', 'given-up', now, report?.step);
+    if (answer) {
+      this.onLost?.(id, 'given-up', by.name);
+      this.ended([id]);
+    }
+    return answer;
+  }
+
+  /**
+   * AFS-332 (ADR-0041 §3, fencing): a report after the run was lost (the contact limit, or given
+   * up): the run, when the token is its started attempt's and the worker is the one that ran it.
+   * A revoked worker's runs take none (their token went with the revoke).
+   */
+  async lateAttempt(
+    id: string,
+    token: string,
+    workerId: string,
+  ): Promise<{ run: Run; seq: number; projectId: string; record: ContactRecord } | undefined> {
+    const row = await this.db.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
+    if (
+      row?.state !== 'lost' ||
+      !row.lease_token ||
+      row.lease_token !== token ||
+      row.worker_id !== workerId ||
+      !startedNow(row) ||
+      (row.lost_reason !== 'limit' && row.lost_reason !== 'given-up')
+    )
+      return undefined;
+    return {
+      run: this.of(row),
+      seq: row.events_seq ?? 0,
+      projectId: row.project_id,
+      record: contactOf(row.late_report_json),
+    };
+  }
+
+  /**
+   * AFS-332: the end of a lost run, reported late: its view (the hosts filled in) and the record of
+   * the late report. The run stays lost: its record keeps both times. Then hosts that a run again
+   * changed as well are looked for.
+   */
+  async lateEnd(
+    id: string,
+    token: string,
+    late: LateReport,
+    view: unknown,
+    lostReport: LostReport | undefined,
+  ): Promise<ContactRecord | undefined> {
+    const done = await this.locked(async (trx) => {
+      const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
+      if (row?.state !== 'lost' || row.lease_token !== token) return undefined;
+      const record = contactOf(row.late_report_json);
+      const next: ContactRecord = {
+        ...record,
+        ...(record.lost
+          ? {
+              lost: {
+                ...record.lost,
+                ...(record.lost.report || !lostReport ? {} : { report: lostReport }),
+              },
+            }
+          : {}),
+        late,
+      };
+      await trx
+        .updateTable('run')
+        .set({
+          late_report_json: JSON.stringify(next),
+          ...(view !== undefined ? { view_json: JSON.stringify(view), ...hostCounts(view) } : {}),
+          // Its report is all in: nothing more is taken with that token.
+          lease_token: null,
+        })
+        .where('id', '=', id)
+        .execute();
+      return next;
+    });
+    if (done) await this.lookForChangedTwice(id);
+    return done ? await this.contactRecord(id) : undefined;
+  }
+
+  /**
+   * AFS-332 (ADR-0041 §3): hosts changed by both a lost run whose report came late and its run
+   * again, said on both runs. Looked for when the late report comes and when a run again ends.
+   * Answers the pairs newly found, for the audit and the inbox.
+   */
+  async lookForChangedTwice(
+    id: string,
+  ): Promise<{ lost: string; again: string; hosts: ChangedTwice['hosts'] }[]> {
+    const row = await this.db.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
+    if (!row) return [];
+    const pairs: { lost: Row; again: Row }[] = [];
+    if (row.state === 'lost') {
+      if (!contactOf(row.late_report_json).late?.endedAt) return [];
+      const agains = await this.db
+        .selectFrom('run')
+        .selectAll()
+        .where('project_id', '=', row.project_id)
+        .where('relaunch_of_json', 'like', `%"id":"${row.id}"%`)
+        .execute();
+      for (const again of agains) pairs.push({ lost: row, again });
+    } else if (row.relaunch_of_json) {
+      const of = JSON.parse(row.relaunch_of_json) as RelaunchOf;
+      const lost = await this.db
+        .selectFrom('run')
+        .selectAll()
+        .where('id', '=', of.id)
+        .executeTakeFirst();
+      if (lost?.state === 'lost' && contactOf(lost.late_report_json).late?.endedAt)
+        pairs.push({ lost, again: row });
+    }
+    const found: { lost: string; again: string; hosts: ChangedTwice['hosts'] }[] = [];
+    for (const { lost, again } of pairs) {
+      if (ACTIVE.includes(again.state as RunState) || !again.view_json || !lost.view_json) continue;
+      const summary = (json: string) => (JSON.parse(json) as { summary?: object }).summary;
+      const hosts = bothChanged(summary(lost.view_json), summary(again.view_json));
+      if (!hosts.length) continue;
+      const known = contactOf(lost.late_report_json).changedTwice?.some(
+        (c) => c.run.id === again.id,
+      );
+      if (known) continue;
+      await this.keepContact(lost.id, (r) => ({
+        ...r,
+        changedTwice: [
+          ...(r.changedTwice ?? []),
+          { run: { id: again.id, number: again.number }, hosts, late: 'here' },
+        ],
+      }));
+      await this.keepContact(again.id, (r) => ({
+        ...r,
+        changedTwice: [
+          ...(r.changedTwice ?? []),
+          {
+            run: { id: lost.id, number: lost.number },
+            hosts: hosts.map((h) => ({
+              host: h.host,
+              ...(h.there ? { here: h.there } : {}),
+              ...(h.here ? { there: h.here } : {}),
+            })),
+            late: 'there',
+          },
+        ],
+      }));
+      found.push({ lost: lost.id, again: again.id, hosts });
+      await recordAudit(this.db, {
+        actor: null,
+        source: 'server',
+        action: 'run.changed-twice',
+        object: { type: 'run', id: lost.id, name: `${lost.flow_name} #${lost.number}` },
+        result: 'ok',
+        detail: {
+          runAgain: `#${again.number}`,
+          runAgainId: again.id,
+          hosts: hosts.map((h) => h.host).slice(0, 100),
+        },
+      }).catch(() => undefined);
+      this.onChangedTwice?.({ lost: lost.id, again: again.id, hosts: hosts.map((h) => h.host) });
+    }
+    return found;
   }
 
   /**
@@ -1386,7 +1742,9 @@ export class RunQueue {
         step_json: step,
         step_paused: null,
         step_paused_after: null,
-        ...freshRun(targets, at),
+        // AFS-332: Run again on another worker: a target that is the lost run's worker alone is
+        // left out, or the run would wait there, the worker online and never taking it.
+        ...freshRun(withoutWorker(targets, plan?.relaunchOf?.avoidWorker?.id), at),
       };
       await trx.insertInto('run').values(row).execute();
       return this.of(row);
@@ -1432,7 +1790,11 @@ export class RunQueue {
         .execute();
       return true;
     });
-    if (done) this.ended([id]);
+    if (done) {
+      this.ended([id]);
+      // AFS-332: a run again of a lost run whose report came late: hosts both changed are said.
+      await this.lookForChangedTwice(id).catch(() => []);
+    }
     return done;
   }
 
@@ -1801,6 +2163,7 @@ export class RunQueue {
   }> {
     const gone: string[] = [];
     const contact: ContactChange[] = [];
+    const lostNow: ContactChange[] = [];
     const result = await this.locked(async (trx) => {
       const rows = await trx
         .selectFrom('run')
@@ -1809,7 +2172,6 @@ export class RunQueue {
         .where('lease_until', '<=', iso(now))
         .execute();
       const counts = { requeued: 0, lost: 0, cancelled: 0, outOfContact: 0 };
-      const timeoutMs = (this.targeting.runTimeoutMinutes ?? 120) * 60_000;
       for (const row of rows) {
         const released = {
           lease_owner: null,
@@ -1821,14 +2183,27 @@ export class RunQueue {
         // the worker finishes it and reports when it reconnects. Lost only at the contact limit
         // (the attempt's start, the run timeout, 15 minutes more), when nothing came.
         if (remoteOf(row) && startedNow(row)) {
-          const from = Date.parse(row.claimed_at ?? row.started_at ?? row.created_at);
           const lastContact = row.contact_lost_at ?? (row.lease_until as string);
-          if (now.getTime() >= from + timeoutMs + CONTACT_GRACE_MS) {
+          const limit = this.limitOf(row);
+          if (now.getTime() >= limit) {
             const heard = new Date(lastContact).toISOString().slice(11, 16);
             await trx
               .updateTable('run')
               .set({
                 ...released,
+                // AFS-332: the started attempt's token stays, for the report that may come late.
+                lease_token: row.lease_token,
+                contact_lost_at: lastContact,
+                late_report_json: JSON.stringify({
+                  ...contactOf(row.late_report_json),
+                  lost: {
+                    reason: 'limit',
+                    at: iso(now),
+                    lastContact,
+                    limit: new Date(limit).toISOString(),
+                    ...(row.worker_name ? { worker: row.worker_name } : {}),
+                  },
+                } satisfies ContactRecord),
                 state: 'lost',
                 ended_at: iso(now),
                 lost_reason: 'limit',
@@ -1842,6 +2217,11 @@ export class RunQueue {
               .execute();
             counts.lost++;
             gone.push(row.id);
+            lostNow.push({
+              run: { id: row.id, number: row.number, flow: row.flow_name },
+              worker: { id: row.worker_id as string, name: row.worker_name ?? '' },
+              lostAt: lastContact,
+            });
           } else if (!row.contact_lost_at) {
             await trx
               .updateTable('run')
@@ -1937,6 +2317,10 @@ export class RunQueue {
       }).catch(() => undefined);
       this.onOutOfContact?.(c);
     }
+    for (const c of lostNow) {
+      await this.auditLost(c.run, c.worker.name, 'limit', now);
+      this.onLost?.(c.run.id, 'limit');
+    }
     this.ended(gone);
     return result;
   }
@@ -1999,6 +2383,9 @@ export async function lastRuns(
  */
 export function failedView(view: unknown, state: string, error: string | null): unknown {
   const v = view as { state?: string; rc?: number; error?: string } | null;
+  // AFS-332: a lost run's last view (as its worker last said it) no longer reads as going.
+  if (state === 'lost' && v?.state === 'running')
+    return { ...v, state: 'error', error: error ?? 'The run was lost' };
   if (state !== 'failed' || !v || v.state !== 'done' || v.rc !== 0 || v.error) return view;
   const { rc: _rc, ...rest } = v;
   return { ...rest, state: 'error', error: error ?? 'The run failed' };

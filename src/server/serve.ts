@@ -1,6 +1,7 @@
 // Starts the server and says how to stop it. main.ts calls it with the settings and stops it on a
 // signal; tests call it with their own.
 import { existsSync, type FSWatcher, mkdirSync, readFileSync, watch } from 'node:fs';
+import { appendFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { createServer as createTcpServer, isIP } from 'node:net';
 import { hostname } from 'node:os';
@@ -35,6 +36,7 @@ import { smtpForSending, webhookKey } from './notify/settings';
 import { Metrics } from './ops/metrics';
 import { Git } from './projects/git';
 import { ProjectSync } from './projects/sync';
+import { lostReportOf } from './runs/contactRoutes';
 import { Executor, outputFileOf } from './runs/executor';
 import { RunHub } from './runs/hub';
 import { RunQueue } from './runs/queue';
@@ -53,6 +55,9 @@ import { WorkerJobs } from './workers/jobs';
 import { WorkerRegistry } from './workers/registry';
 
 /** A certificate this close to its end is warned about, at start and once a day. */
+/** A line's end in what a run's output is told (AFS-332). */
+const NL = '\n';
+
 export const EXPIRY_WARNING_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -441,6 +446,50 @@ export async function startServer(
       stream.runEnded(id);
     };
     runs.onStarted = (id) => stream.runStarted(id);
+    // AFS-332 (ADR-0041 §3): a run out of contact or lost with its worker says so in its output,
+    // and who launched it and the flow's operators are told it is out of contact, once.
+    const said = (id: string, text: string) => {
+      void appendFile(outputFileOf(config.dataDir, id), text, { mode: 0o600 }).catch(() => {});
+      hub.publish(id, { kind: 'output', text });
+      hub.publish(id, { kind: 'state' });
+    };
+    runs.onOutOfContact = (c) => {
+      said(
+        c.run.id,
+        `-- ${c.lostAt.slice(11, 19)} UTC out of contact with ${c.worker.name}: waiting for its report --${NL}`,
+      );
+      notify.runOutOfContact(c.run.id, c.worker.name, c.lostAt);
+    };
+    notify.lostReport = async (id) => {
+      const run = await runs.get(id);
+      if (!run) return undefined;
+      const record = await runs.contactRecord(id);
+      const report = await lostReportOf(runs, run, hub);
+      return {
+        ...(report ? { report } : {}),
+        ...(record.lost
+          ? { lost: { ...record.lost, by: record.lost.byName ?? record.lost.by } }
+          : {}),
+      };
+    };
+    runs.onLost = (id, why, by) => {
+      const at = new Date().toISOString().slice(11, 16);
+      said(
+        id,
+        `-- ${at} UTC ${why === 'given-up' ? `given up by ${by ?? 'someone'}` : why === 'revoked' ? 'its worker was revoked' : 'nothing came by the contact limit'}; run lost --${NL}`,
+      );
+      // Give up keeps its own report; lost at the limit or by a revoke keeps how far it got now,
+      // before a late report replaces the view it is read from.
+      if (why !== 'given-up')
+        void (async () => {
+          const run = await runs.get(id);
+          const report = run && (await lostReportOf(runs, run, hub));
+          if (report)
+            await runs.keepContact(id, (r) =>
+              r.lost && !r.lost.report ? { ...r, lost: { ...r.lost, report } } : r,
+            );
+        })().catch((e) => log.warn({ err: e, run: id }, 'Keeping a lost run report failed'));
+    };
     notify.start();
     stream.start();
     if (served) notify.certificate(served.info);

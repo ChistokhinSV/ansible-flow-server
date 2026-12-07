@@ -968,6 +968,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     R,
   )('Stop a run; 409 when it has already ended', one('Run', 202)),
+  'POST /api/v1/runs/:id/give-up': S(
+    'Runs',
+    'administrators',
+    R,
+  )(
+    'Give up on an out-of-contact run (its remote worker fell silent): it is lost now, with how far it got as the server knows it, so it can be run again on another worker before its contact limit. Its worker may still be running it: when it reconnects it is told to stop, and its report is still kept. 409 when the run is not out of contact',
+    one('Run'),
+  ),
   'POST /api/v1/runs/:id/step': S(
     'Runs',
     'administrators',
@@ -1114,7 +1122,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     R,
   )(
-    "The run again, as a new run, through the launch's checks (its configuration's credentials now; approvals are asked again). Body, every field optional: `hosts` all (default), not-ok, failed, unreachable, stopped, or names of its hosts (at most 5000; they go to a limit file); `includeHandled` adds hosts whose failure the flow handled; `mode` check or real; `step` {every, points, timeoutMinutes, debug, pauseOnFailure, failures} or null (a debug run needs rw on the flow, or operator where the workspace lets operators debug); `commit` same (default) or newest. 409 while the run goes; 422 for an empty set, a run that reached no host, a host not of the run, a pause point not in the flow",
+    "The run again, as a new run, through the launch's checks (its configuration's credentials now; approvals are asked again). Body, every field optional: `hosts` all (default), not-ok, failed, unreachable, stopped, not-finished (a run lost with its worker: the hosts in progress or not reached when contact was lost), or names of its hosts (at most 5000; they go to a limit file); `includeHandled` adds hosts whose failure the flow handled; `mode` check or real; `step` {every, points, timeoutMinutes, debug, pauseOnFailure, failures} or null (a debug run needs rw on the flow, or operator where the workspace lets operators debug); `commit` same (default) or newest; `avoidWorker` true: not on the worker a lost run was lost with. 409 while the run goes; 422 for an empty set, a run that reached no host, a host not of the run, a pause point not in the flow",
     one('Run', 201),
   ),
 
@@ -2018,6 +2026,8 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/runs/:id/hosts/:host': 'ro',
   'GET /api/v1/runs/:id/events': 'ro',
   'POST /api/v1/runs/:id/cancel': 'operator',
+  // AFS-332: operators of the flow and administrators give up on an out-of-contact run.
+  'POST /api/v1/runs/:id/give-up': 'operator',
   // AFS-177: who may stop a run may drive it step by step (the person who launched it is
   // operator on its flow; administrators too).
   'POST /api/v1/runs/:id/step': 'operator',

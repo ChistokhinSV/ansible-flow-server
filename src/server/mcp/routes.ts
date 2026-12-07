@@ -116,22 +116,29 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_relaunch',
     title: 'Run a run again',
     description:
-      "Runs a run again as a new run (operator on the flow), through the launch's checks: the same commit (or the newest), inputs and credentials of its configuration; approvals are asked again. hosts: all, or only the hosts that did not go well (not-ok: failed, unreachable, stopped), or a set, or names. A real run changes devices: say what will run and get the user's go-ahead first",
+      "Runs a run again as a new run (operator on the flow), through the launch's checks: the same commit (or the newest), inputs and credentials of its configuration; approvals are asked again. hosts: all, or only the hosts that did not go well (not-ok: failed, unreachable, stopped), or a set, or names; a lost run: not-finished (the hosts that did not finish), with avoidWorker to keep it off the worker it was lost with. A real run changes devices: say what will run and get the user's go-ahead first",
     readOnly: false,
     inputSchema: object(
       {
         run: str('The run id'),
         hosts: {
           description:
-            'all (default); not-ok (failed, unreachable and stopped); failed; unreachable; stopped; or a list of host names of the run',
+            'all (default); not-ok (failed, unreachable and stopped); failed; unreachable; stopped; not-finished (a lost run: the hosts that did not finish); or a list of host names of the run',
           anyOf: [
-            { type: 'string', enum: ['all', 'not-ok', 'failed', 'unreachable', 'stopped'] },
+            {
+              type: 'string',
+              enum: ['all', 'not-ok', 'failed', 'unreachable', 'stopped', 'not-finished'],
+            },
             { type: 'array', items: { type: 'string' }, minItems: 1 },
           ],
         },
         includeHandled: {
           type: 'boolean',
           description: 'Add hosts whose failure the flow handled through a wired fail port',
+        },
+        avoidWorker: {
+          type: 'boolean',
+          description: 'A lost run: never run it again on the worker it was lost with',
         },
         mode: {
           type: 'string',
@@ -162,7 +169,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_status',
     title: 'Run status',
     description:
-      "How a run stands: its state, why a queued run waits and where it may go (waits), the worker it ran on, why it failed, its approvals, how each host went once it ended (changed, not changed, failed at a step and put back as it was, unreachable, not reached, with the first error), hosts per step, and what it gave back (the flow's outputs, per host)",
+      "How a run stands: its state, why a queued run waits and where it may go (waits), the worker it ran on, whether that worker is out of contact or the run was lost with it and how far each host got then (contact), why it failed, its approvals, how each host went once it ended (changed, not changed, failed at a step and put back as it was, unreachable, not reached, with the first error), hosts per step, and what it gave back (the flow's outputs, per host)",
     readOnly: true,
     inputSchema: object({ run: str('The run id') }, ['run']),
   },
@@ -651,7 +658,14 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         )?.summary;
         // AFS-337 (ADR-0041 §6): where a queued run waits and why, in the queue's words; the
         // worker a run ran on by name.
-        const runJson = r.json as { state?: string; ranOn?: { name: string } };
+        const runJson = r.json as {
+          state?: string;
+          ranOn?: { name: string };
+          contact?: { lostAt: string; limit: string; worker: string };
+          lost?: { reason: string; at: string };
+          lostReport?: { hosts: { host: string; place: string; step?: string }[] };
+          lateReport?: { receivedAt: string; outcome?: string };
+        };
         const queued =
           runJson.state === 'queued'
             ? ((await get('/api/v1/queue')).json as
@@ -663,6 +677,8 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           ...(r.json as object),
           ...(place ? { waits: place.reason.replaceAll('`', '') } : {}),
           ...(runJson.ranOn ? { worker: runJson.ranOn.name } : {}),
+          // AFS-332 (ADR-0041 §3): out of contact or lost with its worker, in words.
+          ...contactWords(runJson),
           approvals:
             approvals.status === 200
               ? (approvals.json as Record<string, unknown>[]).map((g) => ({
@@ -961,4 +977,40 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
       .header('allow', 'POST')
       .send({ error: 'method_not_allowed', message: 'This MCP endpoint answers POST only' }),
   );
+}
+
+/** AFS-332: a run out of contact with its worker, or lost with it, said for an agent. */
+function contactWords(run: {
+  state?: string;
+  ranOn?: { name: string };
+  contact?: { lostAt: string; limit: string; worker: string };
+  lost?: { reason: string; at: string };
+  lostReport?: { hosts: { host: string; place: string; step?: string }[] };
+  lateReport?: { receivedAt: string; outcome?: string };
+}): { contact?: Record<string, unknown> } {
+  const worker = run.contact?.worker || (run.ranOn?.name ?? 'its worker');
+  const partWay = (run.lostReport?.hosts ?? []).filter((h) => h.place === 'in').map((h) => h.host);
+  if (run.state === 'running' && run.contact)
+    return {
+      contact: {
+        state: 'out-of-contact',
+        said: `Out of contact with ${worker} since ${run.contact.lostAt}: waiting for its report; lost at ${run.contact.limit} if none comes. Hosts may be part-way through a step.`,
+        lastContact: run.contact.lostAt,
+        lostAt: run.contact.limit,
+        ...(partWay.length ? { partWay } : {}),
+      },
+    };
+  if (run.state === 'lost' && run.lost)
+    return {
+      contact: {
+        state: 'lost',
+        why: run.lost.reason,
+        said: `Lost with ${worker} (${run.lost.reason === 'given-up' ? 'given up on' : run.lost.reason === 'revoked' ? 'the worker was revoked' : 'no report by the contact limit'}): hosts part-way may be half changed; run_relaunch with hosts "not-finished" runs those that did not finish.`,
+        ...(partWay.length ? { partWay } : {}),
+        ...(run.lateReport
+          ? { lateReport: { at: run.lateReport.receivedAt, outcome: run.lateReport.outcome } }
+          : {}),
+      },
+    };
+  return {};
 }

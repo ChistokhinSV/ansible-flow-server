@@ -8,7 +8,10 @@ export type InboxKind =
   | 'certificate'
   | 'request'
   // AFS-200: a setting saved for a restart was refused at start (to administrators).
-  | 'setting';
+  | 'setting'
+  // AFS-332: a run whose remote worker fell silent; hosts changed by a lost run and its run again.
+  | 'contact'
+  | 'twice';
 export type InboxVerb =
   | 'review'
   | 'open'
@@ -62,7 +65,21 @@ export interface InboxItem {
   /** `before`: the step's title; AFS-310: `after`, it waits after that step (it failed there). */
   pause?: { before: string; after?: true; stopsAt?: string };
   /** A failed run: why, in words, and its hosts. */
-  failure?: { error?: string; hosts?: { total: number; failed: number }; lost?: true };
+  failure?: {
+    error?: string;
+    hosts?: { total: number; failed: number };
+    lost?: true;
+    /** AFS-332: why it was lost, on which worker, and the hosts part-way through a step then. */
+    why?: 'limit' | 'given-up' | 'revoked';
+    worker?: string;
+    partWay?: string[];
+    /** A later run of the same flow or configuration was made: a lost run stays until read. */
+    later?: true;
+  };
+  /** AFS-332: a run out of contact: its worker and when it was last heard. */
+  contact?: { worker: string; lastContact: string };
+  /** AFS-332: hosts this run and the other runs both changed. */
+  twice?: { hosts: string[]; runs: { id: string; number: number }[] };
   /** A draft the asker changed and nobody saved: whether the flow moved on since it began. */
   draft?: { id: string; file: string; flow: string; others: string[]; behind: boolean };
   certificate?: { notAfter: string; daysLeft: number; names: string[] };

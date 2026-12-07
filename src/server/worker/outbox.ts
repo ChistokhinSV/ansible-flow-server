@@ -6,8 +6,12 @@
 //
 // The spool of all jobs together is held to AFS_WORKER_SPOOL_MB. Past it, a job's further output
 // is not spooled: its last 10 MB are kept in memory and sent before its end, with a count of the
-// lines left out; every other item (views, segments, the end) is still kept.
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+// lines left out; every other item (views, segments, the end) is still kept. AFS-332: the first
+// 10 MB of each job's output are spooled even past it, so its report has both ends.
+//
+// AFS-332: a started job's folder also keeps `job.json` (its run and lease token, 0600), and each
+// entry's file names its route, so a worker that restarts sends what a job left (`resume`).
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RunView } from '@ansible-flow/core/protocol';
 import type { Logger } from '../log';
@@ -42,12 +46,25 @@ const BATCH_MS = 500;
 const MAX_ITEMS = 500;
 const MAX_BATCH_BYTES = 4 * 1024 * 1024;
 const TAIL_BYTES = 10 * 1024 * 1024;
+/** AFS-332: a job's first output kept on disk even past the spool's size. */
+export const HEAD_BYTES = 10 * 1024 * 1024;
+const JOB_FILE = 'job.json';
+const ENTRY = /^(\d{8})\.(events|segments|wait|finish)\.json$/;
+
+/** What a restarted worker needs to send a job's spool: kept with it once the job started. */
+export interface SpooledJob {
+  run: string;
+  token: string;
+  /** The server the token is for: never sent to another. */
+  server: string;
+}
 
 export interface OutboxDeps {
   /** The job's spool folder. */
   dir: string;
   budget: SpoolBudget;
-  send: (route: Route, body: unknown) => Promise<Sent>;
+  /** `job`: the spooled job's own, for a spool resumed after a restart. */
+  send: (route: Route, body: unknown, job?: SpooledJob) => Promise<Sent>;
   /** Masks a text with the job's secrets (the values the server sent). */
   mask: (text: string) => string;
   log: Logger;
@@ -55,6 +72,11 @@ export interface OutboxDeps {
   gone: () => void;
   /** Contact lost or back, as entries are sent. */
   contact?: (ok: boolean) => void;
+  /** AFS-332: kept with the spool once the job started, for a restarted worker. */
+  job?: SpooledJob;
+  /** Tests: the first and last output kept past the spool's size (default 10 MB each). */
+  headBytes?: number;
+  tailBytes?: number;
 }
 
 export class Outbox {
@@ -79,6 +101,8 @@ export class Outbox {
   private tail: string[] = [];
   private tailBytes = 0;
   private skipped = 0;
+  /** This job's output spooled so far: its first HEAD_BYTES go to disk whatever the budget. */
+  private headBytes = 0;
   private wake: (() => void) | undefined;
   private emptied: (() => void)[] = [];
 
@@ -91,18 +115,21 @@ export class Outbox {
 
   output(text: string): void {
     if (this.dropped) return;
-    const over = this.deps.budget.used + this.itemBytes + text.length > this.deps.budget.max;
+    const over =
+      this.deps.budget.used + this.itemBytes + text.length > this.deps.budget.max &&
+      this.headBytes + text.length > (this.deps.headBytes ?? HEAD_BYTES);
     if (over || this.tail.length) {
       // Past the spool's size: the newest output only, in memory.
       this.tail.push(text);
       this.tailBytes += text.length;
-      while (this.tailBytes > TAIL_BYTES && this.tail.length > 1) {
+      while (this.tailBytes > (this.deps.tailBytes ?? TAIL_BYTES) && this.tail.length > 1) {
         const gone = this.tail.shift() as string;
         this.tailBytes -= gone.length;
         this.skipped += Math.max(1, gone.split('\n').length - 1);
       }
       return;
     }
+    this.headBytes += text.length;
     this.add({ kind: 'output', text, at: new Date().toISOString() });
   }
 
@@ -211,7 +238,7 @@ export class Outbox {
   private async write(route: Route, body: unknown): Promise<void> {
     if (this.dropped) return;
     const text = JSON.stringify(body);
-    const file = join(this.deps.dir, `${String(this.next++).padStart(8, '0')}.json`);
+    const file = join(this.deps.dir, `${String(this.next++).padStart(8, '0')}.${route}.json`);
     await mkdir(this.deps.dir, { recursive: true, mode: 0o700 });
     await writeFile(file, text, { mode: 0o600 });
     const bytes = Buffer.byteLength(text);
@@ -222,8 +249,64 @@ export class Outbox {
 
   /** The job started: what it said goes now. */
   release(): void {
+    const { job } = this.deps;
+    if (this.held && job)
+      this.chain = this.chain.then(async () => {
+        await mkdir(this.deps.dir, { recursive: true, mode: 0o700 });
+        await writeFile(join(this.deps.dir, JOB_FILE), JSON.stringify(job), { mode: 0o600 });
+      });
     this.held = false;
     this.pump();
+  }
+
+  /**
+   * AFS-332: a job's spool left by a worker that stopped, to be sent now: undefined when there
+   * is none to send (the job never started, or its files cannot be read). An end is added when
+   * the job left none: the run was cut off by the restart.
+   */
+  static async resume(
+    deps: OutboxDeps,
+    server: string,
+  ): Promise<{ outbox: Outbox; job: SpooledJob; added: boolean } | undefined> {
+    let job: SpooledJob;
+    try {
+      job = JSON.parse(await readFile(join(deps.dir, JOB_FILE), 'utf8')) as SpooledJob;
+    } catch {
+      return undefined;
+    }
+    if (!job.run || !job.token || job.server !== server) return undefined;
+    const names = (await readdir(deps.dir).catch(() => [] as string[])).sort();
+    const outbox = new Outbox({ ...deps, job });
+    let ended = false;
+    for (const name of names) {
+      const m = ENTRY.exec(name);
+      if (!m) continue;
+      const file = join(deps.dir, name);
+      const text = await readFile(file).catch(() => undefined);
+      if (!text) continue;
+      const route = m[2] as Route;
+      outbox.entries.push({ route, file, bytes: text.length });
+      outbox.deps.budget.used += text.length;
+      outbox.next = Number(m[1]) + 1;
+      if (route === 'finish') ended = true;
+    }
+    if (!ended)
+      await outbox.keep('finish', {
+        outcome: 'failed',
+        error:
+          'The worker restarted while the run was going: what it said until then was sent, the rest of the run is not known. Hosts may be part-way through a step',
+        endedAt: new Date().toISOString(),
+      });
+    outbox.release();
+    return { outbox, job, added: !ended };
+  }
+
+  /** Bytes a job's spool folder holds on disk. */
+  static async size(dir: string): Promise<number> {
+    let n = 0;
+    for (const name of await readdir(dir).catch(() => [] as string[]))
+      if (ENTRY.test(name)) n += (await stat(join(dir, name)).catch(() => ({ size: 0 }))).size;
+    return n;
   }
 
   /** The output said before a start that never came, taken out of the outbox. */
@@ -267,7 +350,9 @@ export class Outbox {
         await this.remove(entry);
         continue;
       }
-      const sent = await this.deps.send(entry.route, body).catch(() => 'unreachable' as const);
+      const sent = await this.deps
+        .send(entry.route, body, this.deps.job)
+        .catch(() => 'unreachable' as const);
       if (sent === 'unreachable') {
         this.deps.contact?.(false);
         await new Promise<void>((resolve) => {

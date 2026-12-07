@@ -516,8 +516,13 @@ export const limitFile = (hosts: readonly string[]): string =>
 
 /** AFS-240: the body of POST /runs/:id/relaunch (relaunch.ts); `{}` is 1.1's Run again. */
 export interface RelaunchBody {
-  /** Which hosts: all (default), a set of the run's, or names (each a host of the run). */
-  hosts?: HostChoice | string[];
+  /**
+   * Which hosts: all (default), a set of the run's, or names (each a host of the run). AFS-332:
+   * `not-finished`, of a run lost with its worker: those in progress or not reached then.
+   */
+  hosts?: HostChoice | 'not-finished' | string[];
+  /** AFS-332: a lost run's run again goes to another worker than the one it was lost with. */
+  avoidWorker?: boolean;
   /** Add the hosts whose failure the flow handled through a wired fail port. */
   includeHandled?: boolean;
   /** Default: the run's mode. */

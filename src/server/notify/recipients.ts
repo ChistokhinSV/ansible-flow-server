@@ -267,3 +267,28 @@ export async function adminContacts(db: Db): Promise<Contact[]> {
 export async function launcherContacts(db: Db, userId: string): Promise<Contact[]> {
   return usersById(db, [userId]);
 }
+
+/**
+ * AFS-332: who operates a flow (operator or edit grants on it or its workspace, theirs or a
+ * group's): told that a run of it is out of contact. Administrators only when a grant names them.
+ */
+export async function operatorContacts(
+  db: Db,
+  place: { workspace: string; project: string; flowFile: string },
+): Promise<Contact[]> {
+  const grants = await db
+    .selectFrom('access_grant')
+    .select(['principal_type', 'principal_id'])
+    .where('level', 'in', ['operator', 'rw'])
+    .where('workspace_id', '=', place.workspace)
+    .where((eb) =>
+      eb.or([
+        eb('project_id', 'is', null),
+        eb.and([eb('project_id', '=', place.project), eb('flow_file', '=', place.flowFile)]),
+      ]),
+    )
+    .execute();
+  const users = grants.filter((g) => g.principal_type === 'user').map((g) => g.principal_id);
+  const groups = grants.filter((g) => g.principal_type === 'group').map((g) => g.principal_id);
+  return [...(await usersById(db, users)), ...(await groupContacts(db, groups, place))];
+}

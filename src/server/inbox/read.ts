@@ -9,8 +9,8 @@ type Db = Kysely<Schema>;
 const DAY_MS = 86_400_000;
 
 /** The kinds that may be marked read. */
-export const READABLE: readonly InboxKind[] = ['failed', 'draft', 'certificate'];
-export const isReadable = (kind: string): kind is 'failed' | 'draft' | 'certificate' =>
+export const READABLE: readonly InboxKind[] = ['failed', 'draft', 'certificate', 'twice'];
+export const isReadable = (kind: string): kind is 'failed' | 'draft' | 'certificate' | 'twice' =>
   (READABLE as readonly string[]).includes(kind);
 
 /** When each of a person's items was read, by `<kind> <id>`. */
@@ -120,5 +120,11 @@ export async function pruneInboxReads(db: Db, now = new Date()): Promise<number>
     .where('kind', '=', 'certificate')
     .where('item_id', '<', before(KEEP_DAYS))
     .executeTakeFirst();
-  return [failed, drafts, certificates].reduce((n, r) => n + Number(r.numDeletedRows), 0);
+  // AFS-332: hosts changed twice leave the inbox after 30 days (contact.ts).
+  const twice = await db
+    .deleteFrom('inbox_read')
+    .where('kind', '=', 'twice')
+    .where('read_at', '<', before(30 + KEEP_DAYS))
+    .executeTakeFirst();
+  return [failed, drafts, certificates, twice].reduce((n, r) => n + Number(r.numDeletedRows), 0);
 }

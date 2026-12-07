@@ -1,0 +1,379 @@
+// AFS-332 (ADR-0041 §3): a run whose remote worker fell silent, on its page. Out of contact: what
+// is known and Give up on it. Lost: why, how far each host got (and what a late report said), Run
+// again on another worker with the hosts that did not finish. Hosts changed by both a lost run and
+// its run again are said on both runs.
+import { useEffect, useId, useRef, useState } from 'react';
+import { type HostPlace, notFinished, placeWords } from '../server/runs/contact';
+import { api, type RelaunchBody, type Run } from './api';
+import { ask } from './confirm';
+import { Link } from './router';
+
+const hhmm = (at: string | undefined) => (at ? `${at.slice(11, 16)} UTC` : '');
+const hostsWord = (n: number) => `${n} ${n === 1 ? 'host' : 'hosts'}`;
+const list = (names: string[], max = 5) =>
+  `${names.slice(0, max).join(', ')}${names.length > max ? ` and ${names.length - max} more` : ''}`;
+const partWayOf = (run: Run) =>
+  (run.lostReport?.hosts ?? []).filter((h) => h.place === 'in').map((h) => h.host);
+
+/** Why a run was lost, in words. */
+export function lostWhy(run: Run): string {
+  const lost = run.lost;
+  const worker = lost?.worker ?? run.ranOn?.name ?? 'its worker';
+  if (!lost) return `Lost with ${worker}`;
+  if (lost.reason === 'given-up')
+    return `${lost.by ?? 'Someone'} gave up on it at ${hhmm(lost.at)}: ${worker} was out of contact`;
+  if (lost.reason === 'revoked') return `Lost: ${worker} was revoked at ${hhmm(lost.at)}`;
+  return `Lost at ${hhmm(lost.at)}: nothing came from ${worker} by the contact limit`;
+}
+
+/**
+ * The notices under the run's head: out of contact (with Give up on it), lost (with Run again on
+ * another worker), a late report, hosts changed twice. Nothing for a run in contact.
+ */
+export function ContactNotices({
+  run,
+  mayAct,
+  busy,
+  onRun,
+  onError,
+  onAgain,
+}: {
+  run: Run;
+  /** Operator on the flow, or an administrator. */
+  mayAct: boolean;
+  busy: boolean;
+  onRun(run: Run): void;
+  onError(message: string): void;
+  onAgain(body: RelaunchBody): void;
+}) {
+  const [elsewhere, setElsewhere] = useState(false);
+  const [giving, setGiving] = useState(false);
+  const out = run.state === 'running' && run.contact;
+  const lost = run.state === 'lost';
+  if (!out && !lost && !run.changedTwice?.length) return null;
+  const worker = run.contact?.worker || run.lost?.worker || run.ranOn?.name || 'its worker';
+  const giveUp = async () => {
+    const partWay = partWayOf(run);
+    if (
+      !(await ask(
+        `Give up on run #${run.number}? It is lost now and can be run again on another worker. ${worker} may still be running it${partWay.length ? ` (${list(partWay, 3)} part-way through a step)` : ''}. If it is, hosts can be changed twice when you run it again.`,
+        { yes: 'Give up on it', danger: true },
+      ))
+    )
+      return;
+    setGiving(true);
+    try {
+      onRun(await api.giveUpRun(run.id));
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setGiving(false);
+    }
+  };
+  return (
+    <div className="contact-notices" data-contact>
+      {out && run.contact && (
+        <p className="notice warn contact-line" role="status" data-out-of-contact>
+          <span>
+            Out of contact with {worker} since {hhmm(run.contact.lostAt)}
+            {run.contact.step ? `, in ${run.contact.step}` : ''}. It may still be running: its
+            report is taken when it reconnects. Lost at {hhmm(run.contact.limit)} if nothing comes.
+            {run.cancelRequested && ` Stop was asked: ${worker} is told when it reconnects.`}
+          </span>
+          {mayAct && (
+            <button
+              type="button"
+              className="danger"
+              disabled={busy || giving}
+              onClick={() => void giveUp()}
+              data-give-up
+            >
+              Give up on it…
+            </button>
+          )}
+        </p>
+      )}
+      {lost && (
+        <p className="notice error contact-line" data-lost>
+          <span>
+            {lostWhy(run)}.{' '}
+            {run.lateReport
+              ? lateWords(run)
+              : 'Hosts part-way through a step may be half changed: check them before running it again.'}
+          </span>
+          {mayAct && run.ranOn && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setElsewhere(true)}
+              data-run-elsewhere
+            >
+              Run again on another worker…
+            </button>
+          )}
+        </p>
+      )}
+      {(run.changedTwice ?? []).map((c) => (
+        <p key={c.run.id} className="notice error contact-line" role="alert" data-changed-twice>
+          <span>
+            Changed twice: {list(c.hosts.map((h) => h.host))} were changed by this run and by{' '}
+            <Link to={`/runs/${encodeURIComponent(c.run.id)}`}>run #{c.run.number}</Link>
+            {c.late === 'here'
+              ? ', whose report of this run came late'
+              : `, after #${c.run.number} was lost and reported late`}
+            . Check these devices.
+          </span>
+        </p>
+      ))}
+      {(out || lost) && run.lostReport && run.lostReport.hosts.length > 0 && (
+        <LostReportTable run={run} />
+      )}
+      {elsewhere && (
+        <ElsewhereDialog
+          run={run}
+          onClose={() => setElsewhere(false)}
+          onStart={(body) => {
+            setElsewhere(false);
+            onAgain(body);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function lateWords(run: Run): string {
+  const late = run.lateReport;
+  if (!late) return '';
+  const counts = late.counts
+    ? `: ${hostsWord(late.counts.total)}, ${late.counts.changed} changed, ${late.counts.failed} failed`
+    : '';
+  const end = late.endedAt
+    ? `${late.outcome === 'succeeded' ? 'it went well' : late.outcome === 'cancelled' ? 'it stopped' : 'it failed'}${counts}`
+    : 'it has not ended yet';
+  return `${late.worker} reported late at ${hhmm(late.receivedAt)}${late.afterRunAgain ? `, after run #${late.afterRunAgain.number} was started` : ''}: ${end}. Shown in the output, not as the run's result.`;
+}
+
+/** How far each host got when contact was lost, and where the late report put it. */
+function LostReportTable({ run }: { run: Run }) {
+  const report = run.lostReport;
+  const late = new Map((run.lateReport?.hosts ?? []).map((h) => [h.host, h] as const));
+  const partWay = partWayOf(run).length;
+  if (!report) return null;
+  return (
+    <details className="lost-report" data-lost-report open={partWay > 0 && partWay <= 20}>
+      <summary>
+        How far it got: {hostsWord(report.hosts.length)}
+        {partWay ? `, ${partWay} part-way through ${report.step ?? 'a step'}` : ''}
+      </summary>
+      <div className="lost-report-table">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Host</th>
+              <th scope="col">When contact was lost</th>
+              {late.size > 0 && <th scope="col">Reported late</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {report.hosts.map((h) => (
+              <tr key={h.host} className={h.place === 'in' ? 'part-way' : undefined}>
+                <th scope="row">{h.host}</th>
+                <td>{placeText(h)}</td>
+                {late.size > 0 && (
+                  <td>{late.get(h.host) ? placeText(late.get(h.host) as HostPlace, true) : '—'}</td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+const placeText = (h: HostPlace, late = false) =>
+  `${placeWords(h, late)}${h.place === 'changed' && h.at ? ` (${hhmm(h.at)})` : ''}`;
+
+/** A modal dialog of the page's own (Escape closes it), focus back where it was. */
+function ElsewhereDialog({
+  run,
+  onStart,
+  onClose,
+}: {
+  run: Run;
+  onStart(body: RelaunchBody): void;
+  onClose(): void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const uid = useId();
+  const report = run.lostReport;
+  // A late report that ended says where each host ended: those are what is left to do.
+  const lateHosts = run.lateReport?.endedAt && run.lateReport.hosts;
+  const open = notFinished(lateHosts ? { hosts: lateHosts } : report);
+  const all = (report?.hosts ?? []).map((h) => h.host);
+  const [which, setWhich] = useState<'not-finished' | 'all' | 'chosen'>(
+    open.length ? 'not-finished' : 'all',
+  );
+  const [chosen, setChosen] = useState<string[]>(open);
+  const [real, setReal] = useState(run.mode === 'real');
+  const [sure, setSure] = useState(false);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    const was = document.activeElement as HTMLElement | null;
+    if (typeof d.showModal === 'function') {
+      try {
+        d.showModal();
+      } catch {
+        d.setAttribute('open', '');
+      }
+    } else d.setAttribute('open', '');
+    return () => {
+      if (typeof d.close === 'function' && d.open) d.close();
+      if (was?.isConnected) was.focus({ preventScroll: true });
+    };
+  }, []);
+  const hosts = which === 'not-finished' ? open : which === 'all' ? all : chosen;
+  const partWay = partWayOf(run).filter((h) => hosts.includes(h));
+  const body = (mode: 'check' | 'real'): RelaunchBody => ({
+    hosts: which === 'chosen' ? chosen : which,
+    avoidWorker: true,
+    mode,
+  });
+  const start = () => {
+    if (real && partWay.length && !sure) {
+      setSure(true);
+      return;
+    }
+    onStart(body(real ? 'real' : 'check'));
+  };
+  const worker = run.lost?.worker ?? run.ranOn?.name ?? 'the worker it was lost with';
+  return (
+    <dialog
+      ref={ref}
+      className="confirm run-again-dialog elsewhere-dialog"
+      aria-labelledby={`${uid}-h`}
+      aria-modal="true"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      data-elsewhere
+    >
+      <h2 id={`${uid}-h`}>Run again on another worker</h2>
+      {sure ? (
+        <>
+          <p className="warn-text" role="alert">
+            {list(partWay, 8)} {partWay.length === 1 ? 'was' : 'were'} part-way through{' '}
+            {report?.step ?? 'a step'} when contact was lost: {partWay.length === 1 ? 'it' : 'they'}{' '}
+            may be half changed, and {worker} may still be running it. A real run changes them
+            again.
+          </p>
+          <div className="actions confirm-actions">
+            <button type="button" className="danger" onClick={() => onStart(body('real'))}>
+              Run for real
+            </button>
+            <button type="button" className="primary" onClick={() => onStart(body('check'))}>
+              Check run instead
+            </button>
+            <button type="button" onClick={onClose}>
+              Cancel
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p>
+            The same commit, inputs and credentials as run #{run.number}, never on {worker}.
+            Approvals are asked again.
+          </p>
+          <fieldset className="run-again-mode">
+            <legend>Hosts</legend>
+            <label>
+              <input
+                type="radio"
+                name={`${uid}-hosts`}
+                checked={which === 'not-finished'}
+                disabled={!open.length}
+                onChange={() => setWhich('not-finished')}
+              />{' '}
+              Not finished: {open.length ? `${hostsWord(open.length)} (${list(open, 3)})` : 'none'}
+            </label>
+            <label>
+              <input
+                type="radio"
+                name={`${uid}-hosts`}
+                checked={which === 'all'}
+                onChange={() => setWhich('all')}
+              />{' '}
+              All {hostsWord(all.length)}
+            </label>
+            <label>
+              <input
+                type="radio"
+                name={`${uid}-hosts`}
+                checked={which === 'chosen'}
+                onChange={() => setWhich('chosen')}
+              />{' '}
+              Choose
+            </label>
+          </fieldset>
+          {which === 'chosen' && (
+            <fieldset className="elsewhere-hosts">
+              <legend>Hosts to run</legend>
+              {(report?.hosts ?? []).map((h) => (
+                <label key={h.host}>
+                  <input
+                    type="checkbox"
+                    checked={chosen.includes(h.host)}
+                    onChange={(e) =>
+                      setChosen((was) =>
+                        e.target.checked ? [...was, h.host] : was.filter((x) => x !== h.host),
+                      )
+                    }
+                  />{' '}
+                  {h.host} <span className="muted">{placeWords(h)}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          <fieldset className="run-again-mode">
+            <legend>Mode</legend>
+            <label>
+              <input
+                type="radio"
+                name={`${uid}-mode`}
+                checked={!real}
+                onChange={() => setReal(false)}
+              />{' '}
+              Check mode: shows what would change
+            </label>
+            <label>
+              <input
+                type="radio"
+                name={`${uid}-mode`}
+                checked={real}
+                onChange={() => setReal(true)}
+              />{' '}
+              Real run: changes the hosts
+            </label>
+          </fieldset>
+          <div className="actions confirm-actions">
+            <button
+              type="button"
+              className={real ? 'danger' : 'primary'}
+              disabled={!hosts.length}
+              onClick={start}
+            >
+              Run {hostsWord(hosts.length)}
+            </button>
+            <button type="button" onClick={onClose}>
+              Cancel
+            </button>
+          </div>
+        </>
+      )}
+    </dialog>
+  );
+}

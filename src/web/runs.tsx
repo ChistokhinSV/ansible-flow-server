@@ -21,6 +21,7 @@ import {
 } from './api';
 import { APPROVALS_CHANGED, RunApprovals } from './approvals';
 import { ask } from './confirm';
+import { ContactNotices } from './contact';
 import { DebugKept, useNarrow } from './debugger';
 import { environmentAddress } from './environments';
 import { Missing } from './help';
@@ -66,8 +67,14 @@ export const shownState = (run: {
   state: string;
   pausedBefore?: string | undefined;
   pausedAfter?: string | undefined;
+  contact?: unknown;
 }): string =>
-  run.state === 'running' && (run.pausedBefore || run.pausedAfter) ? 'paused' : run.state;
+  // AFS-332: a running run whose remote worker fell silent is "out of contact".
+  run.state === 'running' && run.contact
+    ? 'out-of-contact'
+    : run.state === 'running' && (run.pausedBefore || run.pausedAfter)
+      ? 'paused'
+      : run.state;
 /** AFS-143: a person as the pages show people: by name (the login on hover). */
 export const personOf = (p: { login: string; name?: string | undefined }) => p.name || p.login;
 /** How many runs the list asks for at once. */
@@ -84,6 +91,7 @@ const LABEL: Record<string, string> = {
   failed: 'failed',
   cancelled: 'stopped',
   lost: 'lost',
+  'out-of-contact': 'out of contact',
 };
 
 /** AFS-146: a run that failed because its approval was decided against says so. */
@@ -105,7 +113,7 @@ export function StateBadge({ state, against }: { state: string; against?: string
       ? 'ok'
       : ['failed', 'lost'].includes(state)
         ? 'bad'
-        : state === 'waiting' || state === 'paused'
+        : state === 'waiting' || state === 'paused' || state === 'out-of-contact'
           ? 'warn'
           : ACTIVE.includes(state)
             ? 'busy'
@@ -135,6 +143,8 @@ const SHAPES: Record<string, string> = {
   against: `${DIAMOND}M6.4 6.4l3.2 3.2M9.6 6.4l-3.2 3.2`,
   stopped: `${CIRCLE}M6.25 6.25h3.5v3.5h-3.5z`,
   lost: 'M8 2.25a5.75 5.75 0 0 1 5.75 5.75M8 13.75A5.75 5.75 0 0 1 2.25 8M8 5.5v3M8 10.6h.01',
+  // AFS-332: the lost run's broken ring, with a dot where its mark will be: not heard from.
+  'out-of-contact': 'M8 2.25a5.75 5.75 0 0 1 5.75 5.75M8 13.75A5.75 5.75 0 0 1 2.25 8M8 8h.01',
 };
 const SHAPE_OF: Record<string, string> = {
   queued: 'queued',
@@ -145,6 +155,7 @@ const SHAPE_OF: Record<string, string> = {
   failed: 'failed',
   cancelled: 'stopped',
   lost: 'lost',
+  'out-of-contact': 'out-of-contact',
 };
 
 /** The shape of a run's state: `against` when its approval was decided against it (AFS-146). */
@@ -320,6 +331,8 @@ function StateChoices({ value, onChange }: { value: string; onChange(state: stri
     ['waiting', 'Waiting'],
     // AFS-205: step-by-step runs paused before a step (Waiting has them too).
     ['paused', 'Paused'],
+    // AFS-332: running on a worker that fell silent.
+    ['out-of-contact', 'Out of contact'],
     ['failed', 'Failed'],
     // AFS-193: a run whose approval was rejected (or not decided in time) is not a failure.
     ['rejected', 'Rejected'],
@@ -366,6 +379,7 @@ const STATES = [
   'running',
   'waiting',
   'paused',
+  'out-of-contact',
   'failed',
   'rejected',
   'succeeded',
@@ -2101,6 +2115,15 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               {error}
             </p>
           )}
+          {/* AFS-332: out of contact with its worker, lost with it, hosts changed twice. */}
+          <ContactNotices
+            run={run}
+            mayAct={mayAct}
+            busy={busy}
+            onRun={setRun}
+            onError={setError}
+            onAgain={(b) => void relaunch(b)}
+          />
         </div>
         <div className="actions">
           {/* AFS-214: Run again ▾: as it was, changed, only the hosts that did not go well, or

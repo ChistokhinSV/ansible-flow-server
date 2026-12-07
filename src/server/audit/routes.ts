@@ -132,6 +132,8 @@ export const ACTIONS: Record<string, Action> = {
   'DELETE /api/v1/grants/:id': { action: 'grant.delete', id: at() },
   'POST /api/v1/runs/:id/approvals/:node': { action: 'approval.decide', id: at() },
   'POST /api/v1/runs/:id/cancel': { action: 'run.stop', id: at() },
+  // AFS-332: Give up on an out-of-contact run (the server records run.lost too).
+  'POST /api/v1/runs/:id/give-up': { action: 'run.give-up', id: at() },
   // AFS-177: Step, Continue, Pause, Stop of a step-by-step run (the command in the entry).
   'POST /api/v1/runs/:id/step': { action: 'run.step', id: at() },
   // AFS-179: a question to a paused debug run: the op and the expression, never the answer.

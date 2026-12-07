@@ -8200,3 +8200,89 @@ fieldset.tg-when {
     max-width: 10rem;
   }
 }
+
+/* AFS-332: a run out of contact with its worker, lost with it, hosts changed twice; how far each
+   host got; Run again on another worker. Notices stay one line where they can, so the canvas
+   keeps the room. */
+.run-head .contact-notices {
+  flex-basis: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+.run-head .contact-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+.run-head .contact-line > span {
+  flex: 1 1 18rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.run-head .contact-line button {
+  min-height: 26px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.lost-report {
+  font-size: 13px;
+}
+.lost-report summary {
+  cursor: pointer;
+  padding: 2px 0;
+}
+.lost-report-table {
+  max-height: 14rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.lost-report-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.lost-report-table th,
+.lost-report-table td {
+  padding: 2px 10px;
+  text-align: left;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.lost-report-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  font-weight: 600;
+}
+.lost-report-table tr.part-way th,
+.lost-report-table tr.part-way td {
+  background: var(--warn-bg);
+}
+.elsewhere-hosts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0.6rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.elsewhere-hosts label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.elsewhere-dialog .confirm-actions {
+  flex-wrap: wrap;
+}

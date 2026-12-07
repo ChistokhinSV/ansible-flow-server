@@ -153,6 +153,19 @@ export function registerInbox(app: FastifyInstance, deps: InboxDeps): void {
         if (scoped) query = query.where('project.workspace_id', '=', scoped);
         for (const d of await query.execute()) own.push({ kind: 'draft', id: d.id });
       }
+      // AFS-332: hosts changed twice, of a run the asker may see the inbox item of; reading it
+      // changes only the asker's own list, so the run's existence and workspace are checked.
+      const twice = ids('twice');
+      if (twice.length) {
+        let query = deps.db
+          .selectFrom('run')
+          .innerJoin('project', 'project.id', 'run.project_id')
+          .select('run.id')
+          .where('run.id', 'in', twice)
+          .where('run.late_report_json', 'like', '%"changedTwice"%');
+        if (scoped) query = query.where('project.workspace_id', '=', scoped);
+        for (const r of await query.execute()) own.push({ kind: 'twice', id: r.id });
+      }
       // The certificate's notice is its administrators', and of no one workspace.
       const info = me.admin && !scoped ? deps.certificate?.() : undefined;
       if (info && ids('certificate').includes(info.notAfter))

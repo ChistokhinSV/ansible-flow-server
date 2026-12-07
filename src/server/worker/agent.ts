@@ -5,12 +5,13 @@
 // the server, over a RemoteLink.
 //
 // Out of contact (ADR-0041 §3): its started jobs run to their end, it starts no new one, and what
-// they say is spooled (AFS_WORKER_SPOOL_MB) and sent on reconnect. Lease tokens live in memory
-// only: a spool left by a stopped worker cannot be sent, and goes at the next start. The server
-// says what became of such runs (AFS-332).
+// they say is spooled (AFS_WORKER_SPOOL_MB) and sent on reconnect. AFS-332: a started job's lease
+// token is kept with its spool, so a worker that restarts sends what its jobs left (with an end
+// saying the restart cut the run off, when none was spooled) if it fits the spool, and says so
+// when it does not. The server takes it as a late report when the run was lost meanwhile.
 
 import { readFileSync } from 'node:fs';
-import { rm, statfs, utimes, writeFile } from 'node:fs/promises';
+import { readdir, rm, statfs, utimes, writeFile } from 'node:fs/promises';
 import { platform, release } from 'node:os';
 import { join } from 'node:path';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
@@ -129,10 +130,9 @@ export class WorkerAgent {
       setDefaultCACertificates([...getCACertificates('default'), ...extra]);
       log.info({ authorities: extra.length }, 'Also trusting the authorities of AFS_CA_FILE');
     }
-    // Whatever a stopped worker left: run folders, half-fetched snapshots, a spool it cannot send
-    // (its lease tokens were in memory), secret folders of jobs it was running.
+    // Whatever a stopped worker left: run folders, half-fetched snapshots, secret folders of jobs
+    // it was running. Its spool is sent once the worker is known (resumeSpools).
     await this.snapshots.sweep();
-    await rm(this.spoolDir, { recursive: true, force: true });
     await rm(join(config.dataDir, 'secrets-tmp'), { recursive: true, force: true });
     await rm(join(config.dataDir, 'runs'), { recursive: true, force: true });
 
@@ -174,6 +174,7 @@ export class WorkerAgent {
       { worker: this.state?.name, server: config.serverUrl.origin, engine: this.engine },
       'The worker is running',
     );
+    await this.resumeSpools();
     await this.heartbeat();
     if (this.refusedWhy) return;
     const tick = setInterval(
@@ -503,6 +504,55 @@ export class WorkerAgent {
       );
   }
 
+  /**
+   * AFS-332: the spools a stopped worker left, sent in the background as any outbox is. A job
+   * that never started has nothing to say (the server gives it back); a spool past the spool's
+   * size is not sent, and said so.
+   */
+  private async resumeSpools(): Promise<void> {
+    const names = await readdir(this.spoolDir).catch(() => [] as string[]);
+    for (const id of names) {
+      const dir = join(this.spoolDir, id);
+      const size = await Outbox.size(dir);
+      const say = this.log.child({ run: id });
+      if (this.budget.used + size > this.budget.max) {
+        say.warn(
+          { mb: Math.ceil(size / 1048576) },
+          'A run report left by the last start does not fit the spool (AFS_WORKER_SPOOL_MB): it is not sent, and the server keeps the run as lost',
+        );
+        await rm(dir, { recursive: true, force: true });
+        continue;
+      }
+      const resumed = await Outbox.resume(
+        {
+          dir,
+          budget: this.budget,
+          send: (route, body, job) =>
+            this.send({ run: { id }, token: job?.token ?? '' } as WorkerJob, route, body),
+          // Kept masked when it was written.
+          mask: (text) => text,
+          log: say,
+          gone: () => undefined,
+          contact: (ok) => this.setContact(ok),
+        },
+        this.config.serverUrl.origin,
+      );
+      if (!resumed) {
+        await rm(dir, { recursive: true, force: true });
+        continue;
+      }
+      say.info(
+        { ended: !resumed.added },
+        resumed.added
+          ? 'Sending what a run said before the worker restarted, with an end saying the restart cut it off'
+          : 'Sending a run report left by the last start',
+      );
+      const { outbox } = resumed;
+      this.sending.add(outbox);
+      void outbox.close().finally(() => this.sending.delete(outbox));
+    }
+  }
+
   /** Sends one entry of a job's outbox: how the server took it. */
   private async send(job: WorkerJob, route: Route, body: unknown): Promise<Sent> {
     const reply = await this.client
@@ -547,6 +597,7 @@ export class WorkerAgent {
       log: say,
       gone: () => executor.abort(job.run.id, 'lost'),
       contact: (ok) => this.setContact(ok),
+      job: { run: job.run.id, token: job.token, server: this.config.serverUrl.origin },
     });
     const link = new RemoteLink({
       client: this.client,

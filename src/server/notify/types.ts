@@ -10,6 +10,8 @@ export const EVENTS = [
   'stream.failing',
   // AFS-328: a worker has sent no heartbeat for 10 minutes.
   'worker.offline',
+  // AFS-332: a run's remote worker fell silent (who launched it and the flow's operators, once).
+  'run.out-of-contact',
   'test',
 ] as const;
 export type EventKind = (typeof EVENTS)[number];
