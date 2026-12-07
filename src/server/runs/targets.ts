@@ -406,3 +406,32 @@ export function targetsWords(targets: RunTarget[]): string {
     })
     .join('; ');
 }
+
+/**
+ * AFS-333 (ADR-0041 §3): where a launch's inventory is read: on a worker of the first target, in
+ * order, that has one online that may run the job (slots do not count: a probe is short), the
+ * built-in worker first among them. Undefined: none of its targets has a worker online.
+ */
+export function probeWorker(
+  targets: RunTarget[],
+  workers: WorkerSnap[],
+  job: JobFacts,
+): WorkerSnap | undefined {
+  for (const t of targets) {
+    const ready = workers.filter(
+      (w) =>
+        w.registered &&
+        w.online &&
+        !w.draining &&
+        !w.updateNeeded &&
+        imageOk(w, job) &&
+        mayRunWorkspace(w, job.workspace) &&
+        inTarget(w, t),
+    );
+    const best =
+      ready.find((w) => w.builtIn) ??
+      ready.sort((a, b) => b.slots - b.used - (a.slots - a.used))[0];
+    if (best) return best;
+  }
+  return undefined;
+}

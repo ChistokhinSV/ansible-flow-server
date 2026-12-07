@@ -662,6 +662,12 @@ function InventoryHosts({ hosts }: { hosts: HostsState }) {
       ) : (
         <p className="error-text">{hosts.factsError}</p>
       )}
+      {/* AFS-333: read where the runs would go, on a remote worker of the targets. */}
+      {hosts !== 'reading' && !('error' in hosts) && hosts.worker && (
+        <p className="muted small" data-read-on>
+          Read on the worker {hosts.worker}
+        </p>
+      )}
     </>
   );
 }

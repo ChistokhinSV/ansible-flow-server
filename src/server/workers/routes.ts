@@ -22,6 +22,10 @@
 //   POST   /api/v1/worker/jobs/:id/events            what the job says, in order ({seq, items})
 //   POST   /api/v1/worker/jobs/:id/wait              the run waits at an approval
 //   POST   /api/v1/worker/jobs/:id/finish            how it ended
+// AFS-333, the launch dialog's inventory read on a worker (`probe` command; its id stands for a lease):
+//   GET    /api/v1/worker/probes/:id/snapshot        the commit's files, tar.gz
+//   POST   /api/v1/worker/probes/:id/secrets         what the inventory needs of the credentials, once
+//   POST   /api/v1/worker/probes/:id/answer          the inventory as the probe read it
 // Tokens are never logged and never kept: the answer that carries one is the only place it is.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
@@ -30,6 +34,7 @@ import { recordAudit } from '../audit/store';
 import { administrator, inSession } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
 import type { Schema } from '../db/schema';
+import type { InventoryAnswer } from '../launch/facts';
 import type { RunQueue } from '../runs/queue';
 import { LEASE_MS } from '../runs/queue';
 import { type EventItem, JobRefused, MAX_ITEMS, MAX_WAIT_SEC, type WorkerJobs } from './jobs';
@@ -588,11 +593,19 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
                 type: 'object',
                 required: ['kind'],
                 properties: {
-                  kind: { type: 'string', enum: ['output', 'view', 'state', 'events'] },
+                  kind: {
+                    type: 'string',
+                    enum: ['output', 'view', 'state', 'events', 'paused', 'answer'],
+                  },
                   text: { type: 'string' },
                   view: { type: 'object' },
                   dir: text(200, 1),
                   at: text(40),
+                  // AFS-333: a pause (its step's title; null: going on), a command's answer.
+                  title: { type: ['string', 'null'], maxLength: 300 },
+                  after: { type: 'boolean' },
+                  id: text(64, 1),
+                  body: { type: 'object' },
                 },
               },
             },
@@ -657,6 +670,47 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
     },
     job(async (worker, jobs, request) => {
       await jobs.finish(worker, request.params.id, leaseOf(request), request.body);
+      return OK;
+    }),
+  );
+
+  // AFS-333 (ADR-0041 §3): the launch dialog's inventory, read on a worker of the configuration's
+  // targets. The `probe` command's id is what the worker names; only the worker it was given to,
+  // and only until it is answered.
+  const PROBE = {
+    params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] },
+  };
+  app.get<{ Params: { id: string } }>(
+    '/api/v1/worker/probes/:id/snapshot',
+    { schema: PROBE },
+    job(async (worker, jobs, request, reply) => {
+      const stream = await jobs.remote.probeSnapshot(worker, request.params.id);
+      return reply.header('content-type', 'application/gzip').send(stream);
+    }),
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/api/v1/worker/probes/:id/secrets',
+    { schema: PROBE },
+    job((worker, jobs, request) => jobs.remote.probeSecrets(worker, request.params.id)),
+  );
+
+  app.post<{ Params: { id: string }; Body: { answer: InventoryAnswer } }>(
+    '/api/v1/worker/probes/:id/answer',
+    {
+      bodyLimit: 16 * 1024 * 1024,
+      schema: {
+        ...PROBE,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['answer'],
+          properties: { answer: { type: 'object' } },
+        },
+      },
+    },
+    job(async (worker, jobs, request) => {
+      await jobs.remote.probeAnswer(worker, request.params.id, request.body.answer);
       return OK;
     }),
   );

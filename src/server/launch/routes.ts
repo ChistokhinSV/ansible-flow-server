@@ -608,6 +608,8 @@ export function registerLaunch(
         const lists = hostListTexts(form.fields, typed);
         const read = 'error' in lists ? lists : checkInputs(form.fields, lists.texts);
         const answer = await inventory({
+          config: config.id,
+          secretInputs: form.fields.filter((f) => f.secret).map((f) => f.name),
           project: config.project,
           commit: form.commit,
           doc: flow.doc,

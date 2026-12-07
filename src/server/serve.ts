@@ -48,6 +48,7 @@ import { type Env, ServerSettings, type StartProbe } from './settings/settings';
 import { Streamer } from './stream/streamer';
 import { type CertificateInfo, certificateProblems, certificatesOf } from './tls/certificates';
 import { CertificateStore } from './tls/store';
+import { inventoryReader } from './workers/commands';
 import { WorkerJobs } from './workers/jobs';
 import { WorkerRegistry } from './workers/registry';
 
@@ -576,11 +577,14 @@ export async function startServer(
       masterKey,
       runs,
       runOutput: (id) => executor?.outputFile(id) ?? '',
-      // AFS-177: step-by-step runs going here, driven through the executor.
+      // AFS-177: step-by-step runs going here, driven through the executor. AFS-333: a run on a
+      // remote worker through its commands, from any server node.
       stepper: {
-        drive: (run, ask, by) => executor?.drive(run, ask, by) ?? Promise.resolve(undefined),
+        drive: async (run, ask, by) =>
+          (await executor?.drive(run, ask, by)) ?? workerJobs.remote.drive(run, ask, by),
         // AFS-179: variables, evaluate and watch at a debug run's pause.
-        inspect: (run, ask) => executor?.inspect(run, ask) ?? Promise.resolve(undefined),
+        inspect: async (run, ask) =>
+          (await executor?.inspect(run, ask)) ?? workerJobs.remote.inspect(run, ask),
       },
       get stepTimeoutMinutes() {
         return config.runStepTimeoutMinutes ?? 60;
@@ -593,11 +597,17 @@ export async function startServer(
             : { state: 'error', image: image ?? '', error: 'This server is still starting' },
         retry: (image) => executor?.retryCatalog(image),
       },
-      // AFS-67: the executor reads inventories with the engine it found.
-      inventory: (q) =>
-        executor
-          ? executor.inventory(q)
-          : Promise.resolve({ factsError: 'This server is still starting', environment: '' }),
+      // AFS-67: the executor reads inventories with the engine it found. AFS-333: where the
+      // configuration's runs would run: a remote worker of its targets reads it there.
+      inventory: inventoryReader(
+        runs,
+        workerJobs.remote,
+        async (q) =>
+          executor
+            ? executor.inventory(q)
+            : { factsError: 'This server is still starting', environment: '' },
+        async () => (await serverDefault(database.db, config.eeImage)).image,
+      ),
       hub,
       // The pages are built beside the server (dist/server.js, dist/web).
       webDir: fileURLToPath(new URL('./web', import.meta.url)),

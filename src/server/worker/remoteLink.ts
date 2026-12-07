@@ -85,12 +85,15 @@ export class RemoteLink implements JobLink {
     this.deps.outbox.state();
   }
 
-  // Step-by-step and debug runs stay with the built-in worker (AFS-333): a remote job has none.
+  // AFS-333: a step-by-step or debug run's record comes with the claim; its pauses go to the
+  // server in order with what it said, and its driver's last word goes with the wait or the end.
   async stepRecord(): Promise<StepRecord | undefined> {
-    return undefined;
+    return this.deps.job.step;
   }
 
-  paused(): void {}
+  paused(title: string | null, after: boolean, view?: RunView): void {
+    this.deps.outbox.paused(title, after, view);
+  }
 
   async keepControl(): Promise<void> {}
 

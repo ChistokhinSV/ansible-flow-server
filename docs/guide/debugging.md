@@ -23,7 +23,9 @@ place. It runs on the same debug engine as
 **Who may debug**: people with **Edit** (`rw`) on the flow, administrators, and operators when an
 administrator enables **Operators may debug** under **Govern › Access › Debugging** (off by default
 because debugging exposes non-secret host variables). Like any [step-by-step run](runs.md#step-by-step),
-a paused debug run holds its container and runner slot while waiting.
+a paused debug run holds its container and runner slot while waiting. A debug run can run on a
+[remote worker](workers.md#debug-runs-and-the-launch-dialog-on-a-worker): it is driven and inspected
+the same way, and the status line names the worker.
 
 ## Pause points and failure filters
 

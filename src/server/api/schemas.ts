@@ -1383,6 +1383,7 @@ export const ANSWERS = {
       gate: open(obj({})),
       approvals: open(obj({})),
       earlierEvents: listOf(str),
+      step: open(obj({})),
     },
     'A job the worker takes: the run, its lease and what it needs but its secrets',
   ),
@@ -1396,6 +1397,12 @@ export const ANSWERS = {
     "The job's secrets: sent once per attempt, never kept on the worker's disk",
   ),
   workerEvents: obj({ kept: int }, {}, 'The last batch the server kept'),
+  // AFS-333: what a launch's inventory needs of its credentials, for a probe on a worker.
+  workerProbeSecrets: obj(
+    { vars: obj({ options: listOf(str), processEnv: open(obj({})) }) },
+    { signIn: open(obj({})) },
+    "What the inventory needs of the launch's credentials: sent once, never kept on the worker's disk",
+  ),
   workerCommands: obj(
     {
       commands: listOf(
@@ -1558,6 +1565,7 @@ export const ANSWERS = {
       inventory: str,
       field: str,
       groupsError: str,
+      worker: { ...str, description: 'AFS-333: the remote worker that read it (none: the server)' },
     },
     'The hosts a launch would touch, read from its inventory',
   ),

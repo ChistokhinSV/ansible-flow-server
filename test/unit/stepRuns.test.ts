@@ -551,7 +551,10 @@ describe('the executor', () => {
     const run = (await launch('omar', { step: { every: true } })).json();
     await ex.start();
     await until(async () => (await queue.get(run.id))?.pausedBefore === 'Read a few facts');
-    expect(await ex.drive(run.id, { points: [PING] }, 'dana')).toEqual({ paused: true });
+    expect(await ex.drive(run.id, { points: [PING] }, 'dana')).toMatchObject({
+      paused: true,
+      control: { points: [PING] },
+    });
     expect((await queue.get(run.id))?.step).toMatchObject({ points: [PING], pointsBy: 'dana' });
     expect(await ex.drive(run.id, { command: 'continue' }, 'omar')).toEqual({ paused: true });
     await until(async () => (await queue.get(run.id))?.state === 'succeeded');

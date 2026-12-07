@@ -31,6 +31,7 @@ import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
 import { SecretResolver } from '../secrets/providers/resolver';
+import { WorkerCommands } from './commands';
 
 /** The job protocol's number: a later rule may let other numbers in (ADR-0041 §1.1). */
 export const PROTOCOL = 1;
@@ -61,6 +62,8 @@ export interface WorkerJob {
   approvals?: Record<string, RunApproval>;
   /** The events of the segments run before (possibly on another worker), oldest first. */
   earlierEvents?: string[];
+  /** AFS-333: a step-by-step or debug run: what it was asked for, and its driver's last word. */
+  step?: StepRecord;
 }
 
 /** A job's secrets, once per attempt. Never logged, never kept. */
@@ -80,7 +83,11 @@ export type EventItem =
   | { kind: 'view'; view: RunView; at?: string }
   | { kind: 'state'; at?: string }
   /** The designer's events file of one run folder (a segment), whole, as it is now. */
-  | { kind: 'events'; dir: string; text: string; at?: string };
+  | { kind: 'events'; dir: string; text: string; at?: string }
+  /** AFS-333: a step-by-step run paused before (`after`: at a failure, after) a step; null: going on. */
+  | { kind: 'paused'; title: string | null; after?: boolean; view?: RunView; at?: string }
+  /** AFS-333: the answer to a command (`step`, `points`, `inspect`) about this run. */
+  | { kind: 'answer'; id: string; body: unknown; at?: string };
 
 /** A refusal, with its status. */
 export class JobRefused extends Error {
@@ -124,8 +131,12 @@ export class WorkerJobs {
   private readonly hidden = new Map<string, string[]>();
   /** The output kept per run, to stop at the size the executor keeps. */
   private readonly written = new Map<string, number>();
+  /** AFS-333: step, inspect and probe requests to workers, and their answers. */
+  readonly remote: WorkerCommands;
 
-  constructor(private readonly deps: WorkerJobsDeps) {}
+  constructor(private readonly deps: WorkerJobsDeps) {
+    this.remote = new WorkerCommands({ ...deps, mask: (run, text) => this.mask(run, text) });
+  }
 
   /** A worker's claim: the oldest job it may take, with its lease; undefined when none. */
   async claim(worker: Worker): Promise<WorkerJob | undefined> {
@@ -142,6 +153,8 @@ export class WorkerJobs {
         Object.entries(job.inputs).filter(([name]) => r.inputs[name] !== '***'),
       );
       const segments = await queue.segments(r.id);
+      // AFS-333: a step-by-step or debug run is driven on the worker, through commands.
+      const step = r.step ? await queue.stepRecord(r.id) : undefined;
       const gate = segments.length ? await lastGate(this.deps.db, r.id) : undefined;
       const earlierEvents = segments.length
         ? await Promise.all(
@@ -175,6 +188,7 @@ export class WorkerJobs {
             }
           : {}),
         ...(earlierEvents ? { earlierEvents } : {}),
+        ...(step ? { step } : {}),
       };
     } catch (e) {
       // The lease runs out and the run goes back to the queue: nothing started.
@@ -383,6 +397,16 @@ export class WorkerJobs {
           view: JSON.parse(this.mask(id, JSON.stringify(item.view))),
         });
       } else if (item.kind === 'state') hub?.publish(id, { kind: 'state' });
+      else if (item.kind === 'paused') {
+        // AFS-333: as the built-in worker's link does: the record says the pause both ways, and
+        // what the run did so far is kept while it waits.
+        await queue.setPaused(id, token, item.title, !!item.after).catch(() => undefined);
+        if (item.title && item.view)
+          await queue
+            .saveView(id, JSON.parse(this.mask(id, JSON.stringify(item.view))))
+            .catch(() => undefined);
+        hub?.publish(id, { kind: 'state' });
+      } else if (item.kind === 'answer') await this.remote.answer(worker, id, item.id, item.body);
       else if (item.kind === 'events') {
         const folder = this.folder(held.projectId, id, item.dir);
         await mkdir(folder, { recursive: true });
@@ -468,12 +492,14 @@ export class WorkerJobs {
   private forget(id: string): void {
     this.hidden.delete(id);
     this.written.delete(id);
+    void this.remote.forget(id);
     void revokeRunTokens(this.deps.db, id).catch(() => undefined);
   }
 
   /**
-   * What the server asks of the worker's jobs (stop now), each given once. Waits up to `waitSec`
-   * for one (long poll).
+   * What the server asks of the worker's jobs (stop, step, points, inspect, probe), each given
+   * once. Waits up to `waitSec` for one (long poll): a command asked on this node wakes it at
+   * once, one asked on another node is found within half a second.
    */
   async commands(
     worker: Worker,
@@ -508,7 +534,7 @@ export class WorkerJobs {
         }));
       }
       if (Date.now() >= until || gone()) return [];
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await this.remote.waitFor(worker.id, Math.max(1, Math.min(500, until - Date.now())));
     }
   }
 }

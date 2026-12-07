@@ -11,8 +11,8 @@ The server's own executor is the **built-in worker** `server`. It is always list
 online, and has `AFS_MAX_RUNS` slots. A server with no other worker behaves as before.
 
 Launch configurations name the workers and tags their runs go to (see
-[Where runs go](runs.md#where-runs-go)). Step-by-step and debug runs still go to the built-in
-worker only.
+[Where runs go](runs.md#where-runs-go)). Step-by-step and debug runs go there too (see
+[Debug runs and the launch dialog on a worker](#debug-runs-and-the-launch-dialog-on-a-worker)).
 
 ## Targets and the last resort
 
@@ -163,6 +163,27 @@ until it is given the new fingerprint.
 - The spool lives as long as the worker's process: a worker restarted while out of contact cannot
   send what it kept, and removes it.
 
+## Debug runs and the launch dialog on a worker
+
+- A step-by-step or [debug run](debugging.md) on a worker pauses there: the paused run keeps its
+  container and its slot on the worker. **Step**, **Continue**, **Pause**, **Retry**, **Stop**,
+  pause points and failure filters, and the debugger's **Variables**, **Watch** and **Debug
+  Console** work as on the server, from any page of the server. The status line names the worker
+  ("Paused before Apply config on dc-east-1").
+- A question to a paused run waits up to 10 seconds for the worker's answer; a worker that does not
+  answer in time is named ("dc-east-1 did not answer within 10 seconds"), and the step that was
+  asked is not carried out later. **Stop** on the run's page still stops it when the worker is back.
+- What a pause shows is masked on the worker, as on the server, and masked again by the server with
+  the secrets it sent; scopes and watches are kept with the run on the server.
+- A pause nobody answers stops by itself after `AFS_RUN_STEP_TIMEOUT_MINUTES`, also while the worker
+  cannot reach the server.
+- The launch dialog's hosts (what a launch would touch) are read where the configuration's runs
+  would go: on a worker of its first target that has one online, the server itself when that is the
+  built-in worker. The worker gets the commit's files and only what the inventory needs of the
+  credentials (a registry sign-in, a dynamic source's variables), once per question; secret inputs
+  are not sent. The dialog says which worker read the hosts, and waits up to 30 seconds for it.
+  When none of the targets has a worker online, the dialog says so.
+
 ## Worker tokens
 
 - A worker token reaches the worker's own routes and nothing else: no project, run, person or
@@ -206,4 +227,5 @@ its free disk space, version and engine.
   start, with its version, engine and address), `worker.change` (old and new), `worker.drain`,
   `worker.resume`, `worker.revoke`, `worker.token-rotate` (by an administrator, or by the 30-day
   schedule) and `worker.remove`; for runs on workers, `run.secrets-sent`, `run.out-of-contact` and
-  `run.contact-back`.
+  `run.contact-back`; `worker.probe-secrets` when a launch's inventory is read on a worker (the
+  credentials by name).

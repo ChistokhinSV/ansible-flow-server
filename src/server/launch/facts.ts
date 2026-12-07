@@ -17,6 +17,8 @@ export interface InventoryAnswer {
   limited?: { pattern: string; hosts: string[]; count: number };
   /** The image the inventory was read in, as the run's log names it. */
   environment: string;
+  /** AFS-333: the remote worker that read it (none: this server). */
+  worker?: string;
 }
 
 /** The facts route's answer: the inventory's, with the launch's inventory file and commit. */
@@ -40,4 +42,10 @@ export interface InventoryQuestion {
   limit?: string;
   /** Also the inventory's groups (the dialog opening), not only the facts. */
   groups?: boolean;
+  /** AFS-333: the launch configuration, whose targets say where the inventory is read. */
+  config?: string;
+  /** AFS-333: on a remote worker, the server's request it answers (its files and credentials). */
+  via?: string;
+  /** AFS-333: the secret-looking inputs: never sent to a remote worker to read an inventory. */
+  secretInputs?: string[];
 }
