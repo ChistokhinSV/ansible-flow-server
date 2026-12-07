@@ -14,10 +14,14 @@ import { rm, statfs, utimes, writeFile } from 'node:fs/promises';
 import { platform, release } from 'node:os';
 import { join } from 'node:path';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
+import type { FailureFilters, PointSpec, StepCommand } from '@ansible-flow/core/run/step';
+import type { InventoryAnswer, InventoryQuestion } from '../launch/facts';
 import type { Logger } from '../log';
 import { serverMeta } from '../meta';
 import { type Engine, Executor, type ExecutorOptions, hide } from '../runs/executor';
+import type { ProbeSecrets, ProbeSource } from '../runs/probes';
 import type { Job } from '../runs/queue';
+import type { InspectAsk } from '../runs/stepping';
 import { certificatesOf } from '../tls/certificates';
 import type { WorkerJob } from '../workers/jobs';
 import type { HeartbeatAnswer } from '../workers/registry';
@@ -34,6 +38,8 @@ export const EXIT_REFUSED = 3;
 export interface AgentOptions {
   /** Tests: what runs the flow (the executor's runner). */
   runner?: ExecutorOptions['runner'];
+  /** Tests: how a launch's inventory is read (a container engine's probe otherwise). */
+  probe?: (q: InventoryQuestion, source: ProbeSource) => Promise<InventoryAnswer>;
   /** Tests: faster loops. */
   heartbeatMs?: number;
   claimWaitSec?: number;
@@ -46,6 +52,14 @@ interface Going {
   outbox: Outbox;
 }
 
+/** A command of the server, as `commands` gives it. */
+interface Command {
+  id: string;
+  run: string;
+  kind: string;
+  body?: Record<string, unknown>;
+}
+
 export class WorkerAgent {
   readonly client: ServerClient;
   private state: WorkerState | undefined;
@@ -55,6 +69,11 @@ export class WorkerAgent {
   private readonly snapshots: Snapshots;
   private readonly budget: SpoolBudget;
   private readonly going = new Map<string, Going>();
+  /**
+   * AFS-333: values the server gave this worker's inventory probes (in memory only, as their
+   * containers hold them): what a probe answers is masked with them.
+   */
+  private readonly probeHidden = new Set<string>();
   /** Outboxes of jobs over here that still have something to send. */
   private readonly sending = new Set<Outbox>();
   private slots = 1;
@@ -141,6 +160,8 @@ export class WorkerAgent {
         },
         timeoutMs: 120 * 60_000,
         ...(this.options.runner ? { runner: this.options.runner } : {}),
+        // AFS-333: the launch dialog's inventory, read here with what the server gives.
+        probeSource: this.probeSource(),
       },
     );
     this.engine = await executor.start();
@@ -356,15 +377,16 @@ export class WorkerAgent {
     }
   }
 
+  // AFS-333: also with no job going, since a launch's inventory may be asked of this worker.
   private async commandLoop(): Promise<void> {
     const pauseMs = this.options.pauseMs ?? 2_000;
     while (!this.stopping) {
-      if (!this.contact || this.going.size === 0) {
+      if (!this.contact) {
         await this.pause(pauseMs);
         continue;
       }
       const wait = this.options.claimWaitSec ?? 25;
-      let reply: Reply<{ commands: { run: string; kind: string; body?: { by?: string } }[] }>;
+      let reply: Reply<{ commands: Command[] }>;
       try {
         reply = await this.client.call('GET', `/api/v1/worker/commands?wait=${wait}`, {
           timeoutMs: (wait + 30) * 1000,
@@ -376,13 +398,109 @@ export class WorkerAgent {
       }
       if (reply.status === 401) return this.refused('The server refused the worker token');
       for (const c of reply.body?.commands ?? []) {
-        if (c.kind !== 'stop') continue;
-        const going = this.going.get(c.run);
-        if (going && c.body?.by) going.link.stopBy = c.body.by;
-        this.executor?.abort(c.run, 'cancel');
+        if (c.kind === 'stop') {
+          const going = this.going.get(c.run);
+          if (going && typeof c.body?.by === 'string') going.link.stopBy = c.body.by;
+          this.executor?.abort(c.run, 'cancel');
+        } else void this.carryOut(c).catch((e) => this.log.error({ err: e }, 'A command failed'));
       }
       if (reply.status !== 200) await this.pause(pauseMs);
     }
+  }
+
+  /**
+   * AFS-333: Step, Continue, Pause, Retry, Stop, new pause points, a question to a paused debug
+   * run, or a launch's inventory. A run's answer goes in its next event batch, masked; a
+   * command about a run not going here is not answered (the server says the worker did not).
+   */
+  private async carryOut(c: Command): Promise<void> {
+    const executor = this.executor as Executor;
+    if (c.kind === 'probe') return this.probe(c);
+    const going = this.going.get(c.run);
+    if (!going) return;
+    const body = c.body ?? {};
+    if (c.kind === 'step' || c.kind === 'points') {
+      const ask = {
+        ...(body.command ? { command: body.command as StepCommand } : {}),
+        ...(body.points ? { points: body.points as PointSpec[] } : {}),
+        ...(body.failures ? { failures: body.failures as FailureFilters } : {}),
+      };
+      // By name: the run's output says who went on, and who stopped it.
+      const by = typeof body.by === 'string' ? body.by : 'the server';
+      const driven = await executor.drive(c.run, ask, by);
+      going.outbox.answer(
+        c.id,
+        driven ?? { error: `The run is not at a step on ${this.name ?? 'this worker'} yet` },
+      );
+    } else if (c.kind === 'inspect') {
+      const asked = await executor.inspectHere(c.run, body as unknown as InspectAsk);
+      going.outbox.answer(
+        c.id,
+        asked ?? { answer: { error: `The run is not paused on ${this.name ?? 'this worker'}` } },
+      );
+    }
+  }
+
+  /** Where this worker's probes get the commit's files and the credentials: from the server. */
+  private probeSource(): ProbeSource {
+    const path = (q: InventoryQuestion, what: string) =>
+      `/api/v1/worker/probes/${encodeURIComponent(q.via ?? '')}/${what}`;
+    return {
+      checkout: (q, id) =>
+        this.snapshots.workdir(q.project, q.commit, id, async (file) => {
+          const status = await this.client.download(path(q, 'snapshot'), 'probe', file);
+          if (status !== 200)
+            throw new Error(`The server did not give the repository's files (${status})`);
+        }),
+      secrets: async (q) => {
+        const reply = await this.client.call<ProbeSecrets & { message?: string }>(
+          'POST',
+          path(q, 'secrets'),
+          { body: {} },
+        );
+        if (reply.status !== 200 || !reply.body?.vars)
+          throw new Error(
+            reply.body?.message ?? `The server refused the credentials (${reply.status})`,
+          );
+        const got = reply.body;
+        for (const v of [
+          ...Object.values(got.vars.processEnv),
+          ...(got.signIn ? [got.signIn.password] : []),
+        ])
+          if (v.length >= 4) this.probeHidden.add(v);
+        return got;
+      },
+    };
+  }
+
+  /** A launch's inventory, read here and answered to the server (masked with what it sent). */
+  private async probe(c: Command): Promise<void> {
+    const asked = (c.body as { question?: InventoryQuestion } | undefined)?.question;
+    if (!asked) return;
+    const q: InventoryQuestion = { ...asked, via: c.id };
+    const read = this.options.probe
+      ? await this.options.probe(q, this.probeSource())
+      : await (this.executor as Executor).inventory(q);
+    // What the credentials gave a probe is masked out of the answer before it leaves.
+    const hidden = [...this.probeHidden];
+    const answer = hidden.length
+      ? (JSON.parse(hide(JSON.stringify(read), hidden)) as InventoryAnswer)
+      : read;
+    const reply = await this.client
+      .call<{ message?: string }>(
+        'POST',
+        `/api/v1/worker/probes/${encodeURIComponent(c.id)}/answer`,
+        { body: { answer } },
+      )
+      .catch((e) => {
+        if (e instanceof Unreachable) return undefined;
+        throw e;
+      });
+    if (reply && reply.status !== 200)
+      this.log.warn(
+        { status: reply.status, why: reply.body?.message },
+        'An inventory answer was refused',
+      );
   }
 
   /** Sends one entry of a job's outbox: how the server took it. */

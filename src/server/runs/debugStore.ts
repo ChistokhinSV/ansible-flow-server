@@ -145,3 +145,40 @@ export async function debugKept(db: Kysely<Schema>, run: string): Promise<DebugP
 export async function dropDebug(db: Kysely<Schema>, runs: string[]): Promise<void> {
   if (runs.length) await db.deleteFrom('run_debug').where('run_id', 'in', runs).execute();
 }
+
+/**
+ * AFS-179, AFS-249: keeps what a debug run's pause answered when it is worth keeping (scopes,
+ * watches, a scope opened at its first page), wherever the run goes: the built-in worker keeps it
+ * as it asks, the server keeps a remote worker's answer as it arrives (AFS-333). False: not kept.
+ */
+export function keepInspected(
+  db: Kysely<Schema>,
+  run: string,
+  ask: {
+    op: string;
+    host?: string;
+    exprs?: string[];
+    scope?: VarScope;
+    path?: unknown[];
+    start?: number;
+  },
+  pause: { id: string; node: string; play?: string } | undefined,
+  answer: InspectAnswer,
+): Promise<boolean> {
+  const { op } = ask;
+  const opened = op === 'vars' && !!ask.scope && !ask.path?.length && !ask.start;
+  if (!pause || answer.error || answer.gone || !(op === 'scopes' || op === 'watch' || opened))
+    return Promise.resolve(false);
+  return keepDebug(
+    db,
+    run,
+    { pause: pause.id, node: pause.node, ...(pause.play ? { play: pause.play } : {}) },
+    {
+      op: op as KeptOp,
+      ...(ask.host ? { host: ask.host } : {}),
+      ...(ask.exprs ? { exprs: ask.exprs } : {}),
+      ...(opened && ask.scope ? { scope: ask.scope } : {}),
+      answer,
+    },
+  );
+}

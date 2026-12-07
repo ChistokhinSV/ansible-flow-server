@@ -62,6 +62,8 @@ export interface ReasonContext {
   hosts?: readonly string[];
   /** AFS-249: the pause point's "after N arrivals". */
   hits?: number;
+  /** AFS-333: the remote worker the run pauses on (none: the server). */
+  worker?: string;
 }
 
 /** AFS-310: the first sentence of an explanation, without its asides, at most `room` characters. */
@@ -107,8 +109,12 @@ export function reasonLine(
     why = `${point} · ${plural(all, 'host')}`;
   else why = `step · ${plural(all, 'host')}`;
   // The engine's words at a failure pause: "Paused after X: 1 of 4 hosts failed (attempt 2)".
+  // AFS-333: a run on a remote worker says which ("Paused before X on dc-east-1").
+  const on = context.worker ? ` on ${context.worker}` : '';
   const where =
-    pause.kind === 'failure' ? `Paused after ${title}: ${why}` : `Paused before ${title} · ${why}`;
+    pause.kind === 'failure'
+      ? `Paused after ${title}${on}: ${why}`
+      : `Paused before ${title}${on} · ${why}`;
   // AFS-304: a failure pause that cannot be retried says why here, not only in Retry's tooltip.
   // AFS-310: briefly (its first sentence, without the asides), so the line stays one line; the
   // whole of it is the line's tooltip and Retry's.
@@ -877,7 +883,11 @@ export function useDebugSession({
 
   const hosts = useMemo(() => (pause ? hostOrder(pause, allHosts) : []), [pause, allHosts]);
   const reason = pause
-    ? reasonLine(pause, title, now, { hosts: allHosts, ...(hits ? { hits } : {}) })
+    ? reasonLine(pause, title, now, {
+        hosts: allHosts,
+        ...(hits ? { hits } : {}),
+        ...(run.ranOn && run.ranOn.id !== 'server' ? { worker: run.ranOn.name } : {}),
+      })
     : step?.stopped
       ? stoppedLine(
           step.stopped as StoppedAt,

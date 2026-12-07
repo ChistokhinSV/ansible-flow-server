@@ -2,6 +2,8 @@
 // test over HTTP, Ansible in a container of the worker's engine, with a vault password sent as a
 // secret. Needs a container engine and an image with ansible-core:
 // AFS_TEST_STEP_IMAGE=afd-ee:2.19 npx vitest run test/unit/workerDocker.test.ts. Skipped otherwise.
+// AFS-333: then a debug run on the same worker, paused at a point, inspected and continued through
+// the server's commands, with the engine's real step driver.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -56,6 +58,8 @@ describe.skipIf(!image)('a run on a remote worker, in a container (AFS-331)', ()
   let config: string;
   let git: Git;
   let agent: WorkerAgent | undefined;
+  let jobs: WorkerJobs;
+  let workerId = '';
   const lines: string[] = [];
 
   beforeAll(async () => {
@@ -99,7 +103,7 @@ describe.skipIf(!image)('a run on a remote worker, in a container (AFS-331)', ()
       })
     ).id;
     mkdirSync(join(root, 'server', 'output'), { recursive: true });
-    const jobs = new WorkerJobs({
+    jobs = new WorkerJobs({
       db,
       queue,
       git,
@@ -135,6 +139,7 @@ describe.skipIf(!image)('a run on a remote worker, in a container (AFS-331)', ()
 
   it('runs the flow in its own engine and the server keeps its record and output', async () => {
     const made = await registry.register({ name: 'dc-east-1', tags: ['site-a'], slots: 1 });
+    workerId = made.worker.id;
     const dataDir = join(root, 'worker');
     agent = new WorkerAgent(
       loadWorkerConfig({
@@ -192,5 +197,65 @@ describe.skipIf(!image)('a run on a remote worker, in a container (AFS-331)', ()
     expect(existsSync(join(dataDir, 'secrets-tmp', run.id))).toBe(false);
     for (const t of textsOf(dataDir)) expect(t.includes('vault-S3CR3T-docker')).toBe(false);
     expect(lines.join('\n')).not.toContain('vault-S3CR3T-docker');
+  }, 360_000);
+
+  it('AFS-333: a debug run pauses on the worker, answers inspect and goes on when told', async () => {
+    const FACTS = '01M6GPM99KC9TX091MCH61REQV';
+    const c = await new LaunchConfigs(database.db, git).get(config);
+    const prepared = await prepareLaunch({ db: database.db, git, sync }, c as never, {});
+    if (!prepared.ok) throw new Error(JSON.stringify(prepared.problems));
+    const run = await queue.enqueue(
+      {
+        ...prepared.launch,
+        step: {
+          every: false,
+          points: [FACTS],
+          timeoutS: 600,
+          debug: true,
+          failures: { failed: true },
+        },
+      },
+      withoutSecrets(prepared.launch, prepared.form.fields).inputs,
+      { id: 'u1', login: 'dana' },
+      'Hello',
+    );
+    await database.db
+      .updateTable('run')
+      .set({
+        worker_targets_json: JSON.stringify([{ worker: workerId, name: 'dc-east-1' }]),
+        target_reached: 0,
+      })
+      .where('id', '=', run.id)
+      .execute();
+    const wait = Number(process.env.AFS_TEST_WAIT_MS ?? 300_000);
+    const until = async (check: () => Promise<boolean>) => {
+      const end = Date.now() + wait;
+      while (Date.now() < end && !(await check())) await new Promise((r) => setTimeout(r, 500));
+    };
+    await until(async () => !!(await queue.get(run.id))?.pausedBefore);
+    const paused = await queue.get(run.id);
+    expect(paused?.pausedBefore, `${paused?.state} ${paused?.error}`).toBe('Read a few facts');
+    expect(paused?.ranOn?.name).toBe('dc-east-1');
+    // Asked as the run's page would (through the database), answered by the engine on the worker.
+    const scopes = await jobs.remote.inspect(run.id, { op: 'scopes', host: 'localhost' });
+    expect(scopes?.error, JSON.stringify(scopes)).toBeUndefined();
+    expect(scopes?.scopes?.map((x) => x.id)).toContain('host');
+    const evaluated = await jobs.remote.inspect(run.id, {
+      op: 'eval',
+      host: 'localhost',
+      expr: 'inventory_hostname',
+    });
+    expect(JSON.stringify(evaluated)).toContain('localhost');
+    expect(await jobs.remote.drive(run.id, { command: 'continue' }, 'dana')).toMatchObject({
+      paused: true,
+    });
+    await until(
+      async () => !['queued', 'running'].includes((await queue.get(run.id))?.state ?? ''),
+    );
+    const after = await queue.get(run.id);
+    expect(after?.state, `${after?.state} ${after?.error}`).toBe('succeeded');
+    const output = readFileSync(join(root, 'server', 'output', `${run.id}.log`), 'utf8');
+    expect(output).toContain('Continue by dana');
+    expect(output).not.toContain('vault-S3CR3T-docker');
   }, 360_000);
 });

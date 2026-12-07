@@ -558,9 +558,10 @@ describe('the executor', () => {
     // Scopes and watches are kept with the run, not evaluates.
     const kept = await debugKept(db(), run.id);
     expect(kept[0]?.entries.map((e) => e.op)).toEqual(['scopes', 'watch']);
+    // AFS-333: with the driver's control, which a remote worker's server keeps.
     expect(
       await ex.drive(run.id, { failures: { failed: true, unreachable: true } }, 'wes'),
-    ).toEqual({ paused: true });
+    ).toEqual({ paused: true, control: { v: 1, command: 'step', points: [], reply: null } });
     expect(failures).toEqual({ failed: true, unreachable: true });
     expect(await ex.drive(run.id, { command: 'retry' }, 'wes')).toEqual({ paused: true });
     expect(await ex.drive(run.id, { command: 'continue' }, 'wes')).toEqual({ paused: true });

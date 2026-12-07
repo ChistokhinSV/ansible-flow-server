@@ -34,6 +34,7 @@ import {
   nextStep,
   noWorkerProblem,
   ONLINE_MS,
+  probeWorker,
   queueWaitFailure,
   type RunTarget,
   resolveTargets,
@@ -922,9 +923,6 @@ export class RunQueue {
         const targets = targetsOfRow(row);
         // A run from before targets: the built-in worker's, as it was.
         if (!targets) return me.builtIn;
-        // AFS-331: step-by-step and debug runs stay with the built-in worker until their commands
-        // pass through workers (ADR-0041 §3, a later ticket).
-        if (!me.builtIn && row.step_json) return false;
         return mayTake(me, targets, row.target_reached ?? 0, jobOf(row, facts));
       });
       if (!next) return undefined;
@@ -1741,6 +1739,23 @@ export class RunQueue {
       .executeTakeFirst();
     const workers = await this.workersNow(this.db, now);
     return noWorkerProblem(targets, workers, { workspace }, row?.last_resort === 'none');
+  }
+
+  /**
+   * AFS-333: the worker that reads a launch's inventory for this configuration (its targets in
+   * order); undefined when none of them has a worker online.
+   */
+  async probeWorkerFor(
+    config: string | undefined,
+    project: string,
+    image: string | undefined,
+    now = new Date(),
+  ): Promise<{ id: string; name: string; builtIn: boolean } | undefined> {
+    const targets = await this.targetsFor(this.db, config ?? null);
+    const workers = await this.workersNow(this.db, now);
+    const row = { project_id: project, ee_image: image ?? null };
+    const found = probeWorker(targets, workers, jobOf(row, await this.factsOf(this.db, [row])));
+    return found ? { id: found.id, name: found.name, builtIn: found.builtIn } : undefined;
   }
 
   /** AFS-330: every registered worker with its free slots, for the queue view's strip. */

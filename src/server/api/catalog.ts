@@ -1634,7 +1634,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'worker',
     'anyone',
   )(
-    "What the server asks of the worker's jobs (`stop`), each given once; `wait` up to 25 s for one",
+    "What the server asks of the worker's jobs (`stop`; `step`, `points` and `inspect` of a step-by-step or debug run, answered in the run's next event batch; `probe`: read a launch's inventory), each given once; `wait` up to 25 s for one",
     json(ANSWERS.workerCommands),
   ),
   'GET /api/v1/worker/jobs/:id/snapshot': S(
@@ -1671,7 +1671,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'worker',
     'anyone',
   )(
-    'What the job says, in order: `seq` numbers the batches from 1, a batch sent again is kept once; `items` of output, view, state and events. Masked with the secrets sent',
+    'What the job says, in order: `seq` numbers the batches from 1, a batch sent again is kept once; `items` of output, view, state, events, paused (the pause of a step-by-step run) and answer (to a command). Masked with the secrets sent',
     json(ANSWERS.workerEvents),
   ),
   'POST /api/v1/worker/jobs/:id/wait': S(
@@ -1688,6 +1688,32 @@ export const ROUTES: Record<string, RouteDoc> = {
     'anyone',
   )(
     'How the job ended (`outcome`, `error`, `view`, `endedAt`; `output`: what a job that never started said): the server writes the record',
+    json(ANSWERS.workerOk),
+  ),
+  // AFS-333 (ADR-0041 §3): the launch dialog's inventory read on a worker; the `probe` command's
+  // id stands for a lease.
+  'GET /api/v1/worker/probes/:id/snapshot': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )("The repository's files at the launch's commit, as tar.gz, for the worker given the probe", {
+    text: 'application/gzip',
+    description: "The repository's files at the launch's commit (git archive)",
+  }),
+  'POST /api/v1/worker/probes/:id/secrets': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    "What the launch's inventory needs of its credentials (a registry sign-in, a dynamic source's variables), once per probe (409 after). Audited by name",
+    json(ANSWERS.workerProbeSecrets),
+  ),
+  'POST /api/v1/worker/probes/:id/answer': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    "The inventory as the probe read it (`answer`: the launch dialog's facts and groups); masked again with what was sent",
     json(ANSWERS.workerOk),
   ),
   // AFS-330 (ADR-0041 §2, §6): the queue view, and where a configuration's runs may go.

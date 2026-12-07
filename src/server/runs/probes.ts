@@ -17,7 +17,7 @@ import { SecretResolver } from '../secrets/providers/resolver';
 import { inventoryEnv, registrySignIn } from './credentials';
 import type { Engine } from './executor';
 import { rewriteMounts, type ToHost } from './hostPaths';
-import { pullWithSignIn } from './registry';
+import { pullWithSignIn, type RegistrySignIn } from './registry';
 import type { Workdir, Workdirs } from './workdir';
 
 export type { InventoryAnswer, InventoryQuestion };
@@ -33,15 +33,69 @@ interface Probe {
   usedAt: number;
 }
 
+/**
+ * AFS-333: where a probe gets the repository at the launch's commit and what its inventory needs
+ * of the credentials (a registry sign-in, a dynamic source's variables): on the server from its
+ * checkouts and the database (`serverProbeSource`), on a remote worker from the server.
+ */
+export interface ProbeSource {
+  checkout(q: InventoryQuestion, id: string): Promise<Workdir>;
+  secrets(q: InventoryQuestion): Promise<ProbeSecrets>;
+}
+
+/** What a probe needs of a launch's credentials. Never logged, never kept. */
+export interface ProbeSecrets {
+  signIn?: RegistrySignIn;
+  vars: { options: string[]; processEnv: Record<string, string> };
+}
+
+/**
+ * What a launch's inventory needs of its credentials, read now on the server (for its own probes
+ * and, AFS-333, to send to a remote worker's).
+ */
+export function probeSecretsOf(
+  db: Kysely<Schema>,
+  key: MasterKey,
+  log: Logger,
+): (q: Pick<InventoryQuestion, 'credentials'>) => Promise<ProbeSecrets> {
+  return async (q) => {
+    // AFS-241: what credentials take from secret providers is read once for the probe, then the
+    // sign-ins are given back (the values stay only in the probe's environment).
+    const resolver = new SecretResolver(db, key, {
+      log,
+      purpose: 'reading the inventory of a launch',
+    });
+    try {
+      const signIn = await registrySignIn(db, key, q.credentials, resolver);
+      // A dynamic inventory may need the run's variables (a token for its source): those only.
+      const vars = await inventoryEnv(db, key, q.credentials, resolver);
+      return { ...(signIn ? { signIn } : {}), vars };
+    } finally {
+      await resolver.close();
+    }
+  };
+}
+
+/** The server's probe source: its own checkouts, and credentials read now. */
+export function serverProbeSource(
+  db: Kysely<Schema>,
+  key: MasterKey,
+  workdirs: Workdirs,
+  log: Logger,
+): ProbeSource {
+  return {
+    checkout: (q, id) => workdirs.checkout(q.project, q.commit, false, id),
+    secrets: probeSecretsOf(db, key, log),
+  };
+}
+
 export interface ProbesOptions {
   engine: () => Engine | undefined;
   /** AFS-35: a data folder path as the engine's machine has it. */
   toHost?: () => ToHost;
   /** The designer's probe files, where containers can mount them. */
   probeDir: string;
-  workdirs: Workdirs;
-  db: Kysely<Schema>;
-  key: MasterKey;
+  source: ProbeSource;
   /** Every container gets it, so a stopped server's are found and removed. */
   labels: string[];
   /** Where a registry sign-in keeps its files for a moment. */
@@ -136,33 +190,15 @@ export class InventoryProbes {
     const engine = this.options.engine();
     if (!engine) throw new Error('no container engine answers on this server');
     const id = `probe-${Date.now().toString(36)}-${(this.next++).toString(36)}`;
-    // AFS-241: what credentials take from secret providers is read once for the probe, then the
-    // sign-ins are given back (the values stay only in the probe's environment).
-    const resolver = new SecretResolver(this.options.db, this.options.key, {
-      log: this.options.log,
-      purpose: 'reading the inventory of a launch',
-    });
-    let vars: Awaited<ReturnType<typeof inventoryEnv>>;
-    try {
-      const signIn = await registrySignIn(
-        this.options.db,
-        this.options.key,
-        q.credentials,
-        resolver,
+    const { signIn, vars } = await this.options.source.secrets(q);
+    if (signIn)
+      await pullWithSignIn(
+        engine,
+        q.image,
+        signIn,
+        join(this.options.secretsDir, `${id}-registry`),
       );
-      if (signIn)
-        await pullWithSignIn(
-          engine,
-          q.image,
-          signIn,
-          join(this.options.secretsDir, `${id}-registry`),
-        );
-      // A dynamic inventory may need the run's variables (a token for its source): those only.
-      vars = await inventoryEnv(this.options.db, this.options.key, q.credentials, resolver);
-    } finally {
-      await resolver.close();
-    }
-    const workdir = await this.options.workdirs.checkout(q.project, q.commit, false, id);
+    const workdir = await this.options.source.checkout(q, id);
     try {
       const options = this.options.labels.flatMap((l) => ['--label', l]);
       const env: Environment = {

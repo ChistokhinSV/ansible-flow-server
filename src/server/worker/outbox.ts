@@ -118,6 +118,31 @@ export class Outbox {
     this.add({ kind: 'state', at: new Date().toISOString() });
   }
 
+  /**
+   * AFS-333: a step-by-step run paused (null: it goes on), with the view so far. Sent at once,
+   * after what was said before it: the pages say the pause as soon as it holds.
+   */
+  paused(title: string | null, after: boolean, view?: RunView): void {
+    if (this.dropped) return;
+    const masked = view ? (JSON.parse(this.deps.mask(JSON.stringify(view))) as RunView) : undefined;
+    this.items.push({
+      kind: 'paused',
+      title,
+      ...(after ? { after } : {}),
+      ...(masked ? { view: masked } : {}),
+      at: new Date().toISOString(),
+    });
+    void this.gather();
+  }
+
+  /** AFS-333: the answer to a command of the server, masked, sent at once (someone waits). */
+  answer(id: string, body: unknown): void {
+    if (this.dropped) return;
+    const masked = JSON.parse(this.deps.mask(JSON.stringify(body))) as unknown;
+    this.items.push({ kind: 'answer', id, body: masked, at: new Date().toISOString() });
+    void this.gather();
+  }
+
   /** The designer's events file of one run folder, whole, as it is now. */
   events(dir: string, text: string): void {
     if (this.dropped) return;

@@ -143,6 +143,13 @@ describe('words', () => {
     expect(reasonLine({ ...pause, kind: 'point' }, 'Apply config', 1000_000)).toContain(
       'Paused before Apply config · pause point · 6 hosts',
     );
+    // AFS-333: a run on a remote worker says which.
+    expect(
+      reasonLine({ ...pause, kind: 'point' }, 'Apply config', 1000_000, { worker: 'dc-east-1' }),
+    ).toContain('Paused before Apply config on dc-east-1 · pause point');
+    expect(reasonLine(pause, 'Apply config', 1000_000, { worker: 'dc-east-1' })).toContain(
+      'Paused after Apply config on dc-east-1: 1 of 6 hosts failed',
+    );
     expect(
       reasonLine(
         { ...pause, failed: [{ host: 'lb-01', task: 't', msg: 'm', unreachable: true }] },

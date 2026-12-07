@@ -162,6 +162,8 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'run.secrets-sent': "sent a run's secrets to its worker",
   'run.out-of-contact': "lost contact with a run's worker",
   'run.contact-back': "heard again from a run's worker",
+  // AFS-333: a launch's inventory read on a worker got what it needs of the credentials.
+  'worker.probe-secrets': "sent what a launch's inventory needs of its credentials to a worker",
 };
 
 /**

@@ -52,13 +52,19 @@ import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
 import { AGENT_FAILURES, CredentialProblem } from './credentials';
-import { type KeptOp, keepDebug } from './debugStore';
+import { keepInspected } from './debugStore';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
 import { runLimit, withLimit } from './limit';
 import { failStranded, strandedHosts } from './outcomes';
-import { type InventoryAnswer, InventoryProbes, type InventoryQuestion } from './probes';
+import {
+  type InventoryAnswer,
+  InventoryProbes,
+  type InventoryQuestion,
+  type ProbeSource,
+  serverProbeSource,
+} from './probes';
 import { type Job, type Outcome, pausedGone, type RunQueue, type StepRecord } from './queue';
 import { pullWithSignIn } from './registry';
 import { repositoryConfig } from './repoConfig';
@@ -162,6 +168,8 @@ export interface ExecutorOptions {
    * nothing is read.
    */
   missingTargets?: (q: Omit<InventoryQuestion, 'image'> & { image: string }) => Promise<string[]>;
+  /** AFS-333: where a remote worker's inventory probes get the commit and credentials. */
+  probeSource?: ProbeSource;
   /** Tests: how often the lease is kept alive. */
   heartbeatMs?: number;
   pollMs?: number;
@@ -328,20 +336,23 @@ export class Executor implements Stepper {
         ? { collection: { version, dir: () => this.collectionMount(), dest: COLLECTION_DEST } }
         : {}),
     });
-    this.probes =
-      this.workdirs && deps.db && deps.key
-        ? new InventoryProbes({
-            engine: () => (this.options.runner ? undefined : this.engine),
-            toHost: () => this.toHost,
-            probeDir: this.probeDir,
-            workdirs: this.workdirs,
-            db: deps.db,
-            key: deps.key,
-            labels: [this.label],
-            secretsDir: join(options.dataDir, 'secrets-tmp'),
-            log: deps.log,
-          })
-        : undefined;
+    // AFS-333: a remote worker reads inventories too, with what the server gives it.
+    const source =
+      options.probeSource ??
+      (this.workdirs && deps.db && deps.key
+        ? serverProbeSource(deps.db, deps.key, this.workdirs, deps.log)
+        : undefined);
+    this.probes = source
+      ? new InventoryProbes({
+          engine: () => (this.options.runner ? undefined : this.engine),
+          toHost: () => this.toHost,
+          probeDir: this.probeDir,
+          source,
+          labels: [this.label],
+          secretsDir: join(options.dataDir, 'secrets-tmp'),
+          log: deps.log,
+        })
+      : undefined;
   }
 
   /**
@@ -606,7 +617,7 @@ export class Executor implements Stepper {
     run: string,
     ask: { command?: StepCommand; points?: PointSpec[]; failures?: FailureFilters },
     by: string,
-  ): Promise<{ error?: string; paused?: boolean } | undefined> {
+  ): Promise<{ error?: string; paused?: boolean; control?: StepRecord['control'] } | undefined> {
     const going = this.drivers.get(run);
     if (!going) return undefined;
     const paused = !!going.driver.paused();
@@ -622,9 +633,11 @@ export class Executor implements Stepper {
       if (failed) return { error: failed, paused };
     }
     // AFS-205: kept with the run (its page says how many and whose), not only sent to it.
-    if (ask.points || ask.failures)
+    // AFS-333: a remote worker has no queue: the server keeps what the answer carries.
+    const control = ask.points || ask.failures ? going.driver.control() : undefined;
+    if (control)
       await this.deps.queue
-        ?.keepControl(run, going.driver.control(), ask.points ? by : undefined)
+        ?.keepControl(run, control, ask.points ? by : undefined)
         .catch(() => undefined);
     if (ask.command) {
       if (ask.command === 'stop') going.stopBy = by;
@@ -639,7 +652,7 @@ export class Executor implements Stepper {
       this.deps.log.info({ run, by, command: ask.command }, 'Step-by-step run driven');
       if (said) going.say?.(said);
     }
-    return { paused };
+    return { paused, ...(control ? { control } : {}) };
   }
 
   /**
@@ -647,35 +660,36 @@ export class Executor implements Stepper {
    * run); undefined when the run is not going here. Scopes and watches are kept with the run.
    */
   async inspect(run: string, ask: InspectAsk): Promise<InspectAnswer | undefined> {
+    const asked = await this.inspectHere(run, ask);
+    const db = this.deps.db;
+    if (db && asked)
+      await keepInspected(db, run, ask, asked.pause, asked.answer).catch((e) =>
+        this.deps.log.warn({ err: e, run }, 'What a pause showed was not kept'),
+      );
+    return asked?.answer;
+  }
+
+  /**
+   * AFS-333: the answer and the pause it is about, kept by whoever holds the database (a remote
+   * worker sends both to the server); undefined when the run is not going here.
+   */
+  async inspectHere(
+    run: string,
+    ask: InspectAsk,
+  ): Promise<
+    { answer: InspectAnswer; pause?: { id: string; node: string; play?: string } } | undefined
+  > {
     const going = this.drivers.get(run);
     if (!going) return undefined;
     const { op, ...args } = ask;
     const pause = going.driver.paused();
     const answer = await going.driver.inspect(op, args);
-    // AFS-249: a scope opened (its first page) is kept too, so a run that ended shows the values
-    // its pauses showed, not only their types and sizes.
-    const opened = op === 'vars' && !!args.scope && !args.path?.length && !args.start;
-    const db = this.deps.db;
-    if (
-      db &&
-      pause &&
-      !answer.error &&
-      !answer.gone &&
-      (op === 'scopes' || op === 'watch' || opened)
-    )
-      await keepDebug(
-        db,
-        run,
-        { pause: pause.id, node: pause.node, play: pause.play },
-        {
-          op: op as KeptOp,
-          ...(ask.host ? { host: ask.host } : {}),
-          ...(ask.exprs ? { exprs: ask.exprs } : {}),
-          ...(opened && args.scope ? { scope: args.scope } : {}),
-          answer,
-        },
-      ).catch((e) => this.deps.log.warn({ err: e, run }, 'What a pause showed was not kept'));
-    return answer;
+    return {
+      answer,
+      ...(pause
+        ? { pause: { id: pause.id, node: pause.node, ...(pause.play ? { play: pause.play } : {}) } }
+        : {}),
+    };
   }
 
   /** AFS-177: Stop for a step-by-step run paused here; false when it is not paused here. */
