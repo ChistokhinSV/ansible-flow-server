@@ -170,6 +170,11 @@ export interface Run {
   workerTargets?: RunTarget[];
   targetReached?: number;
   targetReachedAt?: string;
+  /**
+   * AFS-358 (R1E3-2): a queued run, as GET /runs/:id answers it: why it waits for a worker (the
+   * queue's words) and since when. Only that answer has it.
+   */
+  waits?: { reason: string; since: string };
   moves?: Move[];
   /** AFS-330: the worker that took it last, by id and by its name then. */
   ranOn?: { id: string; name: string };
@@ -714,7 +719,19 @@ export class RunQueue {
       };
     });
     const reader = probeWorker(targets, workers, { workspace });
-    return { targets, states, ...(reader && !reader.builtIn ? { reader: reader.name } : {}) };
+    const row = await this.db
+      .selectFrom('launch_config')
+      .select('last_resort')
+      .where('id', '=', config)
+      .executeTakeFirst();
+    // The same words as the launch's refusal (targetProblem), said before Launch.
+    const refused = noWorkerProblem(targets, workers, { workspace }, row?.last_resort === 'none');
+    return {
+      targets,
+      states,
+      ...(reader && !reader.builtIn ? { reader: reader.name } : {}),
+      ...(refused ? { refused } : {}),
+    };
   }
 
   /**

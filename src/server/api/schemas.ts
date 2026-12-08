@@ -623,6 +623,11 @@ export const SCHEMAS = {
       },
       targetReached: { ...int, description: 'The index of the target it reached' },
       targetReachedAt: time,
+      waits: {
+        ...obj({ reason: str, since: time }),
+        description:
+          "A queued run (one run's answer): why it waits for a worker, in the queue's words, and since when",
+      },
       moves: listOf(MOVE),
       ranOn: { ...obj({ id: str, name: str }), description: 'The worker that took it last' },
       kind: {
@@ -917,6 +922,11 @@ export const SCHEMAS = {
             reader: {
               ...str,
               description: 'The remote worker a launch would read its inventory on',
+            },
+            refused: {
+              ...str,
+              description:
+                'A launch now would be refused (422), and why: no target, the last resort included, has a worker that may run the workspace',
             },
           },
         ),

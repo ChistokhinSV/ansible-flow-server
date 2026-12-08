@@ -491,6 +491,11 @@ for (const [name, config] of databases) {
       );
       // The last resort, the built-in worker, may run it.
       expect(await q.targetProblem('resort', workspace)).toBeUndefined();
+      // AFS-358 (R1E3-3): the launch form's Where says the refusal before Launch, not "waits".
+      expect((await q.whereNow('typo', workspace)).refused).toBe(
+        await q.targetProblem('typo', workspace),
+      );
+      expect((await q.whereNow('resort', workspace)).refused).toBeUndefined();
     });
 
     it("the built-in worker's slots follow AFS_MAX_RUNS as it changes", async () => {
