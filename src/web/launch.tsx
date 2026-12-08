@@ -38,6 +38,7 @@ import { SchedulesSection } from './schedules';
 import {
   draftsOf,
   inputsOf,
+  Said,
   TargetsEditor,
   useTargetChoices,
   WhereNowWords,
@@ -804,9 +805,12 @@ function WillRun({
   project,
   mayRun,
   scenariosAsked,
+  onScenariosBlock,
 }: {
   form: LaunchForm;
   real: boolean;
+  /** AFS-358 R1E3-7: told whether a real run would be refused for its scenarios now. */
+  onScenariosBlock?(blocked: boolean): void;
   /** AFS-45: may check the flow's scenarios (operator on it). */
   mayRun: boolean;
   /** AFS-45: bumped when the page asked for a check: the verdict is read again. */
@@ -856,6 +860,7 @@ function WillRun({
           required={!!c.requireScenarios}
           mayRun={mayRun}
           changed={scenariosAsked}
+          {...(onScenariosBlock ? { onBlocked: onScenariosBlock } : {})}
         />
         <dt>Hosts</dt>
         <dd data-will-hosts>{hostsNow(reply, hasTargets)}</dd>
@@ -876,7 +881,10 @@ function WillRun({
         {/* AFS-337 (ADR-0041 §2): the launch form says where the run will go. */}
         {/* AFS-338: with its targets' workers as they stand now; said also when the main
             target has no worker online, targets or not. */}
-        {(c.targets?.length || c.lastResort === 'none' || c.where?.states[0]?.online === 0) && (
+        {(c.targets?.length ||
+          c.lastResort === 'none' ||
+          c.where?.states[0]?.online === 0 ||
+          c.where?.refused) && (
           <>
             <dt>Where</dt>
             <dd data-will-where>
@@ -995,7 +1003,11 @@ function SettingsFacts({
       {/* AFS-337: where its runs go. */}
       <dt>Where runs go</dt>
       <dd data-where>
-        <WhereWords targets={c.targets} noLastResort={c.lastResort === 'none'} />
+        <WhereWords
+          targets={c.targets}
+          noLastResort={c.lastResort === 'none'}
+          lastResort={c.where?.targets.find((t) => t.lastResort)}
+        />
       </dd>
       {c.limit && (
         <>
@@ -1186,6 +1198,8 @@ export function LaunchConfigPage({
   const [error, setError] = useState<string>();
   // AFS-45: a check of the flow's scenarios asked from the refusal: what came of it.
   const [scenariosAsked, setScenariosAsked] = useState(0);
+  // AFS-358 R1E3-7: the scenarios refuse a real run now: Launch says so without asking first.
+  const [scenariosBlock, setScenariosBlock] = useState(false);
   const [scenariosSaid, setScenariosSaid] = useState<string>();
   const [checkingScenarios, setCheckingScenarios] = useState(false);
   const [result, setResult] = useState<{ launch: PreparedLaunch; form: LaunchForm }>();
@@ -1470,6 +1484,13 @@ export function LaunchConfigPage({
       : unknown.length
         ? ` Not in the inventory, so nothing runs there: ${unknown.join(', ')}.`
         : '';
+    if (real && scenariosBlock) {
+      const why =
+        'Real runs of this configuration need passing scenarios: run the scenarios first, or launch a check run.';
+      setProblems([{ field: 'scenarios', message: why }]);
+      setError(why);
+      return;
+    }
     if (real) {
       const where = limitText.trim() ? ` limited to ${limitText.trim()}` : '';
       // AFS-208: and on how many hosts, when the inventory said.
@@ -1941,7 +1962,9 @@ export function LaunchConfigPage({
                     id="launch-error"
                     data-scenarios-refused
                   >
-                    <p>{error}</p>
+                    <p>
+                      <Said text={error} />
+                    </p>
                     <p className="actions">
                       {mayLaunch ? (
                         <button
@@ -1981,7 +2004,7 @@ export function LaunchConfigPage({
                     />
                   ) : (
                     <p className="notice error" role="alert" id="launch-error">
-                      {error}
+                      <Said text={error} />
                     </p>
                   ))
                 )}
@@ -2103,6 +2126,7 @@ export function LaunchConfigPage({
                 project={key}
                 mayRun={mayLaunch}
                 scenariosAsked={scenariosAsked}
+                onScenariosBlock={setScenariosBlock}
               />
             )}
           </div>

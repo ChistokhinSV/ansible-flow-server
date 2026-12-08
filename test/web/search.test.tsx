@@ -147,6 +147,18 @@ describe('what search finds first (AFS-289)', () => {
     expect(titles('tokens')).toContain('Access tokens');
   });
 
+  it('finds Workers, the queue, access and secret providers (AFS-356)', () => {
+    const titles = (q: string) => pagesFor(q, true).map((h) => h.title);
+    expect(titles('workers')).toContain('Workers');
+    expect(titles('queue')).toEqual(['Runs › Queue']);
+    expect(titles('access')).toEqual(
+      expect.arrayContaining(['Workspaces', 'People and groups', 'Access tokens']),
+    );
+    expect(titles('secret')).toContain('Secret providers');
+    // Administrators' pages are not offered to others.
+    expect(pagesFor('workers', false).map((h) => h.title)).not.toContain('Workers');
+  });
+
   it('puts what the question names before what only matches other words', () => {
     const hits = [
       ...pagesFor('sw', false),

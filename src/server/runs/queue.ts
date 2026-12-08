@@ -318,6 +318,8 @@ export interface RunFilter {
   worker?: string;
   /** AFS-147: text in the flow's name or file, the configuration's name or the launcher's login. */
   q?: string;
+  /** AFS-356 (R1E1-7): runs made at or after this time (Home's "Today" counts from one). */
+  since?: string;
   /** The newest first; at most this many (1 to 200). */
   limit?: number;
   /**
@@ -1192,6 +1194,7 @@ export class RunQueue {
     else if (filter.state) query = query.where('state', '=', filter.state);
     if (filter.config) query = query.where('config_id', '=', filter.config);
     if (filter.by) query = query.where('requested_login', '=', filter.by);
+    if (filter.since) query = query.where('created_at', '>=', new Date(filter.since).toISOString());
     const worker = filter.worker?.trim().toLowerCase();
     if (worker)
       query = query.where((eb) =>

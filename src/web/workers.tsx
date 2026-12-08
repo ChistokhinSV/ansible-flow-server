@@ -15,7 +15,7 @@ import type {
   WorkerJobs,
   WorkerRegistration,
 } from '../server/workers/types';
-import { api, apiCall } from './api';
+import { ApiError, api, apiCall } from './api';
 import { ask } from './confirm';
 import { Link, navigate, noteHere } from './router';
 import { ModeBadge, RunWords } from './runs';
@@ -419,12 +419,27 @@ const draftOf = (w?: WorkerInfo): Draft => ({
   slots: w?.slots ?? DEFAULT_SLOTS,
 });
 
-const inputOf = (d: Draft): WorkerInput & { name: string } => ({
-  name: d.name.trim(),
-  tags: d.tags,
-  workspaces: d.all || !d.workspaces.length ? 'all' : d.workspaces,
-  slots: d.slots,
-});
+/**
+ * AFS-360 (R1E5-7): "Only these" with none ticked is refused here: sending it as "all" would turn a
+ * restricted choice into the widest one without a word.
+ */
+const inputOf = (d: Draft): WorkerInput & { name: string } => {
+  if (!d.all && !d.workspaces.length)
+    throw new ApiError(
+      400,
+      'bad_request',
+      'Tick at least one workspace, or choose All workspaces.',
+      {
+        field: 'workspaces',
+      },
+    );
+  return {
+    name: d.name.trim(),
+    tags: d.tags,
+    workspaces: d.all ? 'all' : d.workspaces,
+    slots: d.slots,
+  };
+};
 
 /** Name, tags, workspaces and slots: the same in Register and in a worker's Edit. */
 function WorkerFields({ draft, set }: { draft: Draft; set(d: Draft): void }) {
@@ -485,8 +500,8 @@ function WorkerFields({ draft, set }: { draft: Draft; set(d: Draft): void }) {
                 {s.name}
               </label>
             ))}
-            {!draft.workspaces.length && (
-              <small className="muted">None chosen: it may run all of them.</small>
+            {!draft.workspaces.length && !problem && (
+              <small className="muted">Tick at least one.</small>
             )}
           </div>
         )}
@@ -546,6 +561,14 @@ function useServerFacts(serverVersion?: string) {
     fingerprint: current?.selfSigned ? `sha256:${current.fingerprint}` : undefined,
   };
 }
+
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
 
 const ENGINES = {
   docker: { label: 'Docker', run: 'docker', socket: '/var/run/docker.sock' },
@@ -608,7 +631,10 @@ function TokenDialog({
     }
     setTimeout(() => setCopied(undefined), 4000);
   };
-  const host = window.location.host;
+  // AFS-348: the address the worker calls, and the one runs call for the collection (the server's
+  // AFS_RUN_URL when set), not necessarily the browser's.
+  const host = hostOf(facts.url);
+  const runUrl = made.server?.runUrl ?? facts.url;
   return (
     <Dialog label={`${w.name} is registered`} onClose={onClose} className="wk-token">
       <h2>{w.name} is registered: start it within 1 hour</h2>
@@ -657,8 +683,7 @@ function TokenDialog({
         </li>
         <li>Reach to the devices its runs touch. Nothing needs to reach the worker.</li>
         <li>
-          Runs that use the Ansible collection call <code>{facts.url}</code> from the worker's
-          network.
+          Runs that use the Ansible collection call <code>{runUrl}</code> from the worker's network.
         </li>
       </ul>
       <p className="wk-info">
@@ -1131,17 +1156,21 @@ function Jobs({
   if (!jobs) return null;
   const stop = async (r: WorkerJobRow) => {
     const real = r.mode === 'real';
-    const question = real
-      ? `Stop real run #${r.number} of ${r.flow}? ${r.preparing ? 'It has not started: it will not run.' : `The step in progress is cut off on ${w.name}, and its hosts go no further.`}`
-      : `Stop run #${r.number} of ${r.flow}?`;
+    const check = r.kind === 'scenarios';
+    const named = check ? `the scenario check of ${r.flow}` : `run #${r.number}`;
+    const question = check
+      ? `Stop the scenario check of ${r.flow}?`
+      : real
+        ? `Stop real run #${r.number} of ${r.flow}? ${r.preparing ? 'It has not started: it will not run.' : `The step in progress is cut off on ${w.name}, and its hosts go no further.`}`
+        : `Stop run #${r.number} of ${r.flow}?`;
     if (!(await ask(question, { yes: 'Stop', danger: real }))) return;
     setStopping(r.id);
     try {
       await api.cancelRun(r.id);
       onStopped(
         w.builtIn || r.preparing
-          ? `Asked run #${r.number} to stop.`
-          : `Asked run #${r.number} to stop: ${w.name} stops it when the request reaches it.`,
+          ? `Asked ${named} to stop.`
+          : `Asked ${named} to stop: ${w.name} stops it when the request reaches it.`,
       );
     } catch (e) {
       onProblem(messageOf(e));
@@ -1161,9 +1190,8 @@ function Jobs({
         {jobs.running.length ? (
           <ul className="wk-job-list" data-running>
             {jobs.running.map((r) => (
-              <li key={r.id} data-run={r.number}>
-                <Link to={`/runs/${r.id}`}>#{r.number}</Link> <ModeBadge mode={r.mode} />{' '}
-                <span className="wk-job-flow">{r.flow}</span>
+              <li key={r.id} data-run={r.kind === 'scenarios' ? 'scenarios' : r.number}>
+                <JobName job={r} />
                 <span className="muted">{jobWhere(r)}</span>
                 {(r.startedAt ?? r.claimedAt) && (
                   <span className="muted">
@@ -1190,9 +1218,8 @@ function Jobs({
         {jobs.recent.length ? (
           <ul className="wk-job-list" data-recent>
             {jobs.recent.map((r) => (
-              <li key={r.id} data-run={r.number}>
-                <Link to={`/runs/${r.id}`}>#{r.number}</Link> <ModeBadge mode={r.mode} />{' '}
-                <span className="wk-job-flow">{r.flow}</span>
+              <li key={r.id} data-run={r.kind === 'scenarios' ? 'scenarios' : r.number}>
+                <JobName job={r} />
                 <RunWords state={r.state} />
                 {r.endedAt && (
                   <span className="muted">
@@ -1207,6 +1234,25 @@ function Jobs({
           <p className="muted">None yet.</p>
         )}
       </section>
+    </>
+  );
+}
+
+/**
+ * A job as people know it: a run by its number, a scenario check (AFS-360, R1E5-8) by what it is.
+ * A check has no run number and no run page; the flow's Scenarios show its verdict.
+ */
+function JobName({ job: r }: { job: WorkerJobRow }) {
+  if (r.kind === 'scenarios')
+    return (
+      <>
+        <span className="badge">scenario check</span> <span className="wk-job-flow">{r.flow}</span>
+      </>
+    );
+  return (
+    <>
+      <Link to={`/runs/${r.id}`}>#{r.number}</Link> <ModeBadge mode={r.mode} />{' '}
+      <span className="wk-job-flow">{r.flow}</span>
     </>
   );
 }

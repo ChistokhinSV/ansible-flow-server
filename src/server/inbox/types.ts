@@ -104,6 +104,8 @@ export interface InboxDay {
   /** Paused step by step; `pausedDebug` of them debug runs. */
   paused: number;
   pausedDebug: number;
+  /** AFS-356 (R1E1-7): when the day began that these count from, for the links to the runs. */
+  since?: string;
 }
 
 export interface Inbox {

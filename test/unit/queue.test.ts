@@ -620,6 +620,12 @@ describe('launching over HTTP', () => {
     // AFS-358 (R1E3-2): a queued run says it waits, and why, in the queue's words.
     expect(one.waits?.reason).toEqual(expect.any(String));
     expect(one.waits?.since).toEqual(expect.any(String));
+    // AFS-356 (R1E1-7): runs made since a time (Home's "Today" links count from one).
+    const since = (at: string) =>
+      call('GET', `/api/v1/runs?since=${encodeURIComponent(at)}`, { cookie: member });
+    expect((await since(new Date(Date.now() - 60_000).toISOString())).json()).toHaveLength(1);
+    expect((await since(new Date(Date.now() + 60_000).toISOString())).json()).toEqual([]);
+    expect((await since('yesterday')).statusCode).toBe(400);
     expect((await call('GET', '/api/v1/runs/nothing', { cookie: member })).statusCode).toBe(404);
     expect((await call('GET', '/api/v1/runs?state=sleeping', { cookie: member })).statusCode).toBe(
       400,

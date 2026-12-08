@@ -143,6 +143,7 @@ for (const [name, config] of databases) {
         'limit',
         'project',
         'q',
+        'since',
         'state',
         'worker',
         'workspace',

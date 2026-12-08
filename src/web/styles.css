@@ -474,7 +474,8 @@ textarea:disabled {
   background: var(--raised);
   border-style: dashed;
 }
-label.choice:has(input:disabled) {
+label.choice:has(input:disabled),
+label.inline:has(input:disabled) {
   color: var(--muted);
 }
 button:disabled {
@@ -6140,10 +6141,15 @@ a.button.quiet:hover {
   background: linear-gradient(90deg, var(--accent) 50%, transparent 50%);
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
+/* AFS-356 (R1E1-12): big enough to see (it was a 5 px dot). */
 .mark[data-mark="higher"] .mark-dot {
-  width: 5px;
-  height: 5px;
+  width: 8px;
+  height: 8px;
   background: var(--muted);
+}
+/* An administrator's: a ring, unlike the filled "given here" (no grant gives it). */
+.mark[data-mark="admin"] .mark-dot {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .mark[data-mark="none"] .mark-dot {
   width: 10px;
@@ -7544,8 +7550,20 @@ button.awx-step.done:hover {
 .setting-marked {
   box-shadow: inset 3px 0 0 var(--accent);
 }
-.setting:target {
+.setting:target,
+.setting-landed {
   background: var(--raised);
+}
+/* AFS-360 (R1E5-5): the row a search led to, marked; it holds the focus when it has no field. */
+.setting-landed {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.setting:focus {
+  outline: none;
+}
+.setting:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .setting-label {
   display: block;
@@ -7654,8 +7672,17 @@ button.awx-step.done:hover {
   .setting {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* AFS-360 (R1E5-2): still sticky on a phone, or nothing on screen says changes wait and Save
+     sits thousands of pixels down; kept short there: the count, problems and the buttons (each
+     changed row is marked). */
   .settings-bar {
-    position: static;
+    padding: 8px 10px;
+  }
+  .settings-bar-words > .muted {
+    display: none;
+  }
+  .settings-bar .actions {
+    margin-left: 0;
   }
 }
 
@@ -8121,9 +8148,9 @@ fieldset.tg-when {
 .chip.tg-chip.on {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-/* Never colour alone: a chosen condition has its tick. */
-.chip.tg-chip.on::before {
-  content: "\2713";
+/* Never colour alone: a chosen condition has its tick (hidden from screen readers, which say
+   the box is ticked: as CSS content it became part of the box's name). */
+.tg-tick {
   margin-right: 3px;
 }
 .tg-wait {

@@ -186,6 +186,7 @@ describe('home, the inbox', () => {
             failed: 1,
             waiting: 1,
             paused: 1,
+            since: '2026-12-08T00:00:00.000Z',
           }),
           week: { ended: 50, succeeded: 47 },
           runners: { busy: 1, slots: 4, queued: 0 },
@@ -205,8 +206,9 @@ describe('home, the inbox', () => {
       'Today: 2 went well · 1 failed · 1 waits for a decision · 1 paused step by step',
     );
     // AFS-208: each count is a link to those runs.
+    // AFS-356 (R1E1-7): of today only, as the count is.
     expect(within(lead).getByRole('link', { name: '1 failed' }).getAttribute('href')).toBe(
-      '/runs?state=failed',
+      '/runs?state=failed&since=2026-12-08T00%3A00%3A00.000Z',
     );
     const numbers = screen.getByRole('list', { name: 'The day in numbers' });
     expect([...numbers.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
@@ -248,8 +250,14 @@ describe('home, the inbox', () => {
         .getAllByRole('button')
         .map((b) => b.textContent),
     ).toEqual(['Continue', 'Step']);
-    fireEvent.click(within(paused).getByRole('button', { name: /^Step:/ }));
+    const stepButton = within(paused).getByRole('button', { name: /^Step:/ });
+    stepButton.focus();
+    fireEvent.click(stepButton);
     await vi.waitFor(() => expect(stepped).toEqual([{ command: 'step' }]));
+    // AFS-356 (R1E1-2): the run takes a moment to move on: the row says it was asked, and the
+    // button keeps the keyboard's focus.
+    expect(stepButton.textContent).toBe('Stepping…');
+    expect(document.activeElement).toBe(stepButton);
     // One's own run waiting for someone else's decision is said, apart, and not counted.
     const others = within(needs).getByRole('heading', { name: 'Waiting for others' });
     expect(others.nextElementSibling?.textContent).toContain('by omar');

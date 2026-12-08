@@ -16,7 +16,7 @@ never writes the value to the database.
 
 ## 1. Configure a provider
 
-Administrators add providers under **Govern › Server › Secret providers** (`/admin/secret-providers`):
+Administrators add providers under **Govern › Settings › Secret providers** (`/admin/secret-providers`):
 
 1. Pick the provider kind, display name, key (lower-case letters, digits and dashes), address (or
    AWS region), and optional custom CA certificate. A plain `http://` address is warned about: the

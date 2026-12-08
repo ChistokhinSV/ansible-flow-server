@@ -810,6 +810,8 @@ export const SCHEMAS = {
             'pausedDebug',
           ].map((k) => [k, int]),
         ),
+        // AFS-356: when the day began that these count from.
+        { since: time },
       ),
       week: obj({ ended: int, succeeded: int }),
       runners: obj({ busy: int, slots: int, queued: int }),

@@ -24,9 +24,10 @@ unfolds it; on phones it collapses into **Menu**):
   action's settings count as their workspace's), else the one you picked last. Switching workspaces
   keeps you on the same tab in the newly selected workspace.
 - **Govern** (administrators): **Access** (for the selected workspace), **Audit log**, **People**
-  (users, service accounts and groups) and **Settings** (the server's settings, after a live
-  overview linking Sign-in, Secret providers, Server certificate, Notifications, Event streaming
-  and Default image).
+  (users, service accounts and groups), **Workers** (the server's own worker and the remote ones,
+  see [Workers](workers.md)) and **Settings** (the server's settings, after a live overview
+  linking Sign-in, Secret providers, Server certificate, Notifications, Event streaming and
+  Default image).
 - **The dot**: **Inbox** gets a small dot when an approval waits for you or a run of yours is paused,
   and **Approvals** when an approval waits for you. Failed runs, drafts and the certificate notice
   are counted but get no dot: they wait for no one. The dot ripples three times when something new
@@ -43,7 +44,13 @@ unfolds it; on phones it collapses into **Menu**):
 **Inbox** (`/`) surfaces what needs your attention across all workspaces (use **Workspace** in the
 top right to narrow to one workspace via `?workspace=<key>`):
 
-- **Day summary**: runs today, 7-day success rate, items waiting on you, and active runner capacity.
+- **Day summary**: runs today, 7-day success rate, items waiting on you, and active runner capacity
+  (the running runs against the slots of every worker that takes jobs now, the server's own and
+  the remote ones). Each count of the day (**2 failed**, **1 stopped**) opens **Runs** with the
+  runs made since the start of your day, as the count has them; **Every day** there shows the
+  rest.
+- **Paused runs** show **Stepping…** or **Continuing…** after **Step** or **Continue** until the run
+  moves on, and the button keeps the keyboard's focus.
 - **Needs you**:
   - **Approvals** you may decide (**Review**).
   - **Paused runs** you started (**Continue**, **Step**, **Open**).

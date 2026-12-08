@@ -3,7 +3,7 @@
 [The guide](README.md)
 
 Administrators can forward [audit entries](audit.md) and run summaries in real time to a SIEM or
-observability backend under **Govern › Server › Event streaming** (`/admin/streams`):
+observability backend under **Govern › Settings › Event streaming** (`/admin/streams`):
 
 | Destination       | Audit entries                              | Runs                                                                             |
 | ----------------- | ------------------------------------------ | -------------------------------------------------------------------------------- |

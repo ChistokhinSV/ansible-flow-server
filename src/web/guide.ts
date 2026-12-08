@@ -21,7 +21,10 @@ export const GUIDE_GROUPS = [
   'API and automation',
 ] as const;
 
-/** The guide's pages, as the Help page lists them. */
+/**
+ * The guide's pages, as the Help page lists them: those of the guide's README (AFS-360). Getting
+ * started and Launch configurations are only notes where their text moved, so they are left out.
+ */
 export const GUIDE_PAGES: { title: string; page: string; about: string }[][] = [
   [
     {
@@ -47,6 +50,12 @@ export const GUIDE_PAGES: { title: string; page: string; about: string }[][] = [
       page: 'debugging.md',
       about:
         'Pause at steps or failures, inspect host variables, watch expressions, evaluate Jinja and retry a step',
+    },
+    {
+      title: 'Scenario tests',
+      page: 'scenarios.md',
+      about:
+        "Each commit's scenarios simulated and checked in Ansible; real runs only once they passed",
     },
   ],
   [
@@ -138,6 +147,11 @@ export const GUIDE_PAGES: { title: string; page: string; about: string }[][] = [
       title: 'Operations',
       page: 'operations.md',
       about: 'Health checks, Prometheus metrics, backup and restore, upgrades',
+    },
+    {
+      title: 'Workers',
+      page: 'workers.md',
+      about: 'Register workers, their tokens, drain, revoke, health and alerts',
     },
   ],
   [

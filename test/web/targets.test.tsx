@@ -9,12 +9,15 @@ import type { ConfigTarget } from '../../src/server/launch/configs';
 import type { WorkerTargets } from '../../src/server/runs/queue';
 import type { RunTarget } from '../../src/server/runs/targets';
 import { App } from '../../src/web/app';
+import { stepLine } from '../../src/web/stepBar';
 import {
   draftsOf,
   inputsOf,
   RunWhereFacts,
+  sentence,
   type TargetDraft,
   TargetsEditor,
+  WhereNowWords,
 } from '../../src/web/targets';
 
 const dana = { id: 'u1', login: 'dana', name: 'Dana Whitfield', admin: true, groups: [] };
@@ -297,5 +300,80 @@ describe('Runs › Queue', () => {
     fireEvent.click(within(first).getByRole('button', { name: 'Stop run #413' }));
     await screen.findByText('Stopped #413 of Edge VLAN change.');
     expect(asked.some((a) => a.key === 'POST /runs/r1/cancel')).toBe(true);
+    // AFS-358 (R1E3-8): no other Stop to go to: the focus goes to what the page said.
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toBe('Stopped #413 of Edge VLAN change.'),
+    );
+  });
+});
+
+describe('the words of a wait, a refusal and a fallback (AFS-347, AFS-358)', () => {
+  it("leaves a worker's name as it is at the start of the server's sentence", () => {
+    expect(sentence('r14-wk is offline; moves to r14-x in 2 minutes', ['r14-wk'])).toBe(
+      'r14-wk is offline; moves to r14-x in 2 minutes',
+    );
+    expect(sentence('waiting for a slot', ['r14-wk'])).toBe('Waiting for a slot');
+  });
+
+  it('a queued run says it waits for a worker, why and how long, not "Running a step"', () => {
+    const since = new Date(Date.now() - 180_000).toISOString();
+    expect(
+      stepLine(
+        { pausedBefore: undefined, state: 'queued', waits: { reason: 'fw-01 is offline', since } },
+        undefined,
+        Date.now(),
+      ),
+    ).toBe('Waiting in the queue for a worker for 3 min: fw-01 is offline');
+    expect(stepLine({ pausedBefore: undefined, state: 'queued' }, undefined, Date.now())).toBe(
+      'Waiting in the queue for a worker',
+    );
+  });
+
+  it('the launch form says a launch is refused when no target can take it', () => {
+    render(
+      <WhereNowWords
+        where={{
+          targets: [{ tags: ['nomatch'] }],
+          states: [{ workers: 0, online: 0, slots: 0, free: 0 }],
+          refused:
+            'No worker can run this: no worker that may run this workspace has the tags `nomatch`, and the configuration has no last resort',
+        }}
+      />,
+    );
+    const note = document.querySelector('[data-where-refused]') as HTMLElement;
+    expect(note.textContent).toContain('Launch is refused until one can.');
+    expect(note.querySelector('code')?.textContent).toBe('nomatch');
+    expect(document.body.textContent).not.toContain('waits in the queue');
+  });
+
+  it('a condition reads the target just before it, its tick out of the box name; Add and remove keep the focus', () => {
+    render(<Editor first={[{ worker: 'w1', workerName: 'fw-01' }]} onSent={() => undefined} />);
+    const add = screen.getByRole('button', { name: '+ Add fallback' });
+    fireEvent.click(add);
+    fireEvent.click(add);
+    const where = document.querySelector('[data-where]')?.textContent ?? '';
+    expect(where).not.toContain('those are');
+    // The ticked condition is named "offline", the tick only shown.
+    const row = document.querySelector('[data-target="1"]') as HTMLElement;
+    expect(within(row).getByRole('checkbox', { name: 'offline' })).toBeTruthy();
+    add.focus();
+    fireEvent.click(add);
+    fireEvent.click(add);
+    // At the limit Add is disabled: the focus went to the row it added.
+    expect((add as HTMLButtonElement).disabled).toBe(true);
+    return waitFor(() =>
+      expect(document.activeElement).toBe(
+        document.querySelector('[data-target="4"] select') as HTMLElement,
+      ),
+    ).then(async () => {
+      const x = screen.getByRole('button', { name: 'Remove fallback 4' });
+      x.focus();
+      fireEvent.click(x);
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole('button', { name: 'Remove fallback 3' }),
+        ),
+      );
+    });
   });
 });

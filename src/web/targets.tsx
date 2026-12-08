@@ -3,7 +3,7 @@
 // and wait, No last resort), the words that say where its runs go, Runs › Queue (the queued runs
 // with their targets and why each waits; the workers' free slots for administrators), and the
 // run page's facts: its targets, the one reached, its moves and the worker it ran on.
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { ConfigTarget, TargetInput } from '../server/launch/configs';
 import type { QueuedRun, TargetWorker, WorkerTargets } from '../server/runs/queue';
 import type { Condition, Move, RunTarget, WhereNow } from '../server/runs/targets';
@@ -11,7 +11,17 @@ import { apiCall } from './api';
 import { ask } from './confirm';
 import { Link } from './router';
 import { ModeBadge } from './runs';
-import { Loading, PageHead, Scroll, span, Tabs, Time, useLoad, useRefresh } from './ui';
+import {
+  Loading,
+  PageHead,
+  Scroll,
+  span,
+  Tabs,
+  Time,
+  useFocusLanding,
+  useLoad,
+  useRefresh,
+} from './ui';
 import { stopQuestion } from './viewerRuns';
 
 /** The server's limits (src/server/runs/targets.ts, which the pages do not import). */
@@ -60,8 +70,18 @@ export function Said({ text }: { text: string }) {
   );
 }
 
-/** A sentence of the server's starts with a capital on the page. */
-const sentence = (text: string) => (text ? text[0]?.toUpperCase() + text.slice(1) : text);
+/**
+ * A sentence of the server's starts with a capital on the page, unless it starts with a name
+ * (AFS-347): worker names are lower case and case-sensitive, "r14-wk is offline" stays as it is.
+ */
+export const sentence = (text: string, names: readonly (string | undefined)[] = []) =>
+  !text || names.some((n) => n && text.startsWith(n))
+    ? text
+    : text[0]?.toUpperCase() + text.slice(1);
+
+/** The names a run's targets go by: its workers' names and ids, and its tags. */
+const namesOf = (targets: readonly RunTarget[] = []) =>
+  targets.flatMap((t) => [t.name, t.worker, ...(t.tags ?? [])]);
 
 /** A target by name: the worker, or its tags as code. */
 export function TargetName({ target }: { target: Pick<RunTarget, 'worker' | 'tags' | 'name'> }) {
@@ -78,6 +98,13 @@ export function TargetName({ target }: { target: Pick<RunTarget, 'worker' | 'tag
     );
   return <b className="tg-name">{target.name ?? target.worker ?? 'a removed worker'}</b>;
 }
+
+/**
+ * A fallback's condition reads the target just before it: one named worker is "it", the workers
+ * of a set of tags are "those" (AFS-358: "those" after a single worker read wrong).
+ */
+const itOrThose = (before: Pick<RunTarget, 'worker' | 'tags'> | undefined) =>
+  before?.tags?.length && !before.worker ? 'those are' : 'it is';
 
 /** A fallback's condition in words: "offline or busy for 5 minutes". */
 const conditionWords = (t: { when?: Condition[]; waitMinutes?: number }) =>
@@ -114,7 +141,7 @@ export function WhereWords({
             // biome-ignore lint/suspicious/noArrayIndexKey: the targets in their order
             <span key={i}>
               {' '}
-              If {i === 0 ? 'it is' : 'those are'} {conditionWords(t)}:{' '}
+              If {itOrThose(list[i])} {conditionWords(t)}:{' '}
               {t.tags?.length && !t.worker ? 'a worker tagged ' : ''}
               <TargetName target={named(t)} />.
             </span>
@@ -178,18 +205,28 @@ export function WhereNowWords({ where }: { where: WhereNow }) {
         // biome-ignore lint/suspicious/noArrayIndexKey: the targets in their order
         <span key={i}>
           {' '}
-          {t.lastResort ? 'Last' : `If ${i === 0 ? 'it is' : 'those are'} ${conditionWords(t)}`}
+          {t.lastResort ? 'Last' : `If ${itOrThose(where.targets[i])} ${conditionWords(t)}`}
           {t.lastResort ? `, if the one before is ${conditionWords(t)}` : ''}: {pool(t)}
           <TargetName target={t} />
           {standsNow(t, where.states[i + 1])}.
         </span>
       ))}
-      {first && first.online === 0 && (
-        <span className="tg-now-none warn-text" role="note">
+      {where.refused ? (
+        // AFS-358 (R1E3-3): no target, the last resort included, may take it: Launch is refused.
+        <span className="tg-now-none bad-text" role="note" data-where-refused>
           {' '}
-          No worker of the main target takes jobs now: the run waits in the queue
-          {rest.length ? ', or moves on as its fallbacks say' : ''}.
+          <Said text={sentence(where.refused, namesOf(where.targets))} />
+          {where.refused.endsWith('.') ? '' : '.'} Launch is refused until one can.
         </span>
+      ) : (
+        first &&
+        first.online === 0 && (
+          <span className="tg-now-none warn-text" role="note">
+            {' '}
+            No worker of the main target takes jobs now: the run waits in the queue
+            {rest.length ? ', or moves on as its fallbacks say' : ''}.
+          </span>
+        )
       )}
     </span>
   );
@@ -388,6 +425,12 @@ export function TargetsEditor({
   onChange(drafts: TargetDraft[], noLastResort: boolean): void;
 }) {
   const id = useId();
+  // AFS-358 (R1E3-9): Add disabled at the limit and a removed row take their button away: the
+  // focus goes to the row added, or to the row now in that place, never to the page's body.
+  const land = useFocusLanding();
+  const box = useRef<HTMLFieldSetElement>(null);
+  const inRow = (i: number, what: string) =>
+    box.current?.querySelector<HTMLElement>(`[data-target="${i}"] ${what}`);
   const set = (i: number, change: Partial<TargetDraft>) =>
     onChange(
       drafts.map((d, j) => (j === i ? { ...d, ...change } : d)),
@@ -410,7 +453,11 @@ export function TargetsEditor({
     : [];
   const resort = choices?.lastResort?.target;
   return (
-    <fieldset className={`tg-editor${problem ? ' invalid' : ''}`} aria-describedby={`${id}-help`}>
+    <fieldset
+      ref={box}
+      className={`tg-editor${problem ? ' invalid' : ''}`}
+      aria-describedby={`${id}-help`}
+    >
       <legend>Where runs go</legend>
       <small id={`${id}-help`} className="muted">
         In order. A run moves to the next target when the one before it meets a condition for the
@@ -524,6 +571,11 @@ export function TargetsEditor({
                                 })
                               }
                             />
+                            {d.when.includes(c) && (
+                              <span className="tg-tick" aria-hidden="true">
+                                ✓
+                              </span>
+                            )}
                             {WORD[c]}
                           </label>
                         ))}
@@ -580,12 +632,17 @@ export function TargetsEditor({
                         ? "Remove the main target: runs go to the server's default tags"
                         : `Remove ${role.toLowerCase()}`
                     }
-                    onClick={() =>
+                    onClick={() => {
                       onChange(
                         drafts.filter((_, j) => j !== i),
                         noLastResort,
-                      )
-                    }
+                      );
+                      land(
+                        () =>
+                          inRow(Math.min(i, drafts.length - 2), '.tg-x') ??
+                          box.current?.querySelector<HTMLElement>('.tg-add button'),
+                      );
+                    }}
                   >
                     ×
                   </button>
@@ -629,7 +686,10 @@ export function TargetsEditor({
         <button
           type="button"
           disabled={drafts.length > MAX_FALLBACKS}
-          onClick={() => onChange([...drafts, blank(drafts.length === 0)], noLastResort)}
+          onClick={() => {
+            onChange([...drafts, blank(drafts.length === 0)], noLastResort);
+            land(() => inRow(drafts.length, 'select'));
+          }}
         >
           {drafts.length ? '+ Add fallback' : '+ Choose a main target'}
         </button>
@@ -808,15 +868,18 @@ export function RunWhereFacts({
     moves?: Move[];
     ranOn?: { id: string; name: string };
     segmentWorkers?: { segment: string; worker: string }[];
+    waits?: { reason: string; since: string };
   };
 }) {
   const queued = run.state === 'queued';
+  // AFS-358: the run's own answer says why it waits; a server before that is asked its queue.
   const waits = useLoad(
     async () =>
       queued
-        ? (await targetsApi.queue().catch(() => undefined))?.runs.find((r) => r.run.id === run.id)
+        ? (run.waits ??
+          (await targetsApi.queue().catch(() => undefined))?.runs.find((r) => r.run.id === run.id))
         : undefined,
-    [queued, run.id, run.targetReached],
+    [queued, run.id, run.targetReached, run.waits?.reason],
   );
   useRefresh(waits.reload, queued ? 15_000 : undefined);
   // A run of a configuration that names no targets goes to the server as before workers: its
@@ -845,7 +908,7 @@ export function RunWhereFacts({
         <>
           <dt>Why it waits</dt>
           <dd data-run-waits>
-            <Said text={sentence(waits.data.reason)} />.
+            <Said text={sentence(waits.data.reason, namesOf(run.workerTargets))} />.
           </dd>
         </>
       )}
@@ -960,8 +1023,15 @@ export function QueuePage() {
   useRefresh(queue.reload, 10_000);
   const [stopping, setStopping] = useState('');
   const [said, setSaid] = useState<{ ok: boolean; text: string }>();
+  const land = useFocusLanding();
+  const saidRef = useRef<HTMLParagraphElement>(null);
   const stop = async (q: QueuedRun) => {
     const r = q.run;
+    // AFS-358 (R1E3-8): the row goes with its Stop: the focus goes to the next row's Stop (or the
+    // one before), else to what the page said, not to the page's body.
+    const others = (queue.data?.runs ?? []).filter((x) => x.mayStop);
+    const at = others.findIndex((x) => x.run.id === r.id);
+    const next = others[at + 1] ?? others[at - 1];
     if (
       r.mode === 'real' &&
       !(await ask(stopQuestion({ number: r.number, flowName: r.flow.name, state: r.state }), {
@@ -980,6 +1050,14 @@ export function QueuePage() {
     } finally {
       setStopping('');
     }
+    land(
+      () =>
+        (next &&
+          document.querySelector<HTMLElement>(
+            `[data-queued="${next.run.number}"] .qu-stop button`,
+          )) ??
+        saidRef.current,
+    );
   };
   const runs = queue.data?.runs ?? [];
   return (
@@ -987,7 +1065,12 @@ export function QueuePage() {
       <PageHead help="runs.md" title="Runs" />
       <RunsTabs current="queue" />
       {said && (
-        <p className={`notice${said.ok ? ' ok' : ' error'}`} role={said.ok ? 'status' : 'alert'}>
+        <p
+          ref={saidRef}
+          tabIndex={-1}
+          className={`notice${said.ok ? ' ok' : ' error'}`}
+          role={said.ok ? 'status' : 'alert'}
+        >
           {said.text}
         </p>
       )}
@@ -1036,7 +1119,7 @@ export function QueuePage() {
                     {span(q.waitingSince)}
                   </td>
                   <td className="qu-why">
-                    <Said text={sentence(q.reason)} />.
+                    <Said text={sentence(q.reason, namesOf(q.targets))} />.
                   </td>
                   <td className="qu-stop">
                     {q.mayStop && (

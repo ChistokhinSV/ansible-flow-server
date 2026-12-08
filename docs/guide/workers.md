@@ -49,7 +49,8 @@ Each state is a word beside a mark, never a colour alone. A worker that is offli
 a note above the list. The page reads the list again every 15 seconds.
 
 **Register a worker…** asks for the worker's name, tags (type one and press Enter; Backspace in the
-empty box takes the last one back), the workspaces it may run and its slots. **Register** then shows
+empty box takes the last one back), the workspaces it may run (all, or **Only these**, with at
+least one ticked) and its slots. **Register** then shows
 the command that starts it, for Docker or Podman, with the registration token inside it:
 
 ```sh
@@ -74,7 +75,8 @@ that name it) and the images it holds, with its snapshot cache. It also lists:
   A remote worker stops the run when the request reaches it. A worker holds no job waiting: it
   takes one only with a free slot.
 - **Recent jobs:** the last 10 runs it ended, how they ended, and whether it reported after a run
-  was lost.
+  was lost. A [scenario check](scenarios.md) reads "scenario check" with its flow: it is not a run
+  and has no number.
 
 The images are the ones the worker's engine holds, sent with a heartbeat at most once a minute.
 

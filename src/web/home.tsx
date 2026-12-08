@@ -310,23 +310,32 @@ function InboxRow({
   /** AFS-299: the row's checkbox, for an item that may be marked read; absent: none. */
   pick?: { on: boolean; set(on: boolean): void } | undefined;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'step' | 'continue'>();
   const [error, setError] = useState<string>();
   const { what, facts } = itemWords(item);
   const run = item.run;
+  // AFS-356 (R1E1-2): the run takes some seconds to move on: the row stays busy until it says
+  // something new (or 15 s pass), instead of showing the old step as if nothing was asked.
+  const said = `${what} ${facts.join(' ')}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new reading of the item ends the wait
+  useEffect(() => setBusy(undefined), [said]);
+  useEffect(() => {
+    if (!busy) return;
+    const done = setTimeout(() => setBusy(undefined), 15_000);
+    return () => clearTimeout(done);
+  }, [busy]);
   // The visible word first, then what it is about: a list of "Open" buttons says which is which.
   const about = run ? `${run.flow.name} #${run.number}` : (item.draft?.flow ?? item.title);
   const step = async (command: 'step' | 'continue') => {
-    if (!run) return;
-    setBusy(true);
+    if (!run || busy) return;
+    setBusy(command);
     setError(undefined);
     try {
       await api.stepRun(run.id, { command });
       onDone();
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setBusy(false);
+      setBusy(undefined);
     }
   };
   const verb = (v: InboxVerb, main: boolean) => {
@@ -334,15 +343,17 @@ function InboxRow({
     const className = main ? 'button primary' : 'button';
     if (v === 'step' || v === 'continue')
       return (
+        // aria-disabled, not disabled: the pressed button keeps the keyboard's focus.
         <button
           key={v}
           type="button"
           className={main ? 'primary' : undefined}
-          disabled={busy}
+          aria-disabled={busy ? true : undefined}
+          aria-busy={busy === v ? true : undefined}
           aria-label={label}
           onClick={() => void step(v)}
         >
-          {VERB_WORDS[v]}
+          {busy === v ? (v === 'step' ? 'Stepping…' : 'Continuing…') : VERB_WORDS[v]}
         </button>
       );
     const to =
@@ -532,18 +543,26 @@ export function Home({ me }: { me: User }) {
       : today.pausedDebug === today.paused
         ? `${plural(today.paused, 'debug run', 'debug runs')} paused`
         : `${today.paused} paused`;
+  // AFS-356 (R1E1-7): the runs of the day the count is of (and of the workspace shown), not of
+  // every day: count and list agree.
+  const dayLink = (state: string) =>
+    `/runs?${new URLSearchParams({
+      state,
+      ...(today?.since ? { since: today.since } : {}),
+      ...(shownWorkspace ? { workspace: shownWorkspace.key } : {}),
+    }).toString()}`;
   // AFS-208: each count is a link to those runs.
   const counts: [string, ReactNode][] = today
     ? [
         [
           'well',
-          <Link key="well" to="/runs?state=succeeded">{`${today.succeeded} went well`}</Link>,
+          <Link key="well" to={dayLink('succeeded')}>{`${today.succeeded} went well`}</Link>,
         ],
         ...(today.failed
           ? [
               [
                 'failed',
-                <Link key="failed" to="/runs?state=failed">{`${today.failed} failed`}</Link>,
+                <Link key="failed" to={dayLink('failed')}>{`${today.failed} failed`}</Link>,
               ] as [string, ReactNode],
             ]
           : []),
@@ -551,10 +570,7 @@ export function Home({ me }: { me: User }) {
           ? [
               [
                 'rejected',
-                <Link
-                  key="rejected"
-                  to="/runs?state=rejected"
-                >{`${today.rejected} rejected`}</Link>,
+                <Link key="rejected" to={dayLink('rejected')}>{`${today.rejected} rejected`}</Link>,
               ] as [string, ReactNode],
             ]
           : []),
@@ -562,10 +578,7 @@ export function Home({ me }: { me: User }) {
           ? [
               [
                 'stopped',
-                <Link
-                  key="stopped"
-                  to="/runs?state=cancelled"
-                >{`${today.cancelled} stopped`}</Link>,
+                <Link key="stopped" to={dayLink('cancelled')}>{`${today.cancelled} stopped`}</Link>,
               ] as [string, ReactNode],
             ]
           : []),
@@ -575,7 +588,7 @@ export function Home({ me }: { me: User }) {
                 'going',
                 <Link
                   key="going"
-                  to="/runs?state=going"
+                  to={dayLink('going')}
                 >{`${today.going} still ${today.going === 1 ? 'goes' : 'go'}`}</Link>,
               ] as [string, ReactNode],
             ]
@@ -586,7 +599,7 @@ export function Home({ me }: { me: User }) {
                 'waiting',
                 <Link
                   key="waiting"
-                  to="/runs?state=waiting"
+                  to={dayLink('waiting')}
                 >{`${today.waiting} ${today.waiting === 1 ? 'waits' : 'wait'} for a decision`}</Link>,
               ] as [string, ReactNode],
             ]
@@ -595,7 +608,7 @@ export function Home({ me }: { me: User }) {
           ? [
               [
                 'paused',
-                <Link key="paused" to="/runs?state=paused">
+                <Link key="paused" to={dayLink('paused')}>
                   {pausedWords}
                 </Link>,
               ] as [string, ReactNode],
@@ -740,7 +753,11 @@ export function Home({ me }: { me: User }) {
                 <InboxRow
                   key={`${item.kind}:${item.id}`}
                   item={item}
-                  onDone={inbox.reload}
+                  onDone={() => {
+                    inbox.reload();
+                    // The row may go (the run went on to its end): the focus goes to the list.
+                    backToList();
+                  }}
                   pick={
                     canRead.length
                       ? {

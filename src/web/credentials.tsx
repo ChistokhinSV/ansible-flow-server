@@ -673,7 +673,13 @@ function UsedBy({ credential: c, workspace }: { credential: Credential; workspac
     <ul className="plain">
       {c.uses.map((u) => (
         <li key={`${u.kind}-${u.id ?? u.project}`}>
-          {u.kind === 'launch' && u.id ? (
+          {u.kind === 'environment' && u.id ? (
+            <Link
+              to={`/w/${encodeURIComponent(workspace)}/environments/${encodeURIComponent(u.id)}`}
+            >
+              {u.name}
+            </Link>
+          ) : u.kind === 'launch' && u.id ? (
             <Link
               to={`/w/${encodeURIComponent(workspace)}/${encodeURIComponent(u.project)}/launch/${encodeURIComponent(u.id)}/settings`}
             >
@@ -687,7 +693,11 @@ function UsedBy({ credential: c, workspace }: { credential: Credential; workspac
             </Link>
           )}{' '}
           <span className="muted">
-            {u.kind === 'launch' ? `launch configuration in ${u.project}` : 'its repository'}
+            {u.kind === 'environment'
+              ? 'environment: pushes its images with it'
+              : u.kind === 'launch'
+                ? `launch configuration in ${u.project}`
+                : 'its repository'}
           </span>
         </li>
       ))}

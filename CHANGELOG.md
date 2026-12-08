@@ -100,6 +100,25 @@ All notable changes to Ansible Flow Server.
 - The AWX import's preview said one missing playbook's sentence once per step; it now says it once, naming the steps, with the template's own notes first. An empty branch name is said under the field.
 - The **New branch** form says a bad or taken name while it is typed.
 - A screen reader read the dot before a fact of a status line as part of it ("· Scenarios").
+- A worker's recent jobs showed a scenario check with a negative number and a link to no run; it now reads as a scenario check of its flow. The command shown when a worker is registered names the server's public address for the collection too.
+- The worker offline notification kind is said in words.
+- A queued run's page and the debugger's status line say how long the run has waited and why, and the launch form says when no target could take the launch, which is then refused.
+- A real launch that its scenarios block is refused in the form, at the scenarios line, before the launch is asked for.
+- The launch form shows the server's refusal words with their names marked as code, and a sentence that starts with a worker's or tag's name keeps it as written.
+- On **Runs › Queue**, **Stop** keeps the keyboard focus on the list; in **Where runs go**, adding or removing a target keeps the focus on the targets.
+- Registering or editing a worker with **Only these** workspaces and none ticked is refused at the field.
+- The Settings page names the setting on each **Undo**, **Reset**, **Discard** and **Replace** button, shows the default of a setting the environment does not give, keeps the focus on the row after Undo, Reset or Discard, and marks the row a link opened. On a phone the bar with **Save** stays in view.
+- The Inbox's **Step** and **Continue** say they are working and cannot be pressed twice; the Today links open the runs of that day in that workspace, and **Runs** says the runs are made since then.
+- The Inbox's runner count sums the slots of the workers online.
+- A workspace's Access tab says whether a switch was saved, marks administrators (who need no grant) apart, and puts the focus on **Cancel** of a question that removes something.
+- The People page names its Add forms and keeps the focus on the note after adding.
+- The menu's search finds **Runs › Queue**, **Workers** and **Secret providers**, and finds the access pages by "access".
+- Changing a password with two new passwords that differ is said at the second one, which gets the focus.
+- **New self-signed** on the Certificate page names the workers that may have pinned the current certificate and would need its new fingerprint, online and away apart.
+- The Certificate page shows IPv6 names short.
+- An environment's registry is lower-cased as it is typed.
+- The debugger's Watch: its compare table has headers for screen readers, and its "left out" note clears when another host or pause is shown. A pause point turned off keeps its place in the list.
+- The Help pages list Scenario tests and Workers.
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 
