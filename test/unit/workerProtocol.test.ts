@@ -606,6 +606,9 @@ describe('afs worker', () => {
     // No credential went to the worker for it.
     const sent = (await listAudit(database.db, { action: 'run.secrets-sent' })).entries;
     expect(sent.some((e) => e.object?.id === job.id)).toBe(false);
+    // AFS-343 (R1E5-8): the worker's Recent jobs say it is a scenario check, not a run.
+    const recent = (await registry.jobs(w.id))?.recent.find((r) => r.id === job.id);
+    expect(recent).toMatchObject({ kind: 'scenarios' });
   });
 
   it('a revoke loses the started job, stops the worker and it claims nothing more', async () => {

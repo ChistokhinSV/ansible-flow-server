@@ -745,6 +745,9 @@ export async function startServer(
       get publicUrl() {
         return config.publicUrl;
       },
+      get runUrl() {
+        return config.runUrl;
+      },
       trustedProxies: config.trustedProxies,
       // Plain HTTP by the server itself is only for behind a proxy that does HTTPS; when the
       // settings say people come over plain HTTP, the cookie must travel that way too.

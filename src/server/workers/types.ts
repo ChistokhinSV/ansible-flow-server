@@ -86,7 +86,13 @@ export interface WorkerHealth {
  */
 export interface WorkerJobRow {
   id: string;
+  /** The run's number; a scenario check's is below zero and not shown (`kind`). */
   number: number;
+  /**
+   * AFS-343 (R1E5-8): a scenario check's job, not a run: named a scenario check, without its
+   * number, and with no launch configuration.
+   */
+  kind?: 'scenarios';
   flow: string;
   config?: string;
   mode: string;
@@ -124,6 +130,12 @@ export interface WorkerJobs {
 export interface WorkerRegistration {
   worker: WorkerInfo;
   registration: { token: string; expiresAt: string };
+  /**
+   * AFS-348: the address a worker calls (AFS_PUBLIC_URL), and the one runs call for the Ansible
+   * collection (AFS_RUN_URL, else the public address); absent when the server has none set, and
+   * the page then uses its own address.
+   */
+  server?: { url: string; runUrl?: string };
 }
 
 /** The input of a registration or a change. */

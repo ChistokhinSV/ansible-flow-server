@@ -96,6 +96,7 @@ for (const [name, config] of databases) {
         database,
         instance: 'test',
         workers: registry,
+        publicUrl: 'https://flows.example.com:8443',
       });
       const signIn = async (login: string, isAdmin: boolean) => {
         await createUser(db(), {
@@ -153,6 +154,12 @@ for (const [name, config] of databases) {
         const r = await call(method, url, admin, method === 'PATCH' ? { slots: 8 } : undefined);
         expect(r.statusCode, url).toBe(409);
       }
+      // AFS-352: a refusal names the worker, not a project read from the path.
+      const refused = (await listAudit(db(), { action: 'worker.drain' })).entries[0];
+      expect(refused).toMatchObject({
+        result: 'refused',
+        object: { type: 'worker', id: 'server', name: 'server' },
+      });
       const named = await call('POST', '/api/v1/admin/workers', admin, { name: 'server' });
       expect(named.statusCode).toBe(400);
     });
@@ -200,6 +207,13 @@ for (const [name, config] of databases) {
         createdBy: 'dana',
       });
       expect(registration.token).toMatch(/^afsr_[A-Za-z0-9_-]{43}$/);
+      // AFS-348: the command names the server's public address, whatever the page's is.
+      expect(made.json().server).toEqual({
+        url: 'https://flows.example.com:8443',
+        runUrl: 'https://flows.example.com:8443',
+      });
+      const again = await call('POST', `/api/v1/admin/workers/${worker.id}/registration`, admin);
+      expect(again.json().server?.url).toBe('https://flows.example.com:8443');
       const twice = await call('POST', '/api/v1/admin/workers', admin, { name: 'dc-west-1' });
       expect(twice.statusCode).toBe(409);
     });

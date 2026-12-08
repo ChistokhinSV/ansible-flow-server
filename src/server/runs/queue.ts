@@ -933,6 +933,8 @@ export class RunQueue {
         .selectFrom('run')
         .select((eb) => eb.fn.max('number').as('n'))
         .where('project_id', '=', launch.project)
+        // AFS-343: scenario checks count down from -1; the first run is #1 after them too.
+        .where('number', '>', 0)
         .executeTakeFirst();
       const id = randomUUID();
       const at = iso(now);
@@ -1992,6 +1994,8 @@ export class RunQueue {
         .selectFrom('run')
         .select((eb) => eb.fn.max('number').as('n'))
         .where('project_id', '=', old.project_id)
+        // AFS-343: as in enqueue: scenario checks' numbers are below zero.
+        .where('number', '>', 0)
         .executeTakeFirst();
       const fresh = randomUUID();
       const at = iso(now);
@@ -2706,7 +2710,9 @@ export async function lastRuns(
       let newest = eb
         .selectFrom('run as r')
         .select((s) => s.fn.max('r.number').as('n'))
-        .where('r.project_id', '=', project);
+        .where('r.project_id', '=', project)
+        // AFS-343 (R1E2-1): a scenario check (a number below zero) is not a flow's last run.
+        .where('r.number', '>', 0);
       if (by === 'config') {
         newest = newest.where('r.config_id', 'is not', null);
         if (config) newest = newest.where('r.config_id', '=', config);

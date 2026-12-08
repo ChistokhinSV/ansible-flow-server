@@ -325,6 +325,10 @@ const TARGET_WORKER = obj(
 const WORKER_JOB = obj(
   { id: str, number: int, flow: str, mode: str, state: str },
   {
+    kind: {
+      ...of('scenarios'),
+      description: 'A scenario check, not a run: its number (below zero) is not shown',
+    },
     config: str,
     preparing: { ...bool, description: 'Claimed and not started yet' },
     pausedAt: { ...str, description: 'A step-by-step or debug run paused at this step' },
@@ -1166,7 +1170,18 @@ export const SCHEMAS = {
         {},
       ),
     },
-    {},
+    {
+      server: obj(
+        { url: { ...str, description: "The server's public address (AFS_PUBLIC_URL)" } },
+        {
+          runUrl: {
+            ...str,
+            description: 'The address runs call for the Ansible collection (AFS_RUN_URL)',
+          },
+        },
+        'The addresses the worker uses; absent when the server has no public address set',
+      ),
+    },
     'A worker registered, and the registration token its first start spends',
   ),
   // AFS-200 (ADR-0041 §4): the server's settings, for administrators.

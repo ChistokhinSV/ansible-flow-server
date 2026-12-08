@@ -624,6 +624,7 @@ export class WorkerRegistry {
         'late_report_json',
         'host_count',
         'failed_count',
+        'kind',
       ])
       .where((eb) =>
         row.built_in
@@ -644,6 +645,7 @@ export class WorkerRegistry {
       return {
         id: r.id,
         number: r.number,
+        ...(r.kind === 'scenarios' ? { kind: 'scenarios' as const } : {}),
         flow: r.flow_name,
         ...(r.config_name ? { config: r.config_name } : {}),
         mode: r.mode,
