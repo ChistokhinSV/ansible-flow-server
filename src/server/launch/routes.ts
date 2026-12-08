@@ -46,6 +46,7 @@ import {
   type LaunchRequest,
   type PrepareDeps,
   prepareLaunch,
+  refusedStatus,
   withoutSecrets,
 } from './prepare';
 
@@ -111,6 +112,8 @@ const CONFIG = {
   },
   // AFS-330: none: no last resort; null: the server's.
   lastResort: { anyOf: [{ type: 'string', enum: ['none'] }, { type: 'null' }] },
+  // AFS-45: real runs need passing scenarios (on create, absent: the workspace's default).
+  requireScenarios: { type: 'boolean' },
 };
 const REQUEST = {
   type: 'object',
@@ -550,8 +553,8 @@ export function registerLaunch(
       }
       const prepared = await prepareLaunch(deps, config, asked);
       if (!prepared.ok)
-        return reply.code(422).send({
-          error: 'not_ready',
+        return reply.code(refusedStatus(prepared)).send({
+          error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
           message: prepared.problems[0]?.message ?? 'The launch is not ready',
           problems: prepared.problems,
           ...(prepared.form ? { form: prepared.form } : {}),
@@ -684,8 +687,8 @@ export function registerLaunch(
       }
       const prepared = await prepareLaunch(deps, config, asked);
       if (!prepared.ok)
-        return reply.code(422).send({
-          error: 'not_ready',
+        return reply.code(refusedStatus(prepared)).send({
+          error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
           message: prepared.problems[0]?.message ?? 'The launch is not ready',
           problems: prepared.problems,
           ...(prepared.form ? { form: prepared.form } : {}),

@@ -7,6 +7,7 @@
 //   stream.failing         an event stream sent nothing for 15 minutes: the administrators, once per spell
 //   worker.offline         a worker sent no heartbeat for 10 minutes: the administrators, once per outage
 //   run.out-of-contact     a run's remote worker fell silent: who launched it and the flow's operators, once
+//   schedule.refused       a schedule's real run was refused for its scenarios: the schedule's owner
 // Events are written to the outbox (store.ts) and sent from there by the channels, with tries again
 // on failures that can pass. What happens never waits for its notification, and never fails
 // because of one: an error here is logged.
@@ -790,6 +791,42 @@ export class Notifier {
           ...(await launcherContacts(this.db, run.requestedBy)),
           ...(await operatorContacts(this.db, place)),
         ]),
+      );
+    });
+  }
+
+  /**
+   * AFS-45 (ADR-0041 §5): a schedule's real run was refused because its configuration needs
+   * passing scenarios and the flow's did not pass: the schedule's owner is told, once per commit.
+   */
+  scheduleRefused(
+    schedule: { id: string; name: string; owner: string },
+    why: string,
+    commit: string,
+    page: string,
+  ): void {
+    this.track('schedule.refused', async () => {
+      const link = this.link(page);
+      const subject = `Schedule "${schedule.name}" did not run: scenarios have not passed`;
+      const lines = [`${why}.`, ...(link ? [link] : [])];
+      const message: Message = {
+        subject,
+        text: lines.join('\n'),
+        payload: this.envelope('schedule.refused', {
+          schedule: { id: schedule.id, name: schedule.name },
+          commit,
+          why,
+          ...(link ? { link } : {}),
+        }),
+      };
+      await enqueue(
+        this.db,
+        {
+          kind: 'schedule.refused',
+          message,
+          dedupe: `schedule-refused:${schedule.id}:${commit}`,
+        },
+        placesOf(await launcherContacts(this.db, schedule.owner)),
       );
     });
   }

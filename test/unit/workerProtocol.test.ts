@@ -24,6 +24,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunView } from '@ansible-flow/core/protocol';
+import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -129,6 +130,16 @@ let config: string;
 let port: number;
 let lines: string[];
 let n = 0;
+/** AFS-45: what the server was told of scenario checks, as each scenario ended. */
+const scenarioResults: { run: string; result: ScenarioResult }[] = [];
+const SCENARIOS = `flow: hello
+scenarios:
+  - name: Every host says hello
+    inputs:
+      devices: [fw-01]
+    expect:
+      fw-01: done
+`;
 
 beforeAll(async () => {
   database = openDatabase({ kind: 'sqlite', file: ':memory:' });
@@ -141,7 +152,11 @@ beforeAll(async () => {
   queue = new RunQueue(db, 'sqlite', key, { maxRuns: 4, perProject: 4 }, { version: VERSION });
   registry = new WorkerRegistry(db, { version: VERSION, builtInSlots: 0 });
   await registry.ensureBuiltIn();
-  source = testRepo({ 'flows/hello.flow.yaml': HELLO, 'README.md': 'x\n' });
+  source = testRepo({
+    'flows/hello.flow.yaml': HELLO,
+    'flows/hello.scenarios.yaml': SCENARIOS,
+    'README.md': 'x\n',
+  });
   const workspace = (await createWorkspace(db, { key: 'net', name: 'Network' })).id;
   const made = await createProject(
     db,
@@ -193,6 +208,9 @@ beforeAll(async () => {
     defaultImage: async () => 'afd-ee:2.19',
     timeoutMinutes: () => 30,
     recordInputs: () => true,
+    scenarioResult: async (run, result) => {
+      scenarioResults.push({ run, result });
+    },
   });
   registry.options.jobBeats = (w, js) => jobs.beats(w, js);
   app = buildApp({
@@ -517,6 +535,77 @@ describe('afs worker', () => {
     await until(async () => (await stateOf(run.id)) === 'succeeded');
     expect(outputOf(run.id)).toContain('after the rotation');
     await agent.stop();
+  });
+
+  it('AFS-45: a scenario check runs on a worker with no secret, its results sent as each ends', async () => {
+    const w = await registered('dc-east-6');
+    const dataDir = join(root, `worker-${++n}`);
+    const asked: { names: string[]; image: string }[] = [];
+    const agent = new WorkerAgent(
+      loadWorkerConfig({
+        AFS_SERVER_URL: `http://127.0.0.1:${port}`,
+        AFS_REGISTRATION_TOKEN: w.token,
+        AFS_WORKER_DATA_DIR: dataDir,
+        AFS_WORKER_SPOOL_MB: '10',
+      }),
+      createLogger({ level: 'debug', format: 'json', write: (l) => lines.push(l) }),
+      {
+        heartbeatMs: 150,
+        claimWaitSec: 1,
+        pauseMs: 50,
+        runner: async () => {
+          throw new Error('A scenario check ran as a flow');
+        },
+        scenarioRunner: async (o) => {
+          asked.push({
+            names: o.file.scenarios.map((x) => x.name),
+            image: o.env.kind === 'container' ? o.env.image : '',
+          });
+          const out = o.file.scenarios.map(
+            (x) =>
+              ({
+                name: x.name,
+                passed: true,
+                engine: 'ansible',
+                hosts: [{ host: 'fw-01', expected: 'done', actual: 'done' }],
+              }) as unknown as ScenarioResult,
+          );
+          for (const r of out) o.onResult?.(r);
+          return out;
+        },
+      },
+    );
+    await agent.start();
+    const job = await queue.enqueueScenarios({
+      project: project.id,
+      commit: project.commit as string,
+      flow: { file: 'flows/hello.flow.yaml', key: 'hello', name: 'Hello', version: 1 },
+      image: 'registry.example.com/ee/network:1',
+      by: { id: 'server', login: 'server' },
+    });
+    await database.db
+      .updateTable('run')
+      .set({
+        worker_targets_json: JSON.stringify([{ worker: w.id, name: 'dc-east-6' }]),
+        target_reached: 0,
+      })
+      .where('id', '=', job.id)
+      .execute();
+    await until(async () => (await stateOf(job.id)) === 'succeeded');
+    await agent.stop();
+    expect(asked).toEqual([
+      { names: ['Every host says hello'], image: 'registry.example.com/ee/network:1' },
+    ]);
+    await until(() => scenarioResults.length > 0);
+    expect(scenarioResults).toEqual([
+      {
+        run: job.id,
+        result: expect.objectContaining({ name: 'Every host says hello', passed: true }),
+      },
+    ]);
+    // No credential went to the worker for it.
+    const sent = (await listAudit(database.db, { action: 'run.secrets-sent' })).entries;
+    expect(sent.some((e) => e.object?.id === job.id)).toBe(false);
   });
 
   it('a revoke loses the started job, stops the worker and it claims nothing more', async () => {

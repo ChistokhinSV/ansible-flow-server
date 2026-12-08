@@ -143,6 +143,8 @@ export const ACTIONS: Record<string, Action> = {
   // AFS-250: a person's own watches on a flow (the expressions run only at an inspect, audited there).
   'PUT /api/v1/projects/:id/watches': { action: 'project.watches', id: at() },
   'POST /api/v1/runs/:id/relaunch': { action: 'run.relaunch', id: at() },
+  // AFS-45 (ADR-0041 §5): Run scenarios: the flow and the commit (the route names them).
+  'POST /api/v1/projects/:id/scenarios/checks': { action: 'scenarios.check', id: at() },
   'POST /git/:workspace/:repo/git-receive-pack': { action: 'git.push', id: 'none', self: true },
   'POST /api/v1/projects/:id/dev-bundles': {
     action: 'dev-bundle.upload',

@@ -266,6 +266,30 @@ const DEFS: Def[] = [
     get: (c) => c.builtInWorkerTags?.join(','),
     set: fields('builtInWorkerTags'),
   },
+  // AFS-45 (ADR-0041 §5): scenario tests on the server.
+  {
+    name: 'AFS_SCENARIOS_ON_PUSH',
+    label: 'Scenarios on push',
+    group: 'Workers and queue',
+    help: 'on: each new commit of a project’s branch checks the scenarios of its flows that have them.',
+    kind: 'now',
+    type: 'choice',
+    choices: ['on', 'off'],
+    default: 'on',
+    get: (c) => (c.scenariosOnPush === false ? 'off' : 'on'),
+    set: fields('scenariosOnPush'),
+  },
+  {
+    name: 'AFS_SCENARIO_WORKER_TAGS',
+    label: 'Scenario check workers’ tags',
+    group: 'Workers and queue',
+    help: 'Scenario checks in Ansible run on workers with all these tags (no credential goes with them).',
+    kind: 'now',
+    type: 'list',
+    default: 'server',
+    get: (c) => c.scenarioWorkerTags?.join(','),
+    set: fields('scenarioWorkerTags'),
+  },
   // Retention
   {
     name: 'AFS_RUNS_KEEP_DAYS',

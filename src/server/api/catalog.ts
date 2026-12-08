@@ -421,6 +421,39 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )('The commits that changed a flow, newest first', json(ANSWERS.flowHistory)),
+  // AFS-45 (ADR-0041 §5): scenario tests on the server.
+  'GET /api/v1/projects/:id/scenarios': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "A flow's scenarios (?path=) at a commit (?commit=, else the newest of ?branch= or the project's branch): its verdict (passed, failed, simulated only, not checked) and each scenario's",
+    json(ANSWERS.scenarios),
+  ),
+  'GET /api/v1/projects/:id/scenarios/history': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    'The commits that changed a flow or its scenarios (?path=), newest first, each with its scenario verdict; `next` is the ?skip= of the next page',
+    json(ANSWERS.scenarioHistory),
+  ),
+  'GET /api/v1/projects/:id/scenarios/verdicts': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    'The scenario verdicts of the flows checked at these commits (?commits=, full hashes separated by commas), of the flows the caller may see',
+    json(ANSWERS.scenarioVerdicts),
+  ),
+  'POST /api/v1/projects/:id/scenarios/checks': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "Checks a flow's scenarios now (operator on the flow): simulated at once, then verified in Ansible by a worker; a check of the same scenario key reuses its verdict",
+    json(ANSWERS.scenarioCheckMade, 201),
+  ),
   'GET /api/v1/projects/:id/commits': S(
     'Projects',
     'signed in',
@@ -1962,6 +1995,10 @@ const NEEDS: Record<string, Who> = {
   'POST /api/v1/drafts/:id/start-from': 'rw',
   'GET /api/v1/projects/:id/changes': 'can see',
   'GET /api/v1/projects/:id/flows/history': 'ro',
+  'GET /api/v1/projects/:id/scenarios': 'ro',
+  'GET /api/v1/projects/:id/scenarios/history': 'ro',
+  'GET /api/v1/projects/:id/scenarios/verdicts': 'can see',
+  'POST /api/v1/projects/:id/scenarios/checks': 'can see',
   'GET /api/v1/projects/:id/commits': 'ro',
   'GET /api/v1/projects/:id/commits/:commit': 'ro',
   'GET /api/v1/projects/:id/flows/commit': 'ro',
@@ -2127,6 +2164,8 @@ const FLOW_QUERY: Record<string, string> = {
   'POST /api/v1/projects/:id/drafts': 'path',
   'POST /api/v1/projects/:id/drafts/restore': 'path',
   'GET /api/v1/projects/:id/flows/history': 'path',
+  'GET /api/v1/projects/:id/scenarios': 'path',
+  'GET /api/v1/projects/:id/scenarios/history': 'path',
   'GET /api/v1/projects/:id/commits': 'path',
   'GET /api/v1/projects/:id/flows/commit': 'path',
   'GET /api/v1/projects/:id/pause-points': 'path',

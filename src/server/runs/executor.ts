@@ -24,6 +24,11 @@ import type {
   PointSpec,
   StepCommand,
 } from '@ansible-flow/core/run/step';
+import {
+  parseScenarios,
+  type ScenarioResult,
+  scenariosFileName,
+} from '@ansible-flow/core/scenario/scenarios';
 import { startProcess } from '@ansible-flow/node/run/exec';
 import { stamp } from '@ansible-flow/node/run/ids';
 import { runsDir } from '@ansible-flow/node/run/pastRuns';
@@ -40,6 +45,7 @@ import {
   segmentOutcome,
   segmentsSummary,
 } from '@ansible-flow/node/run/segments';
+import { runScenarios, type ScenarioRunOptions } from '@ansible-flow/node/scenario/runner';
 import type { Kysely } from 'kysely';
 import { approvedPath } from '../approvals/gates';
 import type { Schema } from '../db/schema';
@@ -160,6 +166,8 @@ export interface ExecutorOptions {
   recordInputs?: boolean;
   /** Tests: what runs the flow instead of the designer's pipeline. */
   runner?: (request: RunFlowRequest, hooks: RunFlowHooks) => Promise<RunView>;
+  /** AFS-45, tests: what runs a scenario check instead of the designer's scenario runner. */
+  scenarioRunner?: (o: ScenarioRunOptions) => Promise<ScenarioResult[]>;
   /** Tests: how the repository's Ansible config is read (AFS-80); with a runner, by default not. */
   repoConfig?: typeof repositoryConfig;
   /**
@@ -209,6 +217,8 @@ export interface ExecutorDeps {
   approvalWaiting?: (run: string, gate: string) => void;
   /** AFS-37: told how long each run took. */
   metrics?: MetricsSink;
+  /** AFS-45: one scenario's result of a scenario check's job, as it ended (the server keeps it). */
+  scenarioResult?: (run: string, result: ScenarioResult) => Promise<void>;
 }
 
 /** Why a run was stopped from outside. */
@@ -558,9 +568,10 @@ export class Executor implements Stepper {
 
   /** The built-in worker's link to the server for one job: the queue and the database. */
   private localLink(job: Job): JobLink {
-    const { db, queue, key, hub, metrics, approvalWaiting } = this.deps;
+    const { db, queue, key, hub, metrics, approvalWaiting, scenarioResult } = this.deps;
     if (!db || !queue || !key || !this.workdirs) throw new Error('Not a server');
     return new LocalLink(job, {
+      ...(scenarioResult ? { scenarioResult } : {}),
       db,
       queue,
       key,
@@ -709,7 +720,146 @@ export class Executor implements Stepper {
     await this.probes?.stop();
   }
 
+  /**
+   * AFS-45 (ADR-0041 §5): a scenario check's job: the flow's scenarios run in Ansible, each as the
+   * flow's stub build on a local connection (no device, no credential), each result sent as its
+   * scenario ends. A worker that goes away has it given again (the queue's `expire`).
+   */
+  private async handleScenarios(job: Job, stopped: Promise<Stop>, link: JobLink): Promise<void> {
+    const r = job.run;
+    const say = this.deps.log.child({ run: r.id, scenarios: r.flow.file });
+    let why: Stop | undefined;
+    const controller = new AbortController();
+    void stopped.then((s) => {
+      why ??= s;
+      controller.abort();
+    });
+    const beat = link.beat?.bind(link);
+    const heartbeat = beat
+      ? setInterval(() => {
+          void beat().then(
+            (answer) => {
+              if (!answer.ok || answer.cancel) {
+                why ??= answer.ok ? 'cancel' : 'lost';
+                controller.abort();
+              }
+            },
+            (e) => say.warn({ err: e }, 'A heartbeat failed'),
+          );
+        }, this.options.heartbeatMs ?? HEARTBEAT_MS)
+      : undefined;
+    // ADR-0041 §5: AFS_RUN_TIMEOUT_MINUTES for the whole check.
+    const timeoutMs = link.timeoutMs ?? this.options.timeoutMs;
+    const timeout = setTimeout(() => {
+      why ??= 'timeout';
+      controller.abort();
+    }, timeoutMs);
+    const line = (text: string) => link.output(`${stripAnsi(text)}\n`);
+    /** Results still being sent: the job ends only after them, or its verdict misses some. */
+    const sending: Promise<unknown>[] = [];
+    const finish = async (outcome: Outcome, error?: string) => {
+      await Promise.allSettled(sending);
+      if (why === 'lost') return say.warn('The scenario check went to another worker');
+      if (error) line(error);
+      if (!(await link.finish(outcome, error, new Date())))
+        say.warn('The lease ran out before the scenario check could be recorded');
+      say.info({ outcome }, 'Scenario check ended');
+    };
+    let workdir: Workdir | undefined;
+    const workDir = join(this.options.dataDir, 'scenarios', r.id);
+    try {
+      workdir = await link.workdir();
+      if (!workdir) return await finish('failed', 'The project is gone');
+      line(`Scenarios of ${r.flow.name} (${r.flow.file}) at ${r.commit.slice(0, 12)}`);
+      const flowPath = join(workdir.dir, ...r.flow.file.split('/'));
+      const doc = parseFlow(await readFile(flowPath, 'utf8')).doc;
+      if (!doc) return await finish('failed', `${r.flow.file} is not a flow at this commit`);
+      const scenariosPath = join(dirname(flowPath), scenariosFileName(doc.flow.key));
+      const text = await readFile(scenariosPath, 'utf8').catch(() => undefined);
+      const parsed = text === undefined ? undefined : parseScenarios(text);
+      if (!parsed?.file)
+        return await finish(
+          'failed',
+          parsed?.error
+            ? `The scenarios file cannot be read: ${parsed.error}`
+            : 'The flow has no scenarios file at this commit',
+        );
+      // No credential goes with a scenario check, not even a registry's sign-in: its image is
+      // one the worker can pull as it is, or already has.
+      const { image } = await link.image();
+      if (controller.signal.aborted) return await finish('cancelled', 'Stopped');
+      await mkdir(workDir, { recursive: true });
+      if (!(await link.start(workDir))) {
+        why = 'lost';
+        return;
+      }
+      link.state();
+      const engine = this.engine as Engine;
+      const env: Environment = {
+        kind: 'container',
+        engine,
+        image,
+        options: [
+          '--label',
+          this.label,
+          '--label',
+          `afs.run=${r.id}`,
+          ...(this.options.scenarioRunner ? [] : await this.usernsOf(image)),
+        ],
+        mounts: [],
+        source: 'afd',
+        label: `${image} (${engine})`,
+      };
+      line(`Environment: ${env.label}`);
+      const run = this.options.scenarioRunner ?? runScenarios;
+      const results = await run({
+        env,
+        root: workdir.dir,
+        commit: r.commit,
+        probeDir: this.probeDir,
+        flowFile: flowPath,
+        doc,
+        file: parsed.file,
+        workDir,
+        timeoutMs,
+        log: line,
+        signal: controller.signal,
+        onResult: (result) => {
+          sending.push(
+            Promise.resolve(link.scenarioResult?.(result)).catch((e) =>
+              say.warn({ err: e }, 'A scenario result was not sent'),
+            ),
+          );
+        },
+      });
+      if (controller.signal.aborted)
+        return await finish(
+          why === 'timeout' ? 'failed' : 'cancelled',
+          why === 'timeout'
+            ? `Stopped: the check took longer than ${Math.round(timeoutMs / 60_000)} minutes`
+            : 'Stopped',
+        );
+      const failed = results.filter((x) => !x.passed).length;
+      line(`${results.length - failed} of ${results.length} scenarios passed`);
+      return await finish(
+        failed ? 'failed' : 'succeeded',
+        failed ? `${failed} of ${results.length} scenarios failed` : undefined,
+      );
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'The scenario check could not be prepared';
+      say.error({ err: e }, 'A scenario check failed');
+      await finish('failed', `Error: ${message}`).catch(() => undefined);
+    } finally {
+      clearInterval(heartbeat);
+      clearTimeout(timeout);
+      await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+      await workdir?.release().catch(() => undefined);
+      await link.close().catch(() => undefined);
+    }
+  }
+
   private async handle(job: Job, stopped: Promise<Stop>, link: JobLink): Promise<void> {
+    if (job.run.kind === 'scenarios') return this.handleScenarios(job, stopped, link);
     const { log } = this.deps;
     const { run: r } = job;
     const say = log.child({ run: r.id, number: r.number });

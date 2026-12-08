@@ -17,6 +17,8 @@ export interface Workspace {
   selfApprove: boolean;
   /** AFS-179: operators of a flow may start debug runs of it (else rw). */
   operatorsDebug: boolean;
+  /** AFS-45: new launch configurations refuse real runs without passing scenarios. */
+  requireScenarios: boolean;
 }
 
 export interface Project {
@@ -96,6 +98,7 @@ export async function listWorkspaces(db: Db): Promise<Workspace[]> {
     projects: byId.get(row.id) ?? 0,
     selfApprove: row.self_approve === 1,
     operatorsDebug: row.operators_debug === 1,
+    requireScenarios: row.require_scenarios === 1,
   }));
 }
 
@@ -118,6 +121,7 @@ export async function createWorkspace(
     description: input.description?.trim() || null,
     self_approve: 0,
     operators_debug: 0,
+    require_scenarios: 0,
     created_at: at,
     updated_at: at,
   };
@@ -136,6 +140,7 @@ export async function createWorkspace(
     ...(row.description ? { description: row.description } : {}),
     selfApprove: false,
     operatorsDebug: false,
+    requireScenarios: false,
   };
 }
 
@@ -147,6 +152,7 @@ export async function updateWorkspace(
     description?: string | null;
     selfApprove?: boolean;
     operatorsDebug?: boolean;
+    requireScenarios?: boolean;
   },
 ): Promise<Workspace> {
   const problem = change.name !== undefined ? nameProblem(change.name) : undefined;
@@ -161,6 +167,9 @@ export async function updateWorkspace(
       ...(change.selfApprove !== undefined ? { self_approve: change.selfApprove ? 1 : 0 } : {}),
       ...(change.operatorsDebug !== undefined
         ? { operators_debug: change.operatorsDebug ? 1 : 0 }
+        : {}),
+      ...(change.requireScenarios !== undefined
+        ? { require_scenarios: change.requireScenarios ? 1 : 0 }
         : {}),
       updated_at: now(),
     })
@@ -451,6 +460,8 @@ export async function deleteProject(db: Db, id: string): Promise<void> {
       .select('number')
       .where('project_id', '=', id)
       .where('state', 'in', ['queued', 'running', 'waiting'])
+      // AFS-45: a scenario check's job is not a run to stop: it goes with the project.
+      .where('kind', '=', 'flow')
       .executeTakeFirst();
     if (going)
       throw new ProjectError(
@@ -467,6 +478,7 @@ export async function deleteProject(db: Db, id: string): Promise<void> {
       .where('run_id', 'in', (eb) => eb.selectFrom('run').select('id').where('project_id', '=', id))
       .execute();
     await trx.deleteFrom('run').where('project_id', '=', id).execute();
+    await trx.deleteFrom('scenario_check').where('project_id', '=', id).execute();
     // AFS-46: its AWX imports (what they made is in git and in its configurations).
     await trx.deleteFrom('awx_import').where('project_id', '=', id).execute();
     // AFS-250: people's watches on its flows go with it.

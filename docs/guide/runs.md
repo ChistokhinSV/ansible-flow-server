@@ -14,18 +14,19 @@ A **launch configuration** binds a flow to everything needed to run it repeatedl
 name. Operators (`operator` or higher) launch it; editors (`rw` on the flow) create and change it on
 the project's **Overview** (**Add a launch configuration**).
 
-| Setting             | What it sets                                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------------ |
-| **Flow**            | Path to `*.flow.yaml` in the project (flows with validation errors cannot launch)                      |
-| **Branch / Commit** | Defaults to the newest commit on the project's branch; optionally pin a branch or commit               |
-| **Inventory**       | Inventory path in the repository (defaults to what `ansible.cfg` configures)                           |
-| **Environment**     | Workspace [execution environment](environments.md) or image (defaults to the server default)           |
-| **Mode**            | **Check** (default) or **Real**                                                                        |
-| **Limit**           | Optional Ansible `--limit` host pattern                                                                |
-| **Inputs**          | Default values for the flow's inputs (secret-looking inputs are typed at launch, never saved)          |
-| **Credentials**     | Workspace [credentials](credentials.md) mounted for the run (SSH, login, become, vault, env, registry) |
-| **Notify**          | Users or groups [notified](notifications.md) when a run fails or whenever it ends                      |
-| **Targets**         | Where runs go: a main target and up to four fallbacks (see [Where runs go](#where-runs-go))            |
+| Setting             | What it sets                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------- |
+| **Flow**            | Path to `*.flow.yaml` in the project (flows with validation errors cannot launch)                       |
+| **Branch / Commit** | Defaults to the newest commit on the project's branch; optionally pin a branch or commit                |
+| **Inventory**       | Inventory path in the repository (defaults to what `ansible.cfg` configures)                            |
+| **Environment**     | Workspace [execution environment](environments.md) or image (defaults to the server default)            |
+| **Mode**            | **Check** (default) or **Real**                                                                         |
+| **Limit**           | Optional Ansible `--limit` host pattern                                                                 |
+| **Inputs**          | Default values for the flow's inputs (secret-looking inputs are typed at launch, never saved)           |
+| **Credentials**     | Workspace [credentials](credentials.md) mounted for the run (SSH, login, become, vault, env, registry)  |
+| **Notify**          | Users or groups [notified](notifications.md) when a run fails or whenever it ends                       |
+| **Targets**         | Where runs go: a main target and up to four fallbacks (see [Where runs go](#where-runs-go))             |
+| **Scenarios**       | **Real runs need passing scenarios**: a real run waits for the flow's [scenarios](scenarios.md) to pass |
 
 ### Where runs go
 

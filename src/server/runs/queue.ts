@@ -201,6 +201,12 @@ export interface Run {
   lateReport?: LateReport;
   /** AFS-332: hosts this run and another both changed (a late report after a run again). */
   changedTwice?: ChangedTwice[];
+  /**
+   * AFS-45 (ADR-0041 §5): a job that is not a run of a flow: a scenario check in Ansible. It has
+   * a number below zero (never shown), touches no device and gets no credential; Runs, the inbox
+   * and the hooks of ended runs leave it out.
+   */
+  kind?: 'scenarios';
 }
 
 /** AFS-251: how many host names a run's `hostLimit` says (a run again may take thousands). */
@@ -338,6 +344,18 @@ export interface TargetingOptions extends Partial<TargetSettings> {
   builtInWorker?: boolean;
   /** AFS-338: the built-in worker's tags (AFS_BUILTIN_WORKER_TAGS, default `server`). */
   builtInTags?: string[];
+  /** AFS-45: where scenario checks run (AFS_SCENARIO_WORKER_TAGS, default `server`). */
+  scenarioTags?: string[];
+}
+
+/** AFS-45: a scenario check's job, as the scenario checks put it in the queue. */
+export interface ScenarioJobSpec {
+  project: string;
+  commit: string;
+  ref?: string;
+  flow: { file: string; key: string; name: string; version: number };
+  image: string;
+  by: { id: string; login: string };
 }
 
 /** AFS-331: past the run's own timeout, how long the server still waits for its report. */
@@ -870,6 +888,7 @@ export class RunQueue {
         : {}),
       ...segmentWorkersOf(row.segments_json),
       ...this.contactFacts(row),
+      ...(row.kind === 'scenarios' ? { kind: 'scenarios' as const } : {}),
     };
   }
 
@@ -974,6 +993,101 @@ export class RunQueue {
     });
   }
 
+  /**
+   * AFS-45 (ADR-0041 §5): a scenario check's job (kind `scenarios`) in the queue: a number below zero, no
+   * inputs and no credentials (scenario runs use stubs on a local connection), aimed at the
+   * workers of AFS_SCENARIO_WORKER_TAGS, then the last resort, like a run.
+   */
+  enqueueScenarios(spec: ScenarioJobSpec, now = new Date()): Promise<Run> {
+    return this.locked(async (trx) => {
+      const id = randomUUID();
+      const at = iso(now);
+      const workers = await trx.selectFrom('worker').select(['id', 'name']).execute();
+      if (!workers.some((w) => w.id === BUILT_IN)) workers.push({ id: BUILT_IN, name: BUILT_IN });
+      const tags = this.targeting.scenarioTags?.length ? this.targeting.scenarioTags : [BUILT_IN];
+      const targets = resolveTargets([{ tags }], false, this.settings(), workers);
+      // A run's number is unique in its project, and the pages count runs from 1: a check's job
+      // counts down from -1 instead, never shown.
+      const lowest = await trx
+        .selectFrom('run')
+        .select((eb) => eb.fn.min('number').as('n'))
+        .where('project_id', '=', spec.project)
+        .where('number', '<', 0)
+        .executeTakeFirst();
+      const row: Row = {
+        id,
+        number: Math.min(Number(lowest?.n ?? 0), 0) - 1,
+        project_id: spec.project,
+        config_id: null,
+        config_name: null,
+        commit_id: spec.commit,
+        git_ref: spec.ref ?? null,
+        flow_file: spec.flow.file,
+        flow_key: spec.flow.key,
+        flow_name: spec.flow.name,
+        flow_version: spec.flow.version,
+        mode: 'check',
+        inventory: null,
+        ee_image: spec.image,
+        ee_default: 0,
+        run_limit: null,
+        inputs_enc: seal(this.key, '{}', context(id)),
+        inputs_shown_json: '{}',
+        targets_json: '[]',
+        credentials_json: '[]',
+        state: 'queued',
+        requested_by: spec.by.id,
+        requested_login: spec.by.login,
+        created_at: at,
+        updated_at: at,
+        claimed_at: null,
+        started_at: null,
+        ended_at: null,
+        attempts: 0,
+        lease_owner: null,
+        lease_token: null,
+        lease_until: null,
+        cancel_requested: 0,
+        cancelled_by: null,
+        error: null,
+        view_json: null,
+        host_count: null,
+        failed_count: null,
+        run_dir: null,
+        segments_json: null,
+        dev_bundle: null,
+        schedule_id: null,
+        action_title: null,
+        step_json: null,
+        step_paused: null,
+        step_paused_after: null,
+        relaunch_of_json: null,
+        limit_hosts_json: null,
+        ...freshRun(targets, at),
+        kind: 'scenarios',
+      };
+      await trx.insertInto('run').values(row).execute();
+      return this.of(row);
+    });
+  }
+
+  /**
+   * AFS-45: a scenario job no worker took yet leaves the queue (a newer commit's check of the
+   * same flow took its place). False when a worker has it already, or it ended.
+   */
+  async dropQueued(id: string, now = new Date()): Promise<boolean> {
+    const done = await this.locked((trx) =>
+      trx
+        .updateTable('run')
+        .set({ state: 'cancelled', ended_at: iso(now), updated_at: iso(now) })
+        .where('id', '=', id)
+        .where('kind', '=', 'scenarios')
+        .where('state', '=', 'queued')
+        .executeTakeFirst(),
+    );
+    return Number(done.numUpdatedRows) > 0;
+  }
+
   /** How a run went, as the designer shows it; undefined until it ended (or when it never ran). */
   async view(id: string): Promise<unknown | undefined> {
     const row = await this.db
@@ -1018,7 +1132,9 @@ export class RunQueue {
       // Numbers count within a project: the id settles runs of two projects made at once, so
       // that the order is the same each time and a page can go on where the last one ended.
       .orderBy('id', 'desc')
-      .limit(Math.min(Math.max(filter.limit ?? 50, 1), 200));
+      .limit(Math.min(Math.max(filter.limit ?? 50, 1), 200))
+      // AFS-45: scenario checks' jobs are not runs (ADR-0041 migrations).
+      .where('kind', '=', 'flow');
     if (filter.workspace)
       query = query.where(
         'project_id',
@@ -1181,11 +1297,18 @@ export class RunQueue {
         return undefined;
       const running = await trx
         .selectFrom('run')
-        .select(['project_id', (eb) => eb.fn.countAll().as('n')])
+        .select(['project_id', 'kind', (eb) => eb.fn.countAll().as('n')])
         .where('state', '=', 'running')
-        .groupBy('project_id')
+        .groupBy(['project_id', 'kind'])
         .execute();
-      const byProject = new Map(running.map((r) => [r.project_id, Number(r.n)]));
+      // AFS-45: scenario checks touch no device, so they do not count against a project's runs;
+      // a project checks one at a time (ADR-0041 §5).
+      const byProject = new Map(
+        running.filter((r) => r.kind !== 'scenarios').map((r) => [r.project_id, Number(r.n)]),
+      );
+      const checking = new Set(
+        running.filter((r) => r.kind === 'scenarios').map((r) => r.project_id),
+      );
       const queued = await trx
         .selectFrom('run')
         .selectAll()
@@ -1196,7 +1319,9 @@ export class RunQueue {
         .execute();
       const facts = await this.factsOf(trx, queued);
       const next = queued.find((row) => {
-        if ((byProject.get(row.project_id) ?? 0) >= this.limits.perProject) return false;
+        if (row.kind === 'scenarios') {
+          if (checking.has(row.project_id)) return false;
+        } else if ((byProject.get(row.project_id) ?? 0) >= this.limits.perProject) return false;
         const targets = targetsOfRow(row);
         // A run from before targets: the built-in worker's, as it was.
         if (!targets) return me.builtIn;
@@ -2381,6 +2506,32 @@ export class RunQueue {
           lease_until: null,
           updated_at: iso(now),
         };
+        // AFS-45 (ADR-0041 §0): a scenario check touches no device: whatever its worker did, it
+        // is given again (3 attempts in all), and fails only after the last.
+        if (row.kind === 'scenarios') {
+          const last = row.attempts >= MAX_ATTEMPTS;
+          await trx
+            .updateTable('run')
+            .set({
+              ...released,
+              events_seq: null,
+              contact_lost_at: null,
+              ...(last
+                ? {
+                    state: 'failed',
+                    ended_at: iso(now),
+                    error: `Its worker stopped answering ${row.attempts} times: the check was given up`,
+                  }
+                : { state: 'queued', queued_at: iso(now) }),
+            })
+            .where('id', '=', row.id)
+            .execute();
+          if (last) {
+            counts.lost++;
+            gone.push(row.id);
+          } else counts.requeued++;
+          continue;
+        }
         // AFS-331 (ADR-0041 §3): a remote worker's started attempt is out of contact, not lost:
         // the worker finishes it and reports when it reconnects. Lost only at the contact limit
         // (the attempt's start, the run timeout, 15 minutes more), when nothing came.

@@ -1,6 +1,7 @@
 // The database's tables, as the query builder knows them. One schema for SQLite and PostgreSQL
 // (ADR-0005): times are ISO 8601 text in UTC, truth values are 0 or 1, structured values are JSON
 // text, ids are text. Nothing here depends on a type only one of the two databases has.
+import type { Generated } from 'kysely';
 
 /** A time as text: `2026-11-13T08:44:37.512Z`. Sorts as it reads. */
 export type IsoTime = string;
@@ -217,6 +218,8 @@ export interface WorkspaceTable {
   self_approve: Flag;
   /** AFS-179: operators may start debug runs (else rw on the flow). Default no. */
   operators_debug: Flag;
+  /** AFS-45: new launch configurations refuse real runs without passing scenarios. Default no. */
+  require_scenarios: Generated<Flag>;
   created_at: IsoTime;
   updated_at: IsoTime;
 }
@@ -353,6 +356,8 @@ export interface LaunchConfigTable {
   targets_json: string | null;
   /** AFS-330: `none`: no last resort; null: the server's setting. */
   last_resort: string | null;
+  /** AFS-45: 1: a real run needs the commit's scenarios passed in Ansible. */
+  require_scenarios: Generated<Flag>;
   created_at: IsoTime;
   updated_at: IsoTime;
 }
@@ -919,7 +924,45 @@ export interface WorkerCommandTable {
   answered_at: IsoTime | null;
 }
 
+/**
+ * AFS-45 (ADR-0041 §5): a check of one flow's scenarios at one commit: simulated at once on the
+ * server, verified in Ansible by a job of kind `scenarios` (a `run` row), or reused from an
+ * earlier check with the same scenario key.
+ */
+export interface ScenarioCheckTable {
+  id: string;
+  project_id: string;
+  commit_id: string;
+  /** The branch the commit was the newest of, when the check was for a branch. */
+  git_ref: string | null;
+  flow_file: string;
+  /** scenarioKey(doc, file, image): equal keys, equal verdicts. */
+  scenario_key: string;
+  /** queued, running, passed, failed, error, dropped (a newer commit's check took its place). */
+  state: string;
+  /** How many scenarios the file has. */
+  total: number;
+  /** The simulation's ScenarioResults, as JSON. */
+  simulated_json: string | null;
+  /** Ansible's ScenarioResults (masked), as JSON, each as it ended. */
+  results_json: string | null;
+  /** The job (a run of kind `scenarios`) that verifies it; null when reused or not queued. */
+  job_id: string | null;
+  image: string | null;
+  /** The commit whose verdict it reused (same scenario key). */
+  same_as: string | null;
+  /** push or demand. */
+  reason: string;
+  requested_by: string | null;
+  requested_login: string | null;
+  error: string | null;
+  created_at: IsoTime;
+  updated_at: IsoTime;
+  ended_at: IsoTime | null;
+}
+
 export interface Schema {
+  scenario_check: ScenarioCheckTable;
   worker: WorkerTable;
   worker_registration: WorkerRegistrationTable;
   worker_command: WorkerCommandTable;

@@ -18,6 +18,7 @@ Start with the tasks you use every day:
 | [Import playbooks](import-playbooks.md) | Bring existing Ansible playbooks, roles, Git repositories or AWX templates into a project as visual flows |
 | [Run playbooks](runs.md)                | Set up a launch configuration (Check or Real), watch hosts and output live, stop and re-run failed hosts  |
 | [Debug a run](debugging.md)             | Pause at steps or host failures, inspect variables, watch expressions, evaluate Jinja and retry a step    |
+| [Scenario tests](scenarios.md)          | Each commit's scenarios simulated and checked in Ansible; real runs only once they passed                 |
 
 ## Projects and workflows
 

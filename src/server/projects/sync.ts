@@ -18,6 +18,12 @@ export class ProjectSync {
   private readonly queue = new Map<string, Promise<unknown>>();
   private timer: NodeJS.Timeout | undefined;
   private ticking = false;
+  /**
+   * AFS-45: told when a project's branch moved to a new commit (a fetch, a push through the
+   * server, a page save), after the commit is recorded. Not awaited: a slow listener never holds
+   * the repository.
+   */
+  onNewCommit?: (projectId: string, commit: string) => Promise<unknown>;
 
   constructor(
     private readonly db: Kysely<Schema>,
@@ -85,11 +91,16 @@ export class ProjectSync {
       else if (!(await this.git.branches(project.id)).length) return project;
       const commit = await this.git.resolve(project.id, project.gitRef);
       await recordSync(this.db, project.id, { commit });
-      if (commit !== project.commit)
+      if (commit !== project.commit) {
         this.log.info(
           { project: project.key, branch: project.gitRef, commit: commit.slice(0, 12) },
           'Project is at a new commit',
         );
+        const told = this.onNewCommit?.(project.id, commit);
+        void told?.catch((e) =>
+          this.log.error({ err: e, project: project.key }, 'A new commit was not looked at'),
+        );
+      }
     } catch (e) {
       if (!(e instanceof GitError)) throw e;
       await recordSync(this.db, project.id, { error: e.message });

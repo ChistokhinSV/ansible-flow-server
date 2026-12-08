@@ -629,7 +629,7 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
                 properties: {
                   kind: {
                     type: 'string',
-                    enum: ['output', 'view', 'state', 'events', 'paused', 'answer'],
+                    enum: ['output', 'view', 'state', 'events', 'paused', 'answer', 'scenario'],
                   },
                   text: { type: 'string' },
                   view: { type: 'object' },
@@ -640,6 +640,8 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
                   after: { type: 'boolean' },
                   id: text(64, 1),
                   body: { type: 'object' },
+                  // AFS-45: a scenario check's result (a ScenarioResult).
+                  result: { type: 'object' },
                 },
               },
             },

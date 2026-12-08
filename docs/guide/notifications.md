@@ -4,15 +4,16 @@
 
 The server sends notifications by **email** and **webhook** whenever action or attention is needed:
 
-| Event                                             | Recipients                                                                                                        |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Run waiting at an [approval](approvals.md)        | Named approvers (or `approve` holders on the flow/workspace) + `notify` list                                      |
-| Approval decided or timed out                     | Run launcher + the approval's `notify` list                                                                       |
-| Run ended                                         | Configured `notify` recipients on the [launch configuration](runs.md#launch-configurations) (`failed` or `ended`) |
-| TLS certificate expiring (30/14/7/3/1 d)          | Administrators                                                                                                    |
-| [Event stream](event-streaming.md) stalled 15 min | Administrators                                                                                                    |
-| [Worker](workers.md) offline 10 min               | Administrators, once per outage                                                                                   |
-| Run out of contact with its worker                | Run launcher + the flow's operators, once per run                                                                 |
+| Event                                                  | Recipients                                                                                                        |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Run waiting at an [approval](approvals.md)             | Named approvers (or `approve` holders on the flow/workspace) + `notify` list                                      |
+| Approval decided or timed out                          | Run launcher + the approval's `notify` list                                                                       |
+| Run ended                                              | Configured `notify` recipients on the [launch configuration](runs.md#launch-configurations) (`failed` or `ended`) |
+| TLS certificate expiring (30/14/7/3/1 d)               | Administrators                                                                                                    |
+| [Event stream](event-streaming.md) stalled 15 min      | Administrators                                                                                                    |
+| [Worker](workers.md) offline 10 min                    | Administrators, once per outage                                                                                   |
+| Run out of contact with its worker                     | Run launcher + the flow's operators, once per run                                                                 |
+| Schedule refused: [scenarios](scenarios.md) not passed | The schedule's owner, once per commit                                                                             |
 
 ## Email, webhooks and signing
 

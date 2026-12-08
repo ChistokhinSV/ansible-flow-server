@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { inputText, launchFields, parseInput } from '@ansible-flow/core/run/launch';
-import type { Kysely } from 'kysely';
+import type { Kysely, Selectable } from 'kysely';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import { errorsSentence, type FlowError } from '../flowErrors';
@@ -12,7 +12,7 @@ import { checkFlow } from '../flows';
 import { namesWithoutAccess, unknownNames } from '../notify/recipients';
 import type { RunNotify } from '../notify/types';
 import { type Git, refProblem } from '../projects/git';
-import { getProject, type Project } from '../projects/store';
+import { getProject, getWorkspace, type Project } from '../projects/store';
 import type { LastRun } from '../runs/cursor';
 import type { WhereNow } from '../runs/targets';
 import {
@@ -83,6 +83,11 @@ export interface LaunchConfig {
   targets?: ConfigTarget[];
   /** AFS-330: `none`: its runs only wait, never go to the server's last resort. */
   lastResort?: 'none';
+  /**
+   * AFS-45 (ADR-0041 §5): a real launch is refused (409) unless the commit's scenarios of the
+   * flow passed in Ansible; a flow with no scenarios file does not pass.
+   */
+  requireScenarios?: true;
   createdAt: string;
   updatedAt: string;
   /**
@@ -135,10 +140,12 @@ export interface LaunchConfigInput {
   targets?: TargetInput[] | null;
   /** AFS-330: `none`, or null: the server's last resort. */
   lastResort?: 'none' | null;
+  /** AFS-45: real runs need passing scenarios; absent on create: the workspace's default. */
+  requireScenarios?: boolean;
 }
 
 type Db = Kysely<Schema>;
-type Row = Schema['launch_config'];
+type Row = Selectable<Schema['launch_config']>;
 const now = () => new Date().toISOString();
 const invalid = (message: string, field?: string, errors?: FlowError[]) =>
   new LaunchError('invalid', message, field, errors);
@@ -260,6 +267,7 @@ export class LaunchConfigs {
           }
         : {}),
       ...(row.last_resort === 'none' ? { lastResort: 'none' as const } : {}),
+      ...(row.require_scenarios === 1 ? { requireScenarios: true as const } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -483,6 +491,7 @@ export class LaunchConfigs {
       notify_json: notify ? JSON.stringify(notify) : null,
       targets_json: targets ? JSON.stringify(targets) : null,
       last_resort: input.lastResort === 'none' ? 'none' : null,
+      require_scenarios: input.requireScenarios ? 1 : 0,
       credentials,
     };
   }
@@ -567,7 +576,12 @@ export class LaunchConfigs {
   async create(projectId: string, input: LaunchConfigInput): Promise<LaunchConfig> {
     const project = await getProject(this.db, projectId);
     if (!project) throw new LaunchError('not_found', 'No such project');
-    const { credentials, ...columns } = await this.checked(project, input);
+    // AFS-45: a workspace may make "real runs need passing scenarios" the default.
+    const space = await getWorkspace(this.db, project.workspace);
+    const { credentials, ...columns } = await this.checked(project, {
+      ...input,
+      requireScenarios: input.requireScenarios ?? !!space?.requireScenarios,
+    });
     const at = now();
     const id = randomUUID();
     await this.db.transaction().execute(async (trx) => {
@@ -612,6 +626,7 @@ export class LaunchConfigs {
           ? change.targets
           : current.targets?.map(({ workerName: _name, ...t }) => t),
       lastResort: change.lastResort !== undefined ? change.lastResort : current.lastResort,
+      requireScenarios: change.requireScenarios ?? !!current.requireScenarios,
     };
     const { credentials, ...columns } = await this.checked(
       project,

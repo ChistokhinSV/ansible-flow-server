@@ -5,6 +5,7 @@
 import { readFile, rm } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
+import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Logger } from '../log';
 import { credentialsFor, signInOf } from '../runs/credentials';
 import { hide } from '../runs/executor';
@@ -87,6 +88,11 @@ export class RemoteLink implements JobLink {
 
   output(text: string): void {
     this.deps.outbox.output(text);
+  }
+
+  /** AFS-45: a scenario check's result, in order with what the job said, masked. */
+  scenarioResult(result: ScenarioResult): void {
+    this.deps.outbox.scenario(result);
   }
 
   view(view: RunView): void {
