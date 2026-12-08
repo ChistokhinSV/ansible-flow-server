@@ -154,3 +154,10 @@ body.afs-no-scenario-checks
   button[title^="Run this scenario in Ansible"] {
   display: none;
 }
+
+/* AFS-359: the page's debug toolbar floats in the middle of this bar's row (about 130px wide), so
+   the name and its chips stop short of the middle and wrap under the name instead of running under
+   it ("Scenarios · 1 failing" did, in Linux's wider font). */
+body.afs-host-toolbar .afd-breadcrumb {
+  max-width: calc(50% - 88px);
+}
