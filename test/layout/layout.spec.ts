@@ -182,6 +182,13 @@ function look() {
       if (range.getBoundingClientRect().height > line * 1.6) out.push(`a label breaks: ${name(l)}`);
     }
   }
+  // AFS-359 R1E4-2: a scenario's row keeps room for what its hosts did (it read "2 of 2 at done"
+  // a letter a line beside the menu at 1024 to 1180).
+  for (const c of document.querySelectorAll('main .scenario-row > *')) {
+    if (!vis(c) || !(c.textContent ?? '').trim()) continue;
+    const w = c.getBoundingClientRect().width;
+    if (w < 80) out.push(`a scenario's column is squeezed to ${Math.round(w)}px: ${name(c)}`);
+  }
   for (const n of document.querySelectorAll('.side-end .menu-name')) {
     if (vis(n) && n.scrollWidth > n.clientWidth + 1)
       out.push(`the name at the foot of the menu is cut: ${name(n)}`);
@@ -1094,6 +1101,39 @@ for (const [width, height] of SIZES)
     }
     const found = await page.evaluate(look);
     expect(found, `the host lines at ${width}px`).toEqual([]);
+  });
+
+// AFS-359 R1E4-2, R1E4-9: the flow's Scenarios panel between the widths the page's own sizes
+// skip (beside the menu at 1100 and 1180 the scenario's column was squeezed), and on a phone (no
+// box scrolling inside the page that cuts the scenarios off).
+for (const [width, height] of [
+  [390, 844],
+  [1100, 800],
+  [1180, 800],
+] as const)
+  test(`the flow's Scenarios panel at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(stack.base + (stack.pages?.flowScenarios ?? '/'));
+    const rows = page.locator('[data-flow-scenarios] .scenario-row');
+    await expect(rows.first()).toBeVisible({ timeout: 45_000 });
+    await page.waitForTimeout(600);
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({
+        path: join(shots, `${info.project.name}-${width}x${height}-scenarios-panel.png`),
+        fullPage: true,
+      });
+    }
+    const found = await page.evaluate(look);
+    const cut = await page.evaluate(() => {
+      const panel = document.querySelector('[data-flow-scenarios]') as HTMLElement;
+      const s = getComputedStyle(panel);
+      return window.innerWidth < 768 && panel.scrollHeight > panel.clientHeight + 1
+        ? `the panel scrolls inside the page (${s.maxHeight})`
+        : '';
+    });
+    if (cut) found.push(cut);
+    expect(found, `the Scenarios panel at ${width}px`).toEqual([]);
   });
 
 // AFS-217 (ADR-0040 §7): a playbook's view offers Make a flow and check it; its sheet at the

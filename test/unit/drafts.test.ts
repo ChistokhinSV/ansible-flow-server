@@ -17,7 +17,7 @@ import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { fieldWords } from '../../src/server/drafts/drafts';
+import { fieldWords, rewiredPairs } from '../../src/server/drafts/drafts';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
@@ -944,5 +944,28 @@ describe('AFS-232: a merge names a field as the panel does', () => {
     expect(fieldWords('Ping: intent')).toBe('Ping: description');
     expect(fieldWords('Ping: title')).toBe('Ping: title');
     expect(fieldWords('The flow')).toBe('The flow');
+  });
+});
+
+// AFS-359 R1E4-5: one wire sent elsewhere (removed and added from the same port) is one change.
+describe("a draft's wire changes", () => {
+  const wire = (kind: 'added' | 'removed', node: string, port: string, to: string) => ({
+    kind,
+    level: 'root',
+    from: { node, port },
+    to: { node: to, port: 'in' },
+  });
+  it('pair a removed and an added wire of one port as a rewire', () => {
+    expect(
+      rewiredPairs([wire('removed', 'a', 'ok_hosts', 'b'), wire('added', 'a', 'ok_hosts', 'c')]),
+    ).toBe(1);
+    // Wires of different ports, or only added, are no rewire.
+    expect(
+      rewiredPairs([
+        wire('removed', 'a', 'ok_hosts', 'b'),
+        wire('added', 'a', 'failed_hosts', 'b'),
+        wire('added', 'd', 'ok_hosts', 'e'),
+      ]),
+    ).toBe(0);
   });
 });

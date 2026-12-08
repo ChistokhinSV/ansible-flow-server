@@ -675,6 +675,9 @@ async function start(): Promise<void> {
       ...(hostToolbar ? { hostToolbar: true } : {}),
       // AFS-45: the server checks the scenarios; the canvas shows them and asks for a check.
       scenarios: 'readonly',
+      // AFS-359 R1E4-6: who may not check them (operator on the flow) is offered no Verify. A
+      // designer that does not know the field hides nothing: viewer.css hides the buttons then.
+      ...(operate ? {} : { mayCheckScenarios: false }),
     } as HostMessage);
   /** AFS-45: the flow's scenarios at the commit shown, as last read or sent by the page. */
   let scenariosNow: FlowScenarios | undefined;
@@ -815,6 +818,7 @@ async function start(): Promise<void> {
     // canvas's failure bar is kept short (viewer.css), and says no Retry, Continue and Stop to
     // someone who has none of them.
     document.body.classList.toggle('afs-run-page', !!runId);
+    document.body.classList.toggle('afs-no-scenario-checks', !operate);
     readerMarks();
     sendConfig();
     configSent = true;

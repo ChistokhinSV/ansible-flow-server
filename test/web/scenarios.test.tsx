@@ -11,10 +11,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FlowScenarios } from '../../src/web/api';
 import {
+  checkWords,
   FlowScenariosPanel,
+  freshCheckAwaited,
   HistoryVerdicts,
   hostWords,
   LaunchScenarios,
+  reusedCheck,
+  runCheck,
   verdictLine,
   verdictMark,
 } from '../../src/web/scenarios';
@@ -145,6 +149,55 @@ describe('verdict words', () => {
     );
   });
 
+  it('never say a commit is the same as itself (AFS-359 R1E4-7)', () => {
+    expect(
+      verdictMark({ verdict: 'passed', passed: 2, total: 2, sameAs: TIP, commit: TIP }).words,
+    ).toBe('passed 2 of 2');
+    const check = failedAtTip.check as NonNullable<FlowScenarios['check']>;
+    // A check made of an earlier verdict ends the moment it is made; one that ran does not.
+    expect(reusedCheck(check)).toBe(false);
+    expect(reusedCheck({ ...check, endedAt: check.at })).toBe(true);
+    expect(reusedCheck({ ...check, sameAs: OLD })).toBe(true);
+  });
+
+  it('say a check asked here as it stands now (AFS-358 R1E3-5)', () => {
+    const said = {
+      ok: true,
+      commit: TIP,
+      job: 'j1',
+      words: 'Scenarios at a1b2c3d: simulated only: 2 of 2 passed; being checked in Ansible now.',
+    };
+    const going = { ...failedAtTip, check: { ...failedAtTip.check, state: 'running' } };
+    expect(checkWords(said, going as FlowScenarios)).toBe(said.words);
+    expect(checkWords(said, failedAtTip)).toBe(
+      'Scenarios at a1b2c3d: 1 of 2 failed (A host that does not answer stops there on sw-edge-01).',
+    );
+    // Another commit's reading says nothing of this check.
+    expect(checkWords(said, { ...failedAtTip, commit: OLD })).toBe(said.words);
+  });
+
+  it('wait for the check of a commit that came while the page was open (AFS-359 R1E4-3)', () => {
+    const unchecked = { hasScenarios: true };
+    expect(freshCheckAwaited(unchecked, 1000, 5000)).toBe(true);
+    // The commit the page opened at, a check in hand, a flow without scenarios, or long ago: no.
+    expect(freshCheckAwaited(unchecked, 0, 5000)).toBe(false);
+    expect(freshCheckAwaited(failedAtTip, 1000, 5000)).toBe(false);
+    expect(freshCheckAwaited({ hasScenarios: false }, 1000, 5000)).toBe(false);
+    expect(freshCheckAwaited(unchecked, 1000, 1000 + 91_000)).toBe(false);
+  });
+
+  it('say a reused verdict when a check ends at once (AFS-359 R1E4-7)', async () => {
+    routes = {
+      'POST /projects/p1/scenarios/checks': () => ({
+        status: 201,
+        body: { check: { ...failedAtTip.check, sameAs: OLD }, words: '1 of 2 failed' },
+      }),
+    };
+    expect((await runCheck('p1', FLOW, TIP)).words).toBe(
+      'Scenarios at a1b2c3d: 1 of 2 failed. Nothing they depend on changed since 4c5d6e7, so that verdict holds.',
+    );
+  });
+
   it('name the hosts that ended elsewhere, else where they all ended', () => {
     const [passed, failed] = failedAtTip.check?.scenarios ?? [];
     expect(hostWords(failed as never)).toEqual(['sw-edge-01: expected stopped, ended at done']);
@@ -251,7 +304,7 @@ describe("the flow's Scenarios panel", () => {
       }),
     };
     const said: string[] = [];
-    panel({ onRun: (_, words) => said.push(words) });
+    panel({ onRun: (done) => said.push(done.words) });
     fireEvent.click(await screen.findByText('Add scenario: fw-01 unreachable'));
     expect(
       await screen.findByText('Not checked yet: Run scenarios checks this commit.'),
@@ -282,21 +335,62 @@ describe("the flow's Scenarios panel", () => {
   });
 
   it('tells rw where scenarios are written when the flow has none, and others that it has none', async () => {
+    // AFS-350: the history lists the flow's commits even when it has no scenarios: none of them
+    // is listed "not checked", and nothing offers to check them.
     routes = {
       [`GET /projects/p1/scenarios/history?path=${encodeURIComponent(FLOW)}`]: () => ({
-        body: { branch: 'main', commits: [] },
+        body: {
+          branch: 'main',
+          commits: [{ commit: TIP, subject: 'Start the flow', verdict: 'not-checked' }],
+        },
       }),
     };
-    panel({ hasScenarios: false, mayEdit: true, canvasCommit: undefined });
+    panel({ hasScenarios: false, mayEdit: true });
     expect(
       await screen.findByText(
         'No scenarios yet: add them in VS Code or ask an agent with flow_scenarios.',
       ),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Run scenarios' })).toBeNull();
+    expect(screen.queryByText('Start the flow')).toBeNull();
+    expect(asked.some((a) => a.includes('/scenarios/history'))).toBe(false);
     cleanup();
-    panel({ hasScenarios: false, mayEdit: false, canvasCommit: undefined });
+    panel({ hasScenarios: false, mayEdit: false });
     expect(await screen.findByText('This flow has no scenarios.')).toBeTruthy();
+  });
+
+  it("shows the page's own reading of the canvas's commit, not one of its own (AFS-359)", async () => {
+    routes = {
+      [`GET /projects/p1/scenarios/history?path=${encodeURIComponent(FLOW)}`]: () => ({
+        body: history,
+      }),
+    };
+    panel({ current: failedAtTip });
+    expect(await screen.findByText('sw-edge-01: expected stopped, ended at done')).toBeTruthy();
+    expect(asked.some((a) => a.includes(`&commit=${TIP}`))).toBe(false);
+  });
+
+  it('keeps the focus on Run scenarios once the check is asked (AFS-359)', async () => {
+    routes = {
+      [`GET /projects/p1/scenarios/history?path=${encodeURIComponent(FLOW)}`]: () => ({
+        body: history,
+      }),
+      'POST /projects/p1/scenarios/checks': () => ({
+        status: 201,
+        body: { check: failedAtTip.check, words: '1 of 2 failed' },
+      }),
+    };
+    const said: string[] = [];
+    panel({ current: failedAtTip, onRun: (done) => said.push(done.words) });
+    const run = await screen.findByRole('button', { name: 'Run scenarios' });
+    run.focus();
+    fireEvent.click(run);
+    await waitFor(() => expect(said).toHaveLength(1));
+    expect(document.activeElement).toBe(run);
+    // Nothing ran: the verdict held, and it says so.
+    expect(said[0]).toBe(
+      'Scenarios at a1b2c3d: 1 of 2 failed. Nothing they depend on changed since the last check, so that verdict holds.',
+    );
   });
 });
 
@@ -337,6 +431,71 @@ describe('the launch form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run scenarios' }));
     expect(await screen.findByText('Scenarios at a1b2c3d: passed 2 of 2')).toBeTruthy();
     expect(screen.queryByText(/real runs are refused/)).toBeNull();
+  });
+
+  it('says the verdict once the check ends, and keeps the focus (AFS-358 R1E3-5, R1E3-6)', async () => {
+    let reads = 0;
+    const waiting = {
+      ...failedAtTip,
+      verdict: 'simulated',
+      words: 'simulated only: 2 of 2 passed',
+      check: { ...failedAtTip.check, state: 'error' },
+    };
+    routes = {
+      [`GET /projects/p1/scenarios?path=${encodeURIComponent(FLOW)}&commit=${TIP}`]: () => {
+        reads += 1;
+        return {
+          body:
+            reads === 1
+              ? waiting
+              : reads === 2
+                ? { ...waiting, check: { ...waiting.check, state: 'running' } }
+                : { ...failedAtTip, verdict: 'passed', words: 'passed 2 of 2' },
+        };
+      },
+      'POST /projects/p1/scenarios/checks': () => ({
+        status: 201,
+        body: {
+          check: { ...failedAtTip.check, state: 'queued' },
+          words: 'simulated only: 2 of 2 passed',
+          job: 'j1',
+        },
+      }),
+    };
+    const blocked: boolean[] = [];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(
+        <dl>
+          <LaunchScenarios
+            project="p1"
+            flow={FLOW}
+            commit={TIP}
+            flowAddress="/f"
+            required
+            mayRun
+            onBlocked={(b) => blocked.push(b)}
+          />
+        </dl>,
+      );
+      const run = await screen.findByRole('button', { name: 'Run scenarios' });
+      run.focus();
+      fireEvent.click(run);
+      const status = await screen.findByRole('status');
+      expect(status.textContent).toBe(
+        'Scenarios at a1b2c3d: simulated only: 2 of 2 passed; being checked in Ansible now.',
+      );
+      // The button went (the check waits): the focus is on what it said, not on the page's body.
+      await waitFor(() => expect(document.activeElement).toBe(status));
+      await vi.advanceTimersByTimeAsync(3100);
+      await waitFor(() =>
+        expect(screen.getByRole('status').textContent).toBe('Scenarios at a1b2c3d: passed 2 of 2.'),
+      );
+      expect(blocked.at(0)).toBe(true);
+      expect(blocked.at(-1)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says nothing of scenarios a flow does not have, unless its real runs need them', async () => {
@@ -525,6 +684,31 @@ describe("the flow's page", () => {
         'Scenarios at a1b2c3d: simulated only: 2 of 2 passed; being checked in Ansible now.',
       ),
     ).toBeTruthy();
+  });
+
+  it('says a flow has no scenarios yet to who may add them (AFS-357 R1E2-9, AFS-350)', async () => {
+    routes = {
+      ...page('rw'),
+      'GET /projects/p1/access': () => ({
+        body: { admin: false, workspace: 'rw', approve: false, flows: { [FLOW]: 'rw' } },
+      }),
+      [`GET /projects/p1/scenarios?path=${encodeURIComponent(FLOW)}&commit=${TIP}`]: () => ({
+        body: { flow: FLOW, commit: TIP, hasScenarios: false, verdict: 'not-checked', words: '' },
+      }),
+    };
+    const { FlowPage } = await import('../../src/web/flow');
+    render(
+      <FlowPage me={{ login: 'dana' }} workspace="net" project="core" file={FLOW} theme="dark" />,
+    );
+    const toggle = await screen.findByRole('button', { name: /Scenarios/ });
+    expect(toggle.textContent).toBe('Scenarios none yet');
+    fireEvent.click(toggle);
+    expect(
+      await screen.findByText(
+        'No scenarios yet: add them in VS Code or ask an agent with flow_scenarios.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Run scenarios' })).toBeNull();
   });
 
   it('checks nothing when the canvas asks for who may only read the flow', async () => {

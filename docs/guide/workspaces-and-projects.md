@@ -113,8 +113,9 @@ historical version read-only in the designer's **Changes** lens against its pare
 The **Branches** tab lists branches with their latest commit and unmerged commit count, plus
 **Pushes through this server**. Editors (`rw`) create and delete branches (unmerged branches ask to
 confirm; the project's active branch and branches referenced by launch configurations cannot be
-deleted), and administrators change which branch runs on **Settings**. Escape closes the **New
-branch** form, and the focus goes back to its button.
+deleted), and administrators change which branch runs on **Settings**. The **New branch** form
+says a name git does not allow, or one that is a branch already, while it is typed. Escape closes
+it, and the focus goes back to its button.
 
 ## Deleting projects and workspaces
 

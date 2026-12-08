@@ -22,7 +22,8 @@ simulation's (**simulated only**), else **not checked**.
 
 - **The flow's page** says the verdict at the commit the canvas shows, on the line under the title:
   **Scenarios** `1 of 5 failed`. Click it (or open the flow's address with `?scenarios=1`) for the
-  **Scenarios** panel above the canvas:
+  **Scenarios** panel above the canvas. The line, the panel and the canvas say the same verdict:
+  after a save, the line reads the new commit again until its check shows.
   - **Commits on main**: the branch's commits that changed the flow or its scenarios, newest first,
     each with its verdict: **passed 5 of 5**, **1 of 5 failed**, **simulated only**, **not
     checked**, **being checked**, or **same as 4c5d6e7** when nothing the scenarios depend on
@@ -34,18 +35,28 @@ simulation's (**simulated only**), else **not checked**.
     canvas as a run.
   - **Run scenarios** checks the commit picked now. Only who may launch the flow (`operator` on it,
     or `rw`) sees it. Each scenario's result comes as it ends; the panel reads them as they come.
-  - A flow without scenarios tells who may edit it (`rw`): "No scenarios yet: add them in VS Code or
-    ask an agent with flow_scenarios". Others see no Scenarios on a flow that has none.
+    When nothing the scenarios depend on changed since a check, the verdict holds at once, and the
+    page says so.
+  - The panel sizes itself to its own width: beside the menu on a laptop the commits go above the
+    scenarios. On a phone it is part of the page, which scrolls, not a box of its own.
+  - A flow without scenarios shows **Scenarios** `none yet` to who may edit it (`rw`), and its panel
+    says "No scenarios yet: add them in VS Code or ask an agent with flow_scenarios", with no list
+    of commits and no **Run scenarios**. Others see no Scenarios on a flow that has none.
 - **The canvas's Scenarios panel** (the top bar's Scenarios chip) shows the same verdicts, read
   only: what each scenario plants, where each host must end and its latest result, labelled "at
   a1b2c3d, Ansible". Its **Verify All in Ansible** and each scenario's **Verify in Ansible** ask the
-  server for a check of the commit shown (all of the flow's scenarios are checked).
+  server for a check of the commit shown (all of the flow's scenarios are checked); they are shown
+  only to who may check them.
+- **Editing a flow** (its draft), the canvas's Scenarios panel stays read only: each host's end is
+  simulated on the draft as it is edited, beside the verdicts at the commit the draft began at. A
+  draft is not verified: it is checked once saved.
 - **The project's History** marks each commit with the verdict of each flow checked there:
   "Hello, Ansible: passed 2 of 2".
 - **The launch form** says the verdict of the commit it will run in **What will run**: "Scenarios at
   a1b2c3d: passed 5 of 5", a link to the flow's Scenarios panel. A configuration that needs passing
-  scenarios says when real runs are refused, with **Run scenarios** for who may launch. A refused
-  launch says why, with **Run scenarios** and **The flow's scenarios**.
+  scenarios says when real runs are refused, with **Run scenarios** for who may launch; once pressed
+  it says what came of it there, and the verdict when the check in Ansible ends. A refused launch
+  says why, with **Run scenarios** and **The flow's scenarios**.
 
 ## When scenarios are checked
 

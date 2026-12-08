@@ -596,7 +596,7 @@ export function FilesPage({
   );
   const listing = useLoad(async () => (id ? api.files(id, branch) : undefined), [id, branch]);
   // AFS-217: a playbook's view offers Make a flow and check it (rw on the workspace).
-  const firstCheck = useFirstCheckOffer(id, branch, canEdit);
+  const firstCheck = useFirstCheckOffer(id, branch, canEdit, listing.data?.commit);
   const [set, setSet] = useState<ChangeSet>({ changes: [] });
   useEffect(() => {
     if (id) setSet(loadSet(id, branch));

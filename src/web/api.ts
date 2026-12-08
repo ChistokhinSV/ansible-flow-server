@@ -1268,6 +1268,10 @@ export interface DraftSummary {
     by: string[];
   }[];
   wires: number;
+  /** AFS-359: of `wires`, the pairs that are one wire sent elsewhere. */
+  rewired?: number;
+  /** AFS-359: who changed the wires. */
+  wiresBy?: string[];
   /** AFS-209: steps standing elsewhere than at the commit, and who moved them. */
   moves?: { steps: number; by: string[] };
   /** AFS-209: the files Save adds with the flow (a sample's roles). */

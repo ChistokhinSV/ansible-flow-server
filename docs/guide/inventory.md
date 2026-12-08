@@ -117,7 +117,8 @@ After **Take back the last change**, the focus is on the bar (or on the tree whe
 
 From the keyboard, the tree moves as a tree view: the Up and Down arrows go from row to row, Home
 and End to the first and last, Right unfolds a group and Left folds it (or goes to its group). After
-**Add host** or **Add group**, the focus is on what was added. **Move to group…**, **Add to group…**
+**Add host** or **Add group**, the focus is on what was added, and the groups it is in unfold in
+the tree so it shows there too. **Move to group…**, **Add to group…**
 and **Rename** put the focus in the form they open; after **Remove**, it stays in the details.
 
 Leaving the page with changes not saved asks first.

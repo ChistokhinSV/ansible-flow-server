@@ -3,14 +3,18 @@
 // draft's stream as the flow to show. Ctrl+Z takes back the person's own last edit (Ctrl+Y or
 // Ctrl+Shift+Z brings it back, AFS-172). The page around the frame (the flow page) is told who is
 // there and what each changed.
-import type { HostMessage, WebviewMessage } from '@ansible-flow/core/protocol';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import type { HostMessage, Snapshot, WebviewMessage } from '@ansible-flow/core/protocol';
 import { mount } from '@ansible-flow/designer';
 import { answerWords } from './answer';
+import type { FlowScenarios } from './api';
 import { changeWords } from './draftWords';
 import { guide } from './guide';
 import { followPageColours, pageColours } from './palette';
 import { isSaveKey } from './saveKey';
 import { typingInField } from './typing';
+import { withFileFindings } from './viewerRepoFiles';
+import { scenarioMessages } from './viewerScenarios';
 import { flowInventory, openCodeIn, projectKeys, type RepoVars, repoVars } from './viewerVars';
 
 /** AFS-149: what one edit did (the server's words: a step or the flow, and its fields). */
@@ -213,6 +217,12 @@ export function editDraft(options: {
    */
   let saveToLibrary = false;
   // AFS-136: a draft does not run (runs use saved commits): no Run buttons while editing.
+  // AFS-359 R1E4-1: the scenarios are the repository's, checked by the server at each commit: the
+  // canvas shows them read-only (no Add Scenario it would then refuse), each host's end simulated
+  // on the draft as it is edited, beside the verdicts at the draft's base commit. Nothing is
+  // verified from a draft (it is checked once saved): no Verify (viewer.css hides the buttons for
+  // a designer that does not know mayCheckScenarios).
+  document.body.classList.add('afs-no-scenario-checks');
   const sendConfig = () =>
     send({
       type: 'config',
@@ -220,7 +230,21 @@ export function editDraft(options: {
       embed: { mayRun: false, words: 'server' },
       ...(implied ? { impliedApprovers: implied } : {}),
       ...(saveToLibrary ? { saveToLibrary: true } : {}),
+      scenarios: 'readonly',
+      mayCheckScenarios: false,
     } as HostMessage);
+  /** AFS-359 R1E4-1: the flow's scenarios at the draft's base commit, with their text. */
+  let scenarios: FlowScenarios | undefined;
+  const showScenarios = () => {
+    if (!ready || !scenarios?.hasScenarios || !latest?.doc) return;
+    for (const m of scenarioMessages(scenarios, latest.doc as FlowDocument)) send(m);
+  };
+  /** AFS-359 R1E4-4: the branch's files, for the steps bound to a file that is not there. */
+  let repoFiles: Set<string> | undefined;
+  const withFiles = (message: HostMessage): HostMessage =>
+    message.type === 'snapshot'
+      ? { ...message, snapshot: withFileFindings(message.snapshot as Snapshot, repoFiles) }
+      : message;
   void json('GET', '/api/v1/library/subflows').then(
     (r) => {
       const projects = (r.data?.projects ?? []) as { mayWrite?: boolean }[];
@@ -231,7 +255,10 @@ export function editDraft(options: {
     () => undefined,
   );
   const withVars = (snapshot: NonNullable<Edit['snapshot']>) =>
-    (vars ? vars.snapshot(snapshot as never) : snapshot) as unknown;
+    withFileFindings(
+      (vars ? vars.snapshot(snapshot as never) : snapshot) as Snapshot,
+      repoFiles,
+    ) as unknown;
   const show = (snapshot: Edit['snapshot']) => {
     if (!snapshot) return;
     latest = snapshot;
@@ -239,6 +266,7 @@ export function editDraft(options: {
     if (ready) {
       send({ type: 'snapshot', snapshot: withVars(snapshot) } as unknown as HostMessage);
       revealOnce();
+      showScenarios();
     }
   };
 
@@ -260,8 +288,31 @@ export function editDraft(options: {
           );
           return r.ok && Array.isArray(r.data) ? flowInventory(r.data, d.file) : '';
         },
-        send,
+        // A snapshot it sends once the index is in keeps the file warnings.
+        send: (m) => send(withFiles(m)),
       });
+      void json(
+        'GET',
+        `/api/v1/projects/${encodeURIComponent(d.project)}/scenarios?path=${encodeURIComponent(d.file)}&commit=${encodeURIComponent(d.baseCommit)}&text=true`,
+      ).then(
+        (r) => {
+          if (!r.ok) return;
+          scenarios = r.data as unknown as FlowScenarios;
+          showScenarios();
+        },
+        () => undefined,
+      );
+      // Someone with a grant on some flows only may not list the files: no warnings then.
+      void json('GET', `/api/v1/projects/${encodeURIComponent(d.project)}/files`).then(
+        (r) => {
+          const files = (r.data?.files ?? []) as { path?: unknown }[];
+          if (!r.ok || !Array.isArray(files)) return;
+          repoFiles = new Set(files.flatMap((f) => (typeof f.path === 'string' ? [f.path] : [])));
+          if (ready && latest)
+            send({ type: 'snapshot', snapshot: withVars(latest) } as unknown as HostMessage);
+        },
+        () => undefined,
+      );
       void projectKeys(d.project).then((k) => {
         keys = k;
       });
@@ -449,6 +500,7 @@ export function editDraft(options: {
             if (latest) {
               send({ type: 'snapshot', snapshot: withVars(latest) } as unknown as HostMessage);
               revealOnce();
+              showScenarios();
             }
             void catalogStatus();
             return;
@@ -532,6 +584,10 @@ export function editDraft(options: {
           case 'run':
           case 'launchRun':
             notify('Save the draft first: runs take the flow from the branch.', 'info');
+            return;
+          case 'runScenarios':
+            // AFS-359 R1E4-1: a designer that shows Verify anyway is told why nothing is checked.
+            notify('Save the draft first: scenarios are checked at the commits saved.', 'info');
             return;
           default:
             if ('reqId' in message && typeof message.reqId === 'number')
