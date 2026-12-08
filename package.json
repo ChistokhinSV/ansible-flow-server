@@ -1,6 +1,6 @@
 {
   "name": "ansible-flow-server",
-  "version": "1.3.1",
+  "version": "1.4.0-rc.1",
   "private": true,
   "description": "Run Ansible Flow Designer flows for a team: shared projects, access levels, approvals, schedules, execution environments, a REST API and MCP.",
   "license": "MIT",

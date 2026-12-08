@@ -4,6 +4,8 @@ All notable changes to Ansible Flow Server.
 
 ## Unreleased
 
+Carries Ansible Flow Designer 1.4.0-rc.1.
+
 ### Added
 
 - Workers, for administrators, through the API: register a worker with its name, tags, the workspaces it may run and its slots (1 to 32), and get a registration token shown once, good for one hour and one use. A worker's first start spends it for a worker token of its own, which reaches only the worker's routes and is replaced every 30 days (the old one works 10 minutes more). Drain, resume, change, rotate the token, revoke (its token stops at once) and remove a worker. Each worker says its health from its heartbeats: waiting, online, offline, update needed, draining, drained or revoked. The server's own executor is listed as the built-in worker `server`.
