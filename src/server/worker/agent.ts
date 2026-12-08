@@ -180,6 +180,7 @@ export class WorkerAgent {
     }
     for (const pin of this.state?.pins ?? []) this.pins.add(pin);
 
+    const self = this;
     const executor = new Executor(
       { log },
       {
@@ -187,7 +188,12 @@ export class WorkerAgent {
         engine: this.options.runner ? 'docker' : config.engine,
         image: '',
         ...(config.engineDataDir ? { engineDataDir: config.engineDataDir } : {}),
-        worker: `worker:${this.state?.name ?? 'new'}`,
+        // AFS-335: read when used, not here: at the first start the worker has no name yet, and
+        // its run containers were labelled `worker:new`, so a restarted worker (and every other
+        // new worker on the engine) swept by another label than the one they carried.
+        get worker() {
+          return `worker:${self.state?.name ?? 'new'}`;
+        },
         get slots() {
           return 1;
         },
@@ -217,7 +223,9 @@ export class WorkerAgent {
       () => void this.heartbeat(),
       this.options.heartbeatMs ?? this.heartbeatMs,
     );
-    tick.unref();
+    // AFS-335: not unref'd: out of contact with no job going, the loops only pause on unref'd
+    // timers, and the heartbeat is what keeps the process alive (it ended, and with it the
+    // reports it held). stop() clears it.
     this.timers.push(tick);
     this.loops.push(this.claimLoop(), this.commandLoop());
   }

@@ -67,6 +67,10 @@ All notable changes to Ansible Flow Server.
 
 - A step-by-step or debug run paused on a worker that restarted is stopped at once and says the worker restarted, instead of waiting out of contact until it was lost.
 - A run stopped by its step timeout while its worker was out of contact says so, with the worker's name.
+- A worker started from the server's image could not run flows in an execution environment that runs as its own user: Ansible was refused the run's files.
+- A worker that could not reach the server stopped once its last running job ended, and the reports it held were sent only if it was started again. It now waits for the server and sends them when it reaches it.
+- Scenario checks failed with "the playbook could not be found" when the server or the worker runs in a container.
+- A worker restarted for the first time now removes the run containers it left, and starting a new worker on the same engine no longer removes the run containers of another new worker.
 - After Discard on an inventory's change bar, the keyboard focus could fall to the page instead of the tree.
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
