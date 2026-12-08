@@ -7,7 +7,7 @@
 // lost or the run takes too long), say how it ended, clean up.
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { chown, cp, mkdir, readFile, rm } from 'node:fs/promises';
+import { chown, cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { engineFor } from '@ansible-flow/core/engine/engines';
@@ -281,6 +281,16 @@ const STEP_WORD: Record<Exclude<StepCommand, 'stop'>, string> = {
   pause: 'Pause',
   retry: 'Retry',
 };
+
+/** AFS-335: a folder and everything in it given to `owner` (a scenario check's folders, small). */
+async function chownTree(dir: string, owner: { uid: number; gid: number }): Promise<void> {
+  await chown(dir, owner.uid, owner.gid);
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, e.name);
+    if (e.isDirectory()) await chownTree(path, owner);
+    else if (e.isFile()) await chown(path, owner.uid, owner.gid);
+  }
+}
 
 export class Executor implements Stepper {
   private readonly active = new Map<string, { abort(why: Stop): void; done: Promise<void> }>();
@@ -812,6 +822,7 @@ export class Executor implements Stepper {
       };
       line(`Environment: ${env.label}`);
       const run = this.options.scenarioRunner ?? runScenarios;
+      const owner = this.options.scenarioRunner ? undefined : await this.ownerOf(image);
       const results = await run({
         env,
         root: workdir.dir,
@@ -824,6 +835,19 @@ export class Executor implements Stepper {
         timeoutMs,
         log: line,
         signal: controller.signal,
+        // AFS-335: in a container (a server's or a worker's), the scenario's container is a
+        // sibling: its mounts must name the engine's paths, as a run's do. And Ansible in it writes
+        // its events into the scenario's folder as the image's own user.
+        execute: (spec, env, log) => {
+          const started = (async () => {
+            if (owner) await chownTree(workDir, owner).catch(() => undefined);
+            return startProcess({ ...spec, args: rewriteMounts(spec.args, this.toHost) }, env, log);
+          })();
+          return {
+            exit: started.then((p) => p.exit),
+            terminate: () => void started.then((p) => p.terminate()),
+          };
+        },
         onResult: (result) => {
           sending.push(
             Promise.resolve(link.scenarioResult?.(result)).catch((e) =>

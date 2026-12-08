@@ -2,7 +2,7 @@
 // files of a commit (`git archive`, tar.gz); the worker keeps each commit's archive, newest used
 // last out, up to AFS_WORKER_CACHE_MB, and unpacks it into a folder of the run's own, removed
 // when the job is over (the flow's code is generated into it).
-import { mkdir, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
+import { chmod, mkdir, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as tar from 'tar';
 import type { Workdir } from '../runs/workdir';
@@ -51,7 +51,11 @@ export class Snapshots {
     const dir = join(this.workDir, `run-${runId}`);
     try {
       await rm(dir, { recursive: true, force: true });
-      await mkdir(dir, { recursive: true, mode: 0o700 });
+      // AFS-335: the run's container mounts this folder as /work and runs as the image's own
+      // user, not as the worker (root in its container): it must be able to enter and read it, as
+      // it can a server's checkout. The work folder above stays the worker's alone.
+      await mkdir(dir, { recursive: true, mode: 0o755 });
+      await chmod(dir, 0o755);
       // Paths are kept inside the folder (no absolute paths, no `..`), as for a backup.
       await tar.extract({ file: archive, cwd: dir, strict: true, preservePaths: false } as never);
     } catch (e) {

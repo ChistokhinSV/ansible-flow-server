@@ -330,6 +330,12 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
       relay.port,
     );
     await east1.start();
+    // AFS-335: out of contact with no job going, only the heartbeat's timer keeps a worker's
+    // process alive (its loops pause on unref'd timers): unref'd, the process ended with the
+    // reports it held (found by workerContainersDocker.test.ts).
+    expect(
+      (east1 as unknown as { timers: NodeJS.Timeout[] }).timers.map((t) => t.hasRef()),
+    ).toEqual([true]);
     const run = await launch([east]);
     await until(() => outputOf(run.id).includes('before the outage'));
     await until(async () => !!((await queue.view(run.id)) as { summary?: object })?.summary);
