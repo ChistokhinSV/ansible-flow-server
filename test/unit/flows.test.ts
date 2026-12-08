@@ -8,6 +8,15 @@ import { checkFlow, summarizeFlow } from '../../src/server/flows';
 const fixture = (name: string) => readFileSync(join(__dirname, '../fixtures', name), 'utf8');
 
 describe('summarizeFlow', () => {
+  it('lists a flow file with no flow in it as a problem, not a failure (AFS-354)', () => {
+    // Seen on older projects: a file holding only its format line.
+    for (const text of ['schema_version: 2\n', 'schema_version: 2\nflow: 7\n', 'nodes: []\n']) {
+      const flow = summarizeFlow('b.flow.yaml', text);
+      expect(flow).toMatchObject({ file: 'b.flow.yaml', ok: false, errors: 0, warnings: 0 });
+      expect(flow.problem).toMatch(/^Not a flow/);
+    }
+  });
+
   it('says what a flow is and that it has no errors', () => {
     const flow = summarizeFlow('samples/hello.flow.yaml', fixture('hello.flow.yaml'));
     expect(flow).toMatchObject({

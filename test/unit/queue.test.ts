@@ -92,6 +92,28 @@ for (const [name, config] of databases) {
       b = (await createProject(db(), workspace, { key: 'core', name: 'Core' }, false)).id;
     });
 
+    it("a scenario check before the first run leaves it #1, and is not a flow's last run (AFS-343)", async () => {
+      const q = queue();
+      const check = await q.enqueueScenarios(
+        {
+          project: a,
+          commit: 'a'.repeat(40),
+          flow: { file: 'ping.flow.yaml', key: 'ping', name: 'Ping', version: 1 },
+          image: 'registry.example.com/ee:1',
+          by: { id: 'server', login: 'server' },
+        },
+        T0,
+      );
+      expect(check.number).toBe(-1);
+      expect((await lastRuns(db(), a, 'flow', () => true)).size).toBe(0);
+      const first = await q.enqueue(launchOf(a), {}, DANA, 'Nightly', at(1));
+      expect(first.number).toBe(1);
+      expect((await lastRuns(db(), a, 'flow', () => true)).get('ping.flow.yaml')?.id).toBe(
+        first.id,
+      );
+      expect((await q.relaunch(first.id, DANA, undefined, at(2)))?.number).toBe(2);
+    });
+
     it('a launch is queued with its number; its inputs are sealed, and shown without secrets', async () => {
       const q = queue();
       const run = await q.enqueue(
@@ -591,9 +613,13 @@ describe('launching over HTTP', () => {
     // Everyone signed in sees runs.
     const list = await call('GET', '/api/v1/runs?state=queued', { cookie: member });
     expect(list.json().map((r: { id: string }) => r.id)).toEqual([run.id]);
-    expect(
-      (await call('GET', `/api/v1/runs/${run.id}`, { auth: `Bearer ${readOnly}` })).json(),
-    ).toMatchObject({ id: run.id });
+    const one = (
+      await call('GET', `/api/v1/runs/${run.id}`, { auth: `Bearer ${readOnly}` })
+    ).json();
+    expect(one).toMatchObject({ id: run.id });
+    // AFS-358 (R1E3-2): a queued run says it waits, and why, in the queue's words.
+    expect(one.waits?.reason).toEqual(expect.any(String));
+    expect(one.waits?.since).toEqual(expect.any(String));
     expect((await call('GET', '/api/v1/runs/nothing', { cookie: member })).statusCode).toBe(404);
     expect((await call('GET', '/api/v1/runs?state=sleeping', { cookie: member })).statusCode).toBe(
       400,

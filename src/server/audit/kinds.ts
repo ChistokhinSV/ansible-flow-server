@@ -25,7 +25,7 @@ export const AUDIT_KINDS: Record<string, string> = {
   notification: 'notifications',
   stream: 'event streaming',
   certificate: 'server certificate',
-  server: 'server settings',
+  server: 'server settings and backups',
   'sign-in': 'sign-in settings',
   'oidc-provider': 'sign-in providers',
   'ldap-directory': 'directories',
@@ -127,6 +127,9 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'secret-provider.delete': 'removed a secret provider',
   'secret-provider.read': 'read a secret for a run or its inventory',
   'secret-provider.test': 'tested a secret provider',
+  // AFS-360 (R1E5-10): the `backup` and `restore` commands write these.
+  'server.backup': 'backed up the server',
+  'server.restore': 'restored the server from a backup',
   'server.setting-applied': 'applied a saved setting at start',
   'server.setting-change': 'changed a server setting',
   'session.sign-in': 'signed in',

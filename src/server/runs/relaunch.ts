@@ -193,7 +193,8 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     return hostSets(
       view,
       flow?.nodes ?? fallback ?? [],
-      run.state === 'cancelled',
+      // AFS-349: a lost run stopped short as a stopped one did.
+      run.state === 'cancelled' || run.state === 'lost',
       flow?.edges ?? [],
     );
   };

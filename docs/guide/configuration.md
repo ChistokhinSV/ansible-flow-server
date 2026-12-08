@@ -83,7 +83,10 @@ value with its unit and range, and where the value comes from:
 
 Changes pile up until **Save** ("Save 2 changes", or Ctrl+S). Save checks every value with the
 same rules the server uses for the environment at start, and refuses all of them, naming each
-problem, when one is wrong. **Reset** returns a setting to its default; **Undo** drops a change
+problem, when one is wrong. **Reset** returns a setting to its default (`null` in the API; a blank
+value does the same), and the audit log says `default`. The last resort cannot be the built-in
+worker (`worker:server`) while the built-in worker is off: turning it off, or naming it, is refused
+at that row until the last resort names another worker, tags or `none`. **Undo** drops a change
 not saved yet. Leaving the page with changes not saved asks first. Every change is recorded in the
 audit log (`server.setting-change`, with the old and new value).
 

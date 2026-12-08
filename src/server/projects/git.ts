@@ -879,6 +879,20 @@ export class Git {
     );
   }
 
+  /** AFS-357: true when `ancestor` is `commit` or in its history. */
+  async isAncestor(projectId: string, ancestor: string, commit: string): Promise<boolean> {
+    if (!COMMIT.test(ancestor) || !COMMIT.test(commit)) return false;
+    if (ancestor === commit) return true;
+    // Exit 1 (not an ancestor) and any failure alike: no.
+    return this.run(['merge-base', '--is-ancestor', ancestor, commit], {
+      cwd: this.mirror(projectId),
+      timeoutMs: READ_TIMEOUT_MS,
+    }).then(
+      () => true,
+      () => false,
+    );
+  }
+
   /**
    * AFS-190: the commit an id names: a full id, or the start of one (7 characters at least, as
    * the pages and git show them). `ambiguous`: the start of more than one commit.

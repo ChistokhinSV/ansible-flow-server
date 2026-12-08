@@ -58,7 +58,10 @@ simulation's (**simulated only**), else **not checked**.
 
 A commit that changed nothing the scenarios read (a README, another flow, a step's message) gets
 the verdict of the commit before it at once, "same as" that commit: the server compares the flow's
-wiring, the scenarios file and the image, not the commit. One check of a project runs at a time;
+wiring, the scenarios file and the image, not the commit. Only a check of a commit in the checked
+commit's own history counts, and only the newest one there: a check of another branch is never
+reused, and when the scenarios changed after it (even if they were put back since), they are
+checked again. One check of a project runs at a time;
 a newer commit's check replaces an older one that still waits.
 
 A check that loses its worker is given to a worker again, up to three times in all. A check that
@@ -72,10 +75,12 @@ They need no inventory, no credential and no access to devices: a small worker i
 them all.
 
 The image a flow's scenarios run in is the one of the flow's newest launch configuration, else the
-workspace's only [environment](environments.md), else the server's default image.
+workspace's only [environment](environments.md) (also when that configuration names no image), else
+the server's default image.
 
-Check jobs are not runs: they have no run number and are left out of Runs, the inbox and the
-notifications of runs.
+Check jobs are not runs: they have no run number and are left out of Runs, a flow's last run, the
+inbox and the notifications of runs; a worker's Recent jobs mark them as scenario checks. A
+project's first run is #1, also after checks.
 
 ## Real runs need passing scenarios
 

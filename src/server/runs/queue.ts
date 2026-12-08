@@ -170,6 +170,11 @@ export interface Run {
   workerTargets?: RunTarget[];
   targetReached?: number;
   targetReachedAt?: string;
+  /**
+   * AFS-358 (R1E3-2): a queued run, as GET /runs/:id answers it: why it waits for a worker (the
+   * queue's words) and since when. Only that answer has it.
+   */
+  waits?: { reason: string; since: string };
   moves?: Move[];
   /** AFS-330: the worker that took it last, by id and by its name then. */
   ranOn?: { id: string; name: string };
@@ -714,7 +719,19 @@ export class RunQueue {
       };
     });
     const reader = probeWorker(targets, workers, { workspace });
-    return { targets, states, ...(reader && !reader.builtIn ? { reader: reader.name } : {}) };
+    const row = await this.db
+      .selectFrom('launch_config')
+      .select('last_resort')
+      .where('id', '=', config)
+      .executeTakeFirst();
+    // The same words as the launch's refusal (targetProblem), said before Launch.
+    const refused = noWorkerProblem(targets, workers, { workspace }, row?.last_resort === 'none');
+    return {
+      targets,
+      states,
+      ...(reader && !reader.builtIn ? { reader: reader.name } : {}),
+      ...(refused ? { refused } : {}),
+    };
   }
 
   /**
@@ -933,6 +950,8 @@ export class RunQueue {
         .selectFrom('run')
         .select((eb) => eb.fn.max('number').as('n'))
         .where('project_id', '=', launch.project)
+        // AFS-343: scenario checks count down from -1; the first run is #1 after them too.
+        .where('number', '>', 0)
         .executeTakeFirst();
       const id = randomUUID();
       const at = iso(now);
@@ -1992,6 +2011,8 @@ export class RunQueue {
         .selectFrom('run')
         .select((eb) => eb.fn.max('number').as('n'))
         .where('project_id', '=', old.project_id)
+        // AFS-343: as in enqueue: scenario checks' numbers are below zero.
+        .where('number', '>', 0)
         .executeTakeFirst();
       const fresh = randomUUID();
       const at = iso(now);
@@ -2706,7 +2727,9 @@ export async function lastRuns(
       let newest = eb
         .selectFrom('run as r')
         .select((s) => s.fn.max('r.number').as('n'))
-        .where('r.project_id', '=', project);
+        .where('r.project_id', '=', project)
+        // AFS-343 (R1E2-1): a scenario check (a number below zero) is not a flow's last run.
+        .where('r.number', '>', 0);
       if (by === 'config') {
         newest = newest.where('r.config_id', 'is not', null);
         if (config) newest = newest.where('r.config_id', '=', config);

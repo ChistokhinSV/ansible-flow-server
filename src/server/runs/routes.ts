@@ -526,7 +526,17 @@ export function registerRuns(
       const me = signedIn(request, reply);
       if (!me) return reply;
       const run = await nameOne(await queue.get(request.params.id));
-      return run ? forReader(run, me) : reply.code(404).send(NONE);
+      if (!run) return reply.code(404).send(NONE);
+      // AFS-358 (R1E3-2): a queued run (a debug run too) says that it waits and why, so its page
+      // says so instead of a step it has not begun.
+      const queued =
+        run.state === 'queued'
+          ? (await queue.queueView().catch(() => [])).find((q) => q.run.id === run.id)
+          : undefined;
+      const shown = forReader(run, me);
+      return queued
+        ? { ...shown, waits: { reason: queued.reason, since: queued.waitingSince } }
+        : shown;
     },
   );
 

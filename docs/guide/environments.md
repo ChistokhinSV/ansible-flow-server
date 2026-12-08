@@ -26,8 +26,8 @@ Environments**, editors (`rw` on the workspace) manage two kinds of environments
 A spec environment can push each good build to a registry, so that remote workers and AWX pull the
 same image the server runs. Open **Push to a registry** in its spec:
 
-- **Registry**: where to push, as `host[:port][/path]` in lower case, for example
-  `registry.example.com/net`. Each good build is tagged
+- **Registry**: where to push, as `host[:port][/path]` in lower case (a port is 1 to 65535), for
+  example `registry.example.com/net`. Each good build is tagged
   `<registry>/<workspace>-<environment>:<hash>` and pushed. Leave it empty to keep images on the
   server only.
 - **Sign in with**: a workspace `registry` [credential](credentials.md) for that host, or none for a

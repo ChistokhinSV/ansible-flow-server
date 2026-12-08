@@ -583,7 +583,7 @@ function TokenDialog({
   serverVersion?: string | undefined;
   onClose(): void;
 }) {
-  const facts = useServerFacts(serverVersion);
+  const facts = { ...useServerFacts(serverVersion), ...made.server };
   const [engine, setEngine] = useState<Engine>('docker');
   const [copied, setCopied] = useState<'copied' | 'select'>();
   const code = useRef<HTMLElement>(null);

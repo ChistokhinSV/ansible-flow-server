@@ -123,6 +123,9 @@ for (const [name, config] of databases) {
       // AFS-206: and the page says each in words, not by its code.
       for (const { action } of Object.values(ACTIONS))
         expect(Object.keys(AUDIT_ACTION_WORDS), action).toContain(action);
+      // AFS-360 (R1E5-10): and those the server's commands record, not by a route.
+      for (const action of ['server.backup', 'server.restore'])
+        expect(Object.keys(AUDIT_ACTION_WORDS), action).toContain(action);
     });
 
     it('records a sign-in, a refused one by the login tried, and never the password', async () => {

@@ -26,6 +26,10 @@ export function registryProblem(registry: string): string | undefined {
   if (registry.length > 200 || !REGISTRY.test(registry))
     return 'A registry as host[:port][/path], in lower case: registry.example.com/net';
   const host = registry.split('/')[0] as string;
+  // AFS-360 (R1E5-9): a port is 1 to 65535; 0 or 99999 was saved and every push then failed.
+  const port = /:(\d+)$/.exec(host)?.[1];
+  if (port !== undefined && (Number(port) < 1 || Number(port) > 65_535))
+    return `The registry's port is ${port}: a port is 1 to 65535`;
   // Without a dot, a port or localhost the engine reads the first part as a Docker Hub account.
   if (!/[.:]/.test(host) && host !== 'localhost')
     return "Start with the registry's host name: registry.example.com/net";
