@@ -243,6 +243,76 @@ describe('Workers', () => {
     expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
   });
 
+  it('the start command and the collection line use the server addresses; "Only these" needs one (AFS-348, AFS-360)', async () => {
+    routes['POST /admin/workers'] = (body) => ({
+      status: 201,
+      body: {
+        worker: worker({ id: 'w9', name: (body as { name: string }).name, state: 'waiting' }),
+        registration: { token: TOKEN, expiresAt: NOW },
+        server: { url: 'https://flows.example.com:8443', runUrl: 'https://192.0.2.10:8443' },
+      },
+    });
+    window.history.replaceState(null, '', '/admin/workers');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Register a worker…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Register a worker' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'fw-03' },
+    });
+    // A restricted choice with nothing ticked is not sent as "all".
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Only these:' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Register' }));
+    await waitFor(() => expect(dialog.textContent).toContain('Tick at least one workspace'));
+    expect(asked.some((a) => a.key === 'POST /admin/workers')).toBe(false);
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: 'Network' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Register' }));
+    const shown = await screen.findByRole('dialog', { name: 'fw-03 is registered' });
+    expect(asked.find((a) => a.key === 'POST /admin/workers')?.body).toMatchObject({
+      workspaces: ['s1'],
+    });
+    expect(shown.querySelector('pre')?.textContent).toContain(
+      'AFS_SERVER_URL=https://flows.example.com:8443',
+    );
+    expect(shown.textContent).toContain('outgoing HTTPS to flows.example.com:8443');
+    expect(shown.textContent).toContain(
+      "Runs that use the Ansible collection call https://192.0.2.10:8443 from the worker's",
+    );
+  });
+
+  it('lists a scenario check job as such, with no run number (AFS-360)', async () => {
+    routes['GET /admin/workers/server/jobs'] = () => ({
+      body: {
+        running: [],
+        recent: [
+          {
+            id: 'j1',
+            number: -3,
+            kind: 'scenarios',
+            flow: 'Hello',
+            mode: 'check',
+            state: 'failed',
+            endedAt: NOW,
+          },
+          {
+            id: 'r7',
+            number: 7,
+            flow: 'Edge baseline',
+            mode: 'check',
+            state: 'succeeded',
+            endedAt: NOW,
+          },
+        ],
+      },
+    });
+    window.history.replaceState(null, '', '/admin/workers/server');
+    render(<App />);
+    const recent = await screen.findByRole('region', { name: 'Recent jobs' });
+    await waitFor(() => expect(recent.textContent).toContain('scenario check'));
+    expect(recent.textContent).not.toContain('#-3');
+    expect(within(recent).getByRole('link', { name: '#7' }).getAttribute('href')).toBe('/runs/r7');
+    expect(within(recent).getAllByRole('link')).toHaveLength(1);
+  });
+
   it('shows the built-in worker as such, with no action', async () => {
     window.history.replaceState(null, '', '/admin/workers/server');
     render(<App />);

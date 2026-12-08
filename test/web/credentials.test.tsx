@@ -17,10 +17,11 @@ const sshKey = {
   kind: 'ssh_key',
   fields: { username: 'netops' },
   has: ['privateKey'],
-  usedBy: 2,
+  usedBy: 3,
   uses: [
     { kind: 'project', project: 'edge', name: 'Edge' },
     { kind: 'launch', project: 'edge', id: 'lc1', name: 'nightly backup' },
+    { kind: 'environment', project: '', id: 'e1', name: 'edge-ee' },
   ],
   createdAt: '2026-11-13T09:00:00.000Z',
   updatedAt: '2026-11-13T09:00:00.000Z',
@@ -137,6 +138,10 @@ describe("a workspace's credentials", () => {
     expect(within(section).getByRole('link', { name: 'Edge' }).getAttribute('href')).toBe(
       '/w/network/edge/settings',
     );
+    // AFS-360 (R1E5-1): an environment that pushes its images with it, named and linked.
+    const env = within(section).getByRole('link', { name: 'edge-ee' });
+    expect(env.getAttribute('href')).toBe('/w/network/environments/e1');
+    expect(env.parentElement?.textContent).toContain('environment: pushes its images with it');
   });
 
   it('AFS-140: checks fields before sending and says each problem at its field', async () => {

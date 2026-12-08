@@ -9,7 +9,7 @@ certificate.
 
 ## Replace or manage the certificate
 
-Administrators manage certificates on **Govern › Server › Server certificate** (`/admin/certificate`,
+Administrators manage certificates on **Govern › Settings › Server certificate** (`/admin/certificate`,
 requires an interactive password session rather than a token) or via the CLI (`docker compose exec
 server node dist/server.js cert …` on Compose, or `sudo /usr/local/bin/ansible-flow-server cert …`
 on a Linux service):

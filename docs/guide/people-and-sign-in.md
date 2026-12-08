@@ -89,7 +89,7 @@ administrator on the account's page.
 
 ## Single sign-on (OIDC) and LDAP
 
-Administrators configure external sign-in under **Govern › Server › Sign-in** (`/admin/sign-in`):
+Administrators configure external sign-in under **Govern › Settings › Sign-in** (`/admin/sign-in`):
 
 - **OIDC** (Keycloak, Microsoft Entra ID, Okta, Google, Authentik): register the callback URL shown
   on the page (`/api/v1/auth/oidc/<key>/callback`), configure issuer, client ID/secret and group

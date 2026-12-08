@@ -27,6 +27,7 @@ const EVENT_LABEL: Record<string, string> = {
   'schedule.refused': 'schedule refused',
   'certificate.expiring': 'certificate',
   'stream.failing': 'event stream failing',
+  'worker.offline': 'worker offline',
   test: 'test',
 };
 const TONE: Record<string, string> = { sent: 'ok', failed: 'bad', pending: 'busy' };

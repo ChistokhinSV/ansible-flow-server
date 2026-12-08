@@ -7544,8 +7544,20 @@ button.awx-step.done:hover {
 .setting-marked {
   box-shadow: inset 3px 0 0 var(--accent);
 }
-.setting:target {
+.setting:target,
+.setting-landed {
   background: var(--raised);
+}
+/* AFS-360 (R1E5-5): the row a search led to, marked; it holds the focus when it has no field. */
+.setting-landed {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.setting:focus {
+  outline: none;
+}
+.setting:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .setting-label {
   display: block;
@@ -7654,8 +7666,17 @@ button.awx-step.done:hover {
   .setting {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* AFS-360 (R1E5-2): still sticky on a phone, or nothing on screen says changes wait and Save
+     sits thousands of pixels down; kept short there: the count, problems and the buttons (each
+     changed row is marked). */
   .settings-bar {
-    position: static;
+    padding: 8px 10px;
+  }
+  .settings-bar-words > .muted {
+    display: none;
+  }
+  .settings-bar .actions {
+    margin-left: 0;
   }
 }
 
@@ -8121,9 +8142,9 @@ fieldset.tg-when {
 .chip.tg-chip.on {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-/* Never colour alone: a chosen condition has its tick. */
-.chip.tg-chip.on::before {
-  content: "\2713";
+/* Never colour alone: a chosen condition has its tick (hidden from screen readers, which say
+   the box is ticked: as CSS content it became part of the box's name). */
+.tg-tick {
   margin-right: 3px;
 }
 .tg-wait {
