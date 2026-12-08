@@ -72,6 +72,20 @@ All notable changes to Ansible Flow Server.
 - Scenario checks failed with "the playbook could not be found" when the server or the worker runs in a container.
 - A worker restarted for the first time now removes the run containers it left, and starting a new worker on the same engine no longer removes the run containers of another new worker.
 - After Discard on an inventory's change bar, the keyboard focus could fall to the page instead of the tree.
+- A project whose repository holds a flow file with no flow in it could not list its flows; the file is now listed with its problem.
+- Opening the Settings page or saving it without being an administrator could answer with a server error instead of a plain refusal.
+- **Reset** on a setting (or `null` in the API) left it marked as set on the page with an empty value; it is back to its default, and the audit log says so. Removing the metrics token works again.
+- Turning the built-in worker off while the last resort is the built-in worker, or naming it as the last resort while it is off, is refused at the row.
+- Refused worker actions and refused settings changes were recorded in the audit log against an unnamed project; they name the worker or the settings.
+- The command that starts a new worker uses the server's public address, not the address the administrator's browser used.
+- A scenario check no longer takes a run number: a project's first run is #1, a check is not shown as a flow's last run, and a worker's recent jobs mark checks as scenario checks.
+- A run lost with its worker no longer reads as gone well, nor a host stopped part-way through a step as unchanged or finished: those hosts read stopped at the step they were in, also after a late report, and Run again on another worker offers them as not finished.
+- A scenario verdict is reused only from a commit in the checked commit's own history, and not when the scenarios changed in between.
+- A flow's scenario checks run in the workspace's only environment when its launch configuration names no image, as the guide says, not in the server's default image.
+- A registry credential's Used by names the environments that push with it.
+- A registry with a port outside 1 to 65535 is refused when an environment is saved.
+- Server backups and restores have words in the audit log.
+- Where a launch would go says when the launch would be refused, and a queued run says that it waits and why.
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 

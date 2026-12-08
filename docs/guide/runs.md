@@ -78,7 +78,10 @@ Through the API, `targets` when creating or changing a configuration:
   after the last target, unless the configuration sets `"lastResort": "none"`.
 - A configuration without targets runs on the server's built-in worker, as before workers.
 - A launch is refused (`422`) when no target, the last resort included, has a registered worker
-  that may run the workspace.
+  that may run the workspace. The configuration's `where` (in `GET /api/v1/launch-configs/<id>`)
+  says so before Launch, in `refused`, with the same reason.
+- A queued run (a step-by-step or debug run too) says that it waits and why: `waits` in
+  `GET /api/v1/runs/<id>`, with the queue's reason and since when.
 - `GET /api/v1/worker-targets?workspace=<key>` (`rw` on the workspace) lists the workers and tags
   to choose from, with the default tags and the last resort.
 
@@ -267,7 +270,11 @@ got…** opens a table of each host's last known place (with a late report, wher
   `"avoidWorker": true`.
 - A **late report** (the worker came back after the run was lost) is shown on the lost run in a
   **Reported late** column and in its output ("Received from dc-east-2 at 22:31 UTC, after #42 was
-  started on dc-east-1"). The run stays lost.
+  started on dc-east-1"). The run stays lost. A host the late report shows stopped in a step (the
+  worker was told to stop the lost run) is still part-way, and **Not finished** offers it.
+- The hosts of a lost run read as a stopped run's do: a host that had not reached an end of the
+  flow reads **stopped** at the step it was in, never "went well" or "not changed" on a guess; a
+  late report's own outcome is said only in its notice.
 - **Changed twice**: when a late report and the run again both changed a host, both runs say so,
   naming the hosts and the other run, the Inbox of who launched them and of the flow's operators
   has an item, and the audit log records `run.changed-twice`. Check those devices.
