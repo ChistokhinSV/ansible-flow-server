@@ -96,6 +96,19 @@ export class Snapshots {
     }
   }
 
+  /** AFS-338: the cache's size now and its most, in bytes (the worker's page says it). */
+  async size(): Promise<{ used: number; max: number }> {
+    const names = (await readdir(this.cacheDir).catch(() => [])).filter((n) =>
+      n.endsWith('.tar.gz'),
+    );
+    const sizes = await Promise.all(
+      names.map(
+        async (n) => (await stat(join(this.cacheDir, n)).catch(() => undefined))?.size ?? 0,
+      ),
+    );
+    return { used: sizes.reduce((a, b) => a + b, 0), max: this.maxBytes };
+  }
+
   /** Oldest used out, until the cache is within its size (the one just fetched stays). */
   private async trim(keep: string): Promise<void> {
     const names = (await readdir(this.cacheDir).catch(() => [])).filter((n) =>

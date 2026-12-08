@@ -314,8 +314,28 @@ const TARGET_WORKER = obj(
     slots: int,
     free: int,
   },
-  {},
+  { off: { ...bool, description: 'The built-in worker, turned off (AFS_BUILTIN_WORKER=off)' } },
   'A worker, with its free slots',
+);
+
+// AFS-338: a run a worker holds or held, as its page lists it.
+const WORKER_JOB = obj(
+  { id: str, number: int, flow: str, mode: str, state: str },
+  {
+    config: str,
+    preparing: { ...bool, description: 'Claimed and not started yet' },
+    pausedAt: { ...str, description: 'A step-by-step or debug run paused at this step' },
+    debug: bool,
+    outOfContactSince: time,
+    claimedAt: time,
+    startedAt: time,
+    endedAt: time,
+    error: str,
+    lateReport: { ...bool, description: 'Lost, and the worker reported afterwards' },
+    hosts: int,
+    failedHosts: int,
+  },
+  'A run on a worker',
 );
 
 const BASES = {
@@ -584,6 +604,11 @@ export const SCHEMAS = {
       targetReachedAt: time,
       moves: listOf(MOVE),
       ranOn: { ...obj({ id: str, name: str }), description: 'The worker that took it last' },
+      segmentWorkers: {
+        ...listOf(obj({ segment: str, worker: str })),
+        description:
+          'A run with approvals whose segments ran on different workers: each segment and its worker',
+      },
       contact: {
         ...obj({ lostAt: time, limit: time, worker: str }, { step: str }),
         description:
@@ -855,6 +880,24 @@ export const SCHEMAS = {
       credentialNames: strings,
       environmentInfo: obj({ name: str }, { image: str, why: str }),
       flowGone: str,
+      where: {
+        ...obj(
+          {
+            targets: listOf(RUN_TARGET),
+            states: listOf(
+              obj({ workers: int, online: int, slots: int, free: int }, { off: bool }),
+            ),
+          },
+          {
+            reader: {
+              ...str,
+              description: 'The remote worker a launch would read its inventory on',
+            },
+          },
+        ),
+        description:
+          "Where its runs go now (one config's answer): its targets resolved, each with its workers that may run the workspace, how many take jobs now, and their free slots",
+      },
       targets: {
         ...listOf(
           obj(
@@ -1074,6 +1117,7 @@ export const SCHEMAS = {
       createdAt: time,
     },
     {
+      off: { ...bool, description: 'The built-in worker, turned off (AFS_BUILTIN_WORKER=off)' },
       createdBy: str,
       version: str,
       engine: str,
@@ -1087,6 +1131,10 @@ export const SCHEMAS = {
       registrationExpiresAt: time,
       imageCount: int,
       images: listOf(obj({ name: str }, { digest: str })),
+      health: {
+        ...obj({ unsent: int, spoolMb: int, spoolMaxMb: int, cacheMb: int, cacheMaxMb: int }),
+        description: 'Its run reports not sent yet and its spool, and its snapshot cache',
+      },
     },
     'A worker that runs jobs (never its token)',
   ),
@@ -1412,10 +1460,32 @@ export const ANSWERS = {
   workerRevoke: obj(
     {
       worker: ref('Worker'),
-      runs: listOf(obj({ id: str, number: int, flow: str })),
+      runs: listOf(
+        obj(
+          { id: str, number: int, flow: str },
+          {
+            started: { ...bool, description: 'Started: lost at a revoke; else back to the queue' },
+          },
+        ),
+      ),
     },
     {},
     'The worker, and the runs it held: lost at a revoke',
+  ),
+  // AFS-338: a worker's runs now and its last ones, as its page lists them.
+  workerJobs: obj(
+    {
+      running: listOf(WORKER_JOB),
+      recent: listOf(WORKER_JOB),
+    },
+    {
+      configs: {
+        ...listOf(obj({ id: str, name: str, project: str, only: bool })),
+        description:
+          'Launch configurations that name it; `only`: it is their one place, last resort included',
+      },
+    },
+    'The runs a worker holds now, and the last ones it ended',
   ),
   workerRegistered: obj(
     {

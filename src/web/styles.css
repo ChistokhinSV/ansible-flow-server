@@ -2356,6 +2356,20 @@ section + .columns,
   color: var(--fg2);
   font-size: 13px;
 }
+/* AFS-338: a worker's name may be long: the choice keeps to its row and cuts the name. */
+.run-filters > label:has(.run-worker) {
+  max-width: 100%;
+  min-width: 0;
+}
+.run-worker {
+  width: auto;
+  max-width: min(16rem, 100%);
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0.25rem 0.6rem;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
 .run-project {
   max-width: 100%;
   min-height: 2rem;
@@ -5459,6 +5473,23 @@ button.rail-item:hover:not(:disabled) {
     animation: none;
   }
 }
+/* AFS-338: something asked of a worker that takes a moment: a small turning ring before the words
+   (the words say it; the ring is aria-hidden). */
+.spinner {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  vertical-align: -0.1em;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: state-turn 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
 .mode-badge {
   display: inline-flex;
   align-items: center;
@@ -6198,6 +6229,53 @@ a.button.quiet:hover {
     color: var(--muted);
   }
   .list.runs.with-workspace:not(.no-config) .c-fact:empty {
+    display: none;
+  }
+}
+/* AFS-338 (ADR-0041 §2): the Runs page names the worker that took each run in a column after the
+   mode, when runs have gone to more than one worker. Nine columns need more room again: a
+   narrower list is two lines a run sooner, and on a phone the worker is left out. */
+.list.runs.with-workspace.with-worker:not(.no-config) {
+  grid-template-columns:
+    fit-content(10rem) minmax(10rem, 2fr) minmax(6rem, 1fr) minmax(7rem, 1fr) max-content
+    fit-content(8rem) fit-content(9rem) max-content max-content;
+}
+@container (max-width: 1100px) {
+  .list.runs.with-workspace.with-worker:not(.no-config),
+  .list.runs.with-workspace.with-worker:not(.no-config) > li {
+    display: block;
+  }
+  .list.runs.with-workspace.with-worker:not(.no-config) .runs-head {
+    display: none;
+  }
+  .list.runs.with-workspace.with-worker:not(.no-config) > li > a {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 16px;
+  }
+  .list.runs.with-workspace.with-worker:not(.no-config) .title {
+    grid-area: 1 / 1;
+  }
+  .list.runs.with-workspace.with-worker:not(.no-config) .c-state {
+    grid-area: 1 / 2;
+    text-align: right;
+  }
+  .list.runs.with-workspace.with-worker:not(.no-config) .c-facts {
+    grid-area: 2 / 1 / 3 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
+  .list.runs.with-workspace.with-worker:not(.no-config) .c-fact {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .list.runs.with-workspace.with-worker:not(.no-config) .c-fact:empty {
+    display: none;
+  }
+}
+@container (max-width: 560px) {
+  .list.runs .c-worker {
     display: none;
   }
 }
@@ -7881,6 +7959,41 @@ pre.wk-command {
   margin: 0 0 10px;
   padding-left: 18px;
 }
+/* AFS-338: a worker's runs now and its last ones, one line each that wraps on a phone. */
+.wk-jobs h2 {
+  font-size: 14px;
+}
+.wk-job-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.wk-job-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 3px 0;
+  line-height: 18px;
+}
+.wk-job-list li + li {
+  border-top: 1px solid var(--line);
+}
+.wk-job-flow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wk-job-list button {
+  margin-left: auto;
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.wk-cache {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
 @media (max-width: 600px) {
   dialog.wk-dialog,
   dialog.wk-dialog.wk-token {
@@ -7910,6 +8023,10 @@ fieldset.tg-editor.invalid > legend {
 }
 .tg-none {
   margin: 0;
+}
+/* AFS-338: the main target has no worker that takes jobs now: said before Launch. */
+.tg-now-none {
+  font-weight: 500;
 }
 .tg-rows {
   display: grid;

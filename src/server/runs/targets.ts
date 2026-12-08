@@ -42,6 +42,18 @@ export interface RunTarget extends TargetSpec {
   lastResort?: true;
 }
 
+/**
+ * AFS-338: a configuration's targets now, each with its workers that may run the workspace: how
+ * many there are, how many take jobs now (online, not draining, of the server's version), and
+ * their slots and free slots; `off`: the built-in worker, turned off.
+ */
+export interface WhereNow {
+  targets: RunTarget[];
+  states: { workers: number; online: number; slots: number; free: number; off?: boolean }[];
+  /** The remote worker a launch's inventory would be read on now; absent: this server. */
+  reader?: string;
+}
+
 /** One move along the targets: from and to (indexes), the condition that held, for how long. */
 export interface Move {
   from: number;
@@ -56,6 +68,8 @@ export interface WorkerSnap {
   id: string;
   name: string;
   builtIn: boolean;
+  /** AFS-338: the built-in worker, turned off (AFS_BUILTIN_WORKER=off): offline to the queue. */
+  off?: boolean;
   tags: string[];
   /** null: every workspace. */
   workspaces: string[] | null;
@@ -279,6 +293,11 @@ function stateWords(t: RunTarget, workers: WorkerSnap[], job: JobFacts): string 
   const holds = conditionsOf(t, workers, job);
   if (holds.includes('offline')) {
     if (!pool && !members.length) return `${label} is not registered or may not run this workspace`;
+    // Only the built-in worker can be off: a pool of it alone is that worker.
+    if (members.length && members.every((w) => w.off))
+      return pool
+        ? `the only worker tagged ${label}, server, is turned off (AFS_BUILTIN_WORKER=off)`
+        : `${label} is turned off (AFS_BUILTIN_WORKER=off)`;
     return pool ? `no worker tagged ${label} is online` : `${label} is offline`;
   }
   if (holds.includes('draining'))

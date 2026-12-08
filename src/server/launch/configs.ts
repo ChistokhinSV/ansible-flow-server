@@ -14,6 +14,7 @@ import type { RunNotify } from '../notify/types';
 import { type Git, refProblem } from '../projects/git';
 import { getProject, type Project } from '../projects/store';
 import type { LastRun } from '../runs/cursor';
+import type { WhereNow } from '../runs/targets';
 import {
   CONDITIONS,
   type Condition,
@@ -97,6 +98,8 @@ export interface LaunchConfig {
   environmentInfo?: { name: string; image?: string; why?: string };
   /** AFS-147: in the list and read by id: the flow is not in the repository any more. */
   flowGone?: string;
+  /** AFS-338: read by id only: where its runs go now, with its targets' workers as they stand. */
+  where?: WhereNow;
 }
 
 export class LaunchError extends Error {

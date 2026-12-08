@@ -10,11 +10,15 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Kysely } from 'kysely';
 import type { Schema, WorkerTable } from '../db/schema';
+import { contactOf } from '../runs/contact';
 import { LEASE_MS } from '../runs/queue';
 import type {
+  WorkerHealth,
   WorkerImage,
   WorkerInfo,
   WorkerInput,
+  WorkerJobRow,
+  WorkerJobs,
   WorkerRegistration,
   WorkerState,
 } from './types';
@@ -68,6 +72,10 @@ export interface HeartbeatReport {
   jobs?: { id: string; token: string }[];
   free: number;
   images?: WorkerImage[];
+  /** AFS-338: its spool and snapshot cache. */
+  health?: WorkerHealth;
+  /** AFS-338: the first heartbeat of a new worker process (its paused runs cannot go on). */
+  restarted?: boolean;
   diskFreeMb?: number;
   version?: string;
   engine?: string;
@@ -98,6 +106,18 @@ export type JobBeats = (
   jobs: { id: string; token: string }[],
 ) => Promise<{ id: string; ok: boolean; cancel: boolean }[]>;
 
+/** A worker's health as kept: whole numbers, none below zero. */
+const healthOf = (h: Partial<WorkerHealth>): WorkerHealth => {
+  const n = (v: unknown) => (typeof v === 'number' && v > 0 ? Math.floor(v) : 0);
+  return {
+    unsent: n(h.unsent),
+    spoolMb: n(h.spoolMb),
+    spoolMaxMb: n(h.spoolMaxMb),
+    cacheMb: n(h.cacheMb),
+    cacheMaxMb: n(h.cacheMaxMb),
+  };
+};
+
 /** Why a heartbeat carried a new token, for the audit log. */
 export type Rotation = 'schedule' | 'asked' | 'again';
 
@@ -121,6 +141,10 @@ export interface RegistryOptions {
   fingerprints?: () => string[];
   /** AFS-331: the run timeout workers enforce themselves (AFS_RUN_TIMEOUT_MINUTES). */
   runTimeoutMinutes?: () => number;
+  /** AFS-338: the built-in worker's tags now (AFS_BUILTIN_WORKER_TAGS); default `server`. */
+  builtInTags?: () => string[];
+  /** AFS-338: the built-in worker is turned off now (AFS_BUILTIN_WORKER=off). */
+  builtInOff?: () => boolean;
 }
 
 export class WorkerRegistry {
@@ -162,6 +186,7 @@ export class WorkerRegistry {
           free_slots: null,
           disk_free_mb: null,
           images_json: null,
+          health_json: null,
           offline_told_at: null,
           created_by: null,
           created_at: at,
@@ -178,7 +203,7 @@ export class WorkerRegistry {
 
   /** The health of one worker in one word (types.ts). */
   stateOf(row: Row, used: number, now = new Date()): WorkerState {
-    if (row.built_in) return 'online';
+    if (row.built_in) return this.options.builtInOff?.() ? 'offline' : 'online';
     if (row.state === 'revoked') return 'revoked';
     if (row.state === 'waiting') return 'waiting';
     const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
@@ -254,9 +279,13 @@ export class WorkerRegistry {
         id: row.id,
         name: row.name,
         builtIn: row.built_in === 1,
+        ...(row.built_in && this.options.builtInOff?.() ? { off: true } : {}),
         state: this.stateOf(row, n, now),
         draining: row.state === 'draining',
-        tags: parse<string[]>(row.tags_json, []),
+        // AFS-338: the built-in worker's tags are a setting, not its row's.
+        tags: row.built_in
+          ? (this.options.builtInTags?.() ?? [BUILT_IN_ID])
+          : parse<string[]>(row.tags_json, []),
         allWorkspaces: workspaceIds === null,
         workspaces: (workspaceIds ?? []).flatMap((id) => {
           const w = spaces.find((s) => s.id === id);
@@ -282,6 +311,9 @@ export class WorkerRegistry {
         ...(row.state === 'waiting' && expires ? { registrationExpiresAt: expires } : {}),
         ...(row.built_in ? {} : { imageCount: images.length }),
         ...(withImages && !row.built_in ? { images } : {}),
+        ...(row.health_json && !row.built_in
+          ? { health: parse<WorkerHealth>(row.health_json, healthOf({})) }
+          : {}),
       };
       return info;
     });
@@ -460,6 +492,7 @@ export class WorkerRegistry {
         free_slots: null,
         disk_free_mb: null,
         images_json: null,
+        health_json: null,
         offline_told_at: null,
         created_by: by ?? null,
         created_at: at,
@@ -545,15 +578,94 @@ export class WorkerRegistry {
    * AFS-331: the runs a worker holds now (claimed or started, in contact or not): what a revoke
    * would lose (the started ones) or give back to the queue.
    */
-  async heldRuns(id: string): Promise<{ id: string; number: number; flow: string }[]> {
+  async heldRuns(
+    id: string,
+  ): Promise<{ id: string; number: number; flow: string; started: boolean }[]> {
     const rows = await this.db
       .selectFrom('run')
-      .select(['id', 'number', 'flow_name'])
+      .select(['id', 'number', 'flow_name', 'events_seq'])
       .where('state', '=', 'running')
       .where('worker_id', '=', id)
       .orderBy('created_at')
       .execute();
-    return rows.map((r) => ({ id: r.id, number: r.number, flow: r.flow_name }));
+    // AFS-338: a started one is lost at a revoke; one not started yet goes back to the queue.
+    return rows.map((r) => ({
+      id: r.id,
+      number: r.number,
+      flow: r.flow_name,
+      started: r.events_seq !== null,
+    }));
+  }
+
+  /**
+   * AFS-338 (mock-up `worker`): the runs a worker holds now, and the last ones it ended (the
+   * built-in worker's include runs from before workers, which ran on the server).
+   */
+  async jobs(id: string, recent = 10): Promise<WorkerJobs | undefined> {
+    const row = await this.row(id);
+    if (!row) return undefined;
+    const mine = this.db
+      .selectFrom('run')
+      .select([
+        'id',
+        'number',
+        'flow_name',
+        'config_name',
+        'mode',
+        'state',
+        'events_seq',
+        'step_json',
+        'step_paused',
+        'contact_lost_at',
+        'claimed_at',
+        'started_at',
+        'ended_at',
+        'error',
+        'late_report_json',
+        'host_count',
+        'failed_count',
+      ])
+      .where((eb) =>
+        row.built_in
+          ? eb.or([eb('worker_id', '=', id), eb('worker_id', 'is', null)])
+          : eb('worker_id', '=', id),
+      );
+    const running = await mine.where('state', '=', 'running').orderBy('claimed_at').execute();
+    const ended = await mine
+      .where('state', 'in', ['succeeded', 'failed', 'cancelled', 'lost'])
+      .orderBy('ended_at', 'desc')
+      .limit(Math.min(Math.max(recent, 1), 50))
+      .execute();
+    const of = (r: (typeof running)[number]): WorkerJobRow => {
+      let debug = false;
+      try {
+        debug = !!r.step_json && !!(JSON.parse(r.step_json) as { debug?: boolean }).debug;
+      } catch {}
+      return {
+        id: r.id,
+        number: r.number,
+        flow: r.flow_name,
+        ...(r.config_name ? { config: r.config_name } : {}),
+        mode: r.mode,
+        state: r.state,
+        // A remote job has started once its start was taken (events_seq set); the built-in
+        // worker's start is its start time.
+        ...(r.state === 'running' && (row.built_in ? !r.started_at : r.events_seq === null)
+          ? { preparing: true }
+          : {}),
+        ...(r.step_paused ? { pausedAt: r.step_paused } : {}),
+        ...(debug ? { debug } : {}),
+        ...(r.contact_lost_at ? { outOfContactSince: r.contact_lost_at } : {}),
+        ...(r.claimed_at ? { claimedAt: r.claimed_at } : {}),
+        ...(r.started_at ? { startedAt: r.started_at } : {}),
+        ...(r.ended_at ? { endedAt: r.ended_at } : {}),
+        ...(r.error && r.state !== 'running' ? { error: r.error } : {}),
+        ...(contactOf(r.late_report_json).late ? { lateReport: true } : {}),
+        ...(r.host_count !== null ? { hosts: r.host_count } : {}),
+        ...(r.failed_count !== null ? { failedHosts: r.failed_count } : {}),
+      };
+    };
+    return { running: running.map(of), recent: ended.map(of) };
   }
 
   /** Its token stops working at once (the one before a rotation too), and its registrations. */
@@ -724,6 +836,7 @@ export class WorkerRegistry {
       offline_told_at: null,
       updated_at: at,
       ...(report.images ? { images_json: JSON.stringify(images) } : {}),
+      ...(report.health ? { health_json: JSON.stringify(healthOf(report.health)) } : {}),
       ...(report.diskFreeMb !== undefined ? { disk_free_mb: Math.floor(report.diskFreeMb) } : {}),
       ...(report.version ? { version: report.version.slice(0, 64) } : {}),
       ...(report.engine ? { engine: report.engine.slice(0, 100) } : {}),

@@ -661,6 +661,12 @@ export interface DebugSession {
   /** The reason line: why it paused, or where it runs, or where it stopped. */
   reason: string;
   send(command: StepCommand): Promise<void>;
+  /**
+   * AFS-338: questions to the run not answered yet, and the remote worker that answers them
+   * (none: the server): a question to a worker takes a moment, and the views say who is asked.
+   */
+  asking: number;
+  worker: string | undefined;
 }
 
 /** AFS-258: what was typed in Evaluate and its answers, per run and pause, for this page's life. */
@@ -773,14 +779,18 @@ export function useDebugSession({
     return () => clearInterval(timer);
   }, [pause]);
 
+  const [asking, setAsking] = useState(0);
   /** A question to the run; undefined when the pause is over (said once, not as an error). */
   const inspect = useCallback<Ask>(
     async (op, args) => {
+      setAsking((n) => n + 1);
       try {
         return await api.inspectRun(run.id, { op, ...args });
       } catch (e) {
         if (e instanceof ApiError && e.status === 410) return undefined;
         return { error: (e as Error).message };
+      } finally {
+        setAsking((n) => Math.max(0, n - 1));
       }
     },
     [run.id],
@@ -927,6 +937,8 @@ export function useDebugSession({
     setExpr: (text) => keep({ ...(consoleKept.get(keptKey) ?? kept), expr: text }),
     said: kept.said,
     evaluate,
+    asking,
+    worker: run.ranOn && run.ranOn.id !== 'server' ? run.ranOn.name : undefined,
     history: kept.said.map((s) => s.expr),
     logNames,
     reason,
@@ -955,7 +967,19 @@ export function VariablesView({ s }: { s: DebugSession }) {
             </p>
           ))}
       {s.scopeError && <p className="bad-text small">{s.scopeError}</p>}
-      {!s.scopes && !s.scopeError && <p className="muted small">Reading the variables…</p>}
+      {!s.scopes && !s.scopeError && (
+        <p className="muted small" data-debug-reading>
+          <span className="spinner" aria-hidden="true" />{' '}
+          {s.worker ? `Asking ${s.worker} for the variables…` : 'Reading the variables…'}
+        </p>
+      )}
+      {/* AFS-338: a value opened or an expression asked waits for the worker's answer (the
+          server's own answers at once). The status line keeps the page's only status role. */}
+      {!!s.scopes && s.asking > 0 && s.worker && (
+        <p className="muted small" data-debug-asking>
+          <span className="spinner" aria-hidden="true" /> Asking {s.worker}…
+        </p>
+      )}
       {s.scopes?.map((scope) => (
         <Items
           key={`${s.host}:${scope.id}`}

@@ -103,6 +103,13 @@ export interface Config {
    */
   defaultWorkerTags?: string[];
   queueWaitMinutes?: number;
+  /**
+   * AFS-338 (ADR-0041 §1.6, §4): whether the server runs jobs itself (AFS_BUILTIN_WORKER, default
+   * on; off: only remote workers do), and the built-in worker's tags (AFS_BUILTIN_WORKER_TAGS,
+   * default `server`).
+   */
+  builtInWorker?: boolean;
+  builtInWorkerTags?: string[];
 }
 
 export const LAST_RESORT_CONDITIONS = ['offline', 'busy', 'draining', 'update-needed'] as const;
@@ -352,6 +359,28 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (!/^\d+$/.test(queueWaitText) || queueWaitMinutes < 1 || queueWaitMinutes > 10_080)
     problems.push(`AFS_QUEUE_WAIT_MINUTES is "${queueWaitText}": minutes, from 1 to 10080`);
 
+  // AFS-338: the built-in worker's switch and its tags (ADR-0041 §1.6).
+  const builtInText = (text('AFS_BUILTIN_WORKER') ?? 'on').toLowerCase();
+  if (builtInText !== 'on' && builtInText !== 'off')
+    problems.push(`AFS_BUILTIN_WORKER is "${builtInText}": use on or off`);
+  const builtInTagsText = (text('AFS_BUILTIN_WORKER_TAGS') ?? 'server').toLowerCase();
+  const builtInWorkerTags = [
+    ...new Set(
+      builtInTagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (
+    !builtInWorkerTags.length ||
+    builtInWorkerTags.length > 16 ||
+    !builtInWorkerTags.every((t) => /^[a-z0-9][a-z0-9._:-]{0,39}$/.test(t))
+  )
+    problems.push(
+      `AFS_BUILTIN_WORKER_TAGS is "${builtInTagsText}": 1 to 16 lower-case tags, separated by commas`,
+    );
+
   if (problems.length) throw new ConfigError(problems);
   return {
     host,
@@ -398,6 +427,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     lastResortWaitMinutes,
     defaultWorkerTags,
     queueWaitMinutes,
+    builtInWorker: builtInText === 'on',
+    builtInWorkerTags,
   };
 }
 

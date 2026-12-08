@@ -32,6 +32,8 @@ export interface WorkerInfo {
   name: string;
   /** The server's own executor (`server`). */
   builtIn: boolean;
+  /** AFS-338: the built-in worker, turned off (AFS_BUILTIN_WORKER=off): it takes no job. */
+  off?: boolean;
   state: WorkerState;
   /** Asked to drain (it stays so until Resume), whatever else it is. */
   draining: boolean;
@@ -62,6 +64,60 @@ export interface WorkerInfo {
   /** How many images it holds; the list is on one worker's answer. */
   imageCount?: number;
   images?: WorkerImage[];
+  /** AFS-338: its spool and snapshot cache, as its last heartbeat said. */
+  health?: WorkerHealth;
+}
+
+/** AFS-338 (mock-up `worker`): what a remote worker says of its spool and snapshot cache. */
+export interface WorkerHealth {
+  /** Runs whose reports are not all sent yet (out of contact, or sending), and the spool's size. */
+  unsent: number;
+  spoolMb: number;
+  spoolMaxMb: number;
+  /** Repository snapshots kept by commit. */
+  cacheMb: number;
+  cacheMaxMb: number;
+}
+
+/**
+ * AFS-338 (ADR-0041 §1, mock-up `worker`): a run a worker holds or held, as its page lists it.
+ * Running now: `state` running (preparing until it started, paused, or out of contact). Recent
+ * jobs: how it ended, and whether the worker reported after the run was given up.
+ */
+export interface WorkerJobRow {
+  id: string;
+  number: number;
+  flow: string;
+  config?: string;
+  mode: string;
+  state: string;
+  /** Claimed, its snapshot and image being fetched: it has not started. */
+  preparing?: boolean;
+  /** A step-by-step or debug run paused at this step's title. */
+  pausedAt?: string;
+  debug?: boolean;
+  /** The worker fell silent with it: since when. */
+  outOfContactSince?: string;
+  claimedAt?: string;
+  startedAt?: string;
+  endedAt?: string;
+  /** How it ended, in the run's own words (failed, lost). */
+  error?: string;
+  /** It was lost, and the worker reported afterwards. */
+  lateReport?: boolean;
+  hosts?: number;
+  failedHosts?: number;
+}
+
+/** AFS-338: a worker's jobs: those it holds now, and the last ones it ended. */
+export interface WorkerJobs {
+  running: WorkerJobRow[];
+  recent: WorkerJobRow[];
+  /**
+   * The launch configurations that name it as a target; `only`: it is their one place (no other
+   * target, no last resort), so revoking or draining it leaves their runs waiting.
+   */
+  configs?: { id: string; name: string; project: string; only: boolean }[];
 }
 
 /** What a registration made: the worker, and the token shown this once. */

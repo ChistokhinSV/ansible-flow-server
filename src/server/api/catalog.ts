@@ -921,7 +921,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     configQuery: 'config',
     workspaceQuery: 'workspace',
   })(
-    "Runs, newest first; filters workspace (a key), project, flow, state, config (a launch configuration), by (who asked, a login), q (words in the flow's name or file, the configuration's name or a login; or a run number); `limit` and `before` (the last run's createdAt,number,id, or a time) for paging",
+    "Runs, newest first; filters workspace (a key), project, flow, state, config (a launch configuration), by (who asked, a login), worker (the id or name of the worker that took it), q (words in the flow's name or file, the configuration's name or a login; or a run number); `limit` and `before` (the last run's createdAt,number,id, or a time) for paging",
     list('Run'),
   ),
   'GET /api/v1/runs/:id': S(
@@ -1558,6 +1558,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     'server',
   )('One worker, with the images it holds', one('Worker')),
+  'GET /api/v1/admin/workers/:id/jobs': S(
+    'Workers',
+    'administrators',
+    'server',
+  )(
+    "A worker's jobs: `running`, the runs it holds now (preparing, paused, out of contact), and `recent`, the last 10 it ended, with how",
+    json(ANSWERS.workerJobs),
+  ),
   'PATCH /api/v1/admin/workers/:id': S(
     'Workers',
     'administrators',

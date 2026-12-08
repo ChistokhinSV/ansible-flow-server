@@ -242,6 +242,30 @@ const DEFS: Def[] = [
     default: '60',
     field: 'queueWaitMinutes',
   },
+  // AFS-338 (ADR-0041 §1.6): the server's own worker.
+  {
+    name: 'AFS_BUILTIN_WORKER',
+    label: 'Built-in worker',
+    group: 'Workers and queue',
+    help: 'off: the server runs no job itself, and only remote workers run them.',
+    kind: 'now',
+    type: 'choice',
+    choices: ['on', 'off'],
+    default: 'on',
+    get: (c) => (c.builtInWorker === false ? 'off' : 'on'),
+    set: fields('builtInWorker'),
+  },
+  {
+    name: 'AFS_BUILTIN_WORKER_TAGS',
+    label: 'Built-in worker tags',
+    group: 'Workers and queue',
+    help: 'The tags of the server’s own worker: runs aimed at workers with these tags may run here.',
+    kind: 'now',
+    type: 'list',
+    default: 'server',
+    get: (c) => c.builtInWorkerTags?.join(','),
+    set: fields('builtInWorkerTags'),
+  },
   // Retention
   {
     name: 'AFS_RUNS_KEEP_DAYS',

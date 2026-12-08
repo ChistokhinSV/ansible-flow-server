@@ -366,6 +366,13 @@ export async function startServer(
         get runTimeoutMinutes() {
           return config.runTimeoutMinutes;
         },
+        // AFS-338: the built-in worker's switch and tags (ADR-0041 §1.6).
+        get builtInWorker() {
+          return config.builtInWorker;
+        },
+        get builtInTags() {
+          return config.builtInWorkerTags;
+        },
       },
     );
     // AFS-328: the workers; the built-in one has AFS_MAX_RUNS slots. AFS-330: read where used, so
@@ -376,6 +383,8 @@ export async function startServer(
         return config.maxRuns;
       },
       runTimeoutMinutes: () => config.runTimeoutMinutes,
+      builtInTags: () => config.builtInWorkerTags ?? ['server'],
+      builtInOff: () => config.builtInWorker === false,
       // AFS-331 (ADR-0041 §1.4): a pinned worker may trust the certificate in use, and the one
       // before it for 7 days after a switch, so a renewal does not cut it off.
       fingerprints: () => {
@@ -446,6 +455,14 @@ export async function startServer(
       stream.runEnded(id);
     };
     runs.onStarted = (id) => stream.runStarted(id);
+    // AFS-338: a paused run stopped because its worker restarted says why, and its page ends.
+    runs.onPausedStopped = (id, why) => {
+      void appendFile(outputFileOf(config.dataDir, id), `${why}${NL}`, { mode: 0o600 }).catch(
+        () => {},
+      );
+      hub.publish(id, { kind: 'output', text: `${why}${NL}` });
+      hub.ended(id);
+    };
     // AFS-332 (ADR-0041 §3): a run out of contact or lost with its worker says so in its output,
     // and who launched it and the flow's operators are told it is out of contact, once.
     const said = (id: string, text: string) => {

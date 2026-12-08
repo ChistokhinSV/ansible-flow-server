@@ -75,6 +75,13 @@ export interface JobLink {
   /** AFS-177: a step-by-step run's pause (null: going on), with the view so far. */
   paused(title: string | null, after: boolean, view?: RunView): void;
   keepControl(control: StepRecord['control']): Promise<void>;
+  /**
+   * AFS-338: on a remote worker, whether it is out of contact with the server now (a pause that
+   * times out then is said so); absent on the server.
+   */
+  outOfContact?(): boolean;
+  /** AFS-338: the remote worker's name, as its runs' words say it. */
+  readonly workerName?: string;
   /** Who asked the run to stop, by name; undefined: nobody. */
   stoppedBy(): Promise<string | undefined>;
   /** A person's name by their login. */

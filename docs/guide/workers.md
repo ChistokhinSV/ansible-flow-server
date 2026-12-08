@@ -7,8 +7,15 @@ on another machine, close to the devices it runs against. It has no database, no
 listening port: it opens every connection to the server over HTTPS, so a worker behind NAT or a
 firewall that allows only outgoing HTTPS works.
 
-The server's own executor is the **built-in worker** `server`. It is always listed first, always
-online, and has `AFS_MAX_RUNS` slots. A server with no other worker behaves as before.
+The server's own executor is the **built-in worker** `server`. It is always listed first, has
+`AFS_MAX_RUNS` slots and the tags of `AFS_BUILTIN_WORKER_TAGS` (default `server`). A server with no
+other worker behaves as before.
+
+**Built-in worker** (`AFS_BUILTIN_WORKER`, `on` or `off`) turns it off: then the server runs no job
+itself and only remote workers do. It is shown as **turned off**, it ends the runs it has, and runs
+aimed at it wait in the queue (it says the worker "is turned off") or move to their fallbacks as for an offline
+worker. **Turn off** and **Turn on** on its page set the same setting as
+[Settings](configuration.md); when the environment sets it, the page says so and changes nothing.
 
 Launch configurations name the workers and tags their runs go to (see
 [Where runs go](runs.md#where-runs-go)). Step-by-step and debug runs go there too (see
@@ -57,19 +64,34 @@ docker run -d --name afs-worker --restart unless-stopped   -v /var/run/docker.so
 
 **A worker's page** (click its name) shows its state, its details (tags, workspaces, slots in use,
 version, engine, the address it calls from, last heartbeat, when it was registered and by whom,
-when its token was made, free disk) and the images it holds. Its buttons:
+when its token was made, free disk, its unsent reports and spool, and the launch configurations
+that name it) and the images it holds, with its snapshot cache. It also lists:
 
-| Button        | When                        | What                                                                     |
-| ------------- | --------------------------- | ------------------------------------------------------------------------ |
-| Edit…         | not revoked                 | Change its name, tags, workspaces and slots                              |
-| New token     | waiting to start            | A new registration token, in the command, shown once; the old one stops  |
-| Drain, Resume | started                     | Take no new job and end the ones it has; Resume takes jobs again         |
-| Rotate token  | started                     | A new worker token with its next heartbeat; the old one works 10 minutes |
-| Revoke…       | started                     | Asks first and names the runs the worker holds; its token stops at once  |
-| Remove        | waiting, drained or revoked | Takes it off the list (asks first); its runs keep its name               |
+- **Running now:** the runs it holds, each with where it is (preparing, its hosts, paused at a
+  step, out of contact since a time) and **Stop**, which asks first as Stop on the run's page does.
+  A remote worker stops the run when the request reaches it. A worker holds no job waiting: it
+  takes one only with a free slot.
+- **Recent jobs:** the last 10 runs it ended, how they ended, and whether it reported after a run
+  was lost.
 
-The built-in worker's page says what it is and offers no button: its slots are `AFS_MAX_RUNS`
-([Settings](configuration.md)).
+The images are the ones the worker's engine holds, sent with a heartbeat at most once a minute.
+
+Its buttons:
+
+| Button        | When                        | What                                                                                                                |
+| ------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Edit…         | not revoked                 | Change its name, tags, workspaces and slots                                                                         |
+| New token     | waiting to start            | A new registration token, in the command, shown once; the old one stops                                             |
+| Drain, Resume | started                     | Take no new job and end the ones it has; Resume takes jobs again                                                    |
+| Rotate token  | started                     | A new worker token with its next heartbeat; the old one works 10 minutes                                            |
+| Revoke…       | started                     | Asks first: the runs it started become lost, those it had not started go back to the queue; its token stops at once |
+| Remove        | waiting, drained or revoked | Takes it off the list (asks first); its runs keep its name                                                          |
+
+**Drain** and **Revoke…** first name the launch configurations whose only place is this worker
+(no other target and no last resort): their runs would wait until it is back.
+
+The built-in worker's page says what it is, with **Turn off** or **Turn on**: its slots are
+`AFS_MAX_RUNS` and its tags `AFS_BUILTIN_WORKER_TAGS` ([Settings](configuration.md)).
 
 ## Register a worker through the API
 
@@ -150,6 +172,22 @@ fingerprint of the certificate in use, and the one before it for 7 days after a 
 keeps them. A worker pinned to a self-signed certificate that is replaced cannot reach the server
 until it is given the new fingerprint.
 
+**A pinned worker offline through a whole certificate change.** A worker that trusts the server
+only by `AFS_SERVER_FINGERPRINT` and does not heartbeat in the 7 days after the certificate changes
+never learns the new fingerprint, and is refused at its next start (its log says the certificate
+did not match). To bring it back, either:
+
+- give it the new fingerprint: set `AFS_SERVER_FINGERPRINT` to the one the Server certificate page
+  shows now and start the worker again. Its token and its name stay as they were; or
+- trust an authority instead: put the CA that signs the server's certificate in a PEM file, mount
+  it, set `AFS_CA_FILE` to it and start the worker again. Later changes signed by that CA need
+  nothing more; or
+- register it anew: on its page, **Revoke…** it (its started runs become lost) and register a
+  worker of the same machine, with the command the Register dialog shows now.
+
+Its runs out of contact meanwhile stay out of contact until their contact limit, as for any worker
+that cannot reach the server.
+
 ### When the server cannot be reached
 
 - Jobs that started go on to their end; the worker takes no new job.
@@ -176,6 +214,12 @@ until it is given the new fingerprint.
 - A step-by-step or debug run paused on a worker that falls silent is out of contact like any other
   run. Given up on or lost, it is no longer paused: its page says before (or after) which step it
   waited, so no host was in a step then.
+- A worker that restarts holds no paused run any more: at its first heartbeat, its runs paused
+  there are stopped at once ("Stopped: the worker dc-east-1 restarted while the run was paused
+  before Apply config"), as the server's own are after a restart, instead of waiting out the
+  contact limit.
+- A pause that times out while the worker cannot reach the server says so: "Stopped by the step
+  timeout on dc-east-1 while out of contact".
 
 ## Debug runs and the launch dialog on a worker
 
@@ -195,8 +239,11 @@ until it is given the new fingerprint.
   would go: on a worker of its first target that has one online, the server itself when that is the
   built-in worker. The worker gets the commit's files and only what the inventory needs of the
   credentials (a registry sign-in, a dynamic source's variables), once per question; secret inputs
-  are not sent. The dialog says which worker read the hosts, and waits up to 30 seconds for it.
-  When none of the targets has a worker online, the dialog says so.
+  are not sent. While it waits (up to 30 seconds) the dialog says which worker it asks ("Asking
+  dc-east-1 to read the inventory…"), and then which worker read the hosts. When none of the
+  targets has a worker online, the dialog says so.
+- The debugger's **Variables** shows a turning mark and "Asking dc-east-1…" while a question to a
+  paused run on a worker waits for its answer.
 
 ## Worker tokens
 

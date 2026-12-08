@@ -323,6 +323,9 @@ export function registerLaunch(
       : undefined;
     const files =
       project && !config.commit && !config.gitRef ? await flowFiles(project.id) : undefined;
+    const where = project
+      ? await deps.queue?.whereNow(config.id, project.workspace).catch(() => undefined)
+      : undefined;
     return {
       ...config,
       ...(lastRun ? { lastRun } : {}),
@@ -339,6 +342,8 @@ export function registerLaunch(
       ...(files && !files.has(config.flowFile)
         ? { flowGone: `There is no flow ${config.flowFile} on the project's branch` }
         : {}),
+      // AFS-338 (ADR-0041 §2): where its runs go now, with its targets' workers as they stand.
+      ...(where ? { where } : {}),
     };
   });
 

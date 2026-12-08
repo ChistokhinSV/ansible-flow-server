@@ -887,6 +887,8 @@ export interface WorkerTable {
   disk_free_mb: number | null;
   /** The images it holds ([{name, digest}], at most 200), as JSON. */
   images_json: string | null;
+  /** AFS-338: its spool and snapshot cache as it last said (WorkerHealth), as JSON. */
+  health_json: string | null;
   /** When administrators were told it went offline (once per outage). */
   offline_told_at: IsoTime | null;
   created_by: string | null;

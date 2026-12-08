@@ -269,6 +269,23 @@ for (const [name, config] of databases) {
       expect((await registry.get(id, later(46_000)))?.state).toBe('offline');
     });
 
+    it('keeps the unsent reports and caches a heartbeat says, and lists a worker’s jobs to administrators', async () => {
+      const { id, token } = await started('dc-health-1');
+      const health = { unsent: 2, spoolMb: 12, spoolMaxMb: 1024, cacheMb: 40, cacheMaxMb: 2048 };
+      // The first heartbeat after a start says so; without a queue nothing more is to do.
+      expect((await heartbeat(token, { free: 2, health, restarted: true })).statusCode).toBe(200);
+      const one = (await call('GET', `/api/v1/admin/workers/${id}`, admin)).json() as WorkerInfo;
+      expect(one.health).toEqual(health);
+      // Kept until the next heartbeat that says it: one without leaves it.
+      await heartbeat(token, { free: 2 });
+      expect((await registry.get(id))?.health).toEqual(health);
+      const jobs = await call('GET', `/api/v1/admin/workers/${id}/jobs`, admin);
+      expect(jobs.statusCode, jobs.body).toBe(200);
+      expect(jobs.json()).toEqual({ running: [], recent: [] });
+      expect((await call('GET', `/api/v1/admin/workers/${id}/jobs`, member)).statusCode).toBe(403);
+      expect((await call('GET', '/api/v1/admin/workers/nobody/jobs', admin)).statusCode).toBe(404);
+    });
+
     it('drains (drained once it holds nothing), resumes, and lowers slots without stopping jobs', async () => {
       const { id, token } = await started('dc-south-1', 2);
       await heartbeat(token, { free: 1 });

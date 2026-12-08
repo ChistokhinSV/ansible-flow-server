@@ -34,7 +34,14 @@ import { noHostWhy } from './noHost';
 import { Link, navigate, useUnsaved } from './router';
 import { ModeBadge, OlderRuns, RunList, RunWords, useRunPages } from './runs';
 import { SchedulesSection } from './schedules';
-import { draftsOf, inputsOf, TargetsEditor, useTargetChoices, WhereWords } from './targets';
+import {
+  draftsOf,
+  inputsOf,
+  TargetsEditor,
+  useTargetChoices,
+  WhereNowWords,
+  WhereWords,
+} from './targets';
 import {
   ago,
   Breadcrumb,
@@ -622,12 +629,18 @@ function LimitWarning({ limited }: { limited: NonNullable<FactsReply['limited']>
 }
 
 /** AFS-67: the hosts as the inventory has them, read in the launch's image. */
-function InventoryHosts({ hosts }: { hosts: HostsState }) {
+function InventoryHosts({ hosts, reader }: { hosts: HostsState; reader?: string | undefined }) {
   return (
     <>
       <h3>Hosts in the inventory</h3>
       {hosts === 'reading' ? (
-        <p className="muted">Reading the inventory in the launch's image…</p>
+        // AFS-338: read on a remote worker, it says which, since that takes a moment longer.
+        <p className="muted" role="status" data-reading-on={reader ?? ''}>
+          <span className="spinner" aria-hidden="true" />{' '}
+          {reader
+            ? `Asking ${reader} to read the inventory in the launch's image…`
+            : "Reading the inventory in the launch's image…"}
+        </p>
       ) : 'error' in hosts ? (
         <p className="error-text">{hosts.error}</p>
       ) : hosts.facts ? (
@@ -680,12 +693,15 @@ function WouldRun({
   form,
   hosts,
   names,
+  reader,
 }: {
   launch: PreparedLaunch;
   form: LaunchForm;
   hosts?: HostsState;
   /** AFS-147: the credentials by name. */
   names?: string[];
+  /** AFS-338: the remote worker the inventory is read on (none: the server). */
+  reader?: string | undefined;
 }) {
   const shown = Object.entries(launch.inputs);
   // AFS-140: the answer comes below the form: it is brought into view.
@@ -729,7 +745,7 @@ function WouldRun({
         <dt>Credentials</dt>
         <dd>{launch.credentials.length ? (names ?? launch.credentials).join(', ') : 'none'}</dd>
       </dl>
-      {hosts && <InventoryHosts hosts={hosts} />}
+      {hosts && <InventoryHosts hosts={hosts} reader={reader} />}
       {shown.length > 0 && (
         <>
           <h3>Inputs, as the flow gets them</h3>
@@ -841,11 +857,17 @@ function WillRun({
         <dt>Credentials</dt>
         <dd>{credentials.length ? credentials.join(', ') : 'none'}</dd>
         {/* AFS-337 (ADR-0041 §2): the launch form says where the run will go. */}
-        {(c.targets?.length || c.lastResort === 'none') && (
+        {/* AFS-338: with its targets' workers as they stand now; said also when the main
+            target has no worker online, targets or not. */}
+        {(c.targets?.length || c.lastResort === 'none' || c.where?.states[0]?.online === 0) && (
           <>
             <dt>Where</dt>
             <dd data-will-where>
-              <WhereWords targets={c.targets} noLastResort={c.lastResort === 'none'} />
+              {c.where ? (
+                <WhereNowWords where={c.where} />
+              ) : (
+                <WhereWords targets={c.targets} noLastResort={c.lastResort === 'none'} />
+              )}
             </dd>
           </>
         )}
@@ -2020,6 +2042,7 @@ export function LaunchConfigPage({
               launch={result.launch}
               form={result.form}
               hosts={hosts}
+              reader={c.where?.reader}
               {...(c.credentialNames ? { names: c.credentialNames } : {})}
             />
           )}

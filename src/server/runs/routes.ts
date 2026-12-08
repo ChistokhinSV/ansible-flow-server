@@ -444,6 +444,7 @@ export function registerRuns(
       state?: RunState | 'rejected' | 'paused' | 'going' | 'out-of-contact';
       config?: string;
       by?: string;
+      worker?: string;
       q?: string;
       limit?: number;
       before?: string;
@@ -471,6 +472,8 @@ export function registerRuns(
             config: text(64, 1),
             // A login: the runs that person asked for.
             by: text(200, 1),
+            // AFS-338: a worker's id or name: the runs it took.
+            worker: text(63, 1),
             // AFS-147: words in the flow's name or file, the configuration's, or a login; or #number.
             q: text(200),
             limit: { type: 'integer', minimum: 1, maximum: 200 },

@@ -3,6 +3,7 @@
 //   GET    /api/v1/admin/workers                     every worker, the built-in one first
 //   POST   /api/v1/admin/workers                     register one: {worker, registration}
 //   GET    /api/v1/admin/workers/:id                 one, with the images it holds
+//   GET    /api/v1/admin/workers/:id/jobs            AFS-338: the runs it holds now, and its last ones
 //   PATCH  /api/v1/admin/workers/:id                 name, tags, workspaces, slots
 //   DELETE /api/v1/admin/workers/:id                 remove a revoked or drained one
 //   POST   /api/v1/admin/workers/:id/registration    a new registration for one waiting to start
@@ -131,6 +132,19 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
     async (request, reply) => {
       if (!administrator(request, reply)) return reply;
       return (await registry.get(request.params.id)) ?? missing(reply);
+    },
+  );
+
+  // AFS-338: what the worker's page lists: its runs now (Stop is the run's own), its last ones.
+  app.get<{ Params: { id: string } }>(
+    '/api/v1/admin/workers/:id/jobs',
+    { schema: ID },
+    async (request, reply) => {
+      if (!administrator(request, reply)) return reply;
+      const jobs = await registry.jobs(request.params.id);
+      if (!jobs) return missing(reply);
+      const configs = await deps.queue?.configsNaming(request.params.id);
+      return { ...jobs, ...(configs ? { configs } : {}) };
     },
   );
 
@@ -364,7 +378,20 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
                 properties: { name: text(300, 1), digest: text(100) },
               },
             },
+            // AFS-338: its spool and snapshot cache, in whole megabytes.
+            health: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                unsent: { type: 'integer', minimum: 0 },
+                spoolMb: { type: 'integer', minimum: 0 },
+                spoolMaxMb: { type: 'integer', minimum: 0 },
+                cacheMb: { type: 'integer', minimum: 0 },
+                cacheMaxMb: { type: 'integer', minimum: 0 },
+              },
+            },
             diskFreeMb: { type: 'integer', minimum: 0 },
+            restarted: { type: 'boolean' },
             version: text(64),
             engine: text(100),
             os: text(100),
@@ -379,6 +406,13 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
       const auth = token ? await registry.authenticate(token) : undefined;
       if (!auth) return refused(reply, address, 'The worker token is not valid, or was revoked');
       const { answer, rotated } = await registry.heartbeat(auth, request.body, request.ip);
+      // AFS-338: a worker that started again holds none of the paused runs it had: they stop.
+      if (request.body.restarted)
+        await deps.queue?.stopPausedOf(
+          auth.row.id,
+          auth.row.name,
+          (request.body.jobs ?? []).map((j) => j.id),
+        );
       // The schedule's rotation has no person behind it; one an administrator asked for was
       // recorded when asked.
       if (rotated === 'schedule')
