@@ -1167,6 +1167,22 @@ function StartPanel({
  * AFS-59: the project's branches with their newest commit; who may push makes and deletes them,
  * administrators choose the one that runs.
  */
+/**
+ * AFS-357 R1E2-10: what is wrong with a new branch's name, said while it is typed (as the other
+ * forms say it): a name git refuses, or one taken. Nothing for an empty field.
+ */
+export function branchNameProblem(
+  typed: string,
+  branches: readonly { name: string }[],
+): { problem?: string } {
+  const name = typed.trim();
+  if (!name) return {};
+  const why =
+    refProblem(name) ??
+    (branches.some((b) => b.name === name) ? `There is a branch ${name} already` : undefined);
+  return why ? { problem: why } : {};
+}
+
 function BranchesPanel({
   project,
   branches,
@@ -1327,6 +1343,8 @@ function BranchesPanel({
             label="Name"
             value={input.name}
             onChange={(e) => setInput({ ...input, name: e.target.value })}
+            // AFS-357 R1E2-10: a name git refuses, or one taken, said while it is typed.
+            {...branchNameProblem(input.name, branches)}
             required
             autoFocus
             placeholder="feature/ntp-servers"
