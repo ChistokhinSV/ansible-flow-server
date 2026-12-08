@@ -52,6 +52,8 @@ import { registerQueue } from './runs/queueRoutes';
 import { registerRelaunch } from './runs/relaunch';
 import { registerRuns } from './runs/routes';
 import { registerStepping, type Stepper } from './runs/stepping';
+import { NO_QUEUE, ScenarioChecks } from './scenarios/checks';
+import { registerScenarios } from './scenarios/routes';
 import { registerSchedules } from './schedules/routes';
 import type { Schedules } from './schedules/schedules';
 import { registerSearch } from './search/routes';
@@ -127,6 +129,8 @@ export interface AppDeps {
   workers?: WorkerRegistry;
   /** AFS-331: the job protocol for remote workers; without it they are given no job. */
   workerJobs?: WorkerJobs;
+  /** AFS-45: scenario checks (serve.ts's, which check on push); without them, ones that do not. */
+  scenarios?: ScenarioChecks;
   /**
    * AFS-200: the settings saved in the pages, and their page. Settings that change at once are
    * read from `deps` where they are used (serve.ts gives getters), never copied here.
@@ -215,6 +219,24 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     // commit; the launch form's origins of the inputs read them too. AFS-246: and the flow's
     // repository findings (a network module on hosts the inventory reaches locally).
     const vars = new VarIndexes(deps.projects.git);
+    // AFS-45: scenario checks; without serve.ts's (tests), ones that read and simulate, and queue
+    // their job only where there is a queue.
+    const scenarios =
+      deps.scenarios ??
+      new ScenarioChecks({
+        db: deps.database.db,
+        git: deps.projects.git,
+        queue: deps.runs ?? NO_QUEUE,
+        log: deps.log,
+        defaultImage: async () =>
+          (
+            await serverDefault(
+              deps.database.db,
+              deps.environments?.configuredImage ?? DEFAULT_EE_IMAGE,
+            )
+          ).image,
+        onPush: () => false,
+      });
     registerProjects(app, {
       db: deps.database.db,
       ...deps.projects,
@@ -230,6 +252,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerInventory(app, { db: deps.database.db, ...deps.projects });
     // AFS-123: the project's history: its commits, one commit's files, a flow at a commit.
     registerHistory(app, { db: deps.database.db, git: deps.projects.git });
+    // AFS-45: a flow's scenario checks, per commit; a check asked for by hand.
+    registerScenarios(app, { db: deps.database.db, git: deps.projects.git, scenarios });
     // AFS-79: the flow library: library projects' subflows, offered to every project.
     registerLibrary(app, { db: deps.database.db, git: deps.projects.git, library });
     // AFS-76: flows edited in the pages, together.
@@ -267,6 +291,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(deps.runs ? { queue: deps.runs } : {}),
       ...(deps.dev ? { dev: deps.dev } : {}),
       ...(deps.inventory ? { inventory: deps.inventory } : {}),
+      scenarios,
       get stepTimeoutMinutes() {
         return deps.stepTimeoutMinutes;
       },
@@ -279,6 +304,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         git: deps.projects.git,
         sync: deps.projects.sync,
         queue: deps.runs,
+        scenarios,
         get stepTimeoutMinutes() {
           return deps.stepTimeoutMinutes;
         },
@@ -315,6 +341,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       vars,
       ...(deps.runs ? { queue: deps.runs } : {}),
       ...(deps.hub ? { hub: deps.hub } : {}),
+      scenarios,
     });
   }
 

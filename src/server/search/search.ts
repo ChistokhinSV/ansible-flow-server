@@ -208,6 +208,7 @@ export async function search(
         .execute()
     : db
         .selectFrom('run')
+        .where('kind', '=', 'flow')
         .select([
           'id',
           'number',

@@ -8,7 +8,8 @@
 //   - the server's: projects, launch configurations, check and launch, runs (status, output, stop,
 //     list, run again: all hosts or the ones that did not go well, AFS-240), approvals (list; decide only with a token that allows it), step-by-step runs
 //     (run_launch's step; run_step only with a token that allows run control, AFS-177), and the
-//     inbox: what needs the token's owner now (AFS-276).
+//     inbox: what needs the token's owner now (AFS-276), and a flow's scenario checks (AFS-45:
+//     read; a check asked only with a token that allows run control).
 // The server's tools call the server's own API in-process with the caller's token: the same access
 // checks, the same limits of a token made for one workspace, the same audit entries (source mcp).
 import { runTool } from '@ansible-flow/core/ai/handlers';
@@ -39,6 +40,7 @@ run_relaunch runs a run again: the same commit, inputs and credentials, all its 
 A run launched with step: true pauses before each step until someone says Step, Continue or Stop on its page; run_step says it for an agent, and run_inspect reads a paused debug run's variables and evaluates expressions there, only with a token made to allow run control and when the user has told you to.
 A run of a flow with approvals waits at each until a person decides (approval_list). Approvals stay with people: approval_decide works only with a token made to allow it, and only for someone allowed to decide.
 inventory lists a project's inventory as its files have it (read-only: inventories change in git).
+scenarios says how a flow's scenario tests went at a commit (passed in Ansible, failed, simulated only, not checked) and each scenario's hosts; with history, the verdict of each commit that changed the flow or its scenarios. check: true asks for a check now, only with a token made to allow run control and when the user has told you to.
 inbox says what needs the token's owner now: approvals they may decide, their paused and failed runs, their unsaved drafts, each with its link and what they may do.
 You act as the token's owner: you see and do only what they may.`;
 
@@ -283,6 +285,28 @@ export const SERVER_TOOLS: ServerTool[] = [
   },
   // AFS-225 (ADR-0040 §1): the designer's inventory tool, list only.
   INVENTORY_TOOL,
+  // AFS-45 (ADR-0041 §6): a flow's scenario checks on the server.
+  {
+    name: 'scenarios',
+    title: 'Scenario checks',
+    description:
+      "How a flow's scenario tests went at a commit (the project's branch by default): the verdict (passed in Ansible, failed, simulated only, not checked yet) and per scenario where each host had to end and where it ended. history: true lists the commits that changed the flow or its scenarios, each with its verdict. check: true checks them now (simulated at once, verified in Ansible by a worker), only with a token that allows run control",
+    readOnly: true,
+    inputSchema: object(
+      {
+        flow: str('The flow: <workspace>/<project>/<file>, as flow_list shows it'),
+        commit: str('A commit, 7 to 40 hex digits; by default the newest of the branch'),
+        branch: str("A branch; by default the project's"),
+        history: { type: 'boolean', description: 'The verdict of each commit of the flow' },
+        check: {
+          type: 'boolean',
+          description:
+            'Check the scenarios now (a token that allows run control, operator on the flow)',
+        },
+      },
+      ['flow'],
+    ),
+  },
   // AFS-276 (ADR-0040 §6): GET /api/v1/inbox, in words a model can act on.
   {
     name: 'inbox',
@@ -849,6 +873,40 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         return { text: JSON.stringify(r.json) };
       },
       // AFS-276: the inbox, as GET /api/v1/inbox answers it for the token: the same scoping.
+      scenarios: async ({ flow, commit, branch, history, check }) => {
+        const parts = String(flow ?? '').split('/');
+        const path = parts.slice(2).join('/');
+        const id = parts.length >= 3 ? await projectId(`${parts[0]}/${parts[1]}`) : undefined;
+        if (!id || !path)
+          return {
+            text: `No flow ${String(flow)}: name a flow as <workspace>/<project>/<file>, as flow_list shows them`,
+            isError: true,
+          };
+        const at = {
+          ...(typeof commit === 'string' && commit ? { commit } : {}),
+          ...(typeof branch === 'string' && branch ? { branch } : {}),
+        };
+        if (check === true) {
+          if (!token?.mcpRunControl)
+            return {
+              text: 'This token may not check scenarios: ask the user to press Run scenarios on the flow page, or to make a token that allows agents to drive runs.',
+              isError: true,
+            };
+          const r = await api(authorization, 'POST', `/api/v1/projects/${id}/scenarios/checks`, {
+            path,
+            ...at,
+          });
+          if (r.status !== 201) return refused(r);
+          return json(r.json);
+        }
+        const query = new URLSearchParams({ path, ...(history === true ? {} : at) });
+        if (history === true && at.branch) query.set('branch', at.branch);
+        const r = await get(
+          `/api/v1/projects/${id}/scenarios${history === true ? '/history' : ''}?${query}`,
+        );
+        if (r.status !== 200) return refused(r);
+        return json(r.json);
+      },
       inventory: async (input) => {
         const id = await projectId(String(input.project ?? ''));
         if (!id) return { text: `No project ${input.project}`, isError: true };

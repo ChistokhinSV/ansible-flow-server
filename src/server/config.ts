@@ -110,6 +110,13 @@ export interface Config {
    */
   builtInWorker?: boolean;
   builtInWorkerTags?: string[];
+  /**
+   * AFS-45 (ADR-0041 §4, §5): whether each new commit of a project's branch checks the scenarios
+   * of its flows (AFS_SCENARIOS_ON_PUSH, default on), and the tags of the workers scenario checks
+   * run on (AFS_SCENARIO_WORKER_TAGS, default `server`).
+   */
+  scenariosOnPush?: boolean;
+  scenarioWorkerTags?: string[];
 }
 
 export const LAST_RESORT_CONDITIONS = ['offline', 'busy', 'draining', 'update-needed'] as const;
@@ -381,6 +388,28 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       `AFS_BUILTIN_WORKER_TAGS is "${builtInTagsText}": 1 to 16 lower-case tags, separated by commas`,
     );
 
+  // AFS-45: scenario checks on push, and where they run (ADR-0041 §5).
+  const onPushText = (text('AFS_SCENARIOS_ON_PUSH') ?? 'on').toLowerCase();
+  if (onPushText !== 'on' && onPushText !== 'off')
+    problems.push(`AFS_SCENARIOS_ON_PUSH is "${onPushText}": use on or off`);
+  const scenarioTagsText = (text('AFS_SCENARIO_WORKER_TAGS') ?? 'server').toLowerCase();
+  const scenarioWorkerTags = [
+    ...new Set(
+      scenarioTagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (
+    !scenarioWorkerTags.length ||
+    scenarioWorkerTags.length > 16 ||
+    !scenarioWorkerTags.every((t) => /^[a-z0-9][a-z0-9._:-]{0,39}$/.test(t))
+  )
+    problems.push(
+      `AFS_SCENARIO_WORKER_TAGS is "${scenarioTagsText}": 1 to 16 lower-case tags, separated by commas`,
+    );
+
   if (problems.length) throw new ConfigError(problems);
   return {
     host,
@@ -429,6 +458,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     queueWaitMinutes,
     builtInWorker: builtInText === 'on',
     builtInWorkerTags,
+    scenariosOnPush: onPushText === 'on',
+    scenarioWorkerTags,
   };
 }
 

@@ -64,6 +64,8 @@ export function imagesOf(listing: string): WorkerImage[] {
 export interface AgentOptions {
   /** Tests: what runs the flow (the executor's runner). */
   runner?: ExecutorOptions['runner'];
+  /** Tests: what runs a scenario check's scenarios (the executor's scenarioRunner). */
+  scenarioRunner?: ExecutorOptions['scenarioRunner'];
   /** Tests: how a launch's inventory is read (a container engine's probe otherwise). */
   probe?: (q: InventoryQuestion, source: ProbeSource) => Promise<InventoryAnswer>;
   /** Tests: the images the engine holds (read with `<engine> images` otherwise). */
@@ -191,6 +193,7 @@ export class WorkerAgent {
         },
         timeoutMs: 120 * 60_000,
         ...(this.options.runner ? { runner: this.options.runner } : {}),
+        ...(this.options.scenarioRunner ? { scenarioRunner: this.options.scenarioRunner } : {}),
         // AFS-333: the launch dialog's inventory, read here with what the server gives.
         probeSource: this.probeSource(),
       },

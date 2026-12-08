@@ -9,6 +9,62 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-45 (ADR-0041 §5): scenario checks of a flow at a commit: the simulation's results, the
+  // Ansible job's (a run of kind `scenarios`) as each scenario ends, the scenario key a later
+  // commit reuses the verdict by, the image, and why it ran. A launch configuration may refuse
+  // real runs whose commit's scenarios did not pass in Ansible; a workspace may make that the
+  // default for new configurations. Numbered before 0050 and 0051, which were merged first: the
+  // migrator applies a change a database lacks even when later ones ran (`allowUnorderedMigrations`).
+  '0049_scenario_check': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('scenario_check')
+        .addColumn('id', 'text', (c) => c.primaryKey())
+        .addColumn('project_id', 'text', (c) => c.notNull())
+        .addColumn('commit_id', 'text', (c) => c.notNull())
+        .addColumn('git_ref', 'text')
+        .addColumn('flow_file', 'text', (c) => c.notNull())
+        .addColumn('scenario_key', 'text', (c) => c.notNull())
+        .addColumn('state', 'text', (c) => c.notNull())
+        .addColumn('total', 'integer', (c) => c.notNull().defaultTo(0))
+        .addColumn('simulated_json', 'text')
+        .addColumn('results_json', 'text')
+        .addColumn('job_id', 'text')
+        .addColumn('image', 'text')
+        .addColumn('same_as', 'text')
+        .addColumn('reason', 'text', (c) => c.notNull())
+        .addColumn('requested_by', 'text')
+        .addColumn('requested_login', 'text')
+        .addColumn('error', 'text')
+        .addColumn('created_at', 'text', (c) => c.notNull())
+        .addColumn('updated_at', 'text', (c) => c.notNull())
+        .addColumn('ended_at', 'text')
+        .execute();
+      await db.schema
+        .createIndex('scenario_check_flow')
+        .on('scenario_check')
+        .columns(['project_id', 'flow_file', 'commit_id', 'created_at'])
+        .execute();
+      await db.schema
+        .createIndex('scenario_check_key')
+        .on('scenario_check')
+        .columns(['scenario_key', 'state'])
+        .execute();
+      await db.schema
+        .createIndex('scenario_check_job')
+        .on('scenario_check')
+        .columns(['job_id'])
+        .execute();
+      await db.schema
+        .alterTable('launch_config')
+        .addColumn('require_scenarios', 'integer', (c) => c.notNull().defaultTo(0))
+        .execute();
+      await db.schema
+        .alterTable('workspace')
+        .addColumn('require_scenarios', 'integer', (c) => c.notNull().defaultTo(0))
+        .execute();
+    },
+  },
   // AFS-338 (ADR-0041 §1.7, mock-up `worker`): what a worker says of its spool (reports waiting
   // to be sent, and its room) and of its snapshot cache, with each heartbeat, as JSON.
   '0051_worker_health': {
@@ -1239,19 +1295,25 @@ const MIGRATIONS: Record<string, Migration> = {
 };
 
 const provider: MigrationProvider = { getMigrations: async () => MIGRATIONS };
+/**
+ * AFS-45: changes were merged out of their numbers' order (0049 after 0050 and 0051), so a
+ * database may lack a change numbered before ones it has: it is applied all the same. Without
+ * this the migrator refuses such a database as "corrupted".
+ */
+const ORDER = { allowUnorderedMigrations: true } as const;
 
 /** The names of the changes this server knows, in order. */
 export const migrationNames = (): string[] => Object.keys(MIGRATIONS).sort();
 
 /** AFS-37: the changes a database has, in order (a backup says which schema its rows are of). */
 export async function appliedMigrations(db: Kysely<unknown>): Promise<string[]> {
-  const known = await new Migrator({ db, provider }).getMigrations();
+  const known = await new Migrator({ db, provider, ...ORDER }).getMigrations();
   return known.filter((m) => m.executedAt).map((m) => m.name);
 }
 
 /** AFS-37: brings a new database up to one change (a restore loads rows of that schema). */
 export async function migrateTo(db: Kysely<unknown>, name: string): Promise<void> {
-  const { error, results } = await new Migrator({ db, provider }).migrateTo(name);
+  const { error, results } = await new Migrator({ db, provider, ...ORDER }).migrateTo(name);
   const failed = results?.find((r) => r.status === 'Error');
   if (error || failed)
     throw new Error(
@@ -1265,7 +1327,7 @@ export async function migrateTo(db: Kysely<unknown>, name: string): Promise<void
  * this server does not know: it was last used by a newer server.
  */
 export async function migrate(db: Kysely<unknown>): Promise<string[]> {
-  const migrator = new Migrator({ db, provider });
+  const migrator = new Migrator({ db, provider, ...ORDER });
   const { error, results } = await migrator.migrateToLatest();
   const failed = results?.find((r) => r.status === 'Error');
   if (error || failed) {

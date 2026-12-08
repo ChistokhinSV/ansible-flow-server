@@ -136,6 +136,7 @@ for (const [name, config] of databases) {
       tokens.omar = await make('omar');
       tokens.omarDecides = await make('omar', { mcpApprovals: true });
       tokens.omarReads = await make('omar', { readOnly: true });
+      tokens.omarDrives = await make('omar', { mcpRunControl: true });
       tokens.rita = await make('rita');
       tokens.ritaLab = await make('rita', { workspace: lab.id });
       app = buildApp({
@@ -450,6 +451,33 @@ for (const [name, config] of databases) {
       expect(await call(ritaLab, 'inventory', { project: project.id })).toMatchObject({
         isError: true,
       });
+    });
+
+    it("scenarios: reads a flow's verdict; a check only with a token that allows run control (AFS-45)", async () => {
+      const rita = await agent(tokens.rita as string);
+      const read = await json(rita, 'scenarios', { flow: 'net/edge/flows/change.flow.yaml' });
+      expect(read).toMatchObject({
+        flow: 'flows/change.flow.yaml',
+        commit: project.commit,
+        hasScenarios: false,
+        verdict: 'not-checked',
+      });
+      expect(await call(rita, 'scenarios', { flow: 'net/edge' })).toMatchObject({ isError: true });
+      const omar = await agent(tokens.omar as string);
+      const asked = await call(omar, 'scenarios', {
+        flow: 'net/edge/flows/change.flow.yaml',
+        check: true,
+      });
+      expect(asked).toMatchObject({ isError: true });
+      expect(asked.text).toContain('may not check scenarios');
+      // Allowed to ask: the API's answer (this flow has no scenarios file).
+      const drives = await agent(tokens.omarDrives as string);
+      const refused = await call(drives, 'scenarios', {
+        flow: 'net/edge/flows/change.flow.yaml',
+        check: true,
+      });
+      expect(refused).toMatchObject({ isError: true });
+      expect(refused.text).toContain('has no scenarios');
     });
 
     it('a request from outside cannot pass for the MCP tools', async () => {

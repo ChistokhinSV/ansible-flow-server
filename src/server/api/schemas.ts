@@ -145,6 +145,9 @@ function withFields(
   };
 }
 const open = (schema: JsonSchema): JsonSchema => ({ ...schema, additionalProperties: true });
+// AFS-45: a flow's scenario verdict at a commit, and where its check stands.
+const VERDICT = of('passed', 'failed', 'simulated', 'not-checked');
+const CHECK_STATE = of('queued', 'running', 'passed', 'failed', 'error', 'dropped');
 
 const mode = of('check', 'real');
 const runState = of('queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled', 'lost');
@@ -494,6 +497,11 @@ export const SCHEMAS = {
     { id: str, key: str, name: str, projects: int, selfApprove: bool },
     {
       operatorsDebug: { ...bool, description: 'AFS-179: operators may start debug runs' },
+      requireScenarios: {
+        ...bool,
+        description:
+          'AFS-45: new launch configurations start with "Real runs need passing scenarios" on',
+      },
       description: str,
       level: {
         description: 'Read by its id: your own access level on it (admin: an administrator)',
@@ -604,6 +612,10 @@ export const SCHEMAS = {
       targetReachedAt: time,
       moves: listOf(MOVE),
       ranOn: { ...obj({ id: str, name: str }), description: 'The worker that took it last' },
+      kind: {
+        ...of('scenarios'),
+        description: "A scenario check's job, not a run of the flow (never listed as a run)",
+      },
       segmentWorkers: {
         ...listOf(obj({ segment: str, worker: str })),
         description:
@@ -913,6 +925,11 @@ export const SCHEMAS = {
         description: 'Where its runs go: the main target, then up to four fallbacks',
       },
       lastResort: { const: 'none', description: "Its runs never go to the server's last resort" },
+      requireScenarios: {
+        const: true,
+        description:
+          "AFS-45: a real launch is refused (409) unless the commit's scenarios passed in Ansible",
+      },
     },
     'A launch configuration: a flow of a project with what its runs start with',
   ),
@@ -1429,6 +1446,45 @@ export const SCHEMAS = {
     },
     "The server's certificate: the one in use, the one before, a request that waits",
   ),
+  // AFS-45 (ADR-0041 §5): one flow's scenarios checked at one commit.
+  ScenarioCheck: obj(
+    {
+      id: str,
+      project: str,
+      commit: str,
+      flow: str,
+      key: { ...str, description: 'The scenario key: equal keys share a verdict' },
+      state: CHECK_STATE,
+      verdict: VERDICT,
+      passed: int,
+      total: int,
+      reason: of('push', 'demand'),
+      at: time,
+      scenarios: listOf(
+        obj(
+          {
+            name: str,
+            state: of('passed', 'failed', 'queued', 'running', 'error'),
+            engine: of('ansible', 'simulated'),
+            simulated: bool,
+            hosts: listOf(obj({ host: str, expected: str, actual: str })),
+            result: open(obj({}, {}, 'The result to show on the canvas')),
+          },
+          { needsAnsible: listOf(str), failedHosts: listOf(str), error: str },
+        ),
+      ),
+    },
+    {
+      ref: str,
+      sameAs: { ...str, description: 'The commit whose verdict this one reuses' },
+      image: str,
+      by: str,
+      endedAt: time,
+      error: str,
+      job: str,
+    },
+    "A flow's scenarios checked at a commit",
+  ),
   SearchHit: obj(
     {
       kind: of(
@@ -1520,7 +1576,7 @@ export const ANSWERS = {
   workerJob: obj(
     {
       protocol: int,
-      kind: of('flow'),
+      kind: of('flow', 'scenarios'),
       run: ref('Run'),
       token: { ...str, description: "The job's lease token: send it as x-afs-lease" },
       leaseUntil: str,
@@ -1800,6 +1856,68 @@ export const ANSWERS = {
     grants: listOf(ref('ActionGrant')),
   }),
   flowHistory: listOf(open(obj({}, {}, 'A commit that changed the flow'))),
+  // AFS-45: a flow's scenario checks (ADR-0041 §5).
+  scenarios: obj(
+    {
+      flow: str,
+      commit: str,
+      hasScenarios: bool,
+      verdict: VERDICT,
+      words: { ...str, description: '"3 of 4 passed", "simulated only", "not checked yet"' },
+    },
+    {
+      branch: str,
+      check: ref('ScenarioCheck'),
+      names: { ...listOf(str), description: 'The scenarios of a flow not checked at this commit' },
+    },
+    "A flow's scenarios at a commit and their verdict",
+  ),
+  scenarioHistory: obj(
+    {
+      branch: str,
+      commits: listOf(
+        open(
+          obj(
+            { commit: str, verdict: VERDICT },
+            {
+              head: bool,
+              author: str,
+              at: time,
+              subject: str,
+              files: listOf(str),
+              state: CHECK_STATE,
+              passed: int,
+              total: int,
+              sameAs: str,
+            },
+            'A commit of the flow or its scenarios, with its verdict',
+          ),
+        ),
+      ),
+    },
+    { next: int },
+  ),
+  scenarioVerdicts: obj({
+    commits: {
+      type: 'object',
+      description: 'Per commit, the verdicts of the flows checked there',
+      additionalProperties: listOf(
+        obj(
+          { flow: str, verdict: VERDICT, state: CHECK_STATE, passed: int, total: int },
+          { sameAs: str },
+        ),
+      ),
+    },
+  }),
+  scenarioCheckMade: obj(
+    {
+      check: ref('ScenarioCheck'),
+      simulated: listOf(obj({ name: str, passed: bool }, { needsAnsible: listOf(str) })),
+      words: str,
+    },
+    { job: { ...str, description: 'The job that verifies it in Ansible' } },
+    'A check of the scenarios: simulated now, verified in Ansible by a job',
+  ),
   flowAtCommit: open(obj({ commit: str }, {}, 'A flow as a commit left it')),
   flowView: open(
     obj({ commit: str, file: str, snapshot: anything }, {}, 'One flow as the designer shows it'),

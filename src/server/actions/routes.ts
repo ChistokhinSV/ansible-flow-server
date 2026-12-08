@@ -30,7 +30,7 @@ import { administrator, inSession, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
-import { type PrepareDeps, prepareLaunch, withoutSecrets } from '../launch/prepare';
+import { type PrepareDeps, prepareLaunch, refusedStatus, withoutSecrets } from '../launch/prepare';
 import { getProject, getWorkspace } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
@@ -806,8 +806,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           inputs: filled.texts,
         });
         if (!prepared.ok)
-          return reply.code(422).send({
-            error: 'not_ready',
+          return reply.code(refusedStatus(prepared)).send({
+            error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
             message: prepared.problems[0]?.message ?? 'It cannot run now',
             problems: prepared.problems.map((p) => ({
               ...p,

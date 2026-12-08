@@ -14,6 +14,7 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RunView } from '@ansible-flow/core/protocol';
+import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Logger } from '../log';
 import type { EventItem } from '../workers/jobs';
 
@@ -159,6 +160,14 @@ export class Outbox {
       ...(masked ? { view: masked } : {}),
       at: new Date().toISOString(),
     });
+    void this.gather();
+  }
+
+  /** AFS-45: one scenario's result of a scenario check, masked, sent at once (pages show it). */
+  scenario(result: ScenarioResult): void {
+    if (this.dropped) return;
+    const masked = JSON.parse(this.deps.mask(JSON.stringify(result))) as ScenarioResult;
+    this.items.push({ kind: 'scenario', result: masked, at: new Date().toISOString() });
     void this.gather();
   }
 

@@ -16,7 +16,13 @@ import { accessOf, atLeast } from '../access/grants';
 import { signedIn } from '../auth/guards';
 import { flowAt, LaunchConfigs } from '../launch/configs';
 import { getDevBundle } from '../launch/dev';
-import { type PrepareDeps, prepareLaunch, type StepAsked, withoutSecrets } from '../launch/prepare';
+import {
+  type PrepareDeps,
+  prepareLaunch,
+  refusedStatus,
+  type StepAsked,
+  withoutSecrets,
+} from '../launch/prepare';
 import { getProject } from '../projects/store';
 import { notFinished } from './contact';
 import { lostReportOf } from './contactRoutes';
@@ -387,8 +393,8 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
           );
     if (!prepared.ok)
       return {
-        status: 422,
-        error: 'not_ready',
+        status: refusedStatus(prepared),
+        error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
         message: prepared.problems[0]?.message ?? 'The run cannot run again',
       };
     const launch = prepared.launch;

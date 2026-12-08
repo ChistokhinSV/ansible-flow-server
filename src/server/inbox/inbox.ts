@@ -180,6 +180,7 @@ export async function inboxFor(
   });
   const waitingOrPaused = await db
     .selectFrom('run')
+    .where('kind', '=', 'flow')
     .select([...light])
     .where('requested_by', '=', who.id)
     .where((eb) =>
@@ -395,6 +396,7 @@ async function failedOf(
 ): Promise<InboxItem[]> {
   const failed = await db
     .selectFrom('run')
+    .where('kind', '=', 'flow')
     .select([
       'id',
       'number',
@@ -437,6 +439,7 @@ async function failedOf(
   const latest = new Map<string, string>();
   for (const r of await db
     .selectFrom('run')
+    .where('kind', '=', 'flow')
     .select(['project_id', 'config_id', 'flow_file'])
     .select((eb) => eb.fn.max('created_at').as('last'))
     .where('project_id', 'in', [...new Set(failed.map((r) => r.project_id))])
@@ -659,7 +662,10 @@ function flowName(file: string, text: string): string {
 function seenRuns(db: Db, who: Asker, places: Map<string, Place>) {
   const visible = who.access.visible();
   const projects = [...places.keys()];
-  const query = db.selectFrom('run').where('project_id', 'in', projects.length ? projects : ['']);
+  const query = db
+    .selectFrom('run')
+    .where('kind', '=', 'flow')
+    .where('project_id', 'in', projects.length ? projects : ['']);
   if (!visible) return query;
   const inWorkspaces = projects.filter((p) =>
     visible.workspaces.includes(places.get(p)?.workspace.id ?? ''),
@@ -752,6 +758,7 @@ async function weekOf(db: Db, who: Asker, places: Map<string, Place>, now: Date)
 async function runnersOf(deps: InboxDeps): Promise<Inbox['runners']> {
   const rows = await deps.db
     .selectFrom('run')
+    .where('kind', '=', 'flow')
     .select(['state'])
     .select((eb) => eb.fn.countAll<number | string>().as('n'))
     .where('state', 'in', ['running', 'queued'])

@@ -26,7 +26,7 @@ import {
 import type { Logger } from '../log';
 import { whereAfter } from '../projects/changeWords';
 import type { FileChange } from '../projects/files';
-import { getProject } from '../projects/store';
+import { getProject, getWorkspace } from '../projects/store';
 import { ACTIVE, type RunQueue } from '../runs/queue';
 
 type Db = Kysely<Schema>;
@@ -331,6 +331,16 @@ const requestOf = (s: {
 export interface ScheduleDeps extends PrepareDeps {
   queue: RunQueue;
   log: Logger;
+  /**
+   * AFS-45: a fire refused because the configuration needs passing scenarios: its owner is told
+   * (a notification), with the configuration's page.
+   */
+  scenariosRefused?: (
+    schedule: { id: string; name: string; owner: string },
+    why: string,
+    commit: string,
+    page: string,
+  ) => void;
 }
 
 export class Schedules {
@@ -427,8 +437,9 @@ export class Schedules {
               : undefined;
       // AFS-187: a change to a schedule (pausing it above all) is refused only for what the
       // schedule itself says; a flow with errors, or gone, is not a reason to keep it firing.
+      // AFS-45: nor are scenarios that have not passed yet: they are looked at when it fires.
       const first = strict
-        ? prepared.problems[0]
+        ? prepared.problems.find((p) => p.field !== 'scenarios')
         : prepared.problems.find((p) => own(p.field) !== undefined);
       if (first) throw invalid(first.message ?? 'The launch is not ready', own(first.field));
     }
@@ -714,6 +725,18 @@ export class Schedules {
     );
     if (!prepared.ok) {
       const why = prepared.problems[0]?.message ?? 'The launch is not ready';
+      // AFS-45: "Real runs need passing scenarios": refused, and its owner told why.
+      if (prepared.status === 409) {
+        const commit = prepared.form?.commit ?? '';
+        const ws = await getWorkspace(this.db, project.workspace);
+        this.deps.scenariosRefused?.(
+          { id: row.id, name: row.name, owner: row.owner_id },
+          why,
+          commit,
+          `/w/${encodeURIComponent(ws?.key ?? project.workspace)}/${encodeURIComponent(project.key)}/launch/${encodeURIComponent(config.id)}/schedules`,
+        );
+        return this.settle(row, now, 'refused', why);
+      }
       // AFS-150: its flow is gone (deleted on the branch): the schedule is turned off instead of
       // failing at every fire, and says why.
       if (why.startsWith(`There is no flow ${config.flowFile} `)) {

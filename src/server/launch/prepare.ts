@@ -19,6 +19,7 @@ import { type Git, GitError, refProblem } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import type { RunQueue } from '../runs/queue';
+import type { ScenarioChecks } from '../scenarios/checks';
 import { flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 
 /** What a launch may say beyond its configuration. */
@@ -132,7 +133,20 @@ export interface LaunchForm {
 
 export type Prepared =
   | { ok: true; launch: PreparedLaunch; form: LaunchForm }
-  | { ok: false; problems: Problem[]; form?: LaunchForm };
+  | {
+      ok: false;
+      problems: Problem[];
+      form?: LaunchForm;
+      /**
+       * AFS-45: 409 when the only thing in the way is "Real runs need passing scenarios" (the
+       * flow's scenarios at this commit did not pass in Ansible); else the problems are the
+       * launch's own (422).
+       */
+      status?: 409;
+    };
+
+/** The answer's status for a launch that cannot go: 409 for scenarios, else 422. */
+export const refusedStatus = (p: { status?: 409 }): 409 | 422 => p.status ?? 422;
 
 export interface PrepareDeps {
   db: Kysely<Schema>;
@@ -143,6 +157,11 @@ export interface PrepareDeps {
    * that may run the workspace is refused (ADR-0041 §2, "No match at launch").
    */
   queue?: Pick<RunQueue, 'targetProblem'>;
+  /**
+   * AFS-45: with it, a real run of a configuration that needs passing scenarios is refused
+   * unless the flow's scenarios at the commit passed in Ansible (ADR-0041 §5).
+   */
+  scenarios?: Pick<ScenarioChecks, 'refusal'>;
 }
 
 /** How far `stepsOf` lists: enough to see what a run does, short enough to read beside a form. */
@@ -303,7 +322,29 @@ export async function prepareLaunch(
   }
   const nowhere = await deps.queue?.targetProblem(config.id, project.workspace);
   if (nowhere) problems.push({ field: 'targets', message: nowhere });
-  if (problems.length || 'error' in read) return { ok: false, problems, form };
+  const scenarios =
+    mode === 'real' && config.requireScenarios && deps.scenarios
+      ? await deps.scenarios.refusal(
+          project.id,
+          { file: config.flowFile, name: form.flow.name },
+          commit,
+        )
+      : undefined;
+  if (problems.length || 'error' in read)
+    return {
+      ok: false,
+      problems: scenarios
+        ? [...problems, { field: 'scenarios', message: scenarios.message }]
+        : problems,
+      form,
+    };
+  if (scenarios)
+    return {
+      ok: false,
+      problems: [{ field: 'scenarios', message: scenarios.message }],
+      form,
+      status: 409,
+    };
 
   return {
     ok: true,

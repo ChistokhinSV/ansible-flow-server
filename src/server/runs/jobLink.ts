@@ -6,6 +6,7 @@ import { createWriteStream, type WriteStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
+import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Kysely } from 'kysely';
 import { approvalsOf, gatesOf, lastGate, type NewGate, openGate } from '../approvals/gates';
 import type { Gate } from '../approvals/types';
@@ -108,6 +109,8 @@ export interface JobLink {
   ): Promise<boolean>;
   /** The job is over here: its run token ends, its output is closed. */
   close(): Promise<void>;
+  /** AFS-45: a scenario check's job: one scenario's result, as it ended. */
+  scenarioResult?(result: ScenarioResult): Promise<void> | void;
 }
 
 export interface LocalLinkDeps {
@@ -129,6 +132,8 @@ export interface LocalLinkDeps {
   tokenUntil: () => Date;
   /** When the worker took the job (the run's time when it has none of its own). */
   handled: number;
+  /** AFS-45: where a scenario check's results go as each scenario ends. */
+  scenarioResult?: (run: string, result: ScenarioResult) => Promise<void>;
 }
 
 /** The built-in worker's link: the queue, the hub and the database, in process. */
@@ -316,10 +321,15 @@ export class LocalLink implements JobLink {
     return { ok: true, view: waiting };
   }
 
+  async scenarioResult(result: ScenarioResult): Promise<void> {
+    await this.deps.scenarioResult?.(this.id, result);
+  }
+
   async finish(outcome: Outcome, error: string | undefined, ended: Date, view?: RunView) {
     const r = this.job.run;
     const done = await this.deps.queue.finish(this.id, this.job.token, outcome, error, ended, view);
     this.deps.hub?.ended(this.id);
+    if (r.kind === 'scenarios') return done;
     // AFS-37: from the run's first start (a run that waited for approval spans several).
     const began = r.startedAt ? Date.parse(r.startedAt) : this.deps.handled;
     this.deps.metrics?.runEnded(r.mode, outcome, (ended.getTime() - began) / 1000);

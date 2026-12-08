@@ -207,6 +207,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
         description?: string | null;
         selfApprove?: boolean;
         operatorsDebug?: boolean;
+        requireScenarios?: boolean;
       };
     }
   >(
@@ -221,6 +222,8 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
           selfApprove: { type: 'boolean' },
           // AFS-179: operators may start debug runs (off: rw on the flow).
           operatorsDebug: { type: 'boolean' },
+          // AFS-45: new launch configurations start with "real runs need passing scenarios".
+          requireScenarios: { type: 'boolean' },
         }),
       },
     },

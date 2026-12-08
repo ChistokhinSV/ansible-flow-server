@@ -41,6 +41,7 @@ import { Executor, outputFileOf } from './runs/executor';
 import { RunHub } from './runs/hub';
 import { RunQueue } from './runs/queue';
 import { pruneRuns } from './runs/retention';
+import { ScenarioChecks } from './scenarios/checks';
 import { Schedules } from './schedules/schedules';
 import { checkKey, gitAuthOf, reveal } from './secrets/credentials';
 import { SealError } from './secrets/crypto';
@@ -373,8 +374,21 @@ export async function startServer(
         get builtInTags() {
           return config.builtInWorkerTags;
         },
+        // AFS-45: the workers that verify scenario checks (AFS_SCENARIO_WORKER_TAGS).
+        get scenarioTags() {
+          return config.scenarioWorkerTags;
+        },
       },
     );
+    // AFS-45 (ADR-0041 §5): scenario checks: simulated here, verified in Ansible by a worker.
+    const scenarios = new ScenarioChecks({
+      db,
+      git,
+      queue: runs,
+      log,
+      defaultImage: async () => (await serverDefault(db, config.eeImage)).image,
+      onPush: () => config.scenariosOnPush !== false,
+    });
     // AFS-328: the workers; the built-in one has AFS_MAX_RUNS slots. AFS-330: read where used, so
     // a change on the Settings page reaches its slots at once, as it reaches the queue.
     const workers = new WorkerRegistry(db, {
@@ -450,11 +464,32 @@ export async function startServer(
     auditStream.recorded = () => stream.wake();
     auditStream.failed = (e) =>
       log.error({ err: e }, 'An audit entry was not given to the event streams');
+    // AFS-45: a scenario check's job is not a run anyone launched: its end settles the check,
+    // and nobody is told of it as a run.
     runs.onEnded = (id) => {
-      notify.runEnded(id);
-      stream.runEnded(id);
+      void scenarios
+        .jobEnded(id)
+        .catch((e) => {
+          log.error({ err: e, run: id }, 'A scenario check was not settled');
+          return false;
+        })
+        .then((check) => {
+          if (check) return;
+          notify.runEnded(id);
+          stream.runEnded(id);
+        });
     };
-    runs.onStarted = (id) => stream.runStarted(id);
+    runs.onStarted = (id) => {
+      void db
+        .selectFrom('run')
+        .select('kind')
+        .where('id', '=', id)
+        .executeTakeFirst()
+        .then((r) => {
+          if (r?.kind !== 'scenarios') stream.runStarted(id);
+        })
+        .catch((e) => log.error({ err: e, run: id }, 'A started run was not told'));
+    };
     // AFS-338: a paused run stopped because its worker restarted says why, and its page ends.
     runs.onPausedStopped = (id, why) => {
       void appendFile(outputFileOf(config.dataDir, id), `${why}${NL}`, { mode: 0o600 }).catch(
@@ -564,7 +599,17 @@ export async function startServer(
         await resolver.close();
       }
     });
-    schedules = new Schedules({ db, git, sync: projects, queue: runs, log });
+    projects.onNewCommit = (project, commit) => scenarios.onNewCommit(project, commit);
+    schedules = new Schedules({
+      db,
+      git,
+      sync: projects,
+      queue: runs,
+      log,
+      scenarios,
+      scenariosRefused: (schedule, why, commit, page) =>
+        notify.scheduleRefused(schedule, why, commit, page),
+    });
     // AFS-37: what Prometheus reads; the certificate in use changes when one is installed.
     metrics = new Metrics({
       db,
@@ -615,6 +660,7 @@ export async function startServer(
       },
       timeoutMinutes: () => config.runTimeoutMinutes,
       recordInputs: () => config.runRecordInputs !== false,
+      scenarioResult: (run, result) => scenarios.result(run, result),
     });
     workers.options.jobBeats = (worker, jobs) => workerJobs.beats(worker, jobs);
     app = buildApp({
@@ -623,6 +669,7 @@ export async function startServer(
       metrics,
       workers,
       workerJobs,
+      scenarios,
       get metricsToken() {
         return config.metricsToken;
       },
@@ -735,6 +782,7 @@ export async function startServer(
         hub,
         approvalWaiting: (run, gate) => notify.approvalWaiting(run, gate),
         ...(metrics ? { metrics } : {}),
+        scenarioResult: (run, result) => scenarios.result(run, result),
       },
       {
         dataDir: config.dataDir,

@@ -49,6 +49,9 @@ All notable changes to Ansible Flow Server.
 - Workers report the images their container engine holds, checked once a minute.
 - The launch dialog says which worker it is asking while it reads the inventory there, and the debugger's Variables and Watch say which worker they are asking, with a spinner, until it answers.
 - The MCP tool `run_launch` says where the run may go: its targets and fallbacks in words.
+- Scenario tests on the server: each new commit of a project's branch checks the scenarios of its flows that have them (`AFS_SCENARIOS_ON_PUSH`, on by default). A check is simulated at once and then run through Ansible on a worker with the tags of `AFS_SCENARIO_WORKER_TAGS` (`server` by default), with stand-ins for every step and no credential; each scenario's result arrives as it ends. A commit that changed nothing the scenarios read gets the verdict of the one before it at once. A check whose worker stops answering is given again, up to three times. Check jobs are not runs: Runs, the inbox and run notifications leave them out.
+- A launch configuration can say **Real runs need passing scenarios** (off by default; a workspace can make it the default of its new configurations): a real run, by hand, through an action, an agent or a schedule, is refused unless the flow's scenarios passed in Ansible at its commit, and a flow with no scenarios does not pass. A refused schedule tells its owner.
+- The API answers a flow's scenario verdict at a commit and per commit of its history, and checks a flow's scenarios on demand (operator on the flow, in the audit log). The MCP tool `scenarios` reads them; `check: true` needs a token that allows run control.
 
 ### Changed
 

@@ -13,6 +13,7 @@ import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
+import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Kysely } from 'kysely';
 import { approvalsOf, gatesOf, lastGate, openGate } from '../approvals/gates';
 import { recordAudit } from '../audit/store';
@@ -55,7 +56,7 @@ const VIEW_KEPT_MS = 3_000;
 /** A job as a remote worker gets it from `claim`: the run, its lease, and what it needs. */
 export interface WorkerJob {
   protocol: number;
-  kind: 'flow';
+  kind: 'flow' | 'scenarios';
   run: Run;
   token: string;
   leaseUntil: string;
@@ -97,7 +98,9 @@ export type EventItem =
   /** AFS-333: a step-by-step run paused before (`after`: at a failure, after) a step; null: going on. */
   | { kind: 'paused'; title: string | null; after?: boolean; view?: RunView; at?: string }
   /** AFS-333: the answer to a command (`step`, `points`, `inspect`) about this run. */
-  | { kind: 'answer'; id: string; body: unknown; at?: string };
+  | { kind: 'answer'; id: string; body: unknown; at?: string }
+  /** AFS-45: a scenario check's job: one scenario's result, as it ended. */
+  | { kind: 'scenario'; result: ScenarioResult; at?: string };
 
 /** A refusal, with its status. */
 export class JobRefused extends Error {
@@ -129,6 +132,8 @@ export interface WorkerJobsDeps {
   server?: () => { url: string; verifyTls: boolean } | undefined;
   timeoutMinutes: () => number;
   recordInputs: () => boolean;
+  /** AFS-45: where a scenario check's results go as each scenario ends. */
+  scenarioResult?: (run: string, result: ScenarioResult) => Promise<void>;
 }
 
 type Worker = { id: string; name: string };
@@ -173,7 +178,7 @@ export class WorkerJobs {
         : undefined;
       return {
         protocol: PROTOCOL,
-        kind: 'flow',
+        kind: r.kind ?? 'flow',
         run: r,
         token: job.token,
         leaseUntil: job.leaseUntil,
@@ -433,6 +438,11 @@ export class WorkerJobs {
             .catch(() => undefined);
         hub?.publish(id, { kind: 'state' });
       } else if (item.kind === 'answer') await this.remote.answer(worker, id, item.id, item.body);
+      else if (item.kind === 'scenario')
+        await this.deps.scenarioResult?.(
+          id,
+          JSON.parse(this.mask(id, JSON.stringify(item.result))) as ScenarioResult,
+        );
       else if (item.kind === 'events') {
         const folder = this.folder(held.projectId, id, item.dir);
         await mkdir(folder, { recursive: true });

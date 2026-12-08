@@ -34,6 +34,7 @@ export const AUDIT_KINDS: Record<string, string> = {
   library: 'the flow library',
   audit: 'audit log exports',
   worker: 'workers',
+  scenarios: 'scenario checks',
 };
 
 /**
@@ -148,6 +149,7 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'workspace.change': 'changed a workspace',
   'workspace.create': 'added a workspace',
   'workspace.delete': 'deleted a workspace',
+  'scenarios.check': 'checked scenarios',
   'worker.change': 'changed a worker',
   'worker.drain': 'drained a worker',
   'worker.register': 'registered a worker',

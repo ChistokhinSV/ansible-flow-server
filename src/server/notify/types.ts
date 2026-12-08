@@ -12,6 +12,8 @@ export const EVENTS = [
   'worker.offline',
   // AFS-332: a run's remote worker fell silent (who launched it and the flow's operators, once).
   'run.out-of-contact',
+  // AFS-45: a schedule's real run was refused for scenarios that did not pass (its owner).
+  'schedule.refused',
   'test',
 ] as const;
 export type EventKind = (typeof EVENTS)[number];
