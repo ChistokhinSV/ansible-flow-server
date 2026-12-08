@@ -28,6 +28,15 @@ All notable changes to Ansible Flow Server.
 - **Runs › Queue**: the waiting runs you may see, oldest first, with where each may go (the target reached underlined), how long it has waited, why it waits in one line, and **Stop** for who may stop it. Administrators see each worker's free slots above the list.
 - A run's page says where it may go and the target it reached, why it waits while queued, each move to a fallback and the worker it ran on.
 - The MCP tool `run_status` says why a queued run waits and the worker a run ran on; the audit log's launch entries record the run's targets with their conditions and waits.
+- A run whose worker stops answering shows **out of contact** with the worker, when it was last heard from and when it will be lost; **Runs › Out of contact** lists such runs, and who launched it and the flow's operators are told once (Inbox, email, webhook).
+- **Give up on it…** (operators and administrators) loses an out-of-contact run at once, warning that its worker may still be running it.
+- A lost run says why (given up on, past its contact limit, its worker revoked) and how far each host got, the hosts that may be part-way through a step first, on its page, in the Inbox and in the run-ended notification.
+- **Run again on another worker…** on a lost run runs the hosts that did not finish (or all, or chosen ones), never on the worker it was lost with, and asks first before a real run over hosts that were part-way.
+- A report that arrives after its run was lost is kept beside the run as a late report, shown on the run page and in its output, and recorded in the audit log; the run stays lost.
+- Hosts changed by both a lost run's late report and its run again are said on both runs, in the Inbox and in the audit log.
+- A worker past its spool size keeps both the first and the last 10 MB of a job's output.
+- A worker restarted while out of contact sends what its jobs left at its next start when it fits the spool, and says in its log when it does not.
+- The MCP tool `run_status` says when a run is out of contact or lost, with the worker and the hosts that were part-way.
 - A job whose environment was built on the server and not pushed to a registry waits for the server's own worker; a remote worker is never given it.
 - `/readyz` lists the saved settings that wait for a restart.
 - The API reference (Help › API reference) lists the MCP tools: what each does, whether it reads or changes, which need a token that allows approvals or run control, and each tool's input as a model.

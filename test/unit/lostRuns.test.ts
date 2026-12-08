@@ -480,6 +480,13 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
     await relay.cut();
     await queue.expire(new Date(Date.now() + 5 * 60_000));
     expect((await queue.get(run.id))?.contact).toBeDefined();
+    // A debug run paused before a step when its worker fell silent (AFS-333): given up on, it
+    // is lost and no longer paused, and says where it waited.
+    await database.db
+      .updateTable('run')
+      .set({ step_paused: 'Read a few facts' })
+      .where('id', '=', run.id)
+      .execute();
     // Reading the flow is not enough.
     expect((await api('POST', `/api/v1/runs/${run.id}/give-up`, 'rita')).status).toBe(403);
     const given = await api('POST', `/api/v1/runs/${run.id}/give-up`, 'omar');
@@ -487,6 +494,8 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
     expect(given.json.state).toBe('lost');
     expect(given.json.lost).toMatchObject({ reason: 'given-up', by: 'Omar Haddad' });
     expect(given.json.error).toContain('Omar Haddad gave up on it');
+    expect(given.json.lost?.paused).toEqual({ step: 'Read a few facts' });
+    expect(given.json.pausedBefore).toBeUndefined();
     expect((await api('POST', `/api/v1/runs/${run.id}/give-up`, 'omar')).status).toBe(409);
     const audited = (await listAudit(database.db, { action: 'run.give-up' })).entries;
     expect(audited.find((e) => e.result === 'ok')).toMatchObject({

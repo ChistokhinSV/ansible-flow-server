@@ -77,6 +77,8 @@ export interface ContactRecord {
     worker?: string;
     /** How far it got as contact was lost, kept once a late report replaces the view. */
     report?: LostReport;
+    /** A step-by-step or debug run paused then: before (or after) this step, no host in one. */
+    paused?: { step: string; after?: true };
   };
   late?: LateReport;
   changedTwice?: ChangedTwice[];
@@ -191,15 +193,15 @@ export function hostPlaces(
 export function placeWords(p: HostPlace, late = false): string {
   switch (p.place) {
     case 'in':
-      return late ? `in ${p.step}` : `in ${p.step} when contact was lost`;
+      return late ? `in ${p.step ?? 'a step'}` : `in ${p.step ?? 'a step'} when contact was lost`;
     case 'not-reached':
       return 'not reached';
     case 'changed':
-      return `changed at ${p.step}`;
+      return p.step ? `changed at ${p.step}` : 'changed';
     case 'ran':
-      return `through ${p.step}, nothing changed`;
+      return p.step ? `through ${p.step}, nothing changed` : 'ran, nothing changed';
     default:
-      return `failed at ${p.step}`;
+      return p.step ? `failed at ${p.step}` : 'failed';
   }
 }
 

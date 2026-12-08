@@ -984,7 +984,7 @@ function contactWords(run: {
   state?: string;
   ranOn?: { name: string };
   contact?: { lostAt: string; limit: string; worker: string };
-  lost?: { reason: string; at: string };
+  lost?: { reason: string; at: string; paused?: { step: string; after?: true } };
   lostReport?: { hosts: { host: string; place: string; step?: string }[] };
   lateReport?: { receivedAt: string; outcome?: string };
 }): { contact?: Record<string, unknown> } {
@@ -1007,6 +1007,9 @@ function contactWords(run: {
         why: run.lost.reason,
         said: `Lost with ${worker} (${run.lost.reason === 'given-up' ? 'given up on' : run.lost.reason === 'revoked' ? 'the worker was revoked' : 'no report by the contact limit'}): hosts part-way may be half changed; run_relaunch with hosts "not-finished" runs those that did not finish.`,
         ...(partWay.length ? { partWay } : {}),
+        ...(run.lost.paused
+          ? { paused: `${run.lost.paused.after ? 'after' : 'before'} ${run.lost.paused.step}` }
+          : {}),
         ...(run.lateReport
           ? { lateReport: { at: run.lateReport.receivedAt, outcome: run.lateReport.outcome } }
           : {}),

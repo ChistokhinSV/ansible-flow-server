@@ -91,6 +91,7 @@ export function ContactNotices({
               Give up on it…
             </button>
           )}
+          {(run.lostReport?.hosts.length ?? 0) > 0 && <LostReport run={run} />}
         </p>
       )}
       {lost && (
@@ -99,7 +100,9 @@ export function ContactNotices({
             {lostWhy(run)}.{' '}
             {run.lateReport
               ? lateWords(run)
-              : 'Hosts part-way through a step may be half changed: check them before running it again.'}
+              : run.lost?.paused
+                ? `It was paused ${run.lost.paused.after ? 'after' : 'before'} ${run.lost.paused.step}: no host was in a step then.`
+                : 'Hosts part-way through a step may be half changed: check them before running it again.'}
           </span>
           {mayAct && run.ranOn && (
             <button
@@ -111,6 +114,7 @@ export function ContactNotices({
               Run again on another worker…
             </button>
           )}
+          {(run.lostReport?.hosts.length ?? 0) > 0 && <LostReport run={run} />}
         </p>
       )}
       {(run.changedTwice ?? []).map((c) => (
@@ -125,9 +129,6 @@ export function ContactNotices({
           </span>
         </p>
       ))}
-      {(out || lost) && run.lostReport && run.lostReport.hosts.length > 0 && (
-        <LostReportTable run={run} />
-      )}
       {elsewhere && (
         <ElsewhereDialog
           run={run}
@@ -154,18 +155,52 @@ function lateWords(run: Run): string {
   return `${late.worker} reported late at ${hhmm(late.receivedAt)}${late.afterRunAgain ? `, after run #${late.afterRunAgain.number} was started` : ''}: ${end}. Shown in the output, not as the run's result.`;
 }
 
-/** How far each host got when contact was lost, and where the late report put it. */
-function LostReportTable({ run }: { run: Run }) {
+/**
+ * How far each host got when contact was lost, and where the late report put it: a button in the
+ * notice opens it in a dialog, so the run's head stays short and the canvas keeps its room.
+ */
+function LostReport({ run }: { run: Run }) {
+  const [open, setOpen] = useState(false);
+  const report = run.lostReport;
+  const partWay = partWayOf(run).length;
+  if (!report) return null;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} data-lost-report>
+        How far it got
+        {partWay ? ` (${partWay} part-way)` : ''}…
+      </button>
+      {open && <LostReportDialog run={run} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function LostReportDialog({ run, onClose }: { run: Run; onClose(): void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const uid = useId();
+  useModal(ref);
   const report = run.lostReport;
   const late = new Map((run.lateReport?.hosts ?? []).map((h) => [h.host, h] as const));
   const partWay = partWayOf(run).length;
   if (!report) return null;
   return (
-    <details className="lost-report" data-lost-report open={partWay > 0 && partWay <= 20}>
-      <summary>
-        How far it got: {hostsWord(report.hosts.length)}
-        {partWay ? `, ${partWay} part-way through ${report.step ?? 'a step'}` : ''}
-      </summary>
+    <dialog
+      ref={ref}
+      className="confirm lost-report-dialog"
+      aria-labelledby={`${uid}-h`}
+      aria-modal="true"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      <h2 id={`${uid}-h`}>How far it got</h2>
+      <p>
+        {hostsWord(report.hosts.length)}
+        {partWay
+          ? `, ${partWay} part-way through ${report.step ?? 'a step'} when contact was lost: they may be half changed.`
+          : '.'}
+      </p>
       <div className="lost-report-table">
         <table>
           <thead>
@@ -188,14 +223,39 @@ function LostReportTable({ run }: { run: Run }) {
           </tbody>
         </table>
       </div>
-    </details>
+      <div className="actions confirm-actions">
+        <button type="button" className="primary" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </dialog>
   );
 }
 
 const placeText = (h: HostPlace, late = false) =>
   `${placeWords(h, late)}${h.place === 'changed' && h.at ? ` (${hhmm(h.at)})` : ''}`;
 
-/** A modal dialog of the page's own (Escape closes it), focus back where it was. */
+/** Opens a dialog as the page's own modal (Escape closes it), the focus back where it was after. */
+function useModal(ref: { current: HTMLDialogElement | null }) {
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    const was = document.activeElement as HTMLElement | null;
+    if (typeof d.showModal === 'function') {
+      try {
+        d.showModal();
+      } catch {
+        d.setAttribute('open', '');
+      }
+    } else d.setAttribute('open', '');
+    return () => {
+      if (typeof d.close === 'function' && d.open) d.close();
+      if (was?.isConnected) was.focus({ preventScroll: true });
+    };
+  }, [ref]);
+}
+
+/** Run again on another worker: which hosts, which mode, and a second word before a real run. */
 function ElsewhereDialog({
   run,
   onStart,
@@ -218,22 +278,7 @@ function ElsewhereDialog({
   const [chosen, setChosen] = useState<string[]>(open);
   const [real, setReal] = useState(run.mode === 'real');
   const [sure, setSure] = useState(false);
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    const was = document.activeElement as HTMLElement | null;
-    if (typeof d.showModal === 'function') {
-      try {
-        d.showModal();
-      } catch {
-        d.setAttribute('open', '');
-      }
-    } else d.setAttribute('open', '');
-    return () => {
-      if (typeof d.close === 'function' && d.open) d.close();
-      if (was?.isConnected) was.focus({ preventScroll: true });
-    };
-  }, []);
+  useModal(ref);
   const hosts = which === 'not-finished' ? open : which === 'all' ? all : chosen;
   const partWay = partWayOf(run).filter((h) => hosts.includes(h));
   const body = (mode: 'check' | 'real'): RelaunchBody => ({

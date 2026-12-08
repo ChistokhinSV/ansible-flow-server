@@ -592,9 +592,16 @@ export const SCHEMAS = {
       lost: {
         ...obj(
           { reason: of('limit', 'given-up', 'revoked'), at: time },
-          { by: str, lastContact: time, limit: time, worker: str },
+          {
+            by: str,
+            lastContact: time,
+            limit: time,
+            worker: str,
+            paused: obj({ step: str }, { after: bool }),
+          },
         ),
-        description: 'Lost with its worker: why, when, who gave up on it',
+        description:
+          'Lost with its worker: why, when, who gave up on it; paused: a step-by-step or debug run waited at that step then',
       },
       lostReport: {
         ...obj({ hosts: listOf(HOST_PLACE) }, { step: str }),

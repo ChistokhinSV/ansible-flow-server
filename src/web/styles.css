@@ -8232,15 +8232,11 @@ fieldset.tg-when {
   padding: 0 12px;
   font-size: 13px;
 }
-.lost-report {
-  font-size: 13px;
-}
-.lost-report summary {
-  cursor: pointer;
-  padding: 2px 0;
+.lost-report-dialog {
+  width: min(40rem, calc(100vw - 2rem));
 }
 .lost-report-table {
-  max-height: 14rem;
+  max-height: min(24rem, 55vh);
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 6px;

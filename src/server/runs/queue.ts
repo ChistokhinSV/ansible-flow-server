@@ -185,6 +185,8 @@ export interface Run {
     lastContact?: string;
     limit?: string;
     worker?: string;
+    /** Paused before (or after) this step then: no host was in a step. */
+    paused?: { step: string; after?: true };
   };
   /** AFS-332: how far a lost (or out-of-contact) run got, per host (on one run's page). */
   lostReport?: LostReport;
@@ -417,6 +419,21 @@ const freshRun = (targets: RunTarget[], at: string) => ({
  * its started attempt keeps its token for its report when contact is lost (ADR-0041 §3).
  */
 const remoteOf = (row: Pick<Row, 'worker_id'>) => !!row.worker_id && row.worker_id !== BUILT_IN;
+/**
+ * AFS-332: a paused step-by-step or debug run lost with its worker: no longer said to be paused,
+ * and its record says before (or after) which step it waited, so its page can say no host was in
+ * a step then.
+ */
+const PAUSED_GONE = { step_paused: null, step_paused_after: null };
+const pausedRecord = (row: Pick<Row, 'step_paused' | 'step_paused_after'>) =>
+  row.step_paused
+    ? {
+        paused: {
+          step: row.step_paused,
+          ...(row.step_paused_after ? { after: true as const } : {}),
+        },
+      }
+    : {};
 /** AFS-332: the targets without the one naming `worker` alone (all of them when none is left). */
 const withoutWorker = (targets: RunTarget[], worker: string | undefined): RunTarget[] => {
   const kept = worker ? targets.filter((t) => t.worker !== worker) : targets;
@@ -1173,6 +1190,7 @@ export class RunQueue {
               state: 'lost',
               ended_at: iso(now),
               lost_reason: 'revoked',
+              ...PAUSED_GONE,
               // AFS-332: kept with its lost report; the token goes (a revoked worker sends nothing).
               ...(row.contact_lost_at ? { contact_lost_at: row.contact_lost_at } : {}),
               late_report_json: JSON.stringify({
@@ -1180,6 +1198,7 @@ export class RunQueue {
                 lost: {
                   reason: 'revoked',
                   at: iso(now),
+                  ...pausedRecord(row),
                   ...(row.contact_lost_at ? { lastContact: row.contact_lost_at } : {}),
                   worker: workerName,
                 },
@@ -1278,6 +1297,7 @@ export class RunQueue {
           state: 'lost',
           ended_at: iso(now),
           lost_reason: 'given-up',
+          ...PAUSED_GONE,
           lease_owner: null,
           lease_until: null,
           // The started attempt's token stays, for its report that may come late.
@@ -1286,6 +1306,7 @@ export class RunQueue {
             lost: {
               reason: 'given-up',
               at: iso(now),
+              ...pausedRecord(row),
               by: by.login,
               byName: by.name,
               lastContact: row.contact_lost_at,
@@ -2199,6 +2220,7 @@ export class RunQueue {
                   lost: {
                     reason: 'limit',
                     at: iso(now),
+                    ...pausedRecord(row),
                     lastContact,
                     limit: new Date(limit).toISOString(),
                     ...(row.worker_name ? { worker: row.worker_name } : {}),
@@ -2207,6 +2229,7 @@ export class RunQueue {
                 state: 'lost',
                 ended_at: iso(now),
                 lost_reason: 'limit',
+                ...PAUSED_GONE,
                 error:
                   `The worker ${row.worker_name ?? ''} was out of contact since ${heard} UTC and sent no report by the contact limit: what it did is not known`.replace(
                     '  ',

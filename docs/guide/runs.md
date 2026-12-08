@@ -234,6 +234,36 @@ Once a run has ended, operators can open **Run again ▾** in its header:
 again** — launch from an active configuration instead. Re-running a run of another branch or commit
 than the configuration names, or a dev run, requires `rw` on the flow.
 
+## Out of contact and lost runs
+
+A run on a [worker](workers.md) whose worker stops answering is **out of contact**: its badge says
+so, and a line under its title names the worker, when it was last heard from and when the run is
+lost if nothing comes (the run timeout plus 15 minutes). The worker may still be running it; its
+report is taken when it reconnects. **Runs › Out of contact** lists these runs, and **How far it
+got…** opens a table of each host's last known place (with a late report, where it ended).
+
+- **Give up on it…** (operators of the flow and administrators) loses the run now, so it can be run
+  again elsewhere. The question warns that the worker may still be running it, and that hosts can
+  then be changed twice.
+- A **lost** run says why: given up on (by whom), past its contact limit, or its worker was revoked.
+  **How far it got** lists each host: in the step the run was in when contact was lost (it may be
+  part-way, first in the list), not reached, changed at a step, through a step with nothing
+  changed, or failed. A host still in a step reads "in" it even if Ansible had not begun it there:
+  the run's events say results, not what was about to happen.
+- **Run again on another worker…** runs it again, never on the worker it was lost with:
+  **Not finished** (the hosts in a step or not reached, the default), **All**, or **Choose**. A real
+  run over hosts that were part-way asks first, naming them, and offers **Check run instead**.
+  The API: `POST /api/v1/runs/<id>/relaunch` with `"hosts": "not-finished"` and
+  `"avoidWorker": true`.
+- A **late report** (the worker came back after the run was lost) is shown on the lost run in a
+  **Reported late** column and in its output ("Received from dc-east-2 at 22:31 UTC, after #42 was
+  started on dc-east-1"). The run stays lost.
+- **Changed twice**: when a late report and the run again both changed a host, both runs say so,
+  naming the hosts and the other run, the Inbox of who launched them and of the flow's operators
+  has an item, and the audit log records `run.changed-twice`. Check those devices.
+- The MCP tool `run_status` says when a run is out of contact or lost, with its worker, why, and
+  the hosts that were part-way.
+
 ## Step by step
 
 Tick **Step by step** on the **Launch** tab (or **Run ▾ › Run Step by Step** on the canvas) to pause
