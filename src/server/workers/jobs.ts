@@ -576,6 +576,7 @@ export class WorkerJobs {
       view?.summary,
       titlesOf(await eventsOf(queue, id)),
       run.hostLimit?.hosts ?? [],
+      true,
     );
   }
 
@@ -688,7 +689,11 @@ export class WorkerJobs {
       ? (JSON.parse(this.mask(id, JSON.stringify(body.view))) as RunView)
       : undefined;
     const titles = titlesOf(await eventsOf(queue, id));
-    const places = view ? hostPlaces(view.summary as SummaryOfPlaces, titles) : undefined;
+    // AFS-349: a report of a run the worker stopped (told to, as the run was lost) or that ended
+    // early: its hosts in the last step are part-way, not finished.
+    const summary = view?.summary as (SummaryOfPlaces & { stoppedEarly?: boolean }) | undefined;
+    const cut = body.outcome === 'cancelled' || !!summary?.stoppedEarly;
+    const places = view ? hostPlaces(summary, titles, [], cut) : undefined;
     const hosts = places?.hosts ?? [];
     const report: LateReport = {
       ...(record.late as LateReport),

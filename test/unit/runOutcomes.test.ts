@@ -316,6 +316,33 @@ describe('one line per host (AFS-213)', () => {
     expect(outcomeWords(line as never)).toBe('sw-edge-01: stopped at Approve the change');
   });
 
+  it('says a host of a lost run stopped where it was, not that it went well (AFS-349)', async () => {
+    const run = await ended(
+      {
+        ...VIEW,
+        summary: {
+          hosts: ['sw-edge-01'],
+          nodes: { '01JCRBN0000000000000000002': { ok_hosts: ['sw-edge-01'] } },
+          outcome: {},
+          failures: [],
+          unreachable: [],
+          stoppedEarly: false,
+        },
+      },
+      'failed',
+      { file: GATED, key: 'approval-segments', name: 'Gated', version: 1 },
+    );
+    // Lost with its worker: the view is what the server heard last.
+    await db().updateTable('run').set({ state: 'lost' }).where('id', '=', run.id).execute();
+    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string; outcome: string; ok: boolean }[];
+    };
+    expect(body.hosts.find((h) => h.name === 'sw-edge-01')).toMatchObject({
+      outcome: 'stopped',
+      ok: false,
+    });
+  });
+
   it('says unreachable for a host Ansible could not reach at the step a debug run was stopped after (AFS-322)', async () => {
     const run = await ended(
       {

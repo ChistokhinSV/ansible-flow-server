@@ -542,6 +542,19 @@ describe('how far each host got (pure)', () => {
       finished: true,
     });
   });
+
+  it('a stopped run whose last view names no running step: its hosts there are part-way (AFS-349)', () => {
+    const titles = titlesOf(EVENTS);
+    // The worker stopped the lost run: its last view has no running step, and the switches
+    // never left Read a few facts.
+    const { running: _, ...stopped } = AT_LOSS;
+    const report = hostPlaces(stopped, titles, [], true);
+    expect(report.step).toBe('Read a few facts');
+    expect(notFinished(report)).toEqual(['sw-edge-01', 'sw-edge-02']);
+    expect(report.hosts.find((h) => h.host === 'fw-01')).toMatchObject({ finished: true });
+    // A run that went to its end: as before, every host is where it ended.
+    expect(notFinished(hostPlaces(stopped, titles))).toEqual([]);
+  });
 });
 
 describe('the spool past its size, and after a restart (ADR-0041 §3)', () => {
