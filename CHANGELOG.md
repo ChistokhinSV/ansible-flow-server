@@ -86,6 +86,20 @@ All notable changes to Ansible Flow Server.
 - A registry with a port outside 1 to 65535 is refused when an environment is saved.
 - Server backups and restores have words in the audit log.
 - Where a launch would go says when the launch would be refused, and a queued run says that it waits and why.
+- A flow without scenarios now says how to add them (to who may edit it) instead of listing its commits as "not checked" with **Run scenarios**; its line under the title reads **Scenarios** `none yet`.
+- After saving a flow, the line under its title kept saying "Scenarios not checked" while the Scenarios panel and the canvas gave the new commit's verdict: all three now say the same.
+- The flow's Scenarios panel squeezed each scenario to a letter a line beside the menu at 1024 to 1180 px wide, and on a phone it was a box of its own that cut the scenarios off.
+- **Run scenarios** on a commit already checked ended with no word and the focus on the page; it now says the verdict holds, keeps the focus, and never calls a commit "the same as" itself.
+- Editing a flow, the canvas offered **Add Scenarios** for a flow that has scenarios, then refused it; it now shows them read only, each host's end simulated on the draft.
+- The canvas's **Verify in Ansible** and **Verify All in Ansible** are no longer offered to who may not check the scenarios.
+- A step bound to a script or file that is not in the repository is now warned about while editing in the pages, as in VS Code.
+- The Save dialog of a draft called one wire sent elsewhere "changed 2 wires", and promised to say who changed it when nobody else had.
+- The launch form's scenarios line kept saying "being checked in Ansible now" after the check ended, and its **Run scenarios** left the focus on the page.
+- **Make a flow and check it** was missing for a playbook just saved on the Files tab until the page was reloaded.
+- A host added into a folded group on the Inventory tab was not shown in the tree: its groups now unfold.
+- The AWX import's preview said one missing playbook's sentence once per step; it now says it once, naming the steps, with the template's own notes first. An empty branch name is said under the field.
+- The **New branch** form says a bad or taken name while it is typed.
+- A screen reader read the dot before a fact of a status line as part of it ("· Scenarios").
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 
