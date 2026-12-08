@@ -3,7 +3,7 @@
 // worker); these views say each commit's verdict, one commit's scenarios with the hosts that
 // ended elsewhere, and check a commit on demand. The flow's page opens them as a panel over the
 // canvas (the page has no tabs); the launch form and the project's History say a verdict in a word.
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { api, type FlowScenarios, type ScenarioCommit, type ScenarioMark } from './api';
 import { Link } from './router';
 import { messageOf, Time, useLoad } from './ui';
@@ -28,6 +28,8 @@ export function verdictMark(c: {
   passed?: number;
   total?: number;
   sameAs?: string;
+  /** The commit marked: a verdict "same as" itself is its own (AFS-359 R1E4-7). */
+  commit?: string;
 }): { words: string; tone: Tone } {
   const tone: Tone =
     c.verdict === 'passed'
@@ -37,7 +39,8 @@ export function verdictMark(c: {
         : c.verdict === 'simulated'
           ? 'warn'
           : 'none';
-  if (c.sameAs) return { words: `same as ${c.sameAs.slice(0, 7)}`, tone };
+  const same = sameAsOther(c);
+  if (same) return { words: `same as ${same.slice(0, 7)}`, tone };
   if (checking(c.state)) return { words: 'being checked', tone: 'none' };
   const total = c.total ?? 0;
   const passed = c.passed ?? 0;
@@ -46,6 +49,21 @@ export function verdictMark(c: {
   if (c.verdict === 'simulated') return { words: 'simulated only', tone };
   return { words: 'not checked', tone };
 }
+
+/**
+ * The other commit a verdict is reused from; none when it names the commit itself (AFS-359 R1E4-7:
+ * a check asked again at a commit already checked read "nothing changed since" that commit).
+ */
+export const sameAsOther = (c: { sameAs?: string; commit?: string }) =>
+  c.sameAs && c.sameAs !== c.commit ? c.sameAs : undefined;
+
+/**
+ * A check made of an earlier one's verdict (nothing the scenarios depend on changed): the server
+ * ends it the moment it makes it, and nothing ran in Ansible for it.
+ */
+export const reusedCheck = (c: Pick<Check, 'state' | 'at' | 'endedAt' | 'sameAs'>) =>
+  !!c.sameAs ||
+  ((c.state === 'passed' || c.state === 'failed') && !!c.endedAt && c.endedAt === c.at);
 
 /** A scenario's own verdict: from Ansible, or why it has none yet. */
 export function rowMark(row: Pick<Row, 'state' | 'simulated'>): { words: string; tone: Tone } {
@@ -103,6 +121,22 @@ export function usePollWhile(going: boolean, reload: () => void, ms = SCENARIO_P
   });
 }
 
+/** How long a commit that came while the page was open is read again for its check to show. */
+export const FRESH_CHECK_MS = 90_000;
+
+/**
+ * AFS-359 R1E4-3: whether the page waits for the server to check a commit that came while it was
+ * open (`since`: when it came; 0 for the commit the page opened at): the server checks a new
+ * commit a moment after it is made, so its first reading says "not checked".
+ */
+export function freshCheckAwaited(
+  data: Pick<FlowScenarios, 'hasScenarios' | 'check'> | undefined,
+  since: number,
+  now: number,
+): boolean {
+  return !!since && !!data?.hasScenarios && !data.check && now - since < FRESH_CHECK_MS;
+}
+
 /** The flow's address with its Scenarios panel open. */
 export const scenariosAddress = (flowAddress: string) => `${flowAddress}?scenarios=1`;
 
@@ -114,19 +148,48 @@ export async function runCheck(
   project: string,
   flow: string,
   commit: string | undefined,
-): Promise<{ ok: boolean; words: string }> {
+): Promise<CheckSaid> {
   try {
     const done = await api.checkScenarios(project, flow, commit);
     const at = done.check.commit.slice(0, 7);
+    const same = sameAsOther(done.check);
     return {
       ok: true,
+      commit: done.check.commit,
+      ...(done.job ? { job: done.job } : {}),
+      // AFS-359 R1E4-7: a check that reuses a verdict ends at once: said so, else nothing seemed
+      // to happen.
       words: done.job
         ? `Scenarios at ${at}: ${done.words}; being checked in Ansible now.`
-        : `Scenarios at ${at}: ${done.words}.`,
+        : `Scenarios at ${at}: ${done.words}. Nothing they depend on changed since ${same ? same.slice(0, 7) : 'the last check'}, so that verdict holds.`,
     };
   } catch (e) {
     return { ok: false, words: messageOf(e) };
   }
+}
+
+/** What a check asked here came to, as said beside where it was asked. */
+export interface CheckSaid {
+  ok: boolean;
+  words: string;
+  /** The commit checked. */
+  commit?: string;
+  /** The job that checks it in Ansible: the words go stale once it ends. */
+  job?: string;
+}
+
+/**
+ * The words about a check asked here, as they stand now: "being checked in Ansible now" gives way
+ * to the verdict once the check ended (AFS-358 R1E3-5: the line kept saying it after the link
+ * beside it read "passed 2 of 2").
+ */
+export function checkWords(
+  said: CheckSaid,
+  now: Pick<FlowScenarios, 'commit' | 'words' | 'check'> | undefined,
+): string {
+  if (!said.job || !now?.check || now.commit !== said.commit || checking(now.check.state))
+    return said.words;
+  return `Scenarios at ${now.commit.slice(0, 7)}: ${now.words}.`;
 }
 
 /** One commit's scenarios: a row per scenario, with the hosts that ended elsewhere. */
@@ -216,8 +279,8 @@ function checkFacts(check: Check): ReactNode {
   return (
     <>
       Checked <Time at={check.at} /> {who}
-      {check.sameAs
-        ? `: nothing the scenarios depend on changed since ${check.sameAs.slice(0, 7)}, so its verdict holds.`
+      {reusedCheck(check)
+        ? `: nothing the scenarios depend on changed since ${sameAsOther(check)?.slice(0, 7) ?? 'an earlier check'}, so its verdict holds.`
         : check.state === 'passed' || check.state === 'failed'
           ? `, then in Ansible${image}.`
           : checking(check.state)
@@ -242,6 +305,7 @@ export function FlowScenariosPanel({
   mayRun,
   mayEdit,
   changed,
+  current,
   onRun,
   onShow,
   onClose,
@@ -251,7 +315,14 @@ export function FlowScenariosPanel({
   branch: string;
   /** The commit the canvas shows (the branch's newest). */
   canvasCommit?: string;
+  /** Whether the flow has scenarios at the commit the canvas shows. */
   hasScenarios: boolean;
+  /**
+   * The page's reading of the scenarios at the canvas's commit: shown as it is, so the page's line,
+   * this panel and the canvas say one verdict (AFS-359 R1E4-3: three verdicts after a save). The
+   * page reads it again while a check goes.
+   */
+  current?: FlowScenarios;
   /** Operator on the flow (or rw): may check scenarios. */
   mayRun: boolean;
   /** rw on the flow: told where scenarios are written when there are none. */
@@ -259,15 +330,19 @@ export function FlowScenariosPanel({
   /** Bumped when a check was asked elsewhere (the canvas's Run): read again. */
   changed: number;
   /** A check was asked here: what came of it, for the page to say. */
-  onRun(commit: string | undefined, words: string, ok: boolean): void;
+  onRun(said: CheckSaid): void;
   onShow?(check: Check, name: string): void;
   onClose(): void;
 }) {
   const [skip, setSkip] = useState(0);
   const [pages, setPages] = useState<ScenarioCommit[]>([]);
+  // AFS-350: a flow without scenarios lists no commits "not checked": it says how to add them.
+  const none = !hasScenarios;
+  // Read again when the page's reading of the newest commit moves (a check began or ended).
+  const currentState = `${current?.check?.id ?? ''} ${current?.check?.state ?? ''}`;
   const history = useLoad(
-    () => api.scenarioHistory(project, file, skip),
-    [project, file, skip, canvasCommit, changed],
+    async () => (none ? undefined : api.scenarioHistory(project, file, skip)),
+    [project, file, skip, canvasCommit, changed, none, currentState],
   );
   // Each page read is added to the list; the first one anew when the branch moved.
   useEffect(() => {
@@ -281,29 +356,37 @@ export function FlowScenariosPanel({
   }, [history.data, skip]);
   const [picked, setPicked] = useState<string>();
   const shown = picked ?? pages[0]?.commit ?? canvasCommit;
-  const one = useLoad(
-    async () => (shown ? api.scenarios(project, file, { commit: shown }) : undefined),
-    [project, file, shown, changed],
+  const ownReading = !!current && shown === current.commit;
+  const other = useLoad(
+    async () =>
+      shown && !ownReading && !none ? api.scenarios(project, file, { commit: shown }) : undefined,
+    [project, file, shown, changed, ownReading, none],
   );
+  const one = ownReading ? { data: current, error: undefined } : other;
   const [busy, setBusy] = useState(false);
+  // The page reads its own commit again while it is checked; this panel an older one, and the
+  // list.
   usePollWhile(
-    !busy && (checking(one.data?.check?.state) || pages.some((c) => checking(c.state))),
+    !busy &&
+      ((!ownReading && checking(other.data?.check?.state)) || pages.some((c) => checking(c.state))),
     () => {
-      one.reload();
+      if (!ownReading) other.reload();
       if (skip === 0) history.reload();
     },
   );
+  const runButton = useRef<HTMLButtonElement>(null);
   const run = async () => {
-    if (busy) return;
+    if (busy || !shown) return;
     setBusy(true);
     const done = await runCheck(project, file, shown);
     setBusy(false);
-    onRun(shown, done.words, done.ok);
-    one.reload();
+    onRun(done);
+    if (!ownReading) other.reload();
     if (skip === 0) history.reload();
     else setSkip(0);
+    // AFS-359 R1E4-7: the focus stays on the button pressed (it was lost to the page's body).
+    runButton.current?.focus();
   };
-  const none = !hasScenarios && !pages.length && !history.loading;
   return (
     <section className="panel flow-scenarios" aria-labelledby="flow-scenarios" data-flow-scenarios>
       <div className="panel-head">
@@ -311,9 +394,12 @@ export function FlowScenariosPanel({
         <span className="flow-scenarios-actions">
           {mayRun && !none ? (
             <button
+              ref={runButton}
               type="button"
               className="primary"
-              disabled={busy || !shown}
+              // Not `disabled` while it checks: a disabled button drops the keyboard's focus.
+              disabled={!shown}
+              aria-disabled={busy || undefined}
               aria-busy={busy || undefined}
               data-run-scenarios
               onClick={() => void run()}
@@ -403,6 +489,7 @@ export function LaunchScenarios({
   required,
   mayRun,
   changed = 0,
+  onBlocked,
 }: {
   project: string;
   flow: string;
@@ -413,6 +500,11 @@ export function LaunchScenarios({
   mayRun: boolean;
   /** Bumped when a check was asked elsewhere on the page: read again. */
   changed?: number;
+  /**
+   * AFS-358 R1E3-7: whether a real run would be refused for the scenarios now, each time that
+   * changes, so the form need not ask "Run … for real?" to be refused after.
+   */
+  onBlocked?(blocked: boolean): void;
 }) {
   const [asked, setAsked] = useState(0);
   const now = useLoad(
@@ -420,8 +512,21 @@ export function LaunchScenarios({
     [project, flow, commit, asked, changed],
   );
   usePollWhile(checking(now.data?.check?.state), now.reload);
-  const [said, setSaid] = useState<string>();
+  const [said, setSaid] = useState<CheckSaid>();
   const [busy, setBusy] = useState(false);
+  const status = useRef<HTMLSpanElement>(null);
+  const blockedNow = required && !!now.data && now.data.verdict !== 'passed';
+  const tell = useRef(onBlocked);
+  tell.current = onBlocked;
+  useEffect(() => {
+    if (now.data) tell.current?.(blockedNow);
+  }, [blockedNow, now.data]);
+  // AFS-358 R1E3-6: Run scenarios goes once pressed (the check waits); the focus goes to what it
+  // said, not to the page's body.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: looked at again as each reading comes (the button goes then)
+  useEffect(() => {
+    if (said && document.activeElement === document.body) status.current?.focus();
+  }, [said, now.data]);
   // A flow without scenarios says nothing of them, unless its real runs need them.
   if (!now.data) return required ? <Fact>{now.error ?? 'Loading…'}</Fact> : null;
   if (!now.data.hasScenarios)
@@ -447,13 +552,14 @@ export function LaunchScenarios({
             <button
               type="button"
               className="link"
-              disabled={busy}
+              aria-disabled={busy || undefined}
               data-launch-run-scenarios
               onClick={async () => {
+                if (busy) return;
                 setBusy(true);
                 const done = await runCheck(project, flow, commit);
                 setBusy(false);
-                setSaid(done.words);
+                setSaid(done);
                 setAsked((n) => n + 1);
               }}
             >
@@ -462,8 +568,8 @@ export function LaunchScenarios({
           </>
         ) : null}
         {said ? (
-          <span className="muted small block" role="status">
-            {said}
+          <span className="muted small block" role="status" tabIndex={-1} ref={status}>
+            {checkWords(said, now.data)}
           </span>
         ) : null}
       </span>

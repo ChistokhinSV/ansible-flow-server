@@ -2517,7 +2517,8 @@ html:has(.env-spec .form > .actions) {
 }
 /* The facts of a state line are divided by dots, as its comment says. */
 .statusline > * + *::before {
-  content: "\00b7";
+  /* AFS-357 R1E2-9: the dot is not read as part of the next fact ("· Scenarios"). */
+  content: "\00b7" / "";
   margin-right: 14px;
   color: var(--muted);
 }
@@ -8433,12 +8434,23 @@ fieldset.tg-when {
   overflow-wrap: anywhere;
 }
 /* The flow's Scenarios panel, over the canvas as its History is: commits beside one commit's
-   scenarios, stacked on a narrow screen. VS Code's density: 13px text, rows about 22px. */
+   scenarios, stacked when the panel is narrow. VS Code's density: 13px text, rows about 22px.
+   AFS-359 R1E4-2: by the panel's own width, not the window's: beside the menu at 1024 to 1180 px
+   the scenario's column was squeezed to a letter a line. */
 .panel.flow-scenarios {
   margin: 0.5rem 0;
   max-height: 45vh;
   overflow-y: auto;
   font-size: 13px;
+  container-type: inline-size;
+}
+/* AFS-359 R1E4-9: on a phone the page scrolls: no box scrolling inside it that cuts the scenarios
+   off with no sign of more. */
+@media (max-width: 767px) {
+  .panel.flow-scenarios {
+    max-height: none;
+    overflow-y: visible;
+  }
 }
 .panel.flow-scenarios h3 {
   font-size: 13px;
@@ -8455,7 +8467,7 @@ fieldset.tg-when {
   gap: 0.75rem 1.25rem;
   margin-top: 0.35rem;
 }
-@media (max-width: 860px) {
+@container (max-width: 820px) {
   .flow-scenarios-body {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -8497,6 +8509,7 @@ button.scenario-commit-item[aria-pressed="true"] {
 }
 .scenario-commit {
   min-width: 0;
+  container: scenario-commit / inline-size;
 }
 .scenario-commit > p {
   margin: 0 0 0.4rem;
@@ -8517,7 +8530,7 @@ button.scenario-commit-item[aria-pressed="true"] {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-@media (max-width: 640px) {
+@container scenario-commit (max-width: 560px) {
   /* One block per scenario: its name and verdict, then the hosts, then Show on the canvas. */
   .scenario-row {
     grid-template-columns: minmax(0, 1fr) auto;

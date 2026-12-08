@@ -15,7 +15,9 @@ type Row = Check['scenarios'][number];
 /** "at a1b2c3d, Ansible": where a scenario's verdict comes from, as the canvas shows it. */
 export function resultLabel(check: Pick<Check, 'commit' | 'sameAs'>, row: Pick<Row, 'engine'>) {
   const at = check.commit.slice(0, 7);
-  const same = check.sameAs ? ` (same as ${check.sameAs.slice(0, 7)})` : '';
+  // AFS-359 R1E4-7: a verdict "same as" the commit itself is that commit's own.
+  const same =
+    check.sameAs && check.sameAs !== check.commit ? ` (same as ${check.sameAs.slice(0, 7)})` : '';
   return `at ${at}${same}, ${row.engine === 'ansible' ? 'Ansible' : 'simulated'}`;
 }
 

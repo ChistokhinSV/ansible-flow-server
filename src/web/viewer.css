@@ -142,3 +142,15 @@ body.afs-host-toolbar .afd-run-status:not([data-run-state="running"]) {
 .afs-framed .afd-topbar:not(:has(.afd-crumb + .afd-crumb)) .afd-crumb {
   display: none;
 }
+
+/* AFS-359 R1E4-1, R1E4-6: the read-only Scenarios panel offers no Verify where the page would
+   refuse it (someone who may not check the flow's scenarios; a draft, which is checked once saved).
+   Designer 1.4.0-rc.1 has no setting for it: its two buttons are known by what they say they do. */
+body.afs-no-scenario-checks
+  [data-scenarios-readonly]
+  button[title^="Run every scenario in Ansible"],
+body.afs-no-scenario-checks
+  [data-scenarios-readonly]
+  button[title^="Run this scenario in Ansible"] {
+  display: none;
+}
