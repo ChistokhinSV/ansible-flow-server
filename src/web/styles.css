@@ -474,7 +474,8 @@ textarea:disabled {
   background: var(--raised);
   border-style: dashed;
 }
-label.choice:has(input:disabled) {
+label.choice:has(input:disabled),
+label.inline:has(input:disabled) {
   color: var(--muted);
 }
 button:disabled {
@@ -6140,10 +6141,15 @@ a.button.quiet:hover {
   background: linear-gradient(90deg, var(--accent) 50%, transparent 50%);
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
+/* AFS-356 (R1E1-12): big enough to see (it was a 5 px dot). */
 .mark[data-mark="higher"] .mark-dot {
-  width: 5px;
-  height: 5px;
+  width: 8px;
+  height: 8px;
   background: var(--muted);
+}
+/* An administrator's: a ring, unlike the filled "given here" (no grant gives it). */
+.mark[data-mark="admin"] .mark-dot {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .mark[data-mark="none"] .mark-dot {
   width: 10px;

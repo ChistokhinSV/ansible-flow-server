@@ -11,9 +11,15 @@ import { formatTime } from './ui';
 /** The pages that are always there, found by their words. */
 const PAGES: { title: string; words: string; to: string; admin?: boolean }[] = [
   { title: 'Home', words: 'home start waiting recent', to: '/' },
-  { title: 'Workspaces', words: 'workspaces projects', to: '/workspaces' },
+  // AFS-356 (R1E1-5): a workspace's Access, Environments and Credentials are its tabs.
+  {
+    title: 'Workspaces',
+    words: 'workspaces projects access grants environments credentials',
+    to: '/workspaces',
+  },
   { title: 'Library', words: 'library shared subflows', to: '/library' },
   { title: 'Runs', words: 'runs history', to: '/runs' },
+  { title: 'Runs › Queue', words: 'queue queued waiting runs workers', to: '/runs/queue' },
   { title: 'Approvals', words: 'approvals waiting decide', to: '/approvals' },
   {
     title: 'My account',
@@ -31,7 +37,7 @@ const PAGES: { title: string; words: string; to: string; admin?: boolean }[] = [
   { title: 'API reference', words: 'api reference openapi docs', to: '/docs/api' },
   {
     title: 'People and groups',
-    words: 'people users groups accounts service',
+    words: 'people users groups accounts service access',
     to: '/admin/people',
     admin: true,
   },
@@ -46,6 +52,18 @@ const PAGES: { title: string; words: string; to: string; admin?: boolean }[] = [
     words:
       'sign-in oidc sso keycloak entra google provider login password ldap active directory ad',
     to: '/admin/sign-in',
+    admin: true,
+  },
+  {
+    title: 'Workers',
+    words: 'workers worker remote register slots drain revoke',
+    to: '/admin/workers',
+    admin: true,
+  },
+  {
+    title: 'Secret providers',
+    words: 'secret providers secrets vault cyberark aws secrets manager',
+    to: '/admin/secret-providers',
     admin: true,
   },
   { title: 'Audit log', words: 'audit log history who did what', to: '/admin/audit', admin: true },

@@ -39,7 +39,9 @@ const omarRow = {
 let asked: { key: string; body?: unknown }[];
 let grants: object[];
 let people: object[];
+let patched: () => { status?: number; body?: unknown };
 beforeEach(() => {
+  patched = () => ({ body: network });
   asked = [];
   grants = [grant];
   people = [omarRow];
@@ -51,6 +53,7 @@ beforeEach(() => {
   const routes: Record<string, (body?: unknown) => { status?: number; body?: unknown }> = {
     'GET /session': () => ({ body: dana }),
     'GET /workspaces/network': () => ({ body: network }),
+    'PATCH /workspaces/network': () => patched(),
     'GET /workspaces/network/projects': () => ({ body: [edge] }),
     'GET /workspaces/network/grants': () => ({ body: grants }),
     'GET /workspaces/network/access': () => ({ body: people }),
@@ -213,8 +216,8 @@ describe("a workspace's access", () => {
       'Take back Read on the flow Firewall upgrade in Edge from Omar Haddad (omar)? It ends at once. They keep Edit on the whole workspace through group net-ops.',
     );
     const yes = within(question).getByRole('button', { name: 'Take back' });
-    // The answer takes the focus: the keyboard is where the question is.
-    expect(document.activeElement).toBe(yes);
+    // The question takes the focus on Cancel (AFS-356): Enter, Enter does not take it back.
+    expect(document.activeElement).toBe(within(question).getByRole('button', { name: 'Cancel' }));
     fireEvent.click(yes);
     // A note says it is done, as Give does.
     expect(
@@ -300,6 +303,29 @@ describe("a workspace's access", () => {
     );
   });
 
+  it('a workspace switch that is not saved goes back and says why; one saved says so (AFS-356)', async () => {
+    patched = () => ({
+      status: 409,
+      body: { error: 'conflict', message: 'The workspace changed meanwhile' },
+    });
+    const panel = await open();
+    const box = within(panel).getByRole('checkbox', {
+      name: 'Who launched a run may decide its approvals',
+    });
+    fireEvent.click(box);
+    await waitFor(() =>
+      expect(panel.querySelector('[data-switch-said]')?.textContent).toContain(
+        'The workspace changed meanwhile',
+      ),
+    );
+    expect((box as HTMLInputElement).checked).toBe(false);
+    patched = () => ({ body: network });
+    fireEvent.click(box);
+    await waitFor(() =>
+      expect(panel.querySelector('[data-switch-said]')?.textContent).toMatch(/^Saved: .* on\.$/),
+    );
+  });
+
   it('says what is kept: an administrator keeps everything; taking back Approve says whether they still approve', async () => {
     people = [
       { ...omarRow, approve: true },
@@ -321,6 +347,10 @@ describe("a workspace's access", () => {
     ];
     const panel = await open();
     const matrix = await within(panel).findByRole('table', { name: /^Who can do what/ });
+    // AFS-356 (R1E1-8): an administrator's marks are drawn as such, not as grants given here.
+    const danaRow = within(matrix).getByText('Dana Whitfield').closest('tr') as HTMLElement;
+    expect(danaRow.querySelector('[data-mark="given"]')).toBeNull();
+    expect(danaRow.querySelectorAll('[data-mark="admin"]')).toHaveLength(2);
     const question = (name: string, item: string) => {
       fireEvent.click(within(matrix).getByRole('button', { name }));
       fireEvent.click(screen.getByRole('menuitem', { name: item }));

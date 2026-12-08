@@ -217,7 +217,6 @@ function PasswordForm({ login }: { login: string }) {
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
   const [done, setDone] = useState(false);
-  const [mismatch, setMismatch] = useState(false);
   return (
     <section className="panel" aria-labelledby="password">
       <h2 id="password">Password</h2>
@@ -228,8 +227,9 @@ function PasswordForm({ login }: { login: string }) {
         submit="Change the password"
         onSubmit={async () => {
           setDone(false);
-          setMismatch(password !== again);
-          if (password !== again) return;
+          // AFS-356 (R1E1-13): said at the second field, which takes the focus, as every other
+          // refusal of the form is said where it is about.
+          if (password !== again) refuse('again', 'The two new passwords are not the same.');
           // AFS-140: the rules are checked here first.
           const problem = passwordProblem(password, login);
           if (problem) refuse('password', `${problem}.`);
@@ -265,15 +265,11 @@ function PasswordForm({ login }: { login: string }) {
           label="New password again"
           type="password"
           autoComplete="new-password"
+          name="again"
           value={again}
           onChange={(e) => setAgain(e.target.value)}
           required
         />
-        {mismatch && (
-          <p className="notice error" role="alert">
-            The two new passwords are not the same
-          </p>
-        )}
         {done && (
           <p className="notice ok" role="status">
             Changed. Your other sessions are signed out.

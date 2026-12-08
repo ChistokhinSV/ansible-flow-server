@@ -377,6 +377,8 @@ export interface RunsFilter {
   by?: string;
   /** AFS-147: words in the flow's or configuration's name, a login, or a run's number. */
   q?: string;
+  /** AFS-356: runs made at or after this time. */
+  since?: string;
   limit?: number;
   /** The next page: `runCursor` of the last run shown (a time, a run's `createdAt`, works too). */
   before?: string;

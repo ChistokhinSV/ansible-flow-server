@@ -530,9 +530,11 @@ describe('signed in', () => {
     fill('New password', 'new-secret-22');
     fill('New password again', 'new-secret-23');
     fireEvent.click(within(section).getByRole('button', { name: 'Change the password' }));
-    expect((await within(section).findByRole('alert')).textContent).toBe(
-      'The two new passwords are not the same',
+    // AFS-356 (R1E1-13): said at the second field, which has the focus.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(section).getByLabelText('New password again')),
     );
+    expect(section.textContent).toContain('The two new passwords are not the same.');
     expect(calls).not.toContain('PUT /session/password');
     fill('New password again', 'new-secret-22');
     fireEvent.click(within(section).getByRole('button', { name: 'Change the password' }));

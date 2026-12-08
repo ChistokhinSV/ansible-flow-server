@@ -204,7 +204,8 @@ const NO_INPUT = { principal: '', level: 'ro' as GrantLevel, project: '', flow: 
 /** AFS-273: the matrix's columns, as ADR-0039 names them (the levels' words are in their titles). */
 const COLUMN: Record<GrantLevel, string> = LEVEL_NAME;
 
-type MarkKind = 'given' | 'group' | 'higher' | 'none';
+/** AFS-356 (R1E1-8): `admin`: an administrator's, which no grant gives (drawn unlike "given here"). */
+type MarkKind = 'given' | 'group' | 'higher' | 'admin' | 'none';
 
 /** A cell of the matrix: a mark to see, and its words for who does not see it (and on hover). */
 function Mark({ kind, words }: { kind: MarkKind; words: string }) {
@@ -233,7 +234,7 @@ function levelMark(
   if (!held || RANK[held] < RANK[l]) return NO(column);
   if (RANK[held] > RANK[l])
     return { kind: 'higher', words: `${column}: comes with ${COLUMN[held]}` };
-  if (why) return { kind: 'given', words: `${column}: ${why}` };
+  if (why) return { kind: 'admin', words: `${column}: ${why}` };
   return source === 'group'
     ? { kind: 'group', words: `${column}: through ${groups.join(', ') || 'a group'}` }
     : { kind: 'given', words: `${column}: given here` };
@@ -273,6 +274,25 @@ export function WorkspaceAccess({
   const [self, setSelf] = useState(selfApprove);
   const [debugging, setDebugging] = useState(operatorsDebug);
   const [requiring, setRequiring] = useState(requireScenarios);
+  // AFS-356 (R1E1-1): a workspace switch saves at once: it says so, and a refusal is said beside
+  // the switches (the page's other error shows only inside the Give form).
+  const [switched, setSwitched] = useState<{ ok: boolean; text: string }>();
+  const flip = async (
+    on: boolean,
+    show: (on: boolean) => void,
+    save: (on: boolean) => Promise<unknown>,
+    what: string,
+  ) => {
+    show(on);
+    setSwitched(undefined);
+    try {
+      await save(on);
+      setSwitched({ ok: true, text: `Saved: ${what} ${on ? 'on' : 'off'}.` });
+    } catch (err) {
+      show(!on);
+      setSwitched({ ok: false, text: `Not saved (${what}): ${messageOf(err)}` });
+    }
+  };
   const who = useLoad(() => api.whoCan(workspace), [workspace]);
   const users = useLoad(() => api.users(), []);
   const groups = useLoad(() => api.groups(), []);
@@ -575,6 +595,9 @@ export function WorkspaceAccess({
           <li>
             <Mark kind="higher" words="" /> comes with a higher level
           </li>
+          <li>
+            <Mark kind="admin" words="" /> administrator (no grant)
+          </li>
         </ul>
         <Loading state={who} />
         {grants.data?.length === 0 && who.data?.every((w) => w.admin) && (
@@ -673,7 +696,7 @@ export function WorkspaceAccess({
                         <td className="mark-col">
                           <Mark
                             {...(w.admin
-                              ? { kind: 'given', words: 'Approve: administrator' }
+                              ? { kind: 'admin', words: 'Approve: administrator' }
                               : !w.approve
                                 ? NO('Approve')
                                 : own.some((o) => o.level === 'approve')
@@ -912,14 +935,14 @@ export function WorkspaceAccess({
         <input
           type="checkbox"
           checked={self}
-          onChange={async (e) => {
-            const on = e.target.checked;
-            setSelf(on);
-            await api.setSelfApprove(workspace, on).catch((err) => {
-              setSelf(!on);
-              setError(messageOf(err));
-            });
-          }}
+          onChange={(e) =>
+            void flip(
+              e.target.checked,
+              setSelf,
+              (on) => api.setSelfApprove(workspace, on),
+              'who launched a run may decide its approvals',
+            )
+          }
         />
         Who launched a run may decide its approvals
       </label>
@@ -930,14 +953,14 @@ export function WorkspaceAccess({
           type="checkbox"
           checked={debugging}
           data-operators-debug
-          onChange={async (e) => {
-            const on = e.target.checked;
-            setDebugging(on);
-            await api.setOperatorsDebug(workspace, on).catch((err) => {
-              setDebugging(!on);
-              setError(messageOf(err));
-            });
-          }}
+          onChange={(e) =>
+            void flip(
+              e.target.checked,
+              setDebugging,
+              (on) => api.setOperatorsDebug(workspace, on),
+              'operators may debug',
+            )
+          }
         />
         Operators may debug (inspect host variables at pauses)
       </label>
@@ -948,18 +971,25 @@ export function WorkspaceAccess({
           type="checkbox"
           checked={requiring}
           data-require-scenarios
-          onChange={async (e) => {
-            const on = e.target.checked;
-            setRequiring(on);
-            await api.setRequireScenarios(workspace, on).catch((err) => {
-              setRequiring(!on);
-              setError(messageOf(err));
-            });
-          }}
+          onChange={(e) =>
+            void flip(
+              e.target.checked,
+              setRequiring,
+              (on) => api.setRequireScenarios(workspace, on),
+              'new configurations need passing scenarios',
+            )
+          }
         />
         New launch configurations start with "Real runs need passing scenarios" (the ones there are
         keep their own choice)
       </label>
+      <p
+        className={switched ? `notice${switched.ok ? ' ok' : ' error'}` : 'sr-only'}
+        role={switched?.ok === false ? 'alert' : 'status'}
+        data-switch-said
+      >
+        {switched?.text}
+      </p>
     </section>
   );
 }
