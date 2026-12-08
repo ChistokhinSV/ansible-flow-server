@@ -538,6 +538,39 @@ for (const [name, config] of databases) {
       ).json();
       expect(done).toMatchObject({ verdict: 'passed', words: 'passed 2 of 2' });
     });
+
+    it('results that arrive together are all kept, also when the job ends at once', async () => {
+      await pushed(
+        {
+          'flows/hello.scenarios.yaml': SCENARIOS.replace(
+            'Every host says hello',
+            'All hosts say hello',
+          ),
+        },
+        'Rename a scenario again',
+      );
+      await expect
+        .poll(async () => (await checks()).filter((c) => c.state === 'queued').length)
+        .toBe(1);
+      const [row] = (await checks()).filter((c) => c.state === 'queued');
+      const job = row?.job_id as string;
+      await db()
+        .updateTable('run')
+        .set({ state: 'succeeded', ended_at: new Date().toISOString() })
+        .where('id', '=', job)
+        .execute();
+      // As the executor sends them: neither result is awaited before the job ends.
+      const sent = [
+        scenarios.result(job, ended('All hosts say hello', true)),
+        scenarios.result(job, ended('A host that does not answer stops there', true)),
+      ];
+      expect(await scenarios.jobEnded(job)).toBe(true);
+      await Promise.all(sent);
+      const done = (
+        await call('vera', 'GET', `/projects/${project}/scenarios?path=${FLOW}`)
+      ).json();
+      expect(done).toMatchObject({ verdict: 'passed', words: 'passed 2 of 2' });
+    });
   });
 }
 

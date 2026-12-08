@@ -220,6 +220,12 @@ export function verdictWords(c: Pick<ScenarioCheck, 'verdict' | 'passed' | 'tota
 }
 
 export class ScenarioChecks {
+  /**
+   * Results being written, per job. Each result rewrites the check's results list, so two at
+   * once would lose one (PostgreSQL reads both before either writes); they are written in turn.
+   */
+  private readonly writing = new Map<string, Promise<void>>();
+
   constructor(private readonly deps: ScenarioChecksDeps) {}
 
   /** The job's run state, for a check whose job a worker took. */
@@ -504,7 +510,17 @@ export class ScenarioChecks {
   }
 
   /** A scenario's result from the job verifying a check, as the scenario ended. */
-  async result(job: string, result: ScenarioResult): Promise<void> {
+  result(job: string, result: ScenarioResult): Promise<void> {
+    const turn = (this.writing.get(job) ?? Promise.resolve()).then(() => this.write(job, result));
+    const kept = turn.catch(() => undefined);
+    this.writing.set(job, kept);
+    void kept.then(() => {
+      if (this.writing.get(job) === kept) this.writing.delete(job);
+    });
+    return turn;
+  }
+
+  private async write(job: string, result: ScenarioResult): Promise<void> {
     const { db } = this.deps;
     await db.transaction().execute(async (trx) => {
       const row = await trx
@@ -533,6 +549,7 @@ export class ScenarioChecks {
    */
   async jobEnded(job: string): Promise<boolean> {
     const { db } = this.deps;
+    await this.writing.get(job);
     const run = await db
       .selectFrom('run')
       .select(['state', 'error', 'kind'])

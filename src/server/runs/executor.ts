@@ -755,7 +755,10 @@ export class Executor implements Stepper {
       controller.abort();
     }, timeoutMs);
     const line = (text: string) => link.output(`${stripAnsi(text)}\n`);
+    /** Results still being sent: the job ends only after them, or its verdict misses some. */
+    const sending: Promise<unknown>[] = [];
     const finish = async (outcome: Outcome, error?: string) => {
+      await Promise.allSettled(sending);
       if (why === 'lost') return say.warn('The scenario check went to another worker');
       if (error) line(error);
       if (!(await link.finish(outcome, error, new Date())))
@@ -822,8 +825,10 @@ export class Executor implements Stepper {
         log: line,
         signal: controller.signal,
         onResult: (result) => {
-          void Promise.resolve(link.scenarioResult?.(result)).catch((e) =>
-            say.warn({ err: e }, 'A scenario result was not sent'),
+          sending.push(
+            Promise.resolve(link.scenarioResult?.(result)).catch((e) =>
+              say.warn({ err: e }, 'A scenario result was not sent'),
+            ),
           );
         },
       });
