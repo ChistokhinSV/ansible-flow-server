@@ -62,6 +62,9 @@ export function checkFlow(
       errors: [],
     };
   const doc = parsed.doc;
+  // AFS-354: YAML that parses but holds no `flow` mapping (a file with only its format line) is
+  // not a flow; the designer's parse leaves that to its schema, so say the schema's first word.
+  if (!isMapping(doc.flow)) return notAFlow(file, doc);
   const format = formatOf(doc);
   // A flow written by a newer designer may mean things this server does not know: it is not run.
   if (format > CURRENT_FORMAT)
@@ -79,8 +82,16 @@ export function checkFlow(
       doc,
       errors: [],
     };
-  const { findings } = validateFlow(doc, schemaIssues(doc));
-  const nodes = modelOf(doc).nodes;
+  let findings: ReturnType<typeof validateFlow>['findings'];
+  let nodes: ReturnType<typeof modelOf>['nodes'];
+  try {
+    findings = validateFlow(doc, schemaIssues(doc)).findings;
+    nodes = modelOf(doc).nodes;
+  } catch {
+    // A document shaped too far from a flow for the designer's checks: one bad file must not
+    // fail the list of all of them.
+    return notAFlow(file, doc);
+  }
   const steps = [...nodes.values()].filter(
     (entry) => entry.node.type !== 'start' && entry.node.type !== 'end',
   ).length;
@@ -106,4 +117,17 @@ export function checkFlow(
       };
     }),
   };
+}
+
+const isMapping = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function notAFlow(
+  file: string,
+  doc: FlowDocument,
+): { summary: FlowSummary; errors: FlowError[] } {
+  const issue = schemaIssues(doc)[0];
+  const problem = issue
+    ? `Not a flow: ${issue.pointer ? `${issue.pointer} ` : ''}${issue.message}`
+    : 'Not a flow: the file has no flow section';
+  return { summary: { file, ok: false, problem, errors: 0, warnings: 0 }, errors: [] };
 }
