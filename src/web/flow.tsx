@@ -27,6 +27,14 @@ import { tellFrame, useFrameAsked, useFrameForward, useRunFeed } from './runFeed
 import { ACTIVE, hostLines, personOf, RunStatusWords, RunWords, shownState, WhyList } from './runs';
 import { useSaveKey } from './saveKey';
 import { SaveToLibrary } from './saveToLibrary';
+import {
+  checking,
+  FlowScenariosPanel,
+  runCheck,
+  usePollWhile,
+  VerdictTag,
+  verdictMark,
+} from './scenarios';
 import { StartFrom, type StartWhat } from './startFrom';
 import { stopsIn } from './stepBar';
 import type { ThemeChoice } from './theme';
@@ -384,6 +392,61 @@ export function FlowPage({
     return () => window.removeEventListener('message', heard);
   }, []);
   const commit = shown ?? project?.commit;
+  // AFS-45 (ADR-0041 section 5): the flow's scenarios at the commit the canvas shows: their
+  // verdict on the flow's line, the Scenarios panel over the canvas (`?scenarios=1` opens it),
+  // and the canvas's own read-only Scenarios panel fed with the same verdicts.
+  const [scenariosOpen, setScenariosOpen] = useState(
+    () => new URLSearchParams(window.location.search).get('scenarios') === '1',
+  );
+  const [scenarioTurn, setScenarioTurn] = useState(0);
+  const scenarios = useLoad(
+    async () =>
+      project && commit && !at && exists ? api.scenarios(project.id, file, { commit }) : undefined,
+    [project?.id, file, commit, !!at, exists, scenarioTurn],
+  );
+  usePollWhile(checking(scenarios.data?.check?.state), scenarios.reload);
+  const mayRunScenarios = exists && atLeast(flowLevel(access, file), 'operator');
+  // The canvas gets each new reading (an older designer ignores it).
+  useEffect(() => {
+    if (scenarios.data?.hasScenarios && !editing)
+      tellFrame(frame(), { type: 'afs-scenario-results', scenarios: scenarios.data });
+  }, [scenarios.data, editing, frame]);
+  /** The canvas's Run (Verify All in Ansible): a check of the commit it shows. */
+  const runFromCanvas = useRef<() => Promise<void>>(async () => undefined);
+  runFromCanvas.current = async () => {
+    if (!project || !commit) return;
+    if (!mayRunScenarios) {
+      setSaid('Checking scenarios needs operator on this flow.');
+      if (scenarios.data)
+        tellFrame(frame(), { type: 'afs-scenario-results', scenarios: scenarios.data });
+      return;
+    }
+    const done = await runCheck(project.id, file, commit);
+    setSaid(done.words);
+    setScenarioTurn((n) => n + 1);
+  };
+  useEffect(() => {
+    const heard = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const from = frame()?.contentWindow;
+      if (!from || event.source !== from) return;
+      if ((event.data as { type?: string } | null)?.type === 'afs-run-scenarios')
+        void runFromCanvas.current();
+    };
+    window.addEventListener('message', heard);
+    return () => window.removeEventListener('message', heard);
+  }, [frame]);
+  const closeScenarios = () => {
+    setScenariosOpen(false);
+    const q = new URLSearchParams(window.location.search);
+    if (!q.has('scenarios')) return;
+    q.delete('scenarios');
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${window.location.pathname}${q.size ? `?${q}` : ''}`,
+    );
+  };
   const viewer =
     project &&
     `/viewer.html?project=${encodeURIComponent(project.id)}&path=${encodeURIComponent(file)}${
@@ -713,6 +776,35 @@ export function FlowPage({
                 {project.gitRef} at <code>{commit.slice(0, 12)}</code> · read only
               </span>
             )}
+            {/* AFS-45: the scenarios' verdict at this commit opens the Scenarios panel. */}
+            {scenarios.data && (scenarios.data.hasScenarios || mayEdit) ? (
+              <button
+                type="button"
+                className="link"
+                aria-expanded={scenariosOpen}
+                data-scenarios-toggle
+                onClick={() => (scenariosOpen ? closeScenarios() : setScenariosOpen(true))}
+              >
+                Scenarios
+                {scenarios.data.hasScenarios ? (
+                  <>
+                    {' '}
+                    <VerdictTag
+                      mark={verdictMark({
+                        verdict: scenarios.data.verdict,
+                        ...(scenarios.data.check
+                          ? {
+                              state: scenarios.data.check.state,
+                              passed: scenarios.data.check.passed,
+                              total: scenarios.data.check.total,
+                            }
+                          : {}),
+                      })}
+                    />
+                  </>
+                ) : null}
+              </button>
+            ) : null}
             {/* AFS-153: a flow with no step yet does nothing when run: it says so, and how. */}
             {flow?.ok && flow.steps === 0 && (
               <span className="warn-text" data-empty-flow>
@@ -772,6 +864,24 @@ export function FlowPage({
             file={file}
             {...(full ? { current: full } : {})}
             onClose={() => setHistoryOpen(false)}
+          />
+        ) : null}
+        {scenariosOpen && project && !at && !editing && exists && scenarios.data ? (
+          <FlowScenariosPanel
+            project={project.id}
+            file={file}
+            branch={project.gitRef}
+            {...(commit ? { canvasCommit: commit } : {})}
+            hasScenarios={scenarios.data.hasScenarios}
+            mayRun={mayRunScenarios}
+            mayEdit={mayEdit}
+            changed={scenarioTurn}
+            onRun={(_, words) => {
+              setSaid(words);
+              scenarios.reload();
+            }}
+            onShow={(_, name) => tellFrame(frame(), { type: 'afs-show-scenario', name })}
+            onClose={closeScenarios}
           />
         ) : null}
         {gone && project && !at ? (

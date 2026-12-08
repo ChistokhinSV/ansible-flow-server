@@ -260,15 +260,19 @@ export function WorkspaceAccess({
   workspace,
   selfApprove = false,
   operatorsDebug = false,
+  requireScenarios = false,
 }: {
   workspace: string;
   selfApprove?: boolean;
   /** AFS-179: operators may start debug runs. */
   operatorsDebug?: boolean;
+  /** AFS-45: new launch configurations start with "Real runs need passing scenarios". */
+  requireScenarios?: boolean;
 }) {
   const grants = useLoad(() => api.grants(workspace), [workspace]);
   const [self, setSelf] = useState(selfApprove);
   const [debugging, setDebugging] = useState(operatorsDebug);
+  const [requiring, setRequiring] = useState(requireScenarios);
   const who = useLoad(() => api.whoCan(workspace), [workspace]);
   const users = useLoad(() => api.users(), []);
   const groups = useLoad(() => api.groups(), []);
@@ -936,6 +940,25 @@ export function WorkspaceAccess({
           }}
         />
         Operators may debug (inspect host variables at pauses)
+      </label>
+
+      <h3>Scenarios</h3>
+      <label className="choice">
+        <input
+          type="checkbox"
+          checked={requiring}
+          data-require-scenarios
+          onChange={async (e) => {
+            const on = e.target.checked;
+            setRequiring(on);
+            await api.setRequireScenarios(workspace, on).catch((err) => {
+              setRequiring(!on);
+              setError(messageOf(err));
+            });
+          }}
+        />
+        New launch configurations start with "Real runs need passing scenarios" (the ones there are
+        keep their own choice)
       </label>
     </section>
   );

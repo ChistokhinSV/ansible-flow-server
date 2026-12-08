@@ -461,6 +461,10 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     fireEvent.change(screen.getByLabelText(/^Inventory/), {
       target: { value: 'inventory/lab.yaml' },
     });
+    // AFS-45: real runs refused unless the flow's scenarios passed.
+    const needs = screen.getByLabelText(/^Real runs need passing scenarios/) as HTMLInputElement;
+    expect(needs.checked).toBe(false);
+    fireEvent.click(needs);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findByRole('status')).textContent).toBe('Saved.');
     expect(asked.find((a) => a.key === 'PATCH /launch-configs/c1')?.body).toMatchObject({
@@ -468,6 +472,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
       flowFile: 'flows/upgrade.flow.yaml',
       inventory: 'inventory/lab.yaml',
       credentials: ['k1'],
+      requireScenarios: true,
     });
     // It stays on the tab and shows the new inventory (and in the statusline on Runs).
     expect(window.location.pathname).toBe('/w/net/core/launch/c1/settings');
@@ -1519,5 +1524,67 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     expect(questions).toHaveLength(1);
     expect(questions[0]).toMatch(/for real/);
     expect(asked.filter((a) => a.key === 'POST /launch-configs/c1/launch')).toHaveLength(1);
+  });
+});
+
+describe('the launch form refused for its scenarios (AFS-45)', () => {
+  it('says why, and Run scenarios checks the commit it would run', async () => {
+    const SCEN = `/projects/p1/scenarios?path=${encodeURIComponent(flow.file)}&commit=${COMMIT}`;
+    routes = {
+      ...common(dana),
+      'GET /launch-configs/c1': () => ({ body: { ...config, requireScenarios: true } }),
+      [`GET ${SCEN}`]: () => ({
+        body: {
+          flow: flow.file,
+          commit: COMMIT,
+          hasScenarios: true,
+          verdict: 'not-checked',
+          words: 'not checked yet',
+          names: ['Every host says hello'],
+        },
+      }),
+      'POST /launch-configs/c1/check': () => ({
+        status: 409,
+        body: {
+          error: 'scenarios_not_passed',
+          message:
+            'Scenarios of Firewall upgrade at 9f2c1e7: not checked yet. Run scenarios first: real runs of this configuration need passing scenarios',
+          problems: [
+            {
+              field: 'scenarios',
+              message:
+                'Scenarios of Firewall upgrade at 9f2c1e7: not checked yet. Run scenarios first: real runs of this configuration need passing scenarios',
+            },
+          ],
+        },
+      }),
+      'POST /projects/p1/scenarios/checks': () => ({
+        status: 201,
+        body: {
+          check: { commit: COMMIT, state: 'queued', scenarios: [] },
+          words: 'simulated only: 1 of 1 passed',
+          job: 'j1',
+        },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    // What will run says the verdict of the commit, and that real runs are refused.
+    const facts = await screen.findByText('Scenarios at 9f2c1e7: not checked yet');
+    expect(facts.closest('dd')?.textContent).toContain('real runs are refused');
+    fireEvent.click(await screen.findByRole('button', { name: 'What would run' }));
+    const refusal = (await screen.findByText(/not checked yet\. Run scenarios first/)).closest(
+      '[data-scenarios-refused]',
+    ) as HTMLElement;
+    fireEvent.click(within(refusal).getByRole('button', { name: 'Run scenarios' }));
+    expect(
+      await within(refusal).findByText(
+        'Scenarios at 9f2c1e7: simulated only: 1 of 1 passed; being checked in Ansible now.',
+      ),
+    ).toBeTruthy();
+    expect(asked.find((a) => a.key === 'POST /projects/p1/scenarios/checks')?.body).toEqual({
+      path: flow.file,
+      commit: COMMIT,
+    });
   });
 });

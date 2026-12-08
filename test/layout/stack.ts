@@ -224,6 +224,23 @@ async function seed(
       },
     ],
   );
+  // AFS-45: scenarios beside the flow, for its Scenarios panel (checked on the push, simulated).
+  const flowKey = /\n {2}key: (\S+)/.exec(text)?.[1] ?? 'hello';
+  await save('Add scenarios: every host says hello', [
+    {
+      op: 'write',
+      path: flow.replace(/[^/]+\.flow\.yaml$/, `${flowKey}.scenarios.yaml`),
+      text: `flow: ${flowKey}
+scenarios:
+  - name: Every host says hello
+    inputs:
+      devices: [fw-01, sw-edge-01]
+    expect:
+      fw-01: done
+      sw-edge-01: done
+`,
+    },
+  ]);
   // AFS-195: a flow deep in folders with long names: its breadcrumb must not push the page down.
   const deep =
     'flows/edge-baseline-for-the-branch-offices/edge-baseline-for-the-branch-offices.flow.yaml';
@@ -591,6 +608,8 @@ async function seed(
     flow: `/w/network/hello/flow/${flow}`,
     flowEdit: `/w/network/hello/flow/${flow}?edit=1`,
     flowDeep: `/w/network/hello/flow/${deep}`,
+    // AFS-45: the flow's Scenarios panel open over the canvas.
+    flowScenarios: `/w/network/hello/flow/${flow}?scenarios=1`,
     // AFS-123: the project's history, and the flow as one commit left it.
     history: '/w/network/hello/history',
     flowAtCommit: `/w/network/hello/flow/${flow}?commit=${changed}`,

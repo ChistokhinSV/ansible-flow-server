@@ -352,6 +352,19 @@ export class ScenarioChecks {
     return { doc: found.doc, file: parsed.file, path };
   }
 
+  /**
+   * AFS-45: the flow's scenarios file as written at a commit, for the canvas's read-only
+   * Scenarios panel (it builds its own simulation from it); undefined: there is none.
+   */
+  async text(project: string, flow: string, commit: string): Promise<string | undefined> {
+    const found = await flowAt(this.deps.git, project, commit, flow).catch(() => undefined);
+    if (!found?.doc) return undefined;
+    const bytes = await this.deps.git
+      .read(project, commit, scenariosPathOf(flow, found.doc.flow.key))
+      .catch(() => undefined);
+    return bytes?.toString('utf8');
+  }
+
   /** The names of a flow's scenarios at a commit; undefined: it has no scenarios file. */
   async names(project: string, flow: string, commit: string): Promise<string[] | undefined> {
     try {

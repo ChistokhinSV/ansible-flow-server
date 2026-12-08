@@ -8399,3 +8399,137 @@ fieldset.tg-when {
 .elsewhere-dialog .confirm-actions {
   flex-wrap: wrap;
 }
+
+/* AFS-45: scenario verdicts. The words are the verdict; the colour only repeats them. */
+.tag.verdict {
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.tag.verdict-good {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+.tag.verdict-bad {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+.tag.verdict-warn {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.scenario-hosts .block,
+.flow-scenarios .block,
+[data-launch-scenarios] .block {
+  display: block;
+}
+.history-verdicts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-left: 0.4rem;
+}
+.history-verdicts .tag.verdict {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The flow's Scenarios panel, over the canvas as its History is: commits beside one commit's
+   scenarios, stacked on a narrow screen. VS Code's density: 13px text, rows about 22px. */
+.panel.flow-scenarios {
+  margin: 0.5rem 0;
+  max-height: 45vh;
+  overflow-y: auto;
+  font-size: 13px;
+}
+.panel.flow-scenarios h3 {
+  font-size: 13px;
+  margin: 0 0 0.35rem;
+}
+.flow-scenarios-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.flow-scenarios-body {
+  display: grid;
+  grid-template-columns: minmax(14rem, 22rem) minmax(0, 1fr);
+  gap: 0.75rem 1.25rem;
+  margin-top: 0.35rem;
+}
+@media (max-width: 860px) {
+  .flow-scenarios-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.scenario-commit-list li + li {
+  margin-top: 1px;
+}
+button.scenario-commit-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 22px;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.scenario-commit-item:hover {
+  background: var(--raised);
+}
+button.scenario-commit-item[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.scenario-commit-item code {
+  color: var(--muted);
+  flex: none;
+}
+.scenario-commit-item .commit-subject {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scenario-commit-item .tag {
+  flex: none;
+}
+.scenario-commit {
+  min-width: 0;
+}
+.scenario-commit > p {
+  margin: 0 0 0.4rem;
+}
+.scenario-rows li {
+  border-bottom: 1px solid var(--line);
+}
+.scenario-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 14rem) auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  padding: 0.25rem 0.15rem;
+  min-height: 22px;
+}
+.scenario-row .scenario-name,
+.scenario-row .scenario-hosts {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  /* One block per scenario: its name and verdict, then the hosts, then Show on the canvas. */
+  .scenario-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .scenario-row .scenario-hosts,
+  .scenario-row button {
+    grid-column: 1 / -1;
+  }
+  .scenario-row button {
+    justify-self: start;
+  }
+}
+[data-scenarios-toggle] .tag {
+  margin-left: 0.15rem;
+}

@@ -18,6 +18,35 @@ The server checks them for you, at each commit:
 A flow's **verdict** at a commit is Ansible's where it ran (**passed** or **failed**), else the
 simulation's (**simulated only**), else **not checked**.
 
+## In the pages
+
+- **The flow's page** says the verdict at the commit the canvas shows, on the line under the title:
+  **Scenarios** `1 of 5 failed`. Click it (or open the flow's address with `?scenarios=1`) for the
+  **Scenarios** panel above the canvas:
+  - **Commits on main**: the branch's commits that changed the flow or its scenarios, newest first,
+    each with its verdict: **passed 5 of 5**, **1 of 5 failed**, **simulated only**, **not
+    checked**, **being checked**, or **same as 4c5d6e7** when nothing the scenarios depend on
+    changed. **Earlier commits** reads further back.
+  - **One commit's scenarios**: pick a commit to see a row per scenario with its verdict and the
+    hosts that ended elsewhere ("sw-edge-01: expected stopped, ended at done"), else where its hosts
+    ended. A line says when it was checked, by whom or on a new commit, and in which image.
+  - **Show on the canvas** (for the commit the canvas shows) puts that scenario's result on the
+    canvas as a run.
+  - **Run scenarios** checks the commit picked now. Only who may launch the flow (`operator` on it,
+    or `rw`) sees it. Each scenario's result comes as it ends; the panel reads them as they come.
+  - A flow without scenarios tells who may edit it (`rw`): "No scenarios yet: add them in VS Code or
+    ask an agent with flow_scenarios". Others see no Scenarios on a flow that has none.
+- **The canvas's Scenarios panel** (the top bar's Scenarios chip) shows the same verdicts, read
+  only: what each scenario plants, where each host must end and its latest result, labelled "at
+  a1b2c3d, Ansible". Its **Verify All in Ansible** and each scenario's **Verify in Ansible** ask the
+  server for a check of the commit shown (all of the flow's scenarios are checked).
+- **The project's History** marks each commit with the verdict of each flow checked there:
+  "Hello, Ansible: passed 2 of 2".
+- **The launch form** says the verdict of the commit it will run in **What will run**: "Scenarios at
+  a1b2c3d: passed 5 of 5", a link to the flow's Scenarios panel. A configuration that needs passing
+  scenarios says when real runs are refused, with **Run scenarios** for who may launch. A refused
+  launch says why, with **Run scenarios** and **The flow's scenarios**.
+
 ## When scenarios are checked
 
 - **On each new commit** of a project's branch: a push to a project the server hosts, a fetch from
@@ -61,17 +90,20 @@ never held back.
 - A schedule's fire is refused and recorded on the schedule, and its owner is told (the
   `schedule.refused` [notification](notifications.md)).
 
-The option is off by default. A workspace can make it the default of its new launch configurations
-(`requireScenarios` on `PATCH /api/v1/workspaces/{id}`).
+The option is off by default. It is in a launch configuration's **Settings**, under the mode. A
+workspace can make it the default of its new launch configurations: an administrator ticks **New
+launch configurations start with "Real runs need passing scenarios"** on the workspace's **Access**
+tab (`requireScenarios` on `PATCH /api/v1/workspaces/{id}`). Configurations already there keep their
+own choice.
 
 ## API and MCP
 
-| Route                                          | What it answers                                                                       |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `GET /api/v1/projects/{id}/scenarios?path=`    | A flow's verdict at a commit (`commit`, `branch`), and each scenario's hosts          |
-| `GET /api/v1/projects/{id}/scenarios/history`  | The commits that changed the flow or its scenarios, newest first, each with a verdict |
-| `GET /api/v1/projects/{id}/scenarios/verdicts` | The verdicts of the flows checked at some commits (the History page's marks)          |
-| `POST /api/v1/projects/{id}/scenarios/checks`  | Checks a flow's scenarios now (`operator` on the flow), audited as `scenarios.check`  |
+| Route                                          | What it answers                                                                                                              |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/projects/{id}/scenarios?path=`    | A flow's verdict at a commit (`commit`, `branch`), and each scenario's hosts; `text=true` adds the scenarios file as written |
+| `GET /api/v1/projects/{id}/scenarios/history`  | The commits that changed the flow or its scenarios, newest first, each with a verdict                                        |
+| `GET /api/v1/projects/{id}/scenarios/verdicts` | The verdicts of the flows checked at some commits (the History page's marks)                                                 |
+| `POST /api/v1/projects/{id}/scenarios/checks`  | Checks a flow's scenarios now (`operator` on the flow), audited as `scenarios.check`                                         |
 
 Reading needs `ro` on the flow. The MCP tool **`scenarios`** reads the same, for an agent: a flow's
 verdict at a commit, or with `history: true` the verdict of each of its commits. `check: true` asks

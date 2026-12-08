@@ -1869,6 +1869,10 @@ export const ANSWERS = {
       branch: str,
       check: ref('ScenarioCheck'),
       names: { ...listOf(str), description: 'The scenarios of a flow not checked at this commit' },
+      text: {
+        ...str,
+        description: 'With ?text=true: the scenarios file as written at this commit',
+      },
     },
     "A flow's scenarios at a commit and their verdict",
   ),
