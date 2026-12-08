@@ -6,7 +6,8 @@
 // AFS-88: what is, then what happened, then what can be done: the certificate in use, the history,
 // and the ways to replace it, one form at a time.
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { ApiError, api, type CertificateInfo, type CertificateState } from './api';
+import type { WorkerInfo } from '../server/workers/types';
+import { ApiError, api, apiCall, type CertificateInfo, type CertificateState } from './api';
 import { ask } from './confirm';
 import { Link } from './router';
 import { Field, Loading, messageOf, PageHead, Scroll, Time, useLoad } from './ui';
@@ -19,13 +20,32 @@ const left = (info: CertificateInfo) =>
     ? `expired ${-info.daysLeft} day${info.daysLeft === -1 ? '' : 's'} ago`
     : `${info.daysLeft} day${info.daysLeft === 1 ? '' : 's'} left`;
 
+/**
+ * AFS-360: an IPv6 address as people write it (::1, not 0:0:0:0:0:0:0:1, as the certificate
+ * reader gives it): leading zeros dropped and the longest run of zero groups said as "::".
+ */
+export function shortIp(name: string): string {
+  const groups = name.split(':');
+  if (groups.length !== 8 || !groups.every((g) => /^[0-9a-f]{1,4}$/i.test(g))) return name;
+  const plain = groups.map((g) => g.replace(/^0+(?=.)/, '').toLowerCase());
+  let best = { at: -1, length: 0 };
+  for (let i = 0; i < 8; ) {
+    let j = i;
+    while (j < 8 && plain[j] === '0') j++;
+    if (j - i > best.length) best = { at: i, length: j - i };
+    i = j > i ? j : i + 1;
+  }
+  if (best.length < 2) return plain.join(':');
+  return `${plain.slice(0, best.at).join(':')}::${plain.slice(best.at + best.length).join(':')}`;
+}
+
 function Details({ info, source }: { info: CertificateInfo; source?: string }) {
   return (
     <dl className="facts">
       <dt>Subject</dt>
       <dd>{info.subject}</dd>
       <dt>Names</dt>
-      <dd>{info.names.join(', ') || 'none'}</dd>
+      <dd>{info.names.map(shortIp).join(', ') || 'none'}</dd>
       <dt>Issuer</dt>
       <dd>{info.selfSigned ? 'itself (self-signed)' : info.issuer}</dd>
       <dt>Valid</dt>
@@ -367,6 +387,57 @@ function History({ turn }: { turn: number }) {
   );
 }
 
+/**
+ * AFS-351 (ADR-0041 §1.4, "Renewal under a pin"): the remote workers that may trust this
+ * certificate by its fingerprint. The register command pins a self-signed certificate, and the
+ * server is not told which workers were started that way: with a self-signed certificate in use,
+ * every remote worker that is not revoked is named. Online ones learn a new certificate from their
+ * next heartbeat; one that does not call in for 7 days after the change is refused at its start.
+ */
+export function pinnedWorkers(
+  workers: WorkerInfo[] | undefined,
+  selfSigned: boolean,
+): { online: string[]; away: string[] } | undefined {
+  if (!selfSigned || !workers) return undefined;
+  const remote = workers.filter((w) => !w.builtIn && w.state !== 'revoked');
+  if (!remote.length) return undefined;
+  const away = remote.filter((w) => w.state === 'offline' || w.state === 'waiting');
+  return {
+    online: remote.filter((w) => !away.includes(w)).map((w) => w.name),
+    away: away.map((w) => w.name),
+  };
+}
+
+/** The pinned workers in words, for the question and the note. */
+export function pinWords(pinned: { online: string[]; away: string[] }): string {
+  const list = (names: string[]) =>
+    names.length > 6
+      ? `${names.slice(0, 6).join(', ')} and ${names.length - 6} more`
+      : names.join(', ');
+  const parts = [];
+  if (pinned.online.length)
+    parts.push(
+      `Workers that pin this certificate learn the new one from their next heartbeat: ${list(pinned.online)}.`,
+    );
+  if (pinned.away.length)
+    parts.push(
+      `Not calling in now: ${list(pinned.away)}. One that does not call in within 7 days of the change is refused at its next start, until it is given the new fingerprint.`,
+    );
+  return parts.join(' ');
+}
+
+function PinnedNote({ pinned }: { pinned?: { online: string[]; away: string[] } | undefined }) {
+  if (!pinned) return null;
+  return (
+    <p className={`notice${pinned.away.length ? ' warn' : ''}`} data-pinned-workers>
+      {pinWords(pinned)}{' '}
+      <a href="/help/guide/workers.md#the-servers-certificate">
+        A pinned worker offline through a certificate change
+      </a>
+    </p>
+  );
+}
+
 type Way = 'request' | 'install' | 'pfx';
 const WAYS: [Way, string][] = [
   ['request', 'Request one from your certificate authority'],
@@ -382,10 +453,13 @@ function Replace({
   way,
   onWay,
   children,
+  note,
 }: {
   way?: Way;
   onWay(way: Way): void;
   children: ReactNode;
+  /** AFS-351: what a change does to the workers that pin the certificate. */
+  note?: ReactNode;
 }) {
   const label = WAYS.find(([key]) => key === way)?.[1];
   return (
@@ -408,6 +482,7 @@ function Replace({
       </fieldset>
       {label ? (
         <section className="panel sheet" aria-label={label}>
+          {note}
           {children}
         </section>
       ) : (
@@ -458,6 +533,14 @@ export function CertificatePage() {
     window.scrollTo?.(0, 0);
   };
   const cancel = () => setWay(undefined);
+  const workers = useLoad(
+    () => apiCall<WorkerInfo[]>('GET', '/admin/workers').catch(() => undefined),
+    [],
+  );
+  const pinned = pinnedWorkers(
+    workers.data,
+    state?.tls === 'on' && !!state.current?.info.selfSigned,
+  );
   return (
     <>
       <PageHead help="certificates.md" title="Server certificate" />
@@ -509,7 +592,7 @@ export function CertificatePage() {
                   onClick={async () => {
                     if (
                       await ask(
-                        `Replace the certificate with a new self-signed one for ${state.defaultNames.join(', ')}? Browsers will warn until people trust it.`,
+                        `Replace the certificate with a new self-signed one for ${state.defaultNames.join(', ')}? Browsers will warn until people trust it.${pinned ? ` ${pinWords(pinned)}` : ''}`,
                         { yes: 'Make a new one', danger: true },
                       )
                     )
@@ -525,6 +608,7 @@ export function CertificatePage() {
                 {state.defaultNames.join(', ')}. The one in use is kept under Before it, to roll
                 back to.
               </p>
+              <PinnedNote pinned={pinned} />
             </section>
             {state.previous && (
               <section className="panel" aria-labelledby="before">
@@ -569,7 +653,7 @@ export function CertificatePage() {
           <History turn={turn} />
           {/* AFS-144: a section of its own, ruled off from the history above it. */}
           <div ref={replace} className="panel">
-            <Replace way={way} onWay={setWay}>
+            <Replace way={way} onWay={setWay} note={way ? <PinnedNote pinned={pinned} /> : null}>
               {way === 'request' && (
                 <RequestForm
                   state={state}

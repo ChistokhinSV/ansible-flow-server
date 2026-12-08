@@ -548,7 +548,7 @@ function SpecForm({
             label="Registry"
             name="registry"
             value={registry}
-            onChange={(e) => setRegistry(e.target.value)}
+            onChange={(e) => setRegistry(e.target.value.toLowerCase())}
             maxLength={200}
             spellCheck={false}
             placeholder="registry.example.com/net"

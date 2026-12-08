@@ -1012,6 +1012,9 @@ export function VariablesView({ s }: { s: DebugSession }) {
 export function WatchView({ s }: { s: DebugSession }) {
   const [text, setText] = useState('');
   const [note, setNote] = useState<string>();
+  // AFS-359: the note is about what was typed last: another host (or the next pause) moves on.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: said again only after typing
+  useEffect(() => setNote(undefined), [s.host, s.pause]);
   // AFS-288: a comparison stays open from one pause to the next, with that pause's values.
   const [comparing, setComparing] = useState<string>();
   return (
@@ -1055,6 +1058,14 @@ export function WatchView({ s }: { s: DebugSession }) {
               </span>
               {comparing === w && (
                 <table className="dbg-compare" data-debug-compare>
+                  {/* AFS-359: named columns for screen readers; the rows say enough to the eye. */}
+                  <caption className="sr-only">{`${w} on each host`}</caption>
+                  <thead className="sr-only">
+                    <tr>
+                      <th scope="col">Value</th>
+                      <th scope="col">Hosts</th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {compareHosts(all).map((g) => (
                       <tr key={g.value}>
@@ -1167,7 +1178,18 @@ export function PointsView({
 }) {
   const [off, setOff] = useState<PointSpec[]>([]);
   const on = new Set(points.map(pointNode));
-  const listed = [...points, ...off.filter((p) => !on.has(pointNode(p)))];
+  // AFS-359: a point keeps its place in the list when it is turned off (and on again): the order
+  // the points were first listed in, new ones after.
+  const seen = useRef<string[]>([]);
+  for (const p of points) if (!seen.current.includes(pointNode(p))) seen.current.push(pointNode(p));
+  const specOf = new Map<string, PointSpec>([
+    ...off.map((p) => [pointNode(p), p] as const),
+    ...points.map((p) => [pointNode(p), p] as const),
+  ]);
+  const listed = seen.current.flatMap((node) => {
+    const spec = specOf.get(node);
+    return spec ? [spec] : [];
+  });
   const failed = failures?.failed ?? true;
   const unreachable = failures?.unreachable ?? false;
   const settingsOf = (p: PointSpec) =>
