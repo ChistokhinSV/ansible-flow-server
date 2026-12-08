@@ -88,10 +88,11 @@ export class CredentialError extends Error {
 }
 
 export interface CredentialUse {
-  kind: 'project' | 'launch';
-  /** The project's key; for a launch configuration, the key of its project. */
+  /** AFS-360 (R1E5-1): `environment`, an environment that pushes its images with it. */
+  kind: 'project' | 'launch' | 'environment';
+  /** The project's key; for a launch configuration, the key of its project; empty for an environment. */
   project: string;
-  /** The launch configuration's id. */
+  /** The launch configuration's or the environment's id. */
   id?: string;
   name: string;
 }
@@ -288,6 +289,17 @@ async function uses(db: Db): Promise<Map<string, number>> {
     .execute();
   for (const row of launches)
     used.set(row.credential_id, (used.get(row.credential_id) ?? 0) + Number(row.n));
+  // AFS-360 (R1E5-1): an environment's pushes are a use too: its delete is refused for them.
+  const pushes = await db
+    .selectFrom('environment')
+    .select(['registry_credential_id', (eb) => eb.fn.countAll().as('n')])
+    .where('registry_credential_id', 'is not', null)
+    .groupBy('registry_credential_id')
+    .execute();
+  for (const row of pushes) {
+    const id = row.registry_credential_id as string;
+    used.set(id, (used.get(id) ?? 0) + Number(row.n));
+  }
   return used;
 }
 
@@ -329,6 +341,20 @@ export async function credentialUses(
     .execute();
   for (const c of configs)
     add(c.credential_id, { kind: 'launch', project: c.key, id: c.id, name: c.name });
+  const environments = await db
+    .selectFrom('environment')
+    .select(['registry_credential_id', 'id', 'name'])
+    .where('workspace_id', '=', workspaceId)
+    .where('registry_credential_id', 'is not', null)
+    .orderBy('name')
+    .execute();
+  for (const e of environments)
+    add(e.registry_credential_id as string, {
+      kind: 'environment',
+      project: '',
+      id: e.id,
+      name: e.name,
+    });
   return out;
 }
 

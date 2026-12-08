@@ -425,7 +425,16 @@ export const SCHEMAS = {
     },
     {
       description: str,
-      uses: listOf(obj({ kind: of('project', 'launch'), project: str, name: str }, { id: str })),
+      uses: listOf(
+        obj(
+          {
+            kind: of('project', 'launch', 'environment'),
+            project: { ...str, description: "The project's key; empty for an environment" },
+            name: str,
+          },
+          { id: str },
+        ),
+      ),
       refs: {
         ...values,
         description:

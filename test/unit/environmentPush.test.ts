@@ -15,7 +15,12 @@ import { environmentImage } from '../../src/server/environments/image';
 import { pushedName, registryProblem } from '../../src/server/environments/push';
 import { createLogger } from '../../src/server/log';
 import { createWorkspace } from '../../src/server/projects/store';
-import { createCredential, deleteCredential } from '../../src/server/secrets/credentials';
+import {
+  createCredential,
+  credentialUses,
+  deleteCredential,
+  getCredential,
+} from '../../src/server/secrets/credentials';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 
 const bytes = newKey();
@@ -111,6 +116,10 @@ describe('environment images pushed to a registry (AFS-71)', () => {
   it('checks the registry and its sign-in when saved', async () => {
     expect(registryProblem('registry.example.com/net')).toBeUndefined();
     expect(registryProblem('registry.example.com:5000')).toBeUndefined();
+    // AFS-360 (R1E5-9): a port out of range is refused, not saved.
+    expect(registryProblem('registry.example.com:99999/net')).toMatch(/1 to 65535/);
+    expect(registryProblem('registry.example.com:0')).toMatch(/1 to 65535/);
+    expect(registryProblem('registry.example.com:65535')).toBeUndefined();
     expect(registryProblem('net')).toMatch(/host name/);
     expect(registryProblem('Registry.example.com/Net')).toMatch(/lower case/);
     expect(pushedName('registry.example.com/net', 'afs-ee/net-edge:abc')).toBe(
@@ -278,5 +287,13 @@ describe('environment images pushed to a registry (AFS-71)', () => {
       2,
     );
     await expect(deleteCredential(db(), signIn)).rejects.toThrow(/pushes its images with it/);
+    // AFS-360 (R1E5-1): and its Used by names that environment, as the refusal does.
+    expect((await credentialUses(db(), workspace)).get(signIn)).toContainEqual({
+      kind: 'environment',
+      project: '',
+      id: env.id,
+      name: env.name,
+    });
+    expect((await getCredential(db(), signIn))?.usedBy).toBeGreaterThan(0);
   });
 });
