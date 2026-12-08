@@ -12,6 +12,8 @@
 //                [&feed=1]            AFS-265: in a page's frame, the run shown comes from the
 //                                     page's stream (runFeed.ts), and the page's debug workbench
 //                                     talks to the canvas (workbench.tsx lists the messages)
+// AFS-45: the canvas's Scenarios panel is read-only here (viewerScenarios.ts): the server's
+// verdicts at the commit shown; its Run goes to the page as afs-run-scenarios.
 // The flow comes from the server once, as a snapshot; this page answers the designer's
 // messages itself. The flow's past runs are in the designer's run list; picking one shows it.
 // Run opens the designer's launch dialog over a launch configuration (AFS-67, viewerLaunch.ts).
@@ -28,6 +30,7 @@ import {
 } from '@ansible-flow/core/run/step';
 import { mount } from '@ansible-flow/designer';
 import { answerWords } from './answer';
+import type { FlowScenarios } from './api';
 import { followPageColours, pageColours } from './palette';
 import { isSaveKey, SAVE_KEY } from './saveKey';
 import { typingInField } from './typing';
@@ -48,6 +51,7 @@ import {
   whoDebugs,
   whoGoesOn,
 } from './viewerRuns';
+import { scenarioMessages, showScenarioMessage } from './viewerScenarios';
 import { canvasStopper } from './viewerStop';
 import { filesAddress, flowInventory, openCodeIn, projectKeys, repoVars } from './viewerVars';
 
@@ -669,7 +673,71 @@ async function start(): Promise<void> {
       ...(debugging && !watchOnly ? { debugRuns: true } : {}),
       ...(implied ? { impliedApprovers: implied } : {}),
       ...(hostToolbar ? { hostToolbar: true } : {}),
+      // AFS-45: the server checks the scenarios; the canvas shows them and asks for a check.
+      scenarios: 'readonly',
     } as HostMessage);
+  /** AFS-45: the flow's scenarios at the commit shown, as last read or sent by the page. */
+  let scenariosNow: FlowScenarios | undefined;
+  const showScenarios = (data: FlowScenarios) => {
+    if (data.commit !== flow.data.commit) return;
+    // The page sends no text (it has none to send): the file as first read stays.
+    const next =
+      data.text === undefined && scenariosNow ? { ...data, text: scenariosNow.text } : data;
+    const fresh = next.text !== scenariosNow?.text;
+    scenariosNow = next;
+    for (const m of scenarioMessages(next, flow.data.snapshot?.doc))
+      if (m.type !== 'scenarioCheck' || fresh) send(m);
+  };
+  /** Reads them again: at once, and while a check goes, until it ends. */
+  let scenariosTimer: ReturnType<typeof setTimeout> | undefined;
+  const readScenarios = async () => {
+    clearTimeout(scenariosTimer);
+    const reply = await get(
+      `/api/v1/projects/${encodeURIComponent(project)}/scenarios?path=${encodeURIComponent(path)}&commit=${encodeURIComponent(flow.data.commit)}&text=true`,
+    ).catch(() => undefined);
+    if (!reply?.ok) return;
+    const data = reply.data as FlowScenarios;
+    if (!data.hasScenarios) return;
+    showScenarios(data);
+    const state = data.check?.state;
+    // On its own page nobody else reads them again; in a frame the page sends them.
+    if (window.parent === window && (state === 'queued' || state === 'running'))
+      scenariosTimer = setTimeout(() => void readScenarios(), 3000);
+  };
+  /** The canvas's Run (Verify All in Ansible, a scenario's Verify): a check of the commit shown. */
+  const runScenarios = async (names?: string[]) => {
+    if (!operate) {
+      send({
+        type: 'notify',
+        level: 'info',
+        text: 'Checking scenarios needs operator on this flow.',
+      });
+      if (scenariosNow) showScenarios(scenariosNow);
+      return;
+    }
+    // In the page's frame the page checks them: it holds the verdicts the page shows too.
+    if (window.parent !== window) {
+      tellPage({ type: 'afs-run-scenarios', ...(names?.length ? { names } : {}) });
+      return;
+    }
+    const reply = await fetch(`/api/v1/projects/${encodeURIComponent(project)}/scenarios/checks`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path, commit: flow.data.commit }),
+    }).catch(() => undefined);
+    if (!reply?.ok) {
+      const why = reply ? (await reply.json().catch(() => undefined))?.message : undefined;
+      send({
+        type: 'notify',
+        level: 'error',
+        text: why ?? (reply ? answerWords(reply.status) : 'The server does not answer'),
+      });
+      if (scenariosNow) showScenarios(scenariosNow);
+      return;
+    }
+    void readScenarios();
+  };
   let configSent = false;
   // AFS-265: what the page's debug workbench says to the canvas.
   window.addEventListener('message', (event) => {
@@ -684,8 +752,21 @@ async function start(): Promise<void> {
       node?: string;
       points?: PointSpec[];
       failures?: FailureFilters;
+      scenarios?: FlowScenarios;
+      name?: string;
     } | null;
     switch (data?.type) {
+      case 'afs-scenario-results':
+        if (data.scenarios?.hasScenarios) showScenarios(data.scenarios);
+        return;
+      case 'afs-show-scenario': {
+        const shown =
+          scenariosNow?.check && data.name
+            ? showScenarioMessage(scenariosNow.check, data.name)
+            : undefined;
+        if (shown) send(shown);
+        return;
+      }
       case 'afs-run-event':
         if (feeding && data.id === feeding.id && data.id === shown && data.kind)
           feeding.on(data.kind, data.data);
@@ -772,6 +853,7 @@ async function start(): Promise<void> {
     send({ type: 'snapshot', snapshot: flow.data.snapshot });
     // AFS-164: the step a link names (an error on it): selected, its level open.
     if (node) send({ type: 'reveal', node });
+    void readScenarios();
     if (runId) {
       void runs();
       showRun(runId, false);
@@ -1021,6 +1103,10 @@ async function start(): Promise<void> {
                   });
               });
             });
+            return;
+          case 'runScenarios':
+            // AFS-45: the read-only Scenarios panel's Run: the server checks the commit shown.
+            void runScenarios(message.names);
             return;
           case 'catalog':
             // AFS-118: a step's module docs, from the catalog of the flow's image.

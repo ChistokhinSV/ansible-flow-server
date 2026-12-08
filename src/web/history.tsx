@@ -4,8 +4,15 @@
 // each leading to the flow as that commit left it. A flow's page lists the commits of that flow
 // (its flow and scenarios files) the same way.
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { api, type CommitDetails, type CommitSummary, type Project } from './api';
+import {
+  api,
+  type CommitDetails,
+  type CommitSummary,
+  type Project,
+  type ScenarioMark,
+} from './api';
 import { Link } from './router';
+import { HistoryVerdicts } from './scenarios';
 import { Loading, messageOf, Time, useLoad } from './ui';
 
 /** How many commits a page of the list asks for. */
@@ -271,6 +278,31 @@ export function ProjectHistory({ workspace, project }: { workspace: string; proj
     setAskedWrong(undefined);
     setOpen((now) => (now === commit ? '' : commit));
   };
+  // AFS-45: a small scenario verdict per commit, for the flows checked there.
+  const hashes = list.commits.map((c) => c.commit).join(',');
+  const verdicts = useLoad(async () => {
+    const all = hashes ? hashes.split(',') : [];
+    const out: Record<string, ScenarioMark[]> = {};
+    // The server takes 100 commits a question.
+    for (let i = 0; i < all.length; i += 100) {
+      const got = await api
+        .scenarioVerdicts(project.id, all.slice(i, i + 100))
+        .catch(() => undefined);
+      Object.assign(out, got?.commits ?? {});
+    }
+    return out;
+  }, [project.id, hashes]);
+  const flowTitles = useLoad(
+    async () => new Map((await api.flows(project.id)).flows.map((f) => [f.file, f.name])),
+    [project.id, project.commit],
+  );
+  const titleOf = (flow: string) =>
+    flowTitles.data?.get(flow) ??
+    flow
+      .split('/')
+      .at(-1)
+      ?.replace(/\.flow\.yaml$/, '') ??
+    flow;
   // AFS-210: the commit the address opened, when it is not among the ones listed (older, or on
   // another branch): shown above the list.
   const outside = !!open && !list.loading && !list.commits.some((c) => c.commit === open);
@@ -347,7 +379,9 @@ export function ProjectHistory({ workspace, project }: { workspace: string; proj
                   aria-expanded={isOpen}
                   onClick={() => toggle(c.commit)}
                 >
-                  <CommitLine commit={c} />
+                  <CommitLine commit={c}>
+                    <HistoryVerdicts marks={verdicts.data?.[c.commit]} title={titleOf} />
+                  </CommitLine>
                 </button>
                 {isOpen ? (
                   <CommitFiles workspace={workspace} project={project} commit={c.commit} />

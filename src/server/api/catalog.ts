@@ -427,7 +427,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    "A flow's scenarios (?path=) at a commit (?commit=, else the newest of ?branch= or the project's branch): its verdict (passed, failed, simulated only, not checked) and each scenario's",
+    "A flow's scenarios (?path=) at a commit (?commit=, else the newest of ?branch= or the project's branch): its verdict (passed, failed, simulated only, not checked) and each scenario's; ?text=true adds the scenarios file as written",
     json(ANSWERS.scenarios),
   ),
   'GET /api/v1/projects/:id/scenarios/history': S(

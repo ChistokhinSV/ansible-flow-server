@@ -33,6 +33,7 @@ import { Missing, MissingProject } from './help';
 import { noHostWhy } from './noHost';
 import { Link, navigate, useUnsaved } from './router';
 import { ModeBadge, OlderRuns, RunList, RunWords, useRunPages } from './runs';
+import { LaunchScenarios, runCheck, scenariosAddress } from './scenarios';
 import { SchedulesSection } from './schedules';
 import {
   draftsOf,
@@ -801,9 +802,15 @@ function WillRun({
   config: c,
   workspace,
   project,
+  mayRun,
+  scenariosAsked,
 }: {
   form: LaunchForm;
   real: boolean;
+  /** AFS-45: may check the flow's scenarios (operator on it). */
+  mayRun: boolean;
+  /** AFS-45: bumped when the page asked for a check: the verdict is read again. */
+  scenariosAsked: number;
   /** What the inventory says of the targets and the limit as typed now; undefined: not read. */
   reply?: FactsReply | undefined;
   hasTargets: boolean;
@@ -840,6 +847,16 @@ function WillRun({
             <dd data-will-steps>{form.steps.join(' › ')}</dd>
           </>
         )}
+        {/* AFS-45: the verdict of the commit it will run ("Scenarios at a1b2c3d: passed 5 of 5"). */}
+        <LaunchScenarios
+          project={c.project}
+          flow={c.flowFile}
+          commit={form.commit}
+          flowAddress={flowAddress(workspace, project, c.flowFile)}
+          required={!!c.requireScenarios}
+          mayRun={mayRun}
+          changed={scenariosAsked}
+        />
         <dt>Hosts</dt>
         <dd data-will-hosts>{hostsNow(reply, hasTargets)}</dd>
         <dt>Inventory</dt>
@@ -957,6 +974,12 @@ function SettingsFacts({
       </dd>
       <dt>Mode</dt>
       <dd>{c.mode}</dd>
+      {c.requireScenarios && (
+        <>
+          <dt>Scenarios</dt>
+          <dd data-require-scenarios>real runs need passing scenarios</dd>
+        </>
+      )}
       <dt>Inventory</dt>
       <dd>{c.inventory ? <code>{c.inventory}</code> : 'what ansible.cfg names'}</dd>
       {c.environment && (
@@ -1161,6 +1184,10 @@ export function LaunchConfigPage({
   }, [form.data]);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [error, setError] = useState<string>();
+  // AFS-45: a check of the flow's scenarios asked from the refusal: what came of it.
+  const [scenariosAsked, setScenariosAsked] = useState(0);
+  const [scenariosSaid, setScenariosSaid] = useState<string>();
+  const [checkingScenarios, setCheckingScenarios] = useState(false);
   const [result, setResult] = useState<{ launch: PreparedLaunch; form: LaunchForm }>();
   const [hosts, setHosts] = useState<HostsState>();
   const [busy, setBusy] = useState<'check' | 'launch' | 'debug' | 'save'>();
@@ -1391,6 +1418,7 @@ export function LaunchConfigPage({
     setBusy(what);
     setProblems([]);
     setError(undefined);
+    setScenariosSaid(undefined);
     setSaved(undefined);
     if (what !== 'save') setResult(undefined);
   };
@@ -1905,7 +1933,45 @@ export function LaunchConfigPage({
                     )}
                   </>
                 )}
-                {error &&
+                {/* AFS-45: a real run refused for its scenarios: why, and Run scenarios. */}
+                {error && problems.some((p) => p.field === 'scenarios') ? (
+                  <div
+                    className="notice error"
+                    role="alert"
+                    id="launch-error"
+                    data-scenarios-refused
+                  >
+                    <p>{error}</p>
+                    <p className="actions">
+                      {mayLaunch ? (
+                        <button
+                          type="button"
+                          disabled={checkingScenarios}
+                          aria-busy={checkingScenarios || undefined}
+                          data-refusal-run-scenarios
+                          onClick={async () => {
+                            setCheckingScenarios(true);
+                            const done = await runCheck(c.project, c.flowFile, form.data?.commit);
+                            setCheckingScenarios(false);
+                            setScenariosSaid(done.words);
+                            setScenariosAsked((n) => n + 1);
+                          }}
+                        >
+                          {checkingScenarios ? 'Checking…' : 'Run scenarios'}
+                        </button>
+                      ) : null}
+                      <Link to={scenariosAddress(flowAddress(workspace, key, c.flowFile))}>
+                        The flow's scenarios
+                      </Link>
+                    </p>
+                    {scenariosSaid ? (
+                      <p className="small" role="status">
+                        {scenariosSaid}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : (
+                  error &&
                   (flowErrors ? (
                     <FlowErrorsNote
                       id="launch-error"
@@ -1917,7 +1983,8 @@ export function LaunchConfigPage({
                     <p className="notice error" role="alert" id="launch-error">
                       {error}
                     </p>
-                  ))}
+                  ))
+                )}
                 {problems.some((p) => p.field && isShown(p.field)) && !error && (
                   <p className="notice error" role="alert">
                     Some fields need a look: see the ones marked.
@@ -2034,6 +2101,8 @@ export function LaunchConfigPage({
                 config={c}
                 workspace={workspace}
                 project={key}
+                mayRun={mayLaunch}
+                scenariosAsked={scenariosAsked}
               />
             )}
           </div>
@@ -2110,6 +2179,7 @@ function ConfigForm({
           mode: existing.mode,
           limit: existing.limit ?? '',
           credentials: existing.credentials,
+          requireScenarios: !!existing.requireScenarios,
         }
       : {
           name: '',
@@ -2160,6 +2230,21 @@ function ConfigForm({
     // Not typed by anyone: leaving the form does not ask about it.
     if (holds === kept) setKept(JSON.stringify([next, tellWhen, tellTo, targets, noResort]));
   }, [onlyInventory]);
+  // AFS-45: a new configuration starts with the workspace's default for "Real runs need passing
+  // scenarios" (an administrator sets it on the workspace's Access tab).
+  const space = useLoad(
+    async () => (existing ? undefined : api.workspace(workspace).catch(() => undefined)),
+    [workspace, !!existing],
+  );
+  const spaceRequires = space.data?.requireScenarios;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the workspace is read
+  useEffect(() => {
+    if (spaceRequires === undefined || input.requireScenarios !== undefined) return;
+    const next = { ...input, requireScenarios: spaceRequires };
+    setInput(next);
+    // Not chosen by anyone: leaving the form does not ask about it.
+    if (holds === kept) setKept(JSON.stringify([next, tellWhen, tellTo, targets, noResort]));
+  }, [spaceRequires]);
   // AFS-94: the image is asked for only when "an image by name" is what runs get.
   const [byImage, setByImage] = useState(!existing?.environment && !!existing?.eeImage);
   // AFS-217: the first configuration of a flow starts as the project's newest one (inventory,
@@ -2238,6 +2323,7 @@ function ConfigForm({
       })(),
       targets: inputsOf(targets),
       lastResort: noResort ? 'none' : null,
+      ...(input.requireScenarios !== undefined ? { requireScenarios: input.requireScenarios } : {}),
     };
     try {
       const done = existing
@@ -2274,6 +2360,7 @@ function ConfigForm({
       'notify',
       'targets',
       'lastResort',
+      'requireScenarios',
     ].includes(problem.field)
       ? problem.message
       : undefined;
@@ -2382,6 +2469,18 @@ function ConfigForm({
           </label>
         ))}
       </fieldset>
+      {/* AFS-45 (ADR-0041 section 5): real runs refused unless the flow's scenarios passed in
+          Ansible at the commit that would run; check runs are never held back. */}
+      <label className="choice" data-require-scenarios>
+        <input
+          type="checkbox"
+          checked={!!input.requireScenarios}
+          onChange={(e) => set('requireScenarios', e.target.checked)}
+        />
+        Real runs need passing scenarios (a real run is refused unless the flow's scenarios passed
+        in Ansible at the commit it would run; a flow without scenarios does not pass; check runs
+        are never held back)
+      </label>
       <div className="pair">
         <Labelled
           label="Branch"

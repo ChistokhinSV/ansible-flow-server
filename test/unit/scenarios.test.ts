@@ -222,6 +222,12 @@ for (const [name, config] of databases) {
       ).json();
       expect(before).toMatchObject({ commit: first, hasScenarios: true, verdict: 'not-checked' });
       expect(before.names).toHaveLength(2);
+      expect(before.text).toBeUndefined();
+      // The canvas's Scenarios panel asks for the file as written (it simulates it itself).
+      const written = (
+        await call('vera', 'GET', `/projects/${project}/scenarios?path=${FLOW}&text=true`)
+      ).json();
+      expect(written.text).toBe(SCENARIOS);
 
       const made = await call('omar', 'POST', `/projects/${project}/scenarios/checks`, {
         path: FLOW,

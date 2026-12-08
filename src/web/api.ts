@@ -82,6 +82,7 @@ import type { LastRun } from '../server/runs/cursor';
 import type { DebugPause } from '../server/runs/debugStore';
 import type { HostAt, HostSets, RelaunchBody, RelaunchOffer } from '../server/runs/hostSets';
 import type { Run } from '../server/runs/queue';
+import type { ScenarioCheck, Verdict } from '../server/scenarios/checks';
 import type { Schedule, ScheduleInput } from '../server/schedules/types';
 import type { SearchHit } from '../server/search/types';
 import type { Credential } from '../server/secrets/credentials';
@@ -289,6 +290,50 @@ const queryOf = (filter: object) =>
 /** Where the audit log is taken away from, with a filter, as CSV or JSON. */
 export const auditExport = (filter: AuditFilter & { format: 'csv' | 'json' }) =>
   `/api/v1/audit/export?${queryOf(filter)}`;
+
+/** AFS-45: a flow's scenarios at a commit (GET /projects/:id/scenarios). */
+export interface FlowScenarios {
+  flow: string;
+  commit: string;
+  branch?: string;
+  hasScenarios: boolean;
+  verdict: Verdict;
+  /** "passed 5 of 5", "1 of 5 failed (Rollback on sw-edge-02)", "not checked yet". */
+  words: string;
+  check?: ScenarioCheck;
+  /** The scenarios of a flow not checked at this commit. */
+  names?: string[];
+  /** Asked with `text`: the scenarios file as written. */
+  text?: string;
+}
+
+/** AFS-45: one commit of a flow's scenario history, with its verdict. */
+export interface ScenarioCommit {
+  commit: string;
+  /** The branch's newest commit, checked though it changed neither file. */
+  head?: true;
+  author?: string;
+  at?: string;
+  subject?: string;
+  files?: string[];
+  verdict: Verdict;
+  state?: ScenarioCheck['state'];
+  passed?: number;
+  total?: number;
+  sameAs?: string;
+  /** The first scenario that failed. */
+  failed?: string;
+}
+
+/** AFS-45: a flow's verdict at a commit, as the History page marks it. */
+export interface ScenarioMark {
+  flow: string;
+  verdict: Verdict;
+  state: ScenarioCheck['state'];
+  passed: number;
+  total: number;
+  sameAs?: string;
+}
 
 /** What the person asking may do in a project (GET /projects/:id/access). */
 export interface ProjectAccess {
@@ -513,6 +558,31 @@ export const api = {
       turnedOff?: { id: string; name: string; why: string }[];
     }>('POST', `/projects/${id}/files`, input),
   flows: (id: string) => call<FlowList>('GET', `/projects/${id}/flows`),
+  /** AFS-45: a flow's scenarios at a commit (else the branch's newest). */
+  scenarios: (id: string, path: string, at: { commit?: string; text?: boolean } = {}) =>
+    call<FlowScenarios>(
+      'GET',
+      `/projects/${id}/scenarios?path=${encodeURIComponent(path)}${at.commit ? `&commit=${encodeURIComponent(at.commit)}` : ''}${at.text ? '&text=true' : ''}`,
+    ),
+  /** AFS-45: the commits that changed a flow or its scenarios, each with its verdict. */
+  scenarioHistory: (id: string, path: string, skip?: number) =>
+    call<{ branch: string; commits: ScenarioCommit[]; next?: number }>(
+      'GET',
+      `/projects/${id}/scenarios/history?path=${encodeURIComponent(path)}${skip ? `&skip=${skip}` : ''}`,
+    ),
+  /** AFS-45: the verdicts of the flows checked at these commits (the History page's marks). */
+  scenarioVerdicts: (id: string, commits: string[]) =>
+    call<{ commits: Record<string, ScenarioMark[]> }>(
+      'GET',
+      `/projects/${id}/scenarios/verdicts?commits=${commits.join(',')}`,
+    ),
+  /** AFS-45: checks a flow's scenarios now (operator on the flow). */
+  checkScenarios: (id: string, path: string, commit?: string) =>
+    call<{ check: ScenarioCheck; words: string; job?: string }>(
+      'POST',
+      `/projects/${id}/scenarios/checks`,
+      { path, ...(commit ? { commit } : {}) },
+    ),
   /** AFS-109: a file's text at a commit (a flow to copy). */
   fileText: async (id: string, path: string, commit: string): Promise<string> => {
     const reply = await fetch(
@@ -974,6 +1044,9 @@ export const api = {
   /** AFS-179: operators of the workspace may start debug runs. */
   setOperatorsDebug: (workspace: string, operatorsDebug: boolean) =>
     call<Workspace>('PATCH', `/workspaces/${encodeURIComponent(workspace)}`, { operatorsDebug }),
+  /** AFS-45: new launch configurations start with "Real runs need passing scenarios". */
+  setRequireScenarios: (workspace: string, requireScenarios: boolean) =>
+    call<Workspace>('PATCH', `/workspaces/${encodeURIComponent(workspace)}`, { requireScenarios }),
   projectAccess: (id: string) => call<ProjectAccess>('GET', `/projects/${id}/access`),
   grants: (workspace: string) =>
     call<Grant[]>('GET', `/workspaces/${encodeURIComponent(workspace)}/grants`),

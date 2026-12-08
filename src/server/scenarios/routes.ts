@@ -53,7 +53,9 @@ export function registerScenarios(app: FastifyInstance, deps: ScenarioRouteDeps)
   };
 
   /** One flow's check at a commit: per scenario its verdict, engine and hosts. */
-  app.get<WithId & { Querystring: { path: string; commit?: string; branch?: string } }>(
+  app.get<
+    WithId & { Querystring: { path: string; commit?: string; branch?: string; text?: boolean } }
+  >(
     '/api/v1/projects/:id/scenarios',
     {
       schema: {
@@ -62,7 +64,13 @@ export function registerScenarios(app: FastifyInstance, deps: ScenarioRouteDeps)
           type: 'object',
           additionalProperties: false,
           required: ['path'],
-          properties: { path: text(1000, 1), commit: text(40, 7), branch: text(200, 1) },
+          properties: {
+            path: text(1000, 1),
+            commit: text(40, 7),
+            branch: text(200, 1),
+            // AFS-45: with the scenarios file as written (the canvas's Scenarios panel).
+            text: { type: 'boolean' },
+          },
         },
       },
     },
@@ -78,6 +86,9 @@ export function registerScenarios(app: FastifyInstance, deps: ScenarioRouteDeps)
         return reply.code(at.status).send({ error: 'not_found', message: at.message });
       const check = await scenarios.at(project.id, path, at.commit);
       const names = check ? undefined : await scenarios.names(project.id, path, at.commit);
+      const written = request.query.text
+        ? await scenarios.text(project.id, path, at.commit)
+        : undefined;
       return {
         flow: path,
         commit: at.commit,
@@ -87,6 +98,7 @@ export function registerScenarios(app: FastifyInstance, deps: ScenarioRouteDeps)
         words: check ? verdictWords(check) : 'not checked yet',
         ...(check ? { check } : {}),
         ...(names ? { names } : {}),
+        ...(written !== undefined ? { text: written } : {}),
       };
     },
   );

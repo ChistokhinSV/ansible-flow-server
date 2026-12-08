@@ -53,8 +53,8 @@ It opens in place on the flow page and on the run page.
 
 The page and the canvas talk over `postMessage`.
 
-- **Page → viewer:** `afs-host-toolbar`, `afs-host`, `afs-reveal`, `afs-set-points`, `afs-watch-run`, `afs-run-event`.
-- **Viewer → page:** `afs-run-started`, `afs-node-selected`, `afs-points`, `afs-canvas-ready`, F5 and Shift+F5 forwarded.
+- **Page → viewer:** `afs-host-toolbar`, `afs-host`, `afs-reveal`, `afs-set-points`, `afs-watch-run`, `afs-run-event`, `afs-scenario-results`, `afs-show-scenario`.
+- **Viewer → page:** `afs-run-started`, `afs-node-selected`, `afs-points`, `afs-canvas-ready`, `afs-run-scenarios`, F5 and Shift+F5 forwarded.
 - **The page holds the run's only EventSource** and feeds the canvas.
 
 On the designer side:

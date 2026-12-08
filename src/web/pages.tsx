@@ -636,6 +636,7 @@ export function Workspace({
             workspace={space.data.key}
             selfApprove={space.data.selfApprove}
             operatorsDebug={space.data.operatorsDebug}
+            requireScenarios={space.data.requireScenarios}
           />
           <DeleteSection
             what="workspace"
