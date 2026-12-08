@@ -498,6 +498,17 @@ for (const [name, config] of databases) {
       expect((await q.whereNow('resort', workspace)).refused).toBeUndefined();
     });
 
+    it('names the last resort to a reader also when it is one of the targets (AFS-362)', async () => {
+      await addConfig('with-server', [{ tags: ['site-b'] }, { worker: 'server' }]);
+      await addConfig('no-resort', [{ tags: ['site-b'] }], 'none');
+      const q = queue();
+      const where = await q.whereNow('with-server', workspace);
+      // The targets carry no entry of it (it is one already); the answer still names it.
+      expect(where.targets.some((t) => t.lastResort)).toBe(false);
+      expect(where.lastResort).toMatchObject({ worker: 'server', lastResort: true });
+      expect((await q.whereNow('no-resort', workspace)).lastResort).toBeUndefined();
+    });
+
     it("the built-in worker's slots follow AFS_MAX_RUNS as it changes", async () => {
       const registry = new WorkerRegistry(db(), {
         version: VERSION,

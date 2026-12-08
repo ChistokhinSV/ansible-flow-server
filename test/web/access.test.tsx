@@ -228,6 +228,26 @@ describe("a workspace's access", () => {
     expect(asked.some((a) => a.key === 'DELETE /grants/g2')).toBe(true);
   });
 
+  it('AFS-363: the Give access form closes on Escape and on Close, back to its button', async () => {
+    const panel = await open();
+    await within(panel).findByRole('table', { name: /^Who can do what/ });
+    for (const how of ['escape', 'close'] as const) {
+      const opener = within(panel).getByRole('button', { name: 'Give access' });
+      opener.focus();
+      fireEvent.click(opener);
+      const who = within(panel).getByLabelText('Who');
+      who.focus();
+      if (how === 'escape') fireEvent.keyDown(who, { key: 'Escape' });
+      else fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(within(panel).queryByLabelText('Who')).toBeNull());
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          within(panel).getByRole('button', { name: 'Give access' }),
+        ),
+      );
+    }
+  });
+
   it('AFS-307: Give access leads to Change the level for who already has one there', async () => {
     const panel = await open();
     const matrix = await within(panel).findByRole('table', { name: /^Who can do what/ });

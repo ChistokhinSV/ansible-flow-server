@@ -67,6 +67,40 @@ describe('My account', () => {
     expect(screen.queryByLabelText('Display name')).toBeNull();
   });
 
+  it('AFS-363: Save keeps the focus on Save; Cancel and Escape on the token form go back to its button', async () => {
+    routes = {
+      'GET /tokens': () => ({ body: [] }),
+      'GET /workspaces': () => ({ body: [] }),
+      'PATCH /session': (body) => ({ body: { ...omar, ...(body as object) } }),
+    };
+    render(<Account me={omar} tab="profile" />);
+    const save = screen.getByRole('button', { name: 'Save' });
+    save.focus();
+    fireEvent.submit(save.closest('form') as HTMLFormElement);
+    await screen.findByText('Saved.');
+    // Disabled while it saved, Save had lost the focus to the page's body: it has it again.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Save' })),
+    );
+
+    cleanup();
+    render(<Account me={omar} tab="tokens" />);
+    await screen.findByText('You have no token.');
+    for (const how of ['cancel', 'escape'] as const) {
+      const opener = screen.getByRole('button', { name: 'Make a token' });
+      opener.focus();
+      fireEvent.click(opener);
+      const name = screen.getByLabelText('Name');
+      name.focus();
+      if (how === 'escape') fireEvent.keyDown(name, { key: 'Escape' });
+      else fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByLabelText('Name')).toBeNull());
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Make a token' })),
+      );
+    }
+  });
+
   it('AFS-305: the token of someone who may only read says it may only read', async () => {
     const reader = {
       admin: false,

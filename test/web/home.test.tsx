@@ -419,6 +419,48 @@ describe('home, the inbox', () => {
     }
   });
 
+  it('AFS-363: a paused run whose row leaves Needs you after Continue leaves the focus in the list', async () => {
+    let shown = ITEMS;
+    let continued = false;
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({ body: inbox(shown) }),
+      'POST /runs/r5/step': () => {
+        continued = true;
+        return { body: run(5, 'running') };
+      },
+    };
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      // Date too: the first landing (right after Continue) waits 5 s at most.
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+    try {
+      render(<App />);
+      const needs = (await screen.findByRole('heading', { name: /^Needs you/ })).closest(
+        'section',
+      ) as HTMLElement;
+      const go = await within(needs).findByRole('button', { name: /^Continue:/ });
+      go.focus();
+      fireEvent.click(go);
+      await vi.waitFor(() => expect(continued).toBe(true));
+      // The run goes to its end some seconds later: the next look at the inbox has no row.
+      await vi.advanceTimersByTimeAsync(6_000);
+      shown = ITEMS.filter((i) => i.kind !== 'paused');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.waitFor(() =>
+        expect(within(needs).queryByRole('button', { name: /^Continue:/ })).toBeNull(),
+      );
+      await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+      expect(needs.contains(document.activeElement)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('AFS-307: in one column, Running now comes before Latest runs in the page itself', async () => {
     routes = {
       ...PROJECTS,

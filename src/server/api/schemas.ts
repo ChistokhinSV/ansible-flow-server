@@ -930,6 +930,11 @@ export const SCHEMAS = {
               description:
                 'A launch now would be refused (422), and why: no target, the last resort included, has a worker that may run the workspace',
             },
+            lastResort: {
+              ...RUN_TARGET,
+              description:
+                "The server's last resort with its condition and wait, also when it is one of the targets already; absent: none",
+            },
           },
         ),
         description:

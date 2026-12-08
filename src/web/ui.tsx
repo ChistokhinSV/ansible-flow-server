@@ -314,6 +314,28 @@ export function Field({
 }
 
 /**
+ * AFS-362 (R2E3-1): a sentence of the server's as a page shows it: tags it puts in backticks
+ * (`site-a`) as code, and a full stop at its end when it has none.
+ */
+export function ServerSentence({ text }: { text: string }) {
+  const parts = text.split('`');
+  const end = /[.!?:…]$/.test(text.trim()) || parts.length % 2 === 0 ? '' : '.';
+  return (
+    <>
+      {parts.map((part, i) =>
+        i % 2 ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed text, in order
+          <code key={i}>{part}</code>
+        ) : (
+          part
+        ),
+      )}
+      {end}
+    </>
+  );
+}
+
+/**
  * A form that sends once, shows why it was refused, and says so to a screen reader. `onSubmit`
  * rejects with the reason. AFS-140: a reason about one of its fields is shown at that field, which
  * is scrolled to and focused; it goes when that field is changed. Typing not sent yet is asked
@@ -354,6 +376,10 @@ export function Form({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ field?: string; message: string }>();
   const form = useRef<HTMLFormElement>(null);
+  // AFS-363 (R2E1-1): the submit button is disabled while it sends, which drops the focus on the
+  // body: once sent, the focus goes back to it (a "Saved." note is said beside it).
+  const submitButton = useRef<HTMLButtonElement>(null);
+  const land = useFocusLanding();
   const notice = useRef<HTMLParagraphElement>(null);
   const claimed = useRef(new Map<string, number>());
   const claim = useCallback((field: string) => {
@@ -388,6 +414,7 @@ export function Form({
     holdUnsaved(self, false);
     try {
       await onSubmit();
+      land(() => submitButton.current);
     } catch (e) {
       const field = e instanceof ApiError ? e.details.field : undefined;
       setProblem({
@@ -425,11 +452,16 @@ export function Form({
       <FormProblems.Provider value={context}>{children}</FormProblems.Provider>
       {problem && !problem.field && (
         <p className="notice error" role="alert" ref={notice} tabIndex={-1}>
-          {problem.message}
+          <ServerSentence text={problem.message} />
         </p>
       )}
       <div className="actions">
-        <button type="submit" className={quiet ? undefined : 'primary'} disabled={busy}>
+        <button
+          type="submit"
+          className={quiet ? undefined : 'primary'}
+          disabled={busy}
+          ref={submitButton}
+        >
           {busy ? 'Working…' : submit}
         </button>
         {onCancel && (

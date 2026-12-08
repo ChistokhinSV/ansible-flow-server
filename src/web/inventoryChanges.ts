@@ -43,6 +43,31 @@ export function isSecretOp(op: Op): boolean {
   return secretName(op.key) || secretInside(op.value);
 }
 
+/**
+ * AFS-364 (R2E2-4): the variables a Save would write with a secret in plain text (a secret-looking
+ * name, or one inside a mapping, or a masked value replaced), by name, each once: the inventory's
+ * files are in the repository and its history, so the page warns before Save. Vault text is not.
+ */
+export function plainSecrets(ops: readonly Op[]): string[] {
+  const names: string[] = [];
+  for (const op of ops) {
+    if (op.op !== 'set_var' || !isSecretOp(op)) continue;
+    if (typeof op.value === 'string' && /\$ANSIBLE_VAULT/.test(op.value)) continue;
+    if (!names.includes(op.key)) names.push(op.key);
+  }
+  return names;
+}
+
+/** AFS-364 (R2E2-4): the warning of `plainSecrets`, said by the change bar before Save. */
+export function plainSecretWords(names: readonly string[]): string {
+  const one = names.length === 1;
+  const listed =
+    names.length > 3
+      ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
+      : names.join(', ');
+  return `${listed} ${one ? 'looks' : 'look'} like ${one ? 'a secret' : 'secrets'}: Save writes ${one ? 'its value' : 'their values'} into the inventory as plain text, kept in the repository's history. Vault ${one ? 'it' : 'them'} first if ${one ? 'it is a real secret' : 'they are real secrets'}.`;
+}
+
 export function loadSet(project: string, inventory: string): ChangeSet {
   try {
     const raw = window.localStorage.getItem(storeKey(project, inventory));

@@ -250,7 +250,7 @@ describe('before anyone is signed in', () => {
     type('Password', 'not it');
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'The login or the password is wrong',
+      'The login or the password is wrong.',
     );
     // A refused sign-in is not "the session ended": the form stays, with what was typed.
     expect((screen.getByLabelText('Login') as HTMLInputElement).value).toBe('omar');
@@ -330,7 +330,7 @@ describe('signed in', () => {
     type('Name', 'Data centre');
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'There is a workspace network already',
+      'There is a workspace network already.',
     );
     type('Key', 'dc');
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -662,6 +662,10 @@ describe('signed in', () => {
     // Beside its findings, how its last run went, leading to that run.
     const row = link.closest('li') as HTMLElement;
     expect(row.textContent).toContain('2 warnings');
+    // AFS-364: the count says what it is and leads to the flow, where each is on its step.
+    const warned = within(row).getByRole('link', { name: '2 warnings' });
+    expect(warned.getAttribute('href')).toBe('/w/network/edge/flow/flows/os-upgrade.flow.yaml');
+    expect(warned.getAttribute('title')).toMatch(/^The flow's checks found 2 warnings/);
     const last = within(row).getByRole('link', { name: /last run/ });
     expect(last.textContent).toBe('last run failed');
     expect(last.getAttribute('href')).toBe('/runs/r41');
@@ -1164,12 +1168,15 @@ describe('signed in', () => {
     expect(key.value.endsWith('-wave')).toBe(true);
 
     type('Key', 'edge');
+    // AFS-364: a key in use is said while it is typed, before Add.
+    expect(key.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('The workspace has a project edge already.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(key.getAttribute('aria-invalid')).toBe('true'));
-    expect(screen.getByText('The workspace has a project edge already')).toBeTruthy();
+    expect(screen.getByText('The workspace has a project edge already.')).toBeTruthy();
     // Changing the key takes the refusal away.
     type('Key', 'mirror');
-    expect(screen.queryByText('The workspace has a project edge already')).toBeNull();
+    expect(screen.queryByText(/The workspace has a project edge already/)).toBeNull();
 
     // Leaving with typing not sent asks first; staying keeps it.
     vi.stubGlobal('confirm', () => false);

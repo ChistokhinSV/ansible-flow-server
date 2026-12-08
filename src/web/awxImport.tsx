@@ -440,6 +440,13 @@ export function AwxImportPage({
   const shown = page?.templates ?? [];
   const pickedCount = picked.size;
   const allPicked = shown.length > 0 && shown.every((t) => picked.has(lineKey(t)));
+  const pickAllShown = () => {
+    const next = new Map(picked);
+    for (const t of shown)
+      if (allPicked) next.delete(lineKey(t));
+      else if (next.size < MAX) next.set(lineKey(t), t);
+    setPicked(next);
+  };
   const credName = (cid: string) =>
     preview?.credentialsOfWorkspace?.find((c) => c.id === cid)?.name;
 
@@ -576,6 +583,13 @@ export function AwxImportPage({
           <span className="muted" data-awx-picked>
             {pickedCount} of {page?.count ?? 0} picked · at most {MAX}
           </span>
+          {/* AFS-364 (R2E2-2): on a phone the table's head is for screen readers only: Select all
+              shown is here instead, where it can be seen and pressed. */}
+          {shown.length > 0 && (
+            <label className="awx-all-phone">
+              <input type="checkbox" checked={allPicked} onChange={pickAllShown} /> Select all shown
+            </label>
+          )}
         </div>
         {/* AFS-303: a Scroll, so on a phone each template is a block (no sideways box), and the
             pick box sits in the template's cell: a column of its own was an empty strip there. */}
@@ -590,13 +604,7 @@ export function AwxImportPage({
                       aria-label="Select all shown"
                       title="Select all shown"
                       checked={allPicked}
-                      onChange={() => {
-                        const next = new Map(picked);
-                        for (const t of shown)
-                          if (allPicked) next.delete(lineKey(t));
-                          else if (next.size < MAX) next.set(lineKey(t), t);
-                        setPicked(next);
-                      }}
+                      onChange={pickAllShown}
                     />
                     Template
                   </span>

@@ -527,6 +527,12 @@ export function Workspace({
               pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?"
               title="Lower-case letters, digits and dashes, not starting or ending with a dash"
               hint="Used in addresses; made from the name."
+              // AFS-364: a key in use is said while it is typed, in the server's words.
+              problem={
+                projects.data?.some((p) => p.key === input.key.trim())
+                  ? `The workspace has a project ${input.key.trim()} already.`
+                  : undefined
+              }
             />
             <fieldset>
               <legend>Repository</legend>
@@ -2049,15 +2055,27 @@ function FlowRow({
             <span className="muted">last run</span> <RunWords state={flow.lastRun.state} />
           </Link>
         )}
+        {/* AFS-364 (R2E2-3): a count of the flow's checks says what it is and leads to them: the
+            flow's page marks each on its step. */}
         {flow.errors > 0 && (
-          <span className="badge bad">
+          <Link
+            to={to}
+            className="badge bad"
+            title={`The flow's checks found ${flow.errors === 1 ? 'an error' : `${flow.errors} errors`}: open the flow to see ${flow.errors === 1 ? 'it' : 'them'} on its steps`}
+            data-flow-errors
+          >
             {flow.errors} {flow.errors === 1 ? 'error' : 'errors'}
-          </span>
+          </Link>
         )}
         {flow.warnings > 0 && (
-          <span className="badge">
+          <Link
+            to={to}
+            className="badge"
+            title={`The flow's checks found ${flow.warnings === 1 ? 'a warning' : `${flow.warnings} warnings`} (it still runs): open the flow to see ${flow.warnings === 1 ? 'it' : 'them'} on its steps`}
+            data-flow-warnings
+          >
             {flow.warnings} {flow.warnings === 1 ? 'warning' : 'warnings'}
-          </span>
+          </Link>
         )}
         {/* AFS-153: a flow with no step is not healthy, it is not started. */}
         {flow.errors === 0 && flow.warnings === 0 && flow.steps === 0 && (

@@ -65,7 +65,21 @@ it (`creds:` with a `password:` inside) reads "(hidden: a value in it looks like
 the secrets in it hidden.
 
 Such a variable can be replaced (**Replace**: the new value typed twice, never shown) or removed,
-never read. The new value is written into the file as it is: vault it if it is a real secret.
+never read. The new value is written into the file as it is. Until **Save**, a change that holds a
+secret is not kept in this browser (it goes if the page is reloaded or closed); the change bar
+warns that **Save** writes it in plain text into the repository and its history, for example:
+
+> api_token looks like a secret: Save writes its value into the inventory as plain text, kept in
+> the repository's history. Vault it first if it is a real secret.
+
+To vault a value instead:
+
+1. On your computer, encrypt it with the vault password the runs use:
+   `ansible-vault encrypt_string --vault-id network@prompt --name api_token`.
+2. Put the result in a vaulted file of the group or host, such as `group_vars/edge/vault.yml`, with
+   **Files** (or a commit of your own). The Inventory tab lists its variables by name.
+3. Give the launch configuration a `vault` [credential](credentials.md) with the same vault id and
+   password, so runs can decrypt it.
 
 Masking goes by name, so a secret under another name (`snmp_community`) shows. Vault such values.
 

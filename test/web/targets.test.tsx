@@ -267,7 +267,7 @@ describe('Runs › Queue', () => {
             mayStop: true,
           },
           {
-            run: run('r2', 414, 'check'),
+            run: { ...run('r2', 414, 'check'), step: { debug: true } },
             targets: [{ ...TARGETS[0], reached: true }],
             reached: 0,
             reason: 'the project network/core runs 1 of 1 at once (AFS_MAX_RUNS_PER_PROJECT)',
@@ -296,6 +296,9 @@ describe('Runs › Queue', () => {
     expect(within(strip).getByText('full')).toBeTruthy();
     expect(within(strip).getByText('offline')).toBeTruthy();
     const second = document.querySelector('[data-queued="414"]') as HTMLElement;
+    // AFS-362 (R1E3-3): a debug run is marked in the queue as in the lists.
+    expect(second.querySelector('[data-debug-badge]')?.textContent).toBe('debug run');
+    expect(first.querySelector('[data-debug-badge]')).toBeNull();
     expect(within(second).queryByRole('button', { name: /Stop/ })).toBeNull();
     fireEvent.click(within(first).getByRole('button', { name: 'Stop run #413' }));
     await screen.findByText('Stopped #413 of Edge VLAN change.');

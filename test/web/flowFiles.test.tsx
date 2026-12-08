@@ -87,6 +87,20 @@ describe('flows in the pages', () => {
     expect(keyOf('Patch DB servers!')).toBe('patch-db-servers');
   });
 
+  it('AFS-364: New flow says a name or a file it would refuse while it is typed', () => {
+    render(<NewFlowForm workspace="net" project={project} onCancel={() => undefined} />);
+    const name = screen.getByLabelText('Name');
+    fireEvent.change(name, { target: { value: '!!!' } });
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('A name with letters or digits is needed.')).toBeTruthy();
+    fireEvent.change(name, { target: { value: 'Patch web servers' } });
+    expect(name.getAttribute('aria-invalid')).toBeNull();
+    const file = screen.getByLabelText('File');
+    fireEvent.change(file, { target: { value: 'flows/patch-web.yaml' } });
+    expect(file.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('A flow file ends in .flow.yaml.')).toBeTruthy();
+  });
+
   it('New flow writes the template at flows/<key>/<key>.flow.yaml and opens it', async () => {
     render(<NewFlowForm workspace="net" project={project} onCancel={() => undefined} />);
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Patch web servers' } });

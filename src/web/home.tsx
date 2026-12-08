@@ -3,7 +3,7 @@
 // launch again and the latest runs. It spans every workspace they may see (it does not follow the
 // menu's workspace); `?workspace=<key>` narrows it to one.
 // AFS-85: and what this person launched lately, one step from launching it again.
-import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { launchesAny, useMyAccess } from './access';
 import { api, type InboxItem, type InboxVerb, type Run, type User, type Workspace } from './api';
 import { launchAddress } from './launch';
@@ -303,15 +303,33 @@ const pickKey = (item: InboxItem) => `${item.kind} ${item.id}`;
 function InboxRow({
   item,
   onDone,
+  onGone,
   pick,
 }: {
   item: InboxItem;
   onDone: () => void;
+  /**
+   * AFS-363 (R2E1-2): the row left the list while it held the keyboard's focus (Continue ran the
+   * run to its end, seconds later): the focus goes on, not to the page's body.
+   */
+  onGone?: () => void;
   /** AFS-299: the row's checkbox, for an item that may be marked read; absent: none. */
   pick?: { on: boolean; set(on: boolean): void } | undefined;
 }) {
   const [busy, setBusy] = useState<'step' | 'continue'>();
   const [error, setError] = useState<string>();
+  const row = useRef<HTMLLIElement>(null);
+  const gone = useRef(onGone);
+  gone.current = onGone;
+  // Whether the focus is in the row, kept as it moves: a removed control may take it without a
+  // blur, and the row may be read only once it is out of the page.
+  const held = useRef(false);
+  useLayoutEffect(
+    () => () => {
+      if (held.current || row.current?.contains(document.activeElement)) gone.current?.();
+    },
+    [],
+  );
   const { what, facts } = itemWords(item);
   const run = item.run;
   // AFS-356 (R1E1-2): the run takes some seconds to move on: the row stays busy until it says
@@ -379,7 +397,16 @@ function InboxRow({
       ? (['continue', 'step', 'open'] as InboxVerb[]).filter((v) => item.verbs.includes(v))
       : item.verbs;
   return (
-    <li data-kind={item.kind}>
+    <li
+      data-kind={item.kind}
+      ref={row}
+      onFocus={() => {
+        held.current = true;
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) held.current = false;
+      }}
+    >
       {pick !== undefined && (
         <span className="inbox-pick">
           {readable(item) && (
@@ -758,6 +785,14 @@ export function Home({ me }: { me: User }) {
                     // The row may go (the run went on to its end): the focus goes to the list.
                     backToList();
                   }}
+                  onGone={() =>
+                    land(
+                      () =>
+                        document.querySelector<HTMLElement>(
+                          '.inbox-items li a, .inbox-items li button',
+                        ) ?? needsHead.current,
+                    )
+                  }
                   pick={
                     canRead.length
                       ? {

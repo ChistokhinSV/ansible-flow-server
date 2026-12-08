@@ -198,7 +198,7 @@ function LostReportDialog({ run, onClose }: { run: Run; onClose(): void }) {
       <p>
         {hostsWord(report.hosts.length)}
         {partWay
-          ? `, ${partWay} part-way through ${report.step ?? 'a step'} when contact was lost: they may be half changed.`
+          ? `, ${partWay} part-way through ${report.step ?? 'a step'} when contact was lost: ${partWay === 1 ? 'it' : 'they'} may be half changed.`
           : '.'}
       </p>
       <div className="lost-report-table">
