@@ -36,6 +36,12 @@ on a Linux service):
   copied data folder only when the master key is stored elsewhere** (`AFS_MASTER_KEY`, or
   `AFS_MASTER_KEY_FILE` outside the data folder); if `master.key` stays inside the data folder, a
   copy of the folder holds both.
+- **Workers that pin the certificate**: a worker started for a self-signed certificate pins its
+  fingerprint (`AFS_SERVER_FINGERPRINT`). While the certificate in use is self-signed, **New
+  self-signed** and the replace forms name the remote workers that may pin it, online and away
+  apart, and the question before **New self-signed** names them too. A worker online learns the new
+  fingerprint from its next heartbeat; one away needs the new fingerprint when it starts again (see
+  [the server's certificate](workers.md#the-servers-certificate)).
 - **Expiry warnings**: administrators see a banner on every page and receive
   [notifications](notifications.md) starting 30 days before expiry.
 - **Behind a TLS proxy**: set `AFS_TLS=off` and `AFS_TRUSTED_PROXIES`. On a standalone start

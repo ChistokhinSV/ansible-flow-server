@@ -321,10 +321,11 @@ describe('the panel', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Compare vlan_id across hosts' }));
     const table = await screen.findByRole('table', { name: 'vlan_id on each host' });
     // AFS-359: its columns are named for screen readers.
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
-      'Value',
-      'Hosts',
-    ]);
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['Value', 'Hosts']);
     expect(
       within(table)
         .getAllByRole('row')
@@ -881,25 +882,27 @@ describe('AFS-258: round 2', () => {
   });
 });
 
+const POINT_NAMES = new Map([
+  ['n1', 'Pre-checks'],
+  ['n2', 'Push'],
+  ['n3', 'Verify'],
+]);
+
+function Points() {
+  const [points, setPoints] = useState<string[]>(['n1', 'n2', 'n3']);
+  return (
+    <PointsView
+      points={points}
+      failures={undefined}
+      names={POINT_NAMES}
+      onChange={(next) => setPoints(next.map((p) => (typeof p === 'string' ? p : p.node)))}
+      onReveal={() => undefined}
+    />
+  );
+}
+
 describe('the Pause points view (AFS-359)', () => {
   it('keeps a point turned off in its place, and back on there too', () => {
-    const names = new Map([
-      ['n1', 'Pre-checks'],
-      ['n2', 'Push'],
-      ['n3', 'Verify'],
-    ]);
-    function Points() {
-      const [points, setPoints] = useState<string[]>(['n1', 'n2', 'n3']);
-      return (
-        <PointsView
-          points={points}
-          failures={undefined}
-          names={names}
-          onChange={(next) => setPoints(next.map((p) => (typeof p === 'string' ? p : p.node)))}
-          onReveal={() => undefined}
-        />
-      );
-    }
     render(<Points />);
     const order = () => [...document.querySelectorAll('.wb-point-name')].map((b) => b.textContent);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Pause at Pre-checks' }));

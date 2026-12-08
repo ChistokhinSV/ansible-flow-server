@@ -570,10 +570,7 @@ export function Home({ me }: { me: User }) {
           ? [
               [
                 'rejected',
-                <Link
-                  key="rejected"
-                  to={dayLink('rejected')}
-                >{`${today.rejected} rejected`}</Link>,
+                <Link key="rejected" to={dayLink('rejected')}>{`${today.rejected} rejected`}</Link>,
               ] as [string, ReactNode],
             ]
           : []),
@@ -581,10 +578,7 @@ export function Home({ me }: { me: User }) {
           ? [
               [
                 'stopped',
-                <Link
-                  key="stopped"
-                  to={dayLink('cancelled')}
-                >{`${today.cancelled} stopped`}</Link>,
+                <Link key="stopped" to={dayLink('cancelled')}>{`${today.cancelled} stopped`}</Link>,
               ] as [string, ReactNode],
             ]
           : []),

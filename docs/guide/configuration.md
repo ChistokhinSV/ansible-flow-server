@@ -87,7 +87,10 @@ problem, when one is wrong. **Reset** returns a setting to its default (`null` i
 value does the same), and the audit log says `default`. The last resort cannot be the built-in
 worker (`worker:server`) while the built-in worker is off: turning it off, or naming it, is refused
 at that row until the last resort names another worker, tags or `none`. **Undo** drops a change
-not saved yet. Leaving the page with changes not saved asks first. Every change is recorded in the
+not saved yet. Each button names its setting for a screen reader ("Undo Run timeout"), and after
+Undo, Reset or Discard the focus stays on the row. A row the environment does not give shows its
+default in words. A link to a setting marks its row. Leaving the page with changes not saved asks
+first. Every change is recorded in the
 audit log (`server.setting-change`, with the old and new value).
 
 How a setting changes, by the **In Settings** column:

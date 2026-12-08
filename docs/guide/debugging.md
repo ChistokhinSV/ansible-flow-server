@@ -72,12 +72,12 @@ Console** tabs on a phone):
   - **Watch**: type a Jinja expression and press `Enter`; click the compare icon on a row to group
     all paused hosts by value (it stays open at the next pause). A long value scrolls in its row.
     Type the expression without `{{ }}`: braces typed on one side only (`{{ vlan_id`) are left out,
-    and Watch says so under the box.
+    and Watch says so under the box until another host or pause is shown.
   - **Hosts**: all hosts held at the pause (failed or matching first). Selecting one updates
     Variables, Watch, Debug Console and canvas highlights.
   - **Pause points**: manage active points and failure filters. Clear a point's box to turn it off:
-    your saved points no longer have it, but it stays listed while the page is open, to turn back
-    on with its settings. Click its name to show the step on the canvas, and click **Edit** (the
+    your saved points no longer have it, but it stays listed in its place while the page is open,
+    to turn back on with its settings. Click its name to show the step on the canvas, and click **Edit** (the
     pencil at the row's end) to open **Edit Pause Point…** for it on the canvas (on a point turned
     off, Edit turns it back on first).
 - **Bottom panel (`Ctrl+J`)**:

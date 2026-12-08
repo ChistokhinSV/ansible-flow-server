@@ -103,6 +103,8 @@ never held back.
 - A launch by hand, through an action, an agent (MCP) or the Ansible collection is answered `409`
   with `error: scenarios_not_passed` and why: "Scenarios of Hello, Ansible at 1a2b3c4: simulated
   only: 2 of 2 passed, not passed in Ansible". The audit log records it as a refused launch.
+- In the launch form, a real launch whose scenarios have not passed is refused at the scenarios
+  line before it is sent; a check run can still be launched.
 - A schedule's fire is refused and recorded on the schedule, and its owner is told (the
   `schedule.refused` [notification](notifications.md)).
 

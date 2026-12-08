@@ -81,7 +81,8 @@ Through the API, `targets` when creating or changing a configuration:
   that may run the workspace. The configuration's `where` (in `GET /api/v1/launch-configs/<id>`)
   says so before Launch, in `refused`, with the same reason.
 - A queued run (a step-by-step or debug run too) says that it waits and why: `waits` in
-  `GET /api/v1/runs/<id>`, with the queue's reason and since when.
+  `GET /api/v1/runs/<id>`, with the queue's reason and since when. Its page and the debugger's
+  status line read "Waiting in the queue for a worker for 3 min:" and the reason.
 - `GET /api/v1/worker-targets?workspace=<key>` (`rw` on the workspace) lists the workers and tags
   to choose from, with the default tags and the last resort.
 
@@ -179,7 +180,9 @@ were shown. The MCP tool `run_status` says why a queued run waits
   Ansible ended with code 0: hosts that failed at a step and reached no end of the flow are
   failed, the run says where, and it offers no **Launch for real**.
 - **The runs list** says when each run was launched, as it is ordered: a queued run sits with the
-  runs launched around it. Hover the time for when it started.
+  runs launched around it. Hover the time for when it started. Opened from a day of the Inbox, it
+  lists the runs made since that day began (`?since=`, also `GET /api/v1/runs?since=`) and says so;
+  **Show all runs** clears it.
 - **SSH keys with a passphrase**: unlocked into an `ssh-agent` inside the run container, so the
   execution environment image **must contain `openssh-client`**. A wrong passphrase fails the run
   with `"The SSH key could not be unlocked"`.
