@@ -25,6 +25,7 @@ import { ProjectFlows } from '../projects/flows';
 import type { Git } from '../projects/git';
 import { type RunCursor, runCursor } from '../runs/cursor';
 import { type HostOutcomeLine, outcomeWords } from '../runs/outcomes';
+import { type RunTarget, targetsWords } from '../runs/targets';
 import { READ_TOOLS, ServerFlowIO } from './flowIO';
 import { MCP_CALL, MCP_HEADER } from './mark';
 
@@ -108,7 +109,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_launch',
     title: 'Launch a run',
     description:
-      "Queues a run of a launch configuration (operator on the flow). A real run changes devices: say what will run and get the user's go-ahead first (run_check)",
+      "Queues a run of a launch configuration (operator on the flow). The run waits in the queue for a worker of the configuration's targets (its main target, then its fallbacks and the server's last resort, each after its condition held for its wait); the answer says where it may go, and run_status why it waits. A launch no worker of any target could ever take is refused. A real run changes devices: say what will run and get the user's go-ahead first (run_check)",
     readOnly: false,
     inputSchema: object(LAUNCH, ['config']),
   },
@@ -589,8 +590,21 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           launchBody(input),
         );
         if (r.status !== 201) return refused(r);
-        const run = r.json as { id: string; number: number; state: string; flow: { name: string } };
-        return json({ run: run.id, number: run.number, state: run.state, flow: run.flow.name });
+        const run = r.json as {
+          id: string;
+          number: number;
+          state: string;
+          flow: { name: string };
+          workerTargets?: RunTarget[];
+        };
+        // AFS-338 (ADR-0041 §2): where it may go, in the queue's words, in order.
+        return json({
+          run: run.id,
+          number: run.number,
+          state: run.state,
+          flow: run.flow.name,
+          ...(run.workerTargets?.length ? { where: targetsWords(run.workerTargets) } : {}),
+        });
       },
       run_relaunch: async ({ run, step, points, ...rest }) => {
         // AFS-251: step and points are turned into the API's own; a wrong type is refused here,

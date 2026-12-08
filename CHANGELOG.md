@@ -42,6 +42,13 @@ All notable changes to Ansible Flow Server.
 - The API reference (Help › API reference) lists the MCP tools: what each does, whether it reads or changes, which need a token that allows approvals or run control, and each tool's input as a model.
 - The API reference describes the answer of every route of the API: drafts, files, history and branches, inventory, access, the audit log, notifications, sign-in providers and directories, secret providers, event streaming, the certificate, search and environments too. The OIDC sign-in's two addresses are described as the redirects they are.
 - An environment built from a spec can push each good build to a registry, signing in with a workspace registry credential. The build shows the name it was pushed as and the image's digest, and launches get that name, so remote workers and AWX can pull the same image. A push that fails leaves the build good, with the registry's answer, and runs on the server keep the local image. Removing old builds deletes only the server's local copies.
+- Settings **Built-in worker** (`AFS_BUILTIN_WORKER`, on or off) and **Built-in worker tags** (`AFS_BUILTIN_WORKER_TAGS`, `server` unless set). Turned off, the server runs no job itself and the queue says so; the built-in worker's page has **Turn off** and **Turn on**.
+- **Runs** has a **Worker** column and filter when more than one worker ran runs, and a run whose approval segments ran on different workers names the worker of each.
+- The launch form says where the run would go now: each target's workers online and their free slots, with a warning when the main target has none online.
+- A worker's page lists its **Running now** jobs (preparing, paused, out of contact) with **Stop**, and its **Recent jobs** with how each ended and late reports. It shows the worker's unsent reports, its snapshot cache use, and the launch configurations that name it. **Drain** and **Revoke…** first name the configurations whose only place is that worker, and the revoke preview says which runs would be lost and which go back to the queue.
+- Workers report the images their container engine holds, checked once a minute.
+- The launch dialog says which worker it is asking while it reads the inventory there, and the debugger's Variables and Watch say which worker they are asking, with a spinner, until it answers.
+- The MCP tool `run_launch` says where the run may go: its targets and fallbacks in words.
 
 ### Changed
 
@@ -50,6 +57,8 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A step-by-step or debug run paused on a worker that restarted is stopped at once and says the worker restarted, instead of waiting out of contact until it was lost.
+- A run stopped by its step timeout while its worker was out of contact says so, with the worker's name.
 - After Discard on an inventory's change bar, the keyboard focus could fall to the page instead of the tree.
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key

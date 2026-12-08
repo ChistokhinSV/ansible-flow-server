@@ -242,6 +242,8 @@ for (const [name, config] of databases) {
 
       const launched = await json(omar, 'run_launch', { config: 'net/edge/Change' });
       expect(launched).toMatchObject({ state: 'queued', flow: 'Engine test · approval segments' });
+      // AFS-338: where it may go, in the queue's words: the default tags, then the last resort.
+      expect(launched.where).toBe('`server`; server (last resort) if offline for 5 minutes');
       const status = await json(omar, 'run_status', { run: launched.run });
       expect(status).toMatchObject({ id: launched.run, state: 'queued', approvals: [] });
       // AFS-337: a queued run says why it waits, in the queue's words.

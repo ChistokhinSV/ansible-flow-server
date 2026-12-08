@@ -9,6 +9,13 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-338 (ADR-0041 §1.7, mock-up `worker`): what a worker says of its spool (reports waiting
+  // to be sent, and its room) and of its snapshot cache, with each heartbeat, as JSON.
+  '0051_worker_health': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('worker').addColumn('health_json', 'text').execute();
+    },
+  },
   // AFS-330 (ADR-0041 §2, migrations): where runs go. A run keeps the worker targets it was
   // launched with (`worker_targets_json`: `targets_json` holds the hosts it starts on since 0008),
   // how far along them it is and since when, its moves, and the worker that took it (its name

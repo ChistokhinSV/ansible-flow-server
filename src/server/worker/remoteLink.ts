@@ -27,6 +27,10 @@ export interface RemoteLinkDeps {
   log: Logger;
   /** The secret values of this job, to mask what is spooled: filled once the secrets came. */
   hidden: string[];
+  /** AFS-338: the worker cannot reach the server now. */
+  outOfContact?: () => boolean;
+  /** AFS-338: the worker's name. */
+  workerName?: string;
 }
 
 /** How often the run folder's events file is sent while the job runs (it is sent whole). */
@@ -45,6 +49,14 @@ export class RemoteLink implements JobLink {
   private eventsSize = new Map<string, number>();
   /** Who stopped the job, by name, when the server said. */
   stopBy: string | undefined;
+
+  get workerName(): string | undefined {
+    return this.deps.workerName;
+  }
+
+  outOfContact(): boolean {
+    return this.deps.outOfContact?.() ?? false;
+  }
 
   constructor(private readonly deps: RemoteLinkDeps) {
     this.timeoutMs = deps.job.timeoutMinutes * 60_000;

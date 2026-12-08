@@ -10,6 +10,7 @@
 // saying the restart cut the run off, when none was spooled) if it fits the spool, and says so
 // when it does not. The server takes it as a late report when the run was lost meanwhile.
 
+import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { readdir, rm, statfs, utimes, writeFile } from 'node:fs/promises';
 import { platform, release } from 'node:os';
@@ -26,6 +27,7 @@ import type { InspectAsk } from '../runs/stepping';
 import { certificatesOf } from '../tls/certificates';
 import type { WorkerJob } from '../workers/jobs';
 import type { HeartbeatAnswer } from '../workers/registry';
+import type { WorkerImage } from '../workers/types';
 import { type Reply, ServerClient, Unreachable } from './client';
 import { normalFingerprint, type WorkerConfig } from './config';
 import { Outbox, type Route, type Sent, SpoolBudget } from './outbox';
@@ -36,11 +38,36 @@ import { readState, type WorkerState, writeState } from './state';
 /** The process ends with this when the server refuses the worker's token for good. */
 export const EXIT_REFUSED = 3;
 
+/** AFS-338: the images a worker reports, at most (as the server keeps them). */
+const MAX_IMAGES = 200;
+/** AFS-338: the engine's images are read again at most this often (a heartbeat is every 15 s). */
+const IMAGES_EVERY_MS = 60_000;
+
+/**
+ * AFS-338 (ADR-0041 §1.7): the images of `<engine> images --format
+ * '{{.Repository}}:{{.Tag}}\t{{.Digest}}'`, as the heartbeat reports them: untagged and nameless
+ * ones left out, each name once, at most 200.
+ */
+export function imagesOf(listing: string): WorkerImage[] {
+  const out: WorkerImage[] = [];
+  const seen = new Set<string>();
+  for (const line of listing.split(/\r?\n/)) {
+    const [name = '', digest = ''] = line.trim().split('\t');
+    if (!name || name.startsWith('<none>') || name.endsWith(':<none>') || seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name: name.slice(0, 300), ...(/^sha256:/.test(digest) ? { digest } : {}) });
+    if (out.length >= MAX_IMAGES) break;
+  }
+  return out;
+}
+
 export interface AgentOptions {
   /** Tests: what runs the flow (the executor's runner). */
   runner?: ExecutorOptions['runner'];
   /** Tests: how a launch's inventory is read (a container engine's probe otherwise). */
   probe?: (q: InventoryQuestion, source: ProbeSource) => Promise<InventoryAnswer>;
+  /** Tests: the images the engine holds (read with `<engine> images` otherwise). */
+  images?: () => Promise<WorkerImage[]>;
   /** Tests: faster loops. */
   heartbeatMs?: number;
   claimWaitSec?: number;
@@ -84,6 +111,10 @@ export class WorkerAgent {
   private stopping = false;
   private refusedWhy: string | undefined;
   private heartbeatMs = 15_000;
+  /** AFS-338: the first heartbeat of this process says so: its paused runs are gone. */
+  private restarted = true;
+  /** AFS-338: the engine's images as last read, and when. */
+  private images: { at: number; list: WorkerImage[] } | undefined;
   private timers: NodeJS.Timeout[] = [];
   private loops: Promise<void>[] = [];
   private readonly version = serverMeta().version;
@@ -174,9 +205,11 @@ export class WorkerAgent {
       { worker: this.state?.name, server: config.serverUrl.origin, engine: this.engine },
       'The worker is running',
     );
-    await this.resumeSpools();
+    // AFS-338: the first heartbeat before the spools: a paused run is stopped as a restart stops
+    // it, before a left spool's end would call it failed.
     await this.heartbeat();
     if (this.refusedWhy) return;
+    await this.resumeSpools();
     const tick = setInterval(
       () => void this.heartbeat(),
       this.options.heartbeatMs ?? this.heartbeatMs,
@@ -259,11 +292,52 @@ export class WorkerAgent {
     return Math.max(0, this.slots - this.going.size);
   }
 
+  /** AFS-338: the engine's images, read once a minute at most; none when they cannot be read. */
+  private async imagesNow(): Promise<WorkerImage[] | undefined> {
+    if (this.images && Date.now() - this.images.at < IMAGES_EVERY_MS) return this.images.list;
+    const engine = this.engine;
+    const read = this.options.images
+      ? this.options.images()
+      : engine && !this.options.runner
+        ? new Promise<string>((resolve, reject) =>
+            execFile(
+              engine,
+              ['images', '--format', '{{.Repository}}:{{.Tag}}\t{{.Digest}}'],
+              { timeout: 15_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+              (error, stdout) => (error ? reject(error) : resolve(stdout)),
+            ),
+          ).then(imagesOf)
+        : undefined;
+    if (!read) return undefined;
+    const list = await read.catch((e: Error) => {
+      this.log.debug({ why: e.message }, 'The engine did not list its images');
+      return undefined;
+    });
+    if (list) this.images = { at: Date.now(), list };
+    return list ?? this.images?.list;
+  }
+
+  /** AFS-338: its spool and snapshot cache, for the worker's page. */
+  private async healthNow() {
+    const mb = (bytes: number) => Math.ceil(bytes / 1048576);
+    const cache = await this.snapshots.size();
+    return {
+      // Runs with something still to send, not entries: the page counts reports by run.
+      unsent: [...this.sending].filter((o) => o.waiting > 0).length,
+      spoolMb: mb(this.budget.used),
+      spoolMaxMb: mb(this.budget.max),
+      cacheMb: mb(cache.used),
+      cacheMaxMb: mb(cache.max),
+    };
+  }
+
   async heartbeat(): Promise<void> {
     if (this.stopping || !this.state) return;
     // The container's health check reads when the worker last went round (it is alive).
     await this.touchHealth();
     const disk = await statfs(this.config.dataDir).catch(() => undefined);
+    const images = await this.imagesNow();
+    const health = await this.healthNow();
     let reply: Reply<HeartbeatAnswer & { message?: string }>;
     try {
       reply = await this.client.call('POST', '/api/v1/worker/heartbeat', {
@@ -274,6 +348,9 @@ export class WorkerAgent {
           ...(this.engine ? { engine: this.engine } : {}),
           os: `${platform()} ${release()}`.slice(0, 100),
           ...(disk ? { diskFreeMb: Math.floor((disk.bavail * disk.bsize) / 1048576) } : {}),
+          ...(images ? { images } : {}),
+          health,
+          ...(this.restarted ? { restarted: true } : {}),
         },
         timeoutMs: 20_000,
       });
@@ -292,6 +369,7 @@ export class WorkerAgent {
       return;
     }
     this.setContact(true);
+    this.restarted = false;
     let changed = false;
     if (answer.token && answer.token !== this.state.token) {
       // Rotation: from now on the new one. The old one works 10 minutes more on the server.
@@ -606,6 +684,8 @@ export class WorkerAgent {
       outbox,
       log: say,
       hidden,
+      outOfContact: () => !this.contact,
+      ...(this.name ? { workerName: this.name } : {}),
     });
     this.going.set(job.run.id, { job, link, outbox });
     this.sending.add(outbox);

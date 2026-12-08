@@ -135,7 +135,18 @@ for (const [name, config] of databases) {
       // The filters of a list are its parameters.
       expect(
         doc.paths['/api/v1/runs'].get.parameters.map((p: { name: string }) => p.name).sort(),
-      ).toEqual(['before', 'by', 'config', 'flow', 'limit', 'project', 'q', 'state', 'workspace']);
+      ).toEqual([
+        'before',
+        'by',
+        'config',
+        'flow',
+        'limit',
+        'project',
+        'q',
+        'state',
+        'worker',
+        'workspace',
+      ]);
       expect(doc.paths['/api/v1/users/{id}/access'].get.description).toMatch(
         /Who: administrators.$/,
       );

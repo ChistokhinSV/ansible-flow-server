@@ -849,8 +849,16 @@ export class Executor implements Stepper {
         return ['cancelled', `Stopped on request${step ? ` during ${step}` : ''}`];
       }
       // AFS-177: a paused run waited for a person: it ends as stopped, and cannot go on later.
+      // AFS-338: on a remote worker, the worker stopped, not the server.
       if (why === 'shutdown' && pausedAt)
-        return ['cancelled', pausedGone(pausedAt.title, 'stopped')];
+        return [
+          'cancelled',
+          pausedGone(
+            pausedAt.title,
+            'stopped',
+            link.local ? 'the server' : `the worker ${link.workerName ?? 'it ran on'}`,
+          ),
+        ];
       if (why === 'timeout')
         return [
           'failed',
@@ -1153,10 +1161,17 @@ export class Executor implements Stepper {
             : await link.stoppedBy().catch(() => undefined);
           // AFS-256: Stop at a failure pause stops after the step its hosts ran, not before it.
           const where = stepStopped.after ? 'after' : 'before';
+          // AFS-338: a pause that timed out on a worker cut off from the server: nobody could
+          // have gone on, and the run says so rather than that nobody did.
+          const cutOff =
+            stepStopped.reason === 'timeout' && !link.local && link.outOfContact?.()
+              ? `Stopped by the step timeout on ${link.workerName ?? 'its worker'} while out of contact, ${where} ${title}`
+              : undefined;
           const words =
-            stepStopped.reason === 'timeout'
+            cutOff ??
+            (stepStopped.reason === 'timeout'
               ? (view.error ?? `Stopped ${where} ${title}`)
-              : `Stopped${by ? ` by ${by}` : ''} ${where} ${title}`;
+              : `Stopped${by ? ` by ${by}` : ''} ${where} ${title}`);
           return await finish('cancelled', words, view, words);
         }
         // AFS-133: hosts that failed after a rejection (or a timeout) failed because of it: the

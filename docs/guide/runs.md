@@ -54,8 +54,11 @@ A configuration's **Settings** say where its runs go, under **Where runs go**, b
   minutes: a worker tagged `site-a`. Last: server, if the one before is offline for 5 minutes."
   **Workers for network** lists the workers that may run the workspace, their tags and how many
   slots they have free. The lists need `rw` on the workspace; without it, a worker is typed by name.
-- The launch form's **What will run** says the same under **Where**, and people who may not change
-  the settings read it under **Where runs go**.
+- The launch form's **What will run** says the same under **Where**, with each target's workers as
+  they stand now: "Runs on fw-01 (1 of 2 slots free). If it is offline or busy for 5 minutes: a
+  worker tagged `site-a` (2 of 3 online, 3 of 6 slots free). Last: server". When no worker of the
+  main target takes jobs now, it says so before **Launch**, also for a configuration without
+  targets. People who may not change the settings read it under **Where runs go**.
 
 Through the API, `targets` when creating or changing a configuration:
 
@@ -124,8 +127,14 @@ Administrators also get each worker's slots in use and free. A run records the w
 `run.fallback`, and a launch's entry (`run.launch`) records its targets with their conditions and
 waits. A run's **What ran** says **Where it may go** (the target it reached underlined, and when),
 **Why it waits** while it is queued, each move ("Moved to `site-a` at 21:43: fw-01 was busy for 5
-minutes") and **Ran on** (the worker, and the tags it was taken for). A run of a configuration that
-names no targets says only where it ran. The MCP tool `run_status` says why a queued run waits
+minutes") and **Ran on** (the worker, and the tags it was taken for). A run of a flow with approvals
+whose segments ran on different workers says **Segments ran on**, each segment with its worker. A
+run of a configuration that names no targets says only where it ran.
+
+Once runs have gone to more than one worker, the **Runs** list has a **Worker** column (left out on
+a phone) and a **Worker** filter (`?worker=dc-east-1`; `GET /api/v1/runs?worker=` takes a worker's
+name or id). Administrators choose from every worker; others from the workers of the runs they
+were shown. The MCP tool `run_status` says why a queued run waits
 (`waits`) and the worker a run ran on (`worker`). Once a remote worker is registered, a run no target took within the queue wait
 (`AFS_QUEUE_WAIT_MINUTES`, 60 minutes) fails, naming the targets and how each stood.
 

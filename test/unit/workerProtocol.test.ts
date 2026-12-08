@@ -43,7 +43,7 @@ import { RunQueue } from '../../src/server/runs/queue';
 import { createCredential } from '../../src/server/secrets/credentials';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { selfSignedCertificate } from '../../src/server/tls/certificates';
-import { WorkerAgent } from '../../src/server/worker/agent';
+import { imagesOf, WorkerAgent } from '../../src/server/worker/agent';
 import { ServerClient, trusted, Unreachable } from '../../src/server/worker/client';
 import { loadWorkerConfig, normalFingerprint } from '../../src/server/worker/config';
 import { Outbox, SpoolBudget } from '../../src/server/worker/outbox';
@@ -542,6 +542,48 @@ describe('afs worker', () => {
     const next = await launch(w.id, 'dc-east-5');
     await new Promise((r) => setTimeout(r, 300));
     expect(await stateOf(next.id)).toBe('queued');
+  });
+});
+
+describe('what a heartbeat says (AFS-338)', () => {
+  it("reads the engine's images: named ones once each, with their digest", () => {
+    const listing = [
+      'registry.example.com/ee:2\tsha256:abc',
+      'registry.example.com/ee:2\tsha256:abc',
+      '<none>:<none>\t<none>',
+      'registry.example.com/base:<none>\t<none>',
+      'localhost/afs-env-edge:7\t<none>',
+    ].join('\n');
+    expect(imagesOf(listing)).toEqual([
+      { name: 'registry.example.com/ee:2', digest: 'sha256:abc' },
+      { name: 'localhost/afs-env-edge:7' },
+    ]);
+  });
+
+  it('sends its images and the size of its spool and caches; the server keeps them', async () => {
+    const w = await registered('dc-img-1');
+    const cfg = loadWorkerConfig({
+      AFS_SERVER_URL: `http://127.0.0.1:${port}`,
+      AFS_REGISTRATION_TOKEN: w.token,
+      AFS_WORKER_DATA_DIR: join(root, `worker-${++n}`),
+      AFS_WORKER_SPOOL_MB: '10',
+    });
+    const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
+    const agent = new WorkerAgent(cfg, log, {
+      heartbeatMs: 150,
+      claimWaitSec: 1,
+      pauseMs: 50,
+      images: async () => imagesOf('registry.example.com/ee:2\tsha256:abc'),
+    });
+    await agent.start();
+    try {
+      await until(async () => (await registry.get(w.id))?.health !== undefined);
+      const info = await registry.get(w.id);
+      expect(info?.images).toEqual([{ name: 'registry.example.com/ee:2', digest: 'sha256:abc' }]);
+      expect(info?.health).toMatchObject({ unsent: 0, spoolMb: 0, spoolMaxMb: 10, cacheMb: 0 });
+    } finally {
+      await agent.stop();
+    }
   });
 });
 

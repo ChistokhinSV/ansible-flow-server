@@ -130,6 +130,7 @@ describe('ServerSettings', () => {
       AFS_EE_IMAGE: 'registry.example.com/ee:2',
       AFS_GALAXY_URL: 'https://hub.example.com',
       AFS_DEFAULT_WORKER_TAGS: 'dc-east,linux',
+      AFS_BUILTIN_WORKER_TAGS: 'server,dc-east',
     };
     for (const s of SETTINGS.filter((d) => d.kind === 'now')) {
       const running = s.get(settings.config);

@@ -5,10 +5,12 @@
 import type { RunView } from '@ansible-flow/core/protocol';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { actionEditAddress } from '../server/actions/types';
+import type { WorkerInfo } from '../server/workers/types';
 import { atLeast, flowLevel, launchesAny, useMyAccess, useProjectAccess } from './access';
 import { AnsiText } from './ansi';
 import {
   api,
+  apiCall,
   type HostAt,
   type HostSets,
   type Project,
@@ -220,10 +222,16 @@ export function RunList({
   me,
   showConfig = true,
   workspaceOf,
+  showWorker = false,
 }: {
   runs: Run[];
   me?: User;
   showConfig?: boolean;
+  /**
+   * AFS-338 (ADR-0041 §2): a column with the worker that took each run (hidden on a phone). Only
+   * the Runs page with workspaces names it, so its grid is the one with a column more.
+   */
+  showWorker?: boolean;
   /**
    * AFS-212, AFS-274: a list of several workspaces names each run's in a column of its own, the
    * first of the facts (on a phone, the first on the run's second line).
@@ -232,7 +240,8 @@ export function RunList({
 }) {
   // AFS-95: runs are read down a column (which failed, whose, when), so each fact has its own;
   // where there is no room for columns (a phone, a narrow pane) a run is two lines again.
-  const kind = `list runs${workspaceOf ? ' with-workspace' : ''}${showConfig ? '' : ' no-config'}`;
+  const kind = `list runs${workspaceOf ? ' with-workspace' : ''}${showConfig ? '' : ' no-config'}${showWorker && workspaceOf && showConfig ? ' with-worker' : ''}`;
+  const worker = showWorker && !!workspaceOf && showConfig;
   return (
     <div className="runs-box">
       <ul className={kind}>
@@ -242,6 +251,7 @@ export function RunList({
           {workspaceOf && <span>Workspace</span>}
           {showConfig && <span>Configuration</span>}
           <span>Mode</span>
+          {worker && <span>Worker</span>}
           <span>By</span>
           <span>Launched</span>
           <span>Commit</span>
@@ -299,6 +309,11 @@ export function RunList({
                 <span className="c-fact">
                   <ModeBadge mode={run.mode} />
                 </span>
+                {worker && (
+                  <span className="c-fact c-worker" data-worker={run.ranOn?.name ?? ''}>
+                    {run.ranOn?.name ?? ''}
+                  </span>
+                )}
                 <span className="c-fact" title={run.requestedBy.login}>
                   {personOf(run.requestedBy)}
                 </span>
@@ -400,6 +415,8 @@ interface Choices {
   mine: boolean;
   /** AFS-147: words in the flow's or configuration's name, a login, or a run's number. */
   q: string;
+  /** AFS-338: the name of the worker that took the runs. */
+  worker: string;
 }
 function choicesInAddress(): Choices {
   const query = new URLSearchParams(window.location.search);
@@ -413,6 +430,7 @@ function choicesInAddress(): Choices {
     config: project ? (query.get('config') ?? '') : '',
     mine: query.get('mine') === '1',
     q: (query.get('q') ?? '').slice(0, 200),
+    worker: (query.get('worker') ?? '').slice(0, 63),
   };
 }
 
@@ -527,7 +545,8 @@ export function OlderRuns({ pages }: { pages: ReturnType<typeof useRunPages> }) 
 }
 
 export function RunsPage({ me }: { me: User }) {
-  const [{ state, workspace, project, config, mine, q }, setChoices] = useState(choicesInAddress);
+  const [{ state, workspace, project, config, mine, q, worker }, setChoices] =
+    useState(choicesInAddress);
   // AFS-152: where runs start is said only to who may start one.
   const myAccess = useMyAccess();
   // What is typed asks the server once typing pauses.
@@ -546,6 +565,7 @@ export function RunsPage({ me }: { me: User }) {
     ...(project && config ? { config } : {}),
     // "Mine" is the runs this person asked for: the server is asked for their login's.
     ...(mine ? { by: me.login } : {}),
+    ...(worker ? { worker } : {}),
   };
   const pages = useRunPages(filter);
   const { list, rows, fresh } = pages;
@@ -569,13 +589,14 @@ export function RunsPage({ me }: { me: User }) {
       ...(project && config ? { config } : {}),
       ...(mine ? { mine: '1' } : {}),
       ...(q ? { q } : {}),
+      ...(worker ? { worker } : {}),
     }).toString();
     window.history.replaceState(
       window.history.state,
       '',
       `${window.location.pathname}${query ? `?${query}` : ''}`,
     );
-  }, [state, workspace, project, config, mine, q]);
+  }, [state, workspace, project, config, mine, q, worker]);
   // AFS-274: nor is a workspace the person cannot see; and a project is one of the workspace's.
   const space = where.data?.find((w) => w.workspace.key === workspace);
   useEffect(() => {
@@ -592,6 +613,29 @@ export function RunsPage({ me }: { me: User }) {
   useEffect(() => {
     if (config && configs.data && !knownConfig) setChoices((before) => ({ ...before, config: '' }));
   }, [config, configs.data, knownConfig]);
+
+  // AFS-338 (ADR-0041 §2): the workers to filter by: administrators see them all; others, the
+  // workers of the runs they were shown (they may not list workers). With one worker only (the
+  // server) there is nothing to choose.
+  const registered = useLoad(
+    async () =>
+      me.admin
+        ? (await apiCall<WorkerInfo[]>('GET', '/admin/workers').catch(() => [])).map((w) => w.name)
+        : [],
+    [me.admin],
+  );
+  const [seenWorkers, setSeenWorkers] = useState<string[]>([]);
+  useEffect(() => {
+    const names = (rows ?? []).flatMap((r) => (r.ranOn ? [r.ranOn.name] : []));
+    setSeenWorkers((before) =>
+      names.some((n) => !before.includes(n)) ? [...new Set([...before, ...names])].sort() : before,
+    );
+  }, [rows]);
+  const workerNames = [
+    ...new Set([...(registered.data ?? []), ...seenWorkers, ...(worker ? [worker] : [])]),
+  ];
+  // A list that has run on other workers than the server says which worker took each run.
+  const showWorker = workerNames.length > 1;
 
   const groups = where.data?.filter((w) => w.projects.length) ?? [];
   // AFS-274: each run names its workspace; with one chosen, its projects are the choices.
@@ -691,6 +735,23 @@ export function RunsPage({ me }: { me: User }) {
             ))}
           </select>
         </label>
+        {showWorker && (
+          <label>
+            Worker
+            <select
+              className="run-worker"
+              value={worker}
+              onChange={(e) => choose({ worker: e.target.value })}
+            >
+              <option value="">all workers</option>
+              {workerNames.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {known && project && (
           <label>
             Launch configuration
@@ -712,7 +773,7 @@ export function RunsPage({ me }: { me: User }) {
       {(!fresh || list.error) && <Loading state={list} />}
       {fresh && rows?.length === 0 && !nowhere && (
         <p className="empty">
-          {mine || config || q ? (
+          {mine || config || q || worker ? (
             'No run for these choices.'
           ) : state && project ? (
             'No run of this project in this state.'
@@ -730,7 +791,7 @@ export function RunsPage({ me }: { me: User }) {
             'No run yet.'
           )}
           {/* AFS-144: a way back from choices that leave nothing. */}
-          {(state || workspace || project || mine || q) && (
+          {(state || workspace || project || mine || q || worker) && (
             <>
               {' '}
               <button
@@ -745,6 +806,7 @@ export function RunsPage({ me }: { me: User }) {
                     config: '',
                     mine: false,
                     q: '',
+                    worker: '',
                   });
                 }}
               >
@@ -755,7 +817,12 @@ export function RunsPage({ me }: { me: User }) {
         </p>
       )}
       {!!rows?.length && (
-        <RunList runs={rows} me={me} workspaceOf={(run) => workspaceOfProject.get(run.project)} />
+        <RunList
+          runs={rows}
+          me={me}
+          workspaceOf={(run) => workspaceOfProject.get(run.project)}
+          showWorker={showWorker}
+        />
       )}
       <OlderRuns pages={pages} />
     </>

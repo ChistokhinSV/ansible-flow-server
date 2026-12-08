@@ -34,6 +34,7 @@ import { hostCounts } from './hostCounts';
 import {
   BUILT_IN,
   DEFAULT_SETTINGS,
+  inTarget,
   type JobFacts,
   labelOf,
   lastResortOf,
@@ -49,6 +50,7 @@ import {
   resolveTargets,
   type TargetSettings,
   type TargetSpec,
+  type WhereNow,
   type WorkerSnap,
   waitReason,
 } from './targets';
@@ -172,6 +174,11 @@ export interface Run {
   /** AFS-330: the worker that took it last, by id and by its name then. */
   ranOn?: { id: string; name: string };
   /**
+   * AFS-338 (ADR-0041 §2): a run of a flow with approvals whose segments ran on more than one
+   * worker: each segment's name and its worker, in order. Absent when one worker ran them all.
+   */
+  segmentWorkers?: { segment: string; worker: string }[];
+  /**
    * AFS-332 (ADR-0041 §3): a running run whose remote worker fell silent (out of contact): when
    * it was last heard from, the contact limit (lost then if nothing comes), its worker, and the
    * step it was in (on one run's page).
@@ -250,8 +257,12 @@ export const isPaused = (run: Pick<Run, 'state' | 'pausedBefore' | 'pausedAfter'
   run.state === 'running' && !!(run.pausedBefore || run.pausedAfter);
 
 /** AFS-177: why a run that was paused when its server went away ended (it cannot go on). */
-export const pausedGone = (title: string, how: 'restarted' | 'stopped' = 'restarted') =>
-  `Stopped: the server ${how} while the run was paused before ${title}; a paused run cannot go on after a restart`;
+export const pausedGone = (
+  title: string,
+  how: 'restarted' | 'stopped' = 'restarted',
+  who = 'the server',
+) =>
+  `Stopped: ${who} ${how} while the run was paused before ${title}; a paused run cannot go on after a restart`;
 
 /** A run as a worker gets it: with its lease, and its inputs in full. */
 export interface Job {
@@ -289,6 +300,11 @@ export interface RunFilter {
   config?: string;
   /** Runs this person asked for (their login). */
   by?: string;
+  /**
+   * AFS-338 (ADR-0041 §2): the runs a worker took, by its id or its name (a removed worker's runs
+   * keep its name). `server` has the runs from before workers too.
+   */
+  worker?: string;
   /** AFS-147: text in the flow's name or file, the configuration's name or the launcher's login. */
   q?: string;
   /** The newest first; at most this many (1 to 200). */
@@ -318,6 +334,10 @@ export interface TargetingOptions extends Partial<TargetSettings> {
    * contact is lost at its attempt's start plus this plus 15 minutes (the contact limit).
    */
   runTimeoutMinutes?: number;
+  /** AFS-338 (ADR-0041 §1.6): off: the built-in worker takes no job (AFS_BUILTIN_WORKER). */
+  builtInWorker?: boolean;
+  /** AFS-338: the built-in worker's tags (AFS_BUILTIN_WORKER_TAGS, default `server`). */
+  builtInTags?: string[];
 }
 
 /** AFS-331: past the run's own timeout, how long the server still waits for its report. */
@@ -348,6 +368,8 @@ export interface TargetWorker {
   id: string;
   name: string;
   builtIn: boolean;
+  /** AFS-338: the built-in worker, turned off by its setting. */
+  off?: boolean;
   tags: string[];
   state: 'online' | 'offline' | 'draining' | 'update-needed';
   slots: number;
@@ -387,6 +409,7 @@ const targetWorker = (w: WorkerSnap): TargetWorker => ({
   id: w.id,
   name: w.name,
   builtIn: w.builtIn,
+  ...(w.off ? { off: true } : {}),
   tags: w.tags,
   state: !w.online
     ? 'offline'
@@ -398,6 +421,20 @@ const targetWorker = (w: WorkerSnap): TargetWorker => ({
   slots: w.slots,
   free: Math.max(0, w.slots - w.used),
 });
+/** AFS-338: the workers of a run's segments, said only when they differ. */
+function segmentWorkersOf(json: string | null): Pick<Run, 'segmentWorkers'> {
+  if (!json) return {};
+  let list: { name?: string; worker?: string }[];
+  try {
+    list = JSON.parse(json);
+  } catch {
+    return {};
+  }
+  const said = list.flatMap((s) =>
+    s.name && s.worker ? [{ segment: s.name, worker: s.worker }] : [],
+  );
+  return new Set(said.map((s) => s.worker)).size > 1 ? { segmentWorkers: said } : {};
+}
 /** AFS-330: the queue's columns of a run that joins the queue with these targets. */
 const freshRun = (targets: RunTarget[], at: string) => ({
   kind: 'flow',
@@ -475,6 +512,8 @@ export class RunQueue {
   onLost?: (id: string, why: LostReason, by?: string) => void;
   /** AFS-332: told of hosts a lost run (reported late) and its run again both changed. */
   onChangedTwice?: (found: { lost: string; again: string; hosts: string[] }) => void;
+  /** AFS-338: told of each paused run stopped because its worker restarted, with why. */
+  onPausedStopped?: (id: string, why: string) => void;
 
   constructor(
     private readonly db: Db,
@@ -527,17 +566,24 @@ export class RunQueue {
         return null;
       }
     };
+    // AFS-338: the built-in worker's switch and tags are settings, read now: turned off, it is
+    // offline to the queue (its runs fall back as from any offline worker), and says why.
+    const builtInOff = this.targeting.builtInWorker === false;
+    const builtInTags = this.targeting.builtInTags?.length
+      ? this.targeting.builtInTags
+      : [BUILT_IN];
     const snaps: WorkerSnap[] = rows.map((row) => {
       const builtIn = row.built_in === 1;
       const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
-      const online =
-        builtIn ||
-        ((row.state === 'active' || row.state === 'draining') && now.getTime() - seen <= ONLINE_MS);
+      const online = builtIn
+        ? !builtInOff
+        : (row.state === 'active' || row.state === 'draining') && now.getTime() - seen <= ONLINE_MS;
       return {
         id: row.id,
         name: row.name,
         builtIn,
-        tags: parse(row.tags_json) ?? [],
+        ...(builtIn && builtInOff ? { off: true } : {}),
+        tags: builtIn ? builtInTags : (parse(row.tags_json) ?? []),
         workspaces: parse(row.workspaces_json),
         slots: builtIn ? this.limits.maxRuns : (row.slots ?? 1),
         used: used.get(row.id) ?? 0,
@@ -552,12 +598,13 @@ export class RunQueue {
         id: BUILT_IN,
         name: BUILT_IN,
         builtIn: true,
-        tags: [BUILT_IN],
+        ...(builtInOff ? { off: true } : {}),
+        tags: builtInTags,
         workspaces: null,
         slots: this.limits.maxRuns,
         used: used.get(BUILT_IN) ?? 0,
         registered: true,
-        online: true,
+        online: !builtInOff,
         draining: false,
         updateNeeded: false,
       });
@@ -625,6 +672,127 @@ export class RunQueue {
       this.settings(),
       workers,
     );
+  }
+
+  /**
+   * AFS-338 (ADR-0041 §2): where a launch of this configuration would go now, with each target's
+   * workers as they stand (online, free slots), so the launch form can say "dc-east-1 (1 of 2
+   * slots free)" and that the main target has no worker online before Launch.
+   */
+  async whereNow(config: string, workspace: string, now = new Date()): Promise<WhereNow> {
+    const targets = await this.targetsFor(this.db, config);
+    const workers = await this.workersNow(this.db, now);
+    const states = targets.map((t) => {
+      const members = workers.filter(
+        (w) => w.registered && inTarget(w, t) && mayRunWorkspace(w, workspace),
+      );
+      const usable = members.filter((w) => w.online && !w.draining && !w.updateNeeded);
+      return {
+        workers: members.length,
+        online: usable.length,
+        slots: usable.reduce((n, w) => n + w.slots, 0),
+        free: usable.reduce((n, w) => n + Math.max(0, w.slots - w.used), 0),
+        ...(members.length > 0 && members.every((w) => w.off) ? { off: true } : {}),
+      };
+    });
+    const reader = probeWorker(targets, workers, { workspace });
+    return { targets, states, ...(reader && !reader.builtIn ? { reader: reader.name } : {}) };
+  }
+
+  /**
+   * AFS-338 (ADR-0041 §3): a remote worker started again (its first heartbeat says so): its
+   * step-by-step and debug runs paused there and not among the jobs it names are stopped at once,
+   * as the server's own are after a restart (a paused run cannot go on in a new process). Without
+   * this they stayed out of contact until their contact limit, and then were lost.
+   */
+  async stopPausedOf(
+    workerId: string,
+    workerName: string,
+    keep: string[],
+    now = new Date(),
+  ): Promise<string[]> {
+    if (workerId === BUILT_IN) return [];
+    const stopped: { id: string; why: string }[] = [];
+    await this.locked(async (trx) => {
+      const rows = await trx
+        .selectFrom('run')
+        .selectAll()
+        .where('state', '=', 'running')
+        .where('worker_id', '=', workerId)
+        .where('step_paused', 'is not', null)
+        .execute();
+      for (const row of rows) {
+        if (keep.includes(row.id) || !row.step_paused) continue;
+        const why = pausedGone(row.step_paused, 'restarted', `the worker ${workerName}`);
+        await trx
+          .updateTable('run')
+          .set({
+            state: 'cancelled',
+            ended_at: iso(now),
+            lease_owner: null,
+            lease_token: null,
+            lease_until: null,
+            contact_lost_at: null,
+            ...PAUSED_GONE,
+            error: why,
+            ...(row.view_json
+              ? { view_json: JSON.stringify(pausedGoneView(row.view_json, row.step_paused, why)) }
+              : {}),
+            updated_at: iso(now),
+          })
+          .where('id', '=', row.id)
+          .where('state', '=', 'running')
+          .execute();
+        stopped.push({ id: row.id, why });
+      }
+    });
+    for (const s of stopped) this.onPausedStopped?.(s.id, s.why);
+    this.ended(stopped.map((s) => s.id));
+    return stopped.map((s) => s.id);
+  }
+
+  /**
+   * AFS-338 (ADR-0041 §2): the launch configurations that name a worker among their targets, and
+   * whether it is their only place (no other target, the last resort included): revoking or
+   * draining it leaves their runs nowhere to go, which its page says first.
+   */
+  async configsNaming(
+    workerId: string,
+  ): Promise<{ id: string; name: string; project: string; only: boolean }[]> {
+    const rows = await this.db
+      .selectFrom('launch_config')
+      .innerJoin('project', 'project.id', 'launch_config.project_id')
+      .select([
+        'launch_config.id as id',
+        'launch_config.name as name',
+        'launch_config.targets_json as targets_json',
+        'launch_config.last_resort as last_resort',
+        'project.name as project',
+      ])
+      .where('launch_config.targets_json', 'is not', null)
+      .orderBy('project.name')
+      .orderBy('launch_config.name')
+      .execute();
+    const workers = await this.db.selectFrom('worker').select(['id', 'name']).execute();
+    if (!workers.some((w) => w.id === BUILT_IN)) workers.push({ id: BUILT_IN, name: BUILT_IN });
+    const out: { id: string; name: string; project: string; only: boolean }[] = [];
+    for (const row of rows) {
+      let specs: TargetSpec[];
+      try {
+        specs = JSON.parse(row.targets_json as string) as TargetSpec[];
+      } catch {
+        continue;
+      }
+      if (!specs.some((t) => t.worker === workerId)) continue;
+      const targets = resolveTargets(specs, row.last_resort === 'none', this.settings(), workers);
+      out.push({
+        id: row.id,
+        name: row.name,
+        project: row.project,
+        only: targets.every((t) => t.worker === workerId),
+      });
+    }
+    return out;
   }
 
   private ended(ids: string[]): void {
@@ -700,6 +868,7 @@ export class RunQueue {
       ...(row.worker_id
         ? { ranOn: { id: row.worker_id, name: row.worker_name ?? row.worker_id } }
         : {}),
+      ...segmentWorkersOf(row.segments_json),
       ...this.contactFacts(row),
     };
   }
@@ -888,6 +1057,18 @@ export class RunQueue {
     else if (filter.state) query = query.where('state', '=', filter.state);
     if (filter.config) query = query.where('config_id', '=', filter.config);
     if (filter.by) query = query.where('requested_login', '=', filter.by);
+    const worker = filter.worker?.trim().toLowerCase();
+    if (worker)
+      query = query.where((eb) =>
+        eb.or([
+          eb('worker_id', '=', worker),
+          eb('worker_name', '=', worker),
+          // A run that started before workers has no worker: it ran on the server.
+          ...(worker === BUILT_IN
+            ? [eb.and([eb('worker_id', 'is', null), eb('started_at', 'is not', null)])]
+            : []),
+        ]),
+      );
     const words = filter.q?.trim().toLowerCase();
     if (words) {
       // Typed text is matched as it is: % and _ are not wildcards here.
@@ -2473,7 +2654,7 @@ export function stepAsked(json: string): StepAsked {
 }
 
 /** AFS-177: the view of a paused run whose server went away: ended as stopped, saying why. */
-export function pausedGoneView(viewJson: string, title: string): unknown {
+export function pausedGoneView(viewJson: string, title: string, why = pausedGone(title)): unknown {
   const { rc: _rc, ...view } = JSON.parse(viewJson) as {
     rc?: number;
     step?: { paused?: { node?: string } };
@@ -2489,7 +2670,7 @@ export function pausedGoneView(viewJson: string, title: string): unknown {
     ...(at ? { stoppedAt: at } : {}),
     state: 'error',
     errorCode: 'cancelled',
-    error: pausedGone(title),
+    error: why,
   };
 }
 

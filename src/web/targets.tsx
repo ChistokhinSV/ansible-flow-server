@@ -6,7 +6,7 @@
 import { useId, useState } from 'react';
 import type { ConfigTarget, TargetInput } from '../server/launch/configs';
 import type { QueuedRun, TargetWorker, WorkerTargets } from '../server/runs/queue';
-import type { Condition, Move, RunTarget } from '../server/runs/targets';
+import type { Condition, Move, RunTarget, WhereNow } from '../server/runs/targets';
 import { apiCall } from './api';
 import { ask } from './confirm';
 import { Link } from './router';
@@ -141,6 +141,55 @@ export function WhereWords({
         </>
       ) : (
         "Last: the server's last resort."
+      )}
+    </span>
+  );
+}
+
+/** AFS-338: how a target's workers stand now, in a few words after its name. */
+function standsNow(t: RunTarget, s: WhereNow['states'][number] | undefined): string {
+  if (!s) return '';
+  if (s.off) return ' (turned off)';
+  if (!s.workers) return t.worker ? ' (not registered)' : ' (no worker has these tags)';
+  if (!s.online) return t.worker ? ' (offline)' : ' (no worker online)';
+  const slots = `${s.free} of ${plural(s.slots, 'slot')} free`;
+  return t.worker || (s.online === 1 && s.workers === 1)
+    ? ` (${slots})`
+    : ` (${s.online} of ${s.workers} online, ${slots})`;
+}
+
+/**
+ * AFS-338 (ADR-0041 §2): where a launch would go now, as the launch form says it: "Runs on
+ * dc-east-1 (1 of 2 slots free). If it is offline or busy for 5 minutes: a worker tagged
+ * `site-a` (2 of 3 online, 3 of 6 slots free). Last: server." When no worker of the main target
+ * takes jobs now, it says so before Launch.
+ */
+export function WhereNowWords({ where }: { where: WhereNow }) {
+  const [main, ...rest] = where.targets;
+  if (!main) return null;
+  const first = where.states[0];
+  const pool = (t: RunTarget) => (t.tags?.length && !t.worker ? 'a worker tagged ' : '');
+  return (
+    <span className="tg-words" data-where-now>
+      Runs on {pool(main)}
+      <TargetName target={main} />
+      {standsNow(main, first)}.
+      {rest.map((t, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the targets in their order
+        <span key={i}>
+          {' '}
+          {t.lastResort ? 'Last' : `If ${i === 0 ? 'it is' : 'those are'} ${conditionWords(t)}`}
+          {t.lastResort ? `, if the one before is ${conditionWords(t)}` : ''}: {pool(t)}
+          <TargetName target={t} />
+          {standsNow(t, where.states[i + 1])}.
+        </span>
+      ))}
+      {first && first.online === 0 && (
+        <span className="tg-now-none warn-text" role="note">
+          {' '}
+          No worker of the main target takes jobs now: the run waits in the queue
+          {rest.length ? ', or moves on as its fallbacks say' : ''}.
+        </span>
       )}
     </span>
   );
@@ -758,6 +807,7 @@ export function RunWhereFacts({
     targetReachedAt?: string;
     moves?: Move[];
     ranOn?: { id: string; name: string };
+    segmentWorkers?: { segment: string; worker: string }[];
   };
 }) {
   const queued = run.state === 'queued';
@@ -813,7 +863,23 @@ export function RunWhereFacts({
           </dd>
         </>
       )}
-      {run.ranOn && (
+      {/* AFS-338: an approval's next segment is a job of its own, and may run elsewhere. */}
+      {!!run.segmentWorkers?.length && (
+        <>
+          <dt>Segments ran on</dt>
+          <dd data-segment-workers>
+            <ul className="tg-moves">
+              {run.segmentWorkers.map((s, at) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: segments in order, one name may repeat
+                <li key={at}>
+                  Segment {s.segment}: <b>{s.worker}</b>
+                </li>
+              ))}
+            </ul>
+          </dd>
+        </>
+      )}
+      {run.ranOn && !run.segmentWorkers?.length && (
         <>
           <dt>Ran on</dt>
           <dd data-ran-on>

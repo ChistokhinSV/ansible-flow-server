@@ -3,12 +3,22 @@
 // that starts the worker, shown once and kept nowhere but this dialog's state), and a worker's
 // page: its state, slots, tags, workspaces, heartbeat and images, with Drain or Resume, Rotate
 // token, Revoke (which asks with what the worker holds) and Remove. The built-in worker `server`
-// is the server's own executor: it is shown, never changed here.
+// is the server's own executor: its switch is a setting (AFS-338), set from its page.
+// AFS-338 (mock-up `worker`): the page also lists the worker's runs now (Stop on each, as on the
+// run's page) and its last ones, its unsent reports and snapshot cache, and the configurations
+// that name it; Drain and Revoke say first which of those have nowhere else to go.
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import type { WorkerInfo, WorkerInput, WorkerRegistration } from '../server/workers/types';
+import type {
+  WorkerInfo,
+  WorkerInput,
+  WorkerJobRow,
+  WorkerJobs,
+  WorkerRegistration,
+} from '../server/workers/types';
 import { api, apiCall } from './api';
 import { ask } from './confirm';
 import { Link, navigate, noteHere } from './router';
+import { ModeBadge, RunWords } from './runs';
 import {
   ago,
   Breadcrumb,
@@ -47,11 +57,12 @@ export const workersApi = {
   drain: (id: string) => apiCall<WorkerInfo>('POST', path(id, '/drain')),
   resume: (id: string) => apiCall<WorkerInfo>('POST', path(id, '/resume')),
   rotate: (id: string) => apiCall<WorkerInfo>('POST', path(id, '/rotate')),
+  jobs: (id: string) => apiCall<WorkerJobs>('GET', path(id, '/jobs')),
   revoke: (id: string, preview = false) =>
-    apiCall<{ worker: WorkerInfo; runs: { id: string; number: number; flow: string }[] }>(
-      'POST',
-      path(id, `/revoke${preview ? '?preview=true' : ''}`),
-    ),
+    apiCall<{
+      worker: WorkerInfo;
+      runs: { id: string; number: number; flow: string; started?: boolean }[];
+    }>('POST', path(id, `/revoke${preview ? '?preview=true' : ''}`)),
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -75,6 +86,13 @@ function stateOf(
     case 'online':
       return { word: 'online', mark: 'on' };
     case 'offline':
+      // AFS-338: the built-in worker turned off is not out of reach: it was told to run nothing.
+      if (w.off)
+        return {
+          word: 'turned off',
+          mark: 'off square',
+          more: 'Built-in worker is off on Settings: the server runs no job itself.',
+        };
       return {
         word: 'offline',
         mark: 'off',
@@ -657,11 +675,25 @@ function TokenDialog({
 }
 
 /** Revoke asks first, with what the worker holds: those runs never report again. */
+/** AFS-338: "Edge baseline (network) names only dc-east-1, and has no last resort." */
+function onlyHereWords(w: WorkerInfo, configs: WorkerJobs['configs']): string | undefined {
+  const only = (configs ?? []).filter((c) => c.only);
+  if (!only.length) return undefined;
+  const names = only.map((c) => `${c.name} (${c.project})`);
+  const list =
+    names.length > 3
+      ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
+      : names.join(', ');
+  return `${list} ${only.length === 1 ? 'names' : 'name'} only ${w.name}, with no last resort: ${only.length === 1 ? 'its' : 'their'} runs will wait until it is back.`;
+}
+
 function RevokeDialog({
   worker,
+  configs,
   onClose,
 }: {
   worker: WorkerInfo;
+  configs?: WorkerJobs['configs'];
   onClose(revoked?: WorkerInfo): void;
 }) {
   const preview = useLoad(() => workersApi.revoke(worker.id, true), [worker.id]);
@@ -671,6 +703,10 @@ function RevokeDialog({
   // Cancel first, as every question that loses something has it (confirm.ts).
   useEffect(() => cancel.current?.focus({ preventScroll: true }), []);
   const runs = preview.data?.runs ?? [];
+  // AFS-338: a started run is lost; one it claimed and had not started goes back to the queue.
+  const lost = runs.filter((r) => r.started !== false);
+  const back = runs.filter((r) => r.started === false);
+  const onlyHere = onlyHereWords(worker, configs);
   const send = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -691,24 +727,39 @@ function RevokeDialog({
           use the machine again, register a new worker.
         </p>
         <Loading state={preview} />
-        {preview.data &&
-          (runs.length ? (
-            <>
-              <p>
-                {plural(runs.length, 'run')} it holds become lost now; what the worker still holds
-                of them will never arrive:
-              </p>
-              <ul className="wk-runs">
-                {runs.map((r) => (
-                  <li key={r.id}>
-                    <Link to={`/runs/${r.id}`}>#{r.number}</Link> {r.flow}
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <p className="muted">It holds no run now.</p>
-          ))}
+        {preview.data && !!lost.length && (
+          <>
+            <p>
+              {plural(lost.length, 'run')} it started {lost.length === 1 ? 'becomes' : 'become'}{' '}
+              lost now; what the worker still holds of {lost.length === 1 ? 'it' : 'them'} will
+              never arrive:
+            </p>
+            <ul className="wk-runs" data-revoke-lost>
+              {lost.map((r) => (
+                <li key={r.id}>
+                  <Link to={`/runs/${r.id}`}>#{r.number}</Link> {r.flow}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {preview.data && !!back.length && (
+          <>
+            <p>
+              {plural(back.length, 'run')} it took and had not started{' '}
+              {back.length === 1 ? 'goes' : 'go'} back to the queue for another worker:
+            </p>
+            <ul className="wk-runs" data-revoke-requeued>
+              {back.map((r) => (
+                <li key={r.id}>
+                  <Link to={`/runs/${r.id}`}>#{r.number}</Link> {r.flow}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {preview.data && !runs.length && <p className="muted">It holds no run now.</p>}
+        {onlyHere && <p className="notice warn">{onlyHere}</p>}
         {problem && (
           <p className="notice error" role="alert">
             {problem}
@@ -734,6 +785,9 @@ export function WorkerPage({ id }: { id: string }) {
   const load = useLoad(() => workersApi.get(id), [id]);
   useRefresh(load.reload, 15_000);
   const meta = useLoad(() => api.meta(), []);
+  // AFS-338: its runs now and its last ones, read again as often as the worker.
+  const jobs = useLoad(() => workersApi.jobs(id), [id]);
+  useRefresh(jobs.reload, 15_000);
   const [worker, setWorker] = useState<WorkerInfo>();
   useEffect(() => setWorker(load.data), [load.data]);
   const [editing, setEditing] = useState(false);
@@ -769,6 +823,38 @@ export function WorkerPage({ id }: { id: string }) {
   };
 
   const actions: ReactNode[] = [];
+  // AFS-338 (ADR-0041 §1.6): the built-in worker's switch is a setting; the page sets it there,
+  // and says so when the environment sets it (the environment wins, ADR-0041 §4).
+  if (w?.builtIn)
+    actions.push(
+      <button
+        key="switch"
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          if (
+            !w.off &&
+            !(await ask(
+              'Turn the built-in worker off? The server takes no new job itself: runs aimed at it wait for other workers, or move to their fallbacks. Running ones end as they would.',
+              { yes: 'Turn off' },
+            ))
+          )
+            return;
+          await act(
+            async () => {
+              await api.saveSettings({ AFS_BUILTIN_WORKER: w.off ? 'on' : 'off' });
+              return workersApi.get(w.id);
+            },
+            (x) =>
+              x.off
+                ? 'The built-in worker takes no new job.'
+                : 'The built-in worker takes jobs again.',
+          );
+        }}
+      >
+        {w.off ? 'Turn on' : 'Turn off'}
+      </button>,
+    );
   if (w && !w.builtIn) {
     const live = w.state !== 'revoked';
     if (live && !editing)
@@ -816,13 +902,17 @@ export function WorkerPage({ id }: { id: string }) {
             key="drain"
             type="button"
             disabled={busy}
-            onClick={() =>
-              act(
+            onClick={async () => {
+              // AFS-338 (ADR-0041 §2): draining the one place of a configuration says so first.
+              const onlyHere = onlyHereWords(w, jobs.data?.configs);
+              if (onlyHere && !(await ask(`Drain ${w.name}? ${onlyHere}`, { yes: 'Drain' })))
+                return;
+              await act(
                 () => workersApi.drain(w.id),
                 (x) =>
                   `${x.name} takes no new job${x.used ? ' and ends the ones it has' : ''}; Resume undoes it.`,
-              )
-            }
+              );
+            }}
           >
             Drain
           </button>
@@ -919,9 +1009,13 @@ export function WorkerPage({ id }: { id: string }) {
           )}
           {w.builtIn && (
             <p className="notice wk-note">
-              The server's own executor: always online, it runs every run no other worker takes. Its
-              slots are the most runs at once (<code>AFS_MAX_RUNS</code>,{' '}
-              <Link to="/admin/settings">Settings</Link>); nothing of it is changed here.
+              The server's own executor. Its slots are the most runs at once (
+              <code>AFS_MAX_RUNS</code>), its tags are <code>AFS_BUILTIN_WORKER_TAGS</code>, and{' '}
+              <code>AFS_BUILTIN_WORKER</code> turns it {w.off ? 'on again' : 'off'} (
+              <Link to="/admin/settings#workers-and-queue">Settings</Link>).{' '}
+              {w.off
+                ? 'Turned off, it takes no job: runs aimed at it wait or move to their fallbacks.'
+                : 'Turned off, it takes no new job and ends the ones it has.'}
             </p>
           )}
           {editing && (
@@ -943,11 +1037,17 @@ export function WorkerPage({ id }: { id: string }) {
           <div className="wk-columns">
             <section className="panel wk-details" aria-labelledby="wk-details">
               <h2 id="wk-details">Details</h2>
-              <Details worker={w} serverVersion={serverVersion} />
+              <Details worker={w} serverVersion={serverVersion} configs={jobs.data?.configs} />
             </section>
             {!w.builtIn && (
               <section className="panel wk-images" aria-labelledby="wk-images">
                 <h2 id="wk-images">Images here</h2>
+                {/* AFS-338: repositories are fetched by commit and kept, oldest out. */}
+                {w.health && (
+                  <p className="muted wk-cache" data-snapshot-cache>
+                    Snapshot cache {mbOf(w.health.cacheMb)} of {mbOf(w.health.cacheMaxMb)}.
+                  </p>
+                )}
                 {w.images?.length ? (
                   <ul>
                     {w.images.map((i) => (
@@ -967,9 +1067,23 @@ export function WorkerPage({ id }: { id: string }) {
               </section>
             )}
           </div>
+          <Jobs
+            worker={w}
+            jobs={jobs.data}
+            onStopped={(text) => {
+              setSaid({ ok: true, text });
+              jobs.reload();
+              land(() => note.current);
+            }}
+            onProblem={(text) => {
+              setSaid({ ok: false, text });
+              land(() => note.current);
+            }}
+          />
           {revoking && (
             <RevokeDialog
               worker={w}
+              configs={jobs.data?.configs}
               onClose={(after) => {
                 setRevoking(false);
                 if (after) {
@@ -996,7 +1110,127 @@ export function WorkerPage({ id }: { id: string }) {
   );
 }
 
-function Details({ worker: w, serverVersion }: { worker: WorkerInfo; serverVersion?: string }) {
+const mbOf = (mb: number) => (mb >= 1024 ? gb(mb) : `${mb} MB`);
+
+/**
+ * AFS-338 (mock-up `worker`): the runs a worker holds now, each with Stop (the run's own Stop:
+ * a remote worker stops it when the command reaches it), and the last runs it ended.
+ */
+function Jobs({
+  worker: w,
+  jobs,
+  onStopped,
+  onProblem,
+}: {
+  worker: WorkerInfo;
+  jobs?: WorkerJobs;
+  onStopped(text: string): void;
+  onProblem(text: string): void;
+}) {
+  const [stopping, setStopping] = useState<string>();
+  if (!jobs) return null;
+  const stop = async (r: WorkerJobRow) => {
+    const real = r.mode === 'real';
+    const question = real
+      ? `Stop real run #${r.number} of ${r.flow}? ${r.preparing ? 'It has not started: it will not run.' : `The step in progress is cut off on ${w.name}, and its hosts go no further.`}`
+      : `Stop run #${r.number} of ${r.flow}?`;
+    if (!(await ask(question, { yes: 'Stop', danger: real }))) return;
+    setStopping(r.id);
+    try {
+      await api.cancelRun(r.id);
+      onStopped(
+        w.builtIn || r.preparing
+          ? `Asked run #${r.number} to stop.`
+          : `Asked run #${r.number} to stop: ${w.name} stops it when the request reaches it.`,
+      );
+    } catch (e) {
+      onProblem(messageOf(e));
+    } finally {
+      setStopping(undefined);
+    }
+  };
+  return (
+    <>
+      <section className="panel wk-jobs" aria-labelledby="wk-running">
+        <h2 id="wk-running">Running now</h2>
+        <p className="muted small">
+          {w.builtIn
+            ? 'Runs the server runs itself.'
+            : 'It takes a job only with a free slot: no job waits on the worker.'}
+        </p>
+        {jobs.running.length ? (
+          <ul className="wk-job-list" data-running>
+            {jobs.running.map((r) => (
+              <li key={r.id} data-run={r.number}>
+                <Link to={`/runs/${r.id}`}>#{r.number}</Link> <ModeBadge mode={r.mode} />{' '}
+                <span className="wk-job-flow">{r.flow}</span>
+                <span className="muted">{jobWhere(r)}</span>
+                {(r.startedAt ?? r.claimedAt) && (
+                  <span className="muted">
+                    since <Time at={(r.startedAt ?? r.claimedAt) as string} />
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="small"
+                  disabled={stopping === r.id}
+                  onClick={() => stop(r)}
+                >
+                  {stopping === r.id ? 'Stopping…' : 'Stop'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">No run now.</p>
+        )}
+      </section>
+      <section className="panel wk-jobs" aria-labelledby="wk-recent">
+        <h2 id="wk-recent">Recent jobs</h2>
+        {jobs.recent.length ? (
+          <ul className="wk-job-list" data-recent>
+            {jobs.recent.map((r) => (
+              <li key={r.id} data-run={r.number}>
+                <Link to={`/runs/${r.id}`}>#{r.number}</Link> <ModeBadge mode={r.mode} />{' '}
+                <span className="wk-job-flow">{r.flow}</span>
+                <RunWords state={r.state} />
+                {r.endedAt && (
+                  <span className="muted">
+                    <Time at={r.endedAt} />
+                  </span>
+                )}
+                {r.lateReport && <span className="muted">it reported after the run was lost</span>}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">None yet.</p>
+        )}
+      </section>
+    </>
+  );
+}
+
+/** Where a running job is, in a few words. */
+function jobWhere(r: WorkerJobRow): string {
+  if (r.preparing) return 'preparing: fetching its files and image';
+  if (r.outOfContactSince)
+    return `out of contact since ${new Date(r.outOfContactSince).toLocaleTimeString()}`;
+  if (r.pausedAt) return `paused at ${r.pausedAt}${r.debug ? ' (debug)' : ''}`;
+  if (r.hosts)
+    return `${plural(r.hosts, 'host')}${r.failedHosts ? `, ${r.failedHosts} failed` : ''}`;
+  return 'running';
+}
+
+function Details({
+  worker: w,
+  serverVersion,
+  configs,
+}: {
+  worker: WorkerInfo;
+  serverVersion?: string;
+  configs?: WorkerJobs['configs'];
+}) {
   const rows: [string, ReactNode][] = [
     ['Tags', <Tags key="t" tags={w.tags} />],
     ['Workspaces', workspacesOf(w)],
@@ -1060,6 +1294,31 @@ function Details({ worker: w, serverVersion }: { worker: WorkerInfo; serverVersi
       </>,
     ]);
   if (w.diskFreeMb !== undefined) rows.push(['Free disk', gb(w.diskFreeMb)]);
+  // AFS-338: what it could not send yet (out of contact, or sending), in its spool.
+  if (w.health)
+    rows.push([
+      'Unsent reports',
+      <span key="spool" data-unsent>
+        {w.health.unsent ? plural(w.health.unsent, 'run') : 'none'} (spool {mbOf(w.health.spoolMb)}{' '}
+        of {mbOf(w.health.spoolMaxMb)})
+      </span>,
+    ]);
+  if (configs?.length)
+    rows.push([
+      'Named by',
+      <span key="configs" data-named-by>
+        {configs.map((c, i) => (
+          <span key={c.id}>
+            {i ? ', ' : ''}
+            {c.name}{' '}
+            <span className="muted">
+              ({c.project}
+              {c.only ? ', its only place' : ''})
+            </span>
+          </span>
+        ))}
+      </span>,
+    ]);
   return (
     <dl className="facts wk-facts">
       {rows.map(([k, v]) => (

@@ -129,6 +129,7 @@ for (const [name, config] of databases) {
           free_slots: null,
           disk_free_mb: null,
           images_json: null,
+          health_json: null,
           offline_told_at: null,
           created_by: null,
           created_at: at,
@@ -508,6 +509,106 @@ for (const [name, config] of databases) {
       limits.maxRuns = 3;
       expect((await registry.list())[0]).toMatchObject({ slots: 3, used: 1 });
       expect(await q.claim('server:test', min(2))).toBeDefined();
+    });
+
+    it('AFS_BUILTIN_WORKER=off: the server takes no run, says so, and takes runs again when on', async () => {
+      const targeting = { version: VERSION, queueWaitMinutes: 60, builtInWorker: false };
+      const q = new RunQueue(db(), database.kind, key, limits, targeting);
+      const run = await q.enqueue(launchOf('none'), {}, DANA, undefined, T0);
+      expect(await q.claim('server:test', T0)).toBeUndefined();
+      expect((await q.queueView(undefined, T0))[0]?.reason).toBe(
+        'the only worker tagged `server`, server, is turned off (AFS_BUILTIN_WORKER=off); moves to server if `server` is offline for 5 minutes',
+      );
+      expect((await q.whereNow('none', workspace, T0)).states[0]).toMatchObject({
+        online: 0,
+        off: true,
+      });
+      targeting.builtInWorker = true;
+      expect((await q.claim('server:test', T0))?.run.id).toBe(run.id);
+    });
+
+    it("AFS_BUILTIN_WORKER_TAGS: runs aimed at the built-in worker's tags run on it", async () => {
+      await addConfig('east', [{ tags: ['dc-east'] }], 'none');
+      const targeting = { version: VERSION, queueWaitMinutes: 60, builtInTags: ['server'] };
+      const q = new RunQueue(db(), database.kind, key, limits, targeting);
+      const run = await q.enqueue(launchOf('east'), {}, DANA, undefined, T0);
+      expect(await q.claim('server:test', T0)).toBeUndefined();
+      targeting.builtInTags = ['server', 'dc-east'];
+      expect((await q.claim('server:test', T0))?.run.id).toBe(run.id);
+    });
+
+    it('lists runs by worker, the built-in one with runs from before workers', async () => {
+      await addWorker('dc-east-1', ['site-a']);
+      await seen('dc-east-1', T0);
+      await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
+      const q = queue();
+      const remote = await q.enqueue(launchOf('main'), {}, DANA, undefined, T0);
+      const local = await q.enqueue(launchOf('none'), {}, DANA, undefined, T0);
+      expect((await q.claim('dc-east-1:x', T0, 'dc-east-1'))?.run.id).toBe(remote.id);
+      expect((await q.claim('server:test', T0))?.run.id).toBe(local.id);
+      expect((await q.list({ worker: 'dc-east-1' })).map((r) => r.id)).toEqual([remote.id]);
+      expect((await q.list({ worker: 'server' })).map((r) => r.id)).toEqual([local.id]);
+    });
+
+    it('a worker that restarted stops its paused runs, but not those it still runs', async () => {
+      await addWorker('dc-east-1', ['site-a'], { slots: 3 });
+      await seen('dc-east-1', T0);
+      await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
+      const q = queue();
+      const told: string[] = [];
+      q.onPausedStopped = (id) => told.push(id);
+      const ids: string[] = [];
+      for (const i of [0, 1, 2]) {
+        ids.push((await q.enqueue(launchOf('main'), {}, DANA, undefined, T0)).id);
+        expect(await q.claim(`dc-east-1:${i}`, T0, 'dc-east-1')).toBeDefined();
+      }
+      // Two paused at a step, one running on.
+      await db()
+        .updateTable('run')
+        .set({ step_paused: 'Backup config' })
+        .where('id', 'in', ids.slice(0, 2))
+        .execute();
+      const stopped = await q.stopPausedOf('dc-east-1', 'dc-east-1', [ids[1] as string], min(4));
+      expect(stopped).toEqual([ids[0]]);
+      expect(told).toEqual([ids[0]]);
+      const gone = await q.get(ids[0] as string);
+      expect(gone?.state).toBe('cancelled');
+      expect(gone?.error).toContain('the worker dc-east-1 restarted');
+      expect((await q.get(ids[1] as string))?.state).toBe('running');
+      expect((await q.get(ids[2] as string))?.state).toBe('running');
+      // Never the built-in worker's: the server's own restart handles those.
+      expect(await q.stopPausedOf('server', 'server', [], min(4))).toEqual([]);
+    });
+
+    it('names the configurations whose only place is a worker, and segments on two workers', async () => {
+      await addWorker('dc-east-1', ['site-a']);
+      await addConfig('only-east', [{ worker: 'dc-east-1' }], 'none');
+      await addConfig('east-first', [{ worker: 'dc-east-1' }]);
+      await addConfig('tags', [{ tags: ['site-a'] }], 'none');
+      const named = await queue().configsNaming('dc-east-1');
+      expect(named.map((c) => [c.name, c.only])).toEqual([
+        ['east-first', false],
+        ['only-east', true],
+      ]);
+      const q = queue();
+      const run = await q.enqueue(launchOf('none'), {}, DANA, undefined, T0);
+      const segments = (workers: string[]) =>
+        db()
+          .updateTable('run')
+          .set({
+            segments_json: JSON.stringify(
+              workers.map((worker, i) => ({ name: `part ${i + 1}`, dir: `d${i}`, worker })),
+            ),
+          })
+          .where('id', '=', run.id)
+          .execute();
+      await segments(['server', 'server']);
+      expect((await q.get(run.id))?.segmentWorkers).toBeUndefined();
+      await segments(['server', 'dc-east-1']);
+      expect((await q.get(run.id))?.segmentWorkers).toEqual([
+        { segment: 'part 1', worker: 'server' },
+        { segment: 'part 2', worker: 'dc-east-1' },
+      ]);
     });
   });
 }
