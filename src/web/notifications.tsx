@@ -23,6 +23,7 @@ const EVENT_LABEL: Record<string, string> = {
   'approval.waiting': 'approval waits',
   'approval.decided': 'approval decided',
   'run.ended': 'run ended',
+  'run.out-of-contact': 'run out of contact',
   'certificate.expiring': 'certificate',
   'stream.failing': 'event stream failing',
   test: 'test',

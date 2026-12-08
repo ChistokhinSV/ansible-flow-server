@@ -155,13 +155,27 @@ until it is given the new fingerprint.
 - Jobs that started go on to their end; the worker takes no new job.
 - What they say (output, views, the end) is kept in the spool of the data folder, in order, and
   sent when the server answers again. Past `AFS_WORKER_SPOOL_MB`, a job's output keeps its first
-  part and its last 10 MB, and says how many lines were left out; its end is always kept.
-- On the server, the run stays `running`, out of contact, until the worker reports again
+  10 MB and its last 10 MB, and says how many lines between them were left out; its end is always
+  kept.
+- On the server, the run stays `running`, **out of contact**, until the worker reports again
   (`run.out-of-contact` and `run.contact-back` in the audit log), or for the run timeout plus
-  15 minutes, after which it is `lost`.
+  15 minutes (the contact limit), after which it is `lost`. Who launched it and the flow's
+  operators are told once, by email and webhook and in their Inbox. See
+  [Out of contact and lost runs](runs.md#out-of-contact-and-lost-runs) for **Give up on it** and
+  **Run again on another worker**.
 - A job that had not started when contact was lost goes back to the queue for any worker.
-- The spool lives as long as the worker's process: a worker restarted while out of contact cannot
-  send what it kept, and removes it.
+- A started job's spool keeps its lease with it (readable by the worker's user only). A worker
+  restarted while out of contact sends what its jobs left at its next start, with an end saying
+  the restart cut the run off when the job had not ended. A spool that does not fit
+  `AFS_WORKER_SPOOL_MB` at that start is not sent: the worker's log says so, and the run stays
+  lost on the server.
+- A report that comes after its run was lost (given up on, or past the contact limit) is still
+  taken: the worker is told to stop the run, and what it sends is kept beside the lost run as a
+  **late report** (`run.late-report` in the audit log), not as the run's result.
+- A revoked worker's started runs are lost at once, and nothing it sends later is taken.
+- A step-by-step or debug run paused on a worker that falls silent is out of contact like any other
+  run. Given up on or lost, it is no longer paused: its page says before (or after) which step it
+  waited, so no host was in a step then.
 
 ## Debug runs and the launch dialog on a worker
 

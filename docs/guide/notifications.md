@@ -12,6 +12,7 @@ The server sends notifications by **email** and **webhook** whenever action or a
 | TLS certificate expiring (30/14/7/3/1 d)          | Administrators                                                                                                    |
 | [Event stream](event-streaming.md) stalled 15 min | Administrators                                                                                                    |
 | [Worker](workers.md) offline 10 min               | Administrators, once per outage                                                                                   |
+| Run out of contact with its worker                | Run launcher + the flow's operators, once per run                                                                 |
 
 ## Email, webhooks and signing
 

@@ -44,6 +44,7 @@ import { VarIndexes } from './projects/vars';
 import { registerVars } from './projects/varsRoutes';
 import { ProjectWatch } from './projects/watch';
 import type { CatalogState } from './runs/catalogs';
+import { registerContact } from './runs/contactRoutes';
 import type { RunHub } from './runs/hub';
 import { registerRunHosts } from './runs/outcomes';
 import type { RunQueue } from './runs/queue';
@@ -342,6 +343,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       deps.database.db,
       notifier ? (run, gate) => notifier.approvalCancelled(run, gate) : undefined,
     );
+    // AFS-332: Give up on an out-of-contact run.
+    registerContact(app, {
+      queue: deps.runs,
+      db: deps.database.db,
+      ...(deps.hub ? { hub: deps.hub } : {}),
+    });
     // AFS-330: the queue view, and the workers and tags a configuration's targets name.
     registerQueue(app, { db: deps.database.db, queue: deps.runs });
     // AFS-177: Step, Continue, Pause, Stop; each person's pause points per flow.

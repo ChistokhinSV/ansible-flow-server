@@ -311,6 +311,10 @@ async function seed(
   // answer lets happen, with a check run of the same configuration before it as evidence.
   const checked = await call('POST', `/launch-configs/${config.id}/launch`, {});
   const gated = await call('POST', `/launch-configs/${config.id}/launch`, { mode: 'real' });
+  // AFS-332: a run whose remote worker fell silent, and a run lost with its worker that reported
+  // late after its run again, the hosts both changed said on it.
+  const silent = await call('POST', `/launch-configs/${config.id}/launch`, { mode: 'real' });
+  const lostRun = await call('POST', `/launch-configs/${config.id}/launch`, { mode: 'real' });
   const sqlite = new DatabaseSync(join(data, 'afs.db'));
   try {
     sqlite
@@ -363,6 +367,65 @@ async function seed(
            attempts = 1, view_json = ?, updated_at = ? where id = ?`,
       )
       .run(now, now, now, JSON.stringify(endedView), now, debugEnded.id);
+    const worker = 'platform-network-automation-eastern-datacenter-edge-switches';
+    const many = Array.from({ length: 12 }, (_, i) => `sw-edge-${String(i + 1).padStart(2, '0')}`);
+    const places = many.map((host, i) =>
+      i < 4
+        ? { host, place: 'in', step: 'Read the minimal facts', finished: false }
+        : i < 6
+          ? { host, place: 'not-reached', finished: false }
+          : { host, place: 'changed', step: 'Check the host answers', finished: true, at: now },
+    );
+    sqlite
+      .prepare(
+        `update run set state = 'running', claimed_at = ?, started_at = ?, attempts = 1,
+           lease_owner = 'layout', lease_token = 'layout', lease_until = ?, worker_id = 'layout-w',
+           worker_name = ?, contact_lost_at = ?, events_seq = 3, updated_at = ? where id = ?`,
+      )
+      .run(now, now, now, worker, now, now, silent.id);
+    sqlite
+      .prepare(
+        `update run set state = 'lost', claimed_at = ?, started_at = ?, ended_at = ?, attempts = 1,
+           worker_id = 'layout-w', worker_name = ?, lost_reason = 'given-up', late_report_json = ?,
+           error = ?, updated_at = ? where id = ?`,
+      )
+      .run(
+        now,
+        now,
+        now,
+        worker,
+        JSON.stringify({
+          lost: {
+            reason: 'given-up',
+            at: now,
+            by: 'dana',
+            byName: 'Dana Whitfield',
+            lastContact: now,
+            worker,
+            report: { step: 'Read the minimal facts', hosts: places },
+          },
+          late: {
+            worker,
+            receivedAt: now,
+            events: 4,
+            endedAt: now,
+            outcome: 'succeeded',
+            hosts: places.map((h) => ({ ...h, place: 'changed', finished: true })),
+            counts: { total: 12, changed: 12, failed: 0 },
+            afterRunAgain: { id: checked.id, number: checked.number, at: now },
+          },
+          changedTwice: [
+            {
+              run: { id: checked.id, number: checked.number },
+              hosts: many.slice(0, 4).map((host) => ({ host, here: now, there: now })),
+              late: 'here',
+            },
+          ],
+        }),
+        `Dana Whitfield gave up on it: the worker ${worker} was out of contact`,
+        now,
+        lostRun.id,
+      );
   } finally {
     sqlite.close();
   }
@@ -596,6 +659,8 @@ async function seed(
     // launchSettings, with the targets editor).
     queue: '/runs/queue',
     targetsRun: `/runs/${targeted.id}`,
+    silentRun: `/runs/${silent.id}`,
+    lostRun: `/runs/${lostRun.id}`,
     libraryEdit:
       '/w/network/patterns/flow/flows/firewall-upgrade/firewall-upgrade.flow.yaml?edit=1',
   };

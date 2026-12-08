@@ -6,6 +6,7 @@
 //   certificate.expiring   the server certificate nears its end: the administrators, once per step
 //   stream.failing         an event stream sent nothing for 15 minutes: the administrators, once per spell
 //   worker.offline         a worker sent no heartbeat for 10 minutes: the administrators, once per outage
+//   run.out-of-contact     a run's remote worker fell silent: who launched it and the flow's operators, once
 // Events are written to the outbox (store.ts) and sent from there by the channels, with tries again
 // on failures that can pass. What happens never waits for its notification, and never fails
 // because of one: an error here is logged.
@@ -15,6 +16,7 @@ import type { ActionReply } from '../actions/types';
 import { waitingHosts, wouldDecide } from '../approvals/gates';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
+import { type LostReport, lostWords, placeWords } from '../runs/contact';
 import { STATE_WORDS } from '../runs/words';
 import type { CertificateInfo } from '../tls/certificates';
 import type { Channel, Message } from './channels';
@@ -23,6 +25,7 @@ import {
   approverContacts,
   contactsOfNames,
   launcherContacts,
+  operatorContacts,
   placesOf,
 } from './recipients';
 import { replyTarget } from './replies';
@@ -103,6 +106,19 @@ export class Notifier {
   /** Work started by events: a server that stops waits for it. */
   private readonly pending = new Set<Promise<unknown>>();
   private stopped = false;
+  /** AFS-332: how far a lost run got, per host (runs/contactRoutes.ts), for run.ended. */
+  lostReport?: (runId: string) => Promise<
+    | {
+        report?: LostReport;
+        lost?: {
+          reason: 'limit' | 'given-up' | 'revoked';
+          by?: string;
+          worker?: string;
+          lastContact?: string;
+        };
+      }
+    | undefined
+  >;
 
   constructor(
     private readonly db: Db,
@@ -561,11 +577,15 @@ export class Notifier {
       if (!notify?.to.length) return;
       if (notify.when === 'failed' && !UNSUCCESSFUL.has(run.state)) return;
       const link = this.link(`/runs/${run.id}`);
+      // AFS-332 (ADR-0041 §3): a run lost with its worker carries its lost report.
+      const lost =
+        run.state === 'lost' ? await this.lostReport?.(run.id).catch(() => undefined) : undefined;
       const lines = [
         `${this.where(run)} ${endedWords(run)}.`,
         ...(run.configName ? [`Launch configuration: ${run.configName}.`] : []),
         `Launched by ${run.requestedName}.`,
         ...(run.error && run.state !== 'succeeded' ? [`Why: ${run.error}`] : []),
+        ...lostLines(lost),
         ...(link ? [link] : []),
       ];
       const message: Message = {
@@ -573,6 +593,7 @@ export class Notifier {
         text: lines.join('\n'),
         payload: this.envelope('run.ended', {
           run: this.runPayload(run),
+          ...(lost?.report ? { lostReport: lost.report } : {}),
           ...(link ? { link } : {}),
         }),
       };
@@ -731,6 +752,48 @@ export class Notifier {
    * AFS-328: a worker has sent no heartbeat for 10 minutes: the administrators are told, once for
    * each outage (`lastSeenAt` names it).
    */
+  /**
+   * AFS-332 (ADR-0041 §3): a run's remote worker fell silent: who launched it and the flow's
+   * operators are told, once (the run goes on out of contact; the worker may still finish it).
+   */
+  runOutOfContact(runId: string, worker: string, lastContact: string): void {
+    this.track('run.out-of-contact', async () => {
+      const run = await this.runFacts(runId);
+      if (!run) return;
+      const place = {
+        workspace: run.workspace.id,
+        project: run.project.id,
+        flowFile: run.flowFile,
+      };
+      const link = this.link(`/runs/${run.id}`);
+      const subject = `Out of contact: ${run.flowName} #${run.number} on ${worker}`;
+      const lines = [
+        `${this.where(run)}: its worker ${worker} was last heard at ${readable(lastContact)}.`,
+        'It finishes the run and reports when it reconnects; until then what it does is not known. If nothing comes by the contact limit the run is lost. Operators of the flow can give up on it and run it again on another worker.',
+        `Launched by ${run.requestedName}.`,
+        ...(link ? [link] : []),
+      ];
+      const message: Message = {
+        subject,
+        text: lines.join('\n'),
+        payload: this.envelope('run.out-of-contact', {
+          run: this.runPayload(run),
+          worker,
+          lastContact,
+          ...(link ? { link } : {}),
+        }),
+      };
+      await enqueue(
+        this.db,
+        { kind: 'run.out-of-contact', message, run: run.id, dedupe: `contact:${run.id}` },
+        placesOf([
+          ...(await launcherContacts(this.db, run.requestedBy)),
+          ...(await operatorContacts(this.db, place)),
+        ]),
+      );
+    });
+  }
+
   workerOffline(worker: { id: string; name: string; lastSeenAt?: string; tags: string[] }): void {
     this.track('worker.offline', async () => {
       const link = this.link('/admin/workers');
@@ -785,4 +848,29 @@ export class Notifier {
     await this.deliver();
     return id ? getDelivery(this.db, id) : undefined;
   }
+}
+
+/** AFS-332: a lost run's report in a message's lines: why, the worker, the hosts part-way first. */
+function lostLines(
+  lost:
+    | {
+        report?: LostReport;
+        lost?: {
+          reason: 'limit' | 'given-up' | 'revoked';
+          by?: string;
+          worker?: string;
+          lastContact?: string;
+        };
+      }
+    | undefined,
+): string[] {
+  if (!lost?.lost) return [];
+  const out = [
+    `Lost: ${lostWords(lost.lost)}${lost.lost.worker ? ` (worker ${lost.lost.worker}${lost.lost.lastContact ? `, last heard at ${readable(lost.lost.lastContact)}` : ''})` : ''}.`,
+  ];
+  const hosts = lost.report?.hosts ?? [];
+  if (lost.report?.step) out.push(`It was in ${lost.report.step}.`);
+  for (const h of hosts.slice(0, 20)) out.push(`  ${h.host}: ${placeWords(h)}`);
+  if (hosts.length > 20) out.push(`  and ${hosts.length - 20} more hosts`);
+  return out;
 }

@@ -18,6 +18,8 @@ import { flowAt, LaunchConfigs } from '../launch/configs';
 import { getDevBundle } from '../launch/dev';
 import { type PrepareDeps, prepareLaunch, type StepAsked, withoutSecrets } from '../launch/prepare';
 import { getProject } from '../projects/store';
+import { notFinished } from './contact';
+import { lostReportOf } from './contactRoutes';
 import {
   named as aHost,
   chosenHosts,
@@ -54,7 +56,7 @@ export const RELAUNCH_BODY = {
   properties: {
     hosts: {
       anyOf: [
-        { type: 'string', enum: [...HOST_CHOICES] },
+        { type: 'string', enum: [...HOST_CHOICES, 'not-finished'] },
         { type: 'array', minItems: 1, maxItems: MAX_LIMIT_HOSTS, items: text(500, 1) },
       ],
     },
@@ -62,6 +64,7 @@ export const RELAUNCH_BODY = {
     mode: { type: 'string', enum: ['check', 'real'] },
     step: { anyOf: [STEP_SCHEMA, { type: 'null' }] },
     commit: { type: 'string', enum: ['same', 'newest'] },
+    avoidWorker: { type: 'boolean' },
   },
 };
 
@@ -408,7 +411,39 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const choice = body.hosts ?? 'all';
     let relaunchOf: RelaunchOf = { id: old.id, number: old.number, hosts: 'all' };
     let names: string[] | undefined;
-    if (choice !== 'all') {
+    // AFS-332 (ADR-0041 §3): a run lost with its worker, again on another worker.
+    const lostWorker = old.state === 'lost' && old.lost && old.ranOn ? old.ranOn : undefined;
+    if (body.avoidWorker && !lostWorker)
+      return refuse(
+        422,
+        `Run #${old.number} was not lost with a worker: it runs again where its targets say`,
+        'avoidWorker',
+      );
+    if (choice === 'not-finished') {
+      if (!lostWorker)
+        return refuse(
+          422,
+          `Only a run lost with its worker has hosts not finished: run #${old.number} was not`,
+          'hosts',
+        );
+      // By what is known now: a late report fills in the hosts it finished.
+      const record = await queue.contactRecord(old.id);
+      const report = record.late?.hosts
+        ? { hosts: record.late.hosts }
+        : await lostReportOf(queue, old);
+      names = notFinished(report).filter(aHost);
+      if (!names.length)
+        return refuse(
+          422,
+          `Every host of run #${old.number} finished before contact was lost: there is no host to run again`,
+          'hosts',
+        );
+      if (names.length > MAX_LIMIT_HOSTS)
+        return refuse(422, `A run again takes at most ${MAX_LIMIT_HOSTS} hosts`, 'hosts');
+      if (names.some((n) => /[\n\r\0]/.test(n)))
+        return refuse(422, 'A host name of this run cannot be put in a limit', 'hosts');
+      relaunchOf = { id: old.id, number: old.number, hosts: 'not-finished', count: names.length };
+    } else if (choice !== 'all') {
       const view = (await queue.view(id)) as ViewOfHosts | undefined;
       const sets = await setsOf(old, view, nodes);
       // AFS-256: the hosts the run reached, as the sets count them (never one with no name).
@@ -436,7 +471,12 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
             `${unknown.slice(0, 200)} was not a host of run #${old.number}`,
             'hosts',
           );
-      } else names = chosenHosts(sets, choice, !!body.includeHandled).filter(aHost);
+      } else
+        names = chosenHosts(
+          sets,
+          choice as Exclude<HostChoice, 'all'>,
+          !!body.includeHandled,
+        ).filter(aHost);
       if (!names.length)
         return refuse(
           422,
@@ -454,6 +494,9 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         count: names.length,
       };
     }
+
+    if (body.avoidWorker && lostWorker)
+      relaunchOf = { ...relaunchOf, avoidWorker: { id: lostWorker.id, name: lostWorker.name } };
 
     const plan: RelaunchPlan = {
       commit: launch.commit,
@@ -509,6 +552,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       // The audit entry says which hosts (the set, how many, the first names) and how it runs.
       request.auditDetail = {
         hosts: plan.relaunchOf.hosts,
+        ...(plan.relaunchOf.avoidWorker ? { notOn: plan.relaunchOf.avoidWorker.name } : {}),
         ...(names
           ? {
               count: String(names.length),

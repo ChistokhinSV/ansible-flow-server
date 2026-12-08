@@ -1,0 +1,100 @@
+// AFS-332 (ADR-0041 §3): a run whose remote worker fell silent, over HTTP.
+//   POST /api/v1/runs/:id/give-up   Give up on it: an out-of-contact run is lost now
+// and, for GET /api/v1/runs/:id (routes.ts), how far a lost or out-of-contact run got per host.
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import type { Kysely } from 'kysely';
+import { signedIn } from '../auth/guards';
+import type { Schema } from '../db/schema';
+import { hostPlaces, type LostReport, type SummaryOfPlaces, titlesOf } from './contact';
+import type { RunHub } from './hub';
+import type { Run, RunQueue } from './queue';
+
+const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
+const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
+
+/** A run's designer events, segment by segment (AFS-28): the steps' titles are in them. */
+export async function eventsOf(queue: RunQueue, id: string): Promise<string> {
+  const segments = await queue.segments(id);
+  const last = await queue.runDir(id);
+  const dirs = segments.length ? segments.map((s) => s.dir) : last ? [last] : [];
+  return (
+    await Promise.all(dirs.map((d) => readFile(join(d, 'events.jsonl'), 'utf8').catch(() => '')))
+  ).join('\n');
+}
+
+/**
+ * How far a run got by what the server heard last (its live view, or the one kept), per host.
+ * Undefined for a run that is neither lost nor out of contact.
+ */
+export async function lostReportOf(
+  queue: RunQueue,
+  run: Run,
+  hub?: RunHub,
+): Promise<LostReport | undefined> {
+  if (!(run.state === 'lost' || (run.state === 'running' && run.contact))) return undefined;
+  const kept = run.state === 'lost' ? (await queue.contactRecord(run.id)).lost?.report : undefined;
+  if (kept) return kept;
+  const view = (hub?.live(run.id) ?? (await queue.view(run.id))) as
+    | { summary?: SummaryOfPlaces }
+    | undefined;
+  const titles = titlesOf(await eventsOf(queue, run.id));
+  return hostPlaces(view?.summary, titles, run.hostLimit?.hosts ?? []);
+}
+
+export function registerContact(
+  app: FastifyInstance,
+  deps: { queue: RunQueue; db: Kysely<Schema>; hub?: RunHub },
+): void {
+  const { queue, hub } = deps;
+  /**
+   * Give up on it (operators of the flow and administrators: api/catalog.ts): the run is lost now,
+   * with how far it got as the server knows it, so it can be run again elsewhere. Its worker may
+   * still be running it; when it reconnects it is told to stop, and its report is still taken.
+   */
+  app.post<{ Params: { id: string } }>(
+    '/api/v1/runs/:id/give-up',
+    { schema: ID },
+    async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      const run = await queue.get(request.params.id);
+      if (!run) return reply.code(404).send({ error: 'not_found', message: 'No such run' });
+      if (!run.contact)
+        return reply.code(409).send({
+          error: 'conflict',
+          message: `Run #${run.number} is not out of contact: only a run whose worker fell silent is given up on`,
+        });
+      const report = await lostReportOf(queue, run, hub);
+      const person = await deps.db
+        .selectFrom('user_account')
+        .select('name')
+        .where('login', '=', me.login)
+        .executeTakeFirst();
+      const lost = await queue.giveUp(
+        run.id,
+        { login: me.login, name: person?.name || me.login },
+        report,
+      );
+      if (lost === undefined)
+        return reply.code(404).send({ error: 'not_found', message: 'No such run' });
+      if (lost === false)
+        return reply.code(409).send({
+          error: 'conflict',
+          message: `Run #${run.number} is not out of contact any more`,
+        });
+      request.auditDetail = {
+        worker: run.contact.worker,
+        lastContact: run.contact.lostAt,
+        ...(report?.step ? { step: report.step } : {}),
+      };
+      request.log.info(
+        { by: me.login, run: run.id, number: run.number, worker: run.contact.worker },
+        'An out-of-contact run was given up on',
+      );
+      hub?.ended(run.id);
+      return lost;
+    },
+  );
+}

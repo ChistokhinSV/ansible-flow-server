@@ -22,6 +22,7 @@ import { closeGates, type Gate, gatesOf } from '../approvals/gates';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { getWorkspace } from '../projects/store';
+import { lostReportOf } from './contactRoutes';
 import { readBefore } from './cursor';
 import type { RunHub, RunNews } from './hub';
 import { ACTIVE, type Run, type RunQueue, type RunState, STATES } from './queue';
@@ -170,8 +171,14 @@ export function registerRuns(
     const skipped = Array.isArray(view?.skippedTargets)
       ? view.skippedTargets.filter((t): t is string => typeof t === 'string')
       : [];
+    // AFS-332: a run lost with its worker, or out of contact: how far it got, per host.
+    const lostReport = await lostReportOf(queue, run, hub).catch(() => undefined);
     return {
       ...one,
+      ...(lostReport ? { lostReport } : {}),
+      ...(one.contact && lostReport?.step
+        ? { contact: { ...one.contact, step: lostReport.step } }
+        : {}),
       ...(run.credentials.length
         ? { credentialNames: run.credentials.map((id) => creds.get(id) ?? id) }
         : {}),
@@ -434,7 +441,7 @@ export function registerRuns(
       workspace?: string;
       project?: string;
       flow?: string;
-      state?: RunState | 'rejected' | 'paused' | 'going';
+      state?: RunState | 'rejected' | 'paused' | 'going' | 'out-of-contact';
       config?: string;
       by?: string;
       q?: string;
@@ -456,7 +463,10 @@ export function registerRuns(
             // AFS-193: and rejected (a failed run decided against); failed leaves those out.
             // AFS-205: and paused (a step-by-step run paused before a step); waiting has them too.
             // AFS-232: and going (queued, or running and not paused).
-            state: { type: 'string', enum: [...STATES, 'rejected', 'paused', 'going'] },
+            state: {
+              type: 'string',
+              enum: [...STATES, 'rejected', 'paused', 'going', 'out-of-contact'],
+            },
             // A launch configuration's id: its runs.
             config: text(64, 1),
             // A login: the runs that person asked for.

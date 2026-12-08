@@ -651,6 +651,8 @@ export const api = {
   /** AFS-240: the run again; no body is 1.1's Run again (all hosts, as it was). */
   relaunchRun: (id: string, body?: RelaunchBody) =>
     call<Run>('POST', `/runs/${encodeURIComponent(id)}/relaunch`, body),
+  /** AFS-332: Give up on a run out of contact: it is lost now, and may be run again elsewhere. */
+  giveUpRun: (id: string) => call<Run>('POST', `/runs/${encodeURIComponent(id)}/give-up`),
   /** AFS-214: what Run again offers: the run's host sets, its outcome line, risks, approvals. */
   relaunchOffer: (id: string) =>
     call<RelaunchOffer>('GET', `/runs/${encodeURIComponent(id)}/relaunch`),

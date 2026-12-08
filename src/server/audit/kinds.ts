@@ -164,6 +164,11 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'run.contact-back': "heard again from a run's worker",
   // AFS-333: a launch's inventory read on a worker got what it needs of the credentials.
   'worker.probe-secrets': "sent what a launch's inventory needs of its credentials to a worker",
+  // AFS-332: lost runs, late reports, hosts changed by two runs.
+  'run.give-up': 'gave up on an out-of-contact run',
+  'run.lost': 'lost a run with its worker',
+  'run.late-report': "took a lost run's report",
+  'run.changed-twice': 'found hosts changed by two runs',
 };
 
 /**

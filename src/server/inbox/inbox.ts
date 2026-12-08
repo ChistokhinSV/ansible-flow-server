@@ -10,8 +10,10 @@ import type { ApprovalLists } from '../approvals/routes';
 import type { Schema } from '../db/schema';
 import { summarizeFlow } from '../flows';
 import type { Git } from '../projects/git';
+import { contactOf } from '../runs/contact';
 import type { RunQueue } from '../runs/queue';
 import type { CertificateInfo } from '../tls/types';
+import { contactItems } from './contact';
 import { certificateRead, type Reads, readKey, readsOf } from './read';
 import type {
   Inbox,
@@ -267,6 +269,8 @@ export async function inboxFor(
     });
   }
   items.push(...(await failedOf(db, who, now, reach, levelOn, runOf, reads)));
+  // AFS-332: runs out of contact, and hosts changed by both a lost run and its run again.
+  items.push(...(await contactItems(db, who, now, places, levelOn, runOf, reads)));
 
   // Drafts the asker changed and nobody saved, and whether their flow moved on since.
   const drafts = await draftsOf(deps, who, places, levelOn, reads);
@@ -313,6 +317,8 @@ export async function inboxFor(
   const ORDER: InboxKind[] = [
     'approval',
     'paused',
+    'twice',
+    'contact',
     'failed',
     'certificate',
     'setting',
@@ -405,6 +411,9 @@ async function failedOf(
       'failed_count',
       'created_at',
       'ended_at',
+      'worker_name',
+      'lost_reason',
+      'late_report_json',
     ])
     .where('requested_by', '=', who.id)
     .where('state', 'in', ['failed', 'lost'])
@@ -445,7 +454,9 @@ async function failedOf(
     const key = r.config_id
       ? `${r.project_id} config ${r.config_id}`
       : `${r.project_id} flow ${r.flow_file}`;
-    if ((latest.get(key) ?? '') > r.created_at) continue;
+    // AFS-332: a lost run stays until read, even past a later run: its hosts may be part-way.
+    const later = (latest.get(key) ?? '') > r.created_at;
+    if (later && r.state !== 'lost') continue;
     const reached = reach(r.project_id, r.flow_file, r.config_id);
     if (!reached) continue;
     // AFS-299: read (its page was opened, or Mark read): out, unless the read ones are asked for.
@@ -470,11 +481,28 @@ async function failedOf(
         ...(r.host_count != null
           ? { hosts: { total: r.host_count, failed: r.failed_count ?? 0 } }
           : {}),
-        ...(lost ? { lost: true as const } : {}),
+        ...(lost ? { lost: true as const, ...lostFacts(r) } : {}),
+        ...(lost && later ? { later: true as const } : {}),
       },
     });
   }
   return out;
+}
+
+/** AFS-332: why a run was lost, its worker, and the hosts part-way through a step then. */
+function lostFacts(r: {
+  worker_name: string | null;
+  lost_reason: string | null;
+  late_report_json: string | null;
+}): NonNullable<InboxItem['failure']> {
+  const lost = contactOf(r.late_report_json).lost;
+  const why = (lost?.reason ?? r.lost_reason) as 'limit' | 'given-up' | 'revoked' | null;
+  const partWay = (lost?.report?.hosts ?? []).filter((h) => h.place === 'in').map((h) => h.host);
+  return {
+    ...(why ? { why } : {}),
+    ...(r.worker_name ? { worker: r.worker_name } : {}),
+    ...(partWay.length ? { partWay } : {}),
+  };
 }
 
 /** At most `MOST` of each kind. */

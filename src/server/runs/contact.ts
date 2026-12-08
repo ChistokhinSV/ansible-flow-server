@@ -1,0 +1,262 @@
+// AFS-332 (ADR-0041 §3): a run whose remote worker fell silent. While the run is out of contact
+// the server knows only what the worker said before; when it is lost (the contact limit passed,
+// someone gave up on it, the worker was revoked) its page says how far it got, per host; a report
+// that comes after that is kept beside it, and hosts that a run again changed as well are said on
+// both runs.
+//
+// Pure: the words and the reading of a run's view, no database and no files. The pages import the
+// types, so this file imports nothing of the server.
+
+/** Why a run was lost. */
+export type LostReason = 'limit' | 'given-up' | 'revoked';
+
+/**
+ * Where a host was when contact was lost (or, in a late report, where it ended):
+ *   in           in the step the run was in, not through it: it may be part-way
+ *   not-reached  the run had not reached it (or nothing of it was said)
+ *   changed      a task of its last step changed it, and it went on
+ *   ran          it went through its last step, nothing changed there
+ *   failed       it failed at a step and went no further
+ */
+export type HostPlaceKind = 'in' | 'not-reached' | 'changed' | 'ran' | 'failed';
+
+export interface HostPlace {
+  host: string;
+  place: HostPlaceKind;
+  /** The step's title. */
+  step?: string;
+  /** Through what the run would do to it: neither part-way nor not reached. */
+  finished: boolean;
+  /** When its last change was made (the end of that step), for "changed at 22:16". */
+  at?: string;
+}
+
+/** How far a lost run got: the step it was in, and each host, those that may be part-way first. */
+export interface LostReport {
+  step?: string;
+  hosts: HostPlace[];
+}
+
+/** A report that came after the run was lost (ADR-0041 §3, late reports). */
+export interface LateReport {
+  worker: string;
+  /** When the first of it came. */
+  receivedAt: string;
+  /** Event batches taken. */
+  events: number;
+  /** The worker's end of the run, when it came. */
+  endedAt?: string;
+  outcome?: 'succeeded' | 'failed' | 'cancelled';
+  error?: string;
+  /** Where each host ended, by the report. */
+  hosts?: HostPlace[];
+  counts?: { total: number; changed: number; failed: number };
+  /** The run again that had been started before the report came. */
+  afterRunAgain?: { id: string; number: number; at: string; worker?: string };
+}
+
+/** Hosts this run and another both changed: the other run, and per host when each changed it. */
+export interface ChangedTwice {
+  run: { id: string; number: number };
+  /** `here` this run's change, `there` the other's (times, when known); `late`: this run's report came late. */
+  hosts: { host: string; here?: string; there?: string }[];
+  late: 'here' | 'there';
+}
+
+/** What a run keeps of being out of contact and lost (the run's `late_report_json`). */
+export interface ContactRecord {
+  lost?: {
+    reason: LostReason;
+    at: string;
+    /** Who gave up on it (login), and by name. */
+    by?: string;
+    byName?: string;
+    lastContact?: string;
+    /** The contact limit it had. */
+    limit?: string;
+    worker?: string;
+    /** How far it got as contact was lost, kept once a late report replaces the view. */
+    report?: LostReport;
+    /** A step-by-step or debug run paused then: before (or after) this step, no host in one. */
+    paused?: { step: string; after?: true };
+  };
+  late?: LateReport;
+  changedTwice?: ChangedTwice[];
+}
+
+/** The part of a run's view summary this reads (the designer's RunSummary). */
+export interface SummaryOfPlaces {
+  hosts?: string[];
+  nodes?: Record<string, Record<string, string[]>>;
+  exits?: Record<string, Record<string, string[]>>;
+  failures?: { host: string; node?: string }[];
+  problems?: Record<string, Record<string, { status?: string }>>;
+  timings?: Record<string, { start: number; end: number }>;
+  changed?: Record<string, string[]>;
+  running?: string;
+  outcome?: Record<string, string>;
+}
+
+/** A step's title by its node id, from the designer's events: each play is "[key] Title". */
+export function titlesOf(events: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of events.split('\n')) {
+    if (!line.includes('"play"')) continue;
+    try {
+      const e = JSON.parse(line) as { event?: string; node?: string; name?: string };
+      if (e.event === 'play' && e.node && e.name && !out.has(e.node))
+        out.set(e.node, e.name.replace(/^\[[^\]]*\]\s*/, ''));
+    } catch {}
+  }
+  return out;
+}
+
+const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
+
+/**
+ * Where each host of a run is by its view: those that may be part-way through first, then those
+ * not reached, then the rest in the run's order. `named`: hosts the run was for that the view may
+ * not name (a run again's hosts); `titles`: the steps' titles (`titlesOf`). A step the events do
+ * not name (the start, the routing plays) is not a place.
+ *
+ * A host in the step the run was in that has not left it is "in" it, also when its batch had not
+ * begun there: the events say results, not where Ansible was about to go, so the safe word is used.
+ */
+export function hostPlaces(
+  summary: SummaryOfPlaces | undefined,
+  titles: ReadonlyMap<string, string>,
+  named: readonly string[] = [],
+): LostReport {
+  const s = summary ?? {};
+  const hosts = [...(s.hosts ?? [])];
+  const running = s.running && titles.has(s.running) ? s.running : undefined;
+  const left = (node: string, host: string) =>
+    [s.nodes?.[node], s.exits?.[node]]
+      .flatMap((ports) => Object.values(ports ?? {}))
+      .some((list) => list.includes(host));
+  const start = (node: string) => s.timings?.[node]?.start ?? 0;
+  const latest = (nodes: string[]) => nodes.sort((a, b) => start(b) - start(a))[0];
+  const failedAt = (host: string): string | undefined => {
+    const listed = s.failures?.find((f) => f.host === host);
+    if (listed?.node) return listed.node;
+    if (s.outcome?.[host]) return undefined;
+    const unrouted = Object.entries(s.problems ?? {})
+      .filter(([node, byHost]) => byHost[host] && !left(node, host) && node !== running)
+      .map(([node]) => node);
+    return unrouted.length ? latest(unrouted) : undefined;
+  };
+  const out: HostPlace[] = [];
+  for (const host of hosts) {
+    const failed = failedAt(host);
+    if (failed) {
+      out.push({ host, place: 'failed', step: titles.get(failed) ?? failed, finished: true });
+      continue;
+    }
+    if (running && !left(running, host)) {
+      out.push({ host, place: 'in', step: titles.get(running) as string, finished: false });
+      continue;
+    }
+    const changedAt = latest(
+      Object.entries(s.changed ?? {})
+        .filter(([node, list]) => list.includes(host) && titles.has(node))
+        .map(([node]) => node),
+    );
+    const through = latest(
+      Object.keys({ ...s.nodes, ...s.exits }).filter((n) => titles.has(n) && left(n, host)),
+    );
+    if (changedAt) {
+      const end = s.timings?.[changedAt]?.end;
+      out.push({
+        host,
+        place: 'changed',
+        step: titles.get(changedAt) as string,
+        finished: true,
+        ...(end ? { at: iso(end) } : {}),
+      });
+    } else if (through)
+      out.push({ host, place: 'ran', step: titles.get(through) as string, finished: true });
+    else out.push({ host, place: 'not-reached', finished: false });
+  }
+  for (const host of named)
+    if (host && !hosts.includes(host)) out.push({ host, place: 'not-reached', finished: false });
+  const rank = (p: HostPlace) => (p.place === 'in' ? 0 : p.place === 'not-reached' ? 1 : 2);
+  return {
+    ...(running ? { step: titles.get(running) } : {}),
+    hosts: out
+      .map((p, i) => [p, i] as const)
+      .sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j)
+      .map(([p]) => p),
+  };
+}
+
+/** One host's place in words: "changed at Apply config", "in Apply config when contact was lost". */
+export function placeWords(p: HostPlace, late = false): string {
+  switch (p.place) {
+    case 'in':
+      return late ? `in ${p.step ?? 'a step'}` : `in ${p.step ?? 'a step'} when contact was lost`;
+    case 'not-reached':
+      return 'not reached';
+    case 'changed':
+      return p.step ? `changed at ${p.step}` : 'changed';
+    case 'ran':
+      return p.step ? `through ${p.step}, nothing changed` : 'ran, nothing changed';
+    default:
+      return p.step ? `failed at ${p.step}` : 'failed';
+  }
+}
+
+/** The hosts not finished: in progress or not reached (Run again on another worker starts with these). */
+export const notFinished = (report: LostReport | undefined): string[] =>
+  (report?.hosts ?? []).filter((h) => !h.finished).map((h) => h.host);
+
+/** Each host a run changed, with when it last did (the end of that step), from its view. */
+export function changedHosts(
+  summary: SummaryOfPlaces | undefined,
+): Map<string, string | undefined> {
+  const out = new Map<string, { at?: number }>();
+  for (const [node, list] of Object.entries(summary?.changed ?? {})) {
+    const end = summary?.timings?.[node]?.end;
+    for (const host of list) {
+      const was = out.get(host);
+      if (!was || (end !== undefined && (was.at === undefined || end > was.at)))
+        out.set(host, end !== undefined ? { at: end } : {});
+    }
+  }
+  return new Map([...out].map(([h, v]) => [h, v.at !== undefined ? iso(v.at) : undefined]));
+}
+
+/** The hosts both runs changed, each with when each run changed it. */
+export function bothChanged(
+  here: SummaryOfPlaces | undefined,
+  there: SummaryOfPlaces | undefined,
+): { host: string; here?: string; there?: string }[] {
+  const a = changedHosts(here);
+  const b = changedHosts(there);
+  return [...a]
+    .filter(([host]) => b.has(host))
+    .map(([host, at]) => {
+      const other = b.get(host);
+      return { host, ...(at ? { here: at } : {}), ...(other ? { there: other } : {}) };
+    });
+}
+
+/** Why a run was lost, in words: "the contact limit passed", "Dana Whitfield gave up on it". */
+export function lostWords(
+  lost: Pick<NonNullable<ContactRecord['lost']>, 'reason' | 'by' | 'byName' | 'worker'>,
+): string {
+  if (lost.reason === 'given-up') return `${lost.byName ?? lost.by ?? 'someone'} gave up on it`;
+  if (lost.reason === 'revoked')
+    return `its worker${lost.worker ? ` ${lost.worker}` : ''} was revoked`;
+  return 'nothing came by the contact limit';
+}
+
+/** A record kept as JSON, read leniently: a broken one is no record. */
+export function contactOf(json: string | null | undefined): ContactRecord {
+  if (!json) return {};
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as ContactRecord) : {};
+  } catch {
+    return {};
+  }
+}

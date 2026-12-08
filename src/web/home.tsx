@@ -128,6 +128,9 @@ function KindGlyph({ item }: { item: InboxItem }) {
   if (item.kind === 'approval' || item.kind === 'request') return <StateGlyph state="waiting" />;
   if (item.kind === 'paused') return <StateGlyph state="paused" />;
   if (item.kind === 'failed') return <StateGlyph state={item.failure?.lost ? 'lost' : 'failed'} />;
+  // AFS-332: out of contact has the run's own shape; hosts changed twice are a failure's.
+  if (item.kind === 'contact') return <StateGlyph state="out-of-contact" />;
+  if (item.kind === 'twice') return <StateGlyph state="failed" />;
   // A draft: a pen; the certificate: a padlock.
   return (
     <svg
@@ -209,11 +212,47 @@ function itemWords(item: InboxItem): { what: ReactNode; facts: string[] } {
         ),
         facts: [
           place,
+          // AFS-332: a lost run: its worker, and the hosts that may be part-way through a step.
+          ...(item.failure?.worker ? [`on ${item.failure.worker}`] : []),
+          ...(item.failure?.partWay?.length
+            ? [
+                `${plural(item.failure.partWay.length, 'host', 'hosts')} part-way: ${item.failure.partWay.slice(0, 3).join(', ')}${item.failure.partWay.length > 3 ? ' and more' : ''}`,
+              ]
+            : []),
+          ...(item.failure?.later ? ['a later run was made'] : []),
           ...(item.failure?.hosts?.failed
             ? [`${plural(item.failure.hosts.failed, 'host', 'hosts')} failed`]
             : []),
           ...(item.failure?.error ? [item.failure.error] : []),
           ago(item.since),
+        ],
+      };
+    case 'contact':
+      return {
+        what: (
+          <>
+            <strong>{named}</strong> is out of contact
+          </>
+        ),
+        facts: [
+          place,
+          `${item.contact?.worker || 'its worker'} last heard ${ago(item.since)}`,
+          'may still be running',
+        ],
+      };
+    case 'twice':
+      return {
+        what: (
+          <>
+            <strong>{named}</strong> and{' '}
+            {(item.twice?.runs ?? []).map((r) => `#${r.number}`).join(', ')} both changed{' '}
+            {plural(item.twice?.hosts.length ?? 0, 'host', 'hosts')}
+          </>
+        ),
+        facts: [
+          place,
+          `${item.twice?.hosts.slice(0, 3).join(', ')}${(item.twice?.hosts.length ?? 0) > 3 ? ' and more' : ''}`,
+          'check these devices',
         ],
       };
     case 'draft':
@@ -255,7 +294,10 @@ const VERB_WORDS: Record<InboxVerb, string> = {
 
 /** AFS-299: items that wait for no one: they may be marked read. */
 export const readable = (item: InboxItem) =>
-  item.kind === 'failed' || item.kind === 'draft' || item.kind === 'certificate';
+  item.kind === 'failed' ||
+  item.kind === 'draft' ||
+  item.kind === 'certificate' ||
+  item.kind === 'twice';
 const pickKey = (item: InboxItem) => `${item.kind} ${item.id}`;
 
 function InboxRow({
@@ -582,7 +624,7 @@ export function Home({ me }: { me: User }) {
     ));
   // How long a run has waited for this person: a draft or the certificate does not wait so.
   const oldest = needs
-    .filter((i) => i.kind === 'approval' || i.kind === 'paused' || i.kind === 'failed')
+    .filter((i) => ['approval', 'paused', 'failed', 'contact', 'twice'].includes(i.kind))
     .reduce<string | undefined>((o, i) => (!o || i.since < o ? i.since : o), undefined);
   const week = box?.week;
   const runners = box?.runners;

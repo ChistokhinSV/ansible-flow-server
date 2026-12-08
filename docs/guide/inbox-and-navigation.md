@@ -48,14 +48,19 @@ top right to narrow to one workspace via `?workspace=<key>`):
   - **Approvals** you may decide (**Review**).
   - **Paused runs** you started (**Continue**, **Step**, **Open**).
   - **Failed runs** of yours from the last 7 days until that configuration or flow runs again
-    (**Open**, **Run again**).
+    (**Open**, **Run again**). A run lost with its worker stays until read, also after a later
+    run, with its worker and the hosts that were part-way through a step.
+  - **Runs out of contact** you launched, or of flows you operate, while their worker is silent.
+  - **Hosts changed twice** by a lost run's late report and its run again, for who launched either
+    run and the flow's operators, until read.
   - **Unsaved drafts** you edited (**Open draft**, noting co-editors and whether the branch moved).
   - **Expiring server certificate** within 30 days, for administrators (**Replace**).
 - **Waiting for others**, **Running now**, **Launch again** shortcuts, and **Latest runs**.
 
 ### Marking items read
 
-Failed runs, drafts and the certificate notice wait for no one, so they can be marked read. Read
+Failed runs, hosts changed twice, drafts and the certificate notice wait for no one, so they can
+be marked read. Read
 items leave **Needs you** and the menu's count at once, on every device you sign in on.
 
 - **Opening a failed or lost run's page** marks its item read.

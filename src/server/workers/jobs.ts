@@ -22,6 +22,14 @@ import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import type { Git } from '../projects/git';
 import { getProject } from '../projects/store';
+import {
+  type ContactRecord,
+  hostPlaces,
+  type LateReport,
+  type SummaryOfPlaces,
+  titlesOf,
+} from '../runs/contact';
+import { eventsOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
 import { hide } from '../runs/executor';
 import type { RunHub } from '../runs/hub';
@@ -41,6 +49,8 @@ export const MAX_WAIT_SEC = 25;
 const DIR_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 /** What an event batch may carry. */
 export const MAX_ITEMS = 500;
+/** AFS-332: a remote run's view is kept at most this often (its lost report is read from it). */
+const VIEW_KEPT_MS = 3_000;
 
 /** A job as a remote worker gets it from `claim`: the run, its lease, and what it needs. */
 export interface WorkerJob {
@@ -217,6 +227,10 @@ export class WorkerJobs {
       result: 'ok',
       detail: { worker: worker.name, lateMinutes: late, events },
     }).catch(() => undefined);
+    // AFS-332: the output says where the report that follows came from, and how late.
+    const text = `-- Reported at ${new Date().toISOString().slice(11, 16)} UTC by ${worker.name} (${late} ${late === 1 ? 'minute' : 'minutes'} late) --\n`;
+    await appendFile(this.deps.outputFile(run.id), text, { mode: 0o600 }).catch(() => undefined);
+    this.deps.hub?.publish(run.id, { kind: 'output', text });
     this.deps.hub?.publish(run.id, { kind: 'state' });
   }
 
@@ -234,6 +248,12 @@ export class WorkerJobs {
       }
       const beat = await this.deps.queue.heartbeat(j.id, j.token);
       if (beat.ok && beat.contactBack) await this.contactBack(run, worker, beat.contactBack, 0);
+      // AFS-332: a run lost while its worker was out of contact (given up on, or past its limit)
+      // is stopped there now, and its report is still taken (a late report).
+      if (!beat.ok && (await this.deps.queue.lateAttempt(j.id, j.token, worker.id))) {
+        out.push({ id: j.id, ok: true, cancel: true });
+        continue;
+      }
       out.push({ id: j.id, ok: beat.ok, cancel: beat.ok && beat.cancel });
     }
     return out;
@@ -346,6 +366,8 @@ export class WorkerJobs {
 
   /** A segment of a flow with approvals begins (AFS-28). */
   async segment(worker: Worker, id: string, token: string, name: string, dir: string) {
+    // AFS-332: a lost run's later segment, reported late: its events come in its events.
+    if (await this.deps.queue.lateAttempt(id, token, worker.id)) return;
     const held = await this.held(worker, id, token);
     const folder = this.folder(held.projectId, id, dir);
     await mkdir(folder, { recursive: true });
@@ -373,6 +395,10 @@ export class WorkerJobs {
   ): Promise<{ kept: number }> {
     const { queue, hub } = this.deps;
     const held = await queue.attempt(id, token);
+    if (!held) {
+      const late = await queue.lateAttempt(id, token, worker.id);
+      if (late) return this.lateEvents(worker, late, token, seq, items);
+    }
     if (!held || held.worker.id !== worker.id) throw new JobRefused(409, 'not_held', LOST);
     if (!held.started)
       throw new JobRefused(409, 'not_started', 'The job has not started: it has nothing to say');
@@ -382,6 +408,7 @@ export class WorkerJobs {
     if (seq !== kept + 1 || !(await queue.keepSeq(id, token, seq)))
       throw new JobRefused(409, 'out_of_order', `Send the batch after ${kept} first`);
     const output = this.deps.outputFile(id);
+    let lastView: unknown;
     for (const item of items) {
       if (item.kind === 'output') {
         const text = this.mask(id, item.text);
@@ -392,10 +419,9 @@ export class WorkerJobs {
         await appendFile(output, text, { mode: 0o600 });
         hub?.publish(id, { kind: 'output', text });
       } else if (item.kind === 'view') {
-        hub?.publish(id, {
-          kind: 'view',
-          view: JSON.parse(this.mask(id, JSON.stringify(item.view))),
-        });
+        const view = JSON.parse(this.mask(id, JSON.stringify(item.view)));
+        hub?.publish(id, { kind: 'view', view });
+        lastView = view;
       } else if (item.kind === 'state') hub?.publish(id, { kind: 'state' });
       else if (item.kind === 'paused') {
         // AFS-333: as the built-in worker's link does: the record says the pause both ways, and
@@ -413,7 +439,134 @@ export class WorkerJobs {
         await writeFile(join(folder, 'events.jsonl'), this.mask(id, item.text), { mode: 0o600 });
       }
     }
+    // AFS-332: the last view a remote run sent is kept (every few seconds): if its worker falls
+    // silent, how far it got per host is read from it.
+    if (lastView !== undefined) await this.keepView(id, lastView);
     return { kept: seq };
+  }
+
+  /** When each remote run's view was last kept. */
+  private readonly viewKept = new Map<string, number>();
+
+  private async keepView(id: string, view: unknown): Promise<void> {
+    const last = this.viewKept.get(id) ?? 0;
+    if (Date.now() - last < VIEW_KEPT_MS) return;
+    this.viewKept.set(id, Date.now());
+    await this.deps.queue.saveView(id, view).catch(() => undefined);
+  }
+
+  /** AFS-332: "-- Received from dc-east-2 at 06:40, after the run was lost --". */
+  private lateHeader(worker: Worker, record: ContactRecord, again?: LateReport['afterRunAgain']) {
+    const at = new Date().toISOString().slice(11, 16);
+    const after = again
+      ? `after #${again.number} was started${again.worker ? ` on ${again.worker}` : ''} at ${again.at.slice(11, 16)}`
+      : record.lost?.reason === 'given-up'
+        ? 'after the run was given up on'
+        : 'after the run was lost';
+    return `-- Received from ${worker.name} at ${at} UTC, ${after} --\n`;
+  }
+
+  /** The run again of a lost run started before its report came, if one was. */
+  private async runAgainOf(id: string): Promise<LateReport['afterRunAgain']> {
+    const again = await this.deps.db
+      .selectFrom('run')
+      .select(['id', 'number', 'created_at', 'started_at', 'worker_name'])
+      .where('relaunch_of_json', 'like', `%"id":"${id}"%`)
+      .orderBy('created_at')
+      .executeTakeFirst();
+    return again
+      ? {
+          id: again.id,
+          number: again.number,
+          at: again.started_at ?? again.created_at,
+          ...(again.worker_name ? { worker: again.worker_name } : {}),
+        }
+      : undefined;
+  }
+
+  /**
+   * AFS-332 (ADR-0041 §3, late reports): what the worker of a lost run says after the run was lost:
+   * its output under a line that says when it came, in order (`seq`). The run stays lost.
+   */
+  private async lateEvents(
+    worker: Worker,
+    late: NonNullable<Awaited<ReturnType<RunQueue['lateAttempt']>>>,
+    token: string,
+    seq: number,
+    items: EventItem[],
+  ): Promise<{ kept: number }> {
+    const { queue, hub } = this.deps;
+    const id = late.run.id;
+    if (seq <= late.seq) return { kept: late.seq };
+    if (seq !== late.seq + 1 || !(await queue.keepSeq(id, token, seq)))
+      throw new JobRefused(409, 'out_of_order', `Send the batch after ${late.seq} first`);
+    const output = this.deps.outputFile(id);
+    const first = !late.record.late;
+    if (first) {
+      const again = await this.runAgainOf(id);
+      await this.lateBegins(worker, late.run.id, late.record, again);
+      const header = this.lateHeader(worker, late.record, again);
+      await appendFile(output, header, { mode: 0o600 });
+      hub?.publish(id, { kind: 'output', text: header });
+    } else
+      await queue.keepContact(id, (r) =>
+        r.late ? { ...r, late: { ...r.late, events: r.late.events + 1 } } : r,
+      );
+    for (const item of items) {
+      if (item.kind === 'output') {
+        const text = this.mask(id, item.text);
+        const n = (this.written.get(id) ?? 0) + text.length;
+        this.written.set(id, n);
+        if (n > 20 * 1024 * 1024 + 4096) continue;
+        await appendFile(output, text, { mode: 0o600 });
+        hub?.publish(id, { kind: 'output', text });
+      } else if (item.kind === 'events') {
+        const folder = this.folder(late.projectId, id, item.dir);
+        await mkdir(folder, { recursive: true });
+        await writeFile(join(folder, 'events.jsonl'), this.mask(id, item.text), { mode: 0o600 });
+      }
+      // Views are kept with the end: until then the page shows how far it got when lost.
+    }
+    return { kept: seq };
+  }
+
+  /**
+   * The first of a late report: how far the run got as contact was lost is kept first (the
+   * report's view replaces the run's), then the late report begins.
+   */
+  private async lateBegins(
+    worker: Worker,
+    id: string,
+    record: ContactRecord,
+    again: LateReport['afterRunAgain'],
+  ) {
+    const { queue } = this.deps;
+    const report = record.lost?.report ?? (await this.lostNow(id));
+    await queue.keepContact(id, (r) => ({
+      ...r,
+      ...(r.lost
+        ? { lost: { ...r.lost, ...(r.lost.report ? {} : report ? { report } : {}) } }
+        : {}),
+      late: r.late ?? {
+        worker: worker.name,
+        receivedAt: new Date().toISOString(),
+        events: 1,
+        ...(again ? { afterRunAgain: again } : {}),
+      },
+    }));
+  }
+
+  /** How far a run got by the view the server kept: hosts and their steps. */
+  private async lostNow(id: string) {
+    const { queue } = this.deps;
+    const run = await queue.get(id);
+    if (!run) return undefined;
+    const view = (await queue.view(id)) as { summary?: SummaryOfPlaces } | undefined;
+    return hostPlaces(
+      view?.summary,
+      titlesOf(await eventsOf(queue, id)),
+      run.hostLimit?.hosts ?? [],
+    );
   }
 
   /**
@@ -428,6 +581,13 @@ export class WorkerJobs {
     body: { gate?: GateSpec; view?: RunView; control?: StepRecord['control']; said?: string },
   ): Promise<void> {
     const { db, queue, hub } = this.deps;
+    // AFS-332: a lost run that reached an approval while out of contact: nobody is asked now.
+    if (await queue.lateAttempt(id, token, worker.id)) {
+      const text = `-- It reached the approval ${body.gate?.node.title ?? ''} after the run was lost: nobody is asked --\n`;
+      await appendFile(this.deps.outputFile(id), text, { mode: 0o600 });
+      hub?.publish(id, { kind: 'output', text });
+      return;
+    }
     await this.held(worker, id, token);
     if (!body.gate) {
       if (!(await queue.wait(id, token))) throw new JobRefused(409, 'not_held', LOST);
@@ -467,6 +627,8 @@ export class WorkerJobs {
     body: { outcome: Outcome; error?: string; view?: RunView; endedAt?: string; output?: string },
   ): Promise<void> {
     const { queue, hub } = this.deps;
+    const late = await queue.lateAttempt(id, token, worker.id);
+    if (late) return this.lateFinish(worker, late, token, body);
     const held = await this.held(worker, id, token);
     // The worker's time, when it is not in the future (a late report ended earlier).
     const said = body.endedAt ? Date.parse(body.endedAt) : Number.NaN;
@@ -488,11 +650,97 @@ export class WorkerJobs {
     this.forget(id);
   }
 
+  /**
+   * AFS-332: the end of a lost run, reported late. The run stays lost; its record keeps the report
+   * (outcome, hosts), its view is the report's (the host lines filled in), and the audit says it
+   * (`run.late-report`), with the run again and the hosts both runs changed.
+   */
+  private async lateFinish(
+    worker: Worker,
+    late: NonNullable<Awaited<ReturnType<RunQueue['lateAttempt']>>>,
+    token: string,
+    body: { outcome: Outcome; error?: string; view?: RunView; endedAt?: string },
+  ): Promise<void> {
+    const { queue, hub } = this.deps;
+    const id = late.run.id;
+    let record = await queue.contactRecord(id);
+    const again = record.late?.afterRunAgain ?? (await this.runAgainOf(id));
+    if (!record.late) {
+      await this.lateBegins(worker, id, record, again);
+      const header = this.lateHeader(worker, record, again);
+      await appendFile(this.deps.outputFile(id), header, { mode: 0o600 });
+      hub?.publish(id, { kind: 'output', text: header });
+      record = await queue.contactRecord(id);
+    }
+    const said = body.endedAt ? Date.parse(body.endedAt) : Number.NaN;
+    const ended = new Date(Number.isNaN(said) ? Date.now() : Math.min(said, Date.now()));
+    const view = body.view
+      ? (JSON.parse(this.mask(id, JSON.stringify(body.view))) as RunView)
+      : undefined;
+    const titles = titlesOf(await eventsOf(queue, id));
+    const places = view ? hostPlaces(view.summary as SummaryOfPlaces, titles) : undefined;
+    const hosts = places?.hosts ?? [];
+    const report: LateReport = {
+      ...(record.late as LateReport),
+      endedAt: ended.toISOString(),
+      outcome: body.outcome,
+      ...(body.error ? { error: this.mask(id, body.error).slice(0, 2000) } : {}),
+      ...(places ? { hosts } : {}),
+      ...(view?.summary
+        ? {
+            counts: {
+              total: hosts.length,
+              changed: hosts.filter((h) => h.place === 'changed').length,
+              failed: hosts.filter((h) => h.place === 'failed').length,
+            },
+          }
+        : {}),
+      ...(again ? { afterRunAgain: again } : {}),
+    };
+    const kept = await queue.lateEnd(id, token, report, view, record.lost?.report);
+    if (!kept) throw new JobRefused(409, 'not_held', LOST);
+    const twice = kept.changedTwice ?? [];
+    await recordAudit(this.deps.db, {
+      actor: null,
+      source: 'server',
+      action: 'run.late-report',
+      object: { type: 'run', id, name: `${late.run.flow.name} #${late.run.number}` },
+      result: 'ok',
+      detail: {
+        worker: worker.name,
+        outcome: body.outcome,
+        events: String(report.events),
+        ...(report.counts
+          ? {
+              hosts: String(report.counts.total),
+              changed: String(report.counts.changed),
+              failed: String(report.counts.failed),
+            }
+          : {}),
+        ...(again ? { runAgain: `#${again.number}`, runAgainId: again.id } : {}),
+        ...(twice.length
+          ? { changedTwice: twice.flatMap((t) => t.hosts.map((h) => h.host)).slice(0, 100) }
+          : {}),
+      },
+    }).catch(() => undefined);
+    this.deps.log.info(
+      { run: id, worker: worker.name, outcome: body.outcome },
+      'A lost run reported late',
+    );
+    this.lateReported?.(id);
+    hub?.ended(id);
+    this.forget(id);
+  }
+
+  /** AFS-332: told of a lost run's late report (the inbox and the notifications look again). */
+  lateReported?: (id: string) => void;
+
   /** The run's token and the values kept to mask it go when the job leaves its worker. */
   private forget(id: string): void {
     this.hidden.delete(id);
     this.written.delete(id);
     void this.remote.forget(id);
+    this.viewKept.delete(id);
     void revokeRunTokens(this.deps.db, id).catch(() => undefined);
   }
 

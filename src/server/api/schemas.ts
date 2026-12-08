@@ -104,7 +104,18 @@ const HOST_OUTCOME = obj(
   { step: obj({ key: str, title: str }), error: str, notApproved: of('rejected', 'timed out') },
   'How one host of the run went',
 );
-const INBOX_KINDS = ['approval', 'paused', 'failed', 'draft', 'certificate', 'request', 'setting'];
+const INBOX_KINDS = [
+  'approval',
+  'paused',
+  'failed',
+  'draft',
+  'certificate',
+  'request',
+  'setting',
+  // AFS-332: a run out of contact; hosts changed by a lost run and its run again.
+  'contact',
+  'twice',
+];
 
 /** An object: the fields it always has, and those it may have. */
 export function obj(
@@ -282,6 +293,16 @@ const MOVE = obj(
   { from: int, to: int, condition, minutes: int, at: time },
   {},
   'A run moved to its next target: from and to (indexes), the condition that held, for how long',
+);
+/** AFS-332: where a host of a lost run was (or ended, in a late report). */
+const HOST_PLACE = obj(
+  {
+    host: str,
+    place: of('in', 'not-reached', 'changed', 'ran', 'failed'),
+    finished: bool,
+  },
+  { step: str, at: time },
+  'Where a host was: in a step (may be part-way), not reached, changed at, through, or failed at a step',
 );
 const TARGET_WORKER = obj(
   {
@@ -536,9 +557,9 @@ export const SCHEMAS = {
         {
           id: str,
           number: int,
-          hosts: of('all', 'not-ok', 'failed', 'unreachable', 'stopped', 'chosen'),
+          hosts: of('all', 'not-ok', 'failed', 'unreachable', 'stopped', 'chosen', 'not-finished'),
         },
-        { count: int },
+        { count: int, avoidWorker: obj({ id: str, name: str }) },
       ),
       hostLimit: obj({ count: int, hosts: strings }),
       pausedBefore: {
@@ -563,6 +584,54 @@ export const SCHEMAS = {
       targetReachedAt: time,
       moves: listOf(MOVE),
       ranOn: { ...obj({ id: str, name: str }), description: 'The worker that took it last' },
+      contact: {
+        ...obj({ lostAt: time, limit: time, worker: str }, { step: str }),
+        description:
+          'Out of contact: its worker was last heard at lostAt; lost at limit if nothing comes',
+      },
+      lost: {
+        ...obj(
+          { reason: of('limit', 'given-up', 'revoked'), at: time },
+          {
+            by: str,
+            lastContact: time,
+            limit: time,
+            worker: str,
+            paused: obj({ step: str }, { after: bool }),
+          },
+        ),
+        description:
+          'Lost with its worker: why, when, who gave up on it; paused: a step-by-step or debug run waited at that step then',
+      },
+      lostReport: {
+        ...obj({ hosts: listOf(HOST_PLACE) }, { step: str }),
+        description:
+          'How far a lost or out-of-contact run got: per host its last known place, those that may be part-way first',
+      },
+      lateReport: {
+        ...obj(
+          { worker: str, receivedAt: time, events: int },
+          {
+            endedAt: time,
+            outcome: of('succeeded', 'failed', 'cancelled'),
+            error: str,
+            hosts: listOf(HOST_PLACE),
+            counts: obj({ total: int, changed: int, failed: int }),
+            afterRunAgain: obj({ id: str, number: int, at: time }, { worker: str }),
+          },
+        ),
+        description: 'What its worker reported after the run was lost',
+      },
+      changedTwice: {
+        ...listOf(
+          obj({
+            run: obj({ id: str, number: int }),
+            late: of('here', 'there'),
+            hosts: listOf(obj({ host: str }, { here: time, there: time })),
+          }),
+        ),
+        description: 'Hosts this run and another both changed: check these devices',
+      },
     },
     'A run of a flow',
   ),
@@ -611,7 +680,7 @@ export const SCHEMAS = {
       items: listOf(
         obj(
           {
-            kind: of('approval', 'paused', 'failed', 'draft', 'certificate', 'request', 'setting'),
+            kind: of(...INBOX_KINDS),
             id: {
               ...str,
               description:
@@ -650,7 +719,20 @@ export const SCHEMAS = {
             ),
             approval: obj({ gate: str, step: str, requestedBy: str }, { deciders: strings }),
             pause: obj({ before: str }, { after: bool, stopsAt: time }),
-            failure: obj({}, { error: str, hosts: obj({ total: int, failed: int }), lost: bool }),
+            failure: obj(
+              {},
+              {
+                error: str,
+                hosts: obj({ total: int, failed: int }),
+                lost: bool,
+                why: of('limit', 'given-up', 'revoked'),
+                worker: str,
+                partWay: strings,
+                later: bool,
+              },
+            ),
+            contact: obj({ worker: str, lastContact: time }),
+            twice: obj({ hosts: strings, runs: listOf(obj({ id: str, number: int })) }),
             draft: obj({ id: str, file: str, flow: str, others: strings, behind: bool }),
             certificate: obj({ notAfter: time, daysLeft: int, names: strings }),
             setting: obj({ refused: listOf(obj({ name: str, label: str, why: str })) }, {}),
