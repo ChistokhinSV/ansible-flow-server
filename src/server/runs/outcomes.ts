@@ -74,10 +74,14 @@ export async function runOutcomes(
     ]),
   ].filter((h) => h && !skipped.has(h));
   const secrets = await secretInputs(deps.queue, run);
+  // AFS-349: a run lost with its worker did not go to its end either: its hosts read as a stop
+  // does (stopped at the step they were in), never "went well" or "not changed" on a guess. A
+  // late report's end is said beside the run, not as its hosts' outcome.
+  const cut = run.state === 'cancelled' || run.state === 'lost';
   // AFS-322: a stopped run's hosts Ansible could not reach read unreachable, as they do when the
   // run goes to its end (its outcome play says so then).
   const dropped =
-    run.state === 'cancelled' || v.summary.stoppedEarly
+    cut || v.summary.stoppedEarly
       ? droppedUnreachable(
           v as ViewOfHosts,
           doc.nodes as unknown as FlowStep[],
@@ -103,12 +107,12 @@ export async function runOutcomes(
   };
   const lines = hostOutcomes(doc, summary, {
     hosts,
-    stopped: run.state === 'cancelled',
+    stopped: cut,
     secrets,
   })
     .map(lineOf)
     .map(notApproved);
-  return run.state === 'cancelled' ? stoppedWhere(lines, doc, v) : lines;
+  return cut ? stoppedWhere(lines, doc, v) : lines;
 }
 
 /**

@@ -417,6 +417,8 @@ interface Choices {
   q: string;
   /** AFS-338: the name of the worker that took the runs. */
   worker: string;
+  /** AFS-356 (R1E1-7): runs made since this time (Home's "Today" links). */
+  since: string;
 }
 function choicesInAddress(): Choices {
   const query = new URLSearchParams(window.location.search);
@@ -431,6 +433,7 @@ function choicesInAddress(): Choices {
     mine: query.get('mine') === '1',
     q: (query.get('q') ?? '').slice(0, 200),
     worker: (query.get('worker') ?? '').slice(0, 63),
+    since: Number.isNaN(Date.parse(query.get('since') ?? '')) ? '' : (query.get('since') ?? ''),
   };
 }
 
@@ -545,7 +548,7 @@ export function OlderRuns({ pages }: { pages: ReturnType<typeof useRunPages> }) 
 }
 
 export function RunsPage({ me }: { me: User }) {
-  const [{ state, workspace, project, config, mine, q, worker }, setChoices] =
+  const [{ state, workspace, project, config, mine, q, worker, since }, setChoices] =
     useState(choicesInAddress);
   // AFS-152: where runs start is said only to who may start one.
   const myAccess = useMyAccess();
@@ -566,6 +569,7 @@ export function RunsPage({ me }: { me: User }) {
     // "Mine" is the runs this person asked for: the server is asked for their login's.
     ...(mine ? { by: me.login } : {}),
     ...(worker ? { worker } : {}),
+    ...(since ? { since } : {}),
   };
   const pages = useRunPages(filter);
   const { list, rows, fresh } = pages;
@@ -590,13 +594,14 @@ export function RunsPage({ me }: { me: User }) {
       ...(mine ? { mine: '1' } : {}),
       ...(q ? { q } : {}),
       ...(worker ? { worker } : {}),
+      ...(since ? { since } : {}),
     }).toString();
     window.history.replaceState(
       window.history.state,
       '',
       `${window.location.pathname}${query ? `?${query}` : ''}`,
     );
-  }, [state, workspace, project, config, mine, q, worker]);
+  }, [state, workspace, project, config, mine, q, worker, since]);
   // AFS-274: nor is a workspace the person cannot see; and a project is one of the workspace's.
   const space = where.data?.find((w) => w.workspace.key === workspace);
   useEffect(() => {
@@ -770,10 +775,18 @@ export function RunsPage({ me }: { me: User }) {
           </label>
         )}
       </div>
+      {since && (
+        <p className="muted runs-since" data-runs-since>
+          Made since <Time at={since} />.{' '}
+          <button type="button" className="link" onClick={() => choose({ since: '' })}>
+            Every day
+          </button>
+        </p>
+      )}
       {(!fresh || list.error) && <Loading state={list} />}
       {fresh && rows?.length === 0 && !nowhere && (
         <p className="empty">
-          {mine || config || q || worker ? (
+          {mine || config || q || worker || since ? (
             'No run for these choices.'
           ) : state && project ? (
             'No run of this project in this state.'
@@ -791,7 +804,7 @@ export function RunsPage({ me }: { me: User }) {
             'No run yet.'
           )}
           {/* AFS-144: a way back from choices that leave nothing. */}
-          {(state || workspace || project || mine || q || worker) && (
+          {(state || workspace || project || mine || q || worker || since) && (
             <>
               {' '}
               <button
@@ -807,6 +820,7 @@ export function RunsPage({ me }: { me: User }) {
                     mine: false,
                     q: '',
                     worker: '',
+                    since: '',
                   });
                 }}
               >

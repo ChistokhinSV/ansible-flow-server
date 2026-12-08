@@ -117,7 +117,8 @@ export class ServerSettings {
       const def = SETTING.get(name);
       const value = parse(row.value_json);
       if (!def || def.kind === 'secret' || def.kind === 'environment' || this.fixed(name)) continue;
-      if (typeof value === 'string') out[name] = value;
+      // AFS-345: an empty value (saved by 1.4.0-rc.1 for a reset) is no value: the default.
+      if (typeof value === 'string' && value !== '') out[name] = value;
     }
     return out;
   }
@@ -275,7 +276,7 @@ export class ServerSettings {
     const ignored = this.ignored.get(def.name);
     const source: SettingSource = fixed
       ? 'environment'
-      : def.kind !== 'environment' && typeof saved === 'string' && !ignored
+      : def.kind !== 'environment' && typeof saved === 'string' && saved !== '' && !ignored
         ? 'page'
         : 'default';
     const pending =
@@ -352,7 +353,8 @@ export class ServerSettings {
     const secrets: Record<string, string | null> = {};
     for (const [name, change] of Object.entries(changes)) {
       const def = SETTING.get(name) as SettingDef;
-      const value = typeof change === 'string' ? change.trim() : change;
+      // AFS-345: a blank value is a reset to the default, not an empty value set here.
+      const value = typeof change === 'string' ? change.trim() || null : change;
       if (def.kind === 'secret') secrets[name] = value as string | null;
       else if (def.kind === 'restart') {
         if (value !== null && typeof value === 'object') pending.delete(name);
@@ -369,7 +371,26 @@ export class ServerSettings {
       else next[name] = value;
     for (const [name, value] of Object.entries(secrets)) if (value) next[name] = value;
     try {
-      loadConfig({ ...next, ...this.env });
+      const would = loadConfig({ ...next, ...this.env });
+      // AFS-346 (ADR-0041 §1.6): the last resort may not name the built-in worker while it is
+      // off: every run without a target of its own would have nowhere to go. Said only when
+      // this change touches either, so a server started that way is not stuck on other saves.
+      const asked = Object.keys(changes);
+      const touches = ['AFS_LAST_RESORT', 'AFS_BUILTIN_WORKER'].filter((n) => asked.includes(n));
+      if (would.builtInWorker === false && would.lastResort === 'worker:server' && touches.length)
+        return {
+          ok: false,
+          status: 422,
+          problems: [
+            {
+              field: touches[0] as string,
+              message:
+                touches[0] === 'AFS_LAST_RESORT'
+                  ? 'Last resort: the built-in worker (server) is off; name another worker, tags, or none'
+                  : 'Built-in worker: the last resort is the built-in worker (server); choose another last resort in the same save',
+            },
+          ],
+        };
     } catch (e) {
       if (!(e instanceof ConfigError)) throw e;
       const asked = Object.keys(changes);
@@ -444,7 +465,9 @@ export class ServerSettings {
           detail = {
             setting: name,
             old:
-              typeof before === 'string' ? before : `default (${def.get(this.config) ?? 'unset'})`,
+              typeof before === 'string' && before !== ''
+                ? before
+                : `default (${def.get(this.config) ?? 'unset'})`,
             new: words(value),
             pending: false,
           };

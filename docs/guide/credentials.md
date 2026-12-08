@@ -33,7 +33,9 @@ change a stored secret, send the whole secret again). Each secret field can be *
   use** (stored in `<data>/repos/known_hosts`, fingerprint shown on **Settings** and audited as
   `git.host-key-trusted`). If the remote host later presents a different key, syncing stops with an
   error until an administrator verifies why it changed and clicks **Accept the new host key**.
-- Credentials in active use by a project or launch configuration cannot be deleted until detached.
+- Credentials in active use by a project, a launch configuration or an environment that pushes its
+  images with them cannot be deleted until detached. **Used by** names each of them for
+  administrators (in the API, `uses` with `kind` `project`, `launch` or `environment`).
 
 ### Host keys of the hosts a run manages
 

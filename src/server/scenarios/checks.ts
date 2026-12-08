@@ -119,6 +119,8 @@ export const NO_QUEUE: ScenarioChecksDeps['queue'] = {
 
 /** The server itself asks for checks on push. */
 const SERVER = { id: 'server', login: 'server' };
+/** How many of a flow's newest settled checks are looked at for one to reuse. */
+const SETTLED_LOOKED_AT = 50;
 
 /** The scenarios file of a flow: `<key>.scenarios.yaml` beside it. */
 export const scenariosPathOf = (flowFile: string, key: string) =>
@@ -310,26 +312,61 @@ export class ScenarioChecks {
       if (env.image) return env.image;
     }
     if (config?.ee_image) return config.ee_image;
-    if (!config) {
-      const space = await db
-        .selectFrom('project')
-        .select('workspace_id')
-        .where('id', '=', project)
-        .executeTakeFirst();
-      const envs = space
-        ? await db
-            .selectFrom('environment')
-            .select('id')
-            .where('workspace_id', '=', space.workspace_id)
-            .limit(2)
-            .execute()
-        : [];
-      if (envs.length === 1 && envs[0]) {
-        const env = await environmentImage(db, envs[0].id);
-        if (env.image) return env.image;
-      }
+    // AFS-357 (R1E2-3): a configuration that names no image falls through as having none does,
+    // so the first check (before any configuration) and later ones run in the same image.
+    const space = await db
+      .selectFrom('project')
+      .select('workspace_id')
+      .where('id', '=', project)
+      .executeTakeFirst();
+    const envs = space
+      ? await db
+          .selectFrom('environment')
+          .select('id')
+          .where('workspace_id', '=', space.workspace_id)
+          .limit(2)
+          .execute()
+      : [];
+    if (envs.length === 1 && envs[0]) {
+      const env = await environmentImage(db, envs[0].id);
+      if (env.image) return env.image;
     }
     return this.deps.defaultImage();
+  }
+
+  /**
+   * AFS-357 (R1E2-2): the verdict a check at `commit` may reuse: the newest settled check of the
+   * flow in the commit's own history (not another branch's commit), and only when its key is the
+   * same. A newer check there with another key (the file changed, then was put back) means the
+   * scenarios changed since: no reuse.
+   */
+  private async settledBefore(
+    project: string,
+    flow: string,
+    commit: string,
+    key: string,
+  ): Promise<Row | undefined> {
+    const rows = await this.deps.db
+      .selectFrom('scenario_check')
+      .selectAll()
+      // A project's own checks only: another workspace's verdict is not this one's to show.
+      .where('project_id', '=', project)
+      .where('flow_file', '=', flow)
+      .where('state', 'in', ['passed', 'failed'])
+      .orderBy('created_at', 'desc')
+      .orderBy('id', 'desc')
+      .limit(SETTLED_LOOKED_AT)
+      .execute();
+    const known = new Map<string, boolean>();
+    for (const row of rows) {
+      let mine = known.get(row.commit_id);
+      if (mine === undefined) {
+        mine = await this.deps.git.isAncestor(project, row.commit_id, commit);
+        known.set(row.commit_id, mine);
+      }
+      if (mine) return row.scenario_key === key ? row : undefined;
+    }
+    return undefined;
   }
 
   /** The flow and its scenarios file at a commit; undefined file: it has none. */
@@ -445,16 +482,7 @@ export class ScenarioChecks {
         reused: false,
       };
     // Nothing the scenarios depend on changed since a settled check: its verdict holds.
-    const settled = await db
-      .selectFrom('scenario_check')
-      .selectAll()
-      // A project's own checks only: another workspace's verdict is not this one's to show.
-      .where('project_id', '=', ask.project)
-      .where('scenario_key', '=', key)
-      .where('state', 'in', ['passed', 'failed'])
-      .orderBy('created_at', 'desc')
-      .orderBy('id', 'desc')
-      .executeTakeFirst();
+    const settled = await this.settledBefore(ask.project, ask.flow, ask.commit, key);
     if (settled) {
       const row: Row = {
         ...base,
@@ -462,10 +490,8 @@ export class ScenarioChecks {
         state: settled.state,
         results_json: settled.results_json,
         job_id: null,
-        same_as:
-          settled.commit_id === ask.commit
-            ? settled.same_as
-            : (settled.same_as ?? settled.commit_id),
+        // A check reused at its own commit names no other commit: "same as" itself says nothing.
+        same_as: sameAsOf(settled, ask.commit),
         ended_at: at,
       };
       await db.insertInto('scenario_check').values(row).execute();
@@ -665,8 +691,8 @@ export class ScenarioChecks {
         verdict: 'not-checked',
         commit,
         message: has
-          ? `Scenarios of ${flow.name} at ${short}: not checked yet. Run scenarios first: real runs of this configuration need passing scenarios`
-          : `${flow.name} has no scenarios at ${short}: real runs of this configuration need passing scenarios`,
+          ? `Scenarios of ${flow.name} at ${short}: not checked yet. Run scenarios first: real runs of this configuration need passing scenarios.`
+          : `${flow.name} has no scenarios at ${short}: real runs of this configuration need passing scenarios.`,
       };
     }
     const words =
@@ -678,7 +704,16 @@ export class ScenarioChecks {
     return {
       verdict: c.verdict,
       commit,
-      message: `Scenarios of ${flow.name} at ${short}: ${words}. Real runs of this configuration need passing scenarios`,
+      message: `Scenarios of ${flow.name} at ${short}: ${words}. Real runs of this configuration need passing scenarios.`,
     };
   }
+}
+
+/** The commit a reused verdict came from, never the commit it is reused at. */
+export function sameAsOf(
+  settled: { commit_id: string; same_as: string | null },
+  commit: string,
+): string | null {
+  const from = settled.same_as ?? settled.commit_id;
+  return from === commit ? null : from;
 }

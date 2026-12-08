@@ -28,8 +28,11 @@ import { ACTIVE, hostLines, personOf, RunStatusWords, RunWords, shownState, WhyL
 import { useSaveKey } from './saveKey';
 import { SaveToLibrary } from './saveToLibrary';
 import {
+  type CheckSaid,
   checking,
+  checkWords,
   FlowScenariosPanel,
+  freshCheckAwaited,
   runCheck,
   usePollWhile,
   VerdictTag,
@@ -404,8 +407,35 @@ export function FlowPage({
       project && commit && !at && exists ? api.scenarios(project.id, file, { commit }) : undefined,
     [project?.id, file, commit, !!at, exists, scenarioTurn],
   );
-  usePollWhile(checking(scenarios.data?.check?.state), scenarios.reload);
+  // AFS-359 R1E4-3: a new commit (a save here, a push seen) is checked by the server a moment
+  // later: its "not checked" is read again until the check shows, as while a check goes; the
+  // line, the panel and the canvas all follow this one reading.
+  const movedAt = useRef<{ commit?: string; at: number }>({ at: 0 });
+  if (commit !== movedAt.current.commit) {
+    movedAt.current = {
+      ...(commit ? { commit } : {}),
+      at: movedAt.current.commit ? Date.now() : 0,
+    };
+  }
+  usePollWhile(
+    checking(scenarios.data?.check?.state) ||
+      freshCheckAwaited(scenarios.data, movedAt.current.at, Date.now()),
+    scenarios.reload,
+  );
   const mayRunScenarios = exists && atLeast(flowLevel(access, file), 'operator');
+  // AFS-358 R1E3-5 (here too): "being checked in Ansible now" gives way to the verdict.
+  const [checkSaid, setCheckSaid] = useState<CheckSaid>();
+  useEffect(() => {
+    if (!checkSaid) return;
+    const now = checkWords(checkSaid, scenarios.data);
+    if (now === checkSaid.words) return;
+    setSaid(now);
+    setCheckSaid(undefined);
+  }, [checkSaid, scenarios.data]);
+  const saidCheck = (done: CheckSaid) => {
+    setSaid(done.words);
+    setCheckSaid(done.ok && done.job ? done : undefined);
+  };
   // The canvas gets each new reading (an older designer ignores it).
   useEffect(() => {
     if (scenarios.data?.hasScenarios && !editing)
@@ -422,7 +452,7 @@ export function FlowPage({
       return;
     }
     const done = await runCheck(project.id, file, commit);
-    setSaid(done.words);
+    saidCheck(done);
     setScenarioTurn((n) => n + 1);
   };
   useEffect(() => {
@@ -785,24 +815,24 @@ export function FlowPage({
                 data-scenarios-toggle
                 onClick={() => (scenariosOpen ? closeScenarios() : setScenariosOpen(true))}
               >
-                Scenarios
-                {scenarios.data.hasScenarios ? (
-                  <>
-                    {' '}
-                    <VerdictTag
-                      mark={verdictMark({
-                        verdict: scenarios.data.verdict,
-                        ...(scenarios.data.check
-                          ? {
-                              state: scenarios.data.check.state,
-                              passed: scenarios.data.check.passed,
-                              total: scenarios.data.check.total,
-                            }
-                          : {}),
-                      })}
-                    />
-                  </>
-                ) : null}
+                Scenarios{' '}
+                {/* AFS-357 R1E2-9: a flow without scenarios says so, not a bare "Scenarios". */}
+                <VerdictTag
+                  mark={
+                    scenarios.data.hasScenarios
+                      ? verdictMark({
+                          verdict: scenarios.data.verdict,
+                          ...(scenarios.data.check
+                            ? {
+                                state: scenarios.data.check.state,
+                                passed: scenarios.data.check.passed,
+                                total: scenarios.data.check.total,
+                              }
+                            : {}),
+                        })
+                      : { words: 'none yet', tone: 'none' }
+                  }
+                />
               </button>
             ) : null}
             {/* AFS-153: a flow with no step yet does nothing when run: it says so, and how. */}
@@ -876,8 +906,9 @@ export function FlowPage({
             mayRun={mayRunScenarios}
             mayEdit={mayEdit}
             changed={scenarioTurn}
-            onRun={(_, words) => {
-              setSaid(words);
+            {...(scenarios.data.commit === commit ? { current: scenarios.data } : {})}
+            onRun={(done) => {
+              saidCheck(done);
               scenarios.reload();
             }}
             onShow={(_, name) => tellFrame(frame(), { type: 'afs-show-scenario', name })}
@@ -1244,17 +1275,42 @@ const fileGroups = (files: string[]) => [
  * the commit message made of it. AFS-209: in the forms' words; the steps moved, by whom; the
  * files a sample adds; the message whole changes only ("and N more"), never cut with "…".
  */
-export function summaryWords(summary: DraftSummary): { lines: string[]; subject: string } {
-  const by = (names: string[]) => (names.length ? ` (${listWords(names)})` : '');
+export function summaryWords(
+  summary: DraftSummary,
+  /** The name of who saves: a draft only they changed names nobody. */
+  myName?: string,
+): {
+  lines: string[];
+  subject: string;
+  /** AFS-359 R1E4-5: someone else changed it too: each line names who. */
+  who: boolean;
+} {
+  const everyone = new Set([
+    ...summary.changes.flatMap((c) => c.by),
+    ...(summary.wiresBy ?? []),
+    ...(summary.moves?.by ?? []),
+  ]);
+  const who = everyone.size > 1 || (everyone.size === 1 && !!myName && !everyone.has(myName));
+  const by = (names: string[]) => (who && names.length ? ` (${listWords(names)})` : '');
   const lines = summary.changes.map((c) => `${changeWords(c)}${by(c.by)}`);
   // AFS-304: a step put in (or taken out) moves the wires around it: one inserted step is not
-  // "changed 3 wires".
+  // "changed 3 wires". AFS-359 R1E4-5: nor one wire sent elsewhere "changed 2 wires".
   const placed = summary.changes.flatMap((c) => (c.step && c.kind !== 'changed' ? [c.step] : []));
+  const rewired = Math.min(summary.rewired ?? 0, Math.floor(summary.wires / 2));
+  const rest = summary.wires - 2 * rewired;
+  const plural = (n: number) => `${n} wire${n === 1 ? '' : 's'}`;
   if (summary.wires)
     lines.push(
-      placed.length
-        ? `changed the wires around ${listWords(placed)}`
-        : `changed ${summary.wires} wire${summary.wires === 1 ? '' : 's'}`,
+      `${
+        placed.length
+          ? `changed the wires around ${listWords(placed)}`
+          : [
+              rewired ? `sent ${plural(rewired)} elsewhere` : '',
+              rest ? `changed ${plural(rest)}` : '',
+            ]
+              .filter(Boolean)
+              .join(' and ')
+      }${by(summary.wiresBy ?? [])}`,
     );
   const moved = summary.moves?.steps ?? 0;
   const moves = moved ? `moved ${moved} step${moved === 1 ? '' : 's'}` : '';
@@ -1269,7 +1325,7 @@ export function summaryWords(summary: DraftSummary): { lines: string[]; subject:
   if (!parts.length && summary.wires) parts.push('change the wires');
   if (!parts.length && moves) parts.push(moves);
   if (files) parts.push(`add ${groups.length === 1 ? groups[0] : `${files} files`}`);
-  return { lines, subject: subjectOf(parts) };
+  return { lines, subject: subjectOf(parts), who };
 }
 
 /** AFS-149: a place both the draft and the branch changed, with each side's value. */
@@ -1758,7 +1814,7 @@ function DraftBar({
       </button>
     </>
   );
-  const summaryText = summary ? summaryWords(summary) : undefined;
+  const summaryText = summary ? summaryWords(summary, myName) : undefined;
   return (
     <>
       {tools ? createPortal(buttons, tools) : buttons}
@@ -1832,7 +1888,11 @@ function DraftBar({
             ) : null}
             {summaryText?.lines.length ? (
               <div className="draft-summary">
-                <p>What the draft changes, and who changed it (as it is now):</p>
+                <p>
+                  {summaryText.who
+                    ? 'What the draft changes, and who changed it (as it is now):'
+                    : 'What the draft changes (as it is now):'}
+                </p>
                 <ul>
                   {summaryText.lines.map((l) => (
                     <li key={l}>{l}</li>

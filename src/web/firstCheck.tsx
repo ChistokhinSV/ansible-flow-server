@@ -365,11 +365,16 @@ export function useFirstCheckOffer(
   project: string | undefined,
   branch: string | undefined,
   may: boolean,
+  /**
+   * AFS-357 R1E2-4: the branch's commit as the page has it: a save that adds a playbook moves it,
+   * and the offer is read again (it lacked the new playbook until the page was reloaded).
+   */
+  commit?: string,
 ) {
   return useLoad(
     async () =>
       project && may ? await firstCheckOffer(project, branch).catch(() => undefined) : undefined,
-    [project, branch, may],
+    [project, branch, may, commit],
   ).data;
 }
 

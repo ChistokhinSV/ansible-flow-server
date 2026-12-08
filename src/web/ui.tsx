@@ -1265,11 +1265,16 @@ export function InPlace({
   onNo: () => void;
 }) {
   const box = useRef<HTMLFieldSetElement>(null);
-  // The choice it asks for first (the level chosen now), else Yes.
+  const cancel = useRef<HTMLButtonElement>(null);
+  // The choice it asks for first (the level chosen now), else Yes; a question that loses
+  // something (AFS-356, R1E1-4: Take back) starts on Cancel, as every such question does
+  // (confirm.ts), so Enter, Enter does not take it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: where the focus starts, once
   useEffect(() => {
     const at = box.current;
     (
       at?.querySelector<HTMLElement>('input:checked') ??
+      (danger ? cancel.current : null) ??
       at?.querySelector<HTMLElement>('input, button')
     )?.focus();
   }, []);
@@ -1295,7 +1300,7 @@ export function InPlace({
         >
           {yes}
         </button>
-        <button type="button" className="quiet" disabled={busy} onClick={onNo}>
+        <button type="button" className="quiet" ref={cancel} disabled={busy} onClick={onNo}>
           Cancel
         </button>
       </div>

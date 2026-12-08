@@ -735,6 +735,7 @@ async function dayOf(
     waiting: of('waiting'),
     paused: paused.length,
     pausedDebug: paused.filter((r) => isDebug(r.step_json)).length,
+    since: from,
   };
 }
 
@@ -765,5 +766,14 @@ async function runnersOf(deps: InboxDeps): Promise<Inbox['runners']> {
     .groupBy('state')
     .execute();
   const count = (state: string) => Number(rows.find((r) => r.state === state)?.n ?? 0);
-  return { busy: count('running'), slots: deps.queue.limits.maxRuns, queued: count('queued') };
+  // AFS-356: the runners are every worker's slots, as the running runs are every worker's: the
+  // built-in worker's alone said "6 of 4" with remote workers busy, and "of 4" with it turned off.
+  // Offline workers run nothing; one draining still holds what it runs.
+  const workers = await deps.queue.workerSlots().catch(() => undefined);
+  const slots = workers
+    ? workers
+        .filter((w) => !w.off && (w.state === 'online' || w.state === 'draining'))
+        .reduce((n, w) => n + w.slots, 0)
+    : deps.queue.limits.maxRuns;
+  return { busy: count('running'), slots, queued: count('queued') };
 }

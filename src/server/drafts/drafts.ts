@@ -178,12 +178,42 @@ export interface DraftSummary {
   changes: (EditChange & { by: string[] })[];
   wires: number;
   /**
+   * AFS-359 R1E4-5: of `wires`, the pairs that are one wire sent elsewhere (removed and added from
+   * the same port): a rewire is one change, not "2 wires".
+   */
+  rewired?: number;
+  /** AFS-359 R1E4-5: who changed the wires. */
+  wiresBy?: string[];
+  /**
    * AFS-209: steps standing somewhere else than at the commit (a move is no change of a step's
    * fields), with who moved them, the most first.
    */
   moves?: { steps: number; by: string[] };
   /** AFS-209: the files Save adds with the flow (a sample's roles), by path. */
   files?: string[];
+}
+
+/**
+ * AFS-359 R1E4-5: how many wire changes pair up as one wire sent elsewhere: a port whose wire was
+ * removed and that has a new one.
+ */
+export function rewiredPairs(
+  wires: readonly {
+    kind: 'added' | 'removed';
+    level: string;
+    from: { node: string; port: string };
+  }[],
+): number {
+  const ports = new Map<string, { added: number; removed: number }>();
+  for (const w of wires) {
+    const key = `${w.level} ${w.from.node} ${w.from.port}`;
+    const n = ports.get(key) ?? { added: 0, removed: 0 };
+    n[w.kind] += 1;
+    ports.set(key, n);
+  }
+  let pairs = 0;
+  for (const n of ports.values()) pairs += Math.min(n.added, n.removed);
+  return pairs;
 }
 
 type At = { x: number; y: number } | undefined;
@@ -1091,6 +1121,7 @@ export class Drafts {
       .execute();
     const who = new Map<string, Set<string>>();
     const flowBy = new Set<string>();
+    const wiresBy = new Set<string>();
     // AFS-209: the steps that stand elsewhere now, and which of them each person moved.
     const moved = new Set(await movedSteps(a, b));
     const movers = new Map<string, Set<string>>();
@@ -1107,6 +1138,7 @@ export class Drafts {
         who.set(c.id, set);
       }
       if (d.flow.length || d.wires.length) flowBy.add(e.name);
+      if (d.wires.length) wiresBy.add(e.name);
     }
     const anyone = [...new Set(edits.map((e) => e.name))];
     const by = (place?: string) => {
@@ -1139,10 +1171,13 @@ export class Drafts {
           by: [...movers].sort((p, q) => q[1].size - p[1].size).map(([name]) => name),
         }
       : undefined;
+    const rewired = rewiredPairs(diff.wires);
     return {
       changed: true,
       changes,
       wires: diff.wires.length,
+      ...(rewired ? { rewired } : {}),
+      ...(diff.wires.length ? { wiresBy: wiresBy.size ? [...wiresBy] : anyone } : {}),
       ...(moves ? { moves } : {}),
       ...withFiles,
     };

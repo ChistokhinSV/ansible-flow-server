@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
 import {
+  groupsToOpen,
   heldWords,
   iniFile,
   messageFrom,
@@ -547,5 +548,30 @@ describe('the inventory change set (AFS-302)', () => {
     fireEvent.click(within(details).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(document.activeElement).toBe(details));
     expect(usedByWords(['a', 'b', 'c', 'd'])).toBe('used by a, b and 2 more');
+  });
+});
+
+// AFS-357 R1E2-5: a host added into a folded group is shown: its groups unfold, up to `all`.
+describe('the tree after Add host', () => {
+  it('unfolds the groups a host or group added is in', () => {
+    const model = {
+      hosts: [{ name: 'fw-01', written: true, groups: ['edge'] }],
+      groups: [
+        { name: 'all', parents: [] },
+        { name: 'branches', parents: ['all'] },
+        { name: 'edge', parents: ['branches'] },
+      ],
+    } as unknown as Parameters<typeof groupsToOpen>[0];
+    expect(groupsToOpen(model, { kind: 'host', name: 'fw-01' }).sort()).toEqual([
+      'all',
+      'branches',
+      'edge',
+    ]);
+    expect(groupsToOpen(model, { kind: 'group', name: 'edge' }).sort()).toEqual([
+      'all',
+      'branches',
+    ]);
+    // Not in the preview yet: nothing to unfold.
+    expect(groupsToOpen(model, { kind: 'host', name: 'sw-edge-01' })).toEqual([]);
   });
 });

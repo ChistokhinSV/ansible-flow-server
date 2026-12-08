@@ -58,6 +58,14 @@ const VIEW: SettingsView = {
       running: 'PostgreSQL at db.example.com',
     }),
     setting({
+      name: 'AFS_MASTER_KEY_FILE',
+      label: 'Master key file',
+      group: 'Storage and database',
+      kind: 'environment',
+      type: 'text',
+      defaultWords: 'master.key in the data folder',
+    }),
+    setting({
       name: 'AFS_METRICS_TOKEN',
       label: 'Metrics token',
       group: 'Logs and metrics',
@@ -112,7 +120,7 @@ describe('Settings', () => {
     expect(timeout.textContent).toContain('set by AFS_RUN_TIMEOUT_MINUTES in the environment');
     const port = row('AFS_PORT');
     expect(port.textContent).toMatch(/Running: 8443 · Saved: 9443.*applies at the next start/);
-    expect(within(port).getByRole('button', { name: 'Discard' })).toBeTruthy();
+    expect(within(port).getByRole('button', { name: 'Discard Listen port' })).toBeTruthy();
     expect(row('AFS_DATABASE_URL').textContent).toContain('PostgreSQL at db.example.com');
     expect(row('AFS_DATABASE_URL').textContent).toContain('environment only');
     expect(row('AFS_METRICS_TOKEN').textContent).toContain('set');
@@ -142,7 +150,7 @@ describe('Settings', () => {
     render(<App />);
     const step = await screen.findByRole('spinbutton', { name: 'Step timeout' });
     fireEvent.change(step, { target: { value: '5000' } });
-    fireEvent.click(within(row('AFS_PORT')).getByRole('button', { name: 'Discard' }));
+    fireEvent.click(within(row('AFS_PORT')).getByRole('button', { name: 'Discard Listen port' }));
     const bar = screen.getByRole('region', { name: 'Unsaved settings' });
     expect(bar.textContent).toContain('2 changes');
     expect(bar.textContent).toContain('Step timeout 60 → 5000');
@@ -163,6 +171,35 @@ describe('Settings', () => {
       expect(screen.queryByRole('region', { name: 'Unsaved settings' })).toBeNull(),
     );
     expect(screen.getByText('Saved 2 changes.')).toBeTruthy();
+  });
+
+  it('names each row button by its setting, keeps the focus off the body, and marks the row a link led to (AFS-360)', async () => {
+    window.history.replaceState(null, '', '/admin/settings#AFS_DATABASE_URL');
+    render(<App />);
+    await waitFor(() => expect(row('AFS_DATABASE_URL')?.className).toContain('setting-landed'));
+    // A setting with no field takes the focus itself.
+    expect(document.activeElement).toBe(row('AFS_DATABASE_URL'));
+    // Unset, the server uses its default: said so, not "not set".
+    expect(row('AFS_MASTER_KEY_FILE').textContent).toContain(
+      'default (master.key in the data folder)',
+    );
+    const step = screen.getByRole('spinbutton', { name: 'Step timeout' });
+    step.focus();
+    fireEvent.change(step, { target: { value: '90' } });
+    const undo = within(row('AFS_RUN_STEP_TIMEOUT_MINUTES')).getByRole('button', {
+      name: 'Undo Step timeout',
+    });
+    undo.focus();
+    fireEvent.click(undo);
+    await waitFor(() => expect(document.activeElement).toBe(step));
+    fireEvent.change(step, { target: { value: '90' } });
+    const discard = within(screen.getByRole('region', { name: 'Unsaved settings' })).getByRole(
+      'button',
+      { name: 'Discard' },
+    );
+    discard.focus();
+    fireEvent.click(discard);
+    await waitFor(() => expect(document.activeElement).toBe(step));
   });
 
   it('a new port says where the server answers after the restart', async () => {

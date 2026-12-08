@@ -55,12 +55,14 @@ const ENDED: Record<string, string> = {
  * names a step inside a subflow as "Pre-checks › Read device status"), or the step running now.
  */
 export function stepLine(
-  run: Pick<Run, 'pausedBefore'> & Partial<Pick<Run, 'state'>>,
+  run: Pick<Run, 'pausedBefore'> & Partial<Pick<Run, 'state' | 'waits'>>,
   step: ShownStep | undefined,
   nowMs: number,
 ): string {
   // AFS-288: a run that ended says so; its last view still names the step that was running.
   if (run.state && !GOING.includes(run.state)) return ENDED[run.state] ?? 'The run ended';
+  // AFS-358 (R1E3-2): a queued run runs no step yet: it waits for a worker, and says why.
+  if (run.state === 'queued') return queuedLine(run.waits, nowMs);
   const pause = step?.paused;
   if (pause)
     return `Paused before ${run.pausedBefore || stepName(pause.play) || 'the next step'} · ${hostsOf(
@@ -70,6 +72,25 @@ export function stepLine(
   if (run.pausedBefore && !step) return `Paused before ${run.pausedBefore}`;
   if (step?.running) return `Running ${stepName(step.running.play)}…`;
   return step?.every === false ? 'Running on to the next pause point…' : 'Running a step…';
+}
+
+/** "3 min", "40 s", "2 h": how long something has waited. */
+export function waitedFor(since: string, nowMs: number): string {
+  const s = Math.max(0, Math.round((nowMs - Date.parse(since)) / 1000));
+  if (!Number.isFinite(s)) return '';
+  return s < 120
+    ? `${s} s`
+    : s < 2 * 3600
+      ? `${Math.round(s / 60)} min`
+      : `${Math.round(s / 3600)} h`;
+}
+
+/** A queued run's line: it waits for a worker, since when and why (the queue's words). */
+export function queuedLine(waits: Run['waits'], nowMs: number): string {
+  if (!waits) return 'Waiting in the queue for a worker';
+  const reason = waits.reason.replaceAll('`', '');
+  const ago = waitedFor(waits.since, nowMs);
+  return `Waiting in the queue for a worker${ago ? ` for ${ago}` : ''}: ${reason}`;
 }
 
 /** AFS-205: the command a key gives the run (F10 Step, F8 Continue or Pause); none for others. */

@@ -22,7 +22,8 @@ simulation's (**simulated only**), else **not checked**.
 
 - **The flow's page** says the verdict at the commit the canvas shows, on the line under the title:
   **Scenarios** `1 of 5 failed`. Click it (or open the flow's address with `?scenarios=1`) for the
-  **Scenarios** panel above the canvas:
+  **Scenarios** panel above the canvas. The line, the panel and the canvas say the same verdict:
+  after a save, the line reads the new commit again until its check shows.
   - **Commits on main**: the branch's commits that changed the flow or its scenarios, newest first,
     each with its verdict: **passed 5 of 5**, **1 of 5 failed**, **simulated only**, **not
     checked**, **being checked**, or **same as 4c5d6e7** when nothing the scenarios depend on
@@ -34,18 +35,28 @@ simulation's (**simulated only**), else **not checked**.
     canvas as a run.
   - **Run scenarios** checks the commit picked now. Only who may launch the flow (`operator` on it,
     or `rw`) sees it. Each scenario's result comes as it ends; the panel reads them as they come.
-  - A flow without scenarios tells who may edit it (`rw`): "No scenarios yet: add them in VS Code or
-    ask an agent with flow_scenarios". Others see no Scenarios on a flow that has none.
+    When nothing the scenarios depend on changed since a check, the verdict holds at once, and the
+    page says so.
+  - The panel sizes itself to its own width: beside the menu on a laptop the commits go above the
+    scenarios. On a phone it is part of the page, which scrolls, not a box of its own.
+  - A flow without scenarios shows **Scenarios** `none yet` to who may edit it (`rw`), and its panel
+    says "No scenarios yet: add them in VS Code or ask an agent with flow_scenarios", with no list
+    of commits and no **Run scenarios**. Others see no Scenarios on a flow that has none.
 - **The canvas's Scenarios panel** (the top bar's Scenarios chip) shows the same verdicts, read
   only: what each scenario plants, where each host must end and its latest result, labelled "at
   a1b2c3d, Ansible". Its **Verify All in Ansible** and each scenario's **Verify in Ansible** ask the
-  server for a check of the commit shown (all of the flow's scenarios are checked).
+  server for a check of the commit shown (all of the flow's scenarios are checked); they are shown
+  only to who may check them.
+- **Editing a flow** (its draft), the canvas's Scenarios panel stays read only: each host's end is
+  simulated on the draft as it is edited, beside the verdicts at the commit the draft began at. A
+  draft is not verified: it is checked once saved.
 - **The project's History** marks each commit with the verdict of each flow checked there:
   "Hello, Ansible: passed 2 of 2".
 - **The launch form** says the verdict of the commit it will run in **What will run**: "Scenarios at
   a1b2c3d: passed 5 of 5", a link to the flow's Scenarios panel. A configuration that needs passing
-  scenarios says when real runs are refused, with **Run scenarios** for who may launch. A refused
-  launch says why, with **Run scenarios** and **The flow's scenarios**.
+  scenarios says when real runs are refused, with **Run scenarios** for who may launch; once pressed
+  it says what came of it there, and the verdict when the check in Ansible ends. A refused launch
+  says why, with **Run scenarios** and **The flow's scenarios**.
 
 ## When scenarios are checked
 
@@ -58,7 +69,10 @@ simulation's (**simulated only**), else **not checked**.
 
 A commit that changed nothing the scenarios read (a README, another flow, a step's message) gets
 the verdict of the commit before it at once, "same as" that commit: the server compares the flow's
-wiring, the scenarios file and the image, not the commit. One check of a project runs at a time;
+wiring, the scenarios file and the image, not the commit. Only a check of a commit in the checked
+commit's own history counts, and only the newest one there: a check of another branch is never
+reused, and when the scenarios changed after it (even if they were put back since), they are
+checked again. One check of a project runs at a time;
 a newer commit's check replaces an older one that still waits.
 
 A check that loses its worker is given to a worker again, up to three times in all. A check that
@@ -72,10 +86,12 @@ They need no inventory, no credential and no access to devices: a small worker i
 them all.
 
 The image a flow's scenarios run in is the one of the flow's newest launch configuration, else the
-workspace's only [environment](environments.md), else the server's default image.
+workspace's only [environment](environments.md) (also when that configuration names no image), else
+the server's default image.
 
-Check jobs are not runs: they have no run number and are left out of Runs, the inbox and the
-notifications of runs.
+Check jobs are not runs: they have no run number and are left out of Runs, a flow's last run, the
+inbox and the notifications of runs; a worker's Recent jobs mark them as scenario checks. A
+project's first run is #1, also after checks.
 
 ## Real runs need passing scenarios
 
@@ -87,6 +103,8 @@ never held back.
 - A launch by hand, through an action, an agent (MCP) or the Ansible collection is answered `409`
   with `error: scenarios_not_passed` and why: "Scenarios of Hello, Ansible at 1a2b3c4: simulated
   only: 2 of 2 passed, not passed in Ansible". The audit log records it as a refused launch.
+- In the launch form, a real launch whose scenarios have not passed is refused at the scenarios
+  line before it is sent; a check run can still be launched.
 - A schedule's fire is refused and recorded on the schedule, and its owner is told (the
   `schedule.refused` [notification](notifications.md)).
 

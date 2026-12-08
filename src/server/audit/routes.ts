@@ -847,7 +847,9 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
       const channel = (request.body as { channel?: unknown } | undefined)?.channel;
       if (channel === 'email' || channel === 'webhook') detail.channel = channel;
     }
-    if (spec.self)
+    // AFS-352: only the git push names its project from the path; other routes that record
+    // their own entries keep the object found above (a refused worker drain names the worker).
+    if (spec.action === 'git.push')
       object = {
         type: 'project',
         name: `${params.workspace}/${params.repo?.replace(/\.git$/, '')}`,

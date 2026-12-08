@@ -40,7 +40,9 @@ You need **Edit** (`rw`) access on the workspace or on the flow (administrators 
 4. **Handle failures**: each step has `ok_hosts` and `failed_hosts` ports. An unwired `failed_hosts`
    port highlights in amber and offers one-click failure patterns above the canvas (**Exclude and
    Report**, **Rollback**, **Notify On-Call and Stop**, or **Accept with Reason…**).
-5. **Save**: press **Save** (`Ctrl+S` / `Cmd+S`), review the generated commit message, and confirm.
+5. **Save**: press **Save** (`Ctrl+S` / `Cmd+S`), review what the draft changes and the generated
+   commit message, and confirm. A wire sent to another step is one change ("sent 1 wire
+   elsewhere"); who changed each thing is named when someone else edited the draft too.
    To run the flow, see [Run playbooks](runs.md).
 
 ## Shared drafts
@@ -61,6 +63,12 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   unsaved edits it holds, and anyone with Edit access can **Discard the draft** there without
   opening it. **Discard** drops unsaved edits, with **Bring back** available for 15 minutes.
 - **Runs use the branch, not the draft**: save your draft before launching a run.
+- **Repository files**: a step bound to a script or a file (`copy`'s `src`, say) that is not in the
+  repository gets a warning on the canvas while you edit, as in VS Code: check runs and scenarios
+  skip scripts, so nothing else says it before a real run.
+- **Scenarios** stay read only in a draft: the canvas's Scenarios panel simulates each host's end on
+  the draft as it is edited, beside the verdicts at the commit the draft began at
+  ([Scenario tests](scenarios.md)).
 
 ## Inspect variables and changes
 

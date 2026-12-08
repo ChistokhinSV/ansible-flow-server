@@ -112,6 +112,8 @@ export interface AppDeps {
   /** The server certificate's store, for the certificate page and API (AFS-54). */
   certificate?: CertificateDeps;
   publicUrl?: string;
+  /** AFS-348: the address runs call the server at (AFS_RUN_URL), when it is not the public one. */
+  runUrl?: string;
   /** AFS-26: a dev run's bundle at most this many bytes, kept this many hours. */
   dev?: { maxBytes: number; keepHours: number };
   /** AFS-67: reads a launch's inventory in its image (the executor's probes). */
@@ -451,6 +453,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       }),
     ...(deps.workerJobs ? { jobs: deps.workerJobs } : {}),
     ...(deps.runs ? { queue: deps.runs } : {}),
+    // Read when asked: both are settings that change without a restart.
+    address: () => ({ publicUrl: deps.publicUrl, runUrl: deps.runUrl }),
   });
 
   app.get('/healthz', async () => ({ status: 'ok' }));

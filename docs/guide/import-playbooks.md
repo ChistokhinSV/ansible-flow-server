@@ -30,7 +30,8 @@ filter/lookup/action plugins.
 
 The shortest way from a playbook to a run: on the project's **Files** tab, open the playbook and
 press **Make a flow and check it** (an empty project's **Overview** offers it for each of its
-playbooks too). It needs rw on the workspace.
+playbooks too, and a playbook just saved on the Files tab has it at once). It needs rw on the
+workspace.
 
 A sheet asks only what it cannot guess:
 
@@ -120,8 +121,11 @@ four steps:
      server's schedules cannot say ("every second Tuesday") is not imported, and is listed.
    - **Into a new branch**: `awx-import-<date>` (`awx-import-<date>-2` and on when that branch
      exists), made from the project's branch. You can change its name; it is never the project's
-     branch, and a name that is a branch already, or one git does not allow (`bad name..`), is
-     said under the field before **Import**.
+     branch, and a name that is a branch already, one git does not allow (`bad name..`), or none,
+     is said under the field before **Import**.
+   - **Not one to one**: what the import cannot copy as it is. A sentence shared by several steps
+     (one playbook missing from the repository) is said once, naming the steps; notes about the
+     template itself (a secret imported by name) come first.
 4. **Result**: the branch and its one commit (you are its author; the message lists each template
    with its AWX id and flow file), the flows, the launch configurations (pointing at the branch) and
    the schedules, what is left to do (credentials to add, steps that are drafts, schedules turned

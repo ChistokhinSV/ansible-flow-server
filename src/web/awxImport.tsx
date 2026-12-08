@@ -112,6 +112,32 @@ const KIND_WORDS: Record<string, string> = {
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** "every day at 02:00, Europe/Berlin", as the server will run it. */
+/**
+ * AFS-357 R1E2-7: an import's notes, a sentence once: the steps that share one (“"backup": the
+ * playbook … is not in this repository …”, for each step of a workflow) are named together in it,
+ * and the notes about the template itself (a secret imported by name) come first, not under them.
+ */
+export function notesOnce(notes: readonly string[]): string[] {
+  const own: string[] = [];
+  const shared = new Map<string, string[]>();
+  for (const note of notes) {
+    const m = /^"([^"]+)": (.+)$/s.exec(note);
+    if (!m) {
+      if (!own.includes(note)) own.push(note);
+      continue;
+    }
+    const [, step, rest] = m as unknown as [string, string, string];
+    const steps = shared.get(rest) ?? [];
+    if (!steps.includes(step)) steps.push(step);
+    shared.set(rest, steps);
+  }
+  const quoted = (names: string[]) => {
+    const q = names.map((n) => `"${n}"`);
+    return q.length > 1 ? `${q.slice(0, -1).join(', ')} and ${q.at(-1)}` : (q[0] ?? '');
+  };
+  return [...own, ...[...shared].map(([rest, steps]) => `${quoted(steps)}: ${rest}`)];
+}
+
 export function scheduleWords(s: PreviewItem['schedules'][number]): string {
   if (s.unsupported) return s.unsupported;
   if (s.onceAt)
@@ -277,7 +303,8 @@ export function AwxImportPage({
   ).data;
   const branchTaken = !!branches?.includes(branch.trim());
   // AFS-313: a name git would refuse is said under the field, before Import.
-  const branchBad = branch.trim() ? refProblem(branch.trim()) : undefined;
+  // AFS-357 R1E2-8: an empty name is said too (Import only went grey).
+  const branchBad = branch.trim() ? refProblem(branch.trim()) : 'Name the new branch';
   const unpicked = preview
     ? unpickedInventories(preview.items, inventories, repo)
     : { awx: [], pickable: false };
@@ -891,7 +918,7 @@ export function AwxImportPage({
               <div className="notice warn awx-notes">
                 <p>Not one to one:</p>
                 <ul>
-                  {item.notes.map((n) => (
+                  {notesOnce(item.notes).map((n) => (
                     <li key={n}>{n}</li>
                   ))}
                 </ul>

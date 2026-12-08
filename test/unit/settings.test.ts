@@ -121,6 +121,32 @@ describe('ServerSettings', () => {
     expect((await start()).config.runsKeepDays).toBe(30);
   });
 
+  it('refuses a last resort on the built-in worker while it is off (AFS-346)', async () => {
+    const settings = await start();
+    // Off with the default last resort (the built-in worker): refused at the switch.
+    const off = await settings.change({ AFS_BUILTIN_WORKER: 'off' }, DANA);
+    expect(off).toMatchObject({
+      ok: false,
+      status: 422,
+      problems: [{ field: 'AFS_BUILTIN_WORKER' }],
+    });
+    // Off with another last resort in the same save: fine; naming it again is refused.
+    expect(
+      (await settings.change({ AFS_BUILTIN_WORKER: 'off', AFS_LAST_RESORT: 'none' }, DANA)).ok,
+    ).toBe(true);
+    const back = await settings.change({ AFS_LAST_RESORT: 'worker:server' }, DANA);
+    expect(back).toMatchObject({
+      ok: false,
+      status: 422,
+      problems: [{ field: 'AFS_LAST_RESORT' }],
+    });
+    expect(settings.config.lastResort).toBe('none');
+    // On again, it may be the last resort.
+    expect(
+      (await settings.change({ AFS_BUILTIN_WORKER: null, AFS_LAST_RESORT: null }, DANA)).ok,
+    ).toBe(true);
+  });
+
   it('every setting that changes at once changes the config in use', async () => {
     const settings = await start();
     const other: Record<string, string> = {
@@ -385,6 +411,8 @@ describe('the settings over HTTP and at start', () => {
     try {
       expect((await ask(reader)).status).toBe(403);
       expect((await ask(reader, 'PATCH', { values: { AFS_MAX_RUNS: '2' } })).status).toBe(403);
+      // AFS-355: a refusal is sent once; the handler must not answer again after the guard.
+      expect(lines.join('|')).not.toMatch(/already sent|HEADERS_SENT/);
       const view = (await (await ask(admin)).json()) as SettingsView;
       expect(find(view, 'AFS_RUN_TIMEOUT_MINUTES')).toMatchObject({ fixed: true, running: '120' });
 
@@ -426,6 +454,29 @@ describe('the settings over HTTP and at start', () => {
       const entries = ((await audit.json()) as { entries: { detail?: object }[] }).entries;
       expect(entries).toHaveLength(3);
       expect(JSON.stringify(entries)).not.toContain(token);
+
+      // AFS-345: null over HTTP is a reset, not an empty value set here (the body is coerced).
+      const reset = await ask(admin, 'PATCH', {
+        values: { AFS_LOG_LEVEL: null, AFS_METRICS_TOKEN: null },
+      });
+      expect(reset.status, await reset.clone().text()).toBe(200);
+      const after = (await reset.json()) as SettingsView;
+      expect(find(after, 'AFS_LOG_LEVEL')).toMatchObject({ source: 'default' });
+      expect(find(after, 'AFS_METRICS_TOKEN')).toMatchObject({ running: 'not set' });
+      const resets = await fetch(
+        `${server.url}/api/v1/audit?action=server.setting-change&result=ok`,
+        { headers: { authorization: `Bearer ${admin}` } },
+      );
+      const newest = ((await resets.json()) as { entries: { detail?: object }[] }).entries;
+      expect(newest.map((e) => e.detail)).toContainEqual(
+        expect.objectContaining({ setting: 'AFS_LOG_LEVEL', old: 'warn', new: 'default' }),
+      );
+      // A blank value is a reset too.
+      const blank = await ask(admin, 'PATCH', { values: { AFS_RUN_STEP_TIMEOUT_MINUTES: ' ' } });
+      expect(blank.status).toBe(200);
+      expect(
+        find((await blank.json()) as SettingsView, 'AFS_RUN_STEP_TIMEOUT_MINUTES'),
+      ).toMatchObject({ source: 'default' });
     } finally {
       await server.stop('test');
     }

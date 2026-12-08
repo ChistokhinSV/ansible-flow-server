@@ -121,15 +121,24 @@ const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
  *
  * A host in the step the run was in that has not left it is "in" it, also when its batch had not
  * begun there: the events say results, not where Ansible was about to go, so the safe word is used.
+ *
+ * `stopped`: the run did not go to its end (it was lost, or its late report says it stopped). A
+ * summary of such a run may name no running step (a stopped run's last view); the step it was in
+ * is then the last one that began (AFS-349: a host stopped in it was read as finished).
  */
 export function hostPlaces(
   summary: SummaryOfPlaces | undefined,
   titles: ReadonlyMap<string, string>,
   named: readonly string[] = [],
+  stopped = false,
 ): LostReport {
   const s = summary ?? {};
   const hosts = [...(s.hosts ?? [])];
-  const running = s.running && titles.has(s.running) ? s.running : undefined;
+  const began = Object.keys(s.timings ?? {}).filter((n) => titles.has(n));
+  const lastBegun = began.sort(
+    (a, b) => (s.timings?.[b]?.start ?? 0) - (s.timings?.[a]?.start ?? 0),
+  )[0];
+  const running = s.running && titles.has(s.running) ? s.running : stopped ? lastBegun : undefined;
   const left = (node: string, host: string) =>
     [s.nodes?.[node], s.exits?.[node]]
       .flatMap((ports) => Object.values(ports ?? {}))

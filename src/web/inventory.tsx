@@ -23,6 +23,7 @@ import {
   type ReactNode,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type { FileDiff, InventoryView } from '../server/inventory/inventory';
@@ -138,7 +139,7 @@ export function valueText(v: ModelVar): string {
   return typeof v.value === 'string' ? v.value : JSON.stringify(v.value);
 }
 
-type Picked = { kind: 'host' | 'group'; name: string } | { kind: 'range'; name: string };
+export type Picked = { kind: 'host' | 'group'; name: string } | { kind: 'range'; name: string };
 
 /** A form open in the detail pane or the head. */
 type Form =
@@ -256,6 +257,7 @@ export function InventoryPage({
   // page's body.
   // The details show it once the server's preview has it: focus waits for that.
   const [focusAdded, setFocusAdded] = useState<string>();
+  const [added, setAdded] = useState<Picked>();
   useEffect(() => {
     if (!focusAdded) return;
     const title = document.querySelector<HTMLElement>('.inv-detail .inv-title');
@@ -512,7 +514,9 @@ export function InventoryPage({
               onAdd={(op, name) => {
                 add(op);
                 setForm(undefined);
-                setPicked({ kind: form.kind === 'add-host' ? 'host' : 'group', name });
+                const what: Picked = { kind: form.kind === 'add-host' ? 'host' : 'group', name };
+                setPicked(what);
+                setAdded(what);
                 setFocusAdded(name);
               }}
             />
@@ -540,6 +544,7 @@ export function InventoryPage({
                 filter={filter}
                 picked={picked}
                 touched={touched}
+                {...(added ? { added } : {})}
                 onPick={(p) => {
                   setPicked(p);
                   setForm((f) =>
@@ -810,12 +815,39 @@ export function treeKey(e: KeyboardEvent<HTMLElement>): void {
   e.preventDefault();
 }
 
+/**
+ * AFS-357 R1E2-5: the groups to unfold for a host or group to show in the tree: the groups it is
+ * in, and theirs, up to `all`.
+ */
+export function groupsToOpen(
+  model: Pick<InventoryModel, 'hosts' | 'groups'>,
+  added: Picked,
+): string[] {
+  const parents = new Map(model.groups.map((g) => [g.name, g.parents]));
+  const start =
+    added.kind === 'host'
+      ? (model.hosts.find((h) => h.name === added.name)?.groups ?? [])
+      : (parents.get(added.name) ?? []);
+  const out = new Set<string>();
+  const queue = [...start];
+  while (queue.length) {
+    const g = queue.shift() as string;
+    if (out.has(g)) continue;
+    out.add(g);
+    queue.push(...(parents.get(g) ?? []));
+  }
+  // A group's parents are linked to `all` (the tree's root) only through `all` itself.
+  if (out.size) out.add('all');
+  return [...out];
+}
+
 function Tree({
   model,
   baseModel,
   filter,
   picked,
   touched,
+  added,
   onPick,
 }: {
   model: InventoryModel;
@@ -823,6 +855,8 @@ function Tree({
   filter: string;
   picked: Picked | undefined;
   touched: Set<string>;
+  /** AFS-357 R1E2-5: what Add host or Add group just added: shown, its groups unfolded. */
+  added?: Picked;
   onPick(p: Picked): void;
 }) {
   const groups = useMemo(() => new Map(model.groups.map((g) => [g.name, g])), [model]);
@@ -845,6 +879,15 @@ function Tree({
   const [open, setOpen] = useState<Set<string>>(
     () => new Set(['all', ...(total <= 100 ? (groups.get('all')?.children ?? []) : [])]),
   );
+  // Once the preview has it: before that the model does not know its groups.
+  const revealed = useRef<Picked | undefined>(undefined);
+  useEffect(() => {
+    if (!added || revealed.current === added) return;
+    const groups = groupsToOpen(model, added);
+    if (!groups.length) return;
+    revealed.current = added;
+    setOpen((o) => (groups.every((g) => o.has(g)) ? o : new Set([...o, ...groups])));
+  }, [added, model]);
   const toggle = (name: string) =>
     setOpen((o) => {
       const next = new Set(o);

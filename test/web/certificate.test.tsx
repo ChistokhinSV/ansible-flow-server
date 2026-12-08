@@ -232,3 +232,76 @@ describe('the Server certificate page', () => {
     expect(asked.some((a) => a.key.startsWith('GET /admin/certificate'))).toBe(false);
   });
 });
+
+describe('workers that pin the certificate (AFS-351)', () => {
+  it('New self-signed and the install forms name them, the ones not calling in apart', async () => {
+    const remote = (name: string, state: string) => ({
+      id: name,
+      name,
+      state,
+      builtIn: false,
+      draining: false,
+      tags: [],
+      allWorkspaces: true,
+      workspaces: [],
+      slots: 2,
+      used: 0,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /workspaces': () => ({ body: [] }),
+      'GET /admin/certificate': () => ({
+        body: {
+          tls: 'on',
+          defaultNames: ['flows.example.net'],
+          current: { source: 'self-signed', info: info(300) },
+        },
+      }),
+      'GET /admin/certificate/history': () => ({ body: [] }),
+      'GET /admin/workers': () => ({
+        body: [
+          { ...remote('server', 'online'), builtIn: true },
+          remote('fw-01', 'online'),
+          remote('sw-edge-01', 'offline'),
+          remote('dmz-1', 'revoked'),
+        ],
+      }),
+    };
+    window.history.replaceState(null, '', '/admin/certificate');
+    render(<App />);
+    const note = await vi.waitFor(() => {
+      const found = document.querySelector('[data-pinned-workers]');
+      expect(found).toBeTruthy();
+      return found as HTMLElement;
+    });
+    expect(note.textContent).toContain('learn the new one from their next heartbeat: fw-01.');
+    expect(note.textContent).toContain('Not calling in now: sw-edge-01.');
+    expect(note.textContent).not.toContain('dmz-1');
+    expect(note.textContent).not.toContain('server');
+    let question = '';
+    vi.stubGlobal('confirm', (q: string) => {
+      question = q;
+      return false;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'New self-signed' }));
+    await vi.waitFor(() => expect(question).toContain('fw-01'));
+    expect(question).toContain('sw-edge-01');
+    expect(sent('POST /admin/certificate/self-signed')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('radio', { name: 'Install a PFX file' }));
+    expect(
+      within(screen.getByRole('region', { name: 'Install a PFX file' })).getByText(/sw-edge-01/),
+    ).toBeTruthy();
+  });
+});
+
+describe('IPv6 names (AFS-360)', () => {
+  it('are said short', async () => {
+    const { shortIp } = await import('../../src/web/certificate');
+    expect(shortIp('0:0:0:0:0:0:0:1')).toBe('::1');
+    expect(shortIp('2001:db8:0:0:0:0:0:10')).toBe('2001:db8::10');
+    expect(shortIp('0:0:0:0:0:0:0:0')).toBe('::');
+    expect(shortIp('flows.example.com')).toBe('flows.example.com');
+    expect(shortIp('192.0.2.10')).toBe('192.0.2.10');
+  });
+});

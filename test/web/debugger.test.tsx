@@ -4,6 +4,7 @@
 // read-only for others watching.
 import type { InspectAnswer, StepPause } from '@ansible-flow/core/run/step';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Run } from '../../src/web/api';
 import {
@@ -14,6 +15,7 @@ import {
   firstHost,
   hostOrder,
   keptHosts,
+  PointsView,
   reasonLine,
   shownValue,
   stoppedLine,
@@ -317,10 +319,17 @@ describe('the panel', () => {
     fireEvent.submit(screen.getByLabelText('Expression to watch'));
     await waitFor(() => expect(asked.at(-1)).toEqual({ op: 'watch', exprs: ['vlan_id'] }));
     fireEvent.click(await screen.findByRole('button', { name: 'Compare vlan_id across hosts' }));
-    const table = await screen.findByRole('table');
+    const table = await screen.findByRole('table', { name: 'vlan_id on each host' });
+    // AFS-359: its columns are named for screen readers.
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent),
+    ).toEqual(['Value', 'Hosts']);
     expect(
       within(table)
         .getAllByRole('row')
+        .slice(1)
         .map((r) => r.textContent),
     ).toEqual(['200edge-01, edge-03, core-01, core-02, lb-01', '210edge-02']);
     // Evaluate with Ctrl+Enter; a refusal says why.
@@ -870,5 +879,38 @@ describe('AFS-258: round 2', () => {
         b.getAttribute('data-step-command'),
       ),
     ).toEqual(['continue', 'step', 'retry', 'stop']);
+  });
+});
+
+const POINT_NAMES = new Map([
+  ['n1', 'Pre-checks'],
+  ['n2', 'Push'],
+  ['n3', 'Verify'],
+]);
+
+function Points() {
+  const [points, setPoints] = useState<string[]>(['n1', 'n2', 'n3']);
+  return (
+    <PointsView
+      points={points}
+      failures={undefined}
+      names={POINT_NAMES}
+      onChange={(next) => setPoints(next.map((p) => (typeof p === 'string' ? p : p.node)))}
+      onReveal={() => undefined}
+    />
+  );
+}
+
+describe('the Pause points view (AFS-359)', () => {
+  it('keeps a point turned off in its place, and back on there too', () => {
+    render(<Points />);
+    const order = () => [...document.querySelectorAll('.wb-point-name')].map((b) => b.textContent);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pause at Pre-checks' }));
+    expect(order()).toEqual(['Pre-checks', 'Push', 'Verify']);
+    expect(
+      (screen.getByRole('checkbox', { name: 'Pause at Pre-checks' }) as HTMLInputElement).checked,
+    ).toBe(false);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pause at Pre-checks' }));
+    expect(order()).toEqual(['Pre-checks', 'Push', 'Verify']);
   });
 });

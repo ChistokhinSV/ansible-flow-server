@@ -6,6 +6,7 @@ import {
   inventoryChoices,
   inventoryValue,
   inventoryWait,
+  notesOnce,
   scheduleWords,
   unpickedInventories,
 } from '../../src/web/awxImport';
@@ -83,5 +84,27 @@ describe('AWX import words', () => {
     expect(scheduleWords({ ...base, unsupported: 'cron cannot say BYSETPOS' })).toBe(
       'cron cannot say BYSETPOS',
     );
+  });
+});
+
+// AFS-357 R1E2-7: one sentence per missing playbook, the steps it is about named together; the
+// template's own notes (a secret imported by name) first.
+describe("an import's notes", () => {
+  it('say a shared sentence once, naming its steps', () => {
+    const missing =
+      'flows/edge/site.yml (project Edge) is not in this repository: draft; import again to get its steps.';
+    expect(
+      notesOnce([
+        `"precheck": ${missing}`,
+        `"backup": ${missing}`,
+        '"report": hello.yml (project Demo) is not in this repository.',
+        `"rollback": ${missing}`,
+        'Imported by name only (encrypted or secret-looking): lab_enable_password',
+      ]),
+    ).toEqual([
+      'Imported by name only (encrypted or secret-looking): lab_enable_password',
+      `"precheck", "backup" and "rollback": ${missing}`,
+      '"report": hello.yml (project Demo) is not in this repository.',
+    ]);
   });
 });

@@ -40,7 +40,7 @@ export async function lostReportOf(
     | { summary?: SummaryOfPlaces }
     | undefined;
   const titles = titlesOf(await eventsOf(queue, run.id));
-  return hostPlaces(view?.summary, titles, run.hostLimit?.hosts ?? []);
+  return hostPlaces(view?.summary, titles, run.hostLimit?.hosts ?? [], true);
 }
 
 export function registerContact(

@@ -15,7 +15,7 @@ export function registerSettings(app: FastifyInstance, settings: ServerSettings 
     reply.code(503).send({ error: 'unavailable', message: 'The server settings are not loaded' });
 
   app.get('/api/v1/admin/settings', async (request, reply) => {
-    if (!administrator(request, reply)) return;
+    if (!administrator(request, reply)) return reply;
     if (!settings) return unavailable(reply);
     return settings.view();
   });
@@ -34,9 +34,11 @@ export function registerSettings(app: FastifyInstance, settings: ServerSettings 
               minProperties: 1,
               maxProperties: 100,
               additionalProperties: {
+                // AFS-345: null first, as a const: Fastify's Ajv coerces types, and a string
+                // branch tried first turned a reset (null) into an empty value set here.
                 anyOf: [
+                  { const: null },
                   { type: 'string', maxLength: 4000 },
-                  { type: 'null' },
                   {
                     type: 'object',
                     additionalProperties: false,
@@ -52,7 +54,7 @@ export function registerSettings(app: FastifyInstance, settings: ServerSettings 
     },
     async (request, reply) => {
       const me = administrator(request, reply);
-      if (!me) return;
+      if (!me) return reply;
       if (!settings) return unavailable(reply);
       const result = await settings.change(request.body.values, {
         id: me.id,

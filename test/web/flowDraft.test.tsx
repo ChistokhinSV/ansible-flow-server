@@ -515,9 +515,35 @@ describe('the wires of a step put in', () => {
         changes: [{ step: 'Backup', kind: 'added', fields: [], by: ['Dana Whitfield'] }],
         wires: 3,
       }).lines,
-    ).toEqual(['added Backup (Dana Whitfield)', 'changed the wires around Backup']);
+    ).toEqual(['added Backup', 'changed the wires around Backup']);
     expect(summaryWords({ changed: true, changes: [], wires: 2 }).lines).toEqual([
       'changed 2 wires',
+    ]);
+  });
+
+  // AFS-359 R1E4-5: one wire sent elsewhere is one change; who changed what is said only when
+  // more than one person did.
+  it('say a rewire as one, and name who only when several edited', () => {
+    const one = summaryWords({
+      changed: true,
+      changes: [],
+      wires: 2,
+      rewired: 1,
+      wiresBy: ['Dana Whitfield'],
+    });
+    expect(one.lines).toEqual(['sent 1 wire elsewhere']);
+    expect(one.who).toBe(false);
+    const two = summaryWords({
+      changed: true,
+      changes: [{ step: 'Backup', kind: 'changed', fields: ['title'], by: ['Mia Ortega'] }],
+      wires: 3,
+      rewired: 1,
+      wiresBy: ['Dana Whitfield'],
+    });
+    expect(two.who).toBe(true);
+    expect(two.lines).toEqual([
+      'changed the name of Backup (Mia Ortega)',
+      'sent 1 wire elsewhere and changed 1 wire (Dana Whitfield)',
     ]);
   });
 });

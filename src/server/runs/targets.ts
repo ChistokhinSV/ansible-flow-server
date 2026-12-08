@@ -52,6 +52,11 @@ export interface WhereNow {
   states: { workers: number; online: number; slots: number; free: number; off?: boolean }[];
   /** The remote worker a launch's inventory would be read on now; absent: this server. */
   reader?: string;
+  /**
+   * AFS-358 (R1E3-3): a launch now would be refused, and why (no target, the last resort
+   * included, has a worker that may run the workspace): the form says so, not "waits".
+   */
+  refused?: string;
 }
 
 /** One move along the targets: from and to (indexes), the condition that held, for how long. */

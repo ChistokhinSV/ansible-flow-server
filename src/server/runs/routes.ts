@@ -446,6 +446,7 @@ export function registerRuns(
       by?: string;
       worker?: string;
       q?: string;
+      since?: string;
       limit?: number;
       before?: string;
     };
@@ -476,6 +477,8 @@ export function registerRuns(
             worker: text(63, 1),
             // AFS-147: words in the flow's name or file, the configuration's, or a login; or #number.
             q: text(200),
+            // AFS-356: runs made at or after a time (Home's "Today" links).
+            since: text(40, 1),
             limit: { type: 'integer', minimum: 1, maximum: 200 },
             // A time, or where the last page ended: `createdAt,number,id` of its last run.
             before: text(120, 1),
@@ -491,6 +494,12 @@ export function registerRuns(
           error: 'invalid',
           message: "before is a time, or the last run's createdAt,number,id",
           field: 'before',
+        });
+      if (request.query.since && Number.isNaN(Date.parse(request.query.since)))
+        return reply.code(400).send({
+          error: 'invalid',
+          message: 'since is a time, like 2026-12-08T00:00:00.000Z',
+          field: 'since',
         });
       // Only the runs of what this person may see: the filters narrow that, never widen it.
       const access = db ? await accessOf(db, request) : undefined;
@@ -526,7 +535,17 @@ export function registerRuns(
       const me = signedIn(request, reply);
       if (!me) return reply;
       const run = await nameOne(await queue.get(request.params.id));
-      return run ? forReader(run, me) : reply.code(404).send(NONE);
+      if (!run) return reply.code(404).send(NONE);
+      // AFS-358 (R1E3-2): a queued run (a debug run too) says that it waits and why, so its page
+      // says so instead of a step it has not begun.
+      const queued =
+        run.state === 'queued'
+          ? (await queue.queueView().catch(() => [])).find((q) => q.run.id === run.id)
+          : undefined;
+      const shown = forReader(run, me);
+      return queued
+        ? { ...shown, waits: { reason: queued.reason, since: queued.waitingSince } }
+        : shown;
     },
   );
 

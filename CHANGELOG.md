@@ -74,6 +74,53 @@ Carries Ansible Flow Designer 1.4.0-rc.1.
 - Scenario checks failed with "the playbook could not be found" when the server or the worker runs in a container.
 - A worker restarted for the first time now removes the run containers it left, and starting a new worker on the same engine no longer removes the run containers of another new worker.
 - After Discard on an inventory's change bar, the keyboard focus could fall to the page instead of the tree.
+- A project whose repository holds a flow file with no flow in it could not list its flows; the file is now listed with its problem.
+- Opening the Settings page or saving it without being an administrator could answer with a server error instead of a plain refusal.
+- **Reset** on a setting (or `null` in the API) left it marked as set on the page with an empty value; it is back to its default, and the audit log says so. Removing the metrics token works again.
+- Turning the built-in worker off while the last resort is the built-in worker, or naming it as the last resort while it is off, is refused at the row.
+- Refused worker actions and refused settings changes were recorded in the audit log against an unnamed project; they name the worker or the settings.
+- The command that starts a new worker uses the server's public address, not the address the administrator's browser used.
+- A scenario check no longer takes a run number: a project's first run is #1, a check is not shown as a flow's last run, and a worker's recent jobs mark checks as scenario checks.
+- A run lost with its worker no longer reads as gone well, nor a host stopped part-way through a step as unchanged or finished: those hosts read stopped at the step they were in, also after a late report, and Run again on another worker offers them as not finished.
+- A scenario verdict is reused only from a commit in the checked commit's own history, and not when the scenarios changed in between.
+- A flow's scenario checks run in the workspace's only environment when its launch configuration names no image, as the guide says, not in the server's default image.
+- A registry credential's Used by names the environments that push with it.
+- A registry with a port outside 1 to 65535 is refused when an environment is saved.
+- Server backups and restores have words in the audit log.
+- Where a launch would go says when the launch would be refused, and a queued run says that it waits and why.
+- A flow without scenarios now says how to add them (to who may edit it) instead of listing its commits as "not checked" with **Run scenarios**; its line under the title reads **Scenarios** `none yet`.
+- After saving a flow, the line under its title kept saying "Scenarios not checked" while the Scenarios panel and the canvas gave the new commit's verdict: all three now say the same.
+- The flow's Scenarios panel squeezed each scenario to a letter a line beside the menu at 1024 to 1180 px wide, and on a phone it was a box of its own that cut the scenarios off.
+- **Run scenarios** on a commit already checked ended with no word and the focus on the page; it now says the verdict holds, keeps the focus, and never calls a commit "the same as" itself.
+- Editing a flow, the canvas offered **Add Scenarios** for a flow that has scenarios, then refused it; it now shows them read only, each host's end simulated on the draft.
+- The canvas's **Verify in Ansible** and **Verify All in Ansible** are no longer offered to who may not check the scenarios.
+- A step bound to a script or file that is not in the repository is now warned about while editing in the pages, as in VS Code.
+- The Save dialog of a draft called one wire sent elsewhere "changed 2 wires", and promised to say who changed it when nobody else had.
+- The launch form's scenarios line kept saying "being checked in Ansible now" after the check ended, and its **Run scenarios** left the focus on the page.
+- **Make a flow and check it** was missing for a playbook just saved on the Files tab until the page was reloaded.
+- A host added into a folded group on the Inventory tab was not shown in the tree: its groups now unfold.
+- The AWX import's preview said one missing playbook's sentence once per step; it now says it once, naming the steps, with the template's own notes first. An empty branch name is said under the field.
+- The **New branch** form says a bad or taken name while it is typed.
+- A screen reader read the dot before a fact of a status line as part of it ("· Scenarios").
+- A worker's recent jobs showed a scenario check with a negative number and a link to no run; it now reads as a scenario check of its flow. The command shown when a worker is registered names the server's public address for the collection too.
+- The worker offline notification kind is said in words.
+- A queued run's page and the debugger's status line say how long the run has waited and why, and the launch form says when no target could take the launch, which is then refused.
+- A real launch that its scenarios block is refused in the form, at the scenarios line, before the launch is asked for.
+- The launch form shows the server's refusal words with their names marked as code, and a sentence that starts with a worker's or tag's name keeps it as written.
+- On **Runs › Queue**, **Stop** keeps the keyboard focus on the list; in **Where runs go**, adding or removing a target keeps the focus on the targets.
+- Registering or editing a worker with **Only these** workspaces and none ticked is refused at the field.
+- The Settings page names the setting on each **Undo**, **Reset**, **Discard** and **Replace** button, shows the default of a setting the environment does not give, keeps the focus on the row after Undo, Reset or Discard, and marks the row a link opened. On a phone the bar with **Save** stays in view.
+- The Inbox's **Step** and **Continue** say they are working and cannot be pressed twice; the Today links open the runs of that day in that workspace, and **Runs** says the runs are made since then.
+- The Inbox's runner count sums the slots of the workers online.
+- A workspace's Access tab says whether a switch was saved, marks administrators (who need no grant) apart, and puts the focus on **Cancel** of a question that removes something.
+- The People page names its Add forms and keeps the focus on the note after adding.
+- The menu's search finds **Runs › Queue**, **Workers** and **Secret providers**, and finds the access pages by "access".
+- Changing a password with two new passwords that differ is said at the second one, which gets the focus.
+- **New self-signed** on the Certificate page names the workers that may have pinned the current certificate and would need its new fingerprint, online and away apart.
+- The Certificate page shows IPv6 names short.
+- An environment's registry is lower-cased as it is typed.
+- The debugger's Watch: its compare table has headers for screen readers, and its "left out" note clears when another host or pause is shown. A pause point turned off keeps its place in the list.
+- The Help pages list Scenario tests and Workers.
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 

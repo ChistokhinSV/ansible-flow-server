@@ -325,6 +325,10 @@ const TARGET_WORKER = obj(
 const WORKER_JOB = obj(
   { id: str, number: int, flow: str, mode: str, state: str },
   {
+    kind: {
+      ...of('scenarios'),
+      description: 'A scenario check, not a run: its number (below zero) is not shown',
+    },
     config: str,
     preparing: { ...bool, description: 'Claimed and not started yet' },
     pausedAt: { ...str, description: 'A step-by-step or debug run paused at this step' },
@@ -421,7 +425,16 @@ export const SCHEMAS = {
     },
     {
       description: str,
-      uses: listOf(obj({ kind: of('project', 'launch'), project: str, name: str }, { id: str })),
+      uses: listOf(
+        obj(
+          {
+            kind: of('project', 'launch', 'environment'),
+            project: { ...str, description: "The project's key; empty for an environment" },
+            name: str,
+          },
+          { id: str },
+        ),
+      ),
       refs: {
         ...values,
         description:
@@ -610,6 +623,11 @@ export const SCHEMAS = {
       },
       targetReached: { ...int, description: 'The index of the target it reached' },
       targetReachedAt: time,
+      waits: {
+        ...obj({ reason: str, since: time }),
+        description:
+          "A queued run (one run's answer): why it waits for a worker, in the queue's words, and since when",
+      },
       moves: listOf(MOVE),
       ranOn: { ...obj({ id: str, name: str }), description: 'The worker that took it last' },
       kind: {
@@ -792,6 +810,8 @@ export const SCHEMAS = {
             'pausedDebug',
           ].map((k) => [k, int]),
         ),
+        // AFS-356: when the day began that these count from.
+        { since: time },
       ),
       week: obj({ ended: int, succeeded: int }),
       runners: obj({ busy: int, slots: int, queued: int }),
@@ -904,6 +924,11 @@ export const SCHEMAS = {
             reader: {
               ...str,
               description: 'The remote worker a launch would read its inventory on',
+            },
+            refused: {
+              ...str,
+              description:
+                'A launch now would be refused (422), and why: no target, the last resort included, has a worker that may run the workspace',
             },
           },
         ),
@@ -1166,7 +1191,18 @@ export const SCHEMAS = {
         {},
       ),
     },
-    {},
+    {
+      server: obj(
+        { url: { ...str, description: "The server's public address (AFS_PUBLIC_URL)" } },
+        {
+          runUrl: {
+            ...str,
+            description: 'The address runs call for the Ansible collection (AFS_RUN_URL)',
+          },
+        },
+        'The addresses the worker uses; absent when the server has no public address set',
+      ),
+    },
     'A worker registered, and the registration token its first start spends',
   ),
   // AFS-200 (ADR-0041 §4): the server's settings, for administrators.

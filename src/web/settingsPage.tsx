@@ -10,7 +10,7 @@ import { ApiError, api } from './api';
 import { useUnsaved } from './router';
 import { useSaveKey } from './saveKey';
 import { ServerParts } from './serverPage';
-import { Loading, messageOf, PageHead, Time, useLoad } from './ui';
+import { Loading, messageOf, PageHead, Time, useFocusLanding, useLoad } from './ui';
 
 /** A group's place on the page, for links from related pages ("#runs"). */
 export const groupAnchor = (group: string) =>
@@ -58,6 +58,12 @@ function addressAfter(view: SettingsView, changes: Record<string, SettingChange>
     words.push('With HTTPS off, people and runs need a proxy in front that does HTTPS.');
   return words;
 }
+
+/** AFS-360 (R1E5-3): a setting row's own control, else the row itself (one with no field). */
+const rowFocus = (name: string) => {
+  const row = document.getElementById(name);
+  return row?.querySelector<HTMLElement>('input, select, button') ?? row;
+};
 
 function SettingField({
   s,
@@ -139,6 +145,7 @@ function SettingRow({
   problem,
   replacing,
   setReplacing,
+  landed,
 }: {
   s: SettingView;
   change: SettingChange | undefined;
@@ -146,6 +153,8 @@ function SettingRow({
   problem?: string;
   replacing: boolean;
   setReplacing(on: boolean): void;
+  /** A link (the search) led here: the row is marked. */
+  landed?: boolean;
 }) {
   const id = `setting-${s.name}`;
   const discarding = change !== null && typeof change === 'object';
@@ -166,7 +175,12 @@ function SettingRow({
   let badge: ReactNode;
   let action: ReactNode = null;
   if (s.kind === 'environment') {
-    field = <span className="setting-fixed">{s.running ?? 'not set'}</span>;
+    // AFS-360 (R1E5-6): unset, the server uses its default: said as the default, not "not set".
+    field = (
+      <span className="setting-fixed">
+        {s.running ?? (s.default !== undefined || s.defaultWords ? shown(s, null) : 'not set')}
+      </span>
+    );
     source = 'Environment only: the server needs it before it can read stored settings.';
     badge = <span className="badge">environment only</span>;
   } else if (s.fixed) {
@@ -198,6 +212,7 @@ function SettingRow({
       <button
         type="button"
         className="link"
+        aria-label={`Cancel replacing ${s.label}`}
         onClick={() => {
           setReplacing(false);
           setChange(undefined);
@@ -207,11 +222,21 @@ function SettingRow({
       </button>
     ) : (
       <>
-        <button type="button" className="link" onClick={() => setReplacing(true)}>
+        <button
+          type="button"
+          className="link"
+          aria-label={`Replace ${s.label}…`}
+          onClick={() => setReplacing(true)}
+        >
           Replace…
         </button>
         {s.running === 'set' && change !== null && (
-          <button type="button" className="link" onClick={() => setChange(null)}>
+          <button
+            type="button"
+            className="link"
+            aria-label={`Remove ${s.label}`}
+            onClick={() => setChange(null)}
+          >
             Remove
           </button>
         )}
@@ -262,24 +287,40 @@ function SettingRow({
       );
     action =
       change !== undefined ? (
-        <button type="button" className="link" onClick={() => setChange(undefined)}>
+        <button
+          type="button"
+          className="link"
+          aria-label={`Undo ${s.label}`}
+          onClick={() => setChange(undefined)}
+        >
           Undo
         </button>
       ) : s.pending !== undefined ? (
-        <button type="button" className="link" onClick={() => setChange({ discard: true })}>
+        <button
+          type="button"
+          className="link"
+          aria-label={`Discard ${s.label}`}
+          onClick={() => setChange({ discard: true })}
+        >
           Discard
         </button>
       ) : s.source === 'page' ? (
-        <button type="button" className="link" onClick={() => setChange(null)}>
+        <button
+          type="button"
+          className="link"
+          aria-label={`Reset ${s.label}`}
+          onClick={() => setChange(null)}
+        >
           Reset
         </button>
       ) : null;
   }
   return (
     <div
-      className={`setting${change !== undefined || s.pending !== undefined ? ' setting-marked' : ''}`}
+      className={`setting${change !== undefined || s.pending !== undefined ? ' setting-marked' : ''}${landed ? ' setting-landed' : ''}`}
       id={s.name}
       data-setting={s.name}
+      tabIndex={-1}
     >
       <div className="setting-name">
         <label className="setting-label" htmlFor={editable(s) || replacing ? id : undefined}>
@@ -318,6 +359,8 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<string>();
   const landed = useRef(false);
+  const [landedOn, setLandedOn] = useState<string>();
+  const land = useFocusLanding();
   useEffect(() => {
     if (load.data) setView(load.data);
   }, [load.data]);
@@ -334,8 +377,13 @@ export function SettingsPage() {
     if (!target) return;
     const place = document.getElementById(target);
     place?.scrollIntoView?.({ block: 'start' });
-    const field = place?.querySelector<HTMLElement>('input, select, button');
-    field?.focus({ preventScroll: true });
+    // AFS-360 (R1E5-5): a setting the environment fixes has no field: the row itself takes the
+    // focus, and a setting's row is marked either way, not only the page's heading focused.
+    if (place?.hasAttribute('data-setting')) {
+      setLandedOn(target);
+      rowFocus(target)?.focus({ preventScroll: true });
+    } else
+      place?.querySelector<HTMLElement>('input, select, button')?.focus({ preventScroll: true });
   }, [view]);
 
   const setChange = (name: string, change: SettingChange | undefined) => {
@@ -445,10 +493,15 @@ export function SettingsPage() {
                 key={s.name}
                 s={s}
                 change={changes[s.name]}
-                setChange={(c) => setChange(s.name, c)}
+                setChange={(c) => {
+                  setChange(s.name, c);
+                  // Undo, Reset or Discard swap the button pressed for another (or none).
+                  land(() => rowFocus(s.name));
+                }}
                 problem={problemOf(s.name)}
                 replacing={!!replacing[s.name]}
                 setReplacing={(on) => setReplacing((r) => ({ ...r, [s.name]: on }))}
+                landed={landedOn === s.name}
               />
             ))}
           </section>
@@ -492,9 +545,12 @@ export function SettingsPage() {
               type="button"
               disabled={saving}
               onClick={() => {
+                // The bar goes with its buttons: the focus goes to the first row it changed.
+                const first = changeList[0]?.s.name;
                 setChanges({});
                 setReplacing({});
                 setProblems([]);
+                land(() => (first ? rowFocus(first) : undefined));
               }}
             >
               Discard

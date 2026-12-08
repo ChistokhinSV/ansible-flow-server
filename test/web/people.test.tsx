@@ -132,6 +132,8 @@ describe('People and groups', () => {
     // They are in the list (and in the line that says so), and the page stays on it.
     await waitFor(() => expect(screen.getAllByRole('link', { name: 'rita' })).toHaveLength(2));
     expect(screen.getByRole('status').textContent).toBe('Added rita.');
+    // AFS-356 (R1E1-3): the form went with Add: the focus is on what it says, not the body.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('status')));
     expect(window.location.pathname).toBe('/admin/people');
     expect(screen.getByRole('button', { name: 'Add a person' })).toBeTruthy();
     // AFS-144: the note goes with another tab.

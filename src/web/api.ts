@@ -377,6 +377,8 @@ export interface RunsFilter {
   by?: string;
   /** AFS-147: words in the flow's or configuration's name, a login, or a run's number. */
   q?: string;
+  /** AFS-356: runs made at or after this time. */
+  since?: string;
   limit?: number;
   /** The next page: `runCursor` of the last run shown (a time, a run's `createdAt`, works too). */
   before?: string;
@@ -1268,6 +1270,10 @@ export interface DraftSummary {
     by: string[];
   }[];
   wires: number;
+  /** AFS-359: of `wires`, the pairs that are one wire sent elsewhere. */
+  rewired?: number;
+  /** AFS-359: who changed the wires. */
+  wiresBy?: string[];
   /** AFS-209: steps standing elsewhere than at the commit, and who moved them. */
   moves?: { steps: number; by: string[] };
   /** AFS-209: the files Save adds with the flow (a sample's roles). */

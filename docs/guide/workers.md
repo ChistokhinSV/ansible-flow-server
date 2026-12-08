@@ -49,14 +49,17 @@ Each state is a word beside a mark, never a colour alone. A worker that is offli
 a note above the list. The page reads the list again every 15 seconds.
 
 **Register a worker…** asks for the worker's name, tags (type one and press Enter; Backspace in the
-empty box takes the last one back), the workspaces it may run and its slots. **Register** then shows
+empty box takes the last one back), the workspaces it may run (all, or **Only these**, with at
+least one ticked) and its slots. **Register** then shows
 the command that starts it, for Docker or Podman, with the registration token inside it:
 
 ```sh
 docker run -d --name afs-worker --restart unless-stopped   -v /var/run/docker.sock:/var/run/docker.sock   -v afs-worker:/data   -e AFS_SERVER_URL=https://flows.example.com:8443   -e AFS_REGISTRATION_TOKEN=afsr_…   -e AFS_SERVER_FINGERPRINT=sha256:4F:9A:0C:…:21:7E   ghcr.io/chistokhinsv/ansible-flow-server:1.4.1 worker
 ```
 
-- The server's address is the one the page was opened at; the image is of the server's version.
+- The server's address is its public address (`AFS_PUBLIC_URL`), so a worker on another machine
+  reaches it whatever address the page was opened at; only a server with no public address set
+  uses the page's. The image is of the server's version.
 - `AFS_SERVER_FINGERPRINT` is there when the server's certificate is self-signed: it pins that
   certificate, so the worker needs no CA file. A certificate a CA signed needs no pin.
 - **Copy command** copies it. The token is shown only in this dialog: once it is closed, nothing
@@ -72,7 +75,8 @@ that name it) and the images it holds, with its snapshot cache. It also lists:
   A remote worker stops the run when the request reaches it. A worker holds no job waiting: it
   takes one only with a free slot.
 - **Recent jobs:** the last 10 runs it ended, how they ended, and whether it reported after a run
-  was lost.
+  was lost. A [scenario check](scenarios.md) reads "scenario check" with its flow: it is not a run
+  and has no number.
 
 The images are the ones the worker's engine holds, sent with a heartbeat at most once a minute.
 
@@ -110,8 +114,9 @@ curl -X POST https://flows.example.com:8443/api/v1/admin/workers \
 | `workspaces` | `all` (the default), or the workspaces (keys or ids) whose jobs it may run             |
 | `slots`      | Jobs at once, 1 to 32 (default 2)                                                      |
 
-The answer is the worker (state `waiting`) and a **registration token** (`afsr_…`), shown this
-once. It works once, for one hour. The worker spends it at its first start
+The answer is the worker (state `waiting`), a **registration token** (`afsr_…`), shown this
+once, and, when the server has a public address, `server.url` (the address for `AFS_SERVER_URL`) and
+`server.runUrl` (the address runs call for the Ansible collection). It works once, for one hour. The worker spends it at its first start
 (`POST /api/v1/workers/register`) and gets its own **worker token** (`afsw_…`), which it keeps in its
 data folder. A registration not spent in time stops working: make another with
 `POST /api/v1/admin/workers/<id>/registration` (the ones before it stop working).

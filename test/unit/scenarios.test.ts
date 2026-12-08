@@ -6,6 +6,7 @@
 // checks the flows that have scenarios; "Real runs need passing scenarios" refuses a real launch
 // (409, audited as refused) and a schedule's fire (its owner told); the database change numbered
 // 0049, merged after 0051, still reaches a database that has 0051.
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -576,6 +577,74 @@ for (const [name, config] of databases) {
         await call('vera', 'GET', `/projects/${project}/scenarios?path=${FLOW}`)
       ).json();
       expect(done).toMatchObject({ verdict: 'passed', words: 'passed 2 of 2' });
+    });
+
+    it("reuses a verdict only from the commit's own history, and not past a change (AFS-357)", async () => {
+      onPush = false;
+      const before = (await getProject(db(), project))?.commit as string;
+      const head = await pushed({ 'README.md': '# Edge, once more\n' }, 'Say it again');
+      const mine = (await checks()).find((c) => c.commit_id === before && c.state === 'passed');
+      expect(mine).toBeDefined();
+      const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+      // A newer settled check with the same key, of a commit on no branch of this project.
+      const elsewhere = 'f'.repeat(40);
+      await db()
+        .insertInto('scenario_check')
+        .values({
+          ...(mine as NonNullable<typeof mine>),
+          id: randomUUID(),
+          commit_id: elsewhere,
+          same_as: null,
+          created_at: later(1_000),
+        })
+        .execute();
+      const reused = await scenarios.check({ project, flow: FLOW, commit: head, reason: 'demand' });
+      expect(reused.reused).toBe(true);
+      expect(reused.check.sameAs).not.toBe(elsewhere);
+      // The scenarios changed at a commit of this history after that verdict (then were put
+      // back): nothing to reuse.
+      await db()
+        .insertInto('scenario_check')
+        .values({
+          ...(mine as NonNullable<typeof mine>),
+          id: randomUUID(),
+          scenario_key: 'changed-in-between',
+          created_at: later(2_000),
+        })
+        .execute();
+      const fresh = await scenarios.check({ project, flow: FLOW, commit: head, reason: 'demand' });
+      expect(fresh.reused).toBe(false);
+      expect(fresh.job).toBeDefined();
+      await queue.dropQueued(fresh.job as string);
+      onPush = true;
+    });
+
+    it("a configuration that names no image runs the checks in the workspace's only environment (AFS-357)", async () => {
+      const at = await getProject(db(), project);
+      const env = randomUUID();
+      await db()
+        .insertInto('environment')
+        .values({
+          id: env,
+          workspace_id: at?.workspace as string,
+          name: 'network',
+          description: null,
+          kind: 'image',
+          image: 'registry.example.com/ee/network:3',
+          spec_json: null,
+          keep: 3,
+          registry: null,
+          registry_credential_id: null,
+          created_by: 'dana',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .execute();
+      try {
+        expect(await scenarios.imageFor(project, FLOW)).toBe('registry.example.com/ee/network:3');
+      } finally {
+        await db().deleteFrom('environment').where('id', '=', env).execute();
+      }
     });
   });
 }

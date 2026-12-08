@@ -238,6 +238,12 @@ scenarios:
     expect:
       fw-01: done
       sw-edge-01: done
+  - name: A host that fails stays out of the greeting
+    inputs:
+      devices: [fw-01, sw-edge-01]
+    expect:
+      fw-01: done
+      sw-edge-01: stopped
 `,
     },
   ]);

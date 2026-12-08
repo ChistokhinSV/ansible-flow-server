@@ -50,7 +50,7 @@ import {
   type WorkerRegistry,
   workerTokenOf,
 } from './registry';
-import type { WorkerInfo, WorkerInput } from './types';
+import type { WorkerInfo, WorkerInput, WorkerRegistration } from './types';
 
 export interface WorkerDeps {
   db: Kysely<Schema>;
@@ -59,6 +59,8 @@ export interface WorkerDeps {
   jobs?: WorkerJobs;
   /** AFS-331: a revoke loses the worker's started runs and gives back the others. */
   queue?: RunQueue;
+  /** AFS-348: the server's public address and its address for runs, read when asked. */
+  address?: () => { publicUrl?: string | undefined; runUrl?: string | undefined };
 }
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
@@ -90,6 +92,15 @@ const auditOf = (w: WorkerInfo) => ({
 export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
   const { db, registry } = deps;
   const byAddress = new FailureLimiter({ max: 30, windowMs: WINDOW_MS });
+  // AFS-348: the register command names the server's public address, not the page's (an
+  // administrator may browse through a tunnel or a second name the worker cannot reach).
+  const withServer = (made: WorkerRegistration): WorkerRegistration => {
+    const { publicUrl, runUrl } = deps.address?.() ?? {};
+    const collection = runUrl ?? publicUrl;
+    return publicUrl
+      ? { ...made, server: { url: publicUrl, ...(collection ? { runUrl: collection } : {}) } }
+      : made;
+  };
 
   const answering =
     <R extends FastifyRequest>(handler: (request: R, reply: FastifyReply) => Promise<unknown>) =>
@@ -168,7 +179,7 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
       request.auditName = request.body.name;
       const made = await registry.register(request.body, user.id);
       await audit(request, 'worker.register', made.worker, auditOf(made.worker), 201);
-      return reply.code(201).send(made);
+      return reply.code(201).send(withServer(made));
     }),
   );
 
@@ -181,7 +192,7 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
       const registration = await registry.newRegistration(request.params.id, user.id);
       const worker = (await registry.get(request.params.id)) as WorkerInfo;
       await audit(request, 'worker.register', worker, { again: true, ...auditOf(worker) }, 201);
-      return reply.code(201).send({ worker, registration });
+      return reply.code(201).send(withServer({ worker, registration }));
     }),
   );
 

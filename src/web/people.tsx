@@ -4,7 +4,7 @@
 // AFS-87: people and groups are two tabs, each a table first with its add form behind a button; a
 // person's page starts with what they reach and ends with disable and delete; a group's page
 // starts with its members and the workspaces that name it.
-import { Fragment, useEffect, useId, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { actionEditAddress } from '../server/actions/types';
 import { PASSWORD_RULES, passwordProblem } from '../server/auth/passwordRules';
 import { flowTitle, LEVEL_NAME, throughWords, useFlowTitles } from './access';
@@ -23,6 +23,7 @@ import {
   Scroll,
   Tabs,
   Time,
+  useFocusLanding,
   useLoad,
 } from './ui';
 
@@ -300,10 +301,20 @@ export function PeoplePage({ tab }: { tab: 'people' | 'groups' }) {
     setDeleted(noteHere());
   }, [tab]);
   const open = adding === tab;
+  // AFS-356 (R1E1-3): the form goes with the button pressed: the focus goes to the note that says
+  // what was added (Cancel: back to the Add button), not to the page's body.
+  const land = useFocusLanding();
+  const addedNote = useRef<HTMLParagraphElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const done = (to: string, name: string, reload: () => void) => {
     setAdding(undefined);
     setAdded({ to, name });
     reload();
+    land(() => addedNote.current);
+  };
+  const cancel = () => {
+    setAdding(undefined);
+    land(() => addButton.current);
   };
   return (
     <>
@@ -312,6 +323,7 @@ export function PeoplePage({ tab }: { tab: 'people' | 'groups' }) {
           <button
             type="button"
             className="primary"
+            ref={addButton}
             onClick={() => {
               setAdded(undefined);
               setAdding(tab);
@@ -331,23 +343,26 @@ export function PeoplePage({ tab }: { tab: 'people' | 'groups' }) {
         ]}
       />
       {open && tab === 'people' && (
-        <section className="panel sheet" aria-label="Add a person or service account">
+        <section className="panel sheet" aria-labelledby="add-person-head">
+          {/* AFS-356 (R1E1-11): the form is named, on screen too. */}
+          <h2 id="add-person-head">Add a person or service account</h2>
           <AddPerson
-            onCancel={() => setAdding(undefined)}
+            onCancel={cancel}
             onAdded={(u) => done(`/admin/people/${u.id}`, u.name || u.login, users.reload)}
           />
         </section>
       )}
       {open && tab === 'groups' && (
-        <section className="panel sheet" aria-label="Add a group">
+        <section className="panel sheet" aria-labelledby="add-group-head">
+          <h2 id="add-group-head">Add a group</h2>
           <AddGroup
-            onCancel={() => setAdding(undefined)}
+            onCancel={cancel}
             onAdded={(g) => done(`/admin/groups/${g.id}`, g.name, groups.reload)}
           />
         </section>
       )}
       {added && (
-        <p className="notice ok" role="status">
+        <p className="notice ok" role="status" ref={addedNote} tabIndex={-1}>
           Added <Link to={added.to}>{added.name}</Link>.
         </p>
       )}
