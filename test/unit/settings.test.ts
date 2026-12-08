@@ -125,13 +125,21 @@ describe('ServerSettings', () => {
     const settings = await start();
     // Off with the default last resort (the built-in worker): refused at the switch.
     const off = await settings.change({ AFS_BUILTIN_WORKER: 'off' }, DANA);
-    expect(off).toMatchObject({ ok: false, status: 422, problems: [{ field: 'AFS_BUILTIN_WORKER' }] });
+    expect(off).toMatchObject({
+      ok: false,
+      status: 422,
+      problems: [{ field: 'AFS_BUILTIN_WORKER' }],
+    });
     // Off with another last resort in the same save: fine; naming it again is refused.
-    expect((await settings.change({ AFS_BUILTIN_WORKER: 'off', AFS_LAST_RESORT: 'none' }, DANA)).ok).toBe(
-      true,
-    );
+    expect(
+      (await settings.change({ AFS_BUILTIN_WORKER: 'off', AFS_LAST_RESORT: 'none' }, DANA)).ok,
+    ).toBe(true);
     const back = await settings.change({ AFS_LAST_RESORT: 'worker:server' }, DANA);
-    expect(back).toMatchObject({ ok: false, status: 422, problems: [{ field: 'AFS_LAST_RESORT' }] });
+    expect(back).toMatchObject({
+      ok: false,
+      status: 422,
+      problems: [{ field: 'AFS_LAST_RESORT' }],
+    });
     expect(settings.config.lastResort).toBe('none');
     // On again, it may be the last resort.
     expect(
@@ -466,9 +474,9 @@ describe('the settings over HTTP and at start', () => {
       // A blank value is a reset too.
       const blank = await ask(admin, 'PATCH', { values: { AFS_RUN_STEP_TIMEOUT_MINUTES: ' ' } });
       expect(blank.status).toBe(200);
-      expect(find((await blank.json()) as SettingsView, 'AFS_RUN_STEP_TIMEOUT_MINUTES')).toMatchObject(
-        { source: 'default' },
-      );
+      expect(
+        find((await blank.json()) as SettingsView, 'AFS_RUN_STEP_TIMEOUT_MINUTES'),
+      ).toMatchObject({ source: 'default' });
     } finally {
       await server.stop('test');
     }

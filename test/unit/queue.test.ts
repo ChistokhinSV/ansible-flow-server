@@ -613,7 +613,9 @@ describe('launching over HTTP', () => {
     // Everyone signed in sees runs.
     const list = await call('GET', '/api/v1/runs?state=queued', { cookie: member });
     expect(list.json().map((r: { id: string }) => r.id)).toEqual([run.id]);
-    const one = (await call('GET', `/api/v1/runs/${run.id}`, { auth: `Bearer ${readOnly}` })).json();
+    const one = (
+      await call('GET', `/api/v1/runs/${run.id}`, { auth: `Bearer ${readOnly}` })
+    ).json();
     expect(one).toMatchObject({ id: run.id });
     // AFS-358 (R1E3-2): a queued run says it waits, and why, in the queue's words.
     expect(one.waits?.reason).toEqual(expect.any(String));

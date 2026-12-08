@@ -138,8 +138,7 @@ export function hostPlaces(
   const lastBegun = began.sort(
     (a, b) => (s.timings?.[b]?.start ?? 0) - (s.timings?.[a]?.start ?? 0),
   )[0];
-  const running =
-    s.running && titles.has(s.running) ? s.running : stopped ? lastBegun : undefined;
+  const running = s.running && titles.has(s.running) ? s.running : stopped ? lastBegun : undefined;
   const left = (node: string, host: string) =>
     [s.nodes?.[node], s.exits?.[node]]
       .flatMap((ports) => Object.values(ports ?? {}))

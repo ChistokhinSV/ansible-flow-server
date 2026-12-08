@@ -121,10 +121,7 @@ export function checkFlow(
 
 const isMapping = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v);
 
-function notAFlow(
-  file: string,
-  doc: FlowDocument,
-): { summary: FlowSummary; errors: FlowError[] } {
+function notAFlow(file: string, doc: FlowDocument): { summary: FlowSummary; errors: FlowError[] } {
   const issue = schemaIssues(doc)[0];
   const problem = issue
     ? `Not a flow: ${issue.pointer ? `${issue.pointer} ` : ''}${issue.message}`

@@ -119,7 +119,8 @@ export const NO_QUEUE: ScenarioChecksDeps['queue'] = {
 
 /** The server itself asks for checks on push. */
 const SERVER = { id: 'server', login: 'server' };
-/** How many of a flow's newest settled checks are looked at for one to reuse. */const SETTLED_LOOKED_AT = 50;
+/** How many of a flow's newest settled checks are looked at for one to reuse. */
+const SETTLED_LOOKED_AT = 50;
 
 /** The scenarios file of a flow: `<key>.scenarios.yaml` beside it. */
 export const scenariosPathOf = (flowFile: string, key: string) =>
