@@ -6070,6 +6070,17 @@ a.button.quiet:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* AFS-361: below 1280 px the columns are too narrow for one line: Who, What, From and Detail
+   wrap (rows grow) instead of cutting their words and links at the cell's edge. */
+@media (max-width: 1279px) {
+  .audit-table > tbody > tr:not(.ledger-day) > td,
+  .audit-table .audit-facts,
+  .audit-table .audit-who {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+  }
+}
 /* AFS-307: where the column is narrow, All of it goes under the facts rather than leaving them
    two letters ("la…"). */
 .audit-table .audit-detail {
@@ -7403,6 +7414,22 @@ button.awx-step.done:hover {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* AFS-364 (R2E2-2): Select all shown beside the count on a phone, where the table's head is for
+   screen readers only; there the head's own box is taken out of the Tab order. */
+.awx-all-phone {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+@media (max-width: 640px) {
+  .awx-all-phone {
+    display: inline-flex;
+  }
+  .awx-templates > thead input[type="checkbox"] {
+    visibility: hidden;
+  }
+}
 /* The template's name wraps: it is the widest cell, and a long one pushed the table off a laptop. */
 /* On a phone the cells are blocks: a fixed row height would let a wrapped name run over the next. */
 .awx-templates td {
@@ -8572,4 +8599,13 @@ button.scenario-commit-item[aria-pressed="true"] {
 }
 [data-scenarios-toggle] .tag {
   margin-left: 0.15rem;
+}
+
+/* AFS-364: the underline of a last run's link is under its time only, not the space before it
+   (the state's words beside it are not underlined). */
+a.last-run-ago {
+  text-decoration: none;
+}
+a.last-run-ago > .muted {
+  text-decoration: underline;
 }

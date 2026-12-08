@@ -407,6 +407,13 @@ export function WorkspaceAccess({
   // on what Give said (given or refused).
   const land = useFocusLanding();
   const giveSaid = useRef<HTMLParagraphElement>(null);
+  // AFS-363 (R2E1-3): the form closes (Close or Escape) to the Give access button that opened
+  // it, as Add person and Add group do, not to the page's body.
+  const giveButton = useRef<HTMLButtonElement>(null);
+  const closeGive = () => {
+    setGiving(false);
+    land(() => giveButton.current);
+  };
   const give = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || !input.principal || isTaken(chosenLevel)) return;
@@ -575,6 +582,7 @@ export function WorkspaceAccess({
             <button
               type="button"
               className="primary"
+              ref={giveButton}
               onClick={() => {
                 setGiven(undefined);
                 setNote(undefined);
@@ -794,7 +802,15 @@ export function WorkspaceAccess({
       {giving && (
         <div className="sheet" ref={giveSheet}>
           <h3>Give access</h3>
-          <form className="form" onSubmit={give}>
+          <form
+            className="form"
+            onSubmit={give}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || busy || e.defaultPrevented) return;
+              e.preventDefault();
+              closeGive();
+            }}
+          >
             <div className="field">
               <label htmlFor={`${id}-who`}>Who</label>
               <select
@@ -920,7 +936,7 @@ export function WorkspaceAccess({
               >
                 {busy ? 'Giving…' : 'Give'}
               </button>
-              <button type="button" onClick={() => setGiving(false)} disabled={busy}>
+              <button type="button" onClick={closeGive} disabled={busy}>
                 Close
               </button>
             </div>

@@ -89,7 +89,7 @@ four steps:
    and later answer under `/api/controller/v2/`: the server finds it.
 2. **Templates**: the job and workflow templates the token reaches, a page at a time, with their
    playbook or AWX's nodes (a workflow's flow can have more steps: a playbook the repository has
-   becomes a subflow of its tasks), survey and schedules. On a phone each template is a block. **Search** asks AWX. A template an earlier import made a
+   becomes a subflow of its tasks), survey and schedules. On a phone each template is a block, and **Select all shown** beside the count picks the page's templates. **Search** asks AWX. A template an earlier import made a
    flow of says "imported before as edge-baseline". At most 50 per import.
 3. **Preview**, one card per template:
    - **Flow**: the file `flows/<key>/<key>.flow.yaml` (a key that is taken gets `-2`), its steps,

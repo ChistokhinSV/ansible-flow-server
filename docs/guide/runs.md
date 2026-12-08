@@ -82,7 +82,13 @@ Through the API, `targets` when creating or changing a configuration:
   says so before Launch, in `refused`, with the same reason.
 - A queued run (a step-by-step or debug run too) says that it waits and why: `waits` in
   `GET /api/v1/runs/<id>`, with the queue's reason and since when. Its page and the debugger's
-  status line read "Waiting in the queue for a worker for 3 min:" and the reason.
+  status line read "Waiting in the queue for a worker for 3 min:" and the reason, a check run's
+  too, and keep it while the page is updated live. **Runs › Queue** marks a debug or step-by-step
+  run with its badge.
+- Someone who may only read a configuration sees its last resort as the server applies it, also
+  when the last resort is one of the configuration's own targets.
+- A refused target is named in the form: "The main target: a worker is needed." or "Fallback 2:
+  ...".
 - `GET /api/v1/worker-targets?workspace=<key>` (`rw` on the workspace) lists the workers and tags
   to choose from, with the default tags and the last resort.
 
@@ -274,7 +280,10 @@ got…** opens a table of each host's last known place (with a late report, wher
 - A **late report** (the worker came back after the run was lost) is shown on the lost run in a
   **Reported late** column and in its output ("Received from dc-east-2 at 22:31 UTC, after #42 was
   started on dc-east-1"). The run stays lost. A host the late report shows stopped in a step (the
-  worker was told to stop the lost run) is still part-way, and **Not finished** offers it.
+  worker was told to stop the lost run) is still part-way, and **Not finished** offers it. A host
+  the flow stopped short (a run limit or a stop step cut it off before its last step) is not
+  finished either, though the late report says it ended: it reads **stopped** at the step it did
+  not run, on the server and on the page.
 - The hosts of a lost run read as a stopped run's do: a host that had not reached an end of the
   flow reads **stopped** at the step it was in, never "went well" or "not changed" on a guess; a
   late report's own outcome is said only in its notice.

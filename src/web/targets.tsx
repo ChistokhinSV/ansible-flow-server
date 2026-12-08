@@ -1104,6 +1104,15 @@ export function QueuePage() {
                   <td>
                     <Link to={`/runs/${encodeURIComponent(q.run.id)}`}>#{q.run.number}</Link>{' '}
                     <ModeBadge mode={q.run.mode} />
+                    {/* AFS-362: a debug or step-by-step run is marked here, as in the lists. */}
+                    {q.run.step && (
+                      <>
+                        {' '}
+                        <span className="badge" data-debug-badge={q.run.step.debug || undefined}>
+                          {q.run.step.debug ? 'debug run' : 'step by step'}
+                        </span>
+                      </>
+                    )}
                   </td>
                   <td>
                     {q.run.flow.name}

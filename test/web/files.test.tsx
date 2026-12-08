@@ -183,6 +183,9 @@ describe('the files page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New file' }));
     const name = screen.getByRole('textbox', { name: 'New file' });
     fireEvent.change(name, { target: { value: '../a7-escape.txt' } });
+    // AFS-364: said while it is typed, before OK.
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText(/A path inside the project/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/inside the project/);
     expect(name.getAttribute('aria-invalid')).toBe('true');
@@ -195,6 +198,7 @@ describe('the files page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Rename or move' }));
     const to = screen.getByRole('textbox', { name: 'New path' });
     fireEvent.change(to, { target: { value: 'roles/web/tasks/main.yml' } });
+    expect(to.getAttribute('aria-invalid')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/already/);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

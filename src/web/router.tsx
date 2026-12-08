@@ -14,9 +14,11 @@ const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   window.addEventListener('popstate', listener);
+  window.addEventListener('hashchange', listener);
   return () => {
     listeners.delete(listener);
     window.removeEventListener('popstate', listener);
+    window.removeEventListener('hashchange', listener);
   };
 };
 
@@ -131,6 +133,12 @@ export const usePath = () => useSyncExternalStore(subscribe, () => window.locati
 
 /** AFS-123: the query the address bar shows (`?commit=…`), for a page that follows it. */
 export const useSearch = () => useSyncExternalStore(subscribe, () => window.location.search);
+
+/**
+ * AFS-361 (R2E5-1): the hash the address bar shows (`#AFS_RUN_TIMEOUT_MINUTES`): a link to another
+ * place on the page it is on changes only the hash, and the page lands there again.
+ */
+export const useHash = () => useSyncExternalStore(subscribe, () => window.location.hash);
 
 /**
  * Matches a path against a pattern like `/w/:workspace/:project`. Gives the named parts, or

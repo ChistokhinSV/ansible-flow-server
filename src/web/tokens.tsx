@@ -212,7 +212,11 @@ export function TokensPanel({
         <section className="panel sheet" aria-label="Make a token">
           <Form
             submit="Make token"
-            onCancel={() => setAdding(false)}
+            onCancel={() => {
+              // AFS-363 (R2E1-4): Cancel or Escape: back to Make a token, not the page's body.
+              setAdding(false);
+              land(() => makeButton.current);
+            }}
             onSubmit={async () => {
               setMade(
                 await add({

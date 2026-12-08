@@ -133,6 +133,10 @@ export function NewFlowForm({
   const key = keyOf(name);
   const taken = useTaken(project);
   const file = path ?? (key ? freeFile(flowFileFor(key), taken) : '');
+  // AFS-364: what Make the flow would refuse is said while typing, as New branch says its own.
+  const nameProblem =
+    name.trim() && !SLUG.test(key) ? 'A name with letters or digits is needed.' : undefined;
+  const typedFileProblem = path !== undefined && path !== '' ? fileProblem(file, taken) : undefined;
   return (
     <section className="panel sheet" aria-label="New flow">
       <Form
@@ -162,6 +166,7 @@ export function NewFlowForm({
           required
           maxLength={120}
           placeholder="Patch web servers"
+          problem={nameProblem}
         />
         <Field
           label="File"
@@ -170,6 +175,7 @@ export function NewFlowForm({
           onChange={(e) => setPath(e.target.value)}
           required
           spellCheck={false}
+          problem={typedFileProblem}
           hint={`Path in the repository; commits to ${project.gitRef} and opens the editor.`}
         />
       </Form>

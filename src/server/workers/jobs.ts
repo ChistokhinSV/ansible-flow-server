@@ -19,6 +19,7 @@ import { approvalsOf, gatesOf, lastGate, openGate } from '../approvals/gates';
 import { recordAudit } from '../audit/store';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
 import type { Schema } from '../db/schema';
+import { flowAt } from '../launch/configs';
 import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import type { Git } from '../projects/git';
@@ -28,11 +29,13 @@ import {
   hostPlaces,
   type LateReport,
   type SummaryOfPlaces,
+  stoppedShort,
   titlesOf,
 } from '../runs/contact';
 import { eventsOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
 import { hide } from '../runs/executor';
+import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from '../runs/hostSets';
 import type { RunHub } from '../runs/hub';
 import type { GateSpec, LastGate } from '../runs/jobLink';
 import type { Outcome, Run, RunQueue, StepRecord } from '../runs/queue';
@@ -694,7 +697,25 @@ export class WorkerJobs {
     const summary = view?.summary as (SummaryOfPlaces & { stoppedEarly?: boolean }) | undefined;
     const cut = body.outcome === 'cancelled' || !!summary?.stoppedEarly;
     const places = view ? hostPlaces(summary, titles, [], cut) : undefined;
-    const hosts = places?.hosts ?? [];
+    // AFS-362 (R1E3-1): hosts that reached no end of the flow are where its host list says.
+    const doc =
+      places && cut
+        ? await flowAt(this.deps.git, late.projectId, late.run.commit, late.run.flow.file)
+            .then((f) => f.doc)
+            .catch(() => undefined)
+        : undefined;
+    const hosts =
+      places && doc
+        ? stoppedShort(
+            places.hosts,
+            hostSets(
+              view as unknown as ViewOfHosts,
+              doc.nodes as unknown as FlowStep[],
+              true,
+              (doc.edges ?? []) as unknown as FlowEdge[],
+            ).stopped,
+          )
+        : (places?.hosts ?? []);
     const report: LateReport = {
       ...(record.late as LateReport),
       endedAt: ended.toISOString(),

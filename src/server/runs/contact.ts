@@ -214,6 +214,26 @@ export function placeWords(p: HostPlace, late = false): string {
   }
 }
 
+/**
+ * AFS-362 (R1E3-1): a report of a run that stopped short, set right by where the flow says each
+ * host stopped (`stopped`: hosts that reached no end of the flow, with the step they stopped at).
+ * The view's summary may not time the step a host was on its way into (a play cut in its first
+ * task), so a host read as "through" the step before is not finished: it is in the step it
+ * stopped at, as the run's host list says. A host changed on the way keeps its change, unfinished.
+ */
+export function stoppedShort(
+  places: readonly HostPlace[],
+  stopped: readonly { host: string; title?: string }[],
+): HostPlace[] {
+  const where = new Map(stopped.map((h) => [h.host, h.title] as const));
+  return places.map((p) => {
+    if (!p.finished || p.place === 'failed' || !where.has(p.host)) return p;
+    const step = where.get(p.host);
+    if (p.place === 'ran' && step) return { host: p.host, place: 'in', step, finished: false };
+    return { ...p, finished: false };
+  });
+}
+
 /** The hosts not finished: in progress or not reached (Run again on another worker starts with these). */
 export const notFinished = (report: LostReport | undefined): string[] =>
   (report?.hosts ?? []).filter((h) => !h.finished).map((h) => h.host);

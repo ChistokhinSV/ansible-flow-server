@@ -28,7 +28,7 @@ import { serverMeta } from '../../src/server/meta';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
-import { hostPlaces, notFinished, titlesOf } from '../../src/server/runs/contact';
+import { type HostPlace, hostPlaces, notFinished, titlesOf } from '../../src/server/runs/contact';
 import { eventsOf } from '../../src/server/runs/contactRoutes';
 import { RunHub } from '../../src/server/runs/hub';
 import { type Run, RunQueue } from '../../src/server/runs/queue';
@@ -515,6 +515,51 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
     expect(after.state).toBe('lost');
     expect(after.lostReport?.hosts.filter((h) => h.place === 'in')).toHaveLength(2);
     expect(outputOf(run.id)).toContain('after the run was given up on');
+    await east1.stop();
+    await relay.cut();
+  }, 40_000);
+});
+
+describe('a late report of a run stopped short (AFS-362)', () => {
+  it('a host on its way into the next step is not finished, also when that step has no timing', async () => {
+    const east = await registered('dc-east-4');
+    const relay = new Relay(port);
+    await relay.open();
+    const east1 = worker(
+      east.token,
+      async (request, hooks) => {
+        playEvents(request);
+        hooks.report(viewOf(request, AT_LOSS));
+        hooks.log?.('before the outage');
+        await aborted(request);
+        // Stopped early: every host went through Check the host answers and was cut in the first
+        // task of Read a few facts, which the summary does not time.
+        const cutShort = {
+          ...NOTHING,
+          hosts: HOSTS,
+          nodes: { [PING]: { ok_hosts: HOSTS } },
+          timings: { [PING]: { start: 1_800_000_000, end: 1_800_000_060 } },
+          stoppedEarly: true,
+        };
+        return { rc: 1, state: 'error', summary: cutShort } as unknown as Partial<RunView>;
+      },
+      relay.port,
+    );
+    await east1.start();
+    const run = await launch([east]);
+    await until(() => outputOf(run.id).includes('before the outage'));
+    await until(async () => (await eventsOf(queue, run.id)).includes('Read a few facts'));
+    await relay.cut();
+    await queue.expire(new Date(Date.now() + 5 * 60_000));
+    expect((await api('POST', `/api/v1/runs/${run.id}/give-up`, 'omar')).status).toBe(200);
+    await relay.open();
+    await until(async () => !!(await runOf(run.id)).lateReport?.endedAt);
+    const late = (await runOf(run.id)).lateReport as { hosts?: HostPlace[] };
+    // Not "through Check the host answers, nothing changed": in the step each one stopped at.
+    expect(late.hosts?.map((h) => [h.host, h.place, h.step, h.finished])).toEqual(
+      HOSTS.map((h) => [h, 'in', 'Read a few facts', false]),
+    );
+    expect(notFinished({ hosts: late.hosts ?? [] })).toEqual(HOSTS);
     await east1.stop();
     await relay.cut();
   }, 40_000);

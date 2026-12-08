@@ -422,6 +422,21 @@ describe('a run of a flow with an approval', () => {
         await listAudit(database.db, { action: 'approval.decide', result: 'refused' })
       ).entries.find((e) => e.object.id === run.id);
       expect(refusedEntry?.detail?.approval).toBe('Approve the change');
+      // AFS-361: a caller that put an object where the approval goes: no "[object Object]".
+      const odd = await call(
+        'omar',
+        'POST',
+        `/api/v1/runs/${run.id}/approvals/${encodeURIComponent(String({}))}`,
+        {
+          decision: 'approved',
+        },
+      );
+      expect(odd.statusCode).toBe(404);
+      const oddEntry = (
+        await listAudit(database.db, { action: 'approval.decide', result: 'refused' })
+      ).entries.find((e) => e.object.id === run.id && e.detail?.error === 'not_found');
+      expect(oddEntry).toBeDefined();
+      expect(oddEntry?.detail?.approval).toBeUndefined();
       expect(refusedEntry?.object.name).toBe(`Engine test · approval segments #${run.number}`);
 
       // Who may decide, by name; what the approver needs; who launched it, by name.

@@ -47,7 +47,7 @@ top right to narrow to one workspace via `?workspace=<key>`):
 - **Day summary**: runs today, 7-day success rate, items waiting on you, and active runner capacity
   (the running runs against the slots of every worker that takes jobs now, the server's own and
   the remote ones). Each count of the day (**2 failed**, **1 stopped**) opens **Runs** with the
-  runs made since the start of your day, as the count has them; **Every day** there shows the
+  runs made since the start of your day, as the count has them; **Any date** there shows the
   rest.
 - **Paused runs** show **Stepping…** or **Continuing…** after **Step** or **Continue** until the run
   moves on, and the button keeps the keyboard's focus.

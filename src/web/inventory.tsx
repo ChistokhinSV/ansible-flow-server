@@ -39,6 +39,8 @@ import {
   keepSet,
   loadSet,
   opWords,
+  plainSecrets,
+  plainSecretWords,
 } from './inventoryChanges';
 import { ProjectStatus } from './pages';
 import { Link, navigate, useUnsaved } from './router';
@@ -115,14 +117,16 @@ export function messageFrom(lines: string[]): string {
 
 /** AFS-308: what the change bar says of changes that hold a secret, in the right number. */
 export function heldWords(held: number, all: number): string {
-  const goes = 'kept on this page only, and go if the page is reloaded or closed.';
+  // AFS-364 (R2E2-4): until Save, not after: "kept on this page only" read as if Save kept the
+  // secret off the repository too.
+  const goes = 'not kept in this browser, and go if the page is reloaded or closed before Save.';
   if (held === all)
     return held === 1
-      ? 'It holds a secret value: it is kept on this page only, and goes if the page is reloaded or closed.'
-      : `They hold secret values: they are ${goes}`;
+      ? 'It holds a secret value: until Save it is not kept in this browser, and goes if the page is reloaded or closed.'
+      : `They hold secret values: until Save they are ${goes}`;
   return held === 1
-    ? '1 of them holds a secret value: it is kept on this page only, and goes if the page is reloaded or closed.'
-    : `${held} of them hold secret values: those are ${goes}`;
+    ? '1 of them holds a secret value: until Save it is not kept in this browser, and goes if the page is reloaded or closed.'
+    : `${held} of them hold secret values: until Save those are ${goes}`;
 }
 
 /** AFS-308: the launch configurations that run with an inventory, for its line in the picker. */
@@ -207,6 +211,7 @@ export function InventoryPage({
   };
   // AFS-302: changes with a secret value are not in browser storage: the page says they go.
   const inMemory = set.ops.filter(isSecretOp).length;
+  const plain = plainSecrets(set.ops);
   useUnsaved(set.ops.length > 0, `/w/${workspace}/${key}/inventory`);
   const branches = useLoad(
     async () => (id && mayRead ? (await api.branches(id)).branches : undefined),
@@ -636,6 +641,11 @@ export function InventoryPage({
                   </>
                 )}
               </p>
+              {plain.length > 0 && (
+                <p className="small warn-text inv-plain" role="note" data-inv-plain-secret>
+                  {plainSecretWords(plain)}
+                </p>
+              )}
               {saving && mayChange ? (
                 <form
                   className="inv-save"

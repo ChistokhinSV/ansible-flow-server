@@ -835,10 +835,11 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
               .executeTakeFirst()
               .catch(() => undefined)
           : undefined;
+      // AFS-361 (R2E5-3): a node that names no approval of the run is said only when it reads as
+      // a key or an id: a caller that sent an object had "[object Object]" written as its words.
+      const node = params.node && /^[\w.-]{1,64}$/.test(params.node) ? params.node : undefined;
       detail.approval =
-        typeof gate.node?.title === 'string'
-          ? gate.node.title
-          : (asked?.title ?? params.node ?? undefined);
+        typeof gate.node?.title === 'string' ? gate.node.title : (asked?.title ?? node);
       if (typeof said?.comment === 'string' && said.comment.trim() && status < 400)
         detail.comment = said.comment.trim().slice(0, 500);
     }

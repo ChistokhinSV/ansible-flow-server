@@ -2,10 +2,11 @@
 // environment gives is fixed with its variable; one saved for a restart shows the running and the
 // saved value with Discard and a banner; changes pile up until Save, which sends them all and
 // shows each refusal at its row; search filters the rows; the certificate page says what waits.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SettingsView, SettingView } from '../../src/server/settings/types';
 import { App } from '../../src/web/app';
+import { navigate } from '../../src/web/router';
 
 const dana = { id: 'u1', login: 'dana', name: 'Dana Whitfield', admin: true, groups: [] };
 
@@ -200,6 +201,18 @@ describe('Settings', () => {
     discard.focus();
     fireEvent.click(discard);
     await waitFor(() => expect(document.activeElement).toBe(step));
+  });
+
+  it('a link to another setting on the Settings page itself lands there and moves the mark (AFS-361)', async () => {
+    window.history.replaceState(null, '', '/admin/settings#AFS_DATABASE_URL');
+    render(<App />);
+    await waitFor(() => expect(row('AFS_DATABASE_URL')?.className).toContain('setting-landed'));
+    // The menu's search goes to the same page with another hash: only the hash changes.
+    act(() => navigate('/admin/settings#AFS_METRICS_TOKEN'));
+    await waitFor(() => expect(row('AFS_METRICS_TOKEN')?.className).toContain('setting-landed'));
+    expect(row('AFS_DATABASE_URL').className).not.toContain('setting-landed');
+    expect(document.activeElement).not.toBe(document.body);
+    expect(row('AFS_METRICS_TOKEN').contains(document.activeElement)).toBe(true);
   });
 
   it('a new port says where the server answers after the restart', async () => {

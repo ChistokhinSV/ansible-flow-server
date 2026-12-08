@@ -521,6 +521,10 @@ function PathForm({
   const [value, setValue] = useState(start);
   const [problem, setProblem] = useState<string>();
   const id = useId();
+  // AFS-364: a path that would be refused is said while it is typed, not only at OK.
+  const typed = value.trim().replace(/^\/+/, '');
+  const live = typed && value !== start ? check?.(typed) : undefined;
+  const shown = problem ?? live;
   return (
     <form
       className="inline-form"
@@ -543,8 +547,8 @@ function PathForm({
             setProblem(undefined);
           }}
           aria-label={label}
-          aria-invalid={problem ? true : undefined}
-          aria-describedby={problem ? `${id}-problem` : undefined}
+          aria-invalid={shown ? true : undefined}
+          aria-describedby={shown ? `${id}-problem` : undefined}
           spellCheck={false}
         />
       </label>{' '}
@@ -552,9 +556,9 @@ function PathForm({
       <button type="button" className="link" onClick={() => onDone()}>
         Cancel
       </button>
-      {problem && (
-        <p id={`${id}-problem`} className="bad-text" role="alert">
-          {problem}
+      {shown && (
+        <p id={`${id}-problem`} className="bad-text" {...(problem ? { role: 'alert' } : {})}>
+          {shown}
         </p>
       )}
     </form>

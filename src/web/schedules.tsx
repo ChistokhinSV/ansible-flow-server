@@ -26,6 +26,7 @@ import {
   Labelled,
   Loading,
   messageOf,
+  ServerSentence,
   Time,
   useFocusLanding,
   useLoad,
@@ -420,7 +421,11 @@ function HandOver({
           Hand over
         </button>
       </div>
-      {error && <p className="bad-text">{error}</p>}
+      {error && (
+        <p className="bad-text">
+          <ServerSentence text={error} />
+        </p>
+      )}
     </div>
   );
 }
@@ -513,7 +518,7 @@ export function SchedulesSection({
       )}
       {error && (
         <p className="notice error" role="alert">
-          {error}
+          <ServerSentence text={error} />
         </p>
       )}
       <Loading state={list} />
