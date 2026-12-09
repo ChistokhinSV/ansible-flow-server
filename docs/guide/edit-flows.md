@@ -21,7 +21,8 @@ You need **Edit** (`rw`) access on the workspace or on the flow (administrators 
   of the flow's launch configurations, and the flow's latest runs with how each went.
 - **The canvas** is the designer's: the palette on the left, **Details** on the right, and on its top
   bar the flow's key and version. While you edit, the top bar also has **Design**, **Code** and
-  **Run**, **Lens**, **Generate Code** and **⋯**. The designer's
+  **Run**, **Lens** and **⋯** (no **Generate Code**: the server keeps no generated code; VS Code
+  writes it). The designer's
   [Canvas basics](https://github.com/ChistokhinSV/ansible-flow-designer/blob/main/docs/guide/how-to/canvas-basics.md)
   explains each part.
 
@@ -42,9 +43,11 @@ You need **Edit** (`rw`) access on the workspace or on the flow (administrators 
    Report**, **Rollback**, **Notify On-Call and Stop**, or **Accept with Reason…**).
 5. **Save**: press **Save** (`Ctrl+S` / `Cmd+S`), review what the draft changes and the generated
    commit message, and confirm. A wire sent to another step is one change ("sent 1 wire
-   elsewhere"); who changed each thing is named when someone else edited the draft too. The
-   suggested message names every change ("Renamed Say hello to Say hi; sent 1 wire elsewhere"),
-   as many whole as fit, then "and 2 more".
+   elsewhere"); a **Disconnect** names the port it leaves without a wire and says when that leaves
+   a failure port open ("disconnected the failed hosts port of Ping, leaving a failure port open").
+   Who changed each thing is named when someone else edited the draft too. The suggested message
+   names every change ("Renamed Say hello to Say hi; sent 1 wire elsewhere"); changes too long to
+   fit whole are named in fewer words ("changed Backup"), then "and 2 more" if still too many.
    To run the flow, see [Run playbooks](runs.md).
 
 ## Shared drafts
@@ -64,7 +67,8 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   teammate can resume with **Open the draft**. While a draft waits, the flow's page says whose
   unsaved edits it holds, and anyone with Edit access can **Discard the draft** there without
   opening it. **Discard** drops unsaved edits, with **Bring back** available for 15 minutes;
-  **Bring back** puts the focus on the canvas.
+  **Bring back** puts the focus on the canvas. From the keyboard, **Edit** leaves the focus on the
+  canvas, **Stop editing** and **Save** on **Edit**, and **Discard** on **Bring back**.
 - **Code mode** (design against code) needs the repository compiled in an Ansible environment,
   which VS Code does: in the pages, **Re-sync from Git** says to open the flow in VS Code.
 - **Runs use the branch, not the draft**: save your draft before launching a run.

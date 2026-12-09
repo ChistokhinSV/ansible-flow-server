@@ -232,6 +232,9 @@ export function editDraft(options: {
       ...(saveToLibrary ? { saveToLibrary: true } : {}),
       scenarios: 'readonly',
       mayCheckScenarios: false,
+      // AFS-369 R3E4-2: the pages neither write generated/ nor compile: no Generate Code button,
+      // and Code mode does not offer Re-sync as the way to compile.
+      codegen: false,
     } as HostMessage);
   /** AFS-359 R1E4-1: the flow's scenarios at the draft's base commit, with their text. */
   let scenarios: FlowScenarios | undefined;
@@ -592,6 +595,10 @@ export function editDraft(options: {
           case 'sync':
             send(NO_CODE_SYNC);
             return;
+          case 'generate':
+            // AFS-369 R3E4-2: a designer that still shows Generate Code is answered, not ignored.
+            notify(NO_CODE_GENERATE, 'info');
+            return;
           default:
             if ('reqId' in message && typeof message.reqId === 'number')
               send({
@@ -636,6 +643,10 @@ export const NO_CODE_SYNC: HostMessage = {
   error:
     'Re-sync from Git runs in VS Code: open the flow there to compare the design with the code. The server does not compile code.',
 };
+
+/** AFS-369 R3E4-2: Generate Code writes generated/ in VS Code; the pages keep no such files. */
+export const NO_CODE_GENERATE =
+  'Generate Code runs in VS Code: open the flow there to write its playbooks. The server does not keep generated code.';
 
 /** AFS-119: a web link the designer asks to open, in a new tab; anything else is ignored. */
 export function openWebLink(url: string): void {

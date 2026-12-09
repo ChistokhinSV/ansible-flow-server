@@ -157,13 +157,15 @@ body.afs-no-scenario-checks
 
 /* AFS-359: the page's debug toolbar floats in the middle of this bar's row (about 130px wide), so
    the name and its chips stop short of the middle and wrap under the name instead of running under
-   it ("Scenarios · 1 failing" did, in Linux's wider font). */
-body.afs-host-toolbar .afd-breadcrumb {
+   it ("Scenarios · 1 failing" did, in Linux's wider font). AFS-369: only where it floats: on a
+   phone it sits above the tabs, and the chips keep the bar's width ("Scenari…" was cut at 390). */
+body.afs-host-toolbar.afs-toolbar-floats .afd-breadcrumb {
   max-width: calc(50% - 88px);
 }
 
 /* AFS-365: a step's run line ("3 hosts · ran <1 s, waited 2 min") wraps under the step instead of
-   ending in "...": designer 1.4.0-rc.2 keeps it on one line, cut at the node's width. */
-.afd-node-run {
+   ending in "...": designer 1.4.0-rc.2 keeps it on one line, cut at the node's width. AFS-369: as
+   specific as the designer's own rule is not enough: its stylesheet comes after this one. */
+.afd-node .afd-node-run {
   white-space: normal;
 }

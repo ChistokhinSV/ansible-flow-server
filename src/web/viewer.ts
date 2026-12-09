@@ -673,6 +673,8 @@ async function start(): Promise<void> {
       ...(debugging && !watchOnly ? { debugRuns: true } : {}),
       ...(implied ? { impliedApprovers: implied } : {}),
       ...(hostToolbar ? { hostToolbar: true } : {}),
+      // AFS-369: the pages never write or compile generated code (Code mode offers no Re-sync).
+      codegen: false,
       // AFS-45: the server checks the scenarios; the canvas shows them and asks for a check.
       scenarios: 'readonly',
       // AFS-359 R1E4-6: who may not check them (operator on the flow) is offered no Verify. A
@@ -757,6 +759,8 @@ async function start(): Promise<void> {
       kind?: 'run' | 'view' | 'end';
       data?: unknown;
       on?: boolean;
+      /** AFS-369: the page's toolbar floats over the canvas's top bar (absent: it does). */
+      floats?: boolean;
       host?: string | null;
       node?: string;
       points?: PointSpec[];
@@ -782,6 +786,8 @@ async function start(): Promise<void> {
           feeding.on(data.kind, data.data);
         return;
       case 'afs-host-toolbar':
+        // AFS-369: the top bar's chips keep clear of the page's toolbar only where it floats there.
+        document.body.classList.toggle('afs-toolbar-floats', !!data.on && data.floats !== false);
         if (hostToolbar === !!data.on) return;
         hostToolbar = !!data.on;
         // rc.3 of the designer does not know hostToolbar: its buttons are hidden by viewer.css.

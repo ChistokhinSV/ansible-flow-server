@@ -13,6 +13,7 @@ import { createIdFactory } from '@ansible-flow/core/flow/ids';
 import { mergeFlows } from '@ansible-flow/core/flow/merge';
 import { writeMergedFlow } from '@ansible-flow/core/flow/mergeText';
 import { buildModel, ROOT } from '@ansible-flow/core/flow/model';
+import { isFailPort } from '@ansible-flow/core/flow/ports';
 import { planSave } from '@ansible-flow/core/flow/save';
 import { diffFlows } from '@ansible-flow/core/flow/semanticDiff';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
@@ -182,6 +183,11 @@ export interface DraftSummary {
    * the same port): a rewire is one change, not "2 wires".
    */
   rewired?: number;
+  /**
+   * AFS-369: of `wires`, the ones taken away whose port has no wire now (a Disconnect): which
+   * step's port, and whether it is a failure port, left open (a flow with one is not finished).
+   */
+  opened?: { step: string; port: string; fail: boolean }[];
   /** AFS-359 R1E4-5: who changed the wires. */
   wiresBy?: string[];
   /**
@@ -214,6 +220,31 @@ export function rewiredPairs(
   let pairs = 0;
   for (const n of ports.values()) pairs += Math.min(n.added, n.removed);
   return pairs;
+}
+
+/**
+ * AFS-369: the ports a draft's removed wires leave without a wire (a Disconnect, not a rewire), as
+ * the draft has them, by step title.
+ */
+export function openedPorts(
+  wires: readonly { kind: 'added' | 'removed'; from: { node: string; port: string } }[],
+  doc: FlowDocument,
+): { step: string; port: string; fail: boolean }[] {
+  const model = buildModel(doc);
+  const wired = new Set(
+    [...model.edges.values()].map(({ edge }) => `${edge.from.node} ${edge.from.port}`),
+  );
+  const seen = new Set<string>();
+  const out: { step: string; port: string; fail: boolean }[] = [];
+  for (const w of wires) {
+    const key = `${w.from.node} ${w.from.port}`;
+    const step = model.nodes.get(w.from.node)?.node;
+    // A step taken out takes its wires with it: that is its own change.
+    if (w.kind !== 'removed' || !step || wired.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ step: step.title, port: w.from.port, fail: isFailPort(w.from.port) });
+  }
+  return out;
 }
 
 type At = { x: number; y: number } | undefined;
@@ -1172,11 +1203,13 @@ export class Drafts {
         }
       : undefined;
     const rewired = rewiredPairs(diff.wires);
+    const opened = openedPorts(diff.wires, b);
     return {
       changed: true,
       changes,
       wires: diff.wires.length,
       ...(rewired ? { rewired } : {}),
+      ...(opened.length ? { opened } : {}),
       ...(diff.wires.length ? { wiresBy: wiresBy.size ? [...wiresBy] : anyone } : {}),
       ...(moves ? { moves } : {}),
       ...withFiles,

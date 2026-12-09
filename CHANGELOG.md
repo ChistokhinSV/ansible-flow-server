@@ -74,6 +74,15 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- On a flow's page, **Edit** leaves the keyboard's focus on the canvas, **Stop editing** and **Save** on **Edit**, and **Discard** on **Bring back**, not at the top of the page.
+- Editing a flow in the pages no longer offers **Generate Code**, which did nothing there; Code mode no longer suggests Re-sync to compile.
+- The Debug Console and Watch take braces inside a quoted string (`"a}}b"`), and a quote or bracket left open is said so, not as a `{% %}` statement.
+- On an ended debug run someone else launched, Run and Debug says that only they and administrators see what its pauses showed, instead of an empty column.
+- A step's run line on a run's canvas now wraps at every width, instead of being cut.
+- The **Save** dialog names each person's change in fewer words when they do not all fit, instead of "and 1 more"; a **Disconnect** names the port it leaves without a wire and says when a failure port is left open.
+- On a phone, a debug run's status line ends at the window's bottom when the page is scrolled to its end.
+- On a phone, the canvas's **Scenarios** chip is no longer cut short during a debug run.
+- The hosts of a stopped or lost run say where each stopped as the run's header does ("stopped before Hold the host", "stopped after" a failure pause), not "stopped at".
 - Forms (inventory changes, Add workspace and others) give the focus back to the button that opened them when they close, also when that button was drawn again; **Rename or move** on the Files page closes on Escape.
 - Deleting a file leaves the focus on **Keep it**, and taking a change back moves the focus to the file's buttons, not the page's body.
 - Deleting a branch or making it the project's branch says what happened in a line that takes the focus.

@@ -72,7 +72,9 @@ Console** tabs on a phone):
   - **Watch**: type a Jinja expression and press `Enter`; click the compare icon on a row to group
     all paused hosts by value (it stays open at the next pause). A long value scrolls in its row.
     Type the expression without `{{ }}`: braces typed on one side only (`{{ vlan_id`) are left out,
-    and Watch says so under the box until another host or pause is shown.
+    and Watch says so under the box until another host or pause is shown. Braces inside a quoted
+    string (`"a}}b"`) are part of the string and allowed; outside one, `{{ }}` and `{% %}` are
+    refused.
   - **Hosts**: all hosts held at the pause (failed or matching first). Selecting one updates
     Variables, Watch, Debug Console and canvas highlights.
   - **Pause points**: manage active points and failure filters. Clear a point's box to turn it off:
@@ -133,7 +135,9 @@ cannot retry in place — use **Run again** instead.
   them anyway. Every inspection query is recorded in the
   [audit log](audit.md) (`run.debug.inspect`, expression only, never the value).
 - **After the run**: masked snapshots of opened scopes, watches and log points (up to `1` MB) stay
-  under **What the pauses showed** until the run is deleted.
+  under **What the pauses showed** until the run is deleted. Only who launched the run and
+  administrators see them; for anyone else, Run and Debug says so, and Details and the Terminal
+  show the run.
 
 In the API and MCP, a debug run paused where a step failed has `pausedAfter` (that step's title)
 instead of `pausedBefore`.

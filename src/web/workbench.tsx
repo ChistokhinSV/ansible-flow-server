@@ -14,7 +14,7 @@
 // The canvas (viewer.ts, in its frame) and the page talk by postMessage:
 //   canvas → page: afs-canvas-ready, afs-node-selected {node}, afs-points {points, failures},
 //                  afs-debug-key {key, shift}, afs-canvas-dialog {open} (AFS-286)
-//   page → canvas: afs-host-toolbar {on}, afs-host {host}, afs-reveal {node},
+//   page → canvas: afs-host-toolbar {on, floats}, afs-host {host}, afs-reveal {node},
 //                  afs-set-points {points, failures}, afs-edit-point {node} (AFS-288)
 import type { FailureFilters, PausePoint, PointSpec } from '@ansible-flow/core/run/step';
 import {
@@ -281,9 +281,13 @@ export function DebugWorkbench({
   // watcher with no Stop got the canvas's failure bar again, and a run that ended its "Stopped"
   // pill beside Restart.
   const hostToolbar = debug || watched;
+  const tools = debug && ((going && (s.mayDrive || s.mayStop)) || (!going && !!onRestart));
+  // AFS-369: the toolbar floats in the canvas's top bar row (not on a phone, where it sits above
+  // the tabs): only then does the canvas keep its flow chip and scenario chip clear of the middle.
+  const floats = !!tools && !phone;
   const tellToolbar = useCallback(
-    () => tellFrame(frame(), { type: 'afs-host-toolbar', on: hostToolbar }),
-    [frame, hostToolbar],
+    () => tellFrame(frame(), { type: 'afs-host-toolbar', on: hostToolbar, floats }),
+    [frame, hostToolbar, floats],
   );
   useEffect(() => {
     tellToolbar();
@@ -511,7 +515,6 @@ export function DebugWorkbench({
   const shows = (t: PhoneTab) => !phone || state.tab === t;
   // A phone shows one part at a time: the panel is never folded there.
   const panelOpen = phone || state.panelOpen;
-  const tools = debug && ((going && (s.mayDrive || s.mayStop)) || (!going && !!onRestart));
   const debugBar = (
     <DebugToolbar s={s} going={going} onRestart={onRestart} continueRef={continueRef} />
   );
@@ -644,6 +647,17 @@ export function DebugWorkbench({
                 </p>
               )}
               {debug && !going && kept}
+              {/* AFS-369 R3E4-4: a reader of an ended debug run gets no pauses kept (they hold
+                  values): one sentence says so, not an empty column. */}
+              {debug && !going && !mayDrive && (
+                <p className="muted small wb-empty" data-debug-reader>
+                  Debugged by {launcher}: only {launcher} or an administrator sees what its pauses
+                  showed.{' '}
+                  {details
+                    ? 'Details and the Terminal show the run.'
+                    : 'The Terminal shows the run.'}
+                </p>
+              )}
             </div>
             {details && (
               <div className="wb-side-body" hidden={view !== 'details'} id="run-details">

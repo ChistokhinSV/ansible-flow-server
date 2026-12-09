@@ -60,6 +60,19 @@ describe('host outcome lines', () => {
   it('words a line without the host, and finds the error line in coloured output', () => {
     expect(outcomeText(LINES[1] as HostOutcomeLine)).toBe('failed at Apply config');
     expect(outcomeText(LINES[0] as HostOutcomeLine)).toBe('changed');
+    // AFS-362: a stopped host in the run header's words, not "stopped at" a step it never ran.
+    const stopped = (stoppedWhere: 'before' | 'after' | 'at') =>
+      outcomeText({
+        name: 'sw-edge-01',
+        outcome: 'stopped',
+        ok: false,
+        putBack: false,
+        step: { key: 'hold', title: 'Hold the host' },
+        stoppedWhere,
+      });
+    expect(stopped('before')).toBe('stopped before Hold the host');
+    expect(stopped('after')).toBe('stopped after Hold the host');
+    expect(stopped('at')).toBe('stopped at Hold the host');
     const output = [
       'TASK [apply] ***',
       'ok: [sw-edge-01]',
