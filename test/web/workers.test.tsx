@@ -149,6 +149,27 @@ describe('Workers', () => {
     expect(link.getAttribute('href')).toBe('/admin/workers');
   });
 
+  it('AFS-370: a tag the server refuses is said while typed and stays typed; 16 is the most', async () => {
+    window.history.replaceState(null, '', '/admin/workers');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Register a worker…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Register a worker' });
+    const tags = within(dialog).getByRole('textbox', { name: 'Tags' }) as HTMLInputElement;
+    fireEvent.change(tags, { target: { value: 'site a' } });
+    expect(within(dialog).getByText(/^"site a" is not a tag: 1 to 40 lower-case/)).toBeTruthy();
+    fireEvent.keyDown(tags, { key: 'Enter' });
+    expect(within(dialog).queryByRole('button', { name: /^Remove the tag/ })).toBeNull();
+    expect(tags.value).toBe('site a');
+    // Pasted: what can be added is, the rest stays typed with why.
+    const many = Array.from({ length: 17 }, (_, i) => `rack-${i + 1}`);
+    fireEvent.change(tags, { target: { value: `${many.join(', ')},` } });
+    expect(within(dialog).getAllByRole('button', { name: /^Remove the tag/ })).toHaveLength(16);
+    expect(tags.value).toBe('rack-17');
+    expect(
+      within(dialog).getByText(/A worker has at most 16 tags: rack-17 is not added/),
+    ).toBeTruthy();
+  });
+
   it('registers one and shows its token once, inside the command, kept nowhere after Done', async () => {
     routes['POST /admin/workers'] = (body) => ({
       status: 201,

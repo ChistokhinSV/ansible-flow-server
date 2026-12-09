@@ -9,6 +9,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseFlow } from '@ansible-flow/core/flow/document';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
@@ -17,7 +19,7 @@ import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { fieldWords, rewiredPairs } from '../../src/server/drafts/drafts';
+import { fieldWords, openedPorts, rewiredPairs } from '../../src/server/drafts/drafts';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
@@ -967,5 +969,26 @@ describe("a draft's wire changes", () => {
         wire('added', 'd', 'ok_hosts', 'e'),
       ]),
     ).toBe(0);
+  });
+
+  // AFS-369: a Disconnect was "changed 1 wire", and the open failure port it left went unsaid.
+  it('name the port a Disconnect leaves without a wire, and whether it is a failure port', () => {
+    const base = parseFlow(fixture).doc as FlowDocument;
+    const cut = (id: string) => ({
+      ...base,
+      edges: (base.edges ?? []).filter((e) => e.id !== id),
+    });
+    const failWire = {
+      kind: 'removed' as const,
+      from: { node: PING, port: 'failed_hosts' },
+    };
+    expect(openedPorts([failWire], cut('01M6GPM9CA039FX7GVNYTH6JEQ'))).toEqual([
+      { step: 'Check the host answers', port: 'failed_hosts', fail: true },
+    ]);
+    // A rewire leaves the port wired, and a step taken out takes its wires: neither is opened.
+    expect(openedPorts([failWire], base)).toEqual([]);
+    expect(
+      openedPorts([{ kind: 'removed', from: { node: 'gone', port: 'ok_hosts' } }], base),
+    ).toEqual([]);
   });
 });

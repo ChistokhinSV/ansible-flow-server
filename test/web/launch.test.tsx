@@ -518,7 +518,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
   it('Settings: who may not change them reads them', async () => {
     routes = common(omar);
     page('settings', omar);
-    expect(await screen.findByText(/Changing them needs rw/)).toBeTruthy();
+    expect(await screen.findByText(/Changing them needs read and write/)).toBeTruthy();
     expect(screen.getByText('Tells')).toBeTruthy();
     expect(screen.getByText('ops, when a run fails')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
@@ -896,6 +896,38 @@ describe('the launch form', () => {
   });
 });
 
+// AFS-368 (R3E3-2): Launch is disabled while it asks; refused, the focus is on it again, not on
+// the page's body.
+describe('a refused launch', () => {
+  it('leaves the focus on Launch, the refusal said', async () => {
+    routes = {
+      ...common(dana),
+      'POST /launch-configs/c1/launch': () => ({
+        status: 409,
+        body: { error: 'busy', message: 'The runner is full: try again in a minute' },
+      }),
+    };
+    vi.stubGlobal('confirm', () => true);
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    await screen.findByLabelText(/^retries/);
+    const launch = screen.getByRole('button', { name: LAUNCH });
+    // A browser drops the focus of a button disabled under it; jsdom does not, so the test does.
+    const drop = new MutationObserver(() => {
+      if ((document.activeElement as HTMLButtonElement | null)?.disabled)
+        (document.activeElement as HTMLElement).blur();
+    });
+    drop.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['disabled'] });
+    launch.focus();
+    fireEvent.click(launch);
+    expect(await screen.findByText(/The runner is full/)).toBeTruthy();
+    drop.disconnect();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: LAUNCH })),
+    );
+  });
+});
+
 // AFS-177: Step by step on the launch form: the run pauses before each step, at the person's
 // pause points too after Continue.
 describe('a step-by-step launch', () => {
@@ -1140,7 +1172,7 @@ describe('AFS-150: leaving with typing not saved', () => {
     };
     window.history.replaceState(null, '', '/w/net/core/launch/new');
     render(<App />);
-    expect(await screen.findByText(/needs rw on the flow it runs/)).toBeTruthy();
+    expect(await screen.findByText(/needs read and write on the flow it runs/)).toBeTruthy();
     expect(screen.queryByLabelText('Name')).toBeNull();
     expect(asked.some((a) => a.key.startsWith('GET /workspaces/net/recipients'))).toBe(false);
   });
@@ -1528,6 +1560,28 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
 });
 
 describe('the launch form refused for its scenarios (AFS-45)', () => {
+  it('AFS-368: a flow with no scenarios says to add some, not to run them', async () => {
+    const SCEN = `/projects/p1/scenarios?path=${encodeURIComponent(flow.file)}&commit=${COMMIT}`;
+    routes = {
+      ...common(dana),
+      'GET /launch-configs/c1': () => ({ body: { ...config, requireScenarios: true } }),
+      [`GET ${SCEN}`]: () => ({
+        body: { flow: flow.file, commit: COMMIT, hasScenarios: false, names: [] },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    await screen.findByText(/real runs of this configuration are refused/);
+    fireEvent.click(screen.getByRole('radio', { name: /^real run/i }));
+    fireEvent.click(await screen.findByRole('button', { name: LAUNCH }));
+    const said = await screen.findByText(
+      /^Firewall upgrade has no scenarios at 9f2c1e7, and real runs of this configuration need passing scenarios: add scenarios to the flow/,
+    );
+    const refusal = said.closest('[data-scenarios-refused]') as HTMLElement;
+    expect(within(refusal).queryByRole('button', { name: 'Run scenarios' })).toBeNull();
+    expect(asked.some((a) => a.key === 'POST /launch-configs/c1/launch')).toBe(false);
+  });
+
   it('says why, and Run scenarios checks the commit it would run', async () => {
     const SCEN = `/projects/p1/scenarios?path=${encodeURIComponent(flow.file)}&commit=${COMMIT}`;
     routes = {

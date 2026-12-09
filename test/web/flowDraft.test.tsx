@@ -451,8 +451,9 @@ describe("a flow's draft on its page (AFS-149)", () => {
     expect(
       within(form).getByText("changed the flow's import source (Dana Whitfield)"),
     ).toBeTruthy();
-    // Whole changes only, then "and N more": git never gets a cut word or "…".
-    expect(input.value).toBe('Added a note and 4 more');
+    // Whole changes only, then "and N more": git never gets a cut word or "…". AFS-369: in fewer
+    // words when they do not all fit, so more of them are named.
+    expect(input.value).toBe('Added a note; changed Pre-checks of the edge switches and 3 more');
     expect(input.value).not.toContain('…');
     // Typed in, the message stays as typed while the list goes on.
     fireEvent.change(input, { target: { value: 'Safer backup' } });
@@ -474,6 +475,44 @@ describe("a flow's draft on its page (AFS-149)", () => {
     // The same person's other session says it was another tab.
     tell({ type: 'afs-draft-gone', by: 'Dana Whitfield', mine: true });
     expect(await screen.findByText(/You discarded the draft in another tab/)).toBeTruthy();
+  });
+
+  it('AFS-369 R3E4-1: Edit, Stop editing and Discard leave the focus on what comes in their place', async () => {
+    // The draft's tab is the page's own: any Leave or Delete of d1 is answered.
+    routes = new Proxy(base() as typeof routes, {
+      get: (all, key: string) =>
+        key.startsWith('POST /drafts/d1/leave') || key.startsWith('DELETE /drafts/d1')
+          ? () => ({ body: {} })
+          : all[key],
+    });
+    render(
+      <FlowPage
+        me={{ login: 'dana', name: 'Dana Whitfield' }}
+        workspace="net"
+        project="core"
+        file={FILE}
+        theme="dark"
+      />,
+    );
+    const edit = await screen.findByRole('button', { name: 'Edit' });
+    edit.focus();
+    fireEvent.click(edit);
+    // Edit is gone with the draft open: the editor has the focus, not the page's body.
+    const stop = await screen.findByRole('button', { name: 'Stop editing' });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTitle(/on the designer/)));
+    stop.focus();
+    fireEvent.click(stop);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit' })),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const discard = await screen.findByRole('button', { name: 'Discard' });
+    discard.focus();
+    vi.stubGlobal('confirm', () => true);
+    fireEvent.click(discard);
+    // The page says the draft is discarded, with Bring back: the focus is on Bring back.
+    const back = await screen.findByRole('button', { name: 'Bring back' });
+    await waitFor(() => expect(document.activeElement).toBe(back));
   });
 
   it('offers to bring back a draft someone else discarded (AFS-186)', async () => {
@@ -567,5 +606,61 @@ describe('the wires of a step put in', () => {
         moves: { steps: 2, by: [] },
       }).subject,
     ).toBe('Added Backup; moved 2 steps');
+  });
+
+  // AFS-369: a Disconnect was "changed 1 wire", without the failure port it leaves open.
+  it('say which port a Disconnect leaves without a wire, and that a failure port is open', () => {
+    const cut = summaryWords({
+      changed: true,
+      changes: [],
+      wires: 1,
+      opened: [{ step: 'Check the host answers', port: 'failed_hosts', fail: true }],
+    });
+    expect(cut.lines).toEqual([
+      'disconnected the failed hosts port of Check the host answers, leaving a failure port open',
+    ]);
+    expect(
+      summaryWords({
+        changed: true,
+        changes: [],
+        wires: 3,
+        rewired: 1,
+        opened: [{ step: 'Backup', port: 'ok_hosts', fail: false }],
+      }).lines,
+    ).toEqual(['sent 1 wire elsewhere and disconnected the ok hosts port of Backup']);
+  });
+
+  // AFS-369: two editors' changes, too long whole, said each in fewer words, not "and 1 more".
+  it('names each of two long changes in fewer words before any goes into "and N more"', () => {
+    const two = summaryWords(
+      {
+        changed: true,
+        changes: [
+          {
+            step: 'Say hi (sw-edge-01)',
+            was: 'Say hello',
+            kind: 'changed',
+            fields: ['title', 'intent'],
+            by: ['Dana Whitfield'],
+          },
+          {
+            step: 'Check the host answers',
+            kind: 'changed',
+            fields: ['settings', 'impl'],
+            by: ['Mia Ortega'],
+          },
+        ],
+        wires: 0,
+      },
+      'Dana Whitfield',
+    );
+    expect(two.subject).toBe(
+      'Renamed Say hello to Say hi (sw-edge-01); changed Check the host answers',
+    );
+    expect(two.subject.length).toBeLessThanOrEqual(72);
+    // The dialog's lines keep every field.
+    expect(two.lines[1]).toBe(
+      'changed the settings and binding of Check the host answers (Mia Ortega)',
+    );
   });
 });

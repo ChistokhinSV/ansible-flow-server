@@ -64,8 +64,9 @@ log settings.
 ## The Settings page
 
 Administrators find every setting under **Govern › Settings** (`/admin/settings`; the old
-`/admin/server` address opens it too). The menu's search finds settings by name, variable or help
-words: typing `timeout` offers **Settings › Runs › Run timeout**. Runs (for administrators), the
+`/admin/server` address opens it too). The page's search finds settings by name, variable, help
+words or their section's name, and the parts with their own page by theirs (`smtp` finds
+**Notifications**). The menu's search finds settings by name, variable or help words: typing `timeout` offers **Settings › Runs › Run timeout**. Runs (for administrators), the
 audit log and a workspace's environments link to their part of the page.
 
 The page starts with the parts that have their own page (sign-in, secret providers, the server

@@ -14,10 +14,12 @@ import {
   draftsOf,
   inputsOf,
   RunWhereFacts,
+  resortIsTarget,
   sentence,
   type TargetDraft,
   TargetsEditor,
   WhereNowWords,
+  WhereWords,
 } from '../../src/web/targets';
 
 const dana = { id: 'u1', login: 'dana', name: 'Dana Whitfield', admin: true, groups: [] };
@@ -228,12 +230,48 @@ describe('a run’s page', () => {
     expect(document.querySelector('[data-run-targets]')?.textContent).toMatch(
       /^fw-01→site-a \(reached\)→server last resort/,
     );
+    // AFS-368 (R3E3-7): the time is when it got there, not a second "reached".
+    expect(document.querySelector('[data-run-targets]')?.parentElement?.textContent).toMatch(
+      /· since /,
+    );
+    expect(document.querySelector('[data-run-targets]')?.parentElement?.textContent).not.toMatch(
+      /· reached /,
+    );
     expect(document.querySelector('[data-run-moves]')?.textContent).toMatch(
       /^Moved to site-a .*: fw-01 was busy for 5 minutes$/,
     );
     expect(document.querySelector('[data-ran-on]')?.textContent).toBe(
       'sw-edge-01 (a worker tagged site-a)',
     );
+  });
+});
+
+// AFS-368 (R3E3-5): the server's last resort that is a target already is not said as "Last:" too.
+describe('a last resort that is one of the targets', () => {
+  const server: RunTarget = { worker: 'server', name: 'server', lastResort: true };
+  it('is found by worker, by name and by the same tags', () => {
+    expect(
+      resortIsTarget(server, [{ worker: 'w1', workerName: 'fw-01' }, { worker: 'server' }]),
+    ).toBe(true);
+    expect(resortIsTarget(server, [{ worker: 'w9', workerName: 'server' }])).toBe(true);
+    expect(resortIsTarget(server, [{ worker: 'w1', workerName: 'fw-01' }])).toBe(false);
+    expect(resortIsTarget({ tags: ['site-a'] }, [{ tags: ['site-a'] }])).toBe(true);
+    expect(resortIsTarget(undefined, [{ worker: 'server' }])).toBe(false);
+  });
+  it('is said once, as a target', () => {
+    render(
+      <WhereWords
+        targets={[
+          { worker: 'w1', workerName: 'fw-01' },
+          { worker: 'server', workerName: 'server', when: ['offline'] },
+        ]}
+        noLastResort={false}
+        lastResort={server}
+      />,
+    );
+    const words = document.querySelector('.tg-words')?.textContent ?? '';
+    expect(words).toContain("No other last resort: the server's, server, is one of the targets.");
+    expect(words).not.toContain('Last:');
   });
 });
 
@@ -307,6 +345,53 @@ describe('Runs › Queue', () => {
     await waitFor(() =>
       expect(document.activeElement?.textContent).toBe('Stopped #413 of Edge VLAN change.'),
     );
+  });
+});
+
+describe('Runs › Queue for who may stop none', () => {
+  it('AFS-368: has no Stop column', async () => {
+    routes['GET /queue'] = () => ({
+      body: {
+        runs: [
+          {
+            run: {
+              id: 'r2',
+              number: 414,
+              mode: 'check',
+              state: 'queued',
+              project: 'p1',
+              flow: {
+                file: 'edge.flow.yaml',
+                key: 'edge',
+                name: 'Edge VLAN change',
+                version: '1.0.0',
+              },
+              config: { id: 'c1', name: 'Edge baseline (real)' },
+              requestedBy: { id: 'u1', login: 'dana', name: 'Dana Whitfield' },
+              createdAt: AGO(60_000),
+              targets: [],
+              inputs: {},
+              credentials: [],
+            },
+            targets: [{ ...TARGETS[0], reached: true }],
+            reached: 0,
+            reason: 'waiting for a slot: fw-01 runs 2 of 2',
+            waitingSince: AGO(60_000),
+            mayStop: false,
+          },
+        ],
+        workers: CHOICES.workers,
+      },
+    });
+    window.history.replaceState(null, '', '/runs/queue');
+    render(<App />);
+    const row = (await waitFor(() => {
+      const r = document.querySelector('[data-queued="414"]');
+      expect(r).toBeTruthy();
+      return r;
+    })) as HTMLElement;
+    expect(row.querySelector('.qu-stop')).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Stop' })).toBeNull();
   });
 });
 

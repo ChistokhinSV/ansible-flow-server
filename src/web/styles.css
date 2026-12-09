@@ -3646,6 +3646,11 @@ td time {
   .page.run {
     padding: 0 16px 40px;
   }
+  /* AFS-369: a debug run's status line is sticky at the window's bottom: with no band under the
+     workbench, scrolled to the end it still ends at the window's bottom edge, not 40px above. */
+  .page.run:has(.wb-status) {
+    padding-bottom: 0;
+  }
   .run-head,
   .run-below,
   .run-flow > p {
@@ -6099,6 +6104,15 @@ a.button.quiet:hover {
 }
 .audit-table .audit-all {
   flex: none;
+}
+/* AFS-370: the facts' own one-line rule above came after AFS-361's, so the Detail fact was still
+   cut at 1024 ("changed: na…"): below 1280 px it wraps too. */
+@media (max-width: 1279px) {
+  .audit-table .audit-facts {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+  }
 }
 .audit-table td.detail:has(.audit-all[open]) {
   white-space: normal;

@@ -49,7 +49,8 @@ Each state is a word beside a mark, never a colour alone. A worker that is offli
 a note above the list. The page reads the list again every 15 seconds.
 
 **Register a worker…** asks for the worker's name, tags (type one and press Enter; Backspace in the
-empty box takes the last one back), the workspaces it may run (all, or **Only these**, with at
+empty box takes the last one back; a tag is 1 to 40 lower-case letters, digits, dots, colons,
+dashes or underscores, said while it is typed, and a worker has at most 16), the workspaces it may run (all, or **Only these**, with at
 least one ticked) and its slots. **Register** then shows
 the command that starts it, for Docker or Podman, with the registration token inside it:
 

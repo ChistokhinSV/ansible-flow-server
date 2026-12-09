@@ -12,7 +12,9 @@ export type SearchKind =
   | 'user'
   | 'group'
   // AFS-200: a setting of the server (administrators).
-  | 'setting';
+  | 'setting'
+  // AFS-366 (R3E1-1): a page of the app menu (Inbox, Credentials of a workspace).
+  | 'page';
 
 export interface SearchHit {
   kind: SearchKind;

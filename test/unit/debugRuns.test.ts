@@ -751,6 +751,16 @@ describe('round 2 fixes', () => {
     ]);
     expect(bareExpr('{{ foo(')).toBe('foo(');
     expect(bareExpr('{% if x %}')).toBe('{% if x %}');
+    // AFS-369 R3E4-3: braces inside a string are the string's: it goes cut in two, joined back by
+    // Jinja, so the run does not refuse it as a {% %} statement. Outside strings they stay.
+    expect(bareExpr('"a}}b"')).toBe('("a}" ~ "}b")');
+    expect(bareExpr("inventory_hostname ~ ' }}'")).toBe("inventory_hostname ~ (' }' ~ '}')");
+    expect(bareExpr('{{ x ~ "{%y%}" }}')).toBe('x ~ ("{" ~ "%y%" ~ "}")');
+    expect(bareExpr(String.raw`"\"}}"`)).toBe(String.raw`("\"}" ~ "}")`);
+    expect(bareExpr('x }} {% y')).toBe('x }} {% y');
+    // A string left open is still open: the run says the quote is not closed.
+    expect(bareExpr('foo("a}}b')).toBe('foo(("a}" ~ "}b');
+    expect(bareExpr('"plain" ~ x')).toBe('"plain" ~ x');
     driving.set(run.id, {
       paused: true,
       sent: [],

@@ -90,6 +90,12 @@ describe('the Notifications page', () => {
     );
     expect(screen.getByLabelText('Status')).toBeTruthy();
     await screen.findByText('HTTP 503: Service Unavailable');
+    // AFS-370: an empty log says it in the words of the status chosen.
+    routes['GET /notifications?status=pending'] = () => ({ body: [] });
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'pending' } });
+    expect(await screen.findByText('No message is being tried.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: '' } });
+    await screen.findByText('HTTP 503: Service Unavailable');
     // A message given up on marks the tab.
     expect(await within(logTab).findByRole('img', { name: 'needs a look' })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Email' })).toBeNull();

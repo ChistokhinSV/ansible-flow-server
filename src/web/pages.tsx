@@ -45,6 +45,7 @@ import {
   Scroll,
   Tabs,
   Time,
+  useFocusLanding,
   useLoad,
   WorkspaceName,
 } from './ui';
@@ -96,6 +97,9 @@ export function Workspaces({ me }: { me: User }) {
               pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?"
               title="Lower-case letters, digits and dashes, not starting or ending with a dash"
               hint="Used in addresses; made from the name."
+              // AFS-367 (R3E2-7): a key in use or one the server refuses is said while typing, as
+              // Add project says its own.
+              problem={workspaceKeyProblem(input.key, list.data)}
             />
           </Form>
         </section>
@@ -128,6 +132,19 @@ export function Workspaces({ me }: { me: User }) {
       </ul>
     </>
   );
+}
+
+/** AFS-367 (R3E2-7): what Add would refuse about a workspace's key, or undefined. */
+export function workspaceKeyProblem(
+  typed: string,
+  workspaces: readonly { key: string }[] | undefined,
+): string | undefined {
+  const key = typed.trim();
+  if (!key) return undefined;
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(key))
+    return 'Lower-case letters, digits and dashes, not starting or ending with a dash.';
+  if (workspaces?.some((w) => w.key === key)) return `There is a workspace ${key} already.`;
+  return undefined;
 }
 
 /** What a project's last look at its source found, in a word and a colour. */
@@ -1212,8 +1229,18 @@ function BranchesPanel({
     wasAdding.current = adding;
   }, [adding]);
   const [error, setError] = useState<string>();
+  // AFS-367 (R3E2-3): a confirmed Make it the branch or Delete takes its button away with its
+  // row's change: a status line says what happened and takes the focus.
+  const [said, setSaid] = useState<string>();
+  const saidLine = useRef<HTMLParagraphElement>(null);
+  const land = useFocusLanding();
+  const done = (words: string) => {
+    setSaid(words);
+    land(() => saidLine.current);
+  };
   const remove = async (b: Branch) => {
     setError(undefined);
+    setSaid(undefined);
     const lost =
       b.ahead > 0
         ? ` It has ${b.ahead} commit${b.ahead === 1 ? '' : 's'} not on ${project.gitRef}${project.hosted ? ', which will be gone' : ''}.`
@@ -1223,12 +1250,14 @@ function BranchesPanel({
     try {
       await api.deleteBranch(project.id, b.name, b.ahead > 0);
       onChanged();
+      done(`Deleted the branch ${b.name}.`);
     } catch (e) {
       setError(messageOf(e));
     }
   };
   const makeRun = async (b: Branch) => {
     setError(undefined);
+    setSaid(undefined);
     if (
       !(await ask(
         `Make ${b.name} the project's branch? Launch configurations and schedules that follow the project's branch run its commits from now on.`,
@@ -1239,6 +1268,7 @@ function BranchesPanel({
     try {
       await api.changeProject(project.id, { gitRef: b.name });
       onChanged();
+      done(`${b.name} is now the project's branch: runs that follow the project use its commits.`);
     } catch (e) {
       setError(messageOf(e));
     }
@@ -1257,6 +1287,11 @@ function BranchesPanel({
       {error && (
         <p className="notice error" role="alert">
           {error}
+        </p>
+      )}
+      {said && (
+        <p className="notice ok" role="status" tabIndex={-1} ref={saidLine}>
+          {said}
         </p>
       )}
       {branches.length === 0 && <p className="muted">None yet.</p>}

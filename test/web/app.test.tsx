@@ -319,6 +319,15 @@ describe('signed in', () => {
     };
     window.history.replaceState(null, '', '/workspaces');
     render(<App />);
+    await screen.findAllByRole('link', { name: /Network team/ });
+    // AFS-367 (R3E2-5): Escape closes the form, and the focus goes back to Add workspace.
+    const opener = screen.getByRole('button', { name: 'Add workspace' });
+    opener.focus();
+    fireEvent.click(opener);
+    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Escape' });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add workspace' })),
+    );
     fireEvent.click(await screen.findByRole('button', { name: 'Add workspace' }));
     type('Name', 'Data centre');
     // AFS-125: the key is made from the name as it is typed.
@@ -327,6 +336,11 @@ describe('signed in', () => {
     // A key typed by hand stays when the name changes.
     type('Name', 'Data centre west');
     expect((screen.getByLabelText('Key') as HTMLInputElement).value).toBe('network');
+    // AFS-367 (R3E2-7): a key the server refuses is said while typing, as Add project does.
+    type('Key', 'Bad Key');
+    expect(screen.getByText(/^Lower-case letters, digits and dashes/)).toBeTruthy();
+    type('Key', 'network');
+    expect(screen.getByText('There is a workspace network already.')).toBeTruthy();
     type('Name', 'Data centre');
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     expect((await screen.findByRole('alert')).textContent).toBe(
@@ -621,9 +635,14 @@ describe('signed in', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete try/idea' }));
     await waitFor(() => expect(asked).toEqual([['delete', 'try/idea']]));
     expect(confirms[0]).toBe('Delete the branch try/idea? It has 2 commits not on main.');
+    // AFS-367 (R3E2-3): what happened is said, and the status line takes the focus.
+    const deleted = await within(panel).findByText('Deleted the branch try/idea.');
+    await waitFor(() => expect(document.activeElement).toBe(deleted));
 
     fireEvent.click(screen.getByRole('button', { name: "Make it the project's branch" }));
     await waitFor(() => expect(asked[1]).toEqual(['patch', { gitRef: 'try/idea' }]));
+    const made = await within(panel).findByText(/^try\/idea is now the project's branch/);
+    await waitFor(() => expect(document.activeElement).toBe(made));
 
     fireEvent.click(screen.getByRole('button', { name: 'New branch' }));
     let name = screen.getByLabelText('Name', {

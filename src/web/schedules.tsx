@@ -525,7 +525,7 @@ export function SchedulesSection({
       {list.data?.length === 0 && (
         <p className="empty">
           No schedule.
-          {mayManage ? '' : ' Schedules are added by people with rw on the flow.'}
+          {mayManage ? '' : ' Schedules are added by people with read and write on the flow.'}
         </p>
       )}
       {list.data?.map((s) => (

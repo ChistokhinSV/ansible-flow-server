@@ -4,7 +4,7 @@
 // template's flow, configuration, inventory and credentials mapped, start values, image,
 // schedules made off, notes; the new branch) and Result (the branch and commit, what was made,
 // what is left, Check run on each configuration).
-import { type ReactNode, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { draftReasons } from '../server/awx/draftWords';
 import { refProblem } from '../server/projects/refName';
 import { atLeast, useProjectAccess } from './access';
@@ -230,6 +230,8 @@ function StepBar({ at, onGo }: { at: number; onGo: (step: number) => void }) {
             <span
               className={`awx-step${i === at ? ' current' : i < at ? ' done' : ''}`}
               aria-current={i === at ? 'step' : undefined}
+              // AFS-367 (R3E2-4): the step reached takes the focus (see the page).
+              tabIndex={i === at ? -1 : undefined}
             >
               {i + 1} · {s}
             </span>
@@ -287,6 +289,14 @@ export function AwxImportPage({
   // AFS-313: a refused step leaves its button disabled while asking: the focus goes to the words.
   const problemRef = useRef<HTMLParagraphElement>(null);
   const land = useFocusLanding();
+  // AFS-367 (R3E2-4): Next and Back go with the step they leave: the focus goes to the step reached
+  // in the step bar (it reads "2 · Templates, current step"), not to the page's body.
+  const stepShown = useRef(step);
+  useEffect(() => {
+    if (stepShown.current === step) return;
+    stepShown.current = step;
+    land(() => document.querySelector<HTMLElement>('.awx-steps .awx-step.current'));
+  }, [step, land]);
   // AFS-315: a failed read is kept, not taken for "no inventories": it is said, with Try again.
   const repoRead = useLoad(
     async () => (project && step >= 2 ? await firstCheckOffer(project.id) : undefined),
@@ -434,7 +444,7 @@ export function AwxImportPage({
           title="Import from AWX"
           help="import-playbooks.md#import-from-awx-or-automation-controller"
         />
-        <p className="muted">People with rw on the workspace import from AWX.</p>
+        <p className="muted">People with read and write on the workspace import from AWX.</p>
       </>
     );
   const shown = page?.templates ?? [];

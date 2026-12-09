@@ -517,6 +517,9 @@ describe('home, the inbox', () => {
       (_, el) => el?.tagName === 'P' && el.textContent === 'Today in Lab: 1 went well',
     );
     expect(asked).toContain('GET /inbox?workspace=lab');
+    // AFS-366 (R3E1-4): the runners are the server's, said so on a narrowed page.
+    const tiles = screen.getByRole('list', { name: 'The day in numbers' });
+    expect(within(tiles).getByText(/busy · nothing queued · whole server/)).toBeTruthy();
     const recent = screen
       .getByRole('heading', { name: 'Latest runs' })
       .closest('section') as HTMLElement;
@@ -525,6 +528,24 @@ describe('home, the inbox', () => {
         [...recent.querySelectorAll('li:not(.runs-head) .title')].map((t) => t.textContent),
       ).toEqual(['Firewall firmware upgrade #2']),
     );
+  });
+
+  it('AFS-366: queued runs under what runs now are said queued, the count named in full', async () => {
+    routes = {
+      ...PROJECTS,
+      'GET /session': () => ({ body: dana }),
+      'GET /runs?limit=100': () => ({ body: [run(5, 'queued'), run(4, 'queued')] }),
+      'GET /approvals': () => ({ body: [] }),
+      'GET /inbox': () => ({ body: inbox([]) }),
+    };
+    render(<App />);
+    const head = await screen.findByRole('heading', { name: 'Queued now' });
+    const section = head.closest('section') as HTMLElement;
+    expect(
+      within(section).getByRole('link', { name: '2 queued: show them in Runs' }).textContent,
+    ).toBe('2');
+    // No workspace chosen: the runners tile says nothing of the server.
+    expect(screen.queryByText(/whole server/)).toBeNull();
   });
 
   it('AFS-305: says a workspace in the address is not one of yours, not an empty inbox', async () => {
@@ -592,7 +613,8 @@ describe('home, the inbox', () => {
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/w/network/core/launch/c1']);
     // The configuration as it is named now, whether it is real, its flow and workspace, when.
     expect(links[0]?.textContent).toContain('Nightly check');
-    expect(links[0]?.textContent).toContain('Firewall firmware upgrade · Network');
+    // AFS-366 (R3E1-2): and its project, so two of one name in two projects read apart.
+    expect(links[0]?.textContent).toContain('Firewall firmware upgrade · Network / Core');
     expect(links[0]?.querySelector('.mode-badge')?.textContent).toContain('real');
     expect(links[0]?.textContent).toContain('last run 40 min ago');
     // Beside what needs you.

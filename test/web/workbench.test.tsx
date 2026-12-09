@@ -376,7 +376,8 @@ describe('the views and the canvas', () => {
     // The canvas asks again when it is ready: it hears the toolbar is the page's.
     posted = [];
     say({ type: 'afs-canvas-ready' });
-    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true });
+    // The toolbar floats over the canvas's top bar: the canvas keeps its chips clear of it.
+    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true, floats: true });
   });
 
   it('F5 continues, Shift+F5 stops, Ctrl+Shift+D folds the side bar and opens it again', async () => {
@@ -399,24 +400,34 @@ describe('the views and the canvas', () => {
     render(<Bench step={paused} mayDrive={false} />);
     expect(screen.queryByRole('toolbar', { name: 'Debug' })).toBeNull();
     // The status line says the pause: the canvas's own failure bar would say it again.
-    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true });
-    expect(posted).not.toContainEqual({ type: 'afs-host-toolbar', on: false });
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'afs-host-toolbar', on: true }));
+    expect(posted).not.toContainEqual(
+      expect.objectContaining({ type: 'afs-host-toolbar', on: false }),
+    );
   });
   it('AFS-314: the flow page watching a debug run someone else drives keeps the canvas free of its run words', () => {
     width(1440);
     render(<Bench step={paused} mayDrive={false} active={false} watched />);
-    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true });
-    expect(posted).not.toContainEqual({ type: 'afs-host-toolbar', on: false });
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'afs-host-toolbar', on: true }));
+    expect(posted).not.toContainEqual(
+      expect.objectContaining({ type: 'afs-host-toolbar', on: false }),
+    );
+  });
+  it('AFS-369: on a phone the toolbar sits above the tabs, so the canvas gives its chips the bar', () => {
+    width(390);
+    render(<Bench step={paused} />);
+    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true, floats: false });
+    expect(posted).not.toContainEqual(expect.objectContaining({ floats: true }));
   });
   it('the flow page with no debug run there leaves the canvas its run words', () => {
     width(1440);
     render(<Bench step={paused} active={false} />);
-    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: false });
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'afs-host-toolbar', on: false }));
   });
   it('AFS-310: a run that ended keeps the canvas free of its own run words too', () => {
     width(1440);
     render(<Bench step={running} going={false} />);
-    expect(posted).toContainEqual({ type: 'afs-host-toolbar', on: true });
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'afs-host-toolbar', on: true }));
   });
 });
 
@@ -610,6 +621,15 @@ describe('AFS-266: folding the side bar and the panel', () => {
     expect(window.localStorage.getItem('afs.workbench.sideFolded')).toBeNull();
   });
 
+  it('AFS-369 R3E4-4: a reader of an ended debug run is told what is theirs to see, not an empty side bar', () => {
+    width(1440);
+    render(<Bench step={running} going={false} mayDrive={false} />);
+    expect(side().hidden).toBe(false);
+    expect(side().textContent).toBe(
+      'Debugged by Dana: only Dana or an administrator sees what its pauses showed. The Terminal shows the run.',
+    );
+  });
+
   it('AFS-304: Ctrl+B folds the side bar of a debug run that ended too', () => {
     width(1440);
     render(<Bench step={running} going={false} />);
@@ -763,7 +783,7 @@ describe("a debug run on the flow's page", () => {
         'view',
       ]),
     );
-    expect(sent).toContainEqual({ type: 'afs-host-toolbar', on: true });
+    expect(sent).toContainEqual(expect.objectContaining({ type: 'afs-host-toolbar', on: true }));
     expect(screen.getByRole('status').textContent).toContain('Paused after Push baseline');
     expect(screen.getByRole('link', { name: "The run's page" }).getAttribute('href')).toBe(
       '/runs/r1',

@@ -3,90 +3,11 @@
 // `/` or Ctrl+K (Cmd+K) puts the cursor in it; arrows move, Enter opens, Esc empties it. A combobox
 // with a list of options, as a screen reader expects one.
 import { useEffect, useId, useRef, useState } from 'react';
+import { pagesFor as menuPagesFor } from '../server/search/pages';
 import { api, type SearchHit, type User } from './api';
 import { navigate, usePath } from './router';
 import { typingInField } from './typing';
 import { formatTime } from './ui';
-
-/** The pages that are always there, found by their words. */
-const PAGES: { title: string; words: string; to: string; admin?: boolean }[] = [
-  { title: 'Home', words: 'home start waiting recent', to: '/' },
-  // AFS-356 (R1E1-5): a workspace's Access, Environments and Credentials are its tabs.
-  {
-    title: 'Workspaces',
-    words: 'workspaces projects access grants environments credentials',
-    to: '/workspaces',
-  },
-  { title: 'Library', words: 'library shared subflows', to: '/library' },
-  { title: 'Runs', words: 'runs history', to: '/runs' },
-  { title: 'Runs › Queue', words: 'queue queued waiting runs workers', to: '/runs/queue' },
-  { title: 'Approvals', words: 'approvals waiting decide', to: '/approvals' },
-  {
-    title: 'My account',
-    words: 'my account profile email password tokens settings',
-    to: '/account',
-  },
-  // AFS-289: the tokens page, Help and the guide are found by their names too.
-  {
-    title: 'Access tokens',
-    words: 'access tokens api token mcp automation',
-    to: '/account/tokens',
-  },
-  { title: 'Help', words: 'help documentation how to', to: '/help' },
-  { title: 'User guide', words: 'guide user documentation manual docs', to: '/help/guide' },
-  { title: 'API reference', words: 'api reference openapi docs', to: '/docs/api' },
-  {
-    title: 'People and groups',
-    words: 'people users groups accounts service access',
-    to: '/admin/people',
-    admin: true,
-  },
-  {
-    title: 'Server certificate',
-    words: 'server certificate tls https settings',
-    to: '/admin/certificate',
-    admin: true,
-  },
-  {
-    title: 'Sign-in',
-    words:
-      'sign-in oidc sso keycloak entra google provider login password ldap active directory ad',
-    to: '/admin/sign-in',
-    admin: true,
-  },
-  {
-    title: 'Workers',
-    words: 'workers worker remote register slots drain revoke',
-    to: '/admin/workers',
-    admin: true,
-  },
-  {
-    title: 'Secret providers',
-    words: 'secret providers secrets vault cyberark aws secrets manager',
-    to: '/admin/secret-providers',
-    admin: true,
-  },
-  { title: 'Audit log', words: 'audit log history who did what', to: '/admin/audit', admin: true },
-  {
-    title: 'Notifications',
-    words: 'notifications email smtp webhook settings',
-    to: '/admin/notifications',
-    admin: true,
-  },
-  {
-    title: 'Event streaming',
-    words: 'event streaming syslog siem opentelemetry otlp otel traces collector audit',
-    to: '/admin/streams',
-    admin: true,
-  },
-  // AFS-200: the server's settings; each setting is found by the server's search too.
-  {
-    title: 'Settings',
-    words: 'settings server configuration environment variables restart timeout retention limits',
-    to: '/admin/settings',
-    admin: true,
-  },
-];
 
 const KIND_LABEL: Record<string, string> = {
   page: 'page',
@@ -107,15 +28,29 @@ export const SEARCH_KEY = 'afs-search-key';
 
 type Hit = SearchHit | { kind: 'page'; title: string; detail: string; to: string };
 
-/** The fixed pages whose words have every word of the question. */
+/**
+ * The fixed pages whose words have every word of the question, found as it is typed (AFS-366: the
+ * server's answer adds each workspace's menu pages and Actions).
+ */
 export function pagesFor(question: string, admin: boolean): Hit[] {
-  const ws = question.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!ws.length) return [];
-  return PAGES.filter(
-    (p) =>
-      (admin || !p.admin) && ws.every((w) => `${p.title} ${p.words}`.toLowerCase().includes(w)),
-  ).map((p) => ({ kind: 'page' as const, title: p.title, detail: 'page', to: p.to }));
+  return menuPagesFor(question, { admin }).map((p) => ({
+    kind: 'page' as const,
+    title: p.title,
+    detail: 'page',
+    to: p.to,
+  }));
 }
+
+/** A page found both here and by the server is listed once. */
+const once = (hits: Hit[]): Hit[] => {
+  const pages = new Set<string>();
+  return hits.filter((h) => {
+    if (h.kind !== 'page') return true;
+    if (pages.has(h.to)) return false;
+    pages.add(h.to);
+    return true;
+  });
+};
 
 /**
  * AFS-289: what is named by the question comes first: a title that starts with it, then one that
@@ -199,7 +134,7 @@ export function SearchBox({ me }: { me: User }) {
           if (!current) return;
           setAnswer({
             q: question,
-            hits: ranked(question, [...pagesFor(question, me.admin), ...found]),
+            hits: ranked(question, once([...pagesFor(question, me.admin), ...found])),
           });
           setActive(-1);
           setBusy(false);

@@ -12,6 +12,7 @@ import type { Kysely } from 'kysely';
 import type { Schema, WorkerTable } from '../db/schema';
 import { contactOf } from '../runs/contact';
 import { LEASE_MS } from '../runs/queue';
+import { MAX_TAGS, tagProblem } from './tags';
 import type {
   WorkerHealth,
   WorkerImage,
@@ -42,11 +43,10 @@ export const OVERLAP_MS = 10 * 60 * 1000;
 export const MIN_SLOTS = 1;
 export const MAX_SLOTS = 32;
 export const DEFAULT_SLOTS = 2;
-export const MAX_TAGS = 16;
+export { MAX_TAGS } from './tags';
 export const MAX_IMAGES = 200;
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
-const TAG = /^[a-z0-9][a-z0-9._:-]{0,39}$/;
 const TOKEN_BODY = /^[A-Za-z0-9_-]{43}$/;
 
 export const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -387,14 +387,8 @@ export class WorkerRegistry {
       const tags = [...new Set(input.tags.map((t) => t.trim().toLowerCase()))];
       if (tags.length > MAX_TAGS)
         throw new WorkerError(400, 'invalid', `A worker has at most ${MAX_TAGS} tags`, 'tags');
-      const bad = tags.find((t) => !TAG.test(t));
-      if (bad !== undefined)
-        throw new WorkerError(
-          400,
-          'invalid',
-          `"${bad.slice(0, 40)}" is not a tag: 1 to 40 lower-case letters, digits, dots, colons, dashes or underscores`,
-          'tags',
-        );
+      const bad = tags.map(tagProblem).find(Boolean);
+      if (bad !== undefined) throw new WorkerError(400, 'invalid', bad, 'tags');
       out.tags_json = JSON.stringify(tags.sort());
     }
     if (input.workspaces !== undefined) {

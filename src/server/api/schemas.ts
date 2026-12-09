@@ -101,7 +101,12 @@ const HOST_OUTCOME = obj(
     ok: bool,
     putBack: bool,
   },
-  { step: obj({ key: str, title: str }), error: str, notApproved: of('rejected', 'timed out') },
+  {
+    step: obj({ key: str, title: str }),
+    stoppedWhere: of('before', 'after', 'at'),
+    error: str,
+    notApproved: of('rejected', 'timed out'),
+  },
   'How one host of the run went',
 );
 const INBOX_KINDS = [
@@ -1539,6 +1544,7 @@ export const SCHEMAS = {
         'user',
         'group',
         'setting',
+        'page',
       ),
       title: str,
       detail: str,
@@ -2251,7 +2257,13 @@ export const ANSWERS = {
       changes: listOf(obj({ ...EDIT_CHANGE.always, by: strings }, EDIT_CHANGE.maybe)),
       wires: int,
     },
-    { moves: obj({ steps: int, by: strings }), files: strings },
+    {
+      moves: obj({ steps: int, by: strings }),
+      files: strings,
+      rewired: int,
+      wiresBy: strings,
+      opened: listOf(obj({ step: str, port: str, fail: bool })),
+    },
     'What the draft changes against its commit, and who changed each',
   ),
   draftLeft: obj({ dropped: bool }, {}, 'Whether the draft was dropped (it changed nothing)'),

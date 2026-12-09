@@ -260,7 +260,11 @@ export function ActionValues({
               </div>
             ))}
           </dl>
-          {access && <p className="muted small">Changing them needs rw on the flow {flowFile}.</p>}
+          {access && (
+            <p className="muted small">
+              Changing them needs read and write on the flow {flowFile}.
+            </p>
+          )}
         </>
       )}
       {fixed.length > 0 && mayChange && (

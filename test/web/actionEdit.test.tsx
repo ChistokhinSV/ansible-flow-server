@@ -218,7 +218,7 @@ describe("an action's own page", () => {
     window.history.replaceState(null, '', '/actions/c1/edit');
     render(<App />);
     expect(
-      await screen.findByText(/Changing them needs rw on the flow restart.flow.yaml/),
+      await screen.findByText(/Changing them needs read and write on the flow restart.flow.yaml/),
     ).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: /^wait_s/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save values' })).toBeNull();
@@ -268,7 +268,9 @@ describe("an action's own page", () => {
     routes = pageRoutes(false);
     window.history.replaceState(null, '', '/actions/c1/edit');
     render(<App />);
-    expect(await screen.findByText(/Changing it needs rw on the workspace Network/)).toBeTruthy();
+    expect(
+      await screen.findByText(/Changing it needs read and write on the workspace Network/),
+    ).toBeTruthy();
     await screen.findByRole('heading', { name: 'Settings' });
     expect(screen.queryByRole('button', { name: 'Change the action' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Who may run it' })).toBeNull();

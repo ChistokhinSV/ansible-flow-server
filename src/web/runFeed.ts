@@ -107,6 +107,20 @@ export function useRunFeed(id: string | undefined): RunFeedState & {
       feed?.close();
     };
   }, [id]);
+  // AFS-368 (R3E3-1): why a queued run waits, and how long, is only in the run's own answer (its
+  // events do not carry it): read again while it is queued, so the status line goes on counting
+  // ("for 12 min ... moves to server in 3 minutes") as the Queue page does.
+  const queued = state.run?.id === id && state.run?.state === 'queued';
+  useEffect(() => {
+    if (!id || !queued) return;
+    const timer = setInterval(() => {
+      api.run(id).then(
+        (found) => setState((s) => ({ ...s, run: freshWaits(s.run, found) })),
+        () => undefined,
+      );
+    }, WAITS_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [id, queued]);
   const setters = useMemo(
     () => ({
       setRun: (run: Run) => setState((s) => ({ ...s, run })),
@@ -130,6 +144,19 @@ export function keepWaits(was: Run | undefined, now: Run): Run {
   return now.state === 'queued' && !now.waits && was?.id === now.id && was.waits
     ? { ...now, waits: was.waits }
     : now;
+}
+
+/** How often a queued run's page reads why it waits again. */
+export const WAITS_EVERY_MS = 15_000;
+
+/**
+ * AFS-368: the run as the page holds it, with why it waits as read again now. Only while both say
+ * queued: what its events said since (it started) is not taken back by a slower answer.
+ */
+export function freshWaits(held: Run | undefined, read: Run): Run | undefined {
+  if (!held || held.id !== read.id || held.state !== 'queued' || read.state !== 'queued')
+    return held;
+  return read.waits ? { ...held, waits: read.waits } : held;
 }
 
 /** The end of the output, at most KEEP_OUTPUT, cut at a line's start (no colour code cut in two). */

@@ -10,6 +10,7 @@
 //   Execution environments: by name.
 //   People (login, name, email) and groups (name).
 //   AFS-200: the server's settings (name, variable, help): "Settings › Runs › Run timeout".
+//   AFS-366: the pages of the app menu, by their names ("inbox", "credentials").
 import type { Kysely } from 'kysely';
 import type { Access } from '../access/grants';
 import { enabledActions, mayRun } from '../actions/store';
@@ -19,6 +20,7 @@ import type { ProjectFlows } from '../projects/flows';
 import { listProjects, listWorkspaces } from '../projects/store';
 import { stateWord } from '../runs/words';
 import { SETTINGS } from '../settings/registry';
+import { pagesFor } from './pages';
 import type { SearchHit, SearchKind } from './types';
 
 export type { SearchHit, SearchKind } from './types';
@@ -79,6 +81,7 @@ const ORDER: Record<SearchKind, number> = {
   user: 6,
   group: 7,
   setting: 8,
+  page: 4,
 };
 
 export interface SearchDeps {
@@ -173,9 +176,11 @@ export async function search(
   }
 
   // AFS-207: actions, for whoever may run them: their form.
+  let runsActions = false;
   for (const a of await enabledActions(db)) {
     if (onlyWorkspace && a.place.workspace !== onlyWorkspace) continue;
     if (!mayRun(access, a.place, granted)) continue;
+    runsActions = true;
     add(
       {
         kind: 'action',
@@ -303,6 +308,14 @@ export async function search(
         score(q, [s.label, s.name, s.help]),
       );
   }
+
+  // AFS-366 (R3E1-1): the app menu's pages, those of each workspace the person sees too. A title
+  // that names the question ranks them with the rest; one found by its other words only, low.
+  for (const p of pagesFor(q, { admin, actions: runsActions, workspaces }))
+    add(
+      { kind: 'page', title: p.title, detail: 'page', to: p.to },
+      Math.max(1, score(q, [p.title])),
+    );
 
   // Best first; at most PER_KIND of a kind, IN_ALL in all.
   // AFS-307: among runs as good as each other, the newest first.

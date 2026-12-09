@@ -5,6 +5,7 @@ import { type ChangeEvent, useEffect, useId, useMemo, useRef, useState } from 'r
 import { changeWords, defaultMessage, whereAfter } from '../server/projects/changeWords';
 import { atLeast, ProjectYourAccess, useProjectAccess } from './access';
 import { ApiError, api, type FileChange, type FileEntry, type User } from './api';
+import { ArchiveRefused, archiveNames } from './archiveNames';
 import type { Editor } from './codeEditor';
 import { ask } from './confirm';
 import { FirstCheckButton, useFirstCheckOffer } from './firstCheck';
@@ -21,7 +22,9 @@ import {
   ProjectName,
   Tabs,
   Time,
+  useFocusLanding,
   useLoad,
+  useOpenerReturn,
   WorkspaceName,
 } from './ui';
 
@@ -396,7 +399,7 @@ function DeletedNote({
     <p className="muted">
       <code>{path}</code> is marked for deletion: it goes from {branch} when the changes are saved.{' '}
       {onKeep && (
-        <button type="button" className="link" onClick={() => onKeep(path)}>
+        <button type="button" className="link" data-keep-it onClick={() => onKeep(path)}>
           Keep it
         </button>
       )}
@@ -521,6 +524,8 @@ function PathForm({
   const [value, setValue] = useState(start);
   const [problem, setProblem] = useState<string>();
   const id = useId();
+  // AFS-367 (R3E2-1): closed (OK, Cancel, Escape), the focus goes back to Rename or move.
+  useOpenerReturn();
   // AFS-364: a path that would be refused is said while it is typed, not only at OK.
   const typed = value.trim().replace(/^\/+/, '');
   const live = typed && value !== start ? check?.(typed) : undefined;
@@ -528,6 +533,12 @@ function PathForm({
   return (
     <form
       className="inline-form"
+      // AFS-367 (R3E2-1): Escape closes it, as it closes New flow.
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
+        e.preventDefault();
+        onDone();
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         const path = value.trim().replace(/^\/+/, '');
@@ -765,8 +776,24 @@ export function FilesPage({
     // AFS-192: the upload is what is shown next, so Rename or move is about it.
     if (picked[0]) select(join(here, picked[0].name));
   };
+  // AFS-367 (R3E2-1): Delete (staged) and Take back take their button away: the focus goes to
+  // what stands in its place (Keep it; the next Take back, else the file's own buttons).
+  const land = useFocusLanding();
+  const landOnKeep = () => land(() => document.querySelector<HTMLElement>('[data-keep-it]'));
+  const landAfterTakeBack = (i: number) =>
+    land(() => {
+      const left = [
+        ...document.querySelectorAll<HTMLElement>('.files-changes .change-list button'),
+      ];
+      return (
+        left[Math.min(i, left.length - 1)] ??
+        document.querySelector<HTMLElement>('[data-file-delete], [data-keep-it]') ??
+        document.querySelector<HTMLElement>('.files-tree button, .files-tree a')
+      );
+    });
   /** AFS-192: the deletes that take `path` away, taken back. */
   const keep = (path: string) => {
+    land(() => document.querySelector<HTMLElement>('[data-file-delete]'));
     setSaid(undefined);
     update({
       ...set,
@@ -776,7 +803,26 @@ export function FilesPage({
   const onArchive = async (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = '';
-    if (f) change({ op: 'unpack', path: here, base64: await base64Of(f) });
+    if (!f) return;
+    // AFS-367 (R3E2-6): a path outside the project is refused now, alone, not at Save with every
+    // other change; and the change says the archive's name and files.
+    const base64 = await base64Of(f);
+    let files: string[] | undefined;
+    try {
+      files = await archiveNames(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)));
+    } catch (refused) {
+      setSaid({
+        error: `${f.name}: ${refused instanceof ArchiveRefused ? refused.message : messageOf(refused)}`,
+      });
+      return;
+    }
+    change({
+      op: 'unpack',
+      path: here,
+      base64,
+      name: f.name,
+      ...(files ? { files } : {}),
+    });
   };
   const save = async (replace = false) => {
     if (!id || !set.changes.length) return;
@@ -791,9 +837,12 @@ export function FilesPage({
         ...(message.trim() ? { message: message.trim() } : {}),
         ...(canFollow && repoint ? { repoint: true } : {}),
         // AFS-150: an archive replaces files that are there only once the person said it may.
-        changes: replace
-          ? set.changes.map((c) => (c.op === 'unpack' ? { ...c, replace: true } : c))
-          : set.changes,
+        // The files an archive holds are the page's own words: the server reads the archive.
+        changes: set.changes.map((c) => {
+          if (c.op !== 'unpack') return c;
+          const { files: _, ...sent } = c;
+          return replace ? { ...sent, replace: true } : sent;
+        }),
       });
       const n = set.changes.length;
       // AFS-154: a file or folder this save deleted is no longer shown as picked.
@@ -1123,7 +1172,11 @@ export function FilesPage({
                     <button
                       type="button"
                       className="danger"
-                      onClick={() => change({ op: 'delete', path: folder })}
+                      data-file-delete
+                      onClick={() => {
+                        change({ op: 'delete', path: folder });
+                        landOnKeep();
+                      }}
                     >
                       Delete the folder
                     </button>
@@ -1173,7 +1226,11 @@ export function FilesPage({
                       <button
                         type="button"
                         className="danger"
-                        onClick={() => change({ op: 'delete', path: file.path })}
+                        data-file-delete
+                        onClick={() => {
+                          change({ op: 'delete', path: file.path });
+                          landOnKeep();
+                        }}
                       >
                         Delete
                       </button>
@@ -1270,6 +1327,7 @@ export function FilesPage({
                   onClick={() => {
                     setSaid(undefined);
                     update(takeBack(set, i));
+                    landAfterTakeBack(i);
                     // AFS-232: after a refused Save, the files as the branch has them now.
                     if (set.conflict) listing.reload();
                   }}
@@ -1318,7 +1376,7 @@ export function FilesPage({
               </button>
             </div>
           ) : (
-            <p className="muted">Saving needs rw on the workspace.</p>
+            <p className="muted">Saving needs read and write on the workspace.</p>
           )}
         </section>
       )}

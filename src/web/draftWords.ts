@@ -76,24 +76,33 @@ const fieldsOf = (c: DraftChange, of: 'step' | 'flow' | 'note') =>
 /**
  * One change in a few words: "added Backup", "changed the name and binding of Backup", "changed
  * the flow's run inputs", "added the note “Why”". `short` (a commit message) leaves out a note's
- * text and so never carries a cut text's "…".
+ * text and so never carries a cut text's "…"; `'tiny'` leaves out which fields too ("changed
+ * Backup"), for a message whose changes do not fit whole.
  */
-export function changeWords(c: DraftChange, short = false): string {
+export function changeWords(c: DraftChange, short: boolean | 'tiny' = false): string {
   if (c.note !== undefined) {
     if (short || !c.note) return `${c.kind} a note`;
     return `${c.kind} the note “${c.note.length > 40 ? `${c.note.slice(0, 39)}…` : c.note}”`;
   }
-  if (!c.step) return `changed the flow's ${fieldsOf(c, 'flow') || 'settings'}`;
+  if (!c.step)
+    return short === 'tiny'
+      ? 'changed the flow'
+      : `changed the flow's ${fieldsOf(c, 'flow') || 'settings'}`;
   if (c.kind !== 'changed') return `${c.kind} ${c.step}`;
   // AFS-310: "renamed Validate to Validate (e4 test)", not "changed the name of" the new name,
   // which read like the old one.
   if (c.was && c.fields.includes('title')) {
     const rest = fieldsOf({ ...c, fields: c.fields.filter((f) => f !== 'title') }, 'step');
+    if (short === 'tiny') return `renamed ${c.was} to ${c.step}`;
     return `renamed ${c.was} to ${c.step}${rest ? ` and changed its ${rest}` : ''}`;
   }
   const fields = fieldsOf(c, 'step');
-  return fields ? `changed the ${fields} of ${c.step}` : `moved ${c.step}`;
+  if (!fields) return `moved ${c.step}`;
+  return short === 'tiny' ? `changed ${c.step}` : `changed the ${fields} of ${c.step}`;
 }
+
+/** The changes all go whole into a subject of `room` characters. */
+export const allFit = (parts: string[], room = 72): boolean => parts.join('; ').length <= room;
 
 /**
  * A commit's subject made of changes: as many whole as fit in `room` characters, then "and N

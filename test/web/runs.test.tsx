@@ -1657,6 +1657,37 @@ describe('AFS-269: states and modes', () => {
     expect(keepWaits(undefined, fromEvent as Run).waits).toBeUndefined();
   });
 
+  it('AFS-368: a queued run page reads why it waits again while it is open', async () => {
+    const since = new Date(Date.now() - 11 * 60_000).toISOString();
+    let reason = 'no worker with the tag `site-a` is online, moves to server in 4 minutes';
+    const queued = () => ({
+      ...run,
+      state: 'queued',
+      startedAt: undefined,
+      waits: { reason, since },
+    });
+    routes = { 'GET /session': () => ({ body: omar }), 'GET /runs/r1': () => ({ body: queued() }) };
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    });
+    try {
+      window.history.replaceState(null, '', '/runs/r1');
+      render(<App />);
+      await screen.findAllByText(/moves to server in 4 minutes/);
+      // AFS-368 (R3E3-6): Details say it has not started, as Ended does.
+      const started = screen.getByText('Started', { selector: 'dt' });
+      expect(started.nextElementSibling?.textContent).toBe('not yet');
+      reason = 'no worker with the tag `site-a` is online, moves to server in 3 minutes';
+      await vi.advanceTimersByTimeAsync(15_500);
+      await vi.waitFor(() =>
+        expect(screen.queryAllByText(/in 3 minutes/).length).toBeGreaterThan(0),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a badge carries the same shape as the words', () => {
     for (const [state, against] of states) {
       const words = render(<RunWords state={state} against={against} />).container;

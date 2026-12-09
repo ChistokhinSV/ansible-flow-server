@@ -123,7 +123,9 @@ Queued runs execute up to `AFS_MAX_RUNS` (default `4`) on the server's built-in 
 **Runs › Queue** (`/runs/queue`) lists the queued runs you may see, oldest first: the run and its
 mode, the flow and configuration with who launched it, **Where it may go** (its targets in order,
 the one it reached underlined, those not reached yet greyed), how long it **waits**, and **Why it
-waits** in one line. **Stop** is there for who may stop the run (operator on its flow). Above the
+waits** in one line. **Stop** is there for who may stop the run (operator on its flow); who may
+stop none of them gets no Stop column. A queued run's own page reads why it waits again every 15
+seconds, and its **Started** says **not yet**. Above the
 list, administrators see each worker with its free slots as boxes ("2 free", "full", "offline",
 "update needed"). The page reads the queue again every 10 seconds. `GET /api/v1/queue` gives the
 same, with why each waits, such as:
@@ -207,16 +209,16 @@ were shown. The MCP tool `run_status` says why a queued run waits
 
 Each host of a run that ended gets one line:
 
-| Line                                                     | What happened                                                                            |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `sw-edge-01: changed`                                    | It went well, and a task changed it (in a check run: would change it)                    |
-| `sw-edge-02: not changed`                                | It went well, and nothing changed                                                        |
-| `sw-edge-04: failed at Apply config, put back as it was` | It failed at that step, then a rollback step of the flow put it back and went well there |
-| `sw-edge-05: failed at Apply config`                     | It failed there, and nothing put it back                                                 |
-| `sw-edge-07: not approved at Change approval`            | Its approval was rejected (or `not decided in time` when nobody decided)                 |
-| `fw-01: unreachable`                                     | Ansible could not reach it                                                               |
-| `fw-02: not reached`                                     | The run never got to it (a host named for the run, which ended first)                    |
-| `sw-edge-06: stopped at Validate`                        | The run was stopped before the host reached an end (at an approval: where it waited)     |
+| Line                                                     | What happened                                                                                                                                                                                          |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sw-edge-01: changed`                                    | It went well, and a task changed it (in a check run: would change it)                                                                                                                                  |
+| `sw-edge-02: not changed`                                | It went well, and nothing changed                                                                                                                                                                      |
+| `sw-edge-04: failed at Apply config, put back as it was` | It failed at that step, then a rollback step of the flow put it back and went well there                                                                                                               |
+| `sw-edge-05: failed at Apply config`                     | It failed there, and nothing put it back                                                                                                                                                               |
+| `sw-edge-07: not approved at Change approval`            | Its approval was rejected (or `not decided in time` when nobody decided)                                                                                                                               |
+| `fw-01: unreachable`                                     | Ansible could not reach it                                                                                                                                                                             |
+| `fw-02: not reached`                                     | The run never got to it (a host named for the run, which ended first)                                                                                                                                  |
+| `sw-edge-06: stopped before Validate`                    | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
 
 - **Put back as it was** is said only when the flow marks the step as a rollback (`purpose:
   rollback`, or `handler: rollback` in older flows) and the host went well there, whatever end it

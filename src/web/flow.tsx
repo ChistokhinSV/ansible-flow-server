@@ -16,7 +16,7 @@ import {
 } from './api';
 import { ask } from './confirm';
 import { useNarrow } from './debugger';
-import { changeWords, subjectOf } from './draftWords';
+import { allFit, changeWords, subjectOf } from './draftWords';
 import { FlowFileActions, FlowFileMenu } from './flowFiles';
 import { MissingProject } from './help';
 import { FlowHistory, flowAt } from './history';
@@ -247,7 +247,7 @@ export function FlowPage({
     drafts.reload();
   };
   const backButton = (id: string) => (
-    <button type="button" className="link" onClick={() => void bringBack(id)}>
+    <button type="button" className="link" data-bring-back onClick={() => void bringBack(id)}>
       Bring back
     </button>
   );
@@ -271,6 +271,13 @@ export function FlowPage({
     // Update showed before editing.
     setShown(undefined);
     reloadAll.current();
+    // AFS-369 R3E4-1: Stop editing, Save and Discard take their buttons away with the draft: the
+    // focus goes to Bring back (a discard said so), else to Edit, not to the page's body.
+    landFocus(() =>
+      document.querySelector<HTMLElement>(
+        discarded && was && words ? '[data-bring-back]' : '[data-edit-flow]',
+      ),
+    );
   };
   const stop = useRef(stopEditing);
   stop.current = stopEditing;
@@ -521,6 +528,8 @@ export function FlowPage({
     setOpening(true);
     try {
       setEditing(await api.openDraft(project.id, file));
+      // AFS-369 R3E4-1: Edit is gone with the draft open: the focus goes on to the editor.
+      landFocus(frame);
     } catch (e) {
       setSaid(messageOf(e));
     } finally {
@@ -722,6 +731,7 @@ export function FlowPage({
               type="button"
               // AFS-160: a flow with no step yet is there to be edited: Edit comes first.
               className={flow?.ok && flow.steps === 0 ? 'primary' : undefined}
+              data-edit-flow
               disabled={opening}
               aria-busy={opening || undefined}
               onClick={() => void editAsked()}
@@ -740,6 +750,7 @@ export function FlowPage({
                 try {
                   await api.discardDraft(waiting.id);
                   setSaid(<>The draft is discarded. {backButton(waiting.id)}</>);
+                  landFocus(() => document.querySelector<HTMLElement>('[data-bring-back]'));
                 } catch (e) {
                   setSaid(messageOf(e));
                 }
@@ -1292,6 +1303,9 @@ export function coAuthorWords(names?: string[]): string {
   return ` with ${listWords(names)} as co-author${names.length > 1 ? 's' : ''}`;
 }
 
+/** AFS-369: a port as the canvas names it: `failed_hosts` is "the failed hosts port". */
+const portWords = (port: string) => `the ${port.replace(/_/g, ' ')} port`;
+
 /** AFS-209: the folders of a sample's files (`roles/x/tasks/main.yml` -> `roles/x`). */
 const fileGroups = (files: string[]) => [
   ...new Set(files.map((f) => /^roles\/[^/]+/.exec(f)?.[0] ?? f)),
@@ -1324,12 +1338,26 @@ export function summaryWords(
   // "changed 3 wires". AFS-359 R1E4-5: nor one wire sent elsewhere "changed 2 wires".
   const placed = summary.changes.flatMap((c) => (c.step && c.kind !== 'changed' ? [c.step] : []));
   const rewired = Math.min(summary.rewired ?? 0, Math.floor(summary.wires / 2));
-  const rest = summary.wires - 2 * rewired;
+  // AFS-369: a Disconnect says which port it leaves without a wire, and that a failure port is
+  // open now (the flow is not finished with one), not "changed 1 wire".
+  const opened = (summary.opened ?? []).slice(0, Math.max(0, summary.wires - 2 * rewired));
+  const rest = summary.wires - 2 * rewired - opened.length;
   const plural = (n: number) => `${n} wire${n === 1 ? '' : 's'}`;
+  const openWords = opened.length
+    ? `disconnected ${listWords(opened.map((o) => `${portWords(o.port)} of ${o.step}`))}${
+        opened.some((o) => o.fail)
+          ? `, leaving ${opened.filter((o) => o.fail).length === 1 ? 'a failure port' : 'failure ports'} open`
+          : ''
+      }`
+    : '';
   const wireWords = summary.wires
     ? placed.length
       ? `changed the wires around ${listWords(placed)}`
-      : [rewired ? `sent ${plural(rewired)} elsewhere` : '', rest ? `changed ${plural(rest)}` : '']
+      : [
+          rewired ? `sent ${plural(rewired)} elsewhere` : '',
+          openWords,
+          rest ? `changed ${plural(rest)}` : '',
+        ]
           .filter(Boolean)
           .join(' and ')
     : '';
@@ -1345,11 +1373,17 @@ export function summaryWords(
     );
   // AFS-365: the message names every change (a rename and a rewire, not the rename alone); the
   // wires around a step put in go with that step.
-  const parts = summary.changes.map((c) => changeWords(c, true));
-  if (wireWords && !placed.length) parts.push(wireWords);
-  if (moves) parts.push(moves);
-  if (files) parts.push(`add ${groups.length === 1 ? groups[0] : `${files} files`}`);
-  return { lines, subject: subjectOf(parts), who };
+  // AFS-369: changes too long to go whole (two editors' rename and edit) are named in fewer
+  // words ("changed Backup"), each of them, before any goes into "and N more".
+  const partsOf = (size: true | 'tiny') => {
+    const parts = summary.changes.map((c) => changeWords(c, size));
+    if (wireWords && !placed.length) parts.push(wireWords);
+    if (moves) parts.push(moves);
+    if (files) parts.push(`add ${groups.length === 1 ? groups[0] : `${files} files`}`);
+    return parts;
+  };
+  const whole = partsOf(true);
+  return { lines, subject: subjectOf(allFit(whole) ? whole : partsOf('tiny')), who };
 }
 
 /** AFS-149: a place both the draft and the branch changed, with each side's value. */

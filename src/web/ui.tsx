@@ -208,6 +208,68 @@ export function useOpenerLanding<T extends HTMLElement = HTMLElement>() {
   return { ref, back };
 }
 
+/**
+ * AFS-367 (R3E2-1, R3E2-2, R3E2-5): the control that had the keyboard's focus when something
+ * opened (the button that opens a form), told apart from look-alikes (a Rename on every row) by
+ * its place among them: a page often hides the button while its form is open and draws a new one
+ * when the form closes.
+ */
+export interface Opener {
+  element: HTMLElement;
+  tag: string;
+  words: string;
+  index: number;
+}
+
+const openerWords = (e: Element) =>
+  `${e.getAttribute('aria-label') ?? ''}|${e.getAttribute('data-opens') ?? ''}|${e.textContent?.trim() ?? ''}`;
+
+const lookAlikes = (tag: string, words: string) =>
+  [...document.querySelectorAll<HTMLElement>(tag)].filter((e) => openerWords(e) === words);
+
+/** The control that has the focus now, if one has it (else undefined). */
+export function openerNow(): Opener | undefined {
+  const at = document.activeElement;
+  if (!(at instanceof HTMLElement) || at === document.body || at === document.documentElement)
+    return undefined;
+  const tag = at.tagName.toLowerCase();
+  const words = openerWords(at);
+  return { element: at, tag, words, index: Math.max(0, lookAlikes(tag, words).indexOf(at)) };
+}
+
+/**
+ * Puts the focus back on `opener` (or the one drawn in its place) once what it opened has closed,
+ * if the focus was lost by then: one who moved on (Tab, a click, a page's own landing) keeps theirs.
+ */
+export function giveFocusBack(opener: Opener | undefined, within = 600): void {
+  if (!opener) return;
+  const until = Date.now() + within;
+  const tryIt = () => {
+    if (!focusLost()) return;
+    let to: HTMLElement | undefined = opener.element.isConnected ? opener.element : undefined;
+    if (!to) {
+      const same = lookAlikes(opener.tag, opener.words);
+      to = same[Math.min(opener.index, same.length - 1)];
+    }
+    if (to && !(to as HTMLButtonElement).disabled) {
+      to.focus({ preventScroll: true });
+      to.scrollIntoView?.({ block: 'nearest' });
+      if (document.activeElement === to) return;
+    }
+    if (Date.now() < until) setTimeout(tryIt, 30);
+  };
+  setTimeout(tryIt, 0);
+}
+
+/**
+ * AFS-367: for a form or box opened by a button: when it closes (Cancel, Escape, done), the focus
+ * goes back to the button that opened it instead of the page's body.
+ */
+export function useOpenerReturn(on = true): void {
+  const [opener] = useState(() => (on ? openerNow() : undefined));
+  useEffect(() => () => giveFocusBack(opener), [opener]);
+}
+
 /** AFS-140: the first field of a form or panel that takes typing, to put the cursor in. */
 export const firstField = (root: Element | null | undefined): HTMLElement | null =>
   root?.querySelector<HTMLElement>(
@@ -376,6 +438,8 @@ export function Form({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ field?: string; message: string }>();
   const form = useRef<HTMLFormElement>(null);
+  // AFS-367 (R3E2-5): a form opened by a button gives the focus back to it when it closes.
+  useOpenerReturn(!!(onCancel || open));
   // AFS-363 (R2E1-1): the submit button is disabled while it sends, which drops the focus on the
   // body: once sent, the focus goes back to it (a "Saved." note is said beside it).
   const submitButton = useRef<HTMLButtonElement>(null);
