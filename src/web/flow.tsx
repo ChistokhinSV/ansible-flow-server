@@ -222,6 +222,9 @@ export function FlowPage({
     const timer = setInterval(() => reloadRuns.current(), runsQueued ? 1500 : 5000);
     return () => clearInterval(timer);
   }, [runsGoing, runsQueued]);
+  // AFS-365 R2E4-4: Bring back and the Scenarios panel's Close take their own button away: the
+  // focus goes on to the editor (the draft's canvas) and to the Scenarios button, not the body.
+  const landFocus = useFocusLanding();
   /**
    * AFS-186: a draft discarded a moment ago, back as the flow's draft (anyone who was in it, for
    * the server's few minutes).
@@ -237,6 +240,7 @@ export function FlowPage({
           : undefined,
       );
       setEditing(back);
+      landFocus(frame);
     } catch (e) {
       setSaid(messageOf(e));
     }
@@ -436,10 +440,17 @@ export function FlowPage({
     setSaid(done.words);
     setCheckSaid(done.ok && done.job ? done : undefined);
   };
-  // The canvas gets each new reading (an older designer ignores it).
+  // The canvas gets each new reading (an older designer ignores it). AFS-365 R2E4-2: with whether
+  // the check of a commit just made is awaited, which the canvas then counts as being checked.
   useEffect(() => {
     if (scenarios.data?.hasScenarios && !editing)
-      tellFrame(frame(), { type: 'afs-scenario-results', scenarios: scenarios.data });
+      tellFrame(frame(), {
+        type: 'afs-scenario-results',
+        scenarios: scenarios.data,
+        ...(freshCheckAwaited(scenarios.data, movedAt.current.at, Date.now())
+          ? { awaited: true }
+          : {}),
+      });
   }, [scenarios.data, editing, frame]);
   /** The canvas's Run (Verify All in Ansible): a check of the commit it shows. */
   const runFromCanvas = useRef<() => Promise<void>>(async () => undefined);
@@ -466,8 +477,21 @@ export function FlowPage({
     window.addEventListener('message', heard);
     return () => window.removeEventListener('message', heard);
   }, [frame]);
+  /**
+   * AFS-364 R2E2-1: Show on the canvas on a phone, where the panel is above the canvas: the canvas
+   * was loaded with the scenario below the window's edge. It is brought into sight when less than
+   * half the window shows it.
+   */
+  const showCanvas = () => {
+    const box = stage.current;
+    if (!box) return;
+    const at = box.getBoundingClientRect();
+    const seen = Math.min(at.bottom, window.innerHeight) - Math.max(at.top, 0);
+    if (seen < Math.min(at.height, window.innerHeight) / 2) box.scrollIntoView({ block: 'start' });
+  };
   const closeScenarios = () => {
     setScenariosOpen(false);
+    landFocus(() => document.querySelector<HTMLElement>('[data-scenarios-toggle]'));
     const q = new URLSearchParams(window.location.search);
     if (!q.has('scenarios')) return;
     q.delete('scenarios');
@@ -911,7 +935,10 @@ export function FlowPage({
               saidCheck(done);
               scenarios.reload();
             }}
-            onShow={(_, name) => tellFrame(frame(), { type: 'afs-show-scenario', name })}
+            onShow={(_, name) => {
+              tellFrame(frame(), { type: 'afs-show-scenario', name });
+              showCanvas();
+            }}
             onClose={closeScenarios}
           />
         ) : null}
@@ -1299,19 +1326,14 @@ export function summaryWords(
   const rewired = Math.min(summary.rewired ?? 0, Math.floor(summary.wires / 2));
   const rest = summary.wires - 2 * rewired;
   const plural = (n: number) => `${n} wire${n === 1 ? '' : 's'}`;
-  if (summary.wires)
-    lines.push(
-      `${
-        placed.length
-          ? `changed the wires around ${listWords(placed)}`
-          : [
-              rewired ? `sent ${plural(rewired)} elsewhere` : '',
-              rest ? `changed ${plural(rest)}` : '',
-            ]
-              .filter(Boolean)
-              .join(' and ')
-      }${by(summary.wiresBy ?? [])}`,
-    );
+  const wireWords = summary.wires
+    ? placed.length
+      ? `changed the wires around ${listWords(placed)}`
+      : [rewired ? `sent ${plural(rewired)} elsewhere` : '', rest ? `changed ${plural(rest)}` : '']
+          .filter(Boolean)
+          .join(' and ')
+    : '';
+  if (wireWords) lines.push(`${wireWords}${by(summary.wiresBy ?? [])}`);
   const moved = summary.moves?.steps ?? 0;
   const moves = moved ? `moved ${moved} step${moved === 1 ? '' : 's'}` : '';
   if (moves) lines.push(`${moves} on the canvas${by(summary.moves?.by ?? [])}`);
@@ -1321,9 +1343,11 @@ export function summaryWords(
     lines.push(
       `adds ${files} file${files === 1 ? '' : 's'} from the sample: ${groups.slice(0, 4).join(', ')}${groups.length > 4 ? ` and ${groups.length - 4} more` : ''}`,
     );
+  // AFS-365: the message names every change (a rename and a rewire, not the rename alone); the
+  // wires around a step put in go with that step.
   const parts = summary.changes.map((c) => changeWords(c, true));
-  if (!parts.length && summary.wires) parts.push('change the wires');
-  if (!parts.length && moves) parts.push(moves);
+  if (wireWords && !placed.length) parts.push(wireWords);
+  if (moves) parts.push(moves);
   if (files) parts.push(`add ${groups.length === 1 ? groups[0] : `${files} files`}`);
   return { lines, subject: subjectOf(parts), who };
 }

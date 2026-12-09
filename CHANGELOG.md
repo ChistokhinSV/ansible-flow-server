@@ -135,6 +135,15 @@ All notable changes to Ansible Flow Server.
 - **New flow**, **Rename or move**, **New file** and **Add project** say a name or path they would refuse while it is typed.
 - The Overview's **Last run** link no longer underlines the space before the time.
 - The Inventory tab warns before **Save** that a value whose name looks like a secret is written into the inventory as plain text, with how to vault it, and no longer reads as if such a value stays on the page after **Save**.
+- A paused debug run's page on a phone keeps its status line, with the pause reason, whole at the bottom of the window, and the Debug side bar scrolls with the page instead of in a box of its own.
+- While a flow's scenarios are being checked, the canvas's **Scenarios** chip no longer says a verdict the page does not: it counts the scenarios until the check ends.
+- Code mode's **Re-sync from Git** on a flow's page says that it runs in VS Code, instead of doing nothing.
+- After **Bring back** the focus goes to the flow's canvas, and after closing the Scenarios panel to the **Scenarios** button.
+- **Show on the canvas** in the Scenarios panel brings the canvas into sight on a phone.
+- The **Save** dialog's suggested message names every change of the draft, a rewire or a move as well as a rename.
+- The debugger's Hosts list keeps each host's note in one column, so rows wrap alike.
+- A step's run line on the canvas ("ran 1 s, waited 2 min") wraps instead of being cut.
+- The Debug Console says when it left out braces typed on one side only, as Watch does.
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 

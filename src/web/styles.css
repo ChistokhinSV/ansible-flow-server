@@ -8609,3 +8609,39 @@ a.last-run-ago {
 a.last-run-ago > .muted {
   text-decoration: underline;
 }
+
+/* AFS-365: the Debug Console says what it left out of an expression, under the answer. */
+.wb-said-note {
+  margin: 1px 0 0;
+  font-size: 12px;
+}
+/* AFS-365: the Hosts view's names in one column and their notes in another, so every row wraps
+   alike (a long name put its note on a second line, a short one did not). */
+.wb-hosts {
+  display: grid;
+  grid-template-columns: fit-content(50%) minmax(0, 1fr);
+  column-gap: 8px;
+}
+.wb-hosts > li,
+.wb-hosts .wb-host {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+}
+/* AFS-365: a paused run's page on a phone. Its Debug side bar is as tall as what it holds (it was
+   a box that scrolled inside the scrolling page, half hiding the last pause point), and its status
+   line, the only place the pause reason is said, stays at the window's bottom while the page goes
+   on below, as on the flow's page. */
+.run-workbench .workbench.wb-phone.wb-side-open {
+  height: auto;
+  min-height: 0;
+}
+.run-workbench .workbench.wb-phone.wb-side-open .wb-side {
+  overflow: visible;
+}
+.run-workbench .workbench.wb-phone:not(.wb-off) .wb-status {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+}

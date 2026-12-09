@@ -589,6 +589,9 @@ export function editDraft(options: {
             // AFS-359 R1E4-1: a designer that shows Verify anyway is told why nothing is checked.
             notify('Save the draft first: scenarios are checked at the commits saved.', 'info');
             return;
+          case 'sync':
+            send(NO_CODE_SYNC);
+            return;
           default:
             if ('reqId' in message && typeof message.reqId === 'number')
               send({
@@ -621,6 +624,18 @@ export function editDraft(options: {
   });
   followPageColours(designer);
 }
+
+/**
+ * AFS-365 R2E4-3: Code mode's Re-sync from Git compiles the repository in an Ansible environment,
+ * which VS Code does on the person's machine; the pages have nothing to compile it with. The answer
+ * says so in the Code panel (the designer shows a sync error there) instead of nothing at all.
+ */
+export const NO_CODE_SYNC: HostMessage = {
+  type: 'sync',
+  state: 'error',
+  error:
+    'Re-sync from Git runs in VS Code: open the flow there to compare the design with the code. The server does not compile code.',
+};
 
 /** AFS-119: a web link the designer asks to open, in a new tab; anything else is ignored. */
 export function openWebLink(url: string): void {

@@ -226,13 +226,13 @@ export function bare(expr: string): string {
  * AFS-314: what Watch says when it dropped braces typed on one side only ("{{ broken"), which it
  * did without a word: the expression it watches instead.
  */
-export function watchNote(text: string): string | undefined {
+export function watchNote(text: string, doing = 'Watching'): string | undefined {
   const e = text.trim();
   const opens = e.startsWith('{{');
   const closes = e.endsWith('}}');
   const expr = bare(e);
   if (!expr || opens === closes) return undefined;
-  return `Watching ${expr}: the ${opens ? '{{' : '}}'} without its ${opens ? '}}' : '{{'} was left out. Type an expression without {{ }}.`;
+  return `${doing} ${expr}: the ${opens ? '{{' : '}}'} without its ${opens ? '}}' : '{{'} was left out. Type an expression without {{ }}.`;
 }
 
 /** AFS-249: a template's text, as the run sends it ({__afd__: 'template', text}) or plain. */
@@ -616,6 +616,8 @@ export interface Said {
   expr: string;
   host: string;
   answer: InspectAnswer;
+  /** AFS-365: braces typed on one side only, left out (as Watch says it). */
+  note?: string;
 }
 
 /**
@@ -888,7 +890,13 @@ export function useDebugSession({
     const answer = await forHost('eval', { expr: text });
     if (!answer) return;
     const now = consoleKept.get(keptKey) ?? kept;
-    keep({ expr: '', said: [...now.said, { expr: text, host, answer }].slice(-SAID_KEPT) });
+    const note = watchNote(kept.expr, 'Evaluated');
+    keep({
+      expr: '',
+      said: [...now.said, { expr: text, host, answer, ...(note ? { note } : {}) }].slice(
+        -SAID_KEPT,
+      ),
+    });
   };
 
   const hosts = useMemo(() => (pause ? hostOrder(pause, allHosts) : []), [pause, allHosts]);
@@ -1332,6 +1340,7 @@ export function ConsoleView({ s }: { s: DebugSession }) {
               <pre className={a.bad ? 'dbg-result bad-text' : 'dbg-result'} data-debug-result>
                 {a.text}
               </pre>
+              {said.note && <p className="muted small wb-said-note">{said.note}</p>}
             </li>
           );
         })}

@@ -6,7 +6,7 @@
 // head (no line about others, no message field: Save asks for it; the commit is behind "i").
 // AFS-166: Ctrl+S saves the draft, from the page and from the designer's frame. AFS-164: `?step=`
 // selects a step on the canvas.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discardQuestion, FlowPage, summaryWords } from '../../src/web/flow';
 import { navigate } from '../../src/web/router';
@@ -484,6 +484,8 @@ describe("a flow's draft on its page (AFS-149)", () => {
     const said = await screen.findByText(/Mia Ortega discarded the draft/);
     fireEvent.click(within(said).getByRole('button', { name: 'Bring back' }));
     await screen.findByRole('button', { name: 'Stop editing' });
+    // AFS-365 R2E4-4: Bring back is gone with its line: the focus goes on to the editor.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTitle(/on the designer/)));
     expect(bodies[restore]).toEqual([{ draft: 'd1' }]);
     const frame = screen.getByTitle(/on the designer/) as HTMLIFrameElement;
     expect(new URL(frame.src, window.location.origin).searchParams.get('draft')).toBe('d2');
@@ -545,5 +547,25 @@ describe('the wires of a step put in', () => {
       'changed the name of Backup (Mia Ortega)',
       'sent 1 wire elsewhere and changed 1 wire (Dana Whitfield)',
     ]);
+  });
+
+  // AFS-365: Save's message named the rename and left the rewire out.
+  it('name every change in the commit message', () => {
+    expect(
+      summaryWords({
+        changed: true,
+        changes: [{ step: 'Say hi', was: 'Say hello', kind: 'changed', fields: ['title'], by: [] }],
+        wires: 2,
+        rewired: 1,
+      }).subject,
+    ).toBe('Renamed Say hello to Say hi; sent 1 wire elsewhere');
+    expect(
+      summaryWords({
+        changed: true,
+        changes: [{ step: 'Backup', kind: 'added', fields: [], by: [] }],
+        wires: 3,
+        moves: { steps: 2, by: [] },
+      }).subject,
+    ).toBe('Added Backup; moved 2 steps');
   });
 });

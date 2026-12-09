@@ -496,6 +496,38 @@ test('flowDebug at 390 x 844: the status line is in the window', async ({ page }
   ).toBe(true);
 });
 
+// AFS-365 R2E4-1: a paused debug run's page on a phone: the status line (the only place the pause
+// reason is said) is whole in the window as the page opens, and the Debug side bar is not a box
+// that scrolls inside the scrolling page (it half hid the last pause point).
+test('debugRun at 390 x 844: the status line is in the window, the side bar not a scroll box', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(stack.base + stack.pages?.debugRun);
+  await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
+  await page.getByRole('tab', { name: 'Debug' }).click();
+  const status = page.locator('[data-debug-status]');
+  await expect(status).toBeVisible({ timeout: 45_000 });
+  await expect(page.locator('[data-debug-hosts]')).toBeVisible({ timeout: 45_000 });
+  await page.waitForTimeout(600);
+  const found: string[] = [];
+  const box = await status.boundingBox();
+  if (!box || box.y < 0 || box.y + box.height > 844 + 0.5)
+    found.push(`the status line at ${JSON.stringify(box)} in an 844px window`);
+  const inner = await page
+    .locator('.wb-side')
+    .evaluate((side) => side.scrollHeight - side.clientHeight);
+  if (inner > 1) found.push(`the side bar scrolls ${inner}px inside the page`);
+  // At the page's end, the last thing in the side bar is above the status line.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForTimeout(300);
+  const last = await page.locator('.wb-side-body:not([hidden]) > :last-child').boundingBox();
+  const after = await status.boundingBox();
+  if (!last || !after || last.y + last.height > after.y + 1)
+    found.push(`the side bar ends under the status line: ${JSON.stringify([last, after])}`);
+  expect(found).toEqual([]);
+});
+
 // AFS-312: a run that goes (here a real run waiting at an approval) can be stopped on a phone: its
 // Stop is shown, named, and in the window, not only in the wider layouts' toolbar.
 test('a going run at 390 x 844: Stop is on screen', async ({ page }) => {

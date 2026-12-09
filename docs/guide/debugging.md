@@ -82,8 +82,9 @@ Console** tabs on a phone):
     off, Edit turns it back on first).
 - **Bottom panel (`Ctrl+J`)**:
   - **Debug Console**: evaluate read-only Jinja expressions (`Enter`, `Shift+Enter` for newline, `↑`
-    for history; `2` s limit; `lookup`/`query` and vault filters are refused). Log point lines appear
-    above it.
+    for history; `2` s limit; `lookup`/`query` and vault filters are refused). Braces typed on one
+    side only are left out, and the line says so under its answer, as Watch does. Log point lines
+    appear above it.
   - **Terminal** and **Problems**: full Ansible output and per-host failure messages (at a
     failure pause too, on the run's page and on the flow's page).
 - **Status line**: states why and where the run paused (at a failure pause where Retry is not
@@ -102,7 +103,8 @@ flow's page the debugger stays once the run ends, with its outcome in the status
 1100 px it is narrower (a third of the room at most) and starts folded, and stays folded at a pause
 (the status line says the pause; `Ctrl+B` or the activity bar opens it), still beside the canvas so
 the paused step and the panel's tabs stay in sight; up to 860 px the parts are tabs, and on the
-flow's page the status line stays at the window's bottom while the page scrolls. `Ctrl+B`, `Ctrl+J`
+flow's page and the run's page the status line stays at the window's bottom while the page
+scrolls; the Debug tab is as long as what it holds and scrolls with the page. `Ctrl+B`, `Ctrl+J`
 and `Ctrl+Shift+D` work while the canvas has the focus too.
 
 **Retry** re-runs the failed step on the hosts that failed (asking first, because partial changes
