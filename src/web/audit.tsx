@@ -168,8 +168,15 @@ function Detail({ detail, refs }: { detail?: Record<string, unknown>; refs: Refs
   // The token is said beside the source (TokenUsed).
   // AFS-170: a relaunch's new run by its number: said with the run (as `#12` once it is gone).
   const number = typeof detail.number === 'number' && typeof detail.run === 'string';
+  // AFS-361 (R2E5-3): a value written as "[object Object]" (an object sent where words go, before
+  // the server checked) says nothing: left out.
   const shown = Object.entries(detail).filter(
-    ([k]) => k !== 'osUser' && k !== 'login' && k !== 'token' && !(number && k === 'number'),
+    ([k, v]) =>
+      k !== 'osUser' &&
+      k !== 'login' &&
+      k !== 'token' &&
+      !(number && k === 'number') &&
+      v !== '[object Object]',
   );
   if (shown.length === 0) return null;
   return (

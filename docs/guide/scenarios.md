@@ -32,7 +32,7 @@ simulation's (**simulated only**), else **not checked**.
     hosts that ended elsewhere ("sw-edge-01: expected stopped, ended at done"), else where its hosts
     ended. A line says when it was checked, by whom or on a new commit, and in which image.
   - **Show on the canvas** (for the commit the canvas shows) puts that scenario's result on the
-    canvas as a run.
+    canvas as a run, and on a phone scrolls the canvas into sight.
   - **Run scenarios** checks the commit picked now. Only who may launch the flow (`operator` on it,
     or `rw`) sees it. Each scenario's result comes as it ends; the panel reads them as they come.
     When nothing the scenarios depend on changed since a check, the verdict holds at once, and the
@@ -46,7 +46,9 @@ simulation's (**simulated only**), else **not checked**.
   only: what each scenario plants, where each host must end and its latest result, labelled "at
   a1b2c3d, Ansible". Its **Verify All in Ansible** and each scenario's **Verify in Ansible** ask the
   server for a check of the commit shown (all of the flow's scenarios are checked); they are shown
-  only to who may check them.
+  only to who may check them. While the page says **being checked** (or **not checked** right after
+  a save, until the server's check begins), the chip only counts the scenarios ("Scenarios · 2")
+  and the panel marks each as being checked: the verdicts come once the check ends.
 - **Editing a flow** (its draft), the canvas's Scenarios panel stays read only: each host's end is
   simulated on the draft as it is edited, beside the verdicts at the commit the draft began at. A
   draft is not verified: it is checked once saved.

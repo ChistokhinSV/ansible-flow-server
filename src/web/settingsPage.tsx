@@ -7,7 +7,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import type { SettingChange, SettingsView, SettingView } from '../server/settings/types';
 import { SETTING_GROUPS } from '../server/settings/types';
 import { ApiError, api } from './api';
-import { useUnsaved } from './router';
+import { useHash, useUnsaved } from './router';
 import { useSaveKey } from './saveKey';
 import { ServerParts } from './serverPage';
 import { Loading, messageOf, PageHead, Time, useFocusLanding, useLoad } from './ui';
@@ -358,7 +358,9 @@ export function SettingsPage() {
   const [problems, setProblems] = useState<{ field?: string; message: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<string>();
-  const landed = useRef(false);
+  // AFS-361 (R2E5-1): the hash landed on last; a new one (the menu's search, on this page) lands.
+  const landed = useRef<string>(undefined);
+  const hash = useHash();
   const [landedOn, setLandedOn] = useState<string>();
   const land = useFocusLanding();
   useEffect(() => {
@@ -371,9 +373,11 @@ export function SettingsPage() {
   // A link to one setting ("#AFS_RUN_TIMEOUT_MINUTES", from the search) or a group ("#runs")
   // lands on it once the settings are read.
   useEffect(() => {
-    if (!view || landed.current) return;
-    landed.current = true;
-    const target = decodeURIComponent(window.location.hash.slice(1));
+    if (!view || landed.current === hash) return;
+    landed.current = hash;
+    const target = decodeURIComponent(hash.slice(1));
+    // A mark from an earlier landing goes with it.
+    setLandedOn(undefined);
     if (!target) return;
     const place = document.getElementById(target);
     place?.scrollIntoView?.({ block: 'start' });
@@ -384,7 +388,7 @@ export function SettingsPage() {
       rowFocus(target)?.focus({ preventScroll: true });
     } else
       place?.querySelector<HTMLElement>('input, select, button')?.focus({ preventScroll: true });
-  }, [view]);
+  }, [view, hash]);
 
   const setChange = (name: string, change: SettingChange | undefined) => {
     setSaved(undefined);

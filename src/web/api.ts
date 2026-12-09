@@ -1267,6 +1267,8 @@ export interface DraftSummary {
     note?: string;
     kind: 'added' | 'removed' | 'changed';
     fields: string[];
+    /** AFS-310: a step renamed: its name before. */
+    was?: string;
     by: string[];
   }[];
   wires: number;

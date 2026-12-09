@@ -35,6 +35,25 @@ describe('plain words for refusals', () => {
     ).toEqual({ message: 'Mode: one of check, real.', field: 'mode' });
   });
 
+  it('names the item of a list a problem is in, at the list (AFS-362)', () => {
+    expect(
+      plainInvalid([
+        { instancePath: '/targets/0/worker', keyword: 'minLength', params: { limit: 1 } },
+      ]),
+    ).toEqual({ message: 'The main target: a worker is needed.', field: 'targets' });
+    expect(
+      plainInvalid([
+        { instancePath: '/targets/2/tags', keyword: 'maxItems', params: { limit: 8 } },
+      ]),
+    ).toEqual({ message: 'Fallback 2: tags: at most 8.', field: 'targets' });
+    // A list without its own item names counts from 1.
+    expect(
+      plainInvalid([
+        { instancePath: '/rows/1', keyword: 'required', params: { missingProperty: 'name' } },
+      ]),
+    ).toEqual({ message: 'Rows 2: a name is needed.', field: 'rows' });
+  });
+
   it('AFS-259: says a field the request does not take as a field, by the name sent', () => {
     const extra = (name: string) =>
       plainInvalid([

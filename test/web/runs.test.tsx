@@ -12,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INBOX_CHANGED, type Run } from '../../src/web/api';
 import { App } from '../../src/web/app';
+import { keepWaits } from '../../src/web/runFeed';
 import {
   againWords,
   endedWhy,
@@ -122,6 +123,25 @@ describe('the runs list', () => {
     expect(screen.getByRole('link', { name: /#6/ }).textContent).toContain('failed');
     // The choice is in the address, so a reload shows the same list.
     expect(window.location.search).toBe('?state=failed');
+  });
+
+  it('AFS-363: a list of runs made since a time clears it with Any date', async () => {
+    const since = '2026-12-08T00:00:00.000Z';
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      [`GET /runs?since=${encodeURIComponent(since)}&limit=100`]: () => ({ body: [run] }),
+      'GET /runs?limit=100': () => ({ body: [run] }),
+    };
+    window.history.replaceState(null, '', `/runs?since=${encodeURIComponent(since)}`);
+    render(<App />);
+    const said = await waitFor(() => {
+      const p = document.querySelector('[data-runs-since]') as HTMLElement;
+      expect(p).not.toBeNull();
+      return p;
+    });
+    // Not "Every day", which sounds like a schedule.
+    fireEvent.click(within(said).getByRole('button', { name: 'Any date' }));
+    await waitFor(() => expect(document.querySelector('[data-runs-since]')).toBeNull());
   });
 
   it('AFS-305: says when each run was launched, as the list is ordered', async () => {
@@ -1616,6 +1636,25 @@ describe('AFS-269: states and modes', () => {
       render(<RunStatusWords run={failed} hosts={1} />).container.querySelector('strong')
         ?.textContent,
     ).toBe('failed');
+  });
+
+  it('a queued run says what it waits for, and keeps why when its events come (AFS-362)', () => {
+    const since = new Date(Date.now() - 3 * 60_000).toISOString();
+    const queued = {
+      ...run,
+      state: 'queued',
+      startedAt: undefined,
+      waits: { reason: 'no worker with the tag `site-a` is online', since },
+    } as unknown as Run;
+    expect(render(<RunStatusWords run={queued} hosts={0} />).container.textContent).toBe(
+      'queued · waiting for a worker for 3 min: no worker with the tag site-a is online',
+    );
+    cleanup();
+    // The run's events carry its record without the reason: the one read stays.
+    const { waits: _, ...fromEvent } = queued as Run & { waits?: unknown };
+    expect(keepWaits(queued, fromEvent as Run).waits).toEqual(queued.waits);
+    expect(keepWaits(queued, { ...fromEvent, state: 'running' } as Run).waits).toBeUndefined();
+    expect(keepWaits(undefined, fromEvent as Run).waits).toBeUndefined();
   });
 
   it('a badge carries the same shape as the words', () => {

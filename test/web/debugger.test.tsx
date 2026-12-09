@@ -339,6 +339,12 @@ describe('the panel', () => {
     expect((await screen.findByText(/^Refused:/)).textContent).toBe(
       'Refused: lookups are not allowed in the debugger',
     );
+    // AFS-365: a lone "{{" the console leaves out is said, as Watch says it.
+    fireEvent.change(box, { target: { value: "{{ lookup('env', 'HOME')" } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect((await screen.findByText(/was left out/)).textContent).toBe(
+      "Evaluated lookup('env', 'HOME'): the {{ without its }} was left out. Type an expression without {{ }}.",
+    );
     // Retry asks first, then reaches the run.
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(commands).toEqual([{ command: 'retry' }]));

@@ -38,7 +38,6 @@ import { SchedulesSection } from './schedules';
 import {
   draftsOf,
   inputsOf,
-  Said,
   TargetsEditor,
   useTargetChoices,
   WhereNowWords,
@@ -58,6 +57,7 @@ import {
   ProjectName,
   reveal,
   Scroll,
+  ServerSentence,
   Tabs,
   Time,
   useFocusLanding,
@@ -241,7 +241,7 @@ export function LaunchConfigsSection({
                     </td>
                     <td>
                       {last ? (
-                        <Link to={`/runs/${last.id}`}>
+                        <Link to={`/runs/${last.id}`} className="last-run-ago">
                           <RunWords state={last.state} />{' '}
                           <span className="muted">{ago(last.createdAt)}</span>
                         </Link>
@@ -1006,7 +1006,7 @@ function SettingsFacts({
         <WhereWords
           targets={c.targets}
           noLastResort={c.lastResort === 'none'}
-          lastResort={c.where?.targets.find((t) => t.lastResort)}
+          lastResort={c.where?.lastResort ?? c.where?.targets.find((t) => t.lastResort)}
         />
       </dd>
       {c.limit && (
@@ -1963,7 +1963,7 @@ export function LaunchConfigPage({
                     data-scenarios-refused
                   >
                     <p>
-                      <Said text={error} />
+                      <ServerSentence text={error} />
                     </p>
                     <p className="actions">
                       {mayLaunch ? (
@@ -2004,7 +2004,7 @@ export function LaunchConfigPage({
                     />
                   ) : (
                     <p className="notice error" role="alert" id="launch-error">
-                      <Said text={error} />
+                      <ServerSentence text={error} />
                     </p>
                   ))
                 )}
@@ -2229,6 +2229,10 @@ function ConfigForm({
   }>();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  // AFS-362 (R2E3-2): Save is disabled while it saves, which drops the focus on the body: saved,
+  // it goes back to Save (the "Saved." note is beside it).
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const landSaved = useFocusLanding();
   // AFS-337: where its runs go: the targets as rows, and the last resort or none.
   const [targets, setTargets] = useState(() => draftsOf(existing?.targets));
   const [noResort, setNoResort] = useState(existing?.lastResort === 'none');
@@ -2314,8 +2318,11 @@ function ConfigForm({
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (!problem) return;
-    const shown = formRef.current?.querySelector<HTMLElement>('.field.invalid, .notice.error');
-    reveal(shown, shown?.querySelector<HTMLElement>('input, select, textarea'));
+    // AFS-362 (R2E3-2): the field first (Where runs go is a fieldset of its own), else the notice.
+    const shown =
+      formRef.current?.querySelector<HTMLElement>('.field.invalid, .tg-editor.invalid') ??
+      formRef.current?.querySelector<HTMLElement>('.notice.error');
+    reveal(shown, shown?.querySelector<HTMLElement>('input, select, textarea') ?? shown);
   }, [problem]);
 
   const save = async (event: FormEvent) => {
@@ -2357,6 +2364,7 @@ function ConfigForm({
       setSaved(true);
       setKept(holds);
       release();
+      landSaved(() => saveButton.current);
       onSaved(done);
     } catch (e) {
       setProblem({
@@ -2384,7 +2392,6 @@ function ConfigForm({
       'notify',
       'targets',
       'lastResort',
-      'requireScenarios',
     ].includes(problem.field)
       ? problem.message
       : undefined;
@@ -2725,13 +2732,13 @@ function ConfigForm({
         </Labelled>
       </div>
       {(general || fieldless) && (
-        <p className="notice error" role="alert">
+        <p className="notice error" role="alert" tabIndex={-1}>
           {general ?? fieldless}
         </p>
       )}
       {problem?.field && !fieldless && (
         <p className="notice error" role="alert">
-          Not saved: see the field marked above.
+          Not saved: {FIELD_WORDS[problem.field] ?? 'the field marked above'} says why.
         </p>
       )}
       {saved && (
@@ -2740,7 +2747,7 @@ function ConfigForm({
         </p>
       )}
       <div className="actions">
-        <button type="submit" className="primary" disabled={busy}>
+        <button type="submit" className="primary" disabled={busy} ref={saveButton}>
           {busy ? 'Saving…' : existing ? 'Save' : 'Add'}
         </button>
         {onCancel && (
@@ -2752,6 +2759,22 @@ function ConfigForm({
     </form>
   );
 }
+
+/** AFS-362 (R2E3-2): the field a refusal is about, by its label, for the line by Save. */
+const FIELD_WORDS: Record<string, string> = {
+  name: 'Name, above,',
+  flowFile: 'Flow, above,',
+  gitRef: 'Branch, above,',
+  commit: 'Pinned commit, above,',
+  inventory: 'Inventory, above,',
+  eeImage: 'Image, above,',
+  environment: 'Execution environment, above,',
+  limit: 'Limit, above,',
+  credentials: 'Credentials the run gets, above,',
+  notify: 'Recipients, above,',
+  targets: 'Where runs go, above,',
+  lastResort: 'Where runs go, above,',
+};
 
 /**
  * Adds a launch configuration to a project, on a page of its own. With an `id` it changes that

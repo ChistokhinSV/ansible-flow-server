@@ -36,6 +36,25 @@ const TAKEN_AS: Record<string, string> = {
 
 const plural = (n: unknown, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** AFS-362 (R2E3-2): an item of a list by the name the form gives it ("Fallback 2"). */
+const ITEM_NAMES: Record<string, (i: number) => string> = {
+  targets: (i) => (i === 0 ? 'The main target' : `Fallback ${i}`),
+};
+
+/**
+ * A problem inside an item of a top-level list (`/targets/0/worker`): the list is the field the
+ * page shows it at, and the words name the item ("The main target: a worker is needed."), not
+ * only the inner field ("Worker is needed.", which said neither which target nor where).
+ */
+function itemOf(problem: SchemaProblem): { list: string; item: string } | undefined {
+  const parts = (problem.instancePath ?? '').split('/').filter(Boolean);
+  const [list, index] = parts;
+  if (!list || index === undefined || !/^\d+$/.test(index)) return undefined;
+  if (parts.length < 3 && typeof problem.params?.missingProperty !== 'string') return undefined;
+  const i = Number(index);
+  return { list, item: ITEM_NAMES[list]?.(i) ?? `${fieldLabel(list)} ${i + 1}` };
+}
+
 /** The first schema problem in words; the field it is about when there is one. */
 export function plainInvalid(problems: readonly SchemaProblem[]): {
   message: string;
@@ -96,6 +115,16 @@ export function plainInvalid(problems: readonly SchemaProblem[]): {
       break;
     default:
       words = `${label} is not right.`;
+  }
+  const inItem = itemOf(problem);
+  if (inItem && field) {
+    // "Worker is needed." -> "The main target: a worker is needed."
+    const lower = words.charAt(0).toLowerCase() + words.slice(1);
+    const article =
+      problem.keyword === 'required' || (problem.keyword === 'minLength' && p.limit === 1)
+        ? 'a '
+        : '';
+    return { message: `${inItem.item}: ${article}${lower}`, field: inItem.list };
   }
   return field ? { message: words, field } : { message: words };
 }

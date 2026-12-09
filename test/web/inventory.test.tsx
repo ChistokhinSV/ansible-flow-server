@@ -310,8 +310,14 @@ describe('the inventory change set (AFS-302)', () => {
     const last = sent('POST /projects/p1/inventory/changes').at(-1) as { ops: unknown[] };
     expect(last.ops).toHaveLength(4);
     expect(
-      screen.getByText(/3 of them hold secret values: those are kept on this page only/),
+      screen.getByText(
+        /3 of them hold secret values: until Save those are not kept in this browser/,
+      ),
     ).toBeTruthy();
+    // AFS-364: Save writes them in plain text: the bar says so before, and how not to.
+    expect(document.querySelector('[data-inv-plain-secret]')?.textContent).toBe(
+      "ansible_password, api_token, creds look like secrets: Save writes their values into the inventory as plain text, kept in the repository's history. Vault them first if they are real secrets.",
+    );
   });
 
   it('drops secret values a change set kept before', async () => {
@@ -488,7 +494,9 @@ describe('the inventory change set (AFS-302)', () => {
     expect(await screen.findByText('2 changes')).toBeTruthy();
     const bar = screen.getByRole('region', { name: 'Changes not saved' });
     await waitFor(() =>
-      expect(bar.textContent).toMatch(/\. 1 of them holds a secret value: it is kept/),
+      expect(bar.textContent).toMatch(
+        /\. 1 of them holds a secret value: until Save it is not kept/,
+      ),
     );
     expect(heldWords(1, 1)).toMatch(/^It holds a secret value/);
     expect(heldWords(2, 2)).toMatch(/^They hold secret values/);

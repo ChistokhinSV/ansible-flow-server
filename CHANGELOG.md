@@ -121,6 +121,31 @@ Carries Ansible Flow Designer 1.4.0-rc.2.
 - An environment's registry is lower-cased as it is typed.
 - The debugger's Watch: its compare table has headers for screen readers, and its "left out" note clears when another host or pause is shown. A pause point turned off keeps its place in the list.
 - The Help pages list Scenario tests and Workers.
+- A late report of a lost run that its flow stopped short no longer counts the hosts the flow stopped as finished: they are said as not finished, at the step they did not run, on the server and on the run page.
+- A queued run's status line says why it waits and for how long, check runs too, also after the run's page is updated live.
+- Someone who may only read a launch configuration sees its real last resort, also when the last resort is one of its targets.
+- A refused **Where runs go** names the target ("The main target: a worker is needed."), and the configuration form's "Not saved" line names the field; after **Save** the focus stays on **Save**.
+- Refusals in forms and schedules show worker and tag names as code and end with a full stop.
+- **Runs › Queue** marks debug and step-by-step runs; the run lists separate their badges.
+- The Runs filter "Every day" is now "Any date".
+- The Settings page goes to the setting a link names also when only the part after `#` changes.
+- The audit log no longer shows "[object Object]" for an approval, and its long values wrap on narrower screens.
+- The Inbox keeps the focus in the list when a paused run leaves it after **Continue**.
+- The Access tab's **Give** form and a token's **Cancel** close on Escape and return the focus to the button that opened them; the profile keeps the focus on **Save**.
+- **Import from AWX** has **Select all shown** on a phone.
+- The flow list's error and warning badges open the flow and say what they count.
+- **New flow**, **Rename or move**, **New file** and **Add project** say a name or path they would refuse while it is typed.
+- The Overview's **Last run** link no longer underlines the space before the time.
+- The Inventory tab warns before **Save** that a value whose name looks like a secret is written into the inventory as plain text, with how to vault it, and no longer reads as if such a value stays on the page after **Save**.
+- A paused debug run's page on a phone keeps its status line, with the pause reason, whole at the bottom of the window, and the Debug side bar scrolls with the page instead of in a box of its own.
+- While a flow's scenarios are being checked, the canvas's **Scenarios** chip no longer says a verdict the page does not: it counts the scenarios until the check ends.
+- Code mode's **Re-sync from Git** on a flow's page says that it runs in VS Code, instead of doing nothing.
+- After **Bring back** the focus goes to the flow's canvas, and after closing the Scenarios panel to the **Scenarios** button.
+- **Show on the canvas** in the Scenarios panel brings the canvas into sight on a phone.
+- The **Save** dialog's suggested message names every change of the draft, a rewire or a move as well as a rename.
+- The debugger's Hosts list keeps each host's note in one column, so rows wrap alike.
+- A step's run line on the canvas ("ran 1 s, waited 2 min") wraps instead of being cut.
+- The Debug Console says when it left out braces typed on one side only, as Watch does.
 
 ## 1.3.1 — Focus after Stop on a flow's page, unreachable hosts in stopped debug runs, pause points by step key
 

@@ -161,3 +161,9 @@ body.afs-no-scenario-checks
 body.afs-host-toolbar .afd-breadcrumb {
   max-width: calc(50% - 88px);
 }
+
+/* AFS-365: a step's run line ("3 hosts · ran <1 s, waited 2 min") wraps under the step instead of
+   ending in "...": designer 1.4.0-rc.2 keeps it on one line, cut at the node's width. */
+.afd-node-run {
+  white-space: normal;
+}

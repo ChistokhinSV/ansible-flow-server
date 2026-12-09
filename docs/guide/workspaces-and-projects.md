@@ -25,7 +25,9 @@ Projects › Add project**):
     with Git first, then let the server poll or click **Look at the source now**.
 
 On a project's **Overview**, flows that share a title also show their file paths, so they can be
-told apart. Administrators rename a project or change its description under **Settings › Name and
+told apart. A flow whose checks found errors or warnings has a badge with the count; it opens the
+flow, where they are shown on its steps. **Add project** says a key the workspace already has while
+it is typed. Administrators rename a project or change its description under **Settings › Name and
 branch**.
 
 The project's status badge shows **up to date**, **not read yet**, **empty**, or **cannot be read**

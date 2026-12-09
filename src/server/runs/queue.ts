@@ -728,9 +728,17 @@ export class RunQueue {
       .executeTakeFirst();
     // The same words as the launch's refusal (targetProblem), said before Launch.
     const refused = noWorkerProblem(targets, workers, { workspace }, row?.last_resort === 'none');
+    const resort =
+      row?.last_resort === 'none'
+        ? undefined
+        : lastResortOf(
+            this.settings(),
+            workers.map((w) => ({ id: w.id, name: w.name })),
+          );
     return {
       targets,
       states,
+      ...(resort ? { lastResort: resort } : {}),
       ...(reader && !reader.builtIn ? { reader: reader.name } : {}),
       ...(refused ? { refused } : {}),
     };

@@ -57,6 +57,11 @@ export interface WhereNow {
    * included, has a worker that may run the workspace): the form says so, not "waits".
    */
   refused?: string;
+  /**
+   * AFS-362 (R1E3-11): the server's last resort, also when it is a target already (then the
+   * targets carry no entry of it): the configuration's words name it, for anyone who reads them.
+   */
+  lastResort?: RunTarget;
 }
 
 /** One move along the targets: from and to (indexes), the condition that held, for how long. */

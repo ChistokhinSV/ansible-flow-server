@@ -81,7 +81,7 @@ export function useRunFeed(id: string | undefined): RunFeedState & {
         setState((s) => ({ ...s, run: found, feed }));
         let lastStep = '';
         feed.listen((kind, data) => {
-          if (kind === 'run') setState((s) => ({ ...s, run: data as Run }));
+          if (kind === 'run') setState((s) => ({ ...s, run: keepWaits(s.run, data as Run) }));
           else if (kind === 'view') {
             const said = data as RunView;
             // AFS-258: the view of a run that ended comes here (not from /view, which has none
@@ -120,6 +120,16 @@ export function useRunFeed(id: string | undefined): RunFeedState & {
     [],
   );
   return { ...state, ...setters };
+}
+
+/**
+ * AFS-362 (R1E3-2): the run's events carry its record without why it waits (only its own answer
+ * says that): a queued run keeps the reason it was read with, so its status line goes on saying it.
+ */
+export function keepWaits(was: Run | undefined, now: Run): Run {
+  return now.state === 'queued' && !now.waits && was?.id === now.id && was.waits
+    ? { ...now, waits: was.waits }
+    : now;
 }
 
 /** The end of the output, at most KEEP_OUTPUT, cut at a line's start (no colour code cut in two). */

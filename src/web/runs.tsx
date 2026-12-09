@@ -33,7 +33,7 @@ import { usePageWorkspace } from './pageWorkspace';
 import { Link, navigate, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
-import { RunStepBar } from './stepBar';
+import { RunStepBar, waitedFor } from './stepBar';
 import { RunsTabs, RunWhereFacts } from './targets';
 import type { ThemeChoice } from './theme';
 import {
@@ -779,7 +779,7 @@ export function RunsPage({ me }: { me: User }) {
         <p className="muted runs-since" data-runs-since>
           Made since <Time at={since} />.{' '}
           <button type="button" className="link" onClick={() => choose({ since: '' })}>
-            Every day
+            Any date
           </button>
         </p>
       )}
@@ -890,6 +890,12 @@ function standing(run: Run, pause?: { kind?: string }): string {
     // AFS-147: a stopped run says how long it went too.
     case 'cancelled':
       return run.startedAt ? `after ${span(from, run.endedAt)}` : '';
+    // AFS-362 (R1E3-2): a queued run says what it waits for, since when and why (the queue's words).
+    case 'queued': {
+      if (!run.waits) return 'waiting for a worker';
+      const ago = waitedFor(run.waits.since, Date.now());
+      return `waiting for a worker${ago ? ` for ${ago}` : ''}: ${run.waits.reason.replaceAll('`', '')}`;
+    }
     default:
       return '';
   }
@@ -2117,7 +2123,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
             )}
             {run.dev && (
               <>
-                {' '}
+                {/* AFS-362: read aloud, the badges are words of their own. */}
+                {' · '}
                 <span className="badge" title="Unpushed work sent from VS Code, run in check mode">
                   dev run
                 </span>
@@ -2125,7 +2132,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
             )}
             {run.schedule && (
               <>
-                {' '}
+                {' · '}
                 <span
                   className="badge"
                   title="Launched by a schedule of its launch configuration, as its owner"
@@ -2136,7 +2143,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
             )}
             {run.step && (
               <>
-                {' '}
+                {' · '}
                 <span
                   className="badge"
                   title={
