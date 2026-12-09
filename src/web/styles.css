@@ -3646,6 +3646,11 @@ td time {
   .page.run {
     padding: 0 16px 40px;
   }
+  /* AFS-369: a debug run's status line is sticky at the window's bottom: with no band under the
+     workbench, scrolled to the end it still ends at the window's bottom edge, not 40px above. */
+  .page.run:has(.wb-status) {
+    padding-bottom: 0;
+  }
   .run-head,
   .run-below,
   .run-flow > p {

@@ -257,6 +257,27 @@ describe("the draft's frame", () => {
       },
     ]);
   });
+  it('AFS-369 R3E4-2: offers no Generate Code, and answers one asked anyway', async () => {
+    const root = document.createElement('div');
+    document.body.append(root);
+    editDraft({ root, draft: 'd1', me: 'dana', theme: 'dark', stateKey: 'k' });
+    const told: Record<string, unknown>[] = [];
+    transport?.subscribe?.((m) => told.push(m));
+    transport?.post({ type: 'ready' });
+    // The draft editor sends no hostToolbar (which implies it): without codegen: false the canvas
+    // offered a Generate Code that did nothing.
+    await vi.waitFor(() =>
+      expect(told.filter((m) => m.type === 'config').at(-1)).toMatchObject({ codegen: false }),
+    );
+    transport?.post({ type: 'generate' });
+    await vi.waitFor(() =>
+      expect(told).toContainEqual({
+        type: 'notify',
+        level: 'info',
+        text: expect.stringMatching(/^Generate Code runs in VS Code/),
+      }),
+    );
+  });
   it('offers Save to Library only to who may write a library, and hands the ask to the page (AFS-202)', async () => {
     const answer = (projects: unknown[]) =>
       vi.stubGlobal('fetch', async (url: string) => ({

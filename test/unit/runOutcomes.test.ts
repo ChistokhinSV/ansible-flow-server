@@ -391,7 +391,10 @@ describe('one line per host (AFS-213)', () => {
       error: 'Connection refused on 192.0.2.30:22',
     });
     expect(by.get('sw-edge-05')?.outcome).toBe('failed');
-    expect(by.get('sw-edge-01')?.outcome).toBe('stopped');
+    // AFS-362: in the header's words, "stopped after" the step the pause was stopped at, not "at".
+    const stopped = by.get('sw-edge-01');
+    expect(stopped).toMatchObject({ outcome: 'stopped', stoppedWhere: 'after' });
+    expect(outcomeWords(stopped as never)).toBe('sw-edge-01: stopped after Check the host answers');
   });
 
   it('is empty while the run goes, and 404 for no run', async () => {

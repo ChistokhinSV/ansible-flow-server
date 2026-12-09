@@ -468,6 +468,14 @@ for (const [width, height] of RUN_SIZES)
         found.push(
           `the canvas is ${Math.round(canvasBox.width)}px wide in a ${Math.round(bench.width)}px workbench`,
         );
+      // AFS-369: a step's run line ("3 hosts · 1 failed · ran <1 s, waited 5 s") wraps in the
+      // step; it was cut to "waited 5…" at 1440.
+      const canvas = page.frameLocator('iframe.flow-frame');
+      await expect(canvas.locator('.react-flow__node').first()).toBeVisible({ timeout: 45_000 });
+      for (const line of await canvas.locator('.afd-node-run').all()) {
+        const cut = await line.evaluate((e) => e.scrollWidth > e.clientWidth + 1);
+        if (cut) found.push(`a step's run line is cut: ${(await line.textContent())?.trim()}`);
+      }
       expect(found, `${name} at ${width} x ${height}`).toEqual([]);
     });
 
@@ -525,6 +533,21 @@ test('debugRun at 390 x 844: the status line is in the window, the side bar not 
   const after = await status.boundingBox();
   if (!last || !after || last.y + last.height > after.y + 1)
     found.push(`the side bar ends under the status line: ${JSON.stringify([last, after])}`);
+  // AFS-369: and the status line ends at the window's bottom, with no empty band under it.
+  if (after && after.y + after.height < 844 - 2)
+    found.push(
+      `scrolled to the end, the status line ends ${Math.round(844 - after.y - after.height)}px above the window's bottom`,
+    );
+  // AFS-369: the canvas's scenario chip has the bar's width on a phone (the page's toolbar does
+  // not float over the canvas there): it was cut to "Scenari…" with room left.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.getByRole('tab', { name: 'Flow' }).click();
+  const chip = page.frameLocator('iframe.flow-frame').locator('.afd-scenario-chip');
+  await expect(chip).toBeVisible({ timeout: 45_000 });
+  const chipCut = await chip.evaluate((e) =>
+    [e, ...e.querySelectorAll('*')].some((x) => x.scrollWidth > x.clientWidth + 1),
+  );
+  if (chipCut) found.push(`the scenario chip is cut: ${(await chip.textContent())?.trim()}`);
   expect(found).toEqual([]);
 });
 

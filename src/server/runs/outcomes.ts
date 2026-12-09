@@ -12,7 +12,7 @@
 // secret inputs, on top of the masking its output had when it was written.
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { RunSummary } from '@ansible-flow/core/run/events';
-import { type HostOutcome, hostOutcomes } from '@ansible-flow/core/run/outcome';
+import { type HostOutcome, hostOutcomes, outcomeText } from '@ansible-flow/core/run/outcome';
 import type { FastifyInstance } from 'fastify';
 import { signedIn } from '../auth/guards';
 import { flowAt } from '../launch/configs';
@@ -34,6 +34,11 @@ export interface HostOutcomeLine {
   ok: boolean;
   /** Where it went wrong (or stopped). */
   step?: { key: string; title: string };
+  /**
+   * AFS-362: a stopped host's place against `step`, as the run's header says it: before the step
+   * it had not finished, after the one a failure pause was stopped at, at an approval.
+   */
+  stoppedWhere?: 'before' | 'after' | 'at';
   /** A rollback step put it back as it was. */
   putBack: boolean;
   /** The first failed task's message, masked, at most 300 characters. */
@@ -47,7 +52,8 @@ export const OUTCOME_PAGE = 500;
 /** The part of a run's view this reads. */
 interface ViewOfOutcomes {
   summary?: RunSummary;
-  step?: { stopped?: { hosts?: string[]; failed?: string[] } };
+  step?: { stopped?: { hosts?: string[]; failed?: string[]; after?: boolean } };
+  stoppedAt?: string;
 }
 
 /** The lines of a run that ended, or undefined while it goes or when it never reached a host. */
@@ -105,9 +111,13 @@ export async function runOutcomes(
         : undefined;
     return how ? { ...line, notApproved: how } : line;
   };
+  // AFS-362: where a stopped run stopped (the step it was in, and whether a failure pause after
+  // the step was stopped), so its hosts say "stopped before X" as the header does.
   const lines = hostOutcomes(doc, summary, {
     hosts,
     stopped: cut,
+    ...(cut && v.stoppedAt ? { stoppedAt: v.stoppedAt } : {}),
+    ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
     secrets,
   })
     .map(lineOf)
@@ -148,7 +158,12 @@ function stoppedWhere(
     if (line.outcome !== 'stopped' || line.step) return line;
     const at = where.get(line.name);
     const key = at?.node ? keyOf(at.node) : undefined;
-    return at?.title && key ? { ...line, step: { key, title: at.title } } : line;
+    // AFS-362: in the header's words: at an approval it waited at, after a step a failure pause
+    // was stopped at, else before the step it was on its way to.
+    const place = at?.waiting ? 'at' : at?.after ? 'after' : 'before';
+    return at?.title && key
+      ? { ...line, step: { key, title: at.title }, stoppedWhere: place }
+      : line;
   });
 }
 
@@ -157,6 +172,7 @@ const lineOf = (o: HostOutcome): HostOutcomeLine => ({
   outcome: o.outcome,
   ok: o.ok,
   ...(o.step ? { step: { key: o.step.key, title: o.step.title } } : {}),
+  ...(o.outcome === 'stopped' && o.step ? { stoppedWhere: o.stoppedWhere ?? 'before' } : {}),
   putBack: o.putBack,
   ...(o.error ? { error: o.error } : {}),
 });
@@ -256,13 +272,15 @@ export function putBackWords(lines: readonly HostOutcomeLine[] | undefined): str
 
 /** "sw-edge-04: failed at Apply config, put back as it was": a line in words, for agents. */
 export function outcomeWords(line: HostOutcomeLine): string {
-  const at =
-    line.step && (line.outcome === 'failed' || line.outcome === 'stopped')
-      ? ` at ${line.step.title}`
-      : '';
   if (line.notApproved)
-    return `${line.name}: ${line.notApproved === 'rejected' ? 'not approved' : 'not decided in time'}${at}`;
-  return `${line.name}: ${line.outcome}${at}${line.putBack ? ', put back as it was' : ''}`;
+    return `${line.name}: ${line.notApproved === 'rejected' ? 'not approved' : 'not decided in time'}${line.step ? ` at ${line.step.title}` : ''}`;
+  // AFS-362: the designer's words, as the run's header says them ("stopped before Hold the host").
+  const words = outcomeText({
+    outcome: line.outcome,
+    ...(line.step ? { step: { id: '', ...line.step } } : {}),
+    ...(line.stoppedWhere ? { stoppedWhere: line.stoppedWhere } : {}),
+  });
+  return `${line.name}: ${words}${line.putBack ? ', put back as it was' : ''}`;
 }
 
 export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: RunQueue }): void {

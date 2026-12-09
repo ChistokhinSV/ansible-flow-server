@@ -1274,6 +1274,8 @@ export interface DraftSummary {
   wires: number;
   /** AFS-359: of `wires`, the pairs that are one wire sent elsewhere. */
   rewired?: number;
+  /** AFS-369: of `wires`, ports a Disconnect left with no wire (a failure port is left open). */
+  opened?: { step: string; port: string; fail: boolean }[];
   /** AFS-359: who changed the wires. */
   wiresBy?: string[];
   /** AFS-209: steps standing elsewhere than at the commit, and who moved them. */

@@ -227,7 +227,59 @@ export function bareExpr(expr: string): string {
   const closes = e.endsWith('}}');
   if (opens) e = e.slice(2);
   if (closes && (opens || !e.includes('{{'))) e = e.slice(0, -2);
-  return e.trim() || expr;
+  return quotedDelimiters(e.trim() || expr);
+}
+
+/** Two characters that open or close a Jinja block: the run refuses any of them in an expression. */
+const DELIMITER = /^(\{\{|\}\}|\{%|%\}|\{#|#\})$/;
+
+/**
+ * AFS-369 R3E4-3: the run refuses an expression holding {{, }}, {% or %} anywhere, as a way out of
+ * the one expression it renders, even inside a quoted string ("a}}b"), and then gave {% %} as the
+ * reason. Such a string is sent cut in two where the pair is and joined back by Jinja
+ * (("a}" ~ "}b"): the same value, without the pair. Outside strings they stay, for the run to
+ * refuse; a string left open is cut too, so the run says the quote is not closed.
+ */
+export function quotedDelimiters(expr: string): string {
+  let out = '';
+  let i = 0;
+  while (i < expr.length) {
+    const quote = expr[i] as string;
+    if (quote !== '"' && quote !== "'") {
+      out += quote;
+      i += 1;
+      continue;
+    }
+    // The string's text, up to its closing quote (a backslash escapes the next character).
+    let j = i + 1;
+    while (j < expr.length && expr[j] !== quote) j += expr[j] === '\\' ? 2 : 1;
+    const closed = j < expr.length;
+    const body = expr.slice(i + 1, Math.min(j, expr.length));
+    const pieces: string[] = [];
+    let piece = '';
+    for (let k = 0; k < body.length; k += 1) {
+      const ch = body[k] as string;
+      // An escape goes whole into its piece: a cut never falls between a backslash and what it escapes.
+      if (ch === '\\') {
+        piece += body.slice(k, k + 2);
+        k += 1;
+        continue;
+      }
+      piece += ch;
+      if (DELIMITER.test(ch + (body[k + 1] ?? ''))) {
+        pieces.push(piece);
+        piece = '';
+      }
+    }
+    if (pieces.length === 0) out += expr.slice(i, closed ? j + 1 : j);
+    else {
+      pieces.push(piece);
+      const joined = pieces.map((p) => `${quote}${p}${quote}`).join(' ~ ');
+      out += closed ? `(${joined})` : `(${joined.slice(0, -1)}`;
+    }
+    i = closed ? j + 1 : expr.length;
+  }
+  return out;
 }
 
 /**

@@ -655,7 +655,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     D,
   )(
-    "What the draft changes against the commit it began at, step by step (and notes and the flow's fields), with who changed each place, the steps moved on the canvas and by whom (`moves`) and the files Save adds (`files`); `changed` says whether there is anything to save",
+    "What the draft changes against the commit it began at, step by step (and notes and the flow's fields), with who changed each place, the steps moved on the canvas and by whom (`moves`), the wires sent elsewhere (`rewired`) and the ports a Disconnect left with no wire (`opened`, `fail` for a failure port left open), and the files Save adds (`files`); `changed` says whether there is anything to save",
     json(ANSWERS.draftSummary),
   ),
   'POST /api/v1/drafts/:id/leave': S(
@@ -1147,7 +1147,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     R,
   )(
-    "How each host of a run that ended went, one line per host (`page`, 500 a page): `outcome` changed, not changed, went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `putBack` when a rollback step put it back as it was; `error` the first failed task's message, masked, at most 300 characters; `notApproved` rejected or timed out when its approval let it go no further. Empty while the run goes",
+    "How each host of a run that ended went, one line per host (`page`, 500 a page): `outcome` changed, not changed, went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `stoppedWhere` before, after or at that step for a stopped host (as the run's header says it); `putBack` when a rollback step put it back as it was; `error` the first failed task's message, masked, at most 300 characters; `notApproved` rejected or timed out when its approval let it go no further. Empty while the run goes",
     json(ANSWERS.runHosts),
   ),
   'POST /api/v1/runs/:id/relaunch': S(
