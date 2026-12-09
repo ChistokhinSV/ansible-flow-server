@@ -96,6 +96,12 @@ projects; conflicts on files changed concurrently on the branch return `409`). M
 flow offers **Point them at the new file in the same save** so launch configurations and
 [schedules](schedules.md) stay on it.
 
+An archive is read when it is picked: the change names it and its files (**Unpack roles.zip into
+templates (2 files: roles/a.yml, roles/b.yml)**), and one with a path outside the project (`..`, an
+absolute path, a drive or a `.git` folder) is refused at once, with the changes before it kept.
+**Rename or move** closes on `Esc`, and the focus goes back to its button. After **Delete** the
+focus is on **Keep it**.
+
 The **Inventory** tab, beside Files, shows the project's Ansible inventory as a tree of groups
 and hosts with their variables, and changes it as a change set saved as one commit: see
 [The inventory of a project](inventory.md).
@@ -117,7 +123,8 @@ The **Branches** tab lists branches with their latest commit and unmerged commit
 confirm; the project's active branch and branches referenced by launch configurations cannot be
 deleted), and administrators change which branch runs on **Settings**. The **New branch** form
 says a name git does not allow, or one that is a branch already, while it is typed. Escape closes
-it, and the focus goes back to its button.
+it, and the focus goes back to its button. After a delete, or after **Make it the project's
+branch**, a line says what happened and takes the focus.
 
 ## Deleting projects and workspaces
 

@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
 import { addChange, applyChanges, base64Size, takeBack, uploadedText } from '../../src/web/files';
+import { zipOf } from '../fixtures/zipOf';
 
 const omar = { id: 'u2', login: 'omar', name: 'Omar Haddad', admin: false, groups: [] };
 const COMMIT = '9f2c1e7ab3d45c60e8a1f2b3c4d5e6f708192a3b';
@@ -282,6 +283,66 @@ describe('the files page', () => {
     vi.stubGlobal('confirm', () => true);
     fireEvent.click(screen.getByRole('button', { name: 'Discard all' }));
     await waitFor(() => expect(screen.queryByText(/Changes not saved/)).toBeNull());
+  });
+
+  it('AFS-367: an archive is named with its files; one with a path outside is refused alone', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files?path=templates%2Fweb.conf.j2');
+    render(<App />);
+    await screen.findByText(/last changed by/);
+    fireEvent.change(screen.getByLabelText('Files to upload'), {
+      target: { files: [new File(['x'], 'notes.txt')] },
+    });
+    expect(await screen.findByText('Changes not saved (1)')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Archive to unpack'), {
+      target: { files: [new File([zipOf(['../evil.yml', 'ok.yml'])], 'evil.zip')] },
+    });
+    // Refused now, by name, and the change made before stays.
+    expect(await screen.findByText(/evil\.zip: The archive has a path outside/)).toBeTruthy();
+    expect(screen.getByText('Changes not saved (1)')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Archive to unpack'), {
+      target: { files: [new File([zipOf(['roles/', 'roles/a.yml', 'roles/b.yml'])], 'roles.zip')] },
+    });
+    expect(
+      await screen.findByText(
+        /^Unpack roles\.zip into templates \(2 files: roles\/a\.yml, roles\/b\.yml\)/,
+      ),
+    ).toBeTruthy();
+    // The page's list of files is not sent: the server reads the archive.
+    routes['POST /projects/p1/files'] = () => ({
+      status: 201,
+      body: { branch: 'main', commit: 'c'.repeat(40), files: [] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    await screen.findByText(/Saved 2 changes/);
+    const [body] = sent('POST /projects/p1/files') as { changes: Record<string, unknown>[] }[];
+    expect(body?.changes[1]).toMatchObject({ op: 'unpack', name: 'roles.zip' });
+    expect(body?.changes[1]?.files).toBeUndefined();
+  });
+
+  it('AFS-367: Rename closes on Escape and Delete leaves the focus on Keep it', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files?path=templates%2Fweb.conf.j2');
+    render(<App />);
+    await screen.findByText(/last changed by/);
+    const rename = screen.getByRole('button', { name: 'Rename or move' });
+    rename.focus();
+    fireEvent.click(rename);
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'New path' }), { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'New path' })).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename or move' })),
+    );
+    const del = screen.getByRole('button', { name: 'Delete' });
+    del.focus();
+    fireEvent.click(del);
+    const keep = await screen.findByRole('button', { name: 'Keep it' });
+    await waitFor(() => expect(document.activeElement).toBe(keep));
+    // Take back goes with its row: the focus goes to the file's buttons again.
+    const back = screen.getByRole('button', { name: /^Take back: Delete/ });
+    back.focus();
+    fireEvent.click(back);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Delete' })),
+    );
   });
 
   it('read-only people read, and get no buttons that change', async () => {

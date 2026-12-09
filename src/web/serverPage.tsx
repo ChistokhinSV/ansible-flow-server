@@ -23,7 +23,28 @@ function stateOf<T>(load: { data?: T; error?: string }, words: (data: T) => Reac
   return words(load.data);
 }
 
-export function ServerParts() {
+/**
+ * The parts with their own page, by the words the settings' search finds them by (AFS-370,
+ * R3E5-2: "certificate" or "email" found no setting and hid this table).
+ */
+const PART_WORDS: Record<string, string> = {
+  'Sign-in': 'sign-in login passwords single sign-on sso oidc directories ldap',
+  'Secret providers': 'secret providers secrets vault credentials',
+  'Server certificate': 'server certificate https tls',
+  Notifications: 'notifications email smtp webhooks approvals',
+  'Event streaming': 'event streaming audit log syslog otlp',
+  'Default image': 'default image environment ee AFS_EE_IMAGE',
+};
+
+/** The parts whose name or words have every word of `query` (all for none). */
+export function partsMatching(query: string): string[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return Object.entries(PART_WORDS)
+    .filter(([part, more]) => words.every((w) => `${part} ${more}`.toLowerCase().includes(w)))
+    .map(([part]) => part);
+}
+
+export function ServerParts({ query = '' }: { query?: string } = {}) {
   const providers = useLoad(api.oidcProviders, []);
   const directories = useLoad(api.directories, []);
   const secrets = useLoad(api.secretProviders, []);
@@ -104,6 +125,9 @@ export function ServerParts() {
       ),
     },
   ];
+  const matching = new Set(partsMatching(query));
+  const shown = rows.filter((r) => matching.has(r.part));
+  if (!shown.length) return null;
   return (
     <div className="ledger" id="parts">
       <div className="ledger-head">
@@ -119,7 +143,7 @@ export function ServerParts() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
+            {shown.map((r) => (
               <tr key={r.part}>
                 <td>
                   <Link to={r.to}>{r.part}</Link>

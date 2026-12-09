@@ -237,6 +237,58 @@ describe('Settings', () => {
     expect(screen.queryByRole('heading', { name: 'Parts with their own page' })).toBeNull();
   });
 
+  it('AFS-370: search finds a section by its name, and the parts with their own page', async () => {
+    window.history.replaceState(null, '', '/admin/settings');
+    render(<App />);
+    await waitFor(() => expect(row('AFS_PORT')).toBeTruthy());
+    const search = screen.getByRole('searchbox', { name: 'Search settings' });
+    fireEvent.change(search, { target: { value: 'logs' } });
+    expect(row('AFS_METRICS_TOKEN')).toBeTruthy();
+    expect(row('AFS_PORT')).toBeNull();
+    // A part with its own page, by its words: not "No setting matches".
+    fireEvent.change(search, { target: { value: 'smtp' } });
+    expect(row('AFS_METRICS_TOKEN')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Parts with their own page' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Notifications' })).toBeTruthy();
+    expect(screen.queryByText('No setting matches.')).toBeNull();
+    fireEvent.change(search, { target: { value: 'nothing-like-this' } });
+    expect(screen.getByText('No setting matches.')).toBeTruthy();
+  });
+
+  it('AFS-370: a setting of ticks with none ticked says to tick one, and Save waits', async () => {
+    routes['GET /admin/settings'] = () => ({
+      body: {
+        ...VIEW,
+        settings: [
+          ...VIEW.settings,
+          setting({
+            name: 'AFS_LAST_RESORT_WHEN',
+            label: 'Last resort condition',
+            group: 'Runs',
+            type: 'choices',
+            choices: ['no-worker', 'all-busy'],
+            default: 'no-worker',
+            running: 'no-worker',
+          }),
+        ],
+      },
+    });
+    window.history.replaceState(null, '', '/admin/settings');
+    render(<App />);
+    await waitFor(() => expect(row('AFS_LAST_RESORT_WHEN')).toBeTruthy());
+    fireEvent.click(
+      within(row('AFS_LAST_RESORT_WHEN')).getByRole('checkbox', { name: 'no worker' }),
+    );
+    expect(within(row('AFS_LAST_RESORT_WHEN')).getByText('Tick at least one.')).toBeTruthy();
+    expect(
+      screen.getByText(/Not saved yet: tick at least one for Last resort condition/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Last resort condition: none ticked./)).toBeTruthy();
+    const save = screen.getByRole('button', { name: /^Save/ }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(asked.some((a) => a.key.startsWith('PUT /admin/settings'))).toBe(false);
+  });
+
   it('the certificate page says which address settings wait for a restart', async () => {
     routes['GET /admin/certificate'] = () => ({ body: { tls: 'on', defaultNames: [] } });
     routes['GET /admin/certificate/history'] = () => ({ body: [] });

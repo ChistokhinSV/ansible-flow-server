@@ -232,6 +232,26 @@ for (const [name, config] of databases) {
       expect(await find('rita', 'omar')).toEqual([]);
     });
 
+    it('AFS-366: every app-menu page by its name, those of the workspaces one sees', async () => {
+      const pages = async (who: string, q: string) =>
+        (await find(who, q)).filter((h) => h.kind === 'page').map((h) => `${h.title} ${h.to}`);
+      expect(await pages('rita', 'inbox')).toEqual(['Inbox /']);
+      expect(await pages('rita', 'credentials')).toContain(
+        'Credentials · Network /w/net/-/credentials',
+      );
+      expect((await pages('rita', 'credentials')).join()).not.toContain('Operations');
+      expect(await pages('rita', 'environments')).toContain(
+        'Environments · Network /w/net/-/environments',
+      );
+      expect(await pages('rita', 'projects')).toContain('Projects · Network /w/net');
+      // Access and the server's pages are for administrators; Actions for who may run one.
+      expect(await pages('rita', 'access')).not.toContain('Access · Network /w/net/-/access');
+      expect(await pages('dana', 'access')).toContain('Access · Network /w/net/-/access');
+      expect(await pages('rita', 'workers')).not.toContain('Workers /admin/workers');
+      expect(await pages('dana', 'workers')).toContain('Workers /admin/workers');
+      expect(await pages('dana', 'actions')).toContain('Actions /actions');
+    });
+
     it('a grant on one flow finds that flow and its runs, not the flow beside it', async () => {
       const kinds = (await find('omar', 'hello')).map((h) => `${h.kind} ${h.title}`);
       expect(kinds).toContain('flow Hello, Ansible');

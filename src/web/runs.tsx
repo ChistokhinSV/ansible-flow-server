@@ -1919,7 +1919,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           </dd>
           <dt>Started</dt>
           <dd>
-            <Time at={run.startedAt} />
+            {/* AFS-368 (R3E3-6): a queued run has not started yet, as Ended says. */}
+            {!run.startedAt && run.state === 'queued' ? 'not yet' : <Time at={run.startedAt} />}
           </dd>
           <dt>Ended</dt>
           <dd>{going ? 'not yet' : <Time at={run.endedAt} />}</dd>

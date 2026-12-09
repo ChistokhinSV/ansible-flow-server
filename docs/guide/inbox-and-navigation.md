@@ -62,7 +62,10 @@ top right to narrow to one workspace via `?workspace=<key>`):
     run and the flow's operators, until read.
   - **Unsaved drafts** you edited (**Open draft**, noting co-editors and whether the branch moved).
   - **Expiring server certificate** within 30 days, for administrators (**Replace**).
-- **Waiting for others**, **Running now**, **Launch again** shortcuts, and **Latest runs**.
+- **Waiting for others**, **Running now** (**Queued now** when the runs only wait, **Running and
+  queued** for both), **Launch again** shortcuts (each with its workspace and project), and
+  **Latest runs**. The runners tile counts the whole server's runners, said so when the page shows
+  one workspace.
 
 ### Marking items read
 
@@ -95,8 +98,10 @@ items leave **Needs you** and the menu's count at once, on every device you sign
 - **Quick search** (`/` or `Ctrl+K`, works even when the flow canvas is focused): jump to
   workspaces, projects, flows, launch configurations, runs (`#12` or `run 12` lists only the runs
   with that number, newest first),
-  environments, actions, settings pages, **Help**, the **User guide**, **Access tokens**, and (for
-  administrators) people and groups. Results whose name starts with or contains what you typed come
+  environments, actions, settings pages, every page of the menu by its name (**Inbox**, **Runs**,
+  **Queue**, **Actions**, **Workers** and the others; a workspace's pages with the workspace
+  named, such as **Credentials · Network team**), **Help**, the **User guide**, **Access tokens**,
+  and (for administrators) people and groups. Results whose name starts with or contains what you typed come
   first, before those that match only by other words.
 - **Contextual help**: click **Help** (or **?** on compact headers) on any page to open its guide
   section in a new tab. Everything in `/help/guide/` and `/docs/api` is served locally by the server

@@ -545,7 +545,8 @@ function Standing({ user, me, onChanged }: { user: User; me: User; onChanged(u: 
               act(async () => {
                 if (
                   !(await ask(
-                    `Delete ${user.login}? Their tokens and grants go with them; the audit log keeps what they did.`,
+                    // AFS-366 (R3E1-5): by name, as Disable asks and the result says.
+                    `Delete ${user.name ? `${user.name} (${user.login})` : user.login}? Their tokens and grants go with them; the audit log keeps what they did.`,
                     { yes: 'Delete', danger: true },
                   ))
                 )

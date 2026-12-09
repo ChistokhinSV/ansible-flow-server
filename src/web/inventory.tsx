@@ -55,6 +55,7 @@ import {
   Tabs,
   useFocusLanding,
   useLoad,
+  useOpenerReturn,
   WorkspaceName,
 } from './ui';
 
@@ -495,7 +496,8 @@ export function InventoryPage({
           {!mayChange && (
             <p className="muted small inv-why">
               {/* AdminNames says its names in brackets: the sentence has none of its own. */}
-              Read-only: changing the inventory needs rw on the workspace; ask an administrator
+              Read-only: changing the inventory needs read and write on the workspace; ask an
+              administrator
               <AdminNames />. Masking goes by name, so a secret under another name (snmp_community)
               shows: vault such values.
             </p>
@@ -770,7 +772,7 @@ function NewInventory({
           </button>
         </form>
       ) : (
-        <p className="muted">Making one needs rw on the workspace.</p>
+        <p className="muted">Making one needs read and write on the workspace.</p>
       )}
     </section>
   );
@@ -1050,6 +1052,8 @@ function AddForm({
   onCancel(): void;
   onAdd(op: Op, name: string): void;
 }) {
+  // AFS-367 (R3E2-2): closed (done, Cancel, Escape), the focus goes back to its button.
+  useOpenerReturn();
   const named = model.groups.filter((g) => g.name !== 'all');
   const [name, setName] = useState('');
   const [group, setGroup] = useState(
@@ -1596,6 +1600,8 @@ function OneField({
   onCancel(): void;
   onDone(value: string): void;
 }) {
+  // AFS-367 (R3E2-2): closed (done, Cancel, Escape), the focus goes back to its button.
+  useOpenerReturn();
   const [value, setValue] = useState(start);
   const v = value.trim();
   const problem = v && v !== start ? check?.(v) : undefined;
@@ -1647,6 +1653,8 @@ function MoveForm({
   onCancel(): void;
   onMove(from: string, to: string): void;
 }) {
+  // AFS-367 (R3E2-2): closed (done, Cancel, Escape), the focus goes back to its button.
+  useOpenerReturn();
   const [from, setFrom] = useState(host.groups[0] ?? 'ungrouped');
   const others = groups.filter((g) => !host.groups.includes(g.name));
   const [to, setTo] = useState(others[0]?.name ?? '');
@@ -1701,6 +1709,8 @@ function PickGroup({
   onCancel(): void;
   onPick(group: string): void;
 }) {
+  // AFS-367 (R3E2-2): closed (done, Cancel, Escape), the focus goes back to its button.
+  useOpenerReturn();
   const [g, setG] = useState(groups[0]?.name ?? '');
   return (
     <form
@@ -1746,6 +1756,8 @@ function ReplaceSecret({
   onCancel(): void;
   onSet(value: string): void;
 }) {
+  // AFS-367 (R3E2-2): closed (done, Cancel, Escape), the focus goes back to its button.
+  useOpenerReturn();
   const [one, setOne] = useState('');
   const [two, setTwo] = useState('');
   const differ = !!two && one !== two;
@@ -1821,6 +1833,8 @@ function AddVariable({
   onCancel(): void;
   onAdd(key: string, value: unknown, where?: 'file' | 'inventory'): void;
 }) {
+  // AFS-367 (R3E2-2): closed (done, Cancel, Escape), the focus goes back to its button.
+  useOpenerReturn();
   const [key, setKey] = useState('');
   const [value, setValue] = useState('');
   const [where, setWhere] = useState<'' | 'file' | 'inventory'>('');

@@ -229,6 +229,13 @@ function Standing({ settings }: { settings: NotifySettings }) {
   );
 }
 
+/** What the log says when no message has the status chosen. */
+const EMPTY_BY_STATUS: Record<string, string> = {
+  pending: 'No message is being tried.',
+  sent: 'No message was sent.',
+  failed: 'No message was given up.',
+};
+
 function DeliveryLog({
   list: newest,
   status,
@@ -280,7 +287,8 @@ function DeliveryLog({
         </label>
       </div>
       {list?.length === 0 && (
-        <p className="empty">{status ? 'No such message.' : 'No message yet.'}</p>
+        // AFS-370: said in the words of the status chosen.
+        <p className="empty">{EMPTY_BY_STATUS[status] ?? 'No message yet.'}</p>
       )}
       {!!list?.length && (
         <Scroll>

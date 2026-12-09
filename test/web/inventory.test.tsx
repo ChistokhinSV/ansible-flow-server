@@ -253,7 +253,7 @@ describe('the inventory tab', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'sw-edge-01' }));
     expect(
-      await screen.findByText(/changing the inventory needs rw on the workspace/),
+      await screen.findByText(/changing the inventory needs read and write on the workspace/),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add host' })).toBeNull();
     expect(screen.queryByLabelText('Value of ansible_host')).toBeNull();
@@ -401,7 +401,10 @@ describe('the inventory change set (AFS-302)', () => {
     expect(stored()).not.toContain('ntp_server');
     // The alert's own button takes back the last change.
     addVar('ntp_server', '192.0.2.1');
-    fireEvent.click(await screen.findByRole('button', { name: 'Take back the last change' }));
+    // A click focuses the button in a browser (jsdom's does not): the focus goes with it.
+    const back = await screen.findByRole('button', { name: 'Take back the last change' });
+    back.focus();
+    fireEvent.click(back);
     await waitFor(() => expect(screen.queryByText(/the file cannot be read/i)).toBeNull());
     expect(screen.getByText('1 change')).toBeTruthy();
     // AFS-313: the notice's button went with it: the focus is on the change bar, not the body.
@@ -545,9 +548,22 @@ describe('the inventory change set (AFS-302)', () => {
     });
     await open();
     expect(screen.getByRole('option', { name: 'lab.ini · used by Edge lab hosts' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Move to group…' }));
+    const move = screen.getByRole('button', { name: 'Move to group…' });
+    move.focus();
+    fireEvent.click(move);
     expect(document.activeElement).toBe(screen.getByLabelText('From'));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    // AFS-367 (R3E2-2): closed, the form gives the focus back to the button that opened it.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move to group…' })),
+    );
+    const rename = screen.getByRole('button', { name: 'Rename' });
+    rename.focus();
+    fireEvent.click(rename);
+    fireEvent.keyDown(screen.getByLabelText('New name'), { key: 'Escape' });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rename' })),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Add to group…' }));
     expect(document.activeElement).toBe(screen.getByLabelText('Group'));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

@@ -8,6 +8,7 @@
 // run's page) and its last ones, its unsent reports and snapshot cache, and the configurations
 // that name it; Drain and Revoke say first which of those have nowhere else to go.
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { MAX_TAGS, tagProblem } from '../server/workers/tags';
 import type {
   WorkerInfo,
   WorkerInput,
@@ -36,7 +37,6 @@ import {
 } from './ui';
 
 /** The registry's limits (src/server/workers/registry.ts, which the pages cannot import). */
-const MAX_TAGS = 16;
 const MIN_SLOTS = 1;
 const MAX_SLOTS = 32;
 const DEFAULT_SLOTS = 2;
@@ -331,13 +331,37 @@ function Dialog({
 /** Tags as chips: Enter (or a comma) adds the typed one, Backspace in an empty box takes the last. */
 function TagField({ tags, onChange }: { tags: string[]; onChange(tags: string[]): void }) {
   const [typed, setTyped] = useState('');
+  // AFS-370 (R3E5-3): what was not added, and why (a tag the server refuses, the 16th reached),
+  // said in place; the typed text stays to be fixed instead of being cleared.
+  const [kept, setKept] = useState<string>();
   const id = useId();
-  const problem = useFieldProblem('tags');
-  const add = () => {
-    const tag = typed.trim().toLowerCase();
-    setTyped('');
-    if (tag && !tags.includes(tag) && tags.length < MAX_TAGS) onChange([...tags, tag]);
+  const full = tags.length >= MAX_TAGS;
+  const typedProblem = tagProblem(typed);
+  const problem =
+    useFieldProblem('tags', kept ?? (typedProblem ? `${typedProblem}.` : undefined)) ??
+    (full ? `${MAX_TAGS} tags: the most a worker may have.` : undefined);
+  /** Adds what can be added; returns what is left (with why) to stay typed. */
+  const take = (parts: string[]): string[] => {
+    const next = [...tags];
+    const left: string[] = [];
+    let why: string | undefined;
+    for (const part of parts) {
+      const tag = part.trim().toLowerCase();
+      if (!tag || next.includes(tag)) continue;
+      const bad = tagProblem(tag);
+      if (bad) {
+        left.push(part.trim());
+        why ??= `${bad}.`;
+      } else if (next.length >= MAX_TAGS) {
+        left.push(part.trim());
+        why ??= `A worker has at most ${MAX_TAGS} tags: ${tag} is not added. Remove one first.`;
+      } else next.push(tag);
+    }
+    if (next.length !== tags.length) onChange(next);
+    setKept(why);
+    return left;
   };
+  const add = () => setTyped(take([typed]).join(', '));
   return (
     <div className={`field${problem ? ' invalid' : ''}`}>
       <label htmlFor={id}>Tags</label>
@@ -366,13 +390,13 @@ function TagField({ tags, onChange }: { tags: string[]; onChange(tags: string[])
           aria-invalid={problem ? true : undefined}
           onChange={(e) => {
             const text = e.target.value;
+            setKept(undefined);
             // A pasted "a, b" or a typed comma adds what is before it.
             if (text.includes(',')) {
-              const parts = text.split(',').map((p) => p.trim().toLowerCase());
+              const parts = text.split(',');
               const last = parts.pop() ?? '';
-              const fresh = parts.filter((p) => p && !tags.includes(p));
-              onChange([...tags, ...new Set(fresh)].slice(0, MAX_TAGS));
-              setTyped(last);
+              const left = take(parts);
+              setTyped([...left, last.trimStart()].filter(Boolean).join(', '));
             } else setTyped(text);
           }}
           onKeyDown={(e) => {
@@ -391,8 +415,9 @@ function TagField({ tags, onChange }: { tags: string[]; onChange(tags: string[])
         />
       </div>
       <small id={`${id}-hint`} className="muted">
-        Short lower-case words (letters, digits, -), at most {MAX_TAGS}. Enter adds one. Launch
-        configurations will name a worker or the tags it must have.
+        Short lower-case words (letters, digits, dots, colons, dashes or underscores; no spaces), at
+        most {MAX_TAGS}. Enter adds one. Launch configurations will name a worker or the tags it
+        must have.
       </small>
       {problem && (
         <small id={`${id}-problem`} className="bad-text">

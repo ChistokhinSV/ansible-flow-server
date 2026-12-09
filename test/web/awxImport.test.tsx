@@ -1,6 +1,8 @@
 // AFS-46: the AWX import's words: a schedule as the server will run it (made off), or why it is
 // not imported.
-import { describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../../src/web/app';
 import {
   awxInventoryName,
   inventoryChoices,
@@ -106,5 +108,61 @@ describe("an import's notes", () => {
       `"precheck", "backup" and "rollback": ${missing}`,
       '"report": hello.yml (project Demo) is not in this repository.',
     ]);
+  });
+});
+
+// AFS-367 (R3E2-4): Next and Back go with the step they leave: the focus goes to the step reached.
+describe('the AWX import steps', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('puts the focus on the step reached, not on the page body', async () => {
+    const dana = { id: 'u1', login: 'dana', name: 'Dana Whitfield', admin: true, groups: [] };
+    const routes: Record<string, () => unknown> = {
+      'GET /session': () => dana,
+      'GET /workspaces/net/projects': () => [
+        {
+          id: 'p1',
+          workspace: 'w1',
+          key: 'core',
+          name: 'Core',
+          gitRef: 'main',
+          commit: 'a'.repeat(40),
+        },
+      ],
+      'GET /projects/p1/access': () => ({ admin: true, workspace: 'rw', approve: true, flows: {} }),
+      'GET /workspaces/net/credentials': () => [{ id: 'k1', name: 'awx-lab', kind: 'awx' }],
+      'GET /projects/p1/awx/templates?credential=k1': () => ({
+        awx: { host: 'awx.example.com', base: 'https://awx.example.com' },
+        templates: [{ kind: 'job', id: 7, name: 'Patch web servers' }],
+        count: 1,
+        page: 1,
+      }),
+    };
+    window.scrollTo = () => undefined;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+      const body = routes[key]?.();
+      const status = body === undefined ? 404 : 200;
+      return {
+        ok: status < 300,
+        status,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => body ?? { error: 'not_found', message: key },
+      } as Response;
+    });
+    window.history.replaceState(null, '', '/w/net/core/awx-import');
+    render(<App />);
+    const next = await screen.findByRole('button', { name: 'Next: templates' });
+    await waitFor(() => expect((next as HTMLButtonElement).disabled).toBe(false));
+    next.focus();
+    fireEvent.click(next);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('2 · Templates'));
+    const back = screen.getByRole('button', { name: 'Back' });
+    back.focus();
+    fireEvent.click(back);
+    await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^1 · /));
   });
 });

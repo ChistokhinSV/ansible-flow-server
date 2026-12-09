@@ -261,19 +261,32 @@ export function useFocusOnNewPage(path: string): void {
       title.focus({ preventScroll: true });
       return true;
     };
-    if (place()) return;
+    // AFS-368 (R3E3-4): a page drawn in two goes (the launch form of Change and run: its title
+    // while it loads, then the form's) takes the first title away with the focus on it: the focus
+    // is put on the title again while the page settles, unless the person moved on.
+    let placed = false;
+    const lost = () => {
+      const at = document.activeElement;
+      return !at || at === document.body || !at.isConnected;
+    };
+    const onFocus = (e: FocusEvent) => {
+      // The title taking the focus from here is not the person moving on.
+      if ((e.target as Element | null)?.tagName === 'H1' && main.contains(e.target as Node)) return;
+      stop();
+    };
     const watch = new MutationObserver(() => {
-      if (place()) stop();
+      if (!placed || lost()) placed = place() || placed;
     });
     const stop = () => {
       watch.disconnect();
       clearTimeout(timer);
-      document.removeEventListener('focusin', stop);
+      document.removeEventListener('focusin', onFocus);
     };
+    placed = place();
     watch.observe(main, { childList: true, subtree: true });
-    const timer = setTimeout(stop, 5000);
-    // The person moved on before the title came: their focus wins.
-    document.addEventListener('focusin', stop);
+    const timer = setTimeout(stop, placed ? 2000 : 5000);
+    // The person moved on before the title came (or after it): their focus wins.
+    document.addEventListener('focusin', onFocus);
     return stop;
   }, [path]);
 }

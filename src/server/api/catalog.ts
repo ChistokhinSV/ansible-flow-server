@@ -1408,7 +1408,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     'self',
   )(
-    'What the words name, among what the caller may see: workspaces, projects, flows, launch configurations, runs (by number too), environments; people and groups for administrators. Each with the page it opens',
+    'What the words name, among what the caller may see: workspaces, projects, flows, launch configurations, runs (by number too), environments, the pages of the app menu; people and groups for administrators. Each with the page it opens',
     list('SearchHit'),
   ),
   'GET /api/v1/galaxy/search': S(
