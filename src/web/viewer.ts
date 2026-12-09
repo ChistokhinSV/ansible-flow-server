@@ -36,7 +36,7 @@ import { isSaveKey, SAVE_KEY } from './saveKey';
 import { typingInField } from './typing';
 import { answerCatalog } from './viewerCatalog';
 import { followFlow } from './viewerChanges';
-import { editDraft, openWebLink } from './viewerDraft';
+import { editDraft, NO_CODE_SYNC, openWebLink } from './viewerDraft';
 import { askName, askYes, chooseConfig, launcher } from './viewerLaunch';
 import { type PastFacts, showPast } from './viewerPast';
 import {
@@ -51,7 +51,7 @@ import {
   whoDebugs,
   whoGoesOn,
 } from './viewerRuns';
-import { scenarioMessages, showScenarioMessage } from './viewerScenarios';
+import { scenarioMessages, showScenarioMessage, simulationShown } from './viewerScenarios';
 import { canvasStopper } from './viewerStop';
 import { filesAddress, flowInventory, openCodeIn, projectKeys, repoVars } from './viewerVars';
 
@@ -681,15 +681,21 @@ async function start(): Promise<void> {
     } as HostMessage);
   /** AFS-45: the flow's scenarios at the commit shown, as last read or sent by the page. */
   let scenariosNow: FlowScenarios | undefined;
-  const showScenarios = (data: FlowScenarios) => {
+  /** The scenarios file and whether its simulation went with it, as last sent to the canvas. */
+  let scenarioCheckSent: string | undefined;
+  const showScenarios = (data: FlowScenarios, awaited = false) => {
     if (data.commit !== flow.data.commit) return;
     // The page sends no text (it has none to send): the file as first read stays.
     const next =
       data.text === undefined && scenariosNow ? { ...data, text: scenariosNow.text } : data;
-    const fresh = next.text !== scenariosNow?.text;
     scenariosNow = next;
-    for (const m of scenarioMessages(next, flow.data.snapshot?.doc))
-      if (m.type !== 'scenarioCheck' || fresh) send(m);
+    const messages = scenarioMessages(next, flow.data.snapshot?.doc, awaited);
+    // AFS-365: sent again when the file changed, and when a check begins or ends (its simulation
+    // is left out while the check goes).
+    const sent = `${simulationShown(messages)}:${next.text}`;
+    const fresh = sent !== scenarioCheckSent;
+    if (messages.some((m) => m.type === 'scenarioCheck')) scenarioCheckSent = sent;
+    for (const m of messages) if (m.type !== 'scenarioCheck' || fresh) send(m);
   };
   /** Reads them again: at once, and while a check goes, until it ends. */
   let scenariosTimer: ReturnType<typeof setTimeout> | undefined;
@@ -756,11 +762,12 @@ async function start(): Promise<void> {
       points?: PointSpec[];
       failures?: FailureFilters;
       scenarios?: FlowScenarios;
+      awaited?: boolean;
       name?: string;
     } | null;
     switch (data?.type) {
       case 'afs-scenario-results':
-        if (data.scenarios?.hasScenarios) showScenarios(data.scenarios);
+        if (data.scenarios?.hasScenarios) showScenarios(data.scenarios, data.awaited === true);
         return;
       case 'afs-show-scenario': {
         const shown =
@@ -1115,6 +1122,9 @@ async function start(): Promise<void> {
           case 'catalog':
             // AFS-118: a step's module docs, from the catalog of the flow's image.
             answerCatalog(project, path, message, send);
+            return;
+          case 'sync':
+            send(NO_CODE_SYNC);
             return;
           case 'showRunOutput': {
             if (!shown) return;

@@ -42,7 +42,9 @@ You need **Edit** (`rw`) access on the workspace or on the flow (administrators 
    Report**, **Rollback**, **Notify On-Call and Stop**, or **Accept with Reason…**).
 5. **Save**: press **Save** (`Ctrl+S` / `Cmd+S`), review what the draft changes and the generated
    commit message, and confirm. A wire sent to another step is one change ("sent 1 wire
-   elsewhere"); who changed each thing is named when someone else edited the draft too.
+   elsewhere"); who changed each thing is named when someone else edited the draft too. The
+   suggested message names every change ("Renamed Say hello to Say hi; sent 1 wire elsewhere"),
+   as many whole as fit, then "and 2 more".
    To run the flow, see [Run playbooks](runs.md).
 
 ## Shared drafts
@@ -61,7 +63,10 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
 - **Leaving or discarding**: **Stop editing** leaves the draft saved on the server so you or a
   teammate can resume with **Open the draft**. While a draft waits, the flow's page says whose
   unsaved edits it holds, and anyone with Edit access can **Discard the draft** there without
-  opening it. **Discard** drops unsaved edits, with **Bring back** available for 15 minutes.
+  opening it. **Discard** drops unsaved edits, with **Bring back** available for 15 minutes;
+  **Bring back** puts the focus on the canvas.
+- **Code mode** (design against code) needs the repository compiled in an Ansible environment,
+  which VS Code does: in the pages, **Re-sync from Git** says to open the flow in VS Code.
 - **Runs use the branch, not the draft**: save your draft before launching a run.
 - **Repository files**: a step bound to a script or a file (`copy`'s `src`, say) that is not in the
   repository gets a warning on the canvas while you edit, as in VS Code: check runs and scenarios

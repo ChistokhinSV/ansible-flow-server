@@ -240,6 +240,23 @@ describe("the draft's frame", () => {
       }),
     );
   });
+  it("AFS-365: answers Code mode's Re-sync from Git: it runs in VS Code, not here", async () => {
+    const root = document.createElement('div');
+    document.body.append(root);
+    editDraft({ root, draft: 'd1', me: 'dana', theme: 'dark', stateKey: 'k' });
+    const told: Record<string, unknown>[] = [];
+    transport?.subscribe?.((m) => told.push(m));
+    transport?.post({ type: 'sync' });
+    // Before, nothing answered: the canvas waited with every step "not synced" and no word.
+    await vi.waitFor(() => expect(told.some((m) => m.type === 'sync')).toBe(true));
+    expect(told.filter((m) => m.type === 'sync')).toEqual([
+      {
+        type: 'sync',
+        state: 'error',
+        error: expect.stringMatching(/^Re-sync from Git runs in VS Code/),
+      },
+    ]);
+  });
   it('offers Save to Library only to who may write a library, and hands the ask to the page (AFS-202)', async () => {
     const answer = (projects: unknown[]) =>
       vi.stubGlobal('fetch', async (url: string) => ({

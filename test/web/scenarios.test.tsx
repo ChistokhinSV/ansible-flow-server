@@ -7,6 +7,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import type { ScenarioHostResult } from '@ansible-flow/core/protocol';
+import { readonlyChip, readonlyRows } from '@ansible-flow/core/scenario/authoring';
+import type { ScenarioCheck } from '@ansible-flow/core/scenario/live';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FlowScenarios } from '../../src/web/api';
@@ -22,7 +25,11 @@ import {
   verdictLine,
   verdictMark,
 } from '../../src/web/scenarios';
-import { scenarioMessages, showScenarioMessage } from '../../src/web/viewerScenarios';
+import {
+  scenarioMessages,
+  showScenarioMessage,
+  simulationShown,
+} from '../../src/web/viewerScenarios';
 
 const TIP = 'a1b2c3d'.padEnd(40, '0');
 const OLD = '4c5d6e7'.padEnd(40, '1');
@@ -567,7 +574,54 @@ describe("the canvas's read-only Scenarios panel", () => {
     ]);
   });
 
-  it('keeps its own simulation for a scenario Ansible has not run, and says a reused verdict', () => {
+  // AFS-365 R2E4-2: the canvas's chip counted the results come so far ("1 of 2 passed", green)
+  // or its simulation ("1 of 2 failing") while the page said "being checked" or "not checked".
+  it("gives the canvas's chip nothing to count while a check goes, as the page says it", () => {
+    const chipOf = (messages: ReturnType<typeof scenarioMessages>) => {
+      const check = messages.find((m) => m.type === 'scenarioCheck') as
+        | { check: ScenarioCheck }
+        | undefined;
+      const results = messages.find((m) => m.type === 'scenarioResults') as {
+        results: ScenarioHostResult[];
+      };
+      return readonlyChip(readonlyRows(doc, check?.check ?? null, results.results, null)).label;
+    };
+    const halfway = {
+      ...failedAtTip,
+      text: SCENARIOS,
+      check: {
+        ...failedAtTip.check,
+        state: 'running',
+        endedAt: undefined,
+        scenarios: failedAtTip.check?.scenarios.map((s, i) =>
+          i === 0 ? s : { ...s, state: 'running', result: undefined, failedHosts: undefined },
+        ),
+      },
+    } as unknown as FlowScenarios;
+    expect(verdictMark({ verdict: halfway.verdict, state: 'running' }).words).toBe('being checked');
+    const going = scenarioMessages(halfway, doc);
+    expect(chipOf(going)).toBe('Scenarios · 2');
+    expect(
+      (going[1] as { results: { state: string; result?: unknown }[] }).results.map((r) => [
+        r.state,
+        !!r.result,
+      ]),
+    ).toEqual([
+      ['running', false],
+      ['running', false],
+    ]);
+    // A commit just made, which the server checks a moment later: "not checked" on the page.
+    const fresh = { ...failedAtTip, text: SCENARIOS, check: undefined } as FlowScenarios;
+    expect(chipOf(scenarioMessages(fresh, doc, true))).toBe('Scenarios · 2');
+    // Once it ended, the chip says the page's verdict; a commit nobody checks keeps the simulation.
+    expect(chipOf(scenarioMessages({ ...failedAtTip, text: SCENARIOS }, doc))).toBe(
+      'Scenarios · 1 of 2 failed',
+    );
+    expect(simulationShown(scenarioMessages(fresh, doc))).toBe(true);
+    expect(simulationShown(going)).toBe(false);
+  });
+
+  it('says a reused verdict while its check is queued', () => {
     const waiting = {
       ...failedAtTip,
       check: {
@@ -709,6 +763,45 @@ describe("the flow's page", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Run scenarios' })).toBeNull();
+  });
+
+  it('Show on the canvas brings the canvas into sight; Close puts the focus on the Scenarios button (AFS-364, AFS-365)', async () => {
+    const { toggle, frame } = await show('operator');
+    routes[`GET /projects/p1/scenarios/history?path=${encodeURIComponent(FLOW)}`] = () => ({
+      body: {
+        branch: 'main',
+        commits: [
+          {
+            commit: TIP,
+            subject: 'Say hello',
+            verdict: 'failed',
+            state: 'failed',
+            passed: 1,
+            total: 2,
+          },
+        ],
+      },
+    });
+    // A phone: the panel above the canvas, whose top is at the window's bottom edge.
+    const stage = frame.closest('.flow-stage') as HTMLElement;
+    stage.getBoundingClientRect = () =>
+      ({ top: window.innerHeight - 5, bottom: window.innerHeight + 795, height: 800 }) as DOMRect;
+    const scrolled = vi.fn();
+    stage.scrollIntoView = scrolled;
+    fireEvent.click(toggle);
+    const failed = await screen.findByText('sw-edge-01: expected stopped, ended at done');
+    fireEvent.click(
+      within(failed.closest('li') as HTMLElement).getByRole('button', {
+        name: 'Show on the canvas',
+      }),
+    );
+    expect(scrolled).toHaveBeenCalledWith({ block: 'start' });
+    const close = screen.getByRole('button', { name: 'Close' });
+    close.focus();
+    fireEvent.click(close);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Scenarios/ })),
+    );
   });
 
   it('checks nothing when the canvas asks for who may only read the flow', async () => {
