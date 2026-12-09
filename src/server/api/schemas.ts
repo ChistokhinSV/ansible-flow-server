@@ -1539,6 +1539,7 @@ export const SCHEMAS = {
         'user',
         'group',
         'setting',
+        'page',
       ),
       title: str,
       detail: str,

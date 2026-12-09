@@ -200,7 +200,7 @@ export function SaveToLibrary({
         <h2>Save to the library</h2>
         <p className="lib-none">
           You may not write to any library project. An administrator of a workspace can make a
-          project a library, or give you rw where one is.
+          project a library, or give you read and write where one is.
         </p>
         <p className="confirm-actions">
           <button type="button" onClick={() => onDone()}>
@@ -273,7 +273,7 @@ export function SaveToLibrary({
               </select>
             </label>
             <span className="muted small lib-hint" id="lib-where">
-              Library projects where you may write (rw on their workspace).
+              Library projects where you may write (read and write on their workspace).
             </span>
             <div className="lib-row">
               <label className="lib-field lib-name">

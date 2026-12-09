@@ -18,8 +18,14 @@ export function changeWords(c: FileChange, existed?: (path: string) => boolean):
       return `Delete ${c.path}`;
     case 'move':
       return `Move ${c.from} to ${c.to}`;
-    case 'unpack':
-      return `Unpack an archive into ${c.path || 'the top folder'}`;
+    case 'unpack': {
+      // AFS-367 (R3E2-6): the archive by its name and what it holds, so two read apart.
+      const into = `Unpack ${c.name ? c.name.slice(0, 120) : 'an archive'} into ${c.path || 'the top folder'}`;
+      if (!c.files?.length) return into;
+      const shown = c.files.slice(0, 3).join(', ');
+      const more = c.files.length > 3 ? ` and ${c.files.length - 3} more` : '';
+      return `${into} (${c.files.length === 1 ? '1 file' : `${c.files.length} files`}: ${shown}${more})`;
+    }
   }
 }
 

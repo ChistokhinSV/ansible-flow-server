@@ -145,6 +145,8 @@ describe('what search finds first (AFS-289)', () => {
     expect(titles('help')).toContain('Help');
     expect(titles('guide')).toEqual(['User guide']);
     expect(titles('tokens')).toContain('Access tokens');
+    // AFS-366 (R3E1-1): the menu's Inbox by its name, as it is typed.
+    expect(titles('inbox')).toEqual(['Inbox']);
   });
 
   it('finds Workers, the queue, access and secret providers (AFS-356)', () => {

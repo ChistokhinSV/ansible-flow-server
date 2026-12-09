@@ -66,7 +66,7 @@ export function ActionEditPage({ id }: { id: string }) {
       />
       {!data.mayManage && (
         <p className="notice info" role="status">
-          Changing it needs rw on the workspace {place.workspaceName}.
+          Changing it needs read and write on the workspace {place.workspaceName}.
         </p>
       )}
       {form.error && (

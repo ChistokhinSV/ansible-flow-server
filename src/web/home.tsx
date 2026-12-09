@@ -67,6 +67,8 @@ interface Again {
   name: string;
   flow: string;
   workspace: string;
+  /** AFS-366 (R3E1-2): configurations of one name in two projects are told apart by it. */
+  project: string;
   mode: string;
   at: string;
 }
@@ -98,6 +100,7 @@ async function launchAgain(runs: Run[], projects: ProjectAt[]): Promise<Again[]>
         name: config.name,
         flow: run.flow.name,
         workspace: project.workspace.name,
+        project: project.name,
         mode: run.mode,
         at: run.startedAt ?? run.createdAt,
       };
@@ -685,6 +688,19 @@ export function Home({ me }: { me: User }) {
   const going = here.filter(
     (r) => r.state === 'queued' || (r.state === 'running' && !r.pausedBefore && !r.pausedAfter),
   );
+  const queuedCount = going.filter((r) => r.state === 'queued').length;
+  const goingHead =
+    queuedCount === 0
+      ? 'Running now'
+      : queuedCount === going.length
+        ? 'Queued now'
+        : 'Running and queued';
+  const goingWords = [
+    going.length - queuedCount ? `${going.length - queuedCount} running` : '',
+    queuedCount ? `${queuedCount} queued` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
   const workspaceOf = (run: Run) => at.get(run.project)?.workspace.name;
   const head = (lead?: ReactNode) => (
     <PageHead
@@ -851,8 +867,13 @@ export function Home({ me }: { me: User }) {
     <>
       <section aria-labelledby="running">
         <div className="section-head">
-          <h2 id="running">Running now</h2>
-          {going.length > 0 && <Link to="/runs?state=going">{going.length}</Link>}
+          {/* AFS-366 (R3E1-3): queued runs are listed too: the heading and the count say so. */}
+          <h2 id="running">{goingHead}</h2>
+          {going.length > 0 && (
+            <Link to="/runs?state=going" aria-label={`${goingWords}: show them in Runs`}>
+              {going.length}
+            </Link>
+          )}
         </div>
         {runs.data && going.length === 0 && <p className="empty">Nothing runs now.</p>}
         {going.length > 0 && (
@@ -894,7 +915,7 @@ export function Home({ me }: { me: User }) {
               <span className="two">
                 <span className="title">{a.name}</span>
                 <span className="sub">
-                  <ModeBadge mode={a.mode} /> {a.flow} · {a.workspace}
+                  <ModeBadge mode={a.mode} /> {a.flow} · {a.workspace} / {a.project}
                 </span>
               </span>
               <span className="end">last run {ago(a.at)}</span>
@@ -941,6 +962,9 @@ export function Home({ me }: { me: User }) {
             </span>
             <span className="sub">
               busy · {runners.queued ? `${runners.queued} queued` : 'nothing queued'}
+              {/* AFS-366 (R3E1-4): runners are the server's, not a workspace's: said when the
+                  page is narrowed to one. */}
+              {shownWorkspace ? ' · whole server' : ''}
             </span>
           </li>
         </ul>

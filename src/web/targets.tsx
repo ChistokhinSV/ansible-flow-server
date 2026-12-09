@@ -111,6 +111,39 @@ const conditionWords = (t: { when?: Condition[]; waitMinutes?: number }) =>
   `${either((t.when?.length ? t.when : (['offline'] as Condition[])).map((c) => WORD[c]))} for ${plural(t.waitMinutes ?? DEFAULT_WAIT, 'minute')}`;
 
 /**
+ * AFS-368 (R3E3-5): the server's last resort is one of a configuration's own targets (the server
+ * worker as its fallback): runs do not get it again at the end, so no "Last:" is said for it.
+ */
+export function resortIsTarget(
+  resort: RunTarget | undefined,
+  targets: readonly (ConfigTarget | RunTarget)[],
+): boolean {
+  if (!resort) return false;
+  return targets.some((t) => {
+    if ('lastResort' in t && t.lastResort) return false;
+    if (t.worker || resort.worker)
+      return (
+        (!!t.worker && (t.worker === resort.worker || t.worker === resort.name)) ||
+        (!!resort.name && 'workerName' in t && t.workerName === resort.name) ||
+        (!!resort.name && 'name' in t && t.name === resort.name && !!t.worker)
+      );
+    return (
+      !!t.tags?.length &&
+      !!resort.tags?.length &&
+      t.tags.length === resort.tags.length &&
+      t.tags.every((x) => resort.tags?.includes(x))
+    );
+  });
+}
+
+/** The words for a last resort that is a target already, the same on every page. */
+const RESORT_IS_TARGET = (resort: RunTarget) => (
+  <>
+    No other last resort: the server's, <TargetName target={resort} />, is one of the targets.
+  </>
+);
+
+/**
  * Where a configuration's runs go, in one paragraph: the main target, each fallback with when it
  * is used, and the last resort (or none).
  */
@@ -161,6 +194,8 @@ export function WhereWords({
       )}{' '}
       {noLastResort ? (
         'No last resort: runs that no target takes only wait.'
+      ) : lastResort && resortIsTarget(lastResort, list) ? (
+        RESORT_IS_TARGET(lastResort)
       ) : lastResort ? (
         <>
           Last: <TargetName target={lastResort} />, if the one before is{' '}
@@ -211,6 +246,12 @@ export function WhereNowWords({ where }: { where: WhereNow }) {
           {standsNow(t, where.states[i + 1])}.
         </span>
       ))}
+      {/* AFS-368 (R3E3-5): as the configuration's own words say it. */}
+      {where.lastResort &&
+        !where.targets.some((t) => t.lastResort) &&
+        resortIsTarget(where.lastResort, where.targets) && (
+          <span data-resort-is-target> {RESORT_IS_TARGET(where.lastResort)}</span>
+        )}
       {where.refused ? (
         // AFS-358 (R1E3-3): no target, the last resort included, may take it: Launch is refused.
         <span className="tg-now-none bad-text" role="note" data-where-refused>
@@ -898,7 +939,7 @@ export function RunWhereFacts({
             {reached > 0 && run.targetReachedAt && (
               <span className="muted">
                 {' '}
-                · reached <Time at={run.targetReachedAt} />
+                · since <Time at={run.targetReachedAt} />
               </span>
             )}
           </dd>
@@ -1060,6 +1101,8 @@ export function QueuePage() {
     );
   };
   const runs = queue.data?.runs ?? [];
+  // AFS-368 (R3E3-8): who may stop none of them has no Stop column.
+  const anyStop = runs.some((q) => q.mayStop);
   return (
     <>
       <PageHead help="runs.md" title="Runs" />
@@ -1093,9 +1136,11 @@ export function QueuePage() {
                 <th scope="col">Where it may go</th>
                 <th scope="col">Waits</th>
                 <th scope="col">Why it waits</th>
-                <th scope="col">
-                  <span className="sr-only">Stop</span>
-                </th>
+                {anyStop && (
+                  <th scope="col">
+                    <span className="sr-only">Stop</span>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -1130,18 +1175,20 @@ export function QueuePage() {
                   <td className="qu-why">
                     <Said text={sentence(q.reason, namesOf(q.targets))} />.
                   </td>
-                  <td className="qu-stop">
-                    {q.mayStop && (
-                      <button
-                        type="button"
-                        disabled={stopping === q.run.id}
-                        onClick={() => void stop(q)}
-                        aria-label={`Stop run #${q.run.number}`}
-                      >
-                        Stop
-                      </button>
-                    )}
-                  </td>
+                  {anyStop && (
+                    <td className="qu-stop">
+                      {q.mayStop && (
+                        <button
+                          type="button"
+                          disabled={stopping === q.run.id}
+                          onClick={() => void stop(q)}
+                          aria-label={`Stop run #${q.run.number}`}
+                        >
+                          Stop
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

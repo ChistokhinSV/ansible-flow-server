@@ -9,7 +9,7 @@ import { SETTING_GROUPS } from '../server/settings/types';
 import { ApiError, api } from './api';
 import { useHash, useUnsaved } from './router';
 import { useSaveKey } from './saveKey';
-import { ServerParts } from './serverPage';
+import { partsMatching, ServerParts } from './serverPage';
 import { Loading, messageOf, PageHead, Time, useFocusLanding, useLoad } from './ui';
 
 /** A group's place on the page, for links from related pages ("#runs"). */
@@ -31,9 +31,18 @@ const editable = (s: SettingView) => !s.fixed && (s.kind === 'now' || s.kind ===
 const startValue = (s: SettingView): string =>
   s.pending !== undefined ? (s.pending ?? s.default ?? '') : (s.running ?? '');
 
+/**
+ * AFS-370 (R3E5-1): a setting of ticks (Last resort condition) with none ticked: not a change to
+ * the default, as the bar said, but something to fix (Register says the same).
+ */
+const noneTicked = (s: SettingView, change: SettingChange | undefined) =>
+  s.type === 'choices' && change === '';
+const TICK_ONE = 'Tick at least one.';
+
 /** What a change does, in words, for the save bar. */
 function changeWords(s: SettingView, change: SettingChange): string {
   if (change !== null && typeof change === 'object') return `${s.label}: drop the saved value`;
+  if (noneTicked(s, change)) return `${s.label}: none ticked`;
   const before = s.pending !== undefined ? s.pending : (s.running ?? null);
   return `${s.label} ${shown(s, before)} → ${shown(s, change)}`;
 }
@@ -249,7 +258,7 @@ function SettingRow({
       <SettingField
         s={s}
         value={value}
-        problem={problem}
+        problem={problem ?? (noneTicked(s, change) ? TICK_ONE : undefined)}
         onChange={(next) => setChange(next === startValue(s) ? undefined : next)}
       />
     );
@@ -335,9 +344,9 @@ function SettingRow({
           {source}
         </div>
         {s.refused && <p className="setting-refused warn-text">{s.refused}</p>}
-        {problem && (
+        {(problem ?? (noneTicked(s, change) ? TICK_ONE : undefined)) && (
           <p className="setting-problem bad-text" role="alert">
-            {problem}
+            {problem ?? TICK_ONE}
           </p>
         )}
       </div>
@@ -402,6 +411,13 @@ export function SettingsPage() {
 
   const save = async () => {
     if (!count || saving) return;
+    if (
+      Object.entries(changes).some(([name, c]) => {
+        const s = view?.settings.find((x) => x.name === name);
+        return !!s && noneTicked(s, c);
+      })
+    )
+      return;
     setSaving(true);
     setProblems([]);
     try {
@@ -421,8 +437,9 @@ export function SettingsPage() {
 
   const shownSettings = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    // AFS-370 (R3E5-2): a section's name finds its settings too ("retention", "logs").
     return (view?.settings ?? []).filter((s) =>
-      words.every((w) => `${s.label} ${s.name} ${s.help}`.toLowerCase().includes(w)),
+      words.every((w) => `${s.group} ${s.label} ${s.name} ${s.help}`.toLowerCase().includes(w)),
     );
   }, [view, query]);
 
@@ -441,6 +458,7 @@ export function SettingsPage() {
     return s ? [{ s, c }] : [];
   });
   const restartChanges = changeList.some(({ s }) => s.kind === 'restart');
+  const unticked = changeList.filter(({ s, c }) => noneTicked(s, c)).map(({ s }) => s.label);
   const address = addressAfter(view, changes);
   const problemOf = (name: string) =>
     problems
@@ -474,7 +492,8 @@ export function SettingsPage() {
         />
         <span className="muted">A setting given by the environment wins over this page.</span>
       </div>
-      {!query && <ServerParts />}
+      {/* AFS-370 (R3E5-2): the parts with their own page are filtered by the same words. */}
+      <ServerParts query={query} />
       {SETTING_GROUPS.map((group) => {
         const rows = shownSettings.filter((s) => s.group === group);
         if (!rows.length) return null;
@@ -511,7 +530,9 @@ export function SettingsPage() {
           </section>
         );
       })}
-      {query && shownSettings.length === 0 && <p className="empty">No setting matches.</p>}
+      {query && shownSettings.length === 0 && partsMatching(query).length === 0 && (
+        <p className="empty">No setting matches.</p>
+      )}
       {saved && !count && (
         <p className="notice ok" role="status">
           {saved}
@@ -538,6 +559,11 @@ export function SettingsPage() {
                 {p.message}
               </span>
             ))}
+            {unticked.length > 0 && (
+              <span className="bad-text" role="alert">
+                Not saved yet: tick at least one for {unticked.join(', ')}.
+              </span>
+            )}
             {problems.length > 0 && general.length === 0 && (
               <span className="bad-text" role="alert">
                 Not saved: {plural(problems.length, 'problem', 'problems')}, said at each setting.
@@ -559,7 +585,12 @@ export function SettingsPage() {
             >
               Discard
             </button>
-            <button type="button" className="primary" disabled={saving} onClick={() => void save()}>
+            <button
+              type="button"
+              className="primary"
+              disabled={saving || unticked.length > 0}
+              onClick={() => void save()}
+            >
               {saving ? 'Saving…' : `Save ${plural(count, 'change', 'changes')}`}
             </button>
           </div>

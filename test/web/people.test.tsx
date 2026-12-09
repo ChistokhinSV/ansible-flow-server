@@ -318,8 +318,15 @@ describe('People and groups', () => {
     open('/admin/people/u2');
     const link = await screen.findByRole('link', { name: 'netops' });
     expect(link.getAttribute('href')).toBe('/admin/groups/g1');
+    const questions: string[] = [];
+    vi.stubGlobal('confirm', (q: string) => {
+      questions.push(q);
+      return true;
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect((await screen.findByText('Deleted Omar Haddad.')).getAttribute('role')).toBe('status');
+    // AFS-366 (R3E1-5): the question names the person, with the login people sign in with.
+    expect(questions[0]).toMatch(/^Delete Omar Haddad \(omar\)\?/);
     expect(window.location.pathname).toBe('/admin/people');
   });
 

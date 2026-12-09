@@ -1201,6 +1201,9 @@ export function LaunchConfigPage({
   // AFS-358 R1E3-7: the scenarios refuse a real run now: Launch says so without asking first.
   const [scenariosBlock, setScenariosBlock] = useState(false);
   const [scenariosSaid, setScenariosSaid] = useState<string>();
+  // AFS-368 (R3E3-3): the flow has no scenarios at all: running them cannot help.
+  const [noScenarios, setNoScenarios] = useState(false);
+  const scenariosSaidRef = useRef<HTMLParagraphElement>(null);
   const [checkingScenarios, setCheckingScenarios] = useState(false);
   const [result, setResult] = useState<{ launch: PreparedLaunch; form: LaunchForm }>();
   const [hosts, setHosts] = useState<HostsState>();
@@ -1485,8 +1488,17 @@ export function LaunchConfigPage({
         ? ` Not in the inventory, so nothing runs there: ${unknown.join(', ')}.`
         : '';
     if (real && scenariosBlock) {
-      const why =
-        'Real runs of this configuration need passing scenarios: run the scenarios first, or launch a check run.';
+      // AFS-368 (R3E3-3): a flow with no scenarios is told so, not to run them.
+      const commit = form.data?.commit;
+      const read = await api
+        .scenarios(c.project, c.flowFile, commit ? { commit } : {})
+        .catch(() => undefined);
+      const none = !!read && !read.hasScenarios;
+      const why = none
+        ? `${form.data?.flow.name ?? 'The flow'} has no scenarios${commit ? ` at ${commit.slice(0, 7)}` : ''}, and real runs of this configuration need passing scenarios: add scenarios to the flow (in VS Code, or ask an agent), or launch a check run.`
+        : 'Real runs of this configuration need passing scenarios: run the scenarios first, or launch a check run.';
+      setNoScenarios(none);
+      setScenariosSaid(undefined);
       setProblems([{ field: 'scenarios', message: why }]);
       setError(why);
       return;
@@ -1558,6 +1570,11 @@ export function LaunchConfigPage({
     } catch (e) {
       refused(e);
       setBusy(undefined);
+      // AFS-368 (R3E3-2): Launch was disabled while it asked: the focus goes back to it (as a
+      // scenarios refusal leaves it), not to the page's body; the refusal is said above it.
+      land(() =>
+        document.querySelector<HTMLElement>(debug ? '[data-launch-debug]' : '[data-launch]'),
+      );
     }
   };
   /** The typed values of the inputs that are not secret become the configuration's. */
@@ -1710,7 +1727,7 @@ export function LaunchConfigPage({
           <>
             <section className="panel" aria-label="Settings">
               <SettingsFacts config={c} project={project.data} workspace={workspace} />
-              <p className="muted">Changing them needs rw on this flow.</p>
+              <p className="muted">Changing them needs read and write on this flow.</p>
             </section>
             <ConfigActionLine config={c.id} />
           </>
@@ -1966,7 +1983,7 @@ export function LaunchConfigPage({
                       <ServerSentence text={error} />
                     </p>
                     <p className="actions">
-                      {mayLaunch ? (
+                      {mayLaunch && !noScenarios ? (
                         <button
                           type="button"
                           disabled={checkingScenarios}
@@ -1978,6 +1995,9 @@ export function LaunchConfigPage({
                             setCheckingScenarios(false);
                             setScenariosSaid(done.words);
                             setScenariosAsked((n) => n + 1);
+                            // AFS-368: the button was disabled while it checked: the focus goes
+                            // to what the check said.
+                            land(() => scenariosSaidRef.current);
                           }}
                         >
                           {checkingScenarios ? 'Checking…' : 'Run scenarios'}
@@ -1988,7 +2008,7 @@ export function LaunchConfigPage({
                       </Link>
                     </p>
                     {scenariosSaid ? (
-                      <p className="small" role="status">
+                      <p className="small" role="status" tabIndex={-1} ref={scenariosSaidRef}>
                         {scenariosSaid}
                       </p>
                     ) : null}
@@ -2829,8 +2849,8 @@ export function LaunchConfigEdit({
         <section className="panel">
           <p className="notice" role="status">
             {existing.data
-              ? 'Changing this launch configuration needs rw on its flow.'
-              : "Adding a launch configuration needs rw on the flow it runs, and you have rw on none of this project's flows."}
+              ? 'Changing this launch configuration needs read and write on its flow.'
+              : "Adding a launch configuration needs read and write on the flow it runs, and you have read and write on none of this project's flows."}
           </p>
           <p>
             <Link to={id ? launchAddress(workspace, key, id) : base(workspace, key)}>

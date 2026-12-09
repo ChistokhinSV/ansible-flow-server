@@ -60,11 +60,32 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- The menu's search finds every page of the menu by its name (Inbox, Runs, Queue, Actions, Workers and the others), the workspace's pages with the workspace named, and the API's search answers them too.
+- The Inbox's **Launch again** names the project beside the workspace; the section of runs going says **Queued now** when they only wait; the runners tile says **whole server** when the page shows one workspace.
+- Deleting a person asks with their name and their login.
+- "rw" is written "read and write" on the pages.
+- Archives to unpack are read when picked: the change names the archive and its files, and an archive with a path outside the project is refused at once.
+- Workers' tags say a tag the server would refuse while it is typed, keep the text that was not added, and say when 16 tags are reached.
+- The Settings page's search finds a section by its name and the parts with their own page.
+- A run's page says **since** for the time it reached its target, and a queued run's **Started** says **not yet**.
+- Where runs go no longer says the server's last resort twice when it is one of the targets.
 - `AFS_MAX_RUNS` is the server's own worker's slots, and a change on the Settings page reaches them at once.
 - The menu's **Server** item is now **Settings**: the overview of the parts with their own page comes first on it. The old `/admin/server` address opens it.
 
 ### Fixed
 
+- Forms (inventory changes, Add workspace and others) give the focus back to the button that opened them when they close, also when that button was drawn again; **Rename or move** on the Files page closes on Escape.
+- Deleting a file leaves the focus on **Keep it**, and taking a change back moves the focus to the file's buttons, not the page's body.
+- Deleting a branch or making it the project's branch says what happened in a line that takes the focus.
+- **Add workspace** says a key that is not allowed, or that is taken, while it is typed.
+- The AWX import moves the focus to the step reached after **Next** and **Back**.
+- A refused launch leaves the focus on **Launch**; **Run scenarios** moves it to what the check said; a flow with no scenarios says to add some, not to run them.
+- **Change and run** puts the focus on the launch page's title once it is drawn, not on the page's body.
+- A queued run's page reads why it waits again every 15 seconds while it is open.
+- **Runs › Queue** has no Stop column for who may stop none of the runs.
+- A setting of ticks (the last resort condition) with none ticked says to tick at least one and is not saved, instead of saving the default.
+- The notifications log says, for an empty list, what the chosen status means.
+- The audit log's details wrap instead of being cut on screens narrower than 1280 px.
 - A step-by-step or debug run paused on a worker that restarted is stopped at once and says the worker restarted, instead of waiting out of contact until it was lost.
 - A run stopped by its step timeout while its worker was out of contact says so, with the worker's name.
 - A worker started from the server's image could not run flows in an execution environment that runs as its own user: Ansible was refused the run's files.

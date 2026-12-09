@@ -25,7 +25,15 @@ export type FileChange =
   | { op: 'delete'; path: string }
   | { op: 'move'; from: string; to: string }
   /** AFS-150: `replace` says the archive may replace files that are there; without it, refused. */
-  | { op: 'unpack'; path: string; base64: string; replace?: boolean };
+  | {
+      op: 'unpack';
+      path: string;
+      base64: string;
+      replace?: boolean;
+      /** AFS-367: the archive's file name and (the page's, never sent) the files it holds. */
+      name?: string;
+      files?: string[];
+    };
 
 export interface FileEntry {
   path: string;
