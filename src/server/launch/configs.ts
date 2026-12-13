@@ -417,7 +417,7 @@ export class LaunchConfigs {
       if (!field) throw invalid(`The flow has no input ${key.slice(0, 60)}`, key);
       if (field.secret)
         throw invalid(
-          `${key} looks like a secret: it is not kept in a launch configuration. Use a credential, or give it at launch`,
+          `${key} is a secret input: it is not kept as a start value. Store it on the launch form (Store this value), use a credential, or give it at launch`,
           key,
         );
       const read = parseInput(field.type, inputText(value));

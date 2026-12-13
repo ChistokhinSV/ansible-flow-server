@@ -800,7 +800,10 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Launch configurations',
     'administrators',
     C,
-  )('Change a launch configuration', one('LaunchConfig')),
+  )(
+    "Change a launch configuration. `storedInputs` (AFS-400): secret inputs of the flow to store, by name; write-only, sealed with the server's key, used by every launch that gives no value of its own (schedules and actions too) and masked in the run; null or an empty text forgets one. The launch form marks such an input `stored`. 400 for an input that is not secret",
+    one('LaunchConfig'),
+  ),
   'DELETE /api/v1/launch-configs/:id': S(
     'Launch configurations',
     'administrators',

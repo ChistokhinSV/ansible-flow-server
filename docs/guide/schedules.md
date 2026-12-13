@@ -27,6 +27,9 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   commit's [scenarios](scenarios.md) did not pass in Ansible is refused, and the owner is told.
 - **Overrides**: a schedule can override the configuration's mode (`check` or `real`), non-secret
   inputs, and pinned commit.
+- **Secret inputs**: a schedule keeps none. A flow that needs one runs on a schedule once the value
+  is [stored with its launch configuration](runs.md#launch-configurations), or a
+  [credential](credentials.md) gives it.
 - **Downtime and overlap**: choose whether to run **one catch-up run** (default) or skip missed
   fires after server downtime, and whether to **skip** (default) or queue when the previous
   scheduled run is still active.

@@ -33,8 +33,9 @@ configuration's ID):
   starts with none picked). An asked host list says what its form starts with: the hosts of
   **Starts with**, or no host picked (the configuration's start value is not used for it, so one
   press of Run never reaches a whole group by itself). Changing them
-  needs `rw` on the flow; otherwise the list is read-only. A secret input is never kept in a launch
-  configuration: the list says so, and a [credential](credentials.md) gives it. The audit log names
+  needs `rw` on the flow; otherwise the list is read-only. A secret input is never a start
+  value: the list says so. Store it on the configuration's launch form
+  ([Store this value](runs.md#launch-configurations)) or give it with a [credential](credentials.md). The audit log names
   the inputs changed, never their values.
 - **Mode and confirmation**: fix whether the action runs as **Check** or **Real**, and whether
   **Run** asks to confirm first. Actions never run step by step. In a real run,

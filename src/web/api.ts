@@ -830,8 +830,11 @@ export const api = {
     call<LaunchConfig>('GET', `/launch-configs/${encodeURIComponent(id)}`),
   addLaunchConfig: (project: string, input: LaunchConfigInput) =>
     call<LaunchConfig>('POST', `/projects/${project}/launch-configs`, input),
-  changeLaunchConfig: (id: string, input: Partial<LaunchConfigInput>) =>
-    call<LaunchConfig>('PATCH', `/launch-configs/${encodeURIComponent(id)}`, input),
+  /** `storedInputs` (AFS-400): secret inputs to store, write-only; null forgets one. */
+  changeLaunchConfig: (
+    id: string,
+    input: Partial<LaunchConfigInput> & { storedInputs?: Record<string, string | null> },
+  ) => call<LaunchConfig>('PATCH', `/launch-configs/${encodeURIComponent(id)}`, input),
   deleteLaunchConfig: (id: string) =>
     call<void>('DELETE', `/launch-configs/${encodeURIComponent(id)}`),
   /** AFS-100: administrators delete a project (refused while its runs go) or an empty workspace. */

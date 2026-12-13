@@ -262,7 +262,7 @@ for (const [name, config] of databases) {
       );
       expect(await make({ inputs: { retries: 'many' } })).toMatch(/^invalid\/retries/);
       const secret = await make({ inputs: { api_password: 'hunter2-not-kept' } });
-      expect(secret).toMatch(/^invalid\/api_password: api_password looks like a secret/);
+      expect(secret).toMatch(/^invalid\/api_password: api_password is a secret input/);
       expect(secret).not.toContain('hunter2');
       // Credentials: of this workspace, of a kind a run takes, one way to sign in.
       expect(await make({ credentials: [token] })).toMatch(

@@ -370,6 +370,16 @@ export interface LaunchConfigCredentialTable {
   position: number;
 }
 
+/** AFS-400: a secret input a launch configuration's runs get: sealed, never read back. */
+export interface LaunchConfigInputTable {
+  config_id: string;
+  /** The flow input's name. */
+  name: string;
+  /** The value, sealed with the server's key and bound to the configuration and the name. */
+  sealed: string;
+  updated_at: string;
+}
+
 /** A run of a flow: what it is of, where it is in the queue, and how it ended. */
 export interface RunTable {
   id: string;
@@ -987,6 +997,7 @@ export interface Schema {
   run: RunTable;
   launch_config: LaunchConfigTable;
   launch_config_credential: LaunchConfigCredentialTable;
+  launch_config_input: LaunchConfigInputTable;
   launch_action: LaunchActionTable;
   action_grant: ActionGrantTable;
   action_token: ActionTokenTable;

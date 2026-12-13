@@ -447,7 +447,7 @@ export class Schedules {
     const named = Object.keys(s.inputs).find((k) => secret.includes(k));
     if (named)
       throw invalid(
-        `${named} is a secret input: a schedule keeps none (give it through a credential)`,
+        `${named} is a secret input: a schedule keeps none (store it on the launch configuration, or give it through a credential)`,
         `inputs.${named}`,
       );
   }
