@@ -30,7 +30,9 @@ the project's **Overview** (**Add a launch configuration**).
 
 ### Where runs go
 
-A configuration's **Settings** say where its runs go, under **Where runs go**, beside the image:
+A configuration's **Settings** say where its runs go, under **Runs on**, beside the image. One
+choice is enough: a worker, or the tags of the workers that may take the runs. The rest is folded
+under **Worker failover**, which opens by itself for a configuration that has fallbacks:
 
 | #   | Target                           | When the one before is | For    |
 | --- | -------------------------------- | ---------------------- | ------ |
@@ -39,9 +41,13 @@ A configuration's **Settings** say where its runs go, under **Where runs go**, b
 | 3   | Worker `sw-edge-02`              | offline                | 10 min |
 | ∞   | Last resort: `server`            | offline (the server's) | 5 min  |
 
-- The **main target**, then up to four **fallbacks** (**+ Add fallback**). Each is a **Worker**
+- The **main target**, then under **Worker failover** up to four **fallbacks** (**+ Add
+  fallback**) and the last resort. Each is a **Worker**
   (its name, offered from the workers that may run the workspace) or **Tags** (Enter or a comma adds
   a tag, Backspace in the empty box removes the last; every worker with all of them).
+- When the chosen environment is built on the server and pushed to no registry, and the main
+  target is another worker, the form warns: that worker cannot pull the image. Give the environment
+  a registry, or run on the server's own worker.
 - Under each target the page names the workers it matches now. A target no registered worker
   matches (a typo, a worker not registered yet) is said in a warning; it can still be saved.
 - A fallback says **when** the target before it is `offline` (the default), `busy`, `draining` or

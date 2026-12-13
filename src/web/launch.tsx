@@ -2295,6 +2295,12 @@ function ConfigForm({
   }, [spaceRequires]);
   // AFS-94: the image is asked for only when "an image by name" is what runs get.
   const [byImage, setByImage] = useState(!existing?.environment && !!existing?.eeImage);
+  // AFS-399: a definition built here and pushed to no registry has its image on the server only.
+  const chosenEnvironment = environments.data?.find((e) => e.id === input.environment);
+  const serverOnlyName =
+    chosenEnvironment?.kind === 'spec' && !chosenEnvironment.registry
+      ? chosenEnvironment.name
+      : undefined;
   // AFS-217: the first configuration of a flow starts as the project's newest one (inventory,
   // credentials, image), said in a line with Start empty.
   const sameAs = useSameAs(pid, input.flowFile || undefined, !existing);
@@ -2671,6 +2677,7 @@ function ConfigForm({
         noLastResort={noResort}
         choices={choices.data}
         workspace={workspace}
+        serverOnly={serverOnlyName}
         problem={at('targets') ?? at('lastResort')}
         onChange={(drafts, none) => {
           setSaved(false);
@@ -2792,8 +2799,8 @@ const FIELD_WORDS: Record<string, string> = {
   limit: 'Limit, above,',
   credentials: 'Credentials the run gets, above,',
   notify: 'Recipients, above,',
-  targets: 'Where runs go, above,',
-  lastResort: 'Where runs go, above,',
+  targets: 'Runs on, above,',
+  lastResort: 'Worker failover, above,',
 };
 
 /**
