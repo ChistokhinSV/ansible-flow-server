@@ -136,17 +136,25 @@ export function FirstCheckSheet({
   workspace,
   project,
   playbook,
+  flow,
   offer,
   onClose,
 }: {
   workspace: string;
   project: Pick<Project, 'id' | 'key' | 'gitRef'>;
+  /** A playbook to make a flow of. With `flow`, not read. */
   playbook: string;
+  /**
+   * AFS-383: a flow that is there already: nothing is committed, only its first launch
+   * configuration is made and its check run started (or its launch form opened, when it asks
+   * for inputs).
+   */
+  flow?: { file: string; name: string };
   offer: FirstCheckOffer;
   onClose: () => void;
 }) {
   const id = useId();
-  const [name, setName] = useState(() => nameOfPlaybook(playbook));
+  const [name, setName] = useState(() => flow?.name ?? nameOfPlaybook(playbook));
   const start = inventoryStart(offer);
   const [inventory, setInventory] = useState(start.value);
   const [credential, setCredential] = useState(offer.credentials[0]?.id ?? '');
@@ -170,8 +178,9 @@ export function FirstCheckSheet({
         'POST',
         `/projects/${encodeURIComponent(project.id)}/first-check`,
         {
-          playbook,
-          name: name.trim() || nameOfPlaybook(playbook),
+          ...(flow
+            ? { flow: flow.file }
+            : { playbook, name: name.trim() || nameOfPlaybook(playbook) }),
           ...(inventory ? { inventory } : {}),
           credentials: credential ? [credential] : [],
           ...(environment ? { environment } : {}),
@@ -179,6 +188,9 @@ export function FirstCheckSheet({
         },
       );
       if (made.run && !made.left?.length) navigate(`/runs/${encodeURIComponent(made.run.id)}`);
+      // AFS-383: a flow that asks for inputs: its launch form is where they are given.
+      else if (flow && made.config && !made.run)
+        navigate(`${base}/launch/${encodeURIComponent(made.config.id)}`);
       else setDone(made);
     } catch (e) {
       setProblem(messageOf(e));
@@ -189,20 +201,35 @@ export function FirstCheckSheet({
 
   const flowPage = (f: string) => `${base}/flow/${f.split('/').map(encodeURIComponent).join('/')}`;
   return (
-    <Sheet label={`Make a flow from ${playbook} and check it`} onClose={onClose}>
+    <Sheet
+      label={flow ? `Check ${flow.name}` : `Make a flow from ${playbook} and check it`}
+      onClose={onClose}
+    >
       <form className="fc-form" onSubmit={submit} aria-labelledby={`${id}-head`}>
         <h2 id={`${id}-head`}>
-          Make a flow from <code>{playbook}</code> and check it
+          {flow ? (
+            <>Check {flow.name}</>
+          ) : (
+            <>
+              Make a flow from <code>{playbook}</code> and check it
+            </>
+          )}
         </h2>
         {done ? (
           <div className="fc-done" role="status" data-first-check-left>
             <p>
-              Made <Link to={flowPage(done.flow.file)}>{done.flow.file}</Link> in commit{' '}
-              <code>{done.commit.slice(0, 12)}</code> on {done.branch}
+              {flow ? (
+                'Made'
+              ) : (
+                <>
+                  Made <Link to={flowPage(done.flow.file)}>{done.flow.file}</Link> in commit{' '}
+                  <code>{done.commit.slice(0, 12)}</code> on {done.branch}
+                </>
+              )}
               {done.config && (
                 <>
                   {' '}
-                  and the launch configuration{' '}
+                  {flow ? '' : 'and '}the launch configuration{' '}
                   <Link to={`${base}/launch/${encodeURIComponent(done.config.id)}`}>
                     {done.config.name}
                   </Link>
@@ -236,7 +263,7 @@ export function FirstCheckSheet({
           </div>
         ) : (
           <>
-            <div className="field">
+            <div className="field" hidden={!!flow}>
               <label htmlFor={`${id}-name`}>Flow name</label>
               <input
                 id={`${id}-name`}
@@ -330,11 +357,20 @@ export function FirstCheckSheet({
                 />
               )}
             </div>
-            <p className="fc-note">
-              Makes one commit on <strong>{offer.branch}</strong>, the launch configuration{' '}
-              <strong>{configName}</strong>, and starts a <strong>check run</strong>. Nothing on the
-              hosts changes, except tasks marked <code>check_mode: false</code>.
-            </p>
+            {flow ? (
+              <p className="fc-note">
+                Makes the launch configuration <strong>{configName}</strong> and starts a{' '}
+                <strong>check run</strong>; when the flow asks for inputs, its launch form opens
+                first. Nothing on the hosts changes, except tasks marked{' '}
+                <code>check_mode: false</code>.
+              </p>
+            ) : (
+              <p className="fc-note">
+                Makes one commit on <strong>{offer.branch}</strong>, the launch configuration{' '}
+                <strong>{configName}</strong>, and starts a <strong>check run</strong>. Nothing on
+                the hosts changes, except tasks marked <code>check_mode: false</code>.
+              </p>
+            )}
             {problem && (
               <p className="notice error" role="alert">
                 {problem}
@@ -350,7 +386,13 @@ export function FirstCheckSheet({
                 disabled={busy || !!start.none || needsPick}
                 data-first-check-go
               >
-                {busy ? 'Making it…' : 'Make it and check'}
+                {flow
+                  ? busy
+                    ? 'Starting…'
+                    : 'Check it'
+                  : busy
+                    ? 'Making it…'
+                    : 'Make it and check'}
               </button>
             </div>
           </>
@@ -405,6 +447,49 @@ export function FirstCheckButton({
           workspace={workspace}
           project={project}
           playbook={path}
+          offer={offer}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * AFS-383: Check it, on the page of a flow that has no launch configuration: the sheet asks the
+ * inventory, credentials and image, makes the configuration and starts the check run. Nothing
+ * when the person may not (the offer is for rw on the workspace).
+ */
+export function CheckFlowButton({
+  workspace,
+  project,
+  flow,
+  offer,
+}: {
+  workspace: string;
+  project: Pick<Project, 'id' | 'key' | 'gitRef'>;
+  flow: { file: string; name: string };
+  offer: FirstCheckOffer | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  if (!offer?.flows.includes(flow.file)) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="primary"
+        title="A check run with the project's inventory: makes the flow's first launch configuration"
+        onClick={() => setOpen(true)}
+        data-check-flow
+      >
+        Check it…
+      </button>
+      {open && (
+        <FirstCheckSheet
+          workspace={workspace}
+          project={project}
+          playbook=""
+          flow={flow}
           offer={offer}
           onClose={() => setOpen(false)}
         />

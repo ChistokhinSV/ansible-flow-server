@@ -14,6 +14,11 @@ A **launch configuration** binds a flow to everything needed to run it repeatedl
 name. Operators (`operator` or higher) launch it; editors (`rw` on the flow) create and change it on
 the project's **Overview** (**Add a launch configuration**).
 
+**A flow with no launch configuration yet** offers **Check it…** on its page, to people with `rw` on
+the workspace. It asks for the inventory, credentials and image, makes the configuration
+"<flow name> (check)" in Check mode and starts a check run. When the flow asks for inputs, its
+launch form opens first. Change the configuration later to run for real.
+
 | Setting             | What it sets                                                                                            |
 | ------------------- | ------------------------------------------------------------------------------------------------------- |
 | **Flow**            | Path to `*.flow.yaml` in the project (flows with validation errors cannot launch)                       |
