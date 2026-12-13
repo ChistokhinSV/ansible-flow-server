@@ -14,6 +14,7 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { getWorkspace } from '../projects/store';
 import { passwordProblem } from './passwords';
+import { ensureDefaultWorkspace } from './setup';
 import { createToken } from './tokens';
 import { accountByLogin, createUser, listUsers, setPassword, UserError, updateUser } from './users';
 
@@ -119,6 +120,7 @@ export async function userCommand(
         }
         // A service account has no password: its tokens are made with `user token`.
         const password = service ? undefined : await newPassword(login);
+        const first = (await listUsers(db)).length === 0;
         const user = await createUser(db, {
           login,
           name: name ?? '',
@@ -127,6 +129,8 @@ export async function userCommand(
           admin,
           service,
         });
+        // AFS-397: the server's first user, made here instead of on the setup page.
+        if (first) await ensureDefaultWorkspace(db);
         print(
           `Added ${user.login}${user.service ? ' as a service account' : ''}${user.admin ? `${user.service ? ',' : ' as'} an administrator` : ''}.`,
         );

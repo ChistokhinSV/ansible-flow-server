@@ -60,6 +60,8 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- A new server starts with one workspace, **Default**, made with the first administrator, so the first page is no longer an empty list of workspaces. A server that has a workspace is not changed.
+- With one workspace, people who cannot add another see its name as a heading in the menu, not a switcher.
 - The menu's search finds every page of the menu by its name (Inbox, Runs, Queue, Actions, Workers and the others), the workspace's pages with the workspace named, and the API's search answers them too.
 - The Inbox's **Launch again** names the project beside the workspace; the section of runs going says **Queued now** when they only wait; the runners tile says **whole server** when the page shows one workspace.
 - Deleting a person asks with their name and their login.

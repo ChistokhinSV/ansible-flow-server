@@ -22,7 +22,8 @@ unfolds it; on phones it collapses into **Menu**):
   **Library** (shared subflows across all readable workspaces), **Environments** and
   **Credentials**. The switcher shows the workspace of the page you are on (a run's page and an
   action's settings count as their workspace's), else the one you picked last. Switching workspaces
-  keeps you on the same tab in the newly selected workspace.
+  keeps you on the same tab in the newly selected workspace. With one workspace and no right to add
+  another, its name is a heading and there is nothing to switch.
 - **Govern** (administrators): **Access** (for the selected workspace), **Audit log**, **People**
   (users, service accounts and groups), **Workers** (the server's own worker and the remote ones,
   see [Workers](workers.md)) and **Settings** (the server's settings, after a live overview
