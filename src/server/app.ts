@@ -156,7 +156,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     forceCloseConnections: 'idle',
     // A field a request has no business sending is refused, not quietly dropped: the sender
     // learns that it had no effect.
-    ajv: { customOptions: { removeAdditional: false } },
+    // A debugger path item is a name or a list index: with one type only, index 0 arrives as
+    // the text "0". Strict mode otherwise warns about such a schema at every start.
+    ajv: { customOptions: { removeAdditional: false, allowUnionTypes: true } },
     ...(deps.https ? { https: deps.https } : {}),
     ...(deps.trustedProxies?.length ? { trustProxy: deps.trustedProxies } : {}),
     // The type of the instance differs with HTTPS; the rest of the server uses neither's own.
