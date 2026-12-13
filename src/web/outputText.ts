@@ -22,6 +22,63 @@ const CARET = /^\s*\^ column \d+\s*$/;
 /** An excerpt is a few lines; past this, it is not one, and nothing is left out. */
 const MOST = 12;
 
+/** A line that starts a play, a task or the recap: the headings of Ansible's output. */
+const HEADING = /^(PLAY|TASK|RUNNING HANDLER|PLAY RECAP) /;
+/** A host's result line (`ok: [fw-01]`, `fatal: [fw-01 -> localhost]: FAILED!`), or its recap. */
+const RESULT =
+  /^(ok|changed|fatal|failed|skipping|skipped|unreachable|included|rescued|ignored): \[/;
+/** A host's line of the recap (`fw-01 : ok=3 changed=1 ...`). */
+const RECAP = /^\S+\s+: ok=\d/;
+
+/**
+ * AFS-398: the output of one host: its result lines with what follows them (a result of several
+ * lines), under the play and task headings they belong to, and its line of the recap. A heading
+ * with nothing of the host under it is left out. Lines before the first heading stay.
+ */
+export function hostOutputOnly(text: string, host: string): string {
+  if (!host) return text;
+  const recap = new RegExp(`^${literal(host)}\\s+:`);
+  const named = (p: string) =>
+    p.includes(`[${host}]`) || p.includes(`[${host} ->`) || recap.test(p);
+  const out: string[] = [];
+  // Headings not written yet: written when something of the host comes under them.
+  let play: string | undefined;
+  let task: string | undefined;
+  let keeping = true;
+  let seenHeading = false;
+  for (const line of text.split('\n')) {
+    const p = plain(line);
+    if (HEADING.test(p)) {
+      if (p.startsWith('TASK') || p.startsWith('RUNNING')) task = line;
+      else {
+        play = line;
+        task = undefined;
+      }
+      keeping = false;
+      seenHeading = true;
+      continue;
+    }
+    if (!seenHeading) {
+      out.push(line);
+      continue;
+    }
+    // A result or recap line says whose the lines after it are, until the next one.
+    if (RESULT.test(p) || RECAP.test(p)) keeping = named(p);
+    if (!keeping) continue;
+    for (const heading of [play, task])
+      if (heading !== undefined) {
+        if (out.length && out[out.length - 1] !== '') out.push('');
+        out.push(heading);
+      }
+    play = undefined;
+    task = undefined;
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /** The output with the code excerpt under each failed end's error left out. */
 export function quietEndOrigins(text: string): string {
   if (!STOPS.some((stop) => text.includes(stop))) return text;

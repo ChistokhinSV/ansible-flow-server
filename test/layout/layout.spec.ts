@@ -1158,6 +1158,39 @@ for (const [width, height] of SIZES)
     expect(found, `the host lines at ${width}px`).toEqual([]);
   });
 
+// AFS-398: a run as a report (what people who may not edit the flow get, and anyone who picks
+// Report): one column, with the output in a box of its own that scrolls sideways.
+for (const [width, height] of SIZES)
+  test(`a run's report at ${width}px${height === 720 ? ` x ${height}` : ''}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => {
+      try {
+        window.localStorage.setItem('afs.run.view', 'report');
+      } catch {}
+    });
+    await page.route('**/api/v1/runs/*/hosts', (route) =>
+      route.fulfill({ json: { hosts: OUTCOMES, total: OUTCOMES.length, page: 1 } }),
+    );
+    await page.goto(stack.base + (stack.pages?.checkRun ?? '/runs'));
+    await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
+    await expect(page.locator('[data-run-report]')).toBeVisible({ timeout: 45_000 });
+    await expect(page.locator('[data-run-report] [data-host-outcomes]')).toBeAttached({
+      timeout: 45_000,
+    });
+    await expect(page.locator('.flow-frame')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Diagram' })).toBeVisible();
+    await page.waitForTimeout(600);
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({
+        path: join(shots, `run-report-${width}x${height}.png`),
+        fullPage: true,
+      });
+    }
+    const found = await page.evaluate(look);
+    expect(found, `the run's report at ${width}px`).toEqual([]);
+  });
+
 // AFS-359 R1E4-2, R1E4-9: the flow's Scenarios panel between the widths the page's own sizes
 // skip (beside the menu at 1100 and 1180 the scenario's column was squeezed), and on a phone (no
 // box scrolling inside the page that cuts the scenarios off).

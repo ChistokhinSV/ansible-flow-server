@@ -28,7 +28,7 @@ import { DebugKept, useNarrow } from './debugger';
 import { environmentAddress } from './environments';
 import { Missing } from './help';
 import { AfterCheck, errorLineOf, HostOutcomes, useRunHosts } from './hostOutcomes';
-import { decidedOutcomes, quietEndOrigins } from './outputText';
+import { decidedOutcomes, hostOutputOnly, quietEndOrigins } from './outputText';
 import { usePageWorkspace } from './pageWorkspace';
 import { Link, navigate, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
@@ -1542,6 +1542,25 @@ export function useMarkFailedRead(id: string, state: string | undefined, mine: b
   }, [id, state, mine]);
 }
 
+/** AFS-398: how a run's page shows it: as a report, or on the workbench with the diagram. */
+type RunViewChoice = 'report' | 'workbench';
+const RUN_VIEW = 'afs.run.view';
+function keptRunView(): RunViewChoice | undefined {
+  try {
+    const kept = window.localStorage.getItem(RUN_VIEW);
+    return kept === 'report' || kept === 'workbench' ? kept : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function keepRunView(view: RunViewChoice): void {
+  try {
+    window.localStorage.setItem(RUN_VIEW, view);
+  } catch {
+    // Storage is closed: the choice lasts for this page.
+  }
+}
+
 export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeChoice }) {
   const fed = useRunFeed(id);
   const { output, missing, error, setError, setRun, setView } = fed;
@@ -1549,7 +1568,10 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const view = fed.view;
   /** AFS-177: a step-by-step run's state, from its live view (as the canvas hears it). */
   const step = fed.step;
-  const access = useProjectAccess(run?.project).data;
+  const accessLoad = useProjectAccess(run?.project);
+  const access = accessLoad.data;
+  // A project whose access cannot be read (gone, or not shared): nothing more to wait for.
+  const accessGone = !!run && !accessLoad.loading && !!accessLoad.error;
   // AFS-212: Home's Run again comes here with `?again=1`: the menu opens with its choices.
   const againAsked = new URLSearchParams(useSearch()).get('again') === '1';
   // AFS-181: no generated-code excerpt under a failed end's error (the output file keeps it).
@@ -1589,6 +1611,14 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   ).data;
   const debugRun = !!run?.step?.debug;
   const wb = useWorkbenchState(debugRun);
+  // AFS-398: the run as a report (how each host went, then the output) or on the workbench. What
+  // the person picked last is kept; until they pick, it follows what they may do (below).
+  const [picked, setPicked] = useState(keptRunView);
+  const pickView = (view: RunViewChoice) => {
+    keepRunView(view);
+    setPicked(view);
+  };
+  const [hostShown, setHostShown] = useState('');
 
   // AFS-193: a run that stops waiting (decided, stopped, timed out) changes the sidebar's count of
   // approvals: it looks again, not only on its timer.
@@ -1662,7 +1692,9 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   // The output follows its end unless the reader scrolled up (AFS-284: the output is the box
   // that scrolls, and it lands on its end when the Terminal comes into sight).
   const phone = useNarrow(PHONE);
-  const onOutputScroll = useFollowEnd(pre, output, terminalInSight(wb, phone));
+  // AFS-398: a report shows the output always; which view it is, is known once the run is read.
+  const reportRef = useRef(false);
+  const onOutputScroll = useFollowEnd(pre, output, reportRef.current || terminalInSight(wb, phone));
 
   // AFS-284, AFS-288: a run opened after it ended opens its panel on what says how it ended: a
   // failed run's Problems, a debug run's Terminal (its Debug Console evaluates only at a pause). A
@@ -1778,6 +1810,12 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const mayAct = me.admin || atLeast(flowLevel(access, run.flow.file), 'operator');
   const rwFlow = me.admin || atLeast(flowLevel(access, run.flow.file), 'rw');
   const rwWorkspace = me.admin || access?.workspace === 'rw';
+  // AFS-398: a debug run is driven on the workbench. Any other run opens as the person left the
+  // choice; with none made, people who may edit the flow get the workbench, as before, and those
+  // who run and read get the report. Not shown until the access is read: it would change sides.
+  const accessRead = me.admin || access !== undefined || accessGone;
+  const report = !debugRun && (picked ?? (rwFlow ? 'workbench' : 'report')) === 'report';
+  reportRef.current = report;
   const again = againWords(run, offer?.approvals);
   // AFS-214: Debug this failure looks into the run's variables: rw on the flow.
   const mayDebug = me.admin || atLeast(flowLevel(access, run.flow.file), 'rw');
@@ -2002,6 +2040,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     (outcomes?.hosts ?? []).flatMap((h) => (h.step ? [[h.name, h.step.title] as const] : [])),
   );
   const problems = whys.length ? <WhyList whys={whys} steps={stepOf} /> : undefined;
+  const hostNames = lines.map((l) => l.host);
+  const ofHost = report && hostNames.includes(hostShown) ? hostShown : '';
   const terminal = (
     <section
       ref={below}
@@ -2011,13 +2051,27 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       aria-labelledby="output-head"
     >
       <div className="section-head">
-        <h2 id="output-head" className="sr-only">
-          Terminal output
+        <h2 id="output-head" className={report ? undefined : 'sr-only'}>
+          {report ? 'Output' : 'Terminal output'}
         </h2>
+        {/* AFS-398: the report's output for one host: its results under their tasks. */}
+        {report && hostNames.length > 1 && !!output && (
+          <label className="run-output-host">
+            <span>Host</span>
+            <select value={ofHost} data-output-host onChange={(e) => setHostShown(e.target.value)}>
+              <option value="">All hosts</option>
+              {hostNames.map((h) => (
+                <option key={h} value={h}>
+                  {h}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       {output ? (
         <pre ref={pre} className="output" onScroll={onOutputScroll}>
-          <AnsiText text={shown} />
+          <AnsiText text={ofHost ? hostOutputOnly(shown, ofHost) : shown} />
         </pre>
       ) : (
         <p className="muted">{going ? 'Nothing yet.' : 'No output.'}</p>
@@ -2228,54 +2282,91 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               mayDebug={mayDebug}
               busy={busy}
               openAtStart={againAsked}
+              upFront={report}
               onAgain={(b) => void relaunch(b)}
               onChange={navigate}
             />
+          )}
+          {/* AFS-398: the other view of the run, one press away; a debug run has the workbench. */}
+          {!debugRun && accessRead && (
+            <button
+              type="button"
+              data-run-view={report ? 'workbench' : 'report'}
+              title={
+                report
+                  ? 'Show the run on the flow diagram, with the panels of the workbench'
+                  : 'Show the run as a report: how each host went, then the output'
+              }
+              onClick={() => pickView(report ? 'workbench' : 'report')}
+            >
+              {report ? 'Diagram' : 'Report'}
+            </button>
           )}
           <HelpButton page="runs.md" about="a run's page" />
           <RunMoreMenu id={run.id} />
         </div>
       </header>
-      <div className="run-workbench" ref={body}>
-        <DebugWorkbench
-          run={run}
-          step={step ?? view?.step}
-          debug={debugRun}
-          going={going}
-          mayDrive={debugDriver}
-          mayStop={mayAct}
-          launcher={by}
-          hostProblems={view?.summary?.problems}
-          state={wb}
-          frame={frame}
-          sizeKey="run"
-          titleBase={`${title} · Ansible Flow Server`}
-          canvas={
-            run.startedAt ? (
-              <iframe
-                ref={frameEl}
-                key={`${run.id}:${theme}`}
-                className="flow-frame"
-                src={viewer}
-                title={`Run ${run.number} on the canvas`}
-              />
-            ) : (
-              <p className="muted wb-empty">The canvas shows the run once it started.</p>
-            )
-          }
-          details={details}
-          kept={debugDriver ? <DebugKept run={run} logs={view?.step?.logs ?? []} /> : undefined}
-          terminal={terminal}
-          problems={problems}
-          problemCount={whys.length}
-          toolbar={toolbar}
-          statusText={
+      {!accessRead ? (
+        <div className="run-below">
+          <Loading state={{ loading: true }} />
+        </div>
+      ) : report ? (
+        <div className="run-report" ref={body} data-run-report>
+          <p className="run-report-status" data-debug-reason tabIndex={-1}>
             <RunStatusWords run={run} hosts={hostCount} pause={(step ?? view?.step)?.paused} />
-          }
-          onRun={setRun}
-          onError={setError}
-        />
-      </div>
+          </p>
+          {toolbar}
+          {problems && (
+            <section aria-labelledby="report-problems" data-report-problems>
+              <h2 id="report-problems">Problems</h2>
+              {problems}
+            </section>
+          )}
+          {details}
+          {terminal}
+        </div>
+      ) : (
+        <div className="run-workbench" ref={body}>
+          <DebugWorkbench
+            run={run}
+            step={step ?? view?.step}
+            debug={debugRun}
+            going={going}
+            mayDrive={debugDriver}
+            mayStop={mayAct}
+            launcher={by}
+            hostProblems={view?.summary?.problems}
+            state={wb}
+            frame={frame}
+            sizeKey="run"
+            titleBase={`${title} · Ansible Flow Server`}
+            canvas={
+              run.startedAt ? (
+                <iframe
+                  ref={frameEl}
+                  key={`${run.id}:${theme}`}
+                  className="flow-frame"
+                  src={viewer}
+                  title={`Run ${run.number} on the canvas`}
+                />
+              ) : (
+                <p className="muted wb-empty">The canvas shows the run once it started.</p>
+              )
+            }
+            details={details}
+            kept={debugDriver ? <DebugKept run={run} logs={view?.step?.logs ?? []} /> : undefined}
+            terminal={terminal}
+            problems={problems}
+            problemCount={whys.length}
+            toolbar={toolbar}
+            statusText={
+              <RunStatusWords run={run} hosts={hostCount} pause={(step ?? view?.step)?.paused} />
+            }
+            onRun={setRun}
+            onError={setError}
+          />
+        </div>
+      )}
     </>
   );
 }

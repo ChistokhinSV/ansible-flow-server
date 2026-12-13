@@ -159,6 +159,15 @@ were shown. The MCP tool `run_status` says why a queued run waits
 | `succeeded`, `failed`, `cancelled` | Completed outcome (approvals rejected or timed out filter under **Rejected**)                                                        |
 | `lost`                             | Worker stopped answering: requeued up to `3` tries if not yet started; marked `lost` and **never restarted on its own** once started |
 
+- **Report or workbench**: a run's page shows the run in one of two ways, and **Diagram** or
+  **Report** beside **Run again ▾** changes it. The choice is kept in the browser.
+  - **Report**: one page to read down: where the run stands, **Problems**, how each host went,
+    flow outputs, what ran, and the **Output** at the end. **Host** above the output narrows it to
+    one host: its results under their tasks, and its line of the recap. After a run with failed
+    hosts, **Run failed hosts again** stands beside **Run again ▾** for people who may run it.
+  - **Workbench**: the diagram with the panels described below.
+  - Until you choose, people who may edit the flow get the workbench, and people who run, approve
+    or only read it get the report. A debug run always opens on the workbench.
 - **Workbench**: the **canvas** updates live as hosts move along wires; **Details** (`Ctrl+B`) lists
   approvals, hosts (problem hosts first), flow outputs and what ran (including `skippedTargets` not
   present in the inventory); the bottom panel (`Ctrl+J`) streams **Terminal** output (secrets

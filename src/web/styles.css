@@ -8659,3 +8659,45 @@ a.last-run-ago > .muted {
   bottom: 0;
   z-index: 3;
 }
+/* AFS-398: a run as a report: one column inside the page's edges, where the run stands first,
+   then its problems, how each host went, what ran, and the output last. */
+.run-report {
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+  min-width: 0;
+  padding-top: 4px;
+}
+.run-report h2 {
+  font-size: 16px;
+}
+.run-report .run-side {
+  flex: none;
+  max-width: none;
+  padding: 0;
+  background: transparent;
+}
+.run-report .wb-toolbar {
+  flex: none;
+}
+.run-report-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.run-report-status:focus {
+  outline: none;
+}
+.run-report .run-output .output {
+  max-height: 70vh;
+}
+.run-output-host {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.run-output-host select {
+  max-width: 14rem;
+}

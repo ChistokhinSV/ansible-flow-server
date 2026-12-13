@@ -62,6 +62,11 @@ const places = {
   }),
 };
 
+/** AFS-398: Edit on the run's project: the run page opens on the workbench, not as a report. */
+const mayEdit = {
+  'GET /projects/p1/access': () => ({ body: { admin: false, workspace: 'rw', flows: {} } }),
+};
+
 /** A stand-in for the browser's EventSource: the test says what the server sends. */
 class FakeStream {
   static last: FakeStream | undefined;
@@ -397,7 +402,13 @@ describe('the runs list', () => {
 
 describe('a run', () => {
   it('follows the run: output as it comes, the state when it changes, the canvas once it started', async () => {
-    routes = { 'GET /session': () => ({ body: omar }), 'GET /runs/r1': () => ({ body: run }) };
+    routes = {
+      'GET /session': () => ({ body: omar }),
+
+      'GET /runs/r1': () => ({ body: run }),
+    };
+    // AFS-398: the workbench, as this reader left the run page (they may not edit the flow).
+    window.localStorage.setItem('afs.run.view', 'workbench');
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);
     await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
@@ -405,7 +416,7 @@ describe('a run', () => {
     expect(stream.url).toBe('/api/v1/runs/r1/events');
     // Someone who is not an administrator sees no Stop.
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
-    const frame = screen.getByTitle('Run 7 on the canvas') as HTMLIFrameElement;
+    const frame = (await screen.findByTitle('Run 7 on the canvas')) as HTMLIFrameElement;
     expect(Object.fromEntries(new URL(frame.src).searchParams)).toMatchObject({
       project: 'p1',
       path: 'flows/hello.flow.yaml',
@@ -453,7 +464,11 @@ describe('a run', () => {
       get: () => 100,
     });
     try {
-      routes = { 'GET /session': () => ({ body: omar }), 'GET /runs/r1': () => ({ body: run }) };
+      routes = {
+        'GET /session': () => ({ body: omar }),
+        ...mayEdit,
+        'GET /runs/r1': () => ({ body: run }),
+      };
       window.history.replaceState(null, '', '/runs/r1');
       render(<App />);
       await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
@@ -514,6 +529,7 @@ describe('a run', () => {
     try {
       routes = {
         'GET /session': () => ({ body: omar }),
+        ...mayEdit,
         'GET /runs/r1': () => ({
           body: {
             ...run,
@@ -832,6 +848,7 @@ describe('a run', () => {
   it('lists its hosts, those with a problem first, and says why one failed (AFS-64)', async () => {
     routes = {
       'GET /session': () => ({ body: omar }),
+      ...mayEdit,
       'GET /runs/r1': () => ({
         body: { ...run, state: 'failed', endedAt: '2026-11-13T12:03:02.000Z' },
       }),
@@ -967,6 +984,7 @@ describe('a run', () => {
   it('leads through where the run belongs: workspace, project, configuration (AFS-86)', async () => {
     routes = {
       'GET /session': () => ({ body: omar }),
+      ...mayEdit,
       'GET /runs/r1': () => ({ body: run }),
       ...places,
       'GET /projects/p1/flows': () => ({
@@ -1098,6 +1116,177 @@ describe('a run', () => {
 
 // AFS-177: a step-by-step run's page: paused where, with Step, Continue, Pause, Stop outside the
 // canvas, for who may stop it; a reader sees where it waits and no buttons.
+// AFS-398: people who run and read flows, and may not edit them, get a run as a report: where it
+// stands, its problems, how each host went and the output, on one page with no panels to open.
+describe('AFS-398: a run as a report', () => {
+  const OUTPUT = [
+    'PLAY [Push baseline] ***',
+    '',
+    'TASK [Push baseline] ***',
+    'ok: [sw-edge-01]',
+    'fatal: [fw-01]: FAILED! => {"msg": "Timed out"}',
+    '',
+    'TASK [Verify] ***',
+    'ok: [sw-edge-01]',
+    '',
+    'PLAY RECAP ***',
+    'fw-01 : ok=0 changed=0 unreachable=0 failed=1',
+    'sw-edge-01 : ok=2 changed=0 unreachable=0 failed=0',
+  ].join(NL);
+  const failedRun = (access: 'ro' | 'operator' | 'rw') => ({
+    'GET /session': () => ({ body: omar }),
+    'GET /projects/p1/access': () => ({ body: { admin: false, workspace: access, flows: {} } }),
+    'GET /runs/r1': () => ({
+      body: {
+        ...run,
+        targets: ['fw-01', 'sw-edge-01'],
+        hosts: 2,
+        failed: 1,
+        state: 'failed',
+        endedAt: '2026-11-13T12:03:02.000Z',
+        error: '1 of 2 hosts failed at Push baseline (Ansible ended with code 2)',
+      },
+    }),
+    'GET /runs/r1/relaunch': () => ({
+      body: {
+        line: '1 of 2 hosts did not go well: 1 failed at Push baseline',
+        sets: {
+          total: 2,
+          failed: [
+            {
+              host: 'fw-01',
+              node: 'n1',
+              title: 'Push baseline',
+              task: 'Push baseline',
+              msg: 'Timed out',
+            },
+          ],
+          unreachable: [],
+          stopped: [],
+          handled: [],
+          notOk: ['fw-01'],
+        },
+        risks: [],
+        approvals: [],
+        may: { again: access !== 'ro', change: false, debug: false },
+      },
+    }),
+    'GET /runs/r1/view': () => ({
+      body: {
+        id: 'r1',
+        mode: 'real',
+        state: 'done',
+        startedAt: run.startedAt,
+        summary: {
+          nodes: {},
+          outcome: {},
+          failures: [{ host: 'fw-01', task: 'Push baseline', msg: 'Timed out' }],
+          unreachable: [],
+          hosts: ['fw-01', 'sw-edge-01'],
+          stoppedEarly: false,
+          problems: {
+            n1: { 'fw-01': { task: 'Push baseline', status: 'failed', msg: 'Timed out' } },
+          },
+        },
+      },
+    }),
+  });
+  const open = async () => {
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
+  };
+
+  it('a reader reads a failed run without a panel: problems, hosts, what ran, the output', async () => {
+    routes = failedRun('ro');
+    await open();
+    await screen.findByRole('heading', { name: 'Problems' });
+    expect(screen.getByRole('heading', { name: 'Why fw-01 failed' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'What ran' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Output' })).toBeTruthy();
+    // No canvas, no panel tabs, nothing to run again for someone who only reads.
+    expect(screen.queryByTitle('Run 7 on the canvas')).toBeNull();
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Run failed hosts again' })).toBeNull();
+    // The output of one host: its results under their tasks, and its line of the recap.
+    (FakeStream.last as FakeStream).emit('output', { text: OUTPUT });
+    const host = await waitFor(() => {
+      const el = document.querySelector<HTMLSelectElement>('[data-output-host]');
+      if (!el) throw new Error('no host choice yet');
+      return el;
+    });
+    const shown = () => document.querySelector('#output pre')?.textContent ?? '';
+    expect(shown()).toContain('ok: [sw-edge-01]');
+    fireEvent.change(host, { target: { value: 'fw-01' } });
+    expect(shown()).toContain('fatal: [fw-01]');
+    expect(shown()).toContain('TASK [Push baseline]');
+    expect(shown()).not.toContain('sw-edge-01');
+    expect(shown()).not.toContain('TASK [Verify]');
+    expect(shown()).toContain('fw-01 : ok=0');
+  });
+
+  it('Diagram shows the workbench and is remembered; Report comes back', async () => {
+    routes = failedRun('ro');
+    await open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Diagram' }));
+    await screen.findByTitle('Run 7 on the canvas');
+    expect(window.localStorage.getItem('afs.run.view')).toBe('workbench');
+    cleanup();
+    await open();
+    await screen.findByTitle('Run 7 on the canvas');
+    fireEvent.click(screen.getByRole('button', { name: 'Report' }));
+    await screen.findByRole('heading', { name: 'Output' });
+    expect(screen.queryByTitle('Run 7 on the canvas')).toBeNull();
+  });
+
+  it('an operator runs the failed hosts again from a button of its own', async () => {
+    let asked: unknown;
+    routes = {
+      ...failedRun('operator'),
+      'POST /runs/r1/relaunch': () => ({ body: { ...run, id: 'r2', number: 8 } }),
+    };
+    const sent = vi.fn();
+    const plain = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (init.method === 'POST' && url.endsWith('/runs/r1/relaunch')) {
+        asked = JSON.parse(String(init.body));
+        sent();
+      }
+      return plain(url, init);
+    });
+    // A real run asks first, naming the host.
+    const questions: string[] = [];
+    vi.spyOn(window, 'confirm').mockImplementation((text) => {
+      questions.push(String(text));
+      return true;
+    });
+    await open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Run failed hosts again' }));
+    await waitFor(() => expect(sent).toHaveBeenCalled());
+    expect(asked).toEqual({ hosts: 'not-ok' });
+    expect(questions[0]).toContain('fw-01');
+  });
+
+  it('who may edit the flow gets the workbench, with Report one press away; a debug run has no choice', async () => {
+    routes = failedRun('rw');
+    await open();
+    await screen.findByTitle('Run 7 on the canvas');
+    expect(screen.getByRole('button', { name: 'Report' })).toBeTruthy();
+    cleanup();
+    const debug = failedRun('ro');
+    routes = {
+      ...debug,
+      'GET /runs/r1': () => ({
+        body: { ...(debug['GET /runs/r1']().body as object), step: { debug: true } },
+      }),
+    };
+    await open();
+    await screen.findByTitle('Run 7 on the canvas');
+    expect(screen.queryByRole('button', { name: 'Report' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Diagram' })).toBeNull();
+  });
+});
+
 describe('a step-by-step run', () => {
   const stepping = {
     ...run,
