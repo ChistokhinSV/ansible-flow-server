@@ -78,6 +78,12 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
 - **Scenarios** stay read only in a draft: the canvas's Scenarios panel simulates each host's end on
   the draft as it is edited, beside the verdicts at the commit the draft began at
   ([Scenario tests](scenarios.md)).
+- **Roles as steps you can read**: on a step that runs a role of the project's repository,
+  **Expand into Subflow** (the step's menu) puts the role's tasks in its place as a subflow, with
+  the role's defaults as its inputs. The steps are a copy: the role's files do not change.
+  **Update Expanded Role** reads the role again after it changed, **Collapse to Role Step** goes
+  back to the one step, and `Ctrl+Z` takes each back. A note says which variables the tasks read
+  that neither the role nor the step sets (inventory variables are among them).
 
 ## Inspect variables and changes
 

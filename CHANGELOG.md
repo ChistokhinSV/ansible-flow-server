@@ -57,6 +57,8 @@ All notable changes to Ansible Flow Server.
 - The project's History marks each commit with the scenario verdict of the flows checked there.
 - The launch form says the scenario verdict of the commit it will run; a real run refused for its scenarios says why, with **Run scenarios** and a link to the flow's scenarios.
 - **Real runs need passing scenarios** in a launch configuration's settings, and on a workspace's Access tab the default for its new configurations (administrators).
+- **Files**: **New folder** makes an empty folder, and a folder whose files are all deleted or moved away stays; **Delete the folder** removes it. An empty folder is kept in Git by a `.gitkeep` file, which the tree does not list.
+- Editing a flow in the pages: **Expand into Subflow** on a step that runs a role of the project's repository puts the role's tasks in its place as a subflow, and **Update Expanded Role** reads the role again; `Ctrl+Z` takes either back.
 
 ### Changed
 
@@ -74,6 +76,10 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- In a debug run, **Variables** and **Watch** open the items of a list: they answered "no such variable" for every list item.
+- **Environments**: **Environment settings** sits beside **Add environment** at the right of the heading, not in the middle of the row.
+- The launch dialog's inventory groups wrap onto more lines instead of running off to the right.
+- On a flow's page that only shows the flow, **Expand into Subflow** says to edit the flow instead of doing nothing.
 - On a flow's page, **Edit** leaves the keyboard's focus on the canvas, **Stop editing** and **Save** on **Edit**, and **Discard** on **Bring back**, not at the top of the page.
 - Editing a flow in the pages no longer offers **Generate Code**, which did nothing there; Code mode no longer suggests Re-sync to compile.
 - The Debug Console and Watch take braces inside a quoted string (`"a}}b"`), and a quote or bracket left open is said so, not as a `{% %}` statement.

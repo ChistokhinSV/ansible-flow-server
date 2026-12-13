@@ -247,6 +247,7 @@ export const READS = new Set([
   'POST /api/v1/drafts/:id/undo',
   'POST /api/v1/drafts/:id/redo',
   'POST /api/v1/drafts/:id/tidy',
+  'POST /api/v1/drafts/:id/expand-role',
   'POST /api/v1/drafts/:id/here',
   'POST /api/v1/drafts/:id/flushed',
   // AFS-186: leaving drops only a draft that changes nothing (no edit is lost).

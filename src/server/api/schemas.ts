@@ -2282,6 +2282,11 @@ export const ANSWERS = {
     {},
     'The draft, started from a sample, a playbook or a template',
   ),
+  roleExpanded: obj(
+    { revision: int, notes: strings },
+    {},
+    "The draft, with the step made the subflow of its role's tasks",
+  ),
   secretProviderChoices: listOf(
     obj({ key: str, name: str, kind: str }, {}, 'A secret provider the workspace may use'),
   ),

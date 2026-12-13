@@ -687,6 +687,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     'An empty flow made from a sample, a playbook of the repository or an AWX template',
     json(ANSWERS.started),
   ),
+  'POST /api/v1/drafts/:id/expand-role': S(
+    'Editing',
+    'signed in',
+    D,
+  )(
+    "A step that runs a role (`node`) made the subflow of the role's tasks, read at the draft's commit; `notes` say what to look at",
+    json(ANSWERS.roleExpanded),
+  ),
   'POST /api/v1/drafts/:id/catalog': S(
     'Editing',
     'signed in',
@@ -1993,6 +2001,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/drafts/:id/start-from': 'rw',
   'GET /api/v1/drafts/:id/start-from/awx': 'rw',
   'POST /api/v1/drafts/:id/start-from': 'rw',
+  'POST /api/v1/drafts/:id/expand-role': 'rw',
   'GET /api/v1/projects/:id/changes': 'can see',
   'GET /api/v1/projects/:id/flows/history': 'ro',
   'GET /api/v1/projects/:id/scenarios': 'ro',

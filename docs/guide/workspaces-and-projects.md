@@ -89,12 +89,17 @@ The **Files** tab lets you browse any branch and download or edit non-flow files
 `group_vars/`, `roles/`, `templates/`, `ansible.cfg`, scripts) in the browser with syntax
 highlighting (flows open in [Edit flows](edit-flows.md)).
 
-With `rw` on the workspace you can queue **New file**, text edits (up to `1` MB), **Upload files**
+With `rw` on the workspace you can queue **New file**, **New folder**, text edits (up to `1` MB), **Upload files**
 (up to `5` MB), **Upload a folder (zip)** (`.zip` or `.tar.gz`), **Rename or move** and **Delete**,
 then press **Save** (`Ctrl+S`) to commit them together (pushing upstream first for mirrored
 projects; conflicts on files changed concurrently on the branch return `409`). Moving or renaming a
 flow offers **Point them at the new file in the same save** so launch configurations and
 [schedules](schedules.md) stay on it.
+
+**New folder** makes an empty folder. Git keeps no empty folder, so the folder holds a `.gitkeep`
+file, which the tree does not list. A folder whose files are all deleted or moved away stays the
+same way (the changes say **Folders left empty stay**); **Delete the folder** removes the folder
+with everything in it.
 
 An archive is read when it is picked: the change names it and its files (**Unpack roles.zip into
 templates (2 files: roles/a.yml, roles/b.yml)**), and one with a path outside the project (`..`, an
