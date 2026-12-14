@@ -927,6 +927,9 @@ export const api = {
   actions: () => call<ActionCard[]>('GET', '/actions'),
   action: (id: string) => call<ActionForm>('GET', `/actions/${encodeURIComponent(id)}`),
   actionHosts: (id: string) => call<ActionHosts>('GET', `/actions/${encodeURIComponent(id)}/hosts`),
+  /** AFS-401: the same names for the host lists of a configuration's Launch tab. */
+  configHosts: (id: string) =>
+    call<ActionHosts>('GET', `/launch-configs/${encodeURIComponent(id)}/hosts`),
   runAction: (
     id: string,
     inputs: Record<string, string>,

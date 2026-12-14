@@ -544,6 +544,69 @@ for (const [name, config] of databases) {
       ).toBe(run);
     });
 
+    it('AFS-401: the Launch tab uses the launch form; an operator is held to it, rw is not', async () => {
+      // The form's answer says what the launch form asks, and whether this person is held to it.
+      const forOtto = await call('otto', 'GET', `/api/v1/launch-configs/${edge}/form`);
+      expect(forOtto.body.launchForm).toMatchObject({
+        limited: true,
+        fields: [{ name: 'devices', label: 'Switch', choices: ['sw-edge-01', 'sw-edge-02'] }],
+      });
+      const forWanda = await call('wanda', 'GET', `/api/v1/launch-configs/${edge}/form`);
+      expect(forWanda.body.launchForm).toMatchObject({ limited: false });
+      // A configuration without a launch form has none to show.
+      const plain = await call('otto', 'GET', `/api/v1/launch-configs/${other}/form`);
+      expect(plain.status).toBe(200);
+      expect(plain.body.launchForm).toBeUndefined();
+
+      const launch = `/api/v1/launch-configs/${edge}/launch`;
+      const notAsked = await call('otto', 'POST', launch, {
+        mode: 'check',
+        inputs: { devices: 'sw-edge-02', retries: '9' },
+      });
+      expect(notAsked.status).toBe(403);
+      expect(notAsked.body).toMatchObject({ field: 'retries' });
+      expect(notAsked.body.message).toMatch(/not asked by this configuration's launch form/);
+      const outside = await call('otto', 'POST', launch, {
+        mode: 'check',
+        inputs: { devices: 'sw-core-01' },
+      });
+      expect(outside.status).toBe(400);
+      expect(outside.body.field).toBe('devices');
+      // The start value sent back as it is, is no change; the mode is the person's choice.
+      const ran = await call('otto', 'POST', launch, {
+        mode: 'real',
+        inputs: { devices: 'sw-edge-02', retries: '3' },
+      });
+      expect(ran.status).toBe(201);
+      const record = await db()
+        .selectFrom('run')
+        .selectAll()
+        .where('id', '=', ran.body.id as string)
+        .executeTakeFirstOrThrow();
+      expect(record.mode).toBe('real');
+      expect(record.action_title).toBeNull();
+      expect(JSON.parse(record.inputs_shown_json)).toMatchObject({
+        devices: ['sw-edge-02'],
+        retries: 3,
+      });
+      // Read and write on the flow: any input, as before.
+      const any = await call('wanda', 'POST', launch, {
+        mode: 'check',
+        inputs: { devices: 'sw-core-01', retries: '9' },
+      });
+      expect(any.status).toBe(201);
+
+      // The picker's names, for who may launch: of any configuration.
+      for (const config of [edge, other]) {
+        const names = await call('otto', 'GET', `/api/v1/launch-configs/${config}/hosts`);
+        expect(names.status).toBe(200);
+        expect(names.body.hosts).toEqual(['sw-core-01', 'sw-edge-01', 'sw-edge-02']);
+        expect(names.body.groups).toEqual(['core', 'edge']);
+      }
+      expect((await call('rita', 'GET', `/api/v1/launch-configs/${edge}/hosts`)).status).toBe(403);
+      expect((await call('mia', 'GET', `/api/v1/launch-configs/${edge}/hosts`)).status).toBe(404);
+    });
+
     it('the progress view: for who may run the action or see the run', async () => {
       const mine = await call('mia', 'GET', `/api/v1/actions/runs/${run}`);
       expect(mine.status).toBe(200);

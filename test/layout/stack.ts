@@ -667,7 +667,8 @@ scenarios:
     action: `/actions/${edgeConfig.id}`,
     actionRun: `/actions/runs/${actionRun.id}`,
     edgeLaunchSettings: `/w/network/edge/launch/${edgeConfig.id}/settings`,
-    // AFS-201: the action's own page: its settings, links (a link with values) and grants.
+    // AFS-401: the address an action's settings had: it opens its configuration's Settings at the
+    // Launch form (its settings, links with values, and grants).
     actionEdit: `/actions/${edgeConfig.id}/edit`,
     // AFS-176: a link to the action: every value given (a confirm page), and one left out (a form).
     actionConfirm: `/a/${edgeConfig.id}?devices=sw-edge-01&site=Berlin`,

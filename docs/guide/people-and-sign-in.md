@@ -21,8 +21,9 @@ exception on a single flow:
 - **Effective access**: a user gets the highest level across their personal and group grants. A
   grant on a single flow replaces the workspace level for _that_ flow only (single-flow grants do
   not expose repository files, commit history or `git clone`).
-- **Action grants**: let someone run a specific [action](actions.md) without seeing anything else in
-  the workspace.
+- **May run**: lets someone run a specific [action](actions.md) without seeing anything else in
+  the workspace. It is given in the launch configuration's **Settings**, under **Launch form ›
+  Who may run it**, and listed with the levels under **Govern › Access**.
 - **Managing grants**: open **Govern › Access** (`/w/<workspace>/-/access`) to view the **Who can do
   what** matrix, click **Give access**, or open any row's **⋯** menu to change or revoke a grant in
   place. Someone who already has a level there (on the workspace, or on the same flow) is not

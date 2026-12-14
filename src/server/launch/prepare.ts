@@ -12,6 +12,7 @@ import {
 } from '@ansible-flow/core/run/launch';
 import type { FailureFilters, PointSpec } from '@ansible-flow/core/run/step';
 import type { Kysely } from 'kysely';
+import type { ActionField } from '../actions/types';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import type { FlowError } from '../flowErrors';
@@ -129,6 +130,12 @@ export interface LaunchForm {
   steps?: string[];
   /** AFS-272: the flow's approvals, by title, with the approvers each names (none: the default). */
   approvals?: { title: string; approvers: string[] }[];
+  /**
+   * AFS-401 (ADR-0042 §5): the configuration's launch form, when it has one that is on: the
+   * inputs it asks, in its words. `limited`: this person may not change the flow, so only those
+   * may differ from the start values. Only on the form route's answer.
+   */
+  launchForm?: { fields: ActionField[]; limited: boolean };
 }
 
 export type Prepared =

@@ -63,6 +63,9 @@ The data was already one thing: an action uses its configuration's id, and one r
      their names with the configuration's start values. Branch, commit, limit, mode and where it
      pauses stay there.
    - Without a launch form the Launch tab shows every input, with the host picker.
+   - A host list no form limits can still be typed (a pattern such as `edge:!sw-edge-01`): the
+     picker gives way to the text field when asked, when the value is not names of the inventory,
+     and when the inventory finds its hosts as it runs or cannot be read.
 
 6. **The form's limits hold for operators.** A launch by someone who is operator on the flow, and
    not read-write, of a configuration whose launch form is on is checked as a run from the form
@@ -73,8 +76,8 @@ The data was already one thing: an action uses its configuration's id, and one r
 
 7. **"May run" is a grant on the configuration.** The grant is kept as it is (a person or a
    group, one configuration, nothing else of the workspace) and is named **May run** in the
-   pages. The Access tab lists it in the same table as the levels, under the configuration it is
-   for. It is not a fourth level: a level is given on a workspace, a project or a flow and lets
+   pages. The Access tab lists it with the levels, as it does since AFS-206, and says where it is
+   given (the configuration's Settings, under Launch form). It is not a fourth level: a level is given on a workspace, a project or a flow and lets
    someone see runs and flows; "may run" lets someone start one launch form and follow the runs
    they started.
 
