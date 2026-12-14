@@ -619,15 +619,15 @@ export class Notifier {
    */
   private async replyToSystem(run: RunFacts): Promise<void> {
     const reply = await this.db
-      .selectFrom('action_reply')
-      .innerJoin('launch_action', 'launch_action.config_id', 'action_reply.config_id')
+      .selectFrom('launch_reply')
+      .innerJoin('launch_config', 'launch_config.id', 'launch_reply.config_id')
       .select([
-        'action_reply.system',
-        'action_reply.object',
-        'launch_action.title',
-        'launch_action.reply_json',
+        'launch_reply.system',
+        'launch_reply.object',
+        'launch_config.form_title as title',
+        'launch_config.form_reply_json as reply_json',
       ])
-      .where('action_reply.run_id', '=', run.id)
+      .where('launch_reply.run_id', '=', run.id)
       .executeTakeFirst();
     if (!reply?.reply_json) return;
     const settings = JSON.parse(reply.reply_json) as ActionReply;

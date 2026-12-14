@@ -20,7 +20,54 @@ import type {
 import { ACTION_SYSTEMS } from './types';
 
 type Db = Kysely<Schema>;
-type Row = Schema['launch_action'];
+
+/**
+ * AFS-401 (ADR-0042): an action is its launch configuration's launch form: the `form_*` columns
+ * of `launch_config`, read here by the names its own row had. `form_title` null: it has none.
+ */
+const FORM = [
+  'launch_config.id as config_id',
+  'launch_config.form_title as title',
+  'launch_config.form_summary as summary',
+  'launch_config.form_asked_json as asked_json',
+  'launch_config.form_mode as mode',
+  'launch_config.form_confirm as confirm',
+  'launch_config.form_enabled as enabled',
+  'launch_config.form_run_on_open as run_on_open',
+  'launch_config.form_reply_json as reply_json',
+  'launch_config.form_owner_id as owner_id',
+  'launch_config.form_owner_login as owner_login',
+  'launch_config.form_updated_at as updated_at',
+] as const;
+interface Row {
+  config_id: string;
+  title: string | null;
+  summary: string | null;
+  asked_json: string | null;
+  mode: string | null;
+  confirm: number;
+  enabled: number;
+  run_on_open: number;
+  reply_json: string | null;
+  owner_id: string | null;
+  owner_login: string | null;
+  updated_at: string | null;
+}
+/** What a configuration without a launch form has in those columns. */
+const NO_FORM = {
+  form_title: null,
+  form_summary: null,
+  form_asked_json: null,
+  form_mode: null,
+  form_confirm: 0,
+  form_enabled: 0,
+  form_run_on_open: 0,
+  form_reply_json: null,
+  form_owner_id: null,
+  form_owner_login: null,
+  form_created_at: null,
+  form_updated_at: null,
+} as const;
 
 export class ActionError extends Error {
   constructor(
@@ -61,10 +108,10 @@ async function ownerNames(db: Db, ids: string[]): Promise<Map<string, string>> {
 function actionOf(row: Row, names: Map<string, string>): Action {
   return {
     id: row.config_id,
-    title: row.title,
-    summary: row.summary,
-    asked: JSON.parse(row.asked_json) as ActionInput[],
-    mode: row.mode as ActionMode,
+    title: row.title ?? '',
+    summary: row.summary ?? '',
+    asked: JSON.parse(row.asked_json ?? '[]') as ActionInput[],
+    mode: (row.mode ?? 'check') as ActionMode,
     confirm: row.confirm === 1,
     enabled: row.enabled === 1,
     runOnOpen: row.run_on_open === 1,
@@ -77,15 +124,16 @@ function actionOf(row: Row, names: Map<string, string>): Action {
           },
         }
       : {}),
-    updatedAt: row.updated_at,
+    updatedAt: row.updated_at ?? '',
   };
 }
 
 export async function getAction(db: Db, config: string): Promise<Action | undefined> {
   const row = await db
-    .selectFrom('launch_action')
-    .selectAll()
-    .where('config_id', '=', config)
+    .selectFrom('launch_config')
+    .select(FORM)
+    .where('id', '=', config)
+    .where('form_title', 'is not', null)
     .executeTakeFirst();
   if (!row) return undefined;
   return actionOf(row, await ownerNames(db, row.owner_id ? [row.owner_id] : []));
@@ -100,11 +148,10 @@ export async function enabledActions(
   withOff = false,
 ): Promise<(Action & { place: ActionPlace })[]> {
   let query = db
-    .selectFrom('launch_action')
-    .innerJoin('launch_config', 'launch_config.id', 'launch_action.config_id')
+    .selectFrom('launch_config')
     .innerJoin('project', 'project.id', 'launch_config.project_id')
     .innerJoin('workspace', 'workspace.id', 'project.workspace_id')
-    .selectAll('launch_action')
+    .select(FORM)
     .select([
       'launch_config.name as config_name',
       'launch_config.flow_file',
@@ -114,8 +161,9 @@ export async function enabledActions(
       'workspace.key as workspace_key',
       'workspace.name as workspace_name',
     ])
-    .orderBy('launch_action.title');
-  if (!withOff) query = query.where('launch_action.enabled', '=', 1);
+    .where('launch_config.form_title', 'is not', null)
+    .orderBy('launch_config.form_title');
+  if (!withOff) query = query.where('launch_config.form_enabled', '=', 1);
   const rows = await query.execute();
   const names = await ownerNames(db, [
     ...new Set(rows.map((r) => r.owner_id).filter((id): id is string => !!id)),
@@ -296,45 +344,45 @@ export async function setAction(
   by: { id: string; login: string },
 ): Promise<Action> {
   const at = now();
-  const columns = {
-    title: settings.title,
-    summary: settings.summary,
-    asked_json: JSON.stringify(settings.asked),
-    mode: settings.mode,
-    confirm: settings.confirm ? 1 : 0,
-    enabled: settings.enabled ? 1 : 0,
-    run_on_open: settings.runOnOpen ? 1 : 0,
-    reply_json: settings.reply ? JSON.stringify(settings.reply) : null,
-    owner_id: by.id,
-    owner_login: by.login,
-    updated_at: at,
-  };
   const had = await db
-    .selectFrom('launch_action')
-    .select('config_id')
-    .where('config_id', '=', config)
+    .selectFrom('launch_config')
+    .select('form_title')
+    .where('id', '=', config)
     .executeTakeFirst();
-  if (had)
-    await db.updateTable('launch_action').set(columns).where('config_id', '=', config).execute();
-  else
-    await db
-      .insertInto('launch_action')
-      .values({ config_id: config, ...columns, created_at: at })
-      .execute();
+  await db
+    .updateTable('launch_config')
+    .set({
+      form_title: settings.title,
+      form_summary: settings.summary,
+      form_asked_json: JSON.stringify(settings.asked),
+      form_mode: settings.mode,
+      form_confirm: settings.confirm ? 1 : 0,
+      form_enabled: settings.enabled ? 1 : 0,
+      form_run_on_open: settings.runOnOpen ? 1 : 0,
+      form_reply_json: settings.reply ? JSON.stringify(settings.reply) : null,
+      form_owner_id: by.id,
+      form_owner_login: by.login,
+      form_updated_at: at,
+      ...(had?.form_title == null ? { form_created_at: at } : {}),
+    })
+    .where('id', '=', config)
+    .execute();
   return (await getAction(db, config)) as Action;
 }
 
 /** Removes an action and who may run it; the configuration stays. False: it was none. */
 export async function removeAction(db: Db, config: string): Promise<boolean> {
   return db.transaction().execute(async (trx) => {
-    await trx.deleteFrom('action_grant').where('config_id', '=', config).execute();
+    await trx.deleteFrom('launch_grant').where('config_id', '=', config).execute();
     // AFS-176: its signed links stop with it.
-    await trx.deleteFrom('action_token').where('config_id', '=', config).execute();
-    const done = await trx
-      .deleteFrom('launch_action')
-      .where('config_id', '=', config)
+    await trx.deleteFrom('launch_token').where('config_id', '=', config).execute();
+    const had = await trx
+      .selectFrom('launch_config')
+      .select('form_title')
+      .where('id', '=', config)
       .executeTakeFirst();
-    return Number(done.numDeletedRows) > 0;
+    await trx.updateTable('launch_config').set(NO_FORM).where('id', '=', config).execute();
+    return had?.form_title != null;
   });
 }
 
@@ -342,34 +390,34 @@ export async function removeAction(db: Db, config: string): Promise<boolean> {
 
 async function grantRows(db: Db, where: { config?: string; configs?: string[] }) {
   let query = db
-    .selectFrom('action_grant')
+    .selectFrom('launch_grant')
     .leftJoin('user_account', (j) =>
       j
-        .onRef('user_account.id', '=', 'action_grant.principal_id')
-        .on('action_grant.principal_type', '=', 'user'),
+        .onRef('user_account.id', '=', 'launch_grant.principal_id')
+        .on('launch_grant.principal_type', '=', 'user'),
     )
     .leftJoin('user_group', (j) =>
       j
-        .onRef('user_group.id', '=', 'action_grant.principal_id')
-        .on('action_grant.principal_type', '=', 'group'),
+        .onRef('user_group.id', '=', 'launch_grant.principal_id')
+        .on('launch_grant.principal_type', '=', 'group'),
     )
     .select([
-      'action_grant.id',
-      'action_grant.config_id',
-      'action_grant.principal_type',
-      'action_grant.principal_id',
-      'action_grant.created_at',
-      'action_grant.created_by',
+      'launch_grant.id',
+      'launch_grant.config_id',
+      'launch_grant.principal_type',
+      'launch_grant.principal_id',
+      'launch_grant.created_at',
+      'launch_grant.created_by',
       'user_account.login',
       'user_account.name as person',
       'user_group.name as group_name',
     ])
-    .orderBy('action_grant.created_at')
-    .orderBy('action_grant.id');
-  if (where.config) query = query.where('action_grant.config_id', '=', where.config);
+    .orderBy('launch_grant.created_at')
+    .orderBy('launch_grant.id');
+  if (where.config) query = query.where('launch_grant.config_id', '=', where.config);
   if (where.configs) {
     if (!where.configs.length) return [];
-    query = query.where('action_grant.config_id', 'in', where.configs);
+    query = query.where('launch_grant.config_id', 'in', where.configs);
   }
   return query.execute();
 }
@@ -396,15 +444,16 @@ export async function workspaceActionGrants(
   workspace: string,
 ): Promise<WorkspaceActionGrant[]> {
   const actions = await db
-    .selectFrom('launch_action')
-    .innerJoin('launch_config', 'launch_config.id', 'launch_action.config_id')
+    .selectFrom('launch_config')
     .innerJoin('project', 'project.id', 'launch_config.project_id')
     .select([
-      'launch_action.config_id',
-      'launch_action.title',
+      'launch_config.id as config_id',
+      'launch_config.form_title as title',
       'project.id as project_id',
       'project.key as project_key',
     ])
+    .where('launch_config.form_title', 'is not', null)
+    .$narrowType<{ title: string }>()
     .where('project.workspace_id', '=', workspace)
     .execute();
   const byConfig = new Map(actions.map((a) => [a.config_id, a]));
@@ -444,10 +493,10 @@ export async function workspacePeople(
     .where('workspace_id', '=', workspace)
     .execute();
   const actions = await db
-    .selectFrom('action_grant')
-    .innerJoin('launch_config', 'launch_config.id', 'action_grant.config_id')
+    .selectFrom('launch_grant')
+    .innerJoin('launch_config', 'launch_config.id', 'launch_grant.config_id')
     .innerJoin('project', 'project.id', 'launch_config.project_id')
-    .select(['action_grant.principal_type', 'action_grant.principal_id'])
+    .select(['launch_grant.principal_type', 'launch_grant.principal_id'])
     .where('project.workspace_id', '=', workspace)
     .execute();
   const rows = [...access, ...actions];
@@ -494,21 +543,22 @@ export async function workspacePeople(
  */
 export async function workspaceActions(db: Db, workspace: string): Promise<WorkspaceAction[]> {
   const actions = await db
-    .selectFrom('launch_action')
-    .innerJoin('launch_config', 'launch_config.id', 'launch_action.config_id')
+    .selectFrom('launch_config')
     .innerJoin('project', 'project.id', 'launch_config.project_id')
     .select([
-      'launch_action.config_id',
-      'launch_action.title',
-      'launch_action.enabled',
+      'launch_config.id as config_id',
+      'launch_config.form_title as title',
+      'launch_config.form_enabled as enabled',
       'launch_config.name as config_name',
       'launch_config.flow_file',
       'project.id as project_id',
       'project.key as project_key',
       'project.name as project_name',
     ])
+    .where('launch_config.form_title', 'is not', null)
+    .$narrowType<{ title: string }>()
     .where('project.workspace_id', '=', workspace)
-    .orderBy('launch_action.title')
+    .orderBy('launch_config.form_title')
     .execute();
   const grants = (await grantRows(db, { configs: actions.map((a) => a.config_id) })).map(grantOf);
   return actions.map((a) => ({
@@ -530,19 +580,20 @@ export async function groupActionGrants(db: Db, group: string): Promise<Workspac
   const mine = rows.filter((r) => r.principal_type === 'group' && r.principal_id === group);
   if (!mine.length) return [];
   const actions = await db
-    .selectFrom('launch_action')
-    .innerJoin('launch_config', 'launch_config.id', 'launch_action.config_id')
+    .selectFrom('launch_config')
     .innerJoin('project', 'project.id', 'launch_config.project_id')
     .innerJoin('workspace', 'workspace.id', 'project.workspace_id')
     .select([
-      'launch_action.config_id',
-      'launch_action.title',
+      'launch_config.id as config_id',
+      'launch_config.form_title as title',
       'project.id as project_id',
       'project.key as project_key',
       'workspace.key as workspace_key',
     ])
+    .where('launch_config.form_title', 'is not', null)
+    .$narrowType<{ title: string }>()
     .where(
-      'launch_action.config_id',
+      'launch_config.id',
       'in',
       mine.map((r) => r.config_id),
     )
@@ -618,7 +669,7 @@ export async function grantAction(
       input.user ? `No user ${input.user}` : `No group ${input.group}`,
     );
   const same = await db
-    .selectFrom('action_grant')
+    .selectFrom('launch_grant')
     .select('id')
     .where('config_id', '=', config)
     .where('principal_type', '=', type)
@@ -627,7 +678,7 @@ export async function grantAction(
   if (same) throw new ActionError('taken', 'They may run this action already');
   const id = randomUUID();
   await db
-    .insertInto('action_grant')
+    .insertInto('launch_grant')
     .values({
       id,
       config_id: config,
@@ -642,7 +693,7 @@ export async function grantAction(
 
 export async function ungrantAction(db: Db, config: string, id: string): Promise<boolean> {
   const done = await db
-    .deleteFrom('action_grant')
+    .deleteFrom('launch_grant')
     .where('id', '=', id)
     .where('config_id', '=', config)
     .executeTakeFirst();
@@ -657,7 +708,7 @@ export async function grantedActions(db: Db, user: string): Promise<Set<string>>
     .where('user_id', '=', user)
     .execute();
   const rows = await db
-    .selectFrom('action_grant')
+    .selectFrom('launch_grant')
     .select('config_id')
     .where((eb) =>
       eb.or([
@@ -924,7 +975,7 @@ const TOUCH_MS = 60_000;
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 export const looksLikeActionToken = (text: string) => /^afsl_[A-Za-z0-9_-]{43}$/.test(text);
 
-type TokenRow = Schema['action_token'];
+type TokenRow = Schema['launch_token'];
 const tokenOf = (row: TokenRow): ActionToken => ({
   id: row.id,
   name: row.name,
@@ -936,7 +987,7 @@ const tokenOf = (row: TokenRow): ActionToken => ({
 
 export async function actionTokens(db: Db, config: string): Promise<ActionToken[]> {
   const rows = await db
-    .selectFrom('action_token')
+    .selectFrom('launch_token')
     .selectAll()
     .where('config_id', '=', config)
     .orderBy('created_at')
@@ -954,7 +1005,7 @@ export async function createActionToken(
 ): Promise<{ token: string; info: ActionToken }> {
   const named = text(name, 'name', 100);
   const count = await db
-    .selectFrom('action_token')
+    .selectFrom('launch_token')
     .select((eb) => eb.fn.countAll().as('n'))
     .where('config_id', '=', config)
     .executeTakeFirstOrThrow();
@@ -972,13 +1023,13 @@ export async function createActionToken(
     created_at: now(),
     last_used_at: null,
   };
-  await db.insertInto('action_token').values(row).execute();
+  await db.insertInto('launch_token').values(row).execute();
   return { token, info: tokenOf(row) };
 }
 
 export async function revokeActionToken(db: Db, config: string, id: string): Promise<boolean> {
   const done = await db
-    .deleteFrom('action_token')
+    .deleteFrom('launch_token')
     .where('id', '=', id)
     .where('config_id', '=', config)
     .executeTakeFirst();
@@ -996,7 +1047,7 @@ export async function actionTokenOf(
 ): Promise<{ id: string; name: string; by: string } | undefined> {
   if (!looksLikeActionToken(token)) return undefined;
   const row = await db
-    .selectFrom('action_token')
+    .selectFrom('launch_token')
     .selectAll()
     .where('token_hash', '=', tokenHash(token))
     .executeTakeFirst();
@@ -1004,7 +1055,7 @@ export async function actionTokenOf(
   const at = new Date();
   if (!row.last_used_at || at.getTime() - Date.parse(row.last_used_at) > TOUCH_MS)
     await db
-      .updateTable('action_token')
+      .updateTable('launch_token')
       .set({ last_used_at: at.toISOString() })
       .where('id', '=', row.id)
       .execute();
@@ -1017,7 +1068,7 @@ export async function noteReply(
   reply: { run: string; config: string; system: string; object: string },
 ): Promise<void> {
   await db
-    .insertInto('action_reply')
+    .insertInto('launch_reply')
     .values({
       run_id: reply.run,
       config_id: reply.config,

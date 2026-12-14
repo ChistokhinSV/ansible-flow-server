@@ -700,13 +700,13 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const since = new Date(Date.now() - TWIN_MS).toISOString();
       const rows = await db
         .selectFrom('run')
-        .leftJoin('action_reply', 'action_reply.run_id', 'run.id')
+        .leftJoin('launch_reply', 'launch_reply.run_id', 'run.id')
         .select([
           'run.id',
           'run.number',
           'run.created_at',
           'run.inputs_shown_json',
-          'action_reply.object',
+          'launch_reply.object',
         ])
         .where('run.requested_by', '=', by)
         .where('run.config_id', '=', config)

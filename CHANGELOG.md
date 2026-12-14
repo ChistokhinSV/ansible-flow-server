@@ -60,6 +60,7 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- Upgrading changes the database: an action's settings are now kept with its launch configuration. Actions, who may run them, their links and signed links work as before. A backup taken before the upgrade restores on the new version; an older server cannot open the upgraded database.
 - The menu's search finds every page of the menu by its name (Inbox, Runs, Queue, Actions, Workers and the others), the workspace's pages with the workspace named, and the API's search answers them too.
 - The Inbox's **Launch again** names the project beside the workspace; the section of runs going says **Queued now** when they only wait; the runners tile says **whole server** when the page shows one workspace.
 - Deleting a person asks with their name and their login.

@@ -830,14 +830,10 @@ for (const [name, config] of databases) {
     it('a deleted configuration takes its action and grants with it', async () => {
       expect((await call('wanda', 'DELETE', `/api/v1/launch-configs/${gated}`)).status).toBe(204);
       expect(
-        await db()
-          .selectFrom('launch_action')
-          .select('config_id')
-          .where('config_id', '=', gated)
-          .execute(),
+        await db().selectFrom('launch_config').select('id').where('id', '=', gated).execute(),
       ).toEqual([]);
       expect(
-        await db().selectFrom('action_grant').select('id').where('config_id', '=', gated).execute(),
+        await db().selectFrom('launch_grant').select('id').where('config_id', '=', gated).execute(),
       ).toEqual([]);
       // AFS-206: the log says the action ended and who lost it, and why.
       const entries = await db()

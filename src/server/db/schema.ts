@@ -360,6 +360,26 @@ export interface LaunchConfigTable {
   require_scenarios: Generated<Flag>;
   created_at: IsoTime;
   updated_at: IsoTime;
+  /**
+   * AFS-401 (ADR-0042): its launch form, what was an action's row (AFS-175). `form_title` null:
+   * it has none. The inputs it asks ([{name, label, help?, choices?, group?, start?, max?}]) as
+   * JSON; the mode a run from the form has; 1: Run asks to confirm first; 0: turned off (its
+   * words and grants are kept); who set it last, whom its runners ask.
+   */
+  form_title: string | null;
+  form_summary: string | null;
+  form_asked_json: string | null;
+  form_mode: string | null;
+  form_confirm: Generated<Flag>;
+  form_enabled: Generated<Flag>;
+  /** AFS-176: 1: a link with every value runs as its page opens. */
+  form_run_on_open: Generated<Flag>;
+  /** AFS-176: where a run started from a link tells how it ended ({system, credential, when}). */
+  form_reply_json: string | null;
+  form_owner_id: string | null;
+  form_owner_login: string | null;
+  form_created_at: IsoTime | null;
+  form_updated_at: IsoTime | null;
 }
 
 /** A credential a launch configuration's runs get. */
@@ -470,30 +490,6 @@ export interface RunTable {
   contact_lost_at: string | null;
   lost_reason: string | null;
   late_report_json: string | null;
-}
-
-/** AFS-175: a launch configuration marked as an action: what its runners see and choose. */
-export interface LaunchActionTable {
-  config_id: string;
-  title: string;
-  summary: string;
-  /** The inputs it asks ([{name, label, help?, choices?}]), as JSON; the rest stay fixed. */
-  asked_json: string;
-  /** check or real: fixed by the action. */
-  mode: string;
-  /** 1: Run asks to confirm first. */
-  confirm: Flag;
-  /** 0: turned off (its words and grants are kept). */
-  enabled: Flag;
-  /** Who set it last: its owner, whom its runners ask. */
-  owner_id: string | null;
-  owner_login: string | null;
-  created_at: IsoTime;
-  updated_at: IsoTime;
-  /** AFS-176: 1: a link with every value runs as its page opens. */
-  run_on_open: Flag;
-  /** AFS-176: where a run started from a link tells how it ended ({system, credential, when}). */
-  reply_json: string | null;
 }
 
 /** AFS-175: "may run this action", given to a user or a group; nothing else of the workspace. */
@@ -987,10 +983,10 @@ export interface Schema {
   run: RunTable;
   launch_config: LaunchConfigTable;
   launch_config_credential: LaunchConfigCredentialTable;
-  launch_action: LaunchActionTable;
-  action_grant: ActionGrantTable;
-  action_token: ActionTokenTable;
-  action_reply: ActionReplyTable;
+  /** AFS-401: `launch_grant`, `launch_token` and `launch_reply` before 0052. */
+  launch_grant: ActionGrantTable;
+  launch_token: ActionTokenTable;
+  launch_reply: ActionReplyTable;
   credential: CredentialTable;
   git_push: GitPushTable;
   setting: SettingTable;

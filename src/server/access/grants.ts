@@ -425,45 +425,46 @@ async function actionGrantRows(
   of: { workspace: string } | { user: string; groups: string[] },
 ): Promise<ActionGrantRow[]> {
   let query = db
-    .selectFrom('action_grant')
-    .innerJoin('launch_action', 'launch_action.config_id', 'action_grant.config_id')
-    .innerJoin('launch_config', 'launch_config.id', 'action_grant.config_id')
+    .selectFrom('launch_grant')
+    .innerJoin('launch_config', 'launch_config.id', 'launch_grant.config_id')
     .innerJoin('project', 'project.id', 'launch_config.project_id')
     .leftJoin('user_account', (j) =>
       j
-        .onRef('user_account.id', '=', 'action_grant.principal_id')
-        .on('action_grant.principal_type', '=', 'user'),
+        .onRef('user_account.id', '=', 'launch_grant.principal_id')
+        .on('launch_grant.principal_type', '=', 'user'),
     )
     .leftJoin('user_group', (j) =>
       j
-        .onRef('user_group.id', '=', 'action_grant.principal_id')
-        .on('action_grant.principal_type', '=', 'group'),
+        .onRef('user_group.id', '=', 'launch_grant.principal_id')
+        .on('launch_grant.principal_type', '=', 'group'),
     )
     .select([
-      'action_grant.config_id',
-      'action_grant.principal_type',
-      'action_grant.principal_id',
-      'launch_action.title',
+      'launch_grant.config_id',
+      'launch_grant.principal_type',
+      'launch_grant.principal_id',
+      'launch_config.form_title as title',
       'project.key as project_key',
       'project.workspace_id',
       'user_account.login',
       'user_group.name as group_name',
     ])
-    .orderBy('launch_action.title');
+    .where('launch_config.form_title', 'is not', null)
+    .$narrowType<{ title: string }>()
+    .orderBy('launch_config.form_title');
   if ('workspace' in of) query = query.where('project.workspace_id', '=', of.workspace);
   else {
     const { user, groups } = of;
     query = query.where((eb) =>
       eb.or([
         eb.and([
-          eb('action_grant.principal_type', '=', 'user'),
-          eb('action_grant.principal_id', '=', user),
+          eb('launch_grant.principal_type', '=', 'user'),
+          eb('launch_grant.principal_id', '=', user),
         ]),
         ...(groups.length
           ? [
               eb.and([
-                eb('action_grant.principal_type', '=', 'group'),
-                eb('action_grant.principal_id', 'in', groups),
+                eb('launch_grant.principal_type', '=', 'group'),
+                eb('launch_grant.principal_id', 'in', groups),
               ]),
             ]
           : []),
