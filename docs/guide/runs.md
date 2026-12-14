@@ -107,6 +107,11 @@ Open a launch configuration's **Launch** tab (or click **Run** directly on a flo
   unknown hosts or empty limits), image, credentials, upcoming approvals and the last run. Under
   each input, a precedence note shows which steps read it and which `group_vars` / `host_vars`
   definitions it overrides.
+- **The inventory is read once**: opening the tab reads the inventory's groups and hosts in the
+  launch's image. The server keeps the answer for 10 minutes (for the same commit, inventory,
+  image and credentials), so opening the tab again, or typing targets it already read, starts no
+  container. Under the groups the form says when a kept answer was read; **Read the inventory
+  again** reads it now, for a host a dynamic source has just got. A new commit is always read.
 - Press **Launch check run** or **Launch real run** (`Ctrl+Enter` / `Cmd+Enter` from any field).
   Every question before a real run (here, **Run again ▾**, an action's **Run**) starts on **Cancel**,
   so a stray Enter does not start a real change. Use

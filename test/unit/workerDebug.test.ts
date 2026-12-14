@@ -506,7 +506,10 @@ describe("the launch dialog's inventory", () => {
       .set({ last_seen_at: new Date(Date.now() - 120_000).toISOString() })
       .where('id', '=', w.id)
       .execute();
-    const resort = await onB('POST', `/api/v1/launch-configs/${config}/facts`, {});
+    // AFS-402: asked to read again: what the worker said a moment ago is kept otherwise.
+    const kept = await onB('POST', `/api/v1/launch-configs/${config}/facts`, {});
+    expect(kept.json()).toMatchObject({ worker: 'dc-west-1', readAt: expect.any(String) });
+    const resort = await onB('POST', `/api/v1/launch-configs/${config}/facts`, { fresh: true });
     expect(resort.json().environment).toBe('the server');
     expect(local.length).toBe(2);
     await database.db

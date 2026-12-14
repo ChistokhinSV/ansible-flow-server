@@ -60,6 +60,7 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- Opening a launch configuration's **Launch** tab again no longer starts a container to read the same inventory: the server keeps the groups and hosts it read for 10 minutes, per commit, inventory, image and credentials. The form says when a kept answer was read, and **Read the inventory again** reads it now. A new commit is always read.
 - The menu's search finds every page of the menu by its name (Inbox, Runs, Queue, Actions, Workers and the others), the workspace's pages with the workspace named, and the API's search answers them too.
 - The Inbox's **Launch again** names the project beside the workspace; the section of runs going says **Queued now** when they only wait; the runners tile says **whole server** when the page shows one workspace.
 - Deleting a person asks with their name and their login.

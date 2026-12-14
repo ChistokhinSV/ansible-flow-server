@@ -1820,6 +1820,11 @@ export const ANSWERS = {
       inventory: str,
       field: str,
       groupsError: str,
+      readAt: {
+        ...time,
+        description:
+          'AFS-402: when the inventory said this, for an answer kept from an earlier ask',
+      },
       worker: { ...str, description: 'AFS-333: the remote worker that read it (none: the server)' },
     },
     'The hosts a launch would touch, read from its inventory',

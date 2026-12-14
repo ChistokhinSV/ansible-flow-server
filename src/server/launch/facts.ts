@@ -27,6 +27,8 @@ export interface FactsReply extends InventoryAnswer {
   commit: string;
   /** The input that does not read yet, when that is why there are no facts. */
   field?: string;
+  /** AFS-402: when the inventory said this, when the answer is one kept from an earlier ask. */
+  readAt?: string;
 }
 
 /** What a launch's inventory is read with. */
