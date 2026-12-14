@@ -603,6 +603,16 @@ export const api = {
    * AFS-149: `choices` keeps a side per clashing place; `answerConflicts` has clashes answered
    * (`conflicts`, nothing saved) rather than refused.
    */
+  /**
+   * AFS-403: the draft kept as a commit for a check run before it is saved: `id` is what a launch
+   * names as `dev`. Nothing reaches the branch.
+   */
+  draftCheck: (id: string, tab?: string) =>
+    call<{ id: string; commit: string; base: string; file: string; expiresAt: string }>(
+      'POST',
+      `/drafts/${encodeURIComponent(id)}/dev-bundle`,
+      tab ? { tab } : {},
+    ),
   saveDraft: (
     id: string,
     input: {

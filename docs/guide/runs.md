@@ -313,5 +313,8 @@ With `rw` on a workspace, **Check My Work on Server** in
 local work as a temporary Git bundle (kept `AFS_DEV_KEEP_HOURS`, `24` h, under a hidden ref never
 exposed on branches or pushed upstream) and runs it in **Check** mode only.
 
+**Check…** on a flow being edited in the pages does the same with the flow's draft, before it is
+saved ([Shared drafts](edit-flows.md#shared-drafts)): such a run is marked **draft**.
+
 The [API reference](/docs/api) lists every launch, run, SSE stream, step and relaunch call and who
 may make it (see also [REST API and agents](api-and-mcp.md)).

@@ -1,7 +1,7 @@
 // One flow on the designer's canvas, and editing its draft together (AFS-76). AFS-85: a slim line
 // over the canvas leads to the flow's launch configurations and its latest runs. AFS-265: a debug
 // run started from the canvas is debugged in place: the debug workbench opens around the canvas.
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { atLeast, flowLevel, useProjectAccess } from './access';
 import { AnsiText } from './ansi';
@@ -20,6 +20,7 @@ import { allFit, changeWords, subjectOf } from './draftWords';
 import { FlowFileActions, FlowFileMenu } from './flowFiles';
 import { MissingProject } from './help';
 import { FlowHistory, flowAt } from './history';
+import { launchAddress } from './launch';
 import { InsertFromLibrary, LibraryCopies } from './library';
 import { decidedOutcomes, quietEndOrigins } from './outputText';
 import { Link, navigate, useSearch } from './router';
@@ -1031,6 +1032,11 @@ export function FlowPage({
             {...(draftChanged !== undefined ? { changed: draftChanged } : {})}
             onDone={stopEditing}
             ended={draftOver}
+            checks={(configs.data ?? []).map((c) => ({
+              id: c.id,
+              name: c.name,
+              to: launchAddress(workspace, key, c.id),
+            }))}
             saveNow={saveNow}
             link={(c) => commitLink.current(c)}
             {...(outside
@@ -1522,8 +1528,11 @@ function DraftBar({
   saveNow,
   link,
   title,
+  checks,
 }: {
   draft: Draft;
+  /** AFS-403: the flow's launch configurations, each with its launch form's address. */
+  checks: { id: string; name: string; to: string }[];
   me: string;
   /** AFS-209: this person's name, for their chip. */
   myName: string;
@@ -1748,6 +1757,27 @@ function DraftBar({
     await api.leaveDraft(draft.id, tab).catch(() => undefined);
     finish();
   };
+  // AFS-403: the draft as it is now, kept for a check run: the launch forms that run it.
+  const [checkable, setCheckable] = useState<{ id: string; commit: string }>();
+  const check = async () => {
+    if (busy) return;
+    if (checks.length === 0) {
+      setHint(
+        'A check run needs a launch configuration of this flow (its inventory and environment): add one first.',
+      );
+      return;
+    }
+    setBusy(true);
+    setError(undefined);
+    try {
+      await sendTyping(frame());
+      setCheckable(await api.draftCheck(draft.id, tab));
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const newest = edits[0];
   const say = (e: Activity) => (
     <>
@@ -1845,6 +1875,29 @@ function DraftBar({
           <p>{branchWords}</p>
         </div>
       ) : null}
+      {checkable ? (
+        <div className="draft-popover" role="status" data-draft-check={checkable.commit}>
+          <p>
+            The draft as it is now is ready for a check run. Nothing is saved.{' '}
+            {checks.map((c, i) => (
+              <Fragment key={c.id}>
+                {i > 0 ? ' · ' : ''}
+                <a
+                  href={`${c.to}?draft=${encodeURIComponent(checkable.id)}&commit=${checkable.commit}`}
+                  target="_blank"
+                  rel="noopener"
+                >
+                  Check with {c.name}
+                </a>
+              </Fragment>
+            ))}{' '}
+            <span className="muted">(opens in a new tab)</span>{' '}
+            <button type="button" className="link" onClick={() => setCheckable(undefined)}>
+              Close
+            </button>
+          </p>
+        </div>
+      ) : null}
     </section>
   );
   const buttons = (
@@ -1863,6 +1916,14 @@ function DraftBar({
         onClick={() => saveNow.current()}
       >
         Save
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        title="Run the draft in check mode before saving it: nothing reaches the branch"
+        onClick={() => void check()}
+      >
+        Check…
       </button>
       <button type="button" disabled={busy} onClick={() => void leave()}>
         Stop editing

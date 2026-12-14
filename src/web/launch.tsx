@@ -1143,7 +1143,7 @@ export function LaunchConfigPage({
     async () => (project.data ? (await api.branches(project.data.id)).branches : []),
     [project.data?.id],
   );
-  const [mode, setMode] = useState<'check' | 'real' | undefined>();
+  const [modeChosen, setMode] = useState<'check' | 'real' | undefined>();
   const [ref, setRef] = useState('');
   const [commit, setCommit] = useState('');
   const [limit, setLimit] = useState<string | undefined>();
@@ -1170,8 +1170,19 @@ export function LaunchConfigPage({
         : [],
     [stepped, stepFlow?.[0], stepFlow?.[1]],
   );
+  // AFS-403: a flow's draft kept for a check run (the editor's Check…): the form is the draft's,
+  // the run its commit's, in check mode only. Nothing of it is on the branch.
+  const draftRun = useMemo(() => {
+    const q = new URLSearchParams(window.location.search);
+    const dev = q.get('draft') ?? '';
+    const commit = q.get('commit') ?? '';
+    return /^[A-Za-z0-9-]{1,64}$/.test(dev) && /^[0-9a-f]{7,40}$/.test(commit)
+      ? { dev, commit }
+      : undefined;
+  }, []);
+  const mode = draftRun ? ('check' as const) : modeChosen;
   /** The commit and branch the form was read at: what the inputs are of. */
-  const [at, setAt] = useState({ ref: '', commit: '' });
+  const [at, setAt] = useState({ ref: '', commit: draftRun?.commit ?? '' });
   // AFS-152: asked for once the configuration is there, so one not there is asked for once.
   const form = useLoad(
     async () =>
@@ -1398,8 +1409,13 @@ export function LaunchConfigPage({
   const mayDebug = mayManage || (atLeast(level, 'operator') && !!access?.operatorsDebug);
   const request = () => ({
     ...(mode ? { mode } : {}),
-    ...(ref.trim() ? { ref: ref.trim() } : {}),
-    ...(commit.trim() ? { commit: commit.trim() } : {}),
+    // AFS-403: a draft's run names its kept commit by its id, and no branch or commit.
+    ...(draftRun
+      ? { dev: draftRun.dev }
+      : {
+          ...(ref.trim() ? { ref: ref.trim() } : {}),
+          ...(commit.trim() ? { commit: commit.trim() } : {}),
+        }),
     ...(limit !== undefined ? { limit: limit.trim() } : {}),
     inputs: Object.fromEntries(
       Object.entries(texts).filter(([name]) => fields.some((f) => f.name === name)),
@@ -1758,6 +1774,13 @@ export function LaunchConfigPage({
                 aria-describedby={error ? 'launch-error' : undefined}
               >
                 {/* AFS-214: Change and run: filled from a run, and what differs. */}
+                {draftRun && (
+                  <p className="notice" role="status" data-draft-run>
+                    This runs the flow's <strong>draft</strong> as it was when you pressed Check,
+                    not what is saved: in check mode only, and nothing reaches the branch. Save the
+                    draft to run it for real.
+                  </p>
+                )}
                 {filledFrom && (
                   <p className="notice" role="status" data-filled-from>
                     {filledFrom}
@@ -1831,7 +1854,7 @@ export function LaunchConfigPage({
                             settle('ref');
                           }}
                           onBlur={reread}
-                          disabled={!mayManage}
+                          disabled={!mayManage || !!draftRun}
                           spellCheck={false}
                         />
                       )}
@@ -1855,7 +1878,7 @@ export function LaunchConfigPage({
                             settle('commit');
                           }}
                           onBlur={reread}
-                          disabled={!mayManage}
+                          disabled={!mayManage || !!draftRun}
                           pattern={COMMIT_PATTERN}
                           title={COMMIT_TITLE}
                           spellCheck={false}
@@ -1904,6 +1927,7 @@ export function LaunchConfigPage({
                             name="mode"
                             value={m}
                             checked={chosen === m}
+                            disabled={!!draftRun && m === 'real'}
                             onChange={() => setMode(m)}
                           />
                           <span className="mode-option-text">

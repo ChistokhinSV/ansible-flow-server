@@ -287,8 +287,15 @@ export function RunList({
                 {run.dev && (
                   <>
                     {' '}
-                    <span className="badge" title="A check run of someone's unpushed work">
-                      dev run
+                    <span
+                      className="badge"
+                      title={
+                        run.draft
+                          ? "A check run of a flow's draft, before it was saved"
+                          : "A check run of someone's unpushed work"
+                      }
+                    >
+                      {run.draft ? 'draft' : 'dev run'}
                     </span>
                   </>
                 )}
@@ -2126,8 +2133,15 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               <>
                 {/* AFS-362: read aloud, the badges are words of their own. */}
                 {' · '}
-                <span className="badge" title="Unpushed work sent from VS Code, run in check mode">
-                  dev run
+                <span
+                  className="badge"
+                  title={
+                    run.draft
+                      ? "A flow's draft, checked before it was saved: its commit is on no branch"
+                      : 'Unpushed work sent from VS Code, run in check mode'
+                  }
+                >
+                  {run.draft ? 'draft, not saved' : 'dev run'}
                 </span>
               </>
             )}
