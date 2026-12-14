@@ -274,7 +274,7 @@ const LIBRARY_SAVED = obj(
     ),
     linked: bool,
   },
-  { notLinked: str },
+  { notLinked: str, adopt: obj({ design: str, source: open(obj({})) }) },
   'The subflow saved to the library',
 );
 const SAVED_FILES = {

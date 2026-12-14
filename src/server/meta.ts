@@ -26,6 +26,8 @@ export const FEATURES = [
   'workspace-tokens',
   'mcp',
   'dev-runs',
+  // AFS-405: POST /api/v1/library/save, a subflow saved to a library by a client.
+  'library-save',
 ] as const;
 
 export interface ServerMeta {

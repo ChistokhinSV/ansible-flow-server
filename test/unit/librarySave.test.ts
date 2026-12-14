@@ -338,4 +338,100 @@ describe('save a subflow with the roles and files it needs', () => {
     expect(again.needs.map((n: { missing: boolean }) => n.missing)).toEqual([false, false]);
     expect(again.copy).toBeUndefined();
   });
+
+  // AFS-405: the same save from a client that edits the flow outside the server (VS Code).
+  describe('from a flow a client sends', () => {
+    const b64 = (text: string) => Buffer.from(text).toString('base64');
+    const sendFlow = (body: Record<string, unknown>, who = omar) =>
+      call(who, 'POST', '/api/v1/library/save', {
+        library: 'platform/patterns',
+        flow: FLOW,
+        file: NEEDS,
+        source: 'edge-repo',
+        node: id(3),
+        ...body,
+      });
+    const files = [
+      { path: 'roles/backup/tasks/main.yml', base64: b64('- ansible.builtin.debug:\n') },
+      { path: 'files/motd.txt', base64: b64('From the working copy\n') },
+      { path: 'secrets/vault.yml', base64: b64('not needed by any step\n') },
+    ];
+
+    it('the server says it takes them, and the preview says what to send', async () => {
+      const meta = (await call(omar, 'GET', '/api/v1/meta')).json();
+      expect(meta.features).toContain('library-save');
+      const preview = await sendFlow({ key: 'sent-banner', preview: true });
+      expect(preview.statusCode, preview.body).toBe(200);
+      expect(
+        preview.json().needs.map((n: { path: string; missing: boolean }) => [n.path, n.missing]),
+      ).toEqual([
+        ['backup', false],
+        ['files/motd.txt', false],
+      ]);
+      expect(preview.json().adopt).toBeUndefined();
+    });
+
+    it('saves with the files sent for what the library lacks, and nothing else', async () => {
+      // A library of its own, without the role and the file.
+      const fresh = (
+        await call(dana, 'POST', '/api/v1/workspaces/platform/projects', {
+          key: 'fresh',
+          name: 'Fresh',
+          sample: 'hello',
+        })
+      ).json();
+      await call(dana, 'PATCH', `/api/v1/projects/${fresh.id}`, { library: true });
+      const preview = (
+        await sendFlow({ library: 'platform/fresh', key: 'sent', preview: true, files })
+      ).json();
+      expect(preview.needs.map((n: { missing: boolean; files?: number }) => n.files)).toEqual([
+        1, 1,
+      ]);
+      expect(preview.copy).toMatchObject({ files: 2 });
+      const saved = await sendFlow({ library: 'platform/fresh', key: 'sent', copy: true, files });
+      expect(saved.statusCode, saved.body).toBe(201);
+      const answer = saved.json();
+      expect(answer.library).toMatchObject({ copied: 2, version: 1 });
+      expect(answer.linked).toBe(false);
+      expect(answer.library.from).toBe('afs://platform/fresh/flows/sent/sent.flow.yaml#set-banner');
+      expect(answer.adopt.design).toEqual(expect.any(String));
+      expect(answer.adopt.source.id).toBe(id(3));
+      const tree = await git.files(fresh.id, answer.library.commit);
+      expect(tree).toEqual(
+        expect.arrayContaining([
+          'flows/sent/sent.flow.yaml',
+          'roles/backup/tasks/main.yml',
+          'files/motd.txt',
+        ]),
+      );
+      expect(tree).not.toContain('secrets/vault.yml');
+      expect(
+        (await git.read(fresh.id, answer.library.commit, 'files/motd.txt'))?.toString('utf8'),
+      ).toBe('From the working copy\n');
+      const audit = await listAudit(database.db, { action: 'library.save' });
+      expect(audit.entries[0]?.detail).toMatchObject({
+        source: `edge-repo/${NEEDS}`,
+        client: true,
+        copied: 2,
+        linked: false,
+      });
+    });
+
+    it('refuses a path out of the repository, a flow that does not read, and who may not write', async () => {
+      const out = await sendFlow({
+        key: 'sent-out',
+        copy: true,
+        files: [{ path: '../outside.txt', base64: b64('x') }],
+      });
+      expect(out.statusCode).toBe(422);
+      expect(out.json().message).toMatch(/not a path in a repository/);
+      const broken = await sendFlow({ key: 'sent-broken', flow: 'nodes: [' });
+      expect(broken.statusCode).toBe(422);
+      const taken = await sendFlow({ library: 'platform/fresh', key: 'sent' });
+      expect(taken.statusCode).toBe(409);
+      expect(taken.json().taken).toMatchObject({ version: 1 });
+      const readOnly = await sendFlow({ key: 'sent-lina' }, lina);
+      expect(readOnly.statusCode).toBe(403);
+    });
+  });
 });
