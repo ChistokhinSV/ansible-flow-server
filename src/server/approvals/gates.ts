@@ -14,6 +14,7 @@ import type { RunApproval } from '@ansible-flow/core/protocol';
 import type { Kysely } from 'kysely';
 import type { Access } from '../access/grants';
 import type { Schema } from '../db/schema';
+import { SUMMARY_MAX } from '../runs/summaries';
 import type { CheckRunEvidence, Gate, GateStatus } from './types';
 
 export type { Gate, GateStatus };
@@ -48,6 +49,7 @@ const gateOf = (row: Row): Gate => {
     next?: Gate['next'];
     intent?: string;
     after?: string[];
+    summary?: string;
   };
   const hosts = waitingHosts(row.carried_json, row.node_key);
   return {
@@ -61,6 +63,7 @@ const gateOf = (row: Row): Gate => {
     notify: approval.notify ?? [],
     ...(approval.message ? { message: approval.message } : {}),
     ...(approval.intent ? { intent: approval.intent } : {}),
+    ...(approval.summary ? { summary: approval.summary } : {}),
     ...(row.decided_by ? { decidedBy: row.decided_by } : {}),
     ...(row.decided_at ? { decidedAt: row.decided_at } : {}),
     ...(row.comment ? { comment: row.comment } : {}),
@@ -85,6 +88,8 @@ export interface NewGate {
   intent?: string;
   /** AFS-271: the steps on the approved path, by title (`approvedPath`). */
   after?: string[];
+  /** AFS-395: what the flow rendered for the approvers (Markdown, HTML allowed), masked. */
+  summary?: string;
 }
 
 /** A run reached an approval: the gate waits. */
@@ -100,9 +105,12 @@ export async function openGate(db: Db, input: NewGate, now = new Date()): Promis
     carried_json: JSON.stringify(input.carried),
     deadline: input.deadline ? input.deadline.toISOString() : null,
     approval_json:
-      input.approval || input.next || input.intent || input.after?.length
+      input.approval || input.next || input.intent || input.after?.length || input.summary
         ? JSON.stringify({
             ...input.approval,
+            ...(input.summary?.trim()
+              ? { summary: input.summary.trim().slice(0, SUMMARY_MAX + 1) }
+              : {}),
             ...(input.next ? { next: input.next } : {}),
             ...(input.intent?.trim() ? { intent: input.intent.trim() } : {}),
             ...(input.after?.length ? { after: input.after } : {}),
@@ -265,6 +273,8 @@ export function approvalsOf(
       ...(g.decidedBy ? { by: g.decidedByName ?? g.decidedBy } : {}),
       ...(g.decidedAt ? { at: g.decidedAt } : {}),
       ...(g.comment ? { comment: g.comment } : {}),
+      // AFS-395: for the step's Run tab on a canvas that shows it (not this server's pages).
+      ...(g.summary ? ({ summary: g.summary } as object) : {}),
       ...(g.status === 'waiting' && mayDecide?.(g) ? { mayDecide: true } : {}),
     };
   }

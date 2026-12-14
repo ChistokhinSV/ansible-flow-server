@@ -1,0 +1,54 @@
+// AFS-395: what an approval or an end of a flow tells the person: a template the flow's playbook
+// renders once and records in its stats (`afd_summaries`: node id -> Markdown, HTML allowed). The
+// text holds values of the run, so it is masked like the run's output before it is kept, and the
+// pages sanitise it before they show it.
+
+/** How long one rendered summary may be; a longer one is cut there (the designer's limit). */
+export const SUMMARY_MAX = 20_000;
+
+/**
+ * The summaries in a playbook's stats (the `custom` data of its `stats` event, which a segment
+ * carries to the next one). Text only: a value Ansible read as data is given as its JSON, a blank
+ * one is left out. A designer that renders none gives none.
+ */
+export function recordedSummaries(custom: unknown): Record<string, string> {
+  const said = (custom as { afd_summaries?: unknown } | null | undefined)?.afd_summaries;
+  const out: Record<string, string> = {};
+  if (!said || typeof said !== 'object' || Array.isArray(said)) return out;
+  for (const [node, value] of Object.entries(said)) {
+    const text = (typeof value === 'string' ? value : (JSON.stringify(value) ?? '')).trim();
+    if (text) out[node] = text.length > SUMMARY_MAX ? `${text.slice(0, SUMMARY_MAX)}…` : text;
+  }
+  return out;
+}
+
+/** A run view with its summaries masked (`mask` replaces every secret value of the run). */
+export function maskSummaries<V extends { summary?: unknown } | undefined>(
+  view: V,
+  mask: (text: string) => string,
+): V {
+  const summary = view?.summary as { summaries?: Record<string, unknown> } | undefined;
+  if (!view || !summary?.summaries) return view;
+  const summaries = Object.fromEntries(
+    Object.entries(summary.summaries).map(([node, text]) => [node, mask(String(text))]),
+  );
+  return { ...view, summary: { ...summary, summaries } };
+}
+
+/**
+ * A summary for where no HTML is shown (a mail, a chat message, an agent's answer): its tags
+ * taken out, its Markdown left as written (it reads as text), blank lines once, cut at `max`.
+ */
+export function summaryPlain(text: string, max = 2000): string {
+  const plain = text
+    .replace(/<(br|\/p|\/div|\/li|\/tr|\/h[1-6])\s*\/?>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return plain.length > max ? `${plain.slice(0, max)}…` : plain;
+}

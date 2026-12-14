@@ -160,7 +160,8 @@ were shown. The MCP tool `run_status` says why a queued run waits
 | `lost`                             | Worker stopped answering: requeued up to `3` tries if not yet started; marked `lost` and **never restarted on its own** once started |
 
 - **Workbench**: the **canvas** updates live as hosts move along wires; **Details** (`Ctrl+B`) lists
-  approvals, hosts (problem hosts first), flow outputs and what ran (including `skippedTargets` not
+  approvals, the [summary](approvals.md#the-summary-a-flow-computes) an end of the flow computed,
+  hosts (problem hosts first), flow outputs and what ran (including `skippedTargets` not
   present in the inventory); the bottom panel (`Ctrl+J`) streams **Terminal** output (secrets
   masked) and **Problems**. The Terminal follows the end of the output until you scroll up, and
   follows again once you scroll back to the end. A failed run opened after it ended shows

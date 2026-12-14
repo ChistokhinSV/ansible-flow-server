@@ -34,6 +34,7 @@ import { Link, navigate, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
 import { RunStepBar, waitedFor } from './stepBar';
+import { EndSummaries } from './summaryText';
 import { RunsTabs, RunWhereFacts } from './targets';
 import type { ThemeChoice } from './theme';
 import {
@@ -1867,6 +1868,11 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               : {})}
         />
       )}
+      {/* AFS-395: what the flow's end said, before how each host went. */}
+      <EndSummaries
+        summaries={(view?.summary as { summaries?: Record<string, string> } | undefined)?.summaries}
+        approvals={view?.approvals}
+      />
       {/* AFS-213: one plain line per host once the run ended; the step-by-step list while it goes. */}
       {outcomes?.hosts.length ? (
         <HostOutcomes

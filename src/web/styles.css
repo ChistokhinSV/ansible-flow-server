@@ -1037,6 +1037,51 @@ textarea {
   font-style: italic;
 }
 
+/* AFS-395: a summary the flow rendered: its own Markdown or HTML, kept inside its box (a wide
+   table scrolls there, never the page). */
+.summary-text {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--line);
+  background: var(--bg);
+}
+.summary-text > :first-child {
+  margin-top: 0;
+}
+.summary-text > :last-child {
+  margin-bottom: 0;
+}
+.summary-text p,
+.summary-text ul,
+.summary-text ol,
+.summary-text pre,
+.summary-text table {
+  margin: 0 0 0.5rem;
+}
+.summary-text h1,
+.summary-text h2,
+.summary-text h3,
+.summary-text h4,
+.summary-text h5,
+.summary-text h6 {
+  margin: 0.5rem 0 0.35rem;
+  font-size: 1rem;
+}
+.summary-text table {
+  border-collapse: collapse;
+}
+.summary-text th,
+.summary-text td {
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.run-summary .summary-text + .summary-text {
+  margin-top: 0.75rem;
+}
+
 /* The server certificate page (AFS-54): PEM text, and a fingerprint that wraps. */
 textarea.mono {
   font-family: var(--mono);
