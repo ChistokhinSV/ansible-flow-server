@@ -50,7 +50,7 @@ export function registerAccess(app: FastifyInstance, deps: { db: Kysely<Schema> 
             // A user by id or login, or a group by id or name.
             user: text(64),
             group: text(200),
-            level: { type: 'string', enum: ['ro', 'operator', 'rw', 'approve'] },
+            level: { type: 'string', enum: ['ro', 'operator', 'rw', 'approve', 'manage'] },
             // For a grant on one flow: its project (id) and its file.
             project: text(64),
             flow: text(500),

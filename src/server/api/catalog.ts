@@ -27,6 +27,8 @@ export type Who =
   | 'rw'
   | 'ro on the workspace'
   | 'rw on the workspace'
+  // AFS-397: the workspace's managers (a Manage grant on it) and administrators.
+  | 'manage on the workspace'
   // AFS-175: an action's grant, operator on its flow, or an administrator; the route checks it
   // (ADR-0036: the access levels do not know action grants).
   | 'may run the action'
@@ -1962,6 +1964,17 @@ export const ROUTES: Record<string, RouteDoc> = {
  * (workspaces, projects, flows, runs) are narrowed by their handlers.
  */
 const NEEDS: Record<string, Who> = {
+  // AFS-397: a workspace's projects and credentials are its managers' to add, change and delete.
+  'POST /api/v1/workspaces/:id/projects': 'manage on the workspace',
+  'POST /api/v1/workspaces/:id/projects/check': 'manage on the workspace',
+  'PATCH /api/v1/projects/:id': 'manage on the workspace',
+  'DELETE /api/v1/projects/:id': 'manage on the workspace',
+  'POST /api/v1/projects/:id/host-key/forget': 'manage on the workspace',
+  'POST /api/v1/projects/:id/hook': 'manage on the workspace',
+  'DELETE /api/v1/projects/:id/hook': 'manage on the workspace',
+  'POST /api/v1/workspaces/:id/credentials': 'manage on the workspace',
+  'PATCH /api/v1/credentials/:id': 'manage on the workspace',
+  'DELETE /api/v1/credentials/:id': 'manage on the workspace',
   'GET /api/v1/workspaces/:id': 'can see',
   'GET /api/v1/workspaces/:id/projects': 'can see',
   'GET /api/v1/projects/:id': 'can see',
@@ -2607,6 +2620,21 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
     const key = `${request.method} ${route}`;
     const doc = ROUTES[key];
     if (!doc) return;
+    if (doc.who === 'manage on the workspace') {
+      // AFS-397: these routes were the administrators' alone, and their handlers no longer ask
+      // for one: nobody passes here without Manage on the workspace reached. What is not there
+      // is not found for who is not an administrator, whatever the handler would say.
+      const access = await accessOf(deps.db, request);
+      if (!access || access.admin) return;
+      const target = await targetOf(deps.db, doc.reach, request);
+      if (target && access.manages(target.workspace)) return;
+      if (!target || !access.sees(target.workspace, target.project))
+        return reply.code(404).send({ error: 'not_found', message: missingOf(doc.reach) });
+      return reply.code(403).send({
+        error: 'forbidden',
+        message: 'This needs Manage on the workspace, or an administrator',
+      });
+    }
     const level = LEVEL_OF[doc.who];
     if (!level) return;
     const target = await targetOf(deps.db, doc.reach, request, FLOW_QUERY[key]);

@@ -340,6 +340,8 @@ export interface ProjectAccess {
   admin: boolean;
   workspace: Level | null;
   approve: boolean;
+  /** AFS-397: may change and delete the project, and the workspace's credentials. */
+  manage?: boolean;
   flows: Record<string, Level | null>;
   /**
    * AFS-206: their grants here are on some flows only (no level on the workspace): the pages show
@@ -358,6 +360,8 @@ export interface WhoCan {
   service: boolean;
   workspace: Level | null;
   approve: boolean;
+  /** AFS-397: manages the workspace's projects and credentials. */
+  manage?: boolean;
   flows: { project: string; projectId: string; file: string; level: Level | null }[];
   /** AFS-206: the actions an action grant lets them run. */
   actions: ReachedAction[];
@@ -421,7 +425,7 @@ export const api = {
   workspaces: () => call<Workspace[]>('GET', '/workspaces'),
   /** AFS-32: with the caller's own level on it. */
   workspace: (key: string) =>
-    call<Workspace & { level?: Level | 'admin' | null }>(
+    call<Workspace & { level?: Level | 'admin' | null; manage?: boolean }>(
       'GET',
       `/workspaces/${encodeURIComponent(key)}`,
     ),

@@ -187,6 +187,7 @@ function MyAccessPanel() {
                       level: f.level,
                     })),
                     approve: w.approve,
+                    ...(w.manage ? { manage: true } : {}),
                     actions: (w.actions ?? []).map((a) => a.title),
                   })}
                 </p>

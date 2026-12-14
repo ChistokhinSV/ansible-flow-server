@@ -260,8 +260,46 @@ describe('before anyone is signed in', () => {
     // AFS-192: no Add project here, and who adds one is said.
     expect(screen.queryByRole('button', { name: 'Add project' })).toBeNull();
     expect(
-      await screen.findByText(/Projects are added by administrators of the server/),
+      await screen.findByText(
+        /Projects are added by who has Manage on the workspace, and by administrators/,
+      ),
     ).toBeTruthy();
+  });
+
+  it('AFS-397: who has Manage on the workspace adds projects and credentials there', async () => {
+    const fetch = vi.fn(async (url: string) => {
+      const path = url.replace('/api/v1', '');
+      const body =
+        path === '/session'
+          ? { id: 'u2', login: 'omar', name: 'Omar Haddad', admin: false, groups: [] }
+          : path === '/workspaces/network'
+            ? {
+                id: 'w1',
+                key: 'network',
+                name: 'Network team',
+                projects: 0,
+                level: 'rw',
+                manage: true,
+              }
+            : path === '/workspaces'
+              ? [{ id: 'w1', key: 'network', name: 'Network team', projects: 0 }]
+              : [];
+      return { ok: true, status: 200, json: async () => body } as Response;
+    });
+    vi.stubGlobal('fetch', fetch);
+    window.history.replaceState(null, '', '/w/network');
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Network team' });
+    expect(await screen.findByRole('button', { name: 'Add project' })).toBeTruthy();
+    expect(screen.queryByText(/Projects are added by/)).toBeNull();
+    cleanup();
+    window.history.replaceState(null, '', '/w/network/-/credentials');
+    render(<App />);
+    expect(await screen.findByRole('button', { name: 'Add credential' })).toBeTruthy();
+    // The secret providers are an administrator's: a manager's form does not ask for them.
+    fireEvent.click(screen.getByRole('button', { name: 'Add credential' }));
+    await screen.findByLabelText('Kind');
+    expect(fetch.mock.calls.some(([u]) => String(u).includes('secret-providers'))).toBe(false);
   });
 
   it('says so when the server does not answer, and tries again when asked', async () => {

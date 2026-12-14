@@ -9,8 +9,9 @@ is a Git repository containing flows (`*.flow.yaml`), playbooks, roles and inven
 
 ## Hosted vs mirrored projects
 
-Administrators create workspaces (**All workspaces › Add workspace**) and projects (**Build ›
-Projects › Add project**):
+Administrators create workspaces (**All workspaces › Add workspace**). Projects (**Build ›
+Projects › Add project**) are created, changed and deleted by administrators and by people with
+[**Manage**](people-and-sign-in.md) on the workspace:
 
 - **Server-hosted repository** (no external URL): the server stores and serves the Git repository.
 - **Mirrored external repository** (`https://…`, `ssh://…` or `git@host:path`; URLs containing

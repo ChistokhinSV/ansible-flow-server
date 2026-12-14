@@ -15,6 +15,7 @@ import { type LibrarySubflow, libraryFindings, usesLibrary } from '@ansible-flow
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { type Access, accessOf, atLeast } from '../access/grants';
+import { manager } from '../access/manager';
 import { administrator, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
 import type { Schema } from '../db/schema';
@@ -197,6 +198,8 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       ...ws,
       projects: await seenCount(access, ws),
       level: me.admin ? 'admin' : (access?.onWorkspace(ws.id) ?? null),
+      // AFS-397: may add, change and delete its projects and credentials.
+      ...(access?.manages(ws.id) ? { manage: true } : {}),
     };
   });
 
@@ -292,7 +295,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       },
     },
     answering(async (request, reply) => {
-      const me = administrator(request, reply);
+      const me = await manager(db, request, reply, { workspace: request.params.id });
       if (!me) return reply;
       const workspace = await getWorkspace(db, request.params.id);
       if (!workspace) return reply.code(404).send(NO_WORKSPACE);
@@ -349,7 +352,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       },
     },
     answering(async (request, reply) => {
-      const me = administrator(request, reply);
+      const me = await manager(db, request, reply, { workspace: request.params.id });
       if (!me) return reply;
       const workspace = await getWorkspace(db, request.params.id);
       if (!workspace) return reply.code(404).send(NO_WORKSPACE);
@@ -419,8 +422,15 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       },
     },
     answering(async (request, reply) => {
-      const me = administrator(request, reply);
+      const me = await manager(db, request, reply, { project: request.params.id });
       if (!me) return reply;
+      // AFS-397: the flow library is the server's: a workspace's manager changes the project,
+      // not whether it is offered as a library.
+      if (request.body.library !== undefined && !me.admin)
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'Only an administrator makes a project a library',
+        });
       const changed = await updateProject(db, request.params.id, request.body, deps.allowLocal);
       request.log.info({ by: me.login, project: changed.key }, 'Project changed');
       // A new source or branch is looked at right away.
@@ -436,7 +446,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
     '/api/v1/projects/:id',
     { schema: ID },
     answering(async (request, reply) => {
-      const me = administrator(request, reply);
+      const me = await manager(db, request, reply, { project: request.params.id });
       if (!me) return reply;
       const project = await getProject(db, request.params.id);
       if (!project) return reply.code(404).send(NO_PROJECT);
@@ -522,7 +532,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
     '/api/v1/projects/:id/host-key/forget',
     { schema: ID },
     answering(async (request, reply) => {
-      const me = administrator(request, reply);
+      const me = await manager(db, request, reply, { project: request.params.id });
       if (!me) return reply;
       const project = await getProject(db, request.params.id);
       if (!project) return reply.code(404).send(NO_PROJECT);
@@ -906,6 +916,8 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       admin: access.admin,
       workspace: access.onWorkspace(project.workspace) ?? null,
       approve: access.approves(project.workspace),
+      // AFS-397: may change and delete the project, and the workspace's credentials.
+      ...(access.manages(project.workspace) ? { manage: true } : {}),
       // AFS-206: someone with grants on some flows only learns of those flows, not the others'
       // files; `flowOnly` tells the pages to show them only those flows and their runs.
       flows: Object.fromEntries(
@@ -927,7 +939,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
     '/api/v1/projects/:id/hook',
     { schema: ID },
     answering(async (request, reply) => {
-      const me = administrator(request, reply);
+      const me = await manager(db, request, reply, { project: request.params.id });
       if (!me) return reply;
       const token = await newHookToken(db, request.params.id, deps.masterKey);
       request.log.info({ by: me.login, project: request.params.id }, 'Push hook set up');
@@ -943,7 +955,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
   );
 
   app.delete<WithId>('/api/v1/projects/:id/hook', { schema: ID }, async (request, reply) => {
-    if (!administrator(request, reply)) return reply;
+    if (!(await manager(db, request, reply, { project: request.params.id }))) return reply;
     await removeHookToken(db, request.params.id);
     return reply.code(204).send();
   });
