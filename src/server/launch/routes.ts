@@ -124,6 +124,9 @@ const REQUEST = {
     commit: text(40, 7),
     // AFS-26: a dev bundle's id: its commit runs, in check mode only.
     dev: text(64, 1),
+    // AFS-396: with `dev`: the environment (id) and the inventory (a path) the dev run uses.
+    environment: text(64, 1),
+    inventory: text(500, 1),
     limit: text(500),
     // AFS-177: run step by step: {every: true} pauses before each step, points at those steps.
     step: STEP_SCHEMA,
@@ -504,6 +507,14 @@ export function registerLaunch(
     given: LaunchRequest,
   ): Promise<LaunchRequest | Refusal> => {
     const asked = asTexts(given);
+    if (!asked.dev && (asked.environment || asked.inventory))
+      return {
+        status: 400,
+        error: 'invalid',
+        message:
+          "Only a dev run names an environment or an inventory: other runs take the configuration's",
+        field: asked.environment ? 'environment' : 'inventory',
+      };
     if (!asked.dev) return asked;
     const bundle = await getDevBundle(deps.db, asked.dev);
     if (!bundle || bundle.project !== projectId)

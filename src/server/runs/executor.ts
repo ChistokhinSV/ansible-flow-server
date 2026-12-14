@@ -418,6 +418,11 @@ export class Executor implements Stepper {
     return this.catalogs.get(image ?? this.serverImage);
   }
 
+  /** AFS-396: the docs an image's catalog was built from. */
+  catalogDocs(image: string): { name: string; version: string; path: string }[] | undefined {
+    return this.catalogs.docs(image);
+  }
+
   /** AFS-76: Rebuild in the designer: a catalog that failed is tried again. */
   retryCatalog(image?: string): void {
     this.catalogs.retry(image ?? this.serverImage);

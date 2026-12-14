@@ -313,5 +313,9 @@ With `rw` on a workspace, **Check My Work on Server** in
 local work as a temporary Git bundle (kept `AFS_DEV_KEEP_HOURS`, `24` h, under a hidden ref never
 exposed on branches or pushed upstream) and runs it in **Check** mode only.
 
+A dev run can name the environment and the inventory it runs in, in place of the launch
+configuration's: an environment of the project's workspace, and an inventory file of the uploaded
+work. Runs of the branch always take the configuration's.
+
 The [API reference](/docs/api) lists every launch, run, SSE stream, step and relaunch call and who
 may make it (see also [REST API and agents](api-and-mcp.md)).

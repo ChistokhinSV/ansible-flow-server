@@ -3,7 +3,7 @@
 // designer's own index is built from them (in a worker, beside the main thread). One index per
 // image, kept in the data folder: built once, then opened.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -91,6 +91,29 @@ export class ModuleCatalogs {
       this.building.set(image, job);
     }
     return { state: 'loading', image };
+  }
+
+  /**
+   * AFS-396: the docs each indexed collection was read from, for a designer that builds the same
+   * index on another machine. Undefined until the image's index is ready.
+   */
+  docs(image: string): { name: string; version: string; path: string }[] | undefined {
+    const index = this.ready.get(image);
+    if (!index) return undefined;
+    const cache = join(this.folderOf(image), 'docs');
+    const folders = existsSync(cache)
+      ? readdirSync(cache, { withFileTypes: true }).filter((d) => d.isDirectory())
+      : [];
+    const out: { name: string; version: string; path: string }[] = [];
+    for (const [name, version] of Object.entries(index.collections())) {
+      // Names and versions come from the image: only ones that are plain file names are served.
+      if (!/^[\w.]+$/.test(name) || !/^[\w.+-]+$/.test(version)) continue;
+      const path = folders
+        .map((d) => join(cache, d.name, `${name}@${version}.json`))
+        .find((p) => existsSync(p));
+      if (path) out.push({ name, version, path });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /** Tries an image whose catalog failed again (Rebuild). */

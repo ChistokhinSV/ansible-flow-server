@@ -34,6 +34,12 @@ export interface LaunchRequest {
   /** The inputs as typed: text per input, read as the input's type. */
   inputs?: Record<string, string>;
   limit?: string;
+  /**
+   * AFS-396: a dev run only: the environment (its id) and the inventory (a path in the commit) it
+   * runs in, in place of the configuration's.
+   */
+  environment?: string;
+  inventory?: string;
 }
 
 export interface Problem {
@@ -260,11 +266,24 @@ export async function prepareLaunch(
 
   // AFS-32: the environment's image now; the configuration's own image when it names none.
   let eeImage = config.eeImage;
-  if (config.environment) {
-    const env = await environmentImage(deps.db, config.environment);
+  const environment = request.environment ?? config.environment;
+  if (environment) {
+    const env = await environmentImage(deps.db, environment);
+    // AFS-396: one named at launch is of the project's workspace, as a configuration's must be.
+    if (request.environment && env.workspace !== project.workspace)
+      return fail('No such environment in this workspace', 'environment');
     if (!env.image) return fail(env.why ?? 'The environment has no image', 'environment');
     eeImage = env.image;
   }
+  const inventory = request.inventory?.trim() || config.inventory;
+  if (
+    inventory &&
+    (inventory.length > 500 ||
+      /[\n\r\0]/.test(inventory) ||
+      /(^|\/)\.\.(\/|$)/.test(inventory) ||
+      inventory.startsWith('/'))
+  )
+    return fail('An inventory is a path inside the repository', 'inventory');
   const fields: FormField[] = launchFields(flow.doc, config.inputs, mode === 'check', false);
   markTargets(flow.doc, fields);
   for (const field of fields) {
@@ -279,7 +298,7 @@ export async function prepareLaunch(
     flow: flowOf(flow.doc, config.flowFile),
     mode,
     fields,
-    ...(config.inventory ? { inventory: config.inventory } : {}),
+    ...(inventory ? { inventory } : {}),
     ...(eeImage ? { eeImage } : {}),
     ...(limit ? { limit } : {}),
     ...(steps.length ? { steps } : {}),
@@ -303,10 +322,10 @@ export async function prepareLaunch(
   const read = readFields(fields, texts);
   if ('error' in read && !problems.some((p) => p.field === read.field))
     problems.push({ field: read.field, message: read.error });
-  if (config.inventory && !(await deps.git.exists(project.id, commit, config.inventory)))
+  if (inventory && !(await deps.git.exists(project.id, commit, inventory)))
     problems.push({
       field: 'inventory',
-      message: `The repository has no ${config.inventory} at commit ${commit.slice(0, 12)}`,
+      message: `The repository has no ${inventory} at commit ${commit.slice(0, 12)}`,
     });
   if (config.credentials.length) {
     const have = await deps.db
@@ -356,7 +375,7 @@ export async function prepareLaunch(
       ...(form.ref ? { ref: form.ref } : {}),
       flow: form.flow,
       mode,
-      ...(config.inventory ? { inventory: config.inventory } : {}),
+      ...(inventory ? { inventory } : {}),
       ...(eeImage ? { eeImage } : {}),
       ...(limit ? { limit } : {}),
       inputs: read.inputs,

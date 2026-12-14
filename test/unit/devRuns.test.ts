@@ -230,6 +230,87 @@ for (const [name, config] of databases) {
       });
     });
 
+    it('AFS-396: a dev run names the environment and the inventory it runs in; other runs do not', async () => {
+      const dev = (await send(app, 'rita', bundle(base))).json() as { id: string };
+      const net = (
+        await db()
+          .selectFrom('workspace')
+          .select('id')
+          .where('key', '=', 'net')
+          .executeTakeFirstOrThrow()
+      ).id;
+      const other = (await createWorkspace(db(), { key: 'lab', name: 'Lab' })).id;
+      const now = new Date().toISOString();
+      const env = (id: string, workspace: string, image: string) => ({
+        id,
+        workspace_id: workspace,
+        name: id,
+        description: null,
+        kind: 'image',
+        image,
+        spec_json: null,
+        keep: 3,
+        registry: null,
+        registry_credential_id: null,
+        created_by: 'rita',
+        created_at: now,
+        updated_at: now,
+      });
+      await db()
+        .insertInto('environment')
+        .values([
+          env('net-ee', net, 'registry.example.com/net/ee:1'),
+          env('lab-ee', other, 'registry.example.com/lab/ee:1'),
+        ])
+        .execute();
+
+      const check = await launch(
+        'rita',
+        { dev: dev.id, environment: 'net-ee', inventory: 'inventory/hosts.yaml' },
+        'check',
+      );
+      expect(check.statusCode).toBe(200);
+      expect(check.json().launch).toMatchObject({
+        mode: 'check',
+        eeImage: 'registry.example.com/net/ee:1',
+        inventory: 'inventory/hosts.yaml',
+      });
+      // Another workspace's environment is none of this project's; a path must be in the work.
+      const foreign = await launch('rita', { dev: dev.id, environment: 'lab-ee' }, 'check');
+      expect(foreign.statusCode).toBe(422);
+      expect(foreign.json().problems).toEqual([expect.objectContaining({ field: 'environment' })]);
+      const missing = await launch(
+        'rita',
+        { dev: dev.id, inventory: 'inventory/none.ini' },
+        'check',
+      );
+      expect(missing.json().problems).toEqual([expect.objectContaining({ field: 'inventory' })]);
+      const outside = await launch('rita', { dev: dev.id, inventory: '../hosts' }, 'check');
+      expect(outside.json().problems).toEqual([expect.objectContaining({ field: 'inventory' })]);
+      // Without a dev bundle the configuration decides: a run of the branch takes neither.
+      const plain = await launch('rita', { environment: 'net-ee' }, 'check');
+      expect(plain.statusCode).toBe(400);
+      expect(plain.json()).toMatchObject({ field: 'environment' });
+      expect((await launch('rita', { inventory: 'inventory/hosts.yaml' })).statusCode).toBe(400);
+
+      const run = await launch('rita', {
+        dev: dev.id,
+        environment: 'net-ee',
+        inventory: 'inventory/hosts.yaml',
+      });
+      expect(run.statusCode).toBe(201);
+      const row = await db()
+        .selectFrom('run')
+        .select(['ee_image', 'inventory', 'mode'])
+        .where('id', '=', run.json().id)
+        .executeTakeFirstOrThrow();
+      expect(row).toEqual({
+        ee_image: 'registry.example.com/net/ee:1',
+        inventory: 'inventory/hosts.yaml',
+        mode: 'check',
+      });
+    });
+
     it('a bundle goes when its time is up; a launch of it then says to send the work again', async () => {
       const dev = (await send(app, 'rita', bundle(base))).json() as { id: string };
       expect(

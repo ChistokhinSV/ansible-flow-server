@@ -1387,6 +1387,22 @@ export const ROUTES: Record<string, RouteDoc> = {
     text: 'application/yaml',
     description: "ansible-builder's file for the environment's image",
   }),
+  'GET /api/v1/environments/:id/catalog': S(
+    'Environments',
+    'signed in',
+    E,
+  )(
+    "The collections of the environment's image whose plugin docs the server has read (`ready`), for a designer that fills its module pickers and checks from them without the image; `loading` while they are first read, `error` with why",
+    json(ANSWERS.environmentCatalog),
+  ),
+  'GET /api/v1/environments/:id/catalog/collections/:name': S(
+    'Environments',
+    'signed in',
+    E,
+  )(
+    "One collection's plugin docs from the environment's image, as the designer's catalog reads them",
+    json(ANSWERS.collectionDocs),
+  ),
   'GET /api/v1/default-environment': S(
     'Environments',
     'signed in',
@@ -2042,6 +2058,8 @@ const NEEDS: Record<string, Who> = {
   'POST /api/v1/environments/:id/builds': 'rw on the workspace',
   'GET /api/v1/environments/:id/builds/:build/log': 'ro on the workspace',
   'GET /api/v1/environments/:id/execution-environment.yml': 'ro on the workspace',
+  'GET /api/v1/environments/:id/catalog': 'ro on the workspace',
+  'GET /api/v1/environments/:id/catalog/collections/:name': 'ro on the workspace',
   // AFS-33: the check reads like the configuration; making an environment asks rw on the workspace too.
   'GET /api/v1/launch-configs/:id/environment-check': 'ro',
   'POST /api/v1/launch-configs/:id/environment': 'rw',

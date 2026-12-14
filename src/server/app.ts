@@ -119,7 +119,12 @@ export interface AppDeps {
   /** AFS-67: reads a launch's inventory in its image (the executor's probes). */
   inventory?: InventoryReader;
   /** AFS-76: the module catalog of an image (the server's default without one), and Rebuild. */
-  catalog?: { get(image?: string): CatalogState; retry(image?: string): void };
+  catalog?: {
+    get(image?: string): CatalogState;
+    retry(image?: string): void;
+    /** AFS-396: the docs an image's catalog was built from (ready catalogs only). */
+    docs?(image: string): { name: string; version: string; path: string }[] | undefined;
+  };
   /** AFS-31: tests: the directory a test plays, instead of real LDAP connections. */
   ldapConnect?: Connect;
   /** AFS-37: what /readyz checks beyond the database. */
@@ -409,7 +414,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   if (deps.certificate) registerCertificate(app, deps.certificate);
   if (deps.projects) registerSearch(app, { db: deps.database.db, git: deps.projects.git });
   if (deps.environments)
-    registerEnvironments(app, { db: deps.database.db, environments: deps.environments });
+    registerEnvironments(app, {
+      db: deps.database.db,
+      environments: deps.environments,
+      ...(deps.catalog ? { catalog: deps.catalog } : {}),
+    });
   if (deps.environments && deps.projects)
     registerFlowChecks(app, {
       db: deps.database.db,
