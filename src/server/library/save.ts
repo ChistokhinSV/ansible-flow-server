@@ -5,7 +5,9 @@
 // through the Files save (the source first, recorded like a push). Then, when asked, the draft's
 // subflow becomes the library's copy with the designer's `adoptReference`, an edit of the draft
 // that Ctrl+Z takes back and the draft's own Save commits. The playbooks and roles the steps run
-// stay where they are (product owner, 2026-11-29).
+// stay where they are (product owner, 2026-11-29). AFS-394: unless the person asks to copy them:
+// the roles and files the library lacks then go into the same commit, and the steps that run them
+// keep their status there.
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { SLUG } from '@ansible-flow/core/flow/ids';
 import {
@@ -17,12 +19,14 @@ import {
 } from '@ansible-flow/core/flow/library';
 import { buildModel } from '@ansible-flow/core/flow/model';
 import { subflowsOf } from '@ansible-flow/core/flow/refs';
+import { contentStatus } from '@ansible-flow/core/flow/status';
+import { flowText } from '@ansible-flow/core/flow/text';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import { validateFlow } from '@ansible-flow/core/flow/validate';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { DraftError, type Drafts, type Editor } from '../drafts/drafts';
-import { branchHead, type FilesDeps, saveFiles } from '../projects/files';
+import { branchHead, type FileChange, type FilesDeps, saveFiles } from '../projects/files';
 import { LIBRARY_SCHEME } from '../projects/library';
 import { listProjects, listWorkspaces, type Project } from '../projects/store';
 
@@ -61,7 +65,13 @@ export interface SaveAsk {
   message?: string;
   replace?: boolean;
   link?: boolean;
+  /** AFS-394: copy the roles and files the steps run, where the library lacks them. */
+  copy?: boolean;
 }
+
+/** AFS-394: how much one save copies beside the flow. */
+export const COPY_MAX_FILES = 500;
+export const COPY_MAX_BYTES = 8 * 1024 * 1024;
 
 export interface Planned {
   library: string;
@@ -75,8 +85,14 @@ export interface Planned {
   subflow: { key: string; title: string };
   /** The library flow's inputs and outputs: its contract. */
   contract: { inputs: string[]; outputs: string[] };
-  /** Files of this repository the steps run; `missing`: the library project does not have it. */
-  needs: (LibraryNeed & { missing: boolean })[];
+  /**
+   * Files of this repository the steps run; `missing`: the library project does not have it.
+   * AFS-394: `files`: how many files of this project a copy of it takes there (a role's folder, or
+   * the one file); absent when this project does not have it at the draft's commit either.
+   */
+  needs: (LibraryNeed & { missing: boolean; files?: number })[];
+  /** AFS-394: what a save with `copy` adds beside the flow. */
+  copy?: { files: number; bytes: number };
   reads: LibraryRead[];
   message: string;
 }
@@ -144,7 +160,15 @@ export async function planLibrarySave(
   place: LibraryPlace,
   ask: SaveAsk,
   by: Editor,
-): Promise<Planned & { text: string; design: string; source: FlowNode; baseCommit?: string }> {
+): Promise<
+  Planned & {
+    text: string;
+    design: string;
+    source: FlowNode;
+    baseCommit?: string;
+    changes: FileChange[];
+  }
+> {
   const doc = parseFlow(draft.text).doc;
   if (!doc) throw new LibrarySaveRefused('invalid', 'The draft cannot be read');
   const sub = subflowIn(doc, ask.node);
@@ -188,13 +212,72 @@ export async function planLibrarySave(
   namedSub.title = name;
   const made = libraryFlowFromSubflow(named, sub.node.id, { key, name, owner: by.login });
   const version = taken ? taken.version + 1 : 1;
-  const text = version === 1 ? made.text : withVersion(made.text, version);
   const has = (path: string) =>
     tree.has(path) || [...tree].some((p) => p.startsWith(`${path.replace(/\/+$/, '')}/`));
-  const needs = made.needs.map((n) => ({
-    ...n,
-    missing: n.kind === 'role' ? !has(`roles/${n.path}`) && !has(n.path) : !has(n.path),
-  }));
+  // AFS-394: what this project has of each missing need, at the commit the draft started from.
+  const here = made.needs.length > 0 ? await deps.git.tree(draft.project.id, draft.baseCommit) : [];
+  const plain = (path: string) => path.replace(/^\.\//, '').replace(/\/+$/, '');
+  const filesOf = (n: LibraryNeed) => {
+    const at = n.kind === 'role' ? `roles/${plain(n.path)}` : plain(n.path);
+    // Links are not followed out of the folder: they stay behind.
+    return here.filter(
+      (f) =>
+        f.mode !== '120000' && (n.kind === 'role' ? f.path.startsWith(`${at}/`) : f.path === at),
+    );
+  };
+  const copied = new Map<string, { size: number; mode: string }>();
+  const needs = made.needs.map((n) => {
+    const missing = n.kind === 'role' ? !has(`roles/${n.path}`) && !has(n.path) : !has(n.path);
+    const files = missing ? filesOf(n) : [];
+    for (const f of files) if (!tree.has(f.path)) copied.set(f.path, f);
+    return { ...n, missing, ...(files.length ? { files: files.length } : {}) };
+  });
+  const copy = {
+    files: copied.size,
+    bytes: [...copied.values()].reduce((sum, f) => sum + f.size, 0),
+  };
+  const changes: FileChange[] = [];
+  let libraryText = made.text;
+  if (ask.copy && copy.files > 0) {
+    if (copy.files > COPY_MAX_FILES || copy.bytes > COPY_MAX_BYTES)
+      throw new LibrarySaveRefused(
+        'invalid',
+        `What the steps need is ${copy.files} files, ${Math.ceil(copy.bytes / 1024 / 1024)} MB: more than a save copies (${COPY_MAX_FILES} files, ${COPY_MAX_BYTES / 1024 / 1024} MB). Push them to ${place.name} with git, then save again`,
+      );
+    for (const [path, f] of copied) {
+      const bytes = await deps.git.read(draft.project.id, draft.baseCommit, path);
+      if (!bytes) continue;
+      changes.push({
+        op: 'write',
+        path,
+        base64: bytes.toString('base64'),
+        ...(f.mode === '100755' ? { executable: true } : {}),
+      });
+    }
+    // The steps whose files the library has now are no drafts there: as they are here (a run
+    // here is no run there, so tested reads implemented).
+    const kept = new Map<string, FlowNode['status']>();
+    for (const n of needs) {
+      if (n.missing && !n.files) continue;
+      let at: FlowNode | undefined = sub.node;
+      for (const key of n.step.split('/')) at = at?.subflow?.nodes?.find((x) => x?.key === key);
+      if (at?.id) kept.set(at.id, at.status === 'tested' ? 'implemented' : at.status);
+    }
+    const settle = (n: FlowNode): void => {
+      if (kept.has(n.id)) {
+        const status = kept.get(n.id);
+        if (status === undefined) delete n.status;
+        else n.status = status;
+      }
+      for (const inner of n.subflow?.nodes ?? []) if (inner) settle(inner);
+      if (n.type === 'subflow' && n.subflow?.nodes?.length && n.status !== undefined)
+        n.status = contentStatus(n);
+    };
+    const withFiles = structuredClone(made.doc);
+    for (const n of withFiles.nodes) if (n) settle(n);
+    libraryText = flowText(withFiles);
+  }
+  const text = version === 1 ? libraryText : withVersion(libraryText, version);
   const flowName = doc.flow?.name ?? draft.file;
   const from = `${draft.where}/${flowName}`;
   const message = taken
@@ -215,8 +298,10 @@ export async function planLibrarySave(
       outputs: Object.keys(made.doc.flow?.outputs ?? {}),
     },
     needs,
+    ...(copy.files ? { copy } : {}),
     reads: made.reads,
     message,
+    changes,
     text,
     design: made.design,
     source: inner?.node ?? sub.node,
@@ -225,7 +310,15 @@ export async function planLibrarySave(
 }
 
 export interface SavedToLibrary {
-  library: { project: string; file: string; commit: string; from: string; version: number };
+  library: {
+    project: string;
+    file: string;
+    commit: string;
+    from: string;
+    version: number;
+    /** AFS-394: the files copied beside the flow. */
+    copied?: number;
+  };
   linked: boolean;
   /** Why the draft's step is not the library's copy, when it was asked and could not be. */
   notLinked?: string;
@@ -254,7 +347,7 @@ export async function saveToLibrary(
     {
       ...(planned.baseCommit ? { base: planned.baseCommit } : {}),
       message: `${subject}\n\n${body}`,
-      changes: [{ op: 'write', path: planned.file, text: planned.text }],
+      changes: [{ op: 'write', path: planned.file, text: planned.text }, ...planned.changes],
     },
     by,
     { archiveMaxBytes: 0 },
@@ -277,7 +370,7 @@ export async function saveToLibrary(
       notLinked = e.message;
     }
   }
-  const { text: _t, design: _d, source: _s, baseCommit: _b, ...shown } = planned;
+  const { text: _t, design: _d, source: _s, baseCommit: _b, changes: _c, ...shown } = planned;
   return {
     library: {
       project: place.name,
@@ -285,6 +378,7 @@ export async function saveToLibrary(
       commit: saved.commit,
       from,
       version: planned.version,
+      ...(planned.changes.length ? { copied: planned.changes.length } : {}),
     },
     linked,
     ...(notLinked ? { notLinked } : {}),

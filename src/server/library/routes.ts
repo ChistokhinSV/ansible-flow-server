@@ -40,6 +40,7 @@ export function registerLibrarySave(app: FastifyInstance, deps: LibrarySaveRoute
       replace?: boolean;
       link?: boolean;
       preview?: boolean;
+      copy?: boolean;
     };
   }>(
     '/api/v1/drafts/:id/save-to-library',
@@ -59,6 +60,8 @@ export function registerLibrarySave(app: FastifyInstance, deps: LibrarySaveRoute
             replace: { type: 'boolean' },
             link: { type: 'boolean' },
             preview: { type: 'boolean' },
+            // AFS-394: the roles and files the steps run go with it, where the library lacks them.
+            copy: { type: 'boolean' },
           },
         },
       },
@@ -107,6 +110,7 @@ export function registerLibrarySave(app: FastifyInstance, deps: LibrarySaveRoute
             design: _d,
             source: _s,
             baseCommit: _b,
+            changes: _c,
             ...planned
           } = await planLibrarySave(deps, at, place, request.body, editor);
           return planned;
@@ -123,6 +127,7 @@ export function registerLibrarySave(app: FastifyInstance, deps: LibrarySaveRoute
             version: saved.library.version,
             commit: saved.library.commit,
             linked: saved.linked,
+            ...(saved.library.copied ? { copied: saved.library.copied } : {}),
           },
         });
         request.log.info(

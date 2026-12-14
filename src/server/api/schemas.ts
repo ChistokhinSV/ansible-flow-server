@@ -263,12 +263,15 @@ const LIBRARY_PLAN = obj(
     reads: listOf(open(obj({}))),
     message: str,
   },
-  { taken: open(obj({})) },
+  { taken: open(obj({})), copy: obj({ files: int, bytes: int }) },
   'What saving a subflow to a library would do (preview): nothing is saved',
 );
 const LIBRARY_SAVED = obj(
   {
-    library: obj({ project: str, file: str, commit: str, from: str, version: int }),
+    library: obj(
+      { project: str, file: str, commit: str, from: str, version: int },
+      { copied: int },
+    ),
     linked: bool,
   },
   { notLinked: str },

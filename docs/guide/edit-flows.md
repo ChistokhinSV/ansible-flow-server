@@ -125,8 +125,14 @@ The dialog asks:
   under the fields, and no file is shown until the key is right.
 - **Takes and gives**: the subflow's inputs and outputs, which become the new flow's.
 - **Needs**: the playbooks, roles and files of this repository the steps run that the library
-  project does not have. They are not copied: those steps are drafts in the library until it has
-  them.
+  project does not have. Left as they are, those steps are drafts in the library until it has
+  them. Tick **Copy what the steps run to _library_** to send them along: a role's whole folder
+  (`roles/<name>`), a playbook or a file, as of the commit your draft started from, in the same
+  commit as the flow. The steps then keep their status there. Nothing the library already has is
+  written over, links are left behind, and at most 500 files or 8 MB go in one save (push more
+  with git). This is how an expanded role becomes a shared subflow: **Expand Role**, then **Save
+  to Library…** on the subflow with the tick, so the templates and files its tasks read, and the
+  roles it still includes, come with it.
 - Steps that read from the flow around the subflow without going through its inputs are named
   ("reads `target_version` from the flow: add it as an input first"). Saving is still possible;
   those steps are then incomplete in the library.
@@ -143,7 +149,8 @@ to the key. The focus is on **Rename** when that screen opens, and on the key wh
 
 Afterwards the page says the commit and links **Open in Library**: **Build › Library** lists the new
 subflow at once. The audit log records "saved a subflow to a library" with the flow it came from, the
-library project, the file, the version, the commit and whether the copy is used here.
+library project, the file, the version, the commit, how many files were copied with it and whether
+the copy is used here.
 
 ## Shortcuts
 

@@ -200,3 +200,142 @@ describe('save a subflow to the library', () => {
     );
   });
 });
+
+// AFS-394: a subflow whose steps run a role and a file of this repository (an expanded role, say):
+// saved with what it needs, the library gets them in the same commit and the steps are no drafts.
+describe('save a subflow with the roles and files it needs', () => {
+  const id = (n: number) => `01JQ3940000000000000000${String(n).padStart(3, '0')}`;
+  const wire = (n: number, from: number, to: number) =>
+    `- { id: ${id(n)}, from: { node: ${id(from)}, port: ok_hosts }, to: { node: ${id(to)}, port: in } }`;
+  const NEEDS = 'flows/banner/banner.flow.yaml';
+  const FLOW = [
+    'schema_version: 2',
+    'flow:',
+    `  id: ${id(1)}`,
+    '  key: banner',
+    '  name: Banner',
+    '  version: 1',
+    '  inputs:',
+    '    devices: { type: host_list, required: true, targets: true }',
+    'nodes:',
+    `- { id: ${id(2)}, key: start, type: start, title: Start }`,
+    `- id: ${id(3)}`,
+    '  key: set-banner',
+    '  type: subflow',
+    '  title: Set banner',
+    '  status: implemented',
+    '  subflow:',
+    '    nodes:',
+    `    - { id: ${id(4)}, key: backup, type: task, title: Backup, status: implemented, impl: { kind: role, ref: backup } }`,
+    `    - id: ${id(5)}`,
+    '      key: motd',
+    '      type: task',
+    '      title: Message of the day',
+    '      status: implemented',
+    '      impl:',
+    '        kind: module',
+    '        ref: ansible.builtin.copy',
+    '        params: { src: files/motd.txt, dest: /etc/motd }',
+    '    edges:',
+    `    ${wire(10, 4, 5)}`,
+    '    boundary:',
+    `      in: ${id(4)}`,
+    '      outputs:',
+    `        ok_hosts: [{ node: ${id(5)}, port: ok_hosts }]`,
+    `- { id: ${id(6)}, key: done, type: end, title: Done, outcome: success }`,
+    'edges:',
+    wire(11, 2, 3),
+    wire(12, 3, 6),
+    '',
+  ].join('\n');
+  let own: string;
+  const ask = (body: Record<string, unknown>) =>
+    call(omar, 'POST', `/api/v1/drafts/${own}/save-to-library`, {
+      library: 'platform/patterns',
+      node: id(3),
+      link: false,
+      ...body,
+    });
+
+  beforeAll(async () => {
+    const wrote = await call(omar, 'POST', `/api/v1/projects/${edge.id}/files`, {
+      message: 'Banner flow with its role',
+      changes: [
+        { op: 'write', path: NEEDS, text: FLOW },
+        { op: 'write', path: 'roles/backup/tasks/main.yml', text: '- ansible.builtin.ping:\n' },
+        {
+          op: 'write',
+          path: 'roles/backup/templates/note.j2',
+          text: 'by {{ inventory_hostname }}\n',
+        },
+        { op: 'write', path: 'files/motd.txt', text: 'Maintained by the network team\n' },
+      ],
+    });
+    expect(wrote.statusCode, wrote.body).toBe(201);
+    const opened = await call(omar, 'POST', `/api/v1/projects/${edge.id}/drafts?path=${NEEDS}`);
+    expect(opened.statusCode, opened.body).toBeLessThan(300);
+    own = opened.json().id;
+  });
+
+  it('the preview says what a copy takes; a save without it leaves the steps drafts', async () => {
+    const preview = (await ask({ preview: true })).json();
+    expect(preview.needs).toEqual([
+      expect.objectContaining({
+        step: 'backup',
+        kind: 'role',
+        path: 'backup',
+        missing: true,
+        files: 2,
+      }),
+      expect.objectContaining({
+        step: 'motd',
+        kind: 'file',
+        path: 'files/motd.txt',
+        missing: true,
+        files: 1,
+      }),
+    ]);
+    expect(preview.copy).toMatchObject({ files: 3 });
+    const plain = await ask({ key: 'banner-plain' });
+    expect(plain.statusCode).toBe(201);
+    expect(plain.json().library.copied).toBeUndefined();
+    const commit = plain.json().library.commit;
+    expect(await git.files(library.id, commit)).not.toContain('files/motd.txt');
+    const text = (
+      await git.read(library.id, commit, 'flows/banner-plain/banner-plain.flow.yaml')
+    )?.toString('utf8');
+    const steps = subflowsOf(parseFlow(text ?? '').doc as never)[0]?.node.subflow?.nodes ?? [];
+    expect(steps.map((s) => s.status)).toEqual(['draft', 'draft']);
+  });
+
+  it('with copy: the role and the file go in the same commit, and the steps keep their status', async () => {
+    const saved = await ask({ key: 'banner', copy: true });
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(saved.json().library).toMatchObject({ copied: 3, version: 1 });
+    const commit = saved.json().library.commit;
+    const files = await git.files(library.id, commit);
+    expect(files).toEqual(
+      expect.arrayContaining([
+        'flows/banner/banner.flow.yaml',
+        'roles/backup/tasks/main.yml',
+        'roles/backup/templates/note.j2',
+        'files/motd.txt',
+      ]),
+    );
+    expect((await git.read(library.id, commit, 'files/motd.txt'))?.toString('utf8')).toBe(
+      'Maintained by the network team\n',
+    );
+    const text = (await git.read(library.id, commit, 'flows/banner/banner.flow.yaml'))?.toString(
+      'utf8',
+    );
+    const sub = subflowsOf(parseFlow(text ?? '').doc as never)[0]?.node;
+    expect(sub?.status).toBe('implemented');
+    expect(sub?.subflow?.nodes?.map((s) => s.status)).toEqual(['implemented', 'implemented']);
+    const audit = await listAudit(database.db, { action: 'library.save' });
+    expect(audit.entries[0]?.detail).toMatchObject({ copied: 3 });
+    // The library has them now: nothing is missing, and nothing is copied over its files.
+    const again = (await ask({ key: 'banner-again', preview: true })).json();
+    expect(again.needs.map((n: { missing: boolean }) => n.missing)).toEqual([false, false]);
+    expect(again.copy).toBeUndefined();
+  });
+});
