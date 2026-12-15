@@ -93,6 +93,8 @@ describe('the HTTP server', () => {
     );
     const message = (await app.inject({ method: 'GET', url: '/api/v1/actions' })).json().message;
     expect(message).toContain('/api/v1/actions is now /api/v1/operations/published');
+    // The old words stay in it: they are what the reader of the message knows.
+    expect(message).toMatch(/^Launch configurations and actions are operations since/);
   });
 
   it('a failure inside is a 500 that says nothing of what failed', async () => {
