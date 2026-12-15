@@ -74,7 +74,7 @@ interface Again {
 }
 
 /**
- * The launch configurations of these runs, with their addresses. A configuration that is gone
+ * The operations of these runs, with their addresses. A configuration that is gone
  * since, or whose project this person no longer sees, is left out.
  */
 async function launchAgain(runs: Run[], projects: ProjectAt[]): Promise<Again[]> {
@@ -91,8 +91,8 @@ async function launchAgain(runs: Run[], projects: ProjectAt[]): Promise<Again[]>
   const rows = await Promise.all(
     runs.map(async (run): Promise<Again | undefined> => {
       const project = projects.find((p) => p.id === run.project);
-      if (!project || !run.config) return undefined;
-      const config = (await configsOf(project.id)).find((c) => c.id === run.config?.id);
+      if (!project || !run.operation) return undefined;
+      const config = (await configsOf(project.id)).find((c) => c.id === run.operation?.id);
       // AFS-187: a configuration whose flow is gone cannot be launched again.
       if (!config || config.flowGone) return undefined;
       return {
@@ -118,7 +118,7 @@ const until = (at: string) => {
 /** Where an item's run opens: its page, or an action's progress for who only runs the action. */
 export const runAddress = (run: NonNullable<InboxItem['run']>) =>
   run.asRunner
-    ? `/actions/runs/${encodeURIComponent(run.id)}`
+    ? `/operations/runs/${encodeURIComponent(run.id)}`
     : `/runs/${encodeURIComponent(run.id)}`;
 
 const draftAddress = (item: InboxItem) =>
@@ -677,13 +677,13 @@ export function Home({ me }: { me: User }) {
   // that are gone since.
   const started: Run[] = [];
   for (const run of here) {
-    if (!run.config || run.schedule || run.requestedBy.login !== me.login) continue;
-    if (started.some((r) => r.config?.id === run.config?.id)) continue;
+    if (!run.operation || run.schedule || run.requestedBy.login !== me.login) continue;
+    if (started.some((r) => r.operation?.id === run.operation?.id)) continue;
     if (started.push(run) >= AGAIN + 3) break;
   }
   const again = useLoad(
     () => launchAgain(started, projects.data ?? []),
-    [started.map((r) => `${r.config?.id}@${r.id}`).join(' '), projects.data],
+    [started.map((r) => `${r.operation?.id}@${r.id}`).join(' '), projects.data],
   );
   const going = here.filter(
     (r) => r.state === 'queued' || (r.state === 'running' && !r.pausedBefore && !r.pausedAfter),
@@ -849,8 +849,7 @@ export function Home({ me }: { me: User }) {
             {/* AFS-152: where runs start, only to who may start one. */}
             {launchesAny(myAccess.data) ? (
               <>
-                No run yet. Runs start from a launch configuration of a{' '}
-                <Link to="/workspaces">project</Link>.
+                No run yet. Runs start from an operation of a <Link to="/workspaces">project</Link>.
               </>
             ) : (
               'No run yet.'

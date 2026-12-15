@@ -249,7 +249,7 @@ for (const [name, config] of databases) {
       expect(failedNet).toMatchObject({
         workspace: { key: 'net', name: 'The net team' },
         project: { key: 'edge' },
-        run: { flow: { file: FLOW_FILE }, mode: 'check', config: 'Change' },
+        run: { flow: { file: FLOW_FILE }, mode: 'check', operation: 'Change' },
         failure: { error: 'fw-01 did not answer' },
       });
       const paused = body.items.find((i) => i.kind === 'paused');

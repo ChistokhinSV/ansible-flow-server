@@ -107,13 +107,13 @@ function Page({
   }
   if (path === '/') return reach?.actionOnly ? <ActionsPage home /> : <Home me={me} />;
   // AFS-175: actions, an action's form, and the progress of a run of one.
-  if (path === '/actions') return <ActionsPage />;
-  const actionRun = match('/actions/runs/:id', path);
+  if (path === '/operations') return <ActionsPage />;
+  const actionRun = match('/operations/runs/:id', path);
   if (actionRun?.id) return <ActionRunPage run={actionRun.id} />;
   // AFS-201: an action's settings, on its own page.
-  const actionEdit = match('/actions/:id/edit', path);
+  const actionEdit = match('/operations/:id/edit', path);
   if (actionEdit?.id) return <ActionEditPage id={actionEdit.id} />;
-  const action = match('/actions/:id', path);
+  const action = match('/operations/:id', path);
   if (action?.id) return <ActionPage id={action.id} />;
   // AFS-176: a link to an action from another system (NetBox, Zabbix), with values in its query.
   const linked = match('/a/:id', path);
@@ -178,7 +178,7 @@ function Page({
         tab="launch"
       />
     );
-  // AFS-85: a launch configuration's tabs; `edit` is the old address of its settings.
+  // AFS-85: an operation's tabs; `edit` is the old address of its settings.
   const part = match('/w/:workspace/:project/launch/:id/:tab', path);
   if (part?.workspace && part.project && part.id && part.tab) {
     const tab = part.tab === 'edit' ? 'settings' : part.tab;
@@ -717,10 +717,10 @@ function Side({
   const works: MenuLink[] = actionOnly
     ? [
         {
-          to: '/actions',
+          to: '/operations',
           icon: 'actions',
-          label: 'Actions',
-          current: path === '/' || path.startsWith('/actions'),
+          label: 'Operations',
+          current: path === '/' || path.startsWith('/operations'),
         },
       ]
     : [
@@ -746,10 +746,10 @@ function Side({
         ...(reach?.actions
           ? [
               {
-                to: '/actions',
+                to: '/operations',
                 icon: 'actions' as const,
-                label: 'Actions',
-                current: path.startsWith('/actions'),
+                label: 'Operations',
+                current: path.startsWith('/operations'),
               },
             ]
           : []),

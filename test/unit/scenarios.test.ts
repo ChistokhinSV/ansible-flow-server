@@ -292,7 +292,7 @@ for (const [name, config] of databases) {
     });
 
     it("a real launch goes when the commit's scenarios passed", async () => {
-      const r = await call('omar', 'POST', `/launch-configs/${configId}/launch`, {});
+      const r = await call('omar', 'POST', `/operations/${configId}/launch`, {});
       expect(r.statusCode).toBe(201);
     });
 
@@ -329,7 +329,7 @@ for (const [name, config] of databases) {
         },
         'Greet shorter',
       );
-      const refused = await call('omar', 'POST', `/launch-configs/${configId}/launch`, {});
+      const refused = await call('omar', 'POST', `/operations/${configId}/launch`, {});
       expect(refused.statusCode).toBe(409);
       expect(refused.json()).toMatchObject({
         error: 'scenarios_not_passed',
@@ -343,7 +343,7 @@ for (const [name, config] of databases) {
       });
       // The form still says what is in the way; a check run is never held back.
       expect(
-        (await call('omar', 'POST', `/launch-configs/${configId}/launch`, { mode: 'check' }))
+        (await call('omar', 'POST', `/operations/${configId}/launch`, { mode: 'check' }))
           .statusCode,
       ).toBe(201);
       onPush = true;
@@ -445,11 +445,11 @@ for (const [name, config] of databases) {
         inputs: { devices: ['fw-01'] },
         requireScenarios: true,
       });
-      const refused = await call('omar', 'POST', `/launch-configs/${other.id}/launch`, {});
+      const refused = await call('omar', 'POST', `/operations/${other.id}/launch`, {});
       expect(refused.statusCode).toBe(409);
       expect(refused.json().message).toMatch(/has no scenarios at [0-9a-f]{7}/);
 
-      const made = await call('omar', 'POST', `/launch-configs/${other.id}/schedules`, {
+      const made = await call('omar', 'POST', `/operations/${other.id}/schedules`, {
         name: 'Nightly',
         kind: 'cron',
         cron: '0 3 * * *',

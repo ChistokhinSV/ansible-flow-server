@@ -11,7 +11,7 @@ export interface RunRecord {
   createdAt: string;
   startedAt?: string;
   commit?: string;
-  config?: { id: string; name: string };
+  operation?: { id: string; name: string };
   flow: { version: number };
   /** AFS-189: the inputs it was given, as anyone may see them (a secret one as ***). */
   inputs?: Record<string, unknown>;
@@ -135,7 +135,8 @@ export const runnerOf = (run: RunRecord) => ({
     url: `/runs/${encodeURIComponent(run.id)}`,
     state: run.state,
     commit: run.commit ?? '',
-    config: run.config?.name ?? '',
+    // The canvas's key (the designer names it `config`); the server's reply says `operation`.
+    config: run.operation?.name ?? '',
   },
   // AFS-189: "In this run" on a flow input a step reads directly (a designer after 1.0.2-rc.3
   // reads it; an older one ignores it).

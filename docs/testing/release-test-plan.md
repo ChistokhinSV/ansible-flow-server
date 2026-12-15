@@ -30,7 +30,7 @@ Copy into the release ticket and fill in: `pass`, `fail` (with a ticket), or `no
 | 2   | Sign-in and access              |        |       |
 | 3   | Projects and git                |        |       |
 | 4   | Flows in the pages              |        |       |
-| 5   | Launch configurations and runs  |        |       |
+| 5   | Operations and runs             |        |       |
 | 6   | Approvals                       |        |       |
 | 7   | Schedules                       |        |       |
 | 8   | Execution environments          |        |       |
@@ -51,7 +51,7 @@ Copy into the release ticket and fill in: `pass`, `fail` (with a ticket), or `no
    `designer.version` the designer's it carries, `features` lists at least what the last release
    listed.
 3. `curl -k https://192.168.200.128:9443/readyz`: ready (every check ok).
-4. What the last release left is still there: workspaces, projects, launch configurations, the
+4. What the last release left is still there: workspaces, projects, operations, the
    runs list with its last runs, their pages (canvas, output), the audit log's older entries.
 5. A browser that had the pages open before the upgrade reloads into the new version (no blank
    page, no error about missing files).
@@ -106,9 +106,9 @@ Copy into the release ticket and fill in: `pass`, `fail` (with a ticket), or `no
    the copy is pinned and listed on the flow's page.
 6. A link in a note on the canvas opens in a new tab.
 
-## 5. Launch configurations and runs
+## 5. Operations and runs
 
-1. **Add a launch configuration** for the edge baseline sample (inputs `site`, `devices`); the
+1. **Add an operation** for the edge baseline sample (inputs `site`, `devices`); the
    Launch tab's **What would run** lists the hosts the inventory gives.
 2. **Launch** in Check mode: the run's page shows the run live on the canvas (hosts per wire,
    steps going green), then its hosts, what ran, and **To the output**. The canvas shows no run

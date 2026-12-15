@@ -250,7 +250,7 @@ export function RunList({
           <span>State</span>
           <span>Run</span>
           {workspaceOf && <span>Workspace</span>}
-          {showConfig && <span>Configuration</span>}
+          {showConfig && <span>Operation</span>}
           <span>Mode</span>
           {worker && <span>Worker</span>}
           <span>By</span>
@@ -313,7 +313,7 @@ export function RunList({
                   under the run. */}
               <span className="c-facts">
                 {workspaceOf && <span className="c-fact">{workspaceOf(run) ?? ''}</span>}
-                {showConfig && <span className="c-fact">{run.config?.name ?? ''}</span>}
+                {showConfig && <span className="c-fact">{run.operation?.name ?? ''}</span>}
                 <span className="c-fact">
                   <ModeBadge mode={run.mode} />
                 </span>
@@ -417,7 +417,7 @@ interface Choices {
   /** AFS-274: a workspace's key: its runs only. */
   workspace: string;
   project: string;
-  /** A launch configuration of the project chosen. */
+  /** An operation of the project chosen. */
   config: string;
   /** Only the runs the person asked for themself. */
   mine: boolean;
@@ -437,7 +437,8 @@ function choicesInAddress(): Choices {
     workspace: (query.get('workspace') ?? '').slice(0, 100),
     project,
     // A configuration is one of a project's: without its project it is not a choice.
-    config: project ? (query.get('config') ?? '') : '',
+    // AFS-408: the address says `operation`; a bookmark from before 1.4 says `config`.
+    config: project ? (query.get('operation') ?? query.get('config') ?? '') : '',
     mine: query.get('mine') === '1',
     q: (query.get('q') ?? '').slice(0, 200),
     worker: (query.get('worker') ?? '').slice(0, 63),
@@ -573,7 +574,7 @@ export function RunsPage({ me }: { me: User }) {
     ...(state ? { state } : {}),
     ...(workspace ? { workspace } : {}),
     ...(project ? { project } : {}),
-    ...(project && config ? { config } : {}),
+    ...(project && config ? { operation: config } : {}),
     // "Mine" is the runs this person asked for: the server is asked for their login's.
     ...(mine ? { by: me.login } : {}),
     ...(worker ? { worker } : {}),
@@ -598,7 +599,7 @@ export function RunsPage({ me }: { me: User }) {
       ...(state ? { state } : {}),
       ...(workspace ? { workspace } : {}),
       ...(project ? { project } : {}),
-      ...(project && config ? { config } : {}),
+      ...(project && config ? { operation: config } : {}),
       ...(mine ? { mine: '1' } : {}),
       ...(q ? { q } : {}),
       ...(worker ? { worker } : {}),
@@ -678,9 +679,9 @@ export function RunsPage({ me }: { me: User }) {
       {!nowhere && <RunsTabs current="" />}
       {nowhere && actionRuns && (
         <p className="empty">
-          The runs you started of an action are on <Link to="/actions">Actions</Link>: each action's
-          card opens your last run of it. This page lists the runs of projects shared with you, and
-          none is yet.
+          The runs you started of a published operation are on{' '}
+          <Link to="/operations">Operations</Link>: each operation's card opens your last run of it.
+          This page lists the runs of projects shared with you, and none is yet.
         </p>
       )}
       {nowhere && !actionRuns && (
@@ -696,7 +697,7 @@ export function RunsPage({ me }: { me: User }) {
             type="search"
             className="run-find"
             value={typed}
-            placeholder="flow, configuration, login or #number"
+            placeholder="flow, operation, login or #number"
             onChange={(e) => setTyped(e.target.value)}
             spellCheck={false}
           />
@@ -767,13 +768,13 @@ export function RunsPage({ me }: { me: User }) {
         )}
         {known && project && (
           <label>
-            Launch configuration
+            Operation
             <select
               className="run-project"
               value={knownConfig ? config : ''}
               onChange={(e) => choose({ config: e.target.value })}
             >
-              <option value="">all configurations</option>
+              <option value="">all operations</option>
               {configs.data?.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -805,8 +806,7 @@ export function RunsPage({ me }: { me: User }) {
           ) : launchesAny(myAccess.data) ? (
             // AFS-289: the projects, a link.
             <>
-              No run yet. Runs start from a launch configuration of a{' '}
-              <Link to="/workspaces">project</Link>.
+              No run yet. Runs start from an operation of a <Link to="/workspaces">project</Link>.
             </>
           ) : (
             'No run yet.'
@@ -1358,7 +1358,7 @@ interface Belongs {
   projectName?: string;
   /** The flow's page, when the project has the flow now. */
   flow?: string;
-  /** The launch configuration's page, when it is still there. */
+  /** The operation's page, when it is still there. */
   config?: string;
 }
 
@@ -1366,7 +1366,7 @@ const part = encodeURIComponent;
 
 /**
  * Finds a run's workspace and project (a run names its project by id; pages are addressed by
- * keys), and whether its flow and launch configuration can be linked to. What is not found is
+ * keys), and whether its flow and operation can be linked to. What is not found is
  * left out: a dev run's flow may not be in the project, a configuration may be gone.
  */
 async function belongs(project: string, file: string, config?: string): Promise<Belongs | null> {
@@ -1594,7 +1594,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   useFrameFeed(frame, fed.feed);
   const projectId = run?.project;
   const flowFile = run?.flow.file;
-  const configId = run?.config?.id;
+  const configId = run?.operation?.id;
   const where = useLoad(
     async () => (projectId && flowFile ? belongs(projectId, flowFile, configId) : null),
     [projectId, flowFile, configId],
@@ -1906,8 +1906,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               }
             : {})}
           {...(where?.config && rwFlow ? { schedule: `${where.config}/schedules` } : {})}
-          {...(configAction?.action && run.config
-            ? { action: actionEditAddress(run.config.id), isAction: true }
+          {...(configAction?.publication && run.operation
+            ? { action: actionEditAddress(run.operation.id), isAction: true }
             : where?.config && rwWorkspace
               ? { action: `${where.config}/settings` }
               : {})}
@@ -1955,14 +1955,14 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           <dt>Launched</dt>
           <dd>
             by <span title={run.requestedBy.login}>{by}</span>
-            {run.config && (
+            {run.operation && (
               <>
                 {' '}
                 from{' '}
                 {where?.config ? (
-                  <Link to={where.config}>{run.config.name}</Link>
+                  <Link to={where.config}>{run.operation.name}</Link>
                 ) : (
-                  <>“{run.config.name}”</>
+                  <>“{run.operation.name}”</>
                 )}
               </>
             )}
@@ -2138,10 +2138,10 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
                 <Link to={`/w/${part(where.workspace)}/${part(where.project)}`}>
                   {where.projectName ?? where.project}
                 </Link>{' '}
-                {where.config && run.config && (
+                {where.config && run.operation && (
                   <>
                     {' '}
-                    / <Link to={where.config}>{run.config.name}</Link>
+                    / <Link to={where.config}>{run.operation.name}</Link>
                   </>
                 )}
               </>
@@ -2210,7 +2210,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
                 {' · '}
                 <span
                   className="badge"
-                  title="Launched by a schedule of its launch configuration, as its owner"
+                  title="Launched by a schedule of its operation, as its owner"
                 >
                   scheduled
                 </span>

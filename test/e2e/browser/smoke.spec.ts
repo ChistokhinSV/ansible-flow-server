@@ -30,7 +30,7 @@ test('sign in, view a flow, launch it, approve it, see it in the history', async
   const canvas = page.frameLocator('iframe.flow-frame');
   await expect(canvas.getByText('Approve the change').first()).toBeVisible({ timeout: 30_000 });
 
-  // Launch from the launch configuration; the run's page opens and waits for the change board.
+  // Launch from the operation; the run's page opens and waits for the change board.
   await page.goto(`${base}/w/lab/infra/launch/${world.configs.approval}`);
   await page.getByRole('button', { name: /^Launch (check|real) run$/ }).click();
   await page.waitForURL(/\/runs\/[0-9a-f-]+$/);

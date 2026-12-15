@@ -218,7 +218,7 @@ const flowRoutes = (level = 'ro') => ({
   'GET /projects/p1/access': () => ({
     body: { admin: false, workspace: level, approve: false, flows: { [FILE]: 'rw' } },
   }),
-  'GET /projects/p1/launch-configs': () => ({ body: [] }),
+  'GET /projects/p1/operations': () => ({ body: [] }),
   'GET /runs?project=p1&flow=flows%2Fupgrade.flow.yaml&limit=3': () => ({ body: [] }),
   'GET /projects/p1/commits?path=flows%2Fupgrade.flow.yaml&limit=30': () => ({
     body: {

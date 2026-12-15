@@ -143,7 +143,7 @@ const as = (who: string) => ({ authorization: `Bearer ${tokens[who]}` });
 const launch = (who: string, body: Record<string, unknown> = {}) =>
   app.inject({
     method: 'POST',
-    url: `/api/v1/launch-configs/${config}/launch`,
+    url: `/api/v1/operations/${config}/launch`,
     headers: as(who),
     payload: { mode: 'check', ...body },
   });
@@ -361,7 +361,11 @@ describe('MCP', () => {
     expect(await names(plain)).not.toContain('run_step');
     expect(await names(drives)).toContain('run_step');
     await clear();
-    const launched = await call(plain, 'run_launch', { config, mode: 'check', step: true });
+    const launched = await call(plain, 'run_launch', {
+      operation: config,
+      mode: 'check',
+      step: true,
+    });
     const run = JSON.parse(launched.text).run as string;
     expect((await queue.get(run))?.step).toMatchObject({ every: true });
     const job = await queue.claim('w');

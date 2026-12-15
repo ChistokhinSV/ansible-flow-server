@@ -1,4 +1,4 @@
-// AFS-330 (ADR-0041 §2, §6): the queue view (Runs › Queue) and what a launch configuration's
+// AFS-330 (ADR-0041 §2, §6): the queue view (Runs › Queue) and what an operation's
 // targets are chosen from. Reads only: runs move along their targets on the server's ticker.
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
@@ -54,7 +54,7 @@ export function registerQueue(
 
   /**
    * The workers that may run a workspace's jobs and the tags in use, with the server's default
-   * tags and last resort: for a launch configuration's targets. rw on the workspace.
+   * tags and last resort: for an operation's targets. rw on the workspace.
    */
   app.get<{ Querystring: { workspace: string } }>(
     '/api/v1/worker-targets',

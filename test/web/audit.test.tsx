@@ -154,8 +154,8 @@ describe('the audit log', () => {
         body: {
           entries: [
             entry(1, {
-              action: 'launch-config.create',
-              object: { type: 'launch-config', id: LC, name: 'Back up edge' },
+              action: 'operation.create',
+              object: { type: 'operation', id: LC, name: 'Back up edge' },
               detail: { project: PROJECT },
             }),
             entry(2, {
@@ -169,11 +169,11 @@ describe('the audit log', () => {
             entry(3, {
               action: 'run.launch',
               object: { type: 'run' },
-              detail: { 'launch-config': GONE, error: 'not_ready' },
+              detail: { operation: GONE, error: 'not_ready' },
             }),
           ],
           refs: {
-            [LC]: { type: 'launch-config', name: 'Back up edge', path: `/w/net/edge/launch/${LC}` },
+            [LC]: { type: 'operation', name: 'Back up edge', path: `/w/net/edge/launch/${LC}` },
             [PROJECT]: { type: 'project', name: 'net/edge', path: '/w/net/edge' },
           },
         },
@@ -181,7 +181,7 @@ describe('the audit log', () => {
     };
     window.history.replaceState(null, '', '/admin/audit');
     render(<App />);
-    await screen.findByText('added a launch configuration');
+    await screen.findByText('added an operation');
     expect(screen.getByRole('link', { name: 'Back up edge' }).getAttribute('href')).toBe(
       `/w/net/edge/launch/${LC}`,
     );
@@ -193,7 +193,7 @@ describe('the audit log', () => {
     ).toBe(true);
     expect(screen.queryByText(PROJECT)).toBeNull();
     expect(screen.getByText('main: 37e668ed → 71595cb5')).toBeTruthy();
-    // A launch configuration deleted since: its id, short, said to be deleted.
+    // An operation deleted since: its id, short, said to be deleted.
     expect(screen.getByText('af88a302… (deleted)')).toBeTruthy();
     // All of an entry's detail, on demand.
     expect(screen.getAllByText('All of it').length).toBe(3);

@@ -248,7 +248,7 @@ describe.skipIf(!lab)('event streaming against the lab receivers', () => {
     queue.onEnded = (id) => streamer.runEnded(id);
     const run = await queue.enqueue(
       {
-        config: 'c-1',
+        operation: 'c-1',
         project,
         commit: 'a'.repeat(40),
         ref: 'main',

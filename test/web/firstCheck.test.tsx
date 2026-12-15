@@ -54,13 +54,13 @@ describe('the first-check sheet', () => {
     expect(screen.getByText('Site (check)')).toBeTruthy();
   });
 
-  it('says the launch configuration name the server will make, when one is taken (AFS-308)', () => {
+  it('says the operation name the server will make, when one is taken (AFS-308)', () => {
     render(
       <FirstCheckSheet
         workspace="network"
         project={PROJECT}
         playbook="site.yml"
-        offer={{ ...OFFER, configs: ['Site (check)'] }}
+        offer={{ ...OFFER, operations: ['Site (check)'] }}
         onClose={() => undefined}
       />,
     );
@@ -97,7 +97,7 @@ describe('the first-check sheet', () => {
           },
           commit: 'b'.repeat(40),
           branch: 'main',
-          config: { id: 'c9', name: 'Site (check)' },
+          operation: { id: 'c9', name: 'Site (check)' },
           left: ['The check run did not start: devices needs a value.'],
         },
         { status: 201 },
@@ -126,7 +126,7 @@ describe('the first-check sheet', () => {
       credentials: [],
       environment: 'e1',
     });
-    expect(screen.getByRole('link', { name: 'Open the launch configuration' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open the operation' })).toBeTruthy();
   });
 
   it('AFS-383: for a flow that is there: no name to ask, Check it, and its launch form when it asks inputs', async () => {
@@ -142,7 +142,7 @@ describe('the first-check sheet', () => {
           },
           commit: 'a'.repeat(40),
           branch: 'main',
-          config: { id: 'c9', name: 'Site (check)' },
+          operation: { id: 'c9', name: 'Site (check)' },
           left: ['The check run did not start: devices is required.'],
         },
         { status: 201 },
@@ -162,7 +162,7 @@ describe('the first-check sheet', () => {
     expect(screen.getByRole('heading', { name: 'Check Site' })).toBeTruthy();
     // The flow has its name and its file: neither is asked, and nothing is committed.
     expect((screen.getByLabelText('Flow name').closest('.field') as HTMLElement).hidden).toBe(true);
-    expect(screen.getByText(/Makes the launch configuration/).textContent).not.toMatch(/commit/);
+    expect(screen.getByText(/Makes the operation/).textContent).not.toMatch(/commit/);
     fireEvent.click(screen.getByRole('button', { name: 'Check it' }));
     // It asks for inputs: the made configuration's launch form is where they are given.
     await waitFor(() => expect(window.location.pathname).toBe('/w/network/edge/launch/c9'));

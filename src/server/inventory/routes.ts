@@ -78,7 +78,7 @@ export function registerInventory(app: FastifyInstance, deps: InventoryRouteDeps
           return reply
             .code(404)
             .send({ error: 'not_found', message: 'The project has no such commit' });
-        // AFS-308: the inventories the project's launch configurations run with are choices too.
+        // AFS-308: the inventories the project's operations run with are choices too.
         const used = await usedInventories(db, project.id);
         const view = await inventories.view(
           project.id,

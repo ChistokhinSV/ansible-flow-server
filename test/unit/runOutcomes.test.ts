@@ -149,7 +149,7 @@ describe('one line per host (AFS-213)', () => {
   ) => {
     const run = await queue.enqueue(
       {
-        config: configId,
+        operation: configId,
         project: project.id,
         commit: project.commit as string,
         ref: 'main',

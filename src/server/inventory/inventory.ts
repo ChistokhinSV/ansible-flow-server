@@ -131,18 +131,18 @@ export class Overlay {
 }
 
 /**
- * An inventory to choose: what ansible.cfg names, what launch configurations use, then the files
+ * An inventory to choose: what ansible.cfg names, what operations use, then the files
  * that look like inventories.
  */
 export interface InventoryChoice {
   path: string;
   /** ansible.cfg names it. */
   named?: boolean;
-  /** AFS-308: the launch configurations of the project that run with it, by name. */
+  /** AFS-308: the operations of the project that run with it, by name. */
   usedBy?: string[];
 }
 
-/** A launch configuration's inventory, by the configuration's name. */
+/** An operation's inventory, by the configuration's name. */
 export interface UsedInventory {
   path: string;
   config: string;
@@ -163,7 +163,7 @@ const inRepo = (p: string) =>
   !!p && !p.startsWith('/') && !p.startsWith('~') && !p.split('/').includes('..');
 
 /**
- * The choices of a repository: ansible.cfg's first, then those launch configurations use (that
+ * The choices of a repository: ansible.cfg's first, then those operations use (that
  * the commit has), then the launch form's guesses, then root INI and YAML files that read as an
  * inventory (AFS-308).
  */

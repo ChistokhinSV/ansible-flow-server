@@ -73,7 +73,7 @@ const base = () => ({
   'GET /projects/p1/access': () => ({
     body: { admin: false, workspace: 'rw', approve: false, flows: { [FILE]: 'rw' } },
   }),
-  'GET /projects/p1/launch-configs': () => ({ body: [] }),
+  'GET /projects/p1/operations': () => ({ body: [] }),
   'GET /runs?project=p1&flow=flows%2Fupgrade.flow.yaml&limit=3': () => ({ body: [] }),
   'POST /projects/p1/drafts?path=flows%2Fupgrade.flow.yaml': () => ({ body: draft }),
 });
@@ -670,7 +670,7 @@ describe('checking a draft before saving it (AFS-403)', () => {
     const KEPT = 'b7d1c2a4e5f60718293a4b5c6d7e8f9012345678';
     routes = {
       ...base(),
-      'GET /projects/p1/launch-configs': () => ({
+      'GET /projects/p1/operations': () => ({
         body: [
           { id: 'c1', name: 'Nightly check', flowFile: FILE },
           { id: 'c2', name: 'Lab', flowFile: FILE },
@@ -706,13 +706,11 @@ describe('checking a draft before saving it (AFS-403)', () => {
     expect(screen.getByRole('button', { name: 'Stop editing' })).toBeTruthy();
   });
 
-  it('a flow with no launch configuration says what a check run needs, and keeps nothing', async () => {
+  it('a flow with no operation says what a check run needs, and keeps nothing', async () => {
     routes = base();
     await editing();
     fireEvent.click(screen.getByRole('button', { name: 'Check…' }));
-    expect(
-      await screen.findByText(/A check run needs a launch configuration of this flow/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/A check run needs an operation of this flow/)).toBeTruthy();
     expect(bodies['POST /drafts/d1/dev-bundle']).toBeUndefined();
   });
 });

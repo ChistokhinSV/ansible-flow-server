@@ -67,7 +67,7 @@ export { LEVEL_NAME };
 const LEVEL_DOES: Record<GrantLevel, string> = {
   ro: 'sees flows and runs, clones',
   operator: 'launches as configured, stops runs',
-  rw: 'any branch, configurations, pushes',
+  rw: 'any branch, operations, pushes',
   approve: 'decides approval gates',
   manage: 'adds, changes and deletes projects and credentials; edits too',
 };
@@ -78,7 +78,7 @@ const LEVEL_DOES: Record<GrantLevel, string> = {
 const FLOW_DOES: Record<GrantLevel, string> = {
   ro: 'sees the flow and its runs',
   operator: 'launches it as configured, stops its runs',
-  rw: 'launches any branch, manages its configurations',
+  rw: 'launches any branch, manages its operations',
   approve: 'decides its approval gates',
   // Never given on one flow: the words are for the type only.
   manage: 'adds, changes and deletes projects and credentials',
@@ -276,8 +276,8 @@ function throughOf(w: WhoCan, own: boolean, groups: string[]): string {
   }
   for (const [words, n] of levels) parts.push(`${words} on ${n === 1 ? '1 flow' : `${n} flows`}`);
   // AFS-206, AFS-232: actions run through a grant; operators of the workspace run every one.
-  if (w.actions?.length && w.workspace !== 'operator' && w.workspace !== 'rw')
-    parts.push(`runs ${w.actions.map((a) => a.title).join(', ')}`);
+  if (w.published?.length && w.workspace !== 'operator' && w.workspace !== 'rw')
+    parts.push(`runs ${w.published.map((a) => a.title).join(', ')}`);
   return parts.join(' · ') || '–';
 }
 
@@ -292,7 +292,7 @@ export function WorkspaceAccess({
   selfApprove?: boolean;
   /** AFS-179: operators may start debug runs. */
   operatorsDebug?: boolean;
-  /** AFS-45: new launch configurations start with "Real runs need passing scenarios". */
+  /** AFS-45: new operations start with "Real runs need passing scenarios". */
   requireScenarios?: boolean;
 }) {
   const grants = useLoad(() => api.grants(workspace), [workspace]);
@@ -1065,12 +1065,12 @@ export function WorkspaceAccess({
               e.target.checked,
               setRequiring,
               (on) => api.setRequireScenarios(workspace, on),
-              'new configurations need passing scenarios',
+              'new operations need passing scenarios',
             )
           }
         />
-        New launch configurations start with "Real runs need passing scenarios" (the ones there are
-        keep their own choice)
+        New operations start with "Real runs need passing scenarios" (the ones there are keep their
+        own choice)
       </label>
       <p
         className={switched ? `notice${switched.ok ? ' ok' : ' error'}` : 'sr-only'}

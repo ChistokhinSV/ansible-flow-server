@@ -125,7 +125,7 @@ export function registerAccess(app: FastifyInstance, deps: { db: Kysely<Schema> 
     return reply.code(204).send();
   });
 
-  // AFS-97: whom a launch configuration can tell, for the Whom field's suggestions: logins and
+  // AFS-97: whom an operation can tell, for the Whom field's suggestions: logins and
   // display names of people (not disabled, not service accounts) and group names. No addresses.
   // rw on the workspace (the catalog), as for changing a configuration.
   app.get<WithId>('/api/v1/workspaces/:id/recipients', { schema: ID }, async (request, reply) => {

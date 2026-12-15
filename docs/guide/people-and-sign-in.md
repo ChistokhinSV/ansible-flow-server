@@ -11,13 +11,13 @@ allow (unshared workspaces, projects, flows and runs return `404` as if absent; 
 visible items return `403`). Grants apply to a user or group on a whole workspace, or as an
 exception on a single flow:
 
-| Level                    | What it allows                                                                                                  |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| **Read** (`ro`)          | View projects, flows, launch configurations, credential names and runs; `git clone` / `fetch` (workspace grant) |
-| **Operate** (`operator`) | Everything in Read, plus launch configured runs, stop runs and **Run again**                                    |
-| **Edit** (`rw`)          | Everything in Operate, plus edit flows and files, `git push`, manage launch configurations and schedules, debug |
-| **Approve** (`approve`)  | Decide [approval gates](approvals.md) and view runs they govern (combines with any level without lowering it)   |
-| **Manage** (`manage`)    | Everything in Edit, plus add, change and delete the workspace's projects and credentials                        |
+| Level                    | What it allows                                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| **Read** (`ro`)          | View projects, flows, operations, credential names and runs; `git clone` / `fetch` (workspace grant)          |
+| **Operate** (`operator`) | Everything in Read, plus launch configured runs, stop runs and **Run again**                                  |
+| **Edit** (`rw`)          | Everything in Operate, plus edit flows and files, `git push`, manage operations and schedules, debug          |
+| **Approve** (`approve`)  | Decide [approval gates](approvals.md) and view runs they govern (combines with any level without lowering it) |
+| **Manage** (`manage`)    | Everything in Edit, plus add, change and delete the workspace's projects and credentials                      |
 
 - **Effective access**: a user gets the highest level across their personal and group grants. A
   grant on a single flow replaces the workspace level for _that_ flow only (single-flow grants do
@@ -28,9 +28,9 @@ exception on a single flow:
   back Manage…**. Someone with Manage can point a mirrored project at any Git address the server
   can reach, so give it to people you would trust with that. Workspaces, access grants, people,
   secret providers and the server's settings stay with administrators.
-- **May run**: lets someone run a specific [action](actions.md) without seeing anything else in
-  the workspace. It is given in the launch configuration's **Settings**, under **Launch form ›
-  Who may run it**, and listed with the levels under **Govern › Access**.
+- **May run**: lets someone run a specific [published operation](actions.md) without seeing
+  anything else in the workspace. It is given in the operation's **Settings**, under **Operation's
+  form › Who may run it**, and listed with the levels under **Govern › Access**.
 - **Managing grants**: open **Govern › Access** (`/w/<workspace>/-/access`) to view the **Who can do
   what** matrix, click **Give access**, or open any row's **⋯** menu to change or revoke a grant in
   place. Someone who already has a level there (on the workspace, or on the same flow) is not

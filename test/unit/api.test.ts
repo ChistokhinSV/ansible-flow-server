@@ -138,9 +138,9 @@ for (const [name, config] of databases) {
       ).toEqual([
         'before',
         'by',
-        'config',
         'flow',
         'limit',
+        'operation',
         'project',
         'q',
         'since',

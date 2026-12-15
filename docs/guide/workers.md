@@ -17,7 +17,7 @@ aimed at it wait in the queue (it says the worker "is turned off") or move to th
 worker. **Turn off** and **Turn on** on its page set the same setting as
 [Settings](configuration.md); when the environment sets it, the page says so and changes nothing.
 
-Launch configurations name the workers and tags their runs go to (see
+Operations name the workers and tags their runs go to (see
 [Where runs go](runs.md#where-runs-go)). Step-by-step and debug runs go there too (see
 [Debug runs and the launch dialog on a worker](#debug-runs-and-the-launch-dialog-on-a-worker)).
 
@@ -26,10 +26,10 @@ Launch configurations name the workers and tags their runs go to (see
 - A target is a worker by name or a set of tags. A worker that may not run the workspace, is
   draining or needs an update takes no job of it.
 - The **last resort** (`AFS_LAST_RESORT`: `worker:<name>`, `tags:<a,b>` or `none`; default
-  `worker:server`) ends every configuration's targets unless the configuration says no last resort. It is
+  `worker:server`) ends every operation's targets unless the operation says no last resort. It is
   used when the target before it is as `AFS_LAST_RESORT_WHEN` says for
   `AFS_LAST_RESORT_WAIT_MINUTES`.
-- **Default worker tags** (`AFS_DEFAULT_WORKER_TAGS`, `server`) are offered to new configurations.
+- **Default worker tags** (`AFS_DEFAULT_WORKER_TAGS`, `server`) are offered to new operations.
 - An environment built on the server and not pushed to a registry can run only on the built-in
   worker: a remote worker is never given such a job, and the queue says why the run waits.
 
@@ -68,7 +68,7 @@ docker run -d --name afs-worker --restart unless-stopped   -v /var/run/docker.so
 
 **A worker's page** (click its name) shows its state, its details (tags, workspaces, slots in use,
 version, engine, the address it calls from, last heartbeat, when it was registered and by whom,
-when its token was made, free disk, its unsent reports and spool, and the launch configurations
+when its token was made, free disk, its unsent reports and spool, and the operations
 that name it) and the images it holds, with its snapshot cache. It also lists:
 
 - **Running now:** the runs it holds, each with where it is (preparing, its hosts, paused at a
@@ -92,7 +92,7 @@ Its buttons:
 | Revoke…       | started                     | Asks first: the runs it started become lost, those it had not started go back to the queue; its token stops at once |
 | Remove        | waiting, drained or revoked | Takes it off the list (asks first); its runs keep its name                                                          |
 
-**Drain** and **Revoke…** first name the launch configurations whose only place is this worker
+**Drain** and **Revoke…** first name the operations whose only place is this worker
 (no other target and no last resort): their runs would wait until it is back.
 
 The built-in worker's page says what it is, with **Turn off** or **Turn on**: its slots are
@@ -111,7 +111,7 @@ curl -X POST https://flows.example.com:8443/api/v1/admin/workers \
 | Field        | What                                                                                   |
 | ------------ | -------------------------------------------------------------------------------------- |
 | `name`       | Unique, lower case: letters, digits, `.`, `-`, `_` (`server` is the built-in worker's) |
-| `tags`       | At most 16; what launch configurations will target                                     |
+| `tags`       | At most 16; what operations will target                                                |
 | `workspaces` | `all` (the default), or the workspaces (keys or ids) whose jobs it may run             |
 | `slots`      | Jobs at once, 1 to 32 (default 2)                                                      |
 
@@ -241,7 +241,7 @@ that cannot reach the server.
   the secrets it sent; scopes and watches are kept with the run on the server.
 - A pause nobody answers stops by itself after `AFS_RUN_STEP_TIMEOUT_MINUTES`, also while the worker
   cannot reach the server.
-- The launch dialog's hosts (what a launch would touch) are read where the configuration's runs
+- The launch dialog's hosts (what a launch would touch) are read where the operation's runs
   would go: on a worker of its first target that has one online, the server itself when that is the
   built-in worker. The worker gets the commit's files and only what the inventory needs of the
   credentials (a registry sign-in, a dynamic source's variables), once per question; secret inputs

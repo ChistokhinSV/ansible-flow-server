@@ -1,4 +1,4 @@
-// AFS-400: a launch configuration's stored secret inputs. A flow input that is secret (an API
+// AFS-400: an operation's stored secret inputs. A flow input that is secret (an API
 // token, a licence key) cannot be a start value: those are shown. It is stored here instead,
 // sealed with the server's key and bound to the configuration and the input's name, written but
 // never read back by anyone: only a launch opens it, and a run masks it like any secret input. So

@@ -7,9 +7,9 @@ from __future__ import annotations
 
 DOCUMENTATION = r"""
 module: schedule
-short_description: Manage schedules of Ansible Flow Server launch configurations
+short_description: Manage schedules of Ansible Flow Server operations
 description:
-  - Creates, changes and deletes a schedule of an Ansible Flow Server launch configuration - when the server
+  - Creates, changes and deletes a schedule of an Ansible Flow Server operation - when the server
     launches it by itself, on a cron or once.
   - Idempotent - only the options given are compared, and only what differs is changed.
   - A new schedule belongs to the token's owner; its runs are launched as that person.
@@ -36,14 +36,15 @@ options:
       - The key (or id) of the project.
     type: str
     required: true
-  launch_config:
+  operation:
     description:
-      - The launch configuration (its name or id) the schedule launches.
+      - The operation (its name or id) the schedule launches.
     type: str
     required: true
+    aliases: [launch_config]
   name:
     description:
-      - The schedule's name, which tells it from the configuration's other schedules.
+      - The schedule's name, which tells it from the operation's other schedules.
     type: str
     required: true
   kind:
@@ -69,17 +70,17 @@ options:
     type: bool
   mode:
     description:
-      - V(check) or V(real) runs; V("") for the launch configuration's mode.
+      - V(check) or V(real) runs; V("") for the operation's mode.
     type: str
     choices: ["", check, real]
   inputs:
     description:
-      - Input values over the launch configuration's start values. Each is sent as text; lists and dicts as JSON.
+      - Input values over the operation's start values. Each is sent as text; lists and dicts as JSON.
       - Never a secret - the server refuses secret-looking inputs here.
     type: dict
   commit:
     description:
-      - Pin the runs to one commit; V("") for the newest of the configuration's branch when it fires.
+      - Pin the runs to one commit; V("") for the newest of the operation's branch when it fires.
     type: str
   missed:
     description:
@@ -98,7 +99,7 @@ options:
     choices: [present, absent]
     default: present
 notes:
-  - Making and changing a schedule needs rw on the launch configuration's flow.
+  - Making and changing a schedule needs rw on the operation's flow.
   - Handing a schedule to a service account is done on the server's pages; this module does not change the owner.
 """
 
@@ -109,7 +110,7 @@ EXAMPLES = r"""
     token: "{{ afs_token }}"
     workspace: network
     project: edge
-    launch_config: Patch edge
+    operation: Patch edge
     name: Nightly check
     kind: cron
     cron: "0 3 * * 1-5"
@@ -121,7 +122,7 @@ EXAMPLES = r"""
   chistokhinsv.ansible_flow.schedule:
     workspace: network
     project: edge
-    launch_config: Patch edge
+    operation: Patch edge
     name: CHG-1042
     kind: once
     once_at: "2026-12-01T02:00:00Z"
@@ -133,7 +134,7 @@ EXAMPLES = r"""
   chistokhinsv.ansible_flow.schedule:
     workspace: network
     project: edge
-    launch_config: Patch edge
+    operation: Patch edge
     name: Nightly check
     enabled: false
 """
@@ -145,7 +146,7 @@ schedule:
   type: dict
   sample:
     id: 5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b
-    config: 4d1c2a8e-5b7f-4e0a-9c3d-2f6b8a1e7c90
+    operation: 4d1c2a8e-5b7f-4e0a-9c3d-2f6b8a1e7c90
     name: Nightly check
     kind: cron
     cron: "0 3 * * 1-5"
@@ -191,7 +192,7 @@ def main():
     spec.update(
         workspace=dict(type="str", required=True),
         project=dict(type="str", required=True),
-        launch_config=dict(type="str", required=True),
+        operation=dict(type="str", required=True, aliases=["launch_config"]),
         name=dict(type="str", required=True),
         kind=dict(type="str", choices=["cron", "once"]),
         cron=dict(type="str"),
@@ -215,9 +216,9 @@ def main():
     try:
         workspace = client.need_workspace(p["workspace"])
         project = client.need_project(workspace["id"], p["project"])
-        config = client.need_launch_config(project["id"], p["launch_config"],
-                                           " in %s/%s" % (p["workspace"], p["project"]))
-        base = "/launch-configs/%s/schedules" % seg(config["id"])
+        config = client.need_operation(project["id"], p["operation"],
+                                       " in %s/%s" % (p["workspace"], p["project"]))
+        base = "/operations/%s/schedules" % seg(config["id"])
         current = None
         for s in client.get(base) or []:
             if p["name"] in (s.get("name"), s.get("id")):

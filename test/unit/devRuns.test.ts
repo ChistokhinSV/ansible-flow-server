@@ -89,7 +89,7 @@ for (const [name, config] of databases) {
     const launch = (who: string, body: object, path = 'launch') =>
       app.inject({
         method: 'POST',
-        url: `/api/v1/launch-configs/${configId}/${path}`,
+        url: `/api/v1/operations/${configId}/${path}`,
         headers: { authorization: `Bearer ${tokens[who]}`, 'content-type': 'application/json' },
         payload: JSON.stringify(body),
       });
@@ -273,11 +273,7 @@ for (const [name, config] of databases) {
         flow: { name: 'Hello, first try' },
       });
       // The launch form is the draft's too: the pages read it at the kept commit.
-      const form = await as(
-        'rita',
-        'GET',
-        `/launch-configs/${configId}/form?commit=${kept.commit}`,
-      );
+      const form = await as('rita', 'GET', `/operations/${configId}/form?commit=${kept.commit}`);
       expect(form.statusCode, form.body).toBe(200);
       expect(form.json()).toMatchObject({ commit: kept.commit });
       const run = await launch('rita', { dev: kept.id });

@@ -155,7 +155,7 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
           return {
             ...(await dressed(gate, where, run.requestedBy, place.self_approve === 1, {
               id: run.id,
-              config: run.config?.id,
+              config: run.operation?.id,
               commit: run.commit,
               createdAt: run.createdAt,
             })),

@@ -9,6 +9,41 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-408: the audit log's codes follow the words: launch configurations and actions are
+  // operations and published operations. Entries already written are renamed with them, so one
+  // filter finds old and new. What an entry keeps in its detail is left as it was written.
+  '0054_audit_operation_words': {
+    async up(db: Kysely<unknown>) {
+      const audit = db as Kysely<{ audit_entry: { action: string; object_type: string } }>;
+      const codes: [string, string][] = [
+        ['launch-config.create', 'operation.create'],
+        ['launch-config.change', 'operation.change'],
+        ['launch-config.delete', 'operation.delete'],
+        ['action.set', 'published-operation.set'],
+        ['action.remove', 'published-operation.remove'],
+        ['action.run', 'published-operation.run'],
+        ['action.grant', 'published-operation.grant'],
+        ['action.grant-remove', 'published-operation.grant-remove'],
+        ['action.link-create', 'published-operation.link-create'],
+        ['action.link-revoke', 'published-operation.link-revoke'],
+      ];
+      for (const [old, now] of codes)
+        await audit
+          .updateTable('audit_entry')
+          .set({ action: now })
+          .where('action', '=', old)
+          .execute();
+      for (const [old, now] of [
+        ['launch-config', 'operation'],
+        ['action', 'published-operation'],
+      ] as const)
+        await audit
+          .updateTable('audit_entry')
+          .set({ object_type: now })
+          .where('object_type', '=', old)
+          .execute();
+    },
+  },
   // AFS-401 (ADR-0042): one launch template. An action was a launch configuration with a row of
   // its own; its settings are the configuration's launch form now, in `form_*` columns
   // (`form_title` null: it has no form). Who may run it, its signed links and the results it

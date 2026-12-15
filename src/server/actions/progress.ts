@@ -248,7 +248,10 @@ export function progressOf(p: ProgressInput): ActionProgress {
     .map((a) => ({ label: a.label, value: inputText(run.inputs[a.name]) }));
 
   return {
-    action: { id: run.config?.id ?? '', title: run.action ?? p.action?.title ?? run.flow.name },
+    published: {
+      id: run.operation?.id ?? '',
+      title: run.published ?? p.action?.title ?? run.flow.name,
+    },
     run: {
       ...runLine(run),
       mode: run.mode,

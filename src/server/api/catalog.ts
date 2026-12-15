@@ -31,7 +31,7 @@ export type Who =
   | 'manage on the workspace'
   // AFS-175: an action's grant, operator on its flow, or an administrator; the route checks it
   // (ADR-0036: the access levels do not know action grants).
-  | 'may run the action'
+  | 'may run the published operation'
   // AFS-328 (ADR-0041 §0): a worker's own token (`afsw_`), which reaches only the worker routes;
   // and a registration token (`afsr_`) in the body, spent once.
   | 'worker'
@@ -39,7 +39,7 @@ export type Who =
 
 /**
  * Which workspace a route reaches, for a token made for one workspace: one named by a route
- * parameter (directly, or through a project, launch configuration, run or credential), by the
+ * parameter (directly, or through a project, operation, run or credential), by the
  * project in the query, or none: then such a token may not call it. `self`: only the caller's
  * own session and tokens; `anyone`: needs no sign-in.
  */
@@ -48,7 +48,7 @@ export function missingOf(reach: Reach): string {
   if (typeof reach !== 'object') return 'Nothing here';
   if ('workspace' in reach || 'gitWorkspace' in reach) return 'No such workspace';
   if ('project' in reach || 'projectQuery' in reach) return 'No such project';
-  if ('config' in reach) return 'No such launch configuration';
+  if ('config' in reach) return 'No such operation';
   if ('run' in reach) return 'No such run';
   if ('credential' in reach) return 'No such credential';
   if ('environment' in reach) return 'No such environment';
@@ -71,10 +71,10 @@ export type Reach =
   | { grant: string }
   | { gitWorkspace: string }
   /**
-   * A list narrowed by its query: to a project, else to a launch configuration (its project's),
+   * A list narrowed by its query: to a project, else to an operation (its project's),
    * else (AFS-274) to a workspace by its key.
    */
-  | { projectQuery: string; configQuery?: string; workspaceQuery?: string }
+  | { projectQuery: string; operationQuery?: string; workspaceQuery?: string }
   /** AFS-76: a flow's draft, which reaches its project and flow. */
   | { draft: string }
   /** AFS-46: an AWX import or preview, which reaches its project. */
@@ -254,11 +254,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     'The grants that name a group, in every workspace: workspace, level, the flow when on one',
     json(ANSWERS.groupGrants),
   ),
-  'GET /api/v1/groups/:id/action-grants': S(
+  'GET /api/v1/groups/:id/operation-grants': S(
     'People',
     'administrators',
     'server',
-  )('AFS-207: the actions a group lets its members run, in every workspace', list('ActionGrant')),
+  )(
+    'AFS-207: the published operations a group lets its members run, in every workspace',
+    list('OperationGrant'),
+  ),
 
   'GET /api/v1/workspaces': S('Workspaces', 'signed in', 'server')('Workspaces', list('Workspace')),
   'POST /api/v1/workspaces': S(
@@ -354,7 +357,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    "A project's branches: names, and each with its newest commit, commits not on the project's branch and the launch configurations that run it",
+    "A project's branches: names, and each with its newest commit, commits not on the project's branch and the operations that run it",
     json(ANSWERS.branches),
   ),
   'POST /api/v1/projects/:id/branches': S(
@@ -531,7 +534,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base`. Configurations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`)',
+    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base`. Operations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`)',
     { ...json(ANSWERS.filesSaved, 201), also: 200 },
   ),
   // AFS-225 (ADR-0040 §1): the inventory editor.
@@ -805,194 +808,194 @@ export const ROUTES: Record<string, RouteDoc> = {
     json(ANSWERS.tested),
   ),
 
-  'GET /api/v1/projects/:id/launch-configs': S(
-    'Launch configurations',
+  'GET /api/v1/projects/:id/operations': S(
+    'Operations',
     'signed in',
     P,
-  )(
-    "A project's launch configurations, each with its newest run you may see (`lastRun`)",
-    list('LaunchConfig'),
-  ),
-  'POST /api/v1/projects/:id/launch-configs': S(
-    'Launch configurations',
+  )("A project's operations, each with its newest run you may see (`lastRun`)", list('Operation')),
+  'POST /api/v1/projects/:id/operations': S(
+    'Operations',
     'administrators',
     P,
-  )('Add a launch configuration (saved only if it could run)', one('LaunchConfig', 201)),
-  'GET /api/v1/launch-configs/:id': S(
-    'Launch configurations',
+  )('Add an operation (saved only if it could run)', one('Operation', 201)),
+  'GET /api/v1/operations/:id': S(
+    'Operations',
     'signed in',
     C,
-  )('One launch configuration, with its newest run you may see (`lastRun`)', one('LaunchConfig')),
-  'PATCH /api/v1/launch-configs/:id': S(
-    'Launch configurations',
+  )('One operation, with its newest run you may see (`lastRun`)', one('Operation')),
+  'PATCH /api/v1/operations/:id': S(
+    'Operations',
     'administrators',
     C,
   )(
-    "Change a launch configuration. `storedInputs` (AFS-400): secret inputs of the flow to store, by name; write-only, sealed with the server's key, used by every launch that gives no value of its own (schedules and actions too) and masked in the run; null or an empty text forgets one. The launch form marks such an input `stored`. 400 for an input that is not secret",
-    one('LaunchConfig'),
+    "Change an operation. `storedInputs` (AFS-400): secret inputs of the flow to store, by name; write-only, sealed with the server's key, used by every launch that gives no value of its own (schedules and published operations too) and masked in the run; null or an empty text forgets one. The launch form marks such an input `stored`. 400 for an input that is not secret",
+    one('Operation'),
   ),
-  'DELETE /api/v1/launch-configs/:id': S(
-    'Launch configurations',
+  'DELETE /api/v1/operations/:id': S(
+    'Operations',
     'administrators',
     C,
-  )('Delete a launch configuration', EMPTY),
-  'GET /api/v1/launch-configs/:id/form': S(
-    'Launch configurations',
+  )('Delete an operation', EMPTY),
+  'GET /api/v1/operations/:id/form': S(
+    'Operations',
     'signed in',
     C,
   )("The launch form: the flow's inputs with their start values", one('LaunchForm')),
-  'POST /api/v1/launch-configs/:id/check': S(
-    'Launch configurations',
+  'POST /api/v1/operations/:id/check': S(
+    'Operations',
     'signed in',
     C,
   )('What a launch would run, or what stands in its way (422)', json(ANSWERS.launchCheck)),
-  'POST /api/v1/launch-configs/:id/facts': S(
-    'Launch configurations',
+  'POST /api/v1/operations/:id/facts': S(
+    'Operations',
     'signed in',
     C,
   )(
     "The hosts a launch would touch, read from the inventory in the launch's image; with groups: true, the inventory's groups too",
     json(ANSWERS.facts),
   ),
-  'GET /api/v1/launch-configs/:id/hosts': S(
-    'Launch configurations',
+  'GET /api/v1/operations/:id/hosts': S(
+    'Operations',
     'signed in',
     C,
   )(
     "The inventory's hosts and groups by name, for the host lists of its launch form",
-    json(ANSWERS.actionHosts),
+    json(ANSWERS.publishedHosts),
   ),
-  'POST /api/v1/launch-configs/:id/launch': S(
-    'Launch configurations',
+  'POST /api/v1/operations/:id/launch': S(
+    'Operations',
     'administrators',
     C,
   )('Launch: the run goes in the queue', one('Run', 201)),
 
-  'GET /api/v1/actions': S(
-    'Actions',
+  'GET /api/v1/operations/published': S(
+    'Published operations',
     'signed in',
     'self',
   )(
-    'The actions you may run (title, sentence, workspace), each with your newest run of it',
-    list('ActionCard'),
+    'The published operations you may run (title, sentence, workspace), each with your newest run of it',
+    list('PublishedOperation'),
   ),
-  'GET /api/v1/actions/:id': S(
-    'Actions',
-    'may run the action',
+  'GET /api/v1/operations/published/:id': S(
+    'Published operations',
+    'may run the published operation',
     C,
   )(
-    "An action's form: only the inputs it asks (label, help, choices), what will happen in words, whom to ask",
-    one('ActionForm'),
+    "A published operation's form: only the inputs it asks (label, help, choices), what will happen in words, whom to ask",
+    one('PublishedForm'),
   ),
-  'GET /api/v1/actions/:id/link': S(
-    'Actions',
-    'may run the action',
+  'GET /api/v1/operations/published/:id/link': S(
+    'Published operations',
+    'may run the published operation',
     C,
   )(
-    'AFS-176: what a link to an action gives (its query: values by input name, `_reply` where the result goes back): the form, the values, what is missing or not right, and whether it is ready to confirm. Nothing runs',
-    json(ANSWERS.actionLink),
+    'AFS-176: what a link to a published operation gives (its query: values by input name, `_reply` where the result goes back): the form, the values, what is missing or not right, and whether it is ready to confirm. Nothing runs',
+    json(ANSWERS.publishedLink),
   ),
-  'GET /api/v1/actions/:id/hosts': S(
-    'Actions',
-    'may run the action',
+  'GET /api/v1/operations/published/:id/hosts': S(
+    'Published operations',
+    'may run the published operation',
     C,
   )(
-    "The inventory's hosts and groups by name, for a host list the action asks",
-    json(ANSWERS.actionHosts),
+    "The inventory's hosts and groups by name, for a host list the published operation asks",
+    json(ANSWERS.publishedHosts),
   ),
-  'POST /api/v1/actions/:id/run': S(
-    'Actions',
-    'may run the action',
+  'POST /api/v1/operations/published/:id/run': S(
+    'Published operations',
+    'may run the published operation',
     C,
   )(
-    'Run an action with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the action says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only',
-    json(ANSWERS.actionRunStarted, 201),
+    'Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only',
+    json(ANSWERS.publishedRunStarted, 201),
   ),
-  'GET /api/v1/actions/runs/:id': S(
-    'Actions',
-    'may run the action',
+  'GET /api/v1/operations/published/runs/:id': S(
+    'Published operations',
+    'may run the published operation',
     R,
   )(
-    'How a run of an action goes, in words: steps done of N, who an approval waits for, done or failed and why, whom to ask',
-    one('ActionProgress'),
+    'How a run of a published operation goes, in words: steps done of N, who an approval waits for, done or failed and why, whom to ask',
+    one('PublishedProgress'),
   ),
-  'GET /api/v1/actions/runs/:id/events': S(
-    'Actions',
-    'may run the action',
+  'GET /api/v1/operations/published/runs/:id/events': S(
+    'Published operations',
+    'may run the published operation',
     R,
   )(
     'The same, live, as server-sent events: progress, end',
-    EVENTS('progress: the run of the action as it goes'),
+    EVENTS('progress: the run of the published operation as it goes'),
   ),
-  'GET /api/v1/launch-configs/:id/action': S(
-    'Actions',
+  'GET /api/v1/operations/:id/publication': S(
+    'Published operations',
     'signed in',
     C,
   )(
-    "A launch configuration's action (null when it is none), and who may run it",
-    json(ANSWERS.actionSettings),
+    "An operation's publication (null when it is not published), and who may run it",
+    json(ANSWERS.publication),
   ),
-  'PUT /api/v1/launch-configs/:id/action': S(
-    'Actions',
+  'PUT /api/v1/operations/:id/publication': S(
+    'Published operations',
     'administrators',
     C,
   )(
-    'Make a launch configuration an action, or change it: title, sentence, the inputs it asks, mode, confirm, on or off',
-    one('Action'),
+    'Publish an operation, or change its publication: title, sentence, the inputs it asks, mode, confirm, on or off',
+    one('Publication'),
   ),
-  'DELETE /api/v1/launch-configs/:id/action': S(
-    'Actions',
+  'DELETE /api/v1/operations/:id/publication': S(
+    'Published operations',
     'administrators',
     C,
-  )('Stop a launch configuration being an action (its grants go too)', EMPTY),
-  'POST /api/v1/launch-configs/:id/action/grants': S(
-    'Actions',
-    'administrators',
-    C,
-  )('Let a user or group run the action (nothing else of the workspace)', one('ActionGrant', 201)),
-  'DELETE /api/v1/launch-configs/:id/action/grants/:grant': S(
-    'Actions',
-    'administrators',
-    C,
-  )('Take back who may run the action', EMPTY),
-  'GET /api/v1/launch-configs/:id/action/tokens': S(
-    'Actions',
-    'administrators',
-    C,
-  )("An action's signed links, by name (never the tokens)", list('ActionToken')),
-  'POST /api/v1/launch-configs/:id/action/tokens': S(
-    'Actions',
+  )('Unpublish an operation (its run grants go too)', EMPTY),
+  'POST /api/v1/operations/:id/publication/grants': S(
+    'Published operations',
     'administrators',
     C,
   )(
-    'Make a signed link for a system with no person (a Zabbix action, a NetBox webhook): a token that runs this action only, as you, shown this once. In a session only',
-    json(ANSWERS.newActionToken, 201),
+    'Let a user or group run the published operation (nothing else of the workspace)',
+    one('OperationGrant', 201),
   ),
-  'DELETE /api/v1/launch-configs/:id/action/tokens/:token': S(
-    'Actions',
+  'DELETE /api/v1/operations/:id/publication/grants/:grant': S(
+    'Published operations',
+    'administrators',
+    C,
+  )('Take back who may run the published operation', EMPTY),
+  'GET /api/v1/operations/:id/publication/tokens': S(
+    'Published operations',
+    'administrators',
+    C,
+  )("A published operation's signed links, by name (never the tokens)", list('PublicationToken')),
+  'POST /api/v1/operations/:id/publication/tokens': S(
+    'Published operations',
+    'administrators',
+    C,
+  )(
+    'Make a signed link for a system with no person (a Zabbix action, a NetBox webhook): a token that runs this published operation only, as you, shown this once. In a session only',
+    json(ANSWERS.newPublicationToken, 201),
+  ),
+  'DELETE /api/v1/operations/:id/publication/tokens/:token': S(
+    'Published operations',
     'administrators',
     C,
   )('Revoke a signed link: it stops at once', EMPTY),
-  'GET /api/v1/workspaces/:id/action-grants': S(
-    'Actions',
+  'GET /api/v1/workspaces/:id/operation-grants': S(
+    'Published operations',
     'administrators',
     W,
-  )("Who may run the workspace's actions", list('ActionGrant')),
-  'GET /api/v1/workspaces/:id/actions': S(
-    'Actions',
+  )("Who may run the workspace's published operations", list('OperationGrant')),
+  'GET /api/v1/workspaces/:id/published-operations': S(
+    'Published operations',
     'administrators',
     W,
   )(
-    'Every action of the workspace, on or off, with who may run it through a grant (operators of its flow and administrators may too)',
-    json({ type: 'array', items: ANSWERS.workspaceAction }),
+    'Every published operation of the workspace, on or off, with who may run it through a grant (operators of its flow and administrators may too)',
+    json({ type: 'array', items: ANSWERS.workspacePublished }),
   ),
 
   'GET /api/v1/runs': S('Runs', 'signed in', {
     projectQuery: 'project',
-    configQuery: 'config',
+    operationQuery: 'operation',
     workspaceQuery: 'workspace',
   })(
-    "Runs, newest first; filters workspace (a key), project, flow, state, config (a launch configuration), by (who asked, a login), worker (the id or name of the worker that took it), q (words in the flow's name or file, the configuration's name or a login; or a run number); `limit` and `before` (the last run's createdAt,number,id, or a time) for paging",
+    "Runs, newest first; filters workspace (a key), project, flow, state, operation (an operation's id), by (who asked, a login), worker (the id or name of the worker that took it), q (words in the flow's name or file, the operation's name or a login; or a run number); `limit` and `before` (the last run's createdAt,number,id, or a time) for paging",
     list('Run'),
   ),
   'GET /api/v1/runs/:id': S(
@@ -1140,7 +1143,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    "Reads the templates (`source` {credential} or {file}; `templates` [{kind, id}] from AWX, [{kind, name}] from a file; at most 50) and their schedules, and keeps a preview for a day: each template's flow file, steps and drafts, playbooks the repository lacks, notes, launch configuration, AWX inventory with the repository file suggested, AWX credentials with the workspace's suggested (or later), start values and secret-looking variables left out, image, schedules (turned off; a rule the server cannot say is listed). `branch`: the new branch (default awx-import-<date>). Answers within 2 minutes: templates not read by then are in `notRead`",
+    "Reads the templates (`source` {credential} or {file}; `templates` [{kind, id}] from AWX, [{kind, name}] from a file; at most 50) and their schedules, and keeps a preview for a day: each template's flow file, steps and drafts, playbooks the repository lacks, notes, operation, AWX inventory with the repository file suggested, AWX credentials with the workspace's suggested (or later), start values and secret-looking variables left out, image, schedules (turned off; a rule the server cannot say is listed). `branch`: the new branch (default awx-import-<date>). Answers within 2 minutes: templates not read by then are in `notRead`",
     json(ANSWERS.awxImport, 201),
   ),
   'GET /api/v1/projects/:id/awx/imports': S(
@@ -1161,7 +1164,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     A,
   )(
-    "Imports a kept preview into a new branch made from the project's (`branch`; never the project's own): one commit of every flow by you, a launch configuration per template (Check mode, on that branch) with `inventories` (AWX name to a repository file; an empty name for a template with none in AWX) and `credentials` (AWX name to a workspace credential; none: left to add), and its schedules turned off. `skip`: indexes of templates left out. Answers `{branch, commit, flows, configs, schedules, left}`; 409 when the branch exists or the preview was imported",
+    "Imports a kept preview into a new branch made from the project's (`branch`; never the project's own): one commit of every flow by you, an operation per template (Check mode, on that branch) with `inventories` (AWX name to a repository file; an empty name for a template with none in AWX) and `credentials` (AWX name to a workspace credential; none: left to add), and its schedules turned off. `skip`: indexes of templates left out. Answers `{branch, commit, flows, operations, schedules, left}`; 409 when the branch exists or the preview was imported",
     json(ANSWERS.awxImported, 201),
   ),
   'GET /api/v1/projects/:id/first-check': S(
@@ -1169,7 +1172,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    "What a first check run of a playbook offers on a branch (`branch`, else the project's): the branch's playbooks, the repository's inventories (`cfgInventory`: the one ansible.cfg names), the workspace's machine credentials and environments, the image a run gets without one, the flow files there are, and the project's launch configuration names (`configs`), so the configuration made is named as the server will name it",
+    "What a first check run of a playbook offers on a branch (`branch`, else the project's): the branch's playbooks, the repository's inventories (`cfgInventory`: the one ansible.cfg names), the workspace's machine credentials and environments, the image a run gets without one, the flow files there are, and the project's operation names (`operations`), so the operation made is named as the server will name it",
     json(ANSWERS.firstCheckOffer),
   ),
   'POST /api/v1/projects/:id/first-check': S(
@@ -1177,7 +1180,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    'From a playbook to its first check run in one press: imports `playbook`, commits flows/<key>/<key>.flow.yaml on `branch` (one commit, you its author; a key that is taken gets -2), makes the launch configuration "<name> (check)" in Check mode with `inventory`, `credentials` (none is allowed: hosts that need one are unreachable) and `environment`, and queues a check run. What fails after the commit is said in `left`, with what was made. 404 for a file that is not a playbook of the branch. With `flow` in place of `playbook` (a flow file of the branch): nothing is committed; the configuration is made for that flow and its check run queued. 422 when both or neither are given',
+    'From a playbook to its first check run in one press: imports `playbook`, commits flows/<key>/<key>.flow.yaml on `branch` (one commit, you its author; a key that is taken gets -2), makes the operation "<name> (check)" in Check mode with `inventory`, `credentials` (none is allowed: hosts that need one are unreachable) and `environment`, and queues a check run. What fails after the commit is said in `left`, with what was made. 404 for a file that is not a playbook of the branch. With `flow` in place of `playbook` (a flow file of the branch): nothing is committed; the operation is made for that flow and its check run queued. 422 when both or neither are given',
     json(ANSWERS.firstCheck, 201),
   ),
   'GET /api/v1/runs/:id/hosts': S(
@@ -1193,7 +1196,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     R,
   )(
-    "The run again, as a new run, through the launch's checks (its configuration's credentials now; approvals are asked again). Body, every field optional: `hosts` all (default), not-ok, failed, unreachable, stopped, not-finished (a run lost with its worker: the hosts in progress or not reached when contact was lost), or names of its hosts (at most 5000; they go to a limit file); `includeHandled` adds hosts whose failure the flow handled; `mode` check or real; `step` {every, points, timeoutMinutes, debug, pauseOnFailure, failures} or null (a debug run needs rw on the flow, or operator where the workspace lets operators debug); `commit` same (default) or newest; `avoidWorker` true: not on the worker a lost run was lost with. 409 while the run goes; 422 for an empty set, a run that reached no host, a host not of the run, a pause point not in the flow",
+    "The run again, as a new run, through the launch's checks (its operation's credentials now; approvals are asked again). Body, every field optional: `hosts` all (default), not-ok, failed, unreachable, stopped, not-finished (a run lost with its worker: the hosts in progress or not reached when contact was lost), or names of its hosts (at most 5000; they go to a limit file); `includeHandled` adds hosts whose failure the flow handled; `mode` check or real; `step` {every, points, timeoutMinutes, debug, pauseOnFailure, failures} or null (a debug run needs rw on the flow, or operator where the workspace lets operators debug); `commit` same (default) or newest; `avoidWorker` true: not on the worker a lost run was lost with. 409 while the run goes; 422 for an empty set, a run that reached no host, a host not of the run, a pause point not in the flow",
     one('Run', 201),
   ),
 
@@ -1224,11 +1227,11 @@ export const ROUTES: Record<string, RouteDoc> = {
     W,
   )('Who can do what in a workspace, as their grants and groups come out', json(ANSWERS.whoCan)),
   'GET /api/v1/workspaces/:id/recipients': S(
-    'Launch configurations',
+    'Operations',
     'signed in',
     W,
   )(
-    'Whom a launch configuration can tell: logins (with names) and group names, no addresses',
+    'Whom an operation can tell: logins (with names) and group names, no addresses',
     json(ANSWERS.recipients),
   ),
   'GET /api/v1/projects/:id/access': S(
@@ -1295,7 +1298,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     'server',
   )(
-    'The audit log, newest first, filtered; `before` for older entries; `refs`: the workspaces, projects, launch configurations and runs it names by id that still exist (name, page)',
+    'The audit log, newest first, filtered; `before` for older entries; `refs`: the workspaces, projects, operations and runs it names by id that still exist (name, page)',
     json(ANSWERS.audit),
   ),
   'GET /api/v1/audit/export': S(
@@ -1392,10 +1395,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Environments',
     'signed in',
     E,
-  )(
-    'Delete an execution environment no launch configuration uses, with its builds and images',
-    EMPTY,
-  ),
+  )('Delete an execution environment no operation uses, with its builds and images', EMPTY),
   'GET /api/v1/environments/:id/builds': S(
     'Environments',
     'signed in',
@@ -1446,7 +1446,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     'self',
   )(
-    "The server's default image: what runs get when their launch configuration names no environment or image; the environment picked for it, else AFS_EE_IMAGE",
+    "The server's default image: what runs get when their operation names no environment or image; the environment picked for it, else AFS_EE_IMAGE",
     json(ANSWERS.serverDefault),
   ),
   'PUT /api/v1/default-environment': S(
@@ -1462,7 +1462,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     'self',
   )(
-    'What the words name, among what the caller may see: workspaces, projects, flows, launch configurations, runs (by number too), environments, the pages of the app menu; people and groups for administrators. Each with the page it opens',
+    'What the words name, among what the caller may see: workspaces, projects, flows, operations, runs (by number too), environments, the pages of the app menu; people and groups for administrators. Each with the page it opens',
     list('SearchHit'),
   ),
   'GET /api/v1/galaxy/search': S(
@@ -1473,41 +1473,41 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Collections on the collection server (AFS_GALAXY_URL) whose name or description has the words: newest version, description',
     json(ANSWERS.collections),
   ),
-  'GET /api/v1/launch-configs/:id/environment-check': S(
+  'GET /api/v1/operations/:id/environment-check': S(
     'Environments',
     'signed in',
     C,
   )(
-    "What the configuration's flow needs (its steps and collections/requirements.yml) against what its environment's image holds, or another environment's (`environment`)",
+    "What the operation's flow needs (its steps and collections/requirements.yml) against what its environment's image holds, or another environment's (`environment`)",
     json(ANSWERS.environmentCheck),
   ),
-  'POST /api/v1/launch-configs/:id/environment': S(
+  'POST /api/v1/operations/:id/environment': S(
     'Environments',
     'signed in',
     C,
   )(
-    "Make an environment for the configuration's flow (`name`), its spec from what the flow needs, and build it; rw on the workspace",
+    "Make an environment for the operation's flow (`name`), its spec from what the flow needs, and build it; rw on the workspace",
     one('Environment', 201),
   ),
-  'GET /api/v1/launch-configs/:id/schedules': S(
+  'GET /api/v1/operations/:id/schedules': S(
     'Schedules',
     'signed in',
     C,
-  )("A launch configuration's schedules: their rule, next times and last fire", list('Schedule')),
-  'POST /api/v1/launch-configs/:id/schedules': S(
+  )("An operation's schedules: their rule, next times and last fire", list('Schedule')),
+  'POST /api/v1/operations/:id/schedules': S(
     'Schedules',
     'signed in',
     C,
   )(
-    'Run the launch configuration on a cron (`cron`, `timezone`) or once (`onceAt`); the caller owns the schedule and its runs are checked against the owner’s grants when they fire',
+    'Run the operation on a cron (`cron`, `timezone`) or once (`onceAt`); the caller owns the schedule and its runs are checked against the owner’s grants when they fire',
     one('Schedule', 201),
   ),
-  'PATCH /api/v1/launch-configs/:id/schedules/:schedule': S(
+  'PATCH /api/v1/operations/:id/schedules/:schedule': S(
     'Schedules',
     'signed in',
     C,
   )('Change a schedule; `owner` (a service account) only by an administrator', one('Schedule')),
-  'DELETE /api/v1/launch-configs/:id/schedules/:schedule': S(
+  'DELETE /api/v1/operations/:id/schedules/:schedule': S(
     'Schedules',
     'signed in',
     C,
@@ -1832,7 +1832,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     projectQuery: 'project',
     workspaceQuery: 'workspace',
   })(
-    "What a launch configuration's targets are chosen from (`workspace`: its id or key): the workers that may run the workspace's jobs with their tags, state and free slots, the tags in use with how many workers are online, the default worker tags and the server's last resort",
+    "What an operation's targets are chosen from (`workspace`: its id or key): the workers that may run the workspace's jobs with their tags, state and free slots, the tags in use with how many workers are online, the default worker tags and the server's last resort",
     json(ANSWERS.workerTargets),
   ),
   // AFS-53: event streaming to syslog and OpenTelemetry.
@@ -2087,20 +2087,20 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/workspaces/:id/credentials': 'ro on the workspace',
   'GET /api/v1/workspaces/:id/recipients': 'rw on the workspace',
   'GET /api/v1/credentials/:id': 'ro on the workspace',
-  'GET /api/v1/projects/:id/launch-configs': 'can see',
+  'GET /api/v1/projects/:id/operations': 'can see',
   // The flow is in the body: the handler asks for rw on it.
-  'POST /api/v1/projects/:id/launch-configs': 'can see',
-  'GET /api/v1/launch-configs/:id': 'ro',
-  'PATCH /api/v1/launch-configs/:id': 'rw',
-  'DELETE /api/v1/launch-configs/:id': 'rw',
-  'GET /api/v1/launch-configs/:id/form': 'ro',
-  'POST /api/v1/launch-configs/:id/check': 'ro',
+  'POST /api/v1/projects/:id/operations': 'can see',
+  'GET /api/v1/operations/:id': 'ro',
+  'PATCH /api/v1/operations/:id': 'rw',
+  'DELETE /api/v1/operations/:id': 'rw',
+  'GET /api/v1/operations/:id/form': 'ro',
+  'POST /api/v1/operations/:id/check': 'ro',
   // AFS-67: it starts a container, so it is for who may launch.
-  'POST /api/v1/launch-configs/:id/facts': 'operator',
+  'POST /api/v1/operations/:id/facts': 'operator',
   // AFS-401: the names a launch may pick from: for who may launch.
-  'GET /api/v1/launch-configs/:id/hosts': 'operator',
+  'GET /api/v1/operations/:id/hosts': 'operator',
   // Another branch or commit than the configuration's: the handler asks for rw.
-  'POST /api/v1/launch-configs/:id/launch': 'operator',
+  'POST /api/v1/operations/:id/launch': 'operator',
   // AFS-32: environments are read by who sees the workspace, set up by who may push to it.
   'GET /api/v1/workspaces/:id/environments': 'ro on the workspace',
   'POST /api/v1/workspaces/:id/environments': 'rw on the workspace',
@@ -2114,28 +2114,28 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/environments/:id/catalog': 'ro on the workspace',
   'GET /api/v1/environments/:id/catalog/collections/:name': 'ro on the workspace',
   // AFS-33: the check reads like the configuration; making an environment asks rw on the workspace too.
-  'GET /api/v1/launch-configs/:id/environment-check': 'ro',
-  'POST /api/v1/launch-configs/:id/environment': 'rw',
+  'GET /api/v1/operations/:id/environment-check': 'ro',
+  'POST /api/v1/operations/:id/environment': 'rw',
   // AFS-34: schedules are set up by who manages the configuration.
-  'GET /api/v1/launch-configs/:id/schedules': 'ro',
-  'POST /api/v1/launch-configs/:id/schedules': 'rw',
-  'PATCH /api/v1/launch-configs/:id/schedules/:schedule': 'rw',
-  'DELETE /api/v1/launch-configs/:id/schedules/:schedule': 'rw',
+  'GET /api/v1/operations/:id/schedules': 'ro',
+  'POST /api/v1/operations/:id/schedules': 'rw',
+  'PATCH /api/v1/operations/:id/schedules/:schedule': 'rw',
+  'DELETE /api/v1/operations/:id/schedules/:schedule': 'rw',
   // AFS-26: unpushed work comes from someone who may push.
   'POST /api/v1/projects/:id/dev-bundles': 'rw on the workspace',
   'GET /api/v1/runs/:id': 'ro',
   // AFS-175: who sets up actions and gives them: rw on the workspace (ADR-0036).
-  'GET /api/v1/launch-configs/:id/action': 'ro',
-  'PUT /api/v1/launch-configs/:id/action': 'rw on the workspace',
-  'DELETE /api/v1/launch-configs/:id/action': 'rw on the workspace',
-  'POST /api/v1/launch-configs/:id/action/grants': 'rw on the workspace',
-  'DELETE /api/v1/launch-configs/:id/action/grants/:grant': 'rw on the workspace',
-  'GET /api/v1/workspaces/:id/action-grants': 'rw on the workspace',
-  'GET /api/v1/workspaces/:id/actions': 'rw on the workspace',
+  'GET /api/v1/operations/:id/publication': 'ro',
+  'PUT /api/v1/operations/:id/publication': 'rw on the workspace',
+  'DELETE /api/v1/operations/:id/publication': 'rw on the workspace',
+  'POST /api/v1/operations/:id/publication/grants': 'rw on the workspace',
+  'DELETE /api/v1/operations/:id/publication/grants/:grant': 'rw on the workspace',
+  'GET /api/v1/workspaces/:id/operation-grants': 'rw on the workspace',
+  'GET /api/v1/workspaces/:id/published-operations': 'rw on the workspace',
   // AFS-176: signed links are made and revoked by who sets up the action.
-  'GET /api/v1/launch-configs/:id/action/tokens': 'rw on the workspace',
-  'POST /api/v1/launch-configs/:id/action/tokens': 'rw on the workspace',
-  'DELETE /api/v1/launch-configs/:id/action/tokens/:token': 'rw on the workspace',
+  'GET /api/v1/operations/:id/publication/tokens': 'rw on the workspace',
+  'POST /api/v1/operations/:id/publication/tokens': 'rw on the workspace',
+  'DELETE /api/v1/operations/:id/publication/tokens/:token': 'rw on the workspace',
   'GET /api/v1/runs/:id/output': 'ro',
   'GET /api/v1/runs/:id/view': 'ro',
   'GET /api/v1/runs/:id/hosts/:node/:host': 'ro',
@@ -2166,7 +2166,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/awx/imports': 'ro',
   'GET /api/v1/awx-imports/:id': 'ro',
   'POST /api/v1/awx-imports/:id/import': 'rw on the workspace',
-  // AFS-217: a first check writes a commit and makes a launch configuration.
+  // AFS-217: a first check writes a commit and makes an operation.
   'GET /api/v1/projects/:id/first-check': 'rw on the workspace',
   'POST /api/v1/projects/:id/first-check': 'rw on the workspace',
   // AFS-240: another branch or commit than its configuration names, a dev run, and a debug run
@@ -2288,8 +2288,8 @@ async function targetOf(
     return ofProject(params[reach.project], flowQuery ? query[flowQuery] : undefined);
   if ('projectQuery' in reach) {
     if (query[reach.projectQuery]) return ofProject(query[reach.projectQuery]);
-    // No project named, a launch configuration is: the list reaches that one's project.
-    const config = reach.configQuery ? query[reach.configQuery] : undefined;
+    // No project named, an operation is: the list reaches that one's project.
+    const config = reach.operationQuery ? query[reach.operationQuery] : undefined;
     // AFS-274: neither, a workspace is: the list reaches that workspace.
     const space = reach.workspaceQuery ? query[reach.workspaceQuery] : undefined;
     if (!config && space) {

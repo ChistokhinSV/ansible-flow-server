@@ -1,4 +1,4 @@
-// Schedules on a launch configuration's page (AFS-34), with the server played by the test: a
+// Schedules on an operation's page (AFS-34), with the server played by the test: a
 // schedule with its next times and last fire; adding one (the cron's next times shown as it is
 // typed, secret inputs not offered, empty inputs left out), a refusal at its field, pausing; an
 // administrator hands one to a service account; an operator only reads them.
@@ -56,7 +56,7 @@ const form = {
 };
 const weekdays = {
   id: 's1',
-  config: 'c1',
+  operation: 'c1',
   name: 'Weekdays at three',
   kind: 'cron',
   cron: '0 3 * * 1-5',
@@ -102,9 +102,9 @@ const page = (me: object, schedules: () => unknown[]) => ({
   'GET /session': () => ({ body: me }),
   'GET /workspaces/net/projects': () => ({ body: [project] }),
   'GET /projects/p1/branches': () => ({ body: { branches: ['main'] } }),
-  'GET /launch-configs/c1': () => ({ body: config }),
-  'GET /launch-configs/c1/form?': () => ({ body: form }),
-  'GET /launch-configs/c1/schedules': () => ({ body: schedules() }),
+  'GET /operations/c1': () => ({ body: config }),
+  'GET /operations/c1/form?': () => ({ body: form }),
+  'GET /operations/c1/schedules': () => ({ body: schedules() }),
   'GET /users': () => ({ body: [dana, ci] }),
 });
 /** AFS-85: the schedules are a tab of the configuration's page. */
@@ -115,13 +115,13 @@ const show = (me: object) =>
 const section = async () =>
   (await screen.findByRole('heading', { name: 'Schedules' })).closest('section') as HTMLElement;
 
-describe('schedules of a launch configuration', () => {
+describe('schedules of an operation', () => {
   it('shows one, adds one with its next times, refuses at a field, pauses, hands over', async () => {
     let list: Record<string, unknown>[] = [weekdays];
     let tries = 0;
     routes = {
       ...page(dana, () => list),
-      'POST /launch-configs/c1/schedules': (body) => {
+      'POST /operations/c1/schedules': (body) => {
         if (tries++ === 0)
           return {
             status: 400,
@@ -137,7 +137,7 @@ describe('schedules of a launch configuration', () => {
         ];
         return { status: 201, body: list.at(-1) };
       },
-      'PATCH /launch-configs/c1/schedules/s1': (body) => {
+      'PATCH /operations/c1/schedules/s1': (body) => {
         list = list.map((s) => (s.id === 's1' ? { ...s, ...(body as object) } : s));
         return { body: list[0] };
       },
@@ -173,7 +173,7 @@ describe('schedules of a launch configuration', () => {
     expect(within(box).queryByRole('alert')).toBeNull();
     fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
     await within(box).findByRole('article', { name: 'Mornings' });
-    expect(sent('POST /launch-configs/c1/schedules').at(-1)).toEqual({
+    expect(sent('POST /operations/c1/schedules').at(-1)).toEqual({
       name: 'Mornings',
       kind: 'cron',
       cron: '30 6 * * *',
@@ -191,14 +191,14 @@ describe('schedules of a launch configuration', () => {
     expect(within(first).getByRole('button', { name: 'Delete Weekdays at three' })).toBeTruthy();
     fireEvent.click(within(first).getByRole('button', { name: 'Pause Weekdays at three' }));
     await waitFor(() =>
-      expect(sent('PATCH /launch-configs/c1/schedules/s1')).toEqual([{ enabled: false }]),
+      expect(sent('PATCH /operations/c1/schedules/s1')).toEqual([{ enabled: false }]),
     );
     fireEvent.change(await within(first).findByLabelText('Hand to a service account'), {
       target: { value: 'u3' },
     });
     fireEvent.click(within(first).getByRole('button', { name: 'Hand over' }));
     await waitFor(() =>
-      expect(sent('PATCH /launch-configs/c1/schedules/s1').at(-1)).toEqual({ owner: 'u3' }),
+      expect(sent('PATCH /operations/c1/schedules/s1').at(-1)).toEqual({ owner: 'u3' }),
     );
   });
 
@@ -206,7 +206,7 @@ describe('schedules of a launch configuration', () => {
     let list: Record<string, unknown>[] = [weekdays];
     routes = {
       ...page(dana, () => list),
-      'DELETE /launch-configs/c1/schedules/s1': () => {
+      'DELETE /operations/c1/schedules/s1': () => {
         list = [];
         return { status: 204 };
       },
@@ -227,7 +227,7 @@ describe('schedules of a launch configuration', () => {
     let list: Record<string, unknown>[] = [];
     routes = {
       ...page(dana, () => list),
-      'POST /launch-configs/c1/schedules': (body) => {
+      'POST /operations/c1/schedules': (body) => {
         list = [{ ...weekdays, id: 's3', ...(body as object), kind: 'once', upcoming: [] }];
         return { status: 201, body: list[0] };
       },
@@ -242,7 +242,7 @@ describe('schedules of a launch configuration', () => {
     fireEvent.change(within(box).getByLabelText('At'), { target: { value: '2026-12-01T04:00' } });
     fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
     await within(box).findByRole('article', { name: 'Once' });
-    expect(sent('POST /launch-configs/c1/schedules').at(-1)).toMatchObject({
+    expect(sent('POST /operations/c1/schedules').at(-1)).toMatchObject({
       kind: 'once',
       timezone: 'UTC',
       onceAt: '2026-12-01T04:00:00.000Z',
@@ -252,7 +252,7 @@ describe('schedules of a launch configuration', () => {
   it('AFS-150: the pin it follows, every problem at its field, At in your time', async () => {
     routes = {
       ...page(dana, () => [weekdays]),
-      'GET /launch-configs/c1': () => ({ body: { ...config, commit: COMMIT } }),
+      'GET /operations/c1': () => ({ body: { ...config, commit: COMMIT } }),
       [`GET /schedule-times?${new URLSearchParams({ cron: '61 * * * *', timezone: 'Mars/Base', check: '1' })}`]:
         () => ({
           body: {
@@ -263,7 +263,7 @@ describe('schedules of a launch configuration', () => {
             ],
           },
         }),
-      'POST /launch-configs/c1/schedules': () => ({
+      'POST /operations/c1/schedules': () => ({
         status: 400,
         body: { error: 'invalid', message: 'devices is required', field: 'inputs.devices' },
       }),
@@ -272,12 +272,12 @@ describe('schedules of a launch configuration', () => {
     const box = await section();
     // A schedule with no commit of its own runs the configuration's pinned one, and says so.
     const one = await within(box).findByRole('article', { name: 'Weekdays at three' });
-    expect(one.textContent).toContain("the configuration's pinned commit 9f2c1e7ab3d4");
+    expect(one.textContent).toContain("the operation's pinned commit 9f2c1e7ab3d4");
     expect(one.textContent).not.toContain('newest commit');
 
     fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
     expect(
-      within(box).getByText(/Empty: the configuration's pinned commit \(9f2c1e7ab3d4\)/),
+      within(box).getByText(/Empty: the operation's pinned commit \(9f2c1e7ab3d4\)/),
     ).toBeTruthy();
     fireEvent.change(within(box).getByLabelText('Name'), { target: { value: 'Bad' } });
     fireEvent.change(within(box).getByLabelText('Time zone'), { target: { value: 'Mars/Base' } });
@@ -367,7 +367,7 @@ describe('schedules of a launch configuration', () => {
     };
     routes = {
       ...page(dana, () => [off]),
-      'PATCH /launch-configs/c1/schedules/s1': (body) =>
+      'PATCH /operations/c1/schedules/s1': (body) =>
         (body as { enabled?: boolean }).enabled
           ? {
               status: 400,

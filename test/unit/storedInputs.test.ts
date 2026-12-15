@@ -1,4 +1,4 @@
-// AFS-400: a launch configuration stores a secret input: written by rw, never read back, used by
+// AFS-400: an operation stores a secret input: written by rw, never read back, used by
 // a launch that gives none of its own (as a schedule's or an action's does), masked in what is
 // shown, forgotten on request and gone with the configuration.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -103,7 +103,7 @@ beforeAll(async () => {
     changes: [{ op: 'write', path: FILE, text: FLOW }],
   });
   expect(saved.statusCode, saved.body).toBe(201);
-  const made = await call(omar, 'POST', `/api/v1/projects/${project.id}/launch-configs`, {
+  const made = await call(omar, 'POST', `/api/v1/projects/${project.id}/operations`, {
     name: 'Token',
     flowFile: FILE,
     mode: 'check',
@@ -118,13 +118,13 @@ afterAll(async () => {
   await database.close();
 });
 
-const at = () => `/api/v1/launch-configs/${config}`;
+const at = () => `/api/v1/operations/${config}`;
 const field = async (name: string) =>
   ((await call(omar, 'GET', `${at()}/form`)).json().fields as { name: string }[]).find(
     (f) => f.name === name,
   ) as Record<string, unknown>;
 
-describe('stored secret inputs of a launch configuration (AFS-400)', () => {
+describe('stored secret inputs of an operation (AFS-400)', () => {
   it('without one, the secret input is asked at every launch', async () => {
     const check = await call(lina, 'POST', `${at()}/check`, {});
     expect(check.statusCode).toBe(422);
@@ -150,7 +150,7 @@ describe('stored secret inputs of a launch configuration (AFS-400)', () => {
       kept.body,
       (await call(omar, 'GET', at())).body,
       (await call(omar, 'GET', `${at()}/form`)).body,
-      (await call(omar, 'GET', `/api/v1/projects/${project.id}/launch-configs`)).body,
+      (await call(omar, 'GET', `/api/v1/projects/${project.id}/operations`)).body,
     ])
       expect(text).not.toContain(VALUE);
     expect(await field('api_token')).toMatchObject({ secret: true, stored: true, text: '' });
@@ -158,7 +158,7 @@ describe('stored secret inputs of a launch configuration (AFS-400)', () => {
     const rows = await database.db.selectFrom('launch_config_input').selectAll().execute();
     expect(rows.map((r) => [r.config_id, r.name])).toEqual([[config, 'api_token']]);
     expect(JSON.stringify(rows)).not.toContain(VALUE);
-    const audit = await listAudit(database.db, { action: 'launch-config.change' });
+    const audit = await listAudit(database.db, { action: 'operation.change' });
     expect(audit.entries[0]?.detail).toMatchObject({ stored: ['api_token'], forgotten: [] });
     expect(JSON.stringify(audit.entries)).not.toContain(VALUE);
   });

@@ -27,7 +27,7 @@ export async function repoInventories(
 ): Promise<{ paths: string[]; cfg?: string }> {
   const files = await git.files(projectId, commit);
   const found = new Set<string>();
-  // AFS-308: what the project's launch configurations run with (that this commit has), and root
+  // AFS-308: what the project's operations run with (that this commit has), and root
   // INI or YAML files that read as an inventory, also when they are not named like one.
   for (const raw of used) {
     const path = raw.replace(/^\.\//, '');

@@ -15,10 +15,14 @@ declare const __AFS_DESIGNER_BUNDLE__: string | undefined;
 
 export const API_VERSION = 'v1';
 
-/** What a client may rely on, by name; a name is only ever added. */
+/**
+ * What a client may rely on, by name; a name is only ever added. The one exception is
+ * `launch-configs` (AFS-408): the routes it named are gone, so `operations` stands in its place
+ * and a client made for them tests for that.
+ */
 export const FEATURES = [
   'git',
-  'launch-configs',
+  'operations',
   'runs',
   'run-events',
   'approvals',

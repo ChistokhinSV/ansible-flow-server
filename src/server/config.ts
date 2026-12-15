@@ -97,7 +97,7 @@ export interface Config {
   lastResortWhen?: LastResortCondition[];
   lastResortWaitMinutes?: number;
   /**
-   * AFS-330 (ADR-0041 §2): the main target of a launch configuration that names none
+   * AFS-330 (ADR-0041 §2): the main target of an operation that names none
    * (AFS_DEFAULT_WORKER_TAGS, default `server`), and how long a run waits for a worker before it
    * fails (AFS_QUEUE_WAIT_MINUTES, default 60).
    */

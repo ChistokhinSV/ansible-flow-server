@@ -4,7 +4,7 @@
 
 The [`chistokhinsv.ansible_flow`](https://galaxy.ansible.com/ui/repo/published/chistokhinsv/ansible_flow/)
 collection lets Ansible playbooks launch and wait on flows, decide approvals, and manage server
-workspaces, projects, credentials, launch configurations, schedules and grants as code.
+workspaces, projects, credentials, operations, schedules and grants as code.
 
 ```sh
 ansible-galaxy collection install chistokhinsv.ansible_flow

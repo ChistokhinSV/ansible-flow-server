@@ -2,9 +2,9 @@
 
 [The guide](README.md)
 
-A launch configuration can run automatically on a **cron** expression (`minute hour day month
+An operation can run automatically on a **cron** expression (`minute hour day month
 weekday` or `@daily`, `@hourly`, …; at most once per minute) or **once** at a scheduled date and
-time. Open a launch configuration's **Schedules** tab to view upcoming fire times and last-run
+time. Open an operation's **Schedules** tab to view upcoming fire times and last-run
 outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and `ro` reads them.
 
 ## Rules and behaviour
@@ -23,12 +23,12 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   ownership to a [service account](people-and-sign-in.md#service-accounts)). The owner's permissions
   are checked at every fire; if the owner is gone, disabled or lacks `operator` on the flow, the
   fire is refused and recorded.
-- **Scenarios**: when its configuration says **Real runs need passing scenarios**, a real fire whose
+- **Scenarios**: when its operation says **Real runs need passing scenarios**, a real fire whose
   commit's [scenarios](scenarios.md) did not pass in Ansible is refused, and the owner is told.
-- **Overrides**: a schedule can override the configuration's mode (`check` or `real`), non-secret
+- **Overrides**: a schedule can override the operation's mode (`check` or `real`), non-secret
   inputs, and pinned commit.
 - **Secret inputs**: a schedule keeps none. A flow that needs one runs on a schedule once the value
-  is [stored with its launch configuration](runs.md#launch-configurations), or a
+  is [stored with its operation](runs.md#operations), or a
   [credential](credentials.md) gives it.
 - **Downtime and overlap**: choose whether to run **one catch-up run** (default) or skip missed
   fires after server downtime, and whether to **skip** (default) or queue when the previous
@@ -45,4 +45,4 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
 
 Every fire (launched, skipped, refused or failed) is recorded on the schedule and in the
 [audit log](audit.md) (`schedule.fire`). The [API reference](/docs/api) lists every
-`/api/v1/launch-configs/:id/schedules` and `/schedule-times` call and who may make it.
+`/api/v1/operations/:id/schedules` and `/schedule-times` call and who may make it.

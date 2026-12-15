@@ -38,7 +38,7 @@ A sheet asks only what it cannot guess:
 - **Flow name**: from the playbook (`site.yml` is _Site_). The file is
   `flows/<key>/<key>.flow.yaml`; a key that is taken gets `-2`.
 - **Inventory**: the one `ansible.cfg` names, else the repository's only inventory, preselected;
-  with several, you pick one. The inventories the project's launch configurations use and INI or
+  with several, you pick one. The inventories the project's operations use and INI or
   YAML inventories at the top of the repository (such as `lab.ini`) are offered too. With none, the sheet links to **Inventory › New inventory** and stops
   there.
 - **Credentials**: the workspace's SSH key and login credentials, or **None**. None is allowed:
@@ -46,7 +46,7 @@ A sheet asks only what it cannot guess:
 - **Image**: the workspace's environment when it has exactly one, else the server's default, named.
 
 **Make it and check** then does it all in one press: it imports the playbook as the importer below
-does, commits the flow (one commit, you its author), makes the launch configuration
+does, commits the flow (one commit, you its author), makes the operation
 _Site (check)_ in Check mode (_Site (check 2)_ when that name is taken; the sheet says which), starts a check run, and opens the run. If something after the commit
 cannot be done (an input the flow needs a value for, say), the sheet says what was made and what is
 left, with a link to finish it. Check mode changes nothing on the hosts, except tasks marked
@@ -55,7 +55,7 @@ left, with a link to finish it. Check mode changes nothing on the hosts, except 
 Runs search the repository's top-level `roles/` and `collections/` folders, so a standard layout
 needs no `ansible.cfg` for them; an `ansible.cfg` that names its own paths still wins.
 
-**The first launch configuration of a flow** (its **Add a launch configuration**) starts as the
+**The first operation of a flow** (its **Add an operation**) starts as the
 project's newest one, and says so: "Same as Site (check): inventory, credentials, image". **Start
 empty** clears those fields.
 
@@ -80,7 +80,7 @@ file.
 ### Import many templates at once
 
 On a project's **Overview**, **Import from AWX…** (rw on the workspace) turns AWX or Ansible
-Automation Platform job and workflow templates into flows, launch configurations and schedules, in
+Automation Platform job and workflow templates into flows, operations and schedules, in
 four steps:
 
 1. **Connect**: an AWX credential of the workspace (kind **AWX token**: the address and a token; a
@@ -99,17 +99,17 @@ four steps:
      is not looked for. A parallel or a join counts as implemented, as in the file. An AWX project
      sync, inventory sync or system job is a draft too, said apart: it misses no playbook, a flow
      just does not run it.
-   - **Launch configuration**: the template's name, in Check mode, as it will be made: a name a
-     configuration of the project has already gets `2`, `3` and on ("Demo Job Template 3").
+   - **Operation**: the template's name, in Check mode, as it will be made: a name an
+     operation of the project has already gets `2`, `3` and on ("Demo Job Template 3").
    - **Inventory**: AWX's inventory mapped to a file of the repository: matched by name when one
      fits, else the one `ansible.cfg` names (listed once, marked "ansible.cfg's"), else the only
-     one, else the one the project's launch configurations use, else you pick. A template with no
+     one, else the one the project's operations use, else you pick. A template with no
      inventory in AWX gets the same choice, shown as "none in AWX". Every inventory of
      the repository counts, also an INI or YAML one at its top such as `lab.ini`. The launch
-     configuration names the inventory picked. With no `ansible.cfg` that names an inventory, a
-     configuration without one would run with none: the card says **Pick one** in red and
+     operation names the inventory picked. With no `ansible.cfg` that names an inventory, an
+     operation without one would run with none: the card says **Pick one** in red and
      **Import** waits until each is picked (the server refuses it too). A repository with no
-     inventory at all is imported, and the card and **Left to do** say its configurations have none.
+     inventory at all is imported, and the card and **Left to do** say its operations have none.
      When the page cannot read the repository's inventories, it says so with **Try again**, and
      **Import** waits until they are read.
    - **Credentials**: each AWX credential mapped to a workspace credential of its kind, or **Add
@@ -127,15 +127,15 @@ four steps:
      (one playbook missing from the repository) is said once, naming the steps; notes about the
      template itself (a secret imported by name) come first.
 4. **Result**: the branch and its one commit (you are its author; the message lists each template
-   with its AWX id and flow file), the flows, the launch configurations (pointing at the branch) and
+   with its AWX id and flow file), the flows, the operations (pointing at the branch) and
    the schedules, what is left to do (credentials to add, steps that are drafts, schedules turned
-   off), and **Check run** on each configuration.
+   off), and **Check run** on each operation.
 
 AWX is read once, for the preview, which is kept for a day: **Import** makes exactly what the
 preview showed, with your mapping. Merge the branch where your team merges; then point the
-configurations at the project's branch and turn the schedules on. The audit log records each read
+operations at the project's branch and turn the schedules on. The audit log records each read
 of AWX (`project.awx-read`, with AWX's host) and the import (`project.awx-import`, with the branch,
-the commit and the counts); each configuration and schedule made also has its own entry. The token
+the commit and the counts); each operation and schedule made also has its own entry. The token
 is used only to read AWX and never leaves the server.
 
 ### Start one flow from a template
@@ -160,7 +160,7 @@ To explore how flows, roles, inventories and approvals fit together before impor
 - **Whole sample project**: when creating a hosted project (or on an empty hosted project's
   **Overview**), choose **Start with › A sample project** (_Hello, Ansible_, _Edge baseline_, or
   _Firewall firmware upgrade_). Each creates an `inventory.ini`, roles and a ready-to-run launch
-  configuration.
+  operation.
 - **Sample inside a project**: on an empty flow's start card, click **Open Sample Flow…**. Saving
   the draft commits both the flow and any sample `roles/<name>` the project does not already have.
 

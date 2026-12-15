@@ -44,7 +44,7 @@ export interface InventoryQuestion {
   limit?: string;
   /** Also the inventory's groups (the dialog opening), not only the facts. */
   groups?: boolean;
-  /** AFS-333: the launch configuration, whose targets say where the inventory is read. */
+  /** AFS-333: the operation, whose targets say where the inventory is read. */
   config?: string;
   /** AFS-333: on a remote worker, the server's request it answers (its files and credentials). */
   via?: string;

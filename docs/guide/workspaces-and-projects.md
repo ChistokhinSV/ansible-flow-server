@@ -43,7 +43,7 @@ A hosted project can get its first commit from the server (when created or on it
 empty):
 
 - **Samples**: _Hello, Ansible_, _Edge baseline_ or _Firewall firmware upgrade_, each with its
-  `inventory.ini`, roles and a ready-to-launch configuration.
+  `inventory.ini`, roles and a ready-to-operation.
 - **Archives**: `.zip` or `.tar.gz` (up to 5,000 files and `AFS_ARCHIVE_MAX_MB`, default `50` MB;
   paths outside the project, symlinks and `.git` folders are refused).
 
@@ -97,7 +97,7 @@ With `rw` on the workspace you can queue **New file**, **New folder**, text edit
 (up to `5` MB), **Upload a folder (zip)** (`.zip` or `.tar.gz`), **Rename or move** and **Delete**,
 then press **Save** (`Ctrl+S`) to commit them together (pushing upstream first for mirrored
 projects; conflicts on files changed concurrently on the branch return `409`). Moving or renaming a
-flow offers **Point them at the new file in the same save** so launch configurations and
+flow offers **Point them at the new file in the same save** so operations and
 [schedules](schedules.md) stay on it.
 
 **New folder** makes an empty folder. Git keeps no empty folder, so the folder holds a `.gitkeep`
@@ -129,7 +129,7 @@ historical version read-only in the designer's **Changes** lens against its pare
 
 The **Branches** tab lists branches with their latest commit and unmerged commit count, plus
 **Pushes through this server**. Editors (`rw`) create and delete branches (unmerged branches ask to
-confirm; the project's active branch and branches referenced by launch configurations cannot be
+confirm; the project's active branch and branches referenced by operations cannot be
 deleted), and administrators change which branch runs on **Settings**. The **New branch** form
 says a name git does not allow, or one that is a branch already, while it is typed. Escape closes
 it, and the focus goes back to its button. After a delete, or after **Make it the project's
@@ -138,7 +138,7 @@ branch**, a line says what happened and takes the focus.
 ## Deleting projects and workspaces
 
 - Administrators delete a project at the bottom of **Settings** after typing its key. **Deleting a
-  project also deletes its launch configurations, their schedules, its run history and the server's
+  project also deletes its operations, their schedules, its run history and the server's
   repository copy** (hosted repositories are archived under `data/repos/deleted`; external upstream
   repositories are untouched), and **is refused while any run of the project is active**.
 - Administrators delete a workspace at the bottom of **Access**; deletion is refused while the

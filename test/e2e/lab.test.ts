@@ -65,7 +65,7 @@ describe.skipIf(!on)('the lab', () => {
 
   it('routes each host its own way: web hosts, the others, and the one it cannot reach', async () => {
     const id = nodeIds('lab-routing.flow.yaml');
-    const launched = await olga.post(`/api/v1/launch-configs/${world.configs.routing}/launch`, {});
+    const launched = await olga.post(`/api/v1/operations/${world.configs.routing}/launch`, {});
     const run = await ended(olga, launched.id);
     // A host that is not reached ends at a failed end, so the run fails, and only for it.
     expect(run.state).toBe('failed');
@@ -88,7 +88,7 @@ describe.skipIf(!on)('the lab', () => {
     // Each host's own output.
     const host = await olga.get(`/api/v1/runs/${launched.id}/hosts/${id('mark-web')}/web-01`);
     expect(JSON.stringify(host.entries)).toMatch(/changed|ok/);
-    // The launch configuration tells olga when a run ends, by email.
+    // The operation tells olga when a run ends, by email.
     const told = await until('the run-ended email', async () =>
       (await mails('olga@example.net')).find((m) => m.Subject.includes(`run ${run.number}`)),
     );
@@ -98,7 +98,7 @@ describe.skipIf(!on)('the lab', () => {
   it('waits for the change board: who may decide, the webhook, the decision and the audit', async () => {
     const id = nodeIds('lab-approval.flow.yaml');
     await fetch(`${catcher}/received`, { method: 'DELETE' });
-    const launched = await olga.post(`/api/v1/launch-configs/${world.configs.approval}/launch`, {});
+    const launched = await olga.post(`/api/v1/operations/${world.configs.approval}/launch`, {});
     await until(
       'the run to wait at its approval',
       async () => (await olga.get(`/api/v1/runs/${launched.id}`)).state === 'waiting',
@@ -147,7 +147,7 @@ describe.skipIf(!on)('the lab', () => {
 
   it('a rejection sends the hosts to the rejected end', async () => {
     const id = nodeIds('lab-approval.flow.yaml');
-    const launched = await olga.post(`/api/v1/launch-configs/${world.configs.approval}/launch`, {});
+    const launched = await olga.post(`/api/v1/operations/${world.configs.approval}/launch`, {});
     await until(
       'the run to wait',
       async () => (await olga.get(`/api/v1/runs/${launched.id}`)).state === 'waiting',
@@ -163,7 +163,7 @@ describe.skipIf(!on)('the lab', () => {
 
   it('a schedule launches the configuration by itself', async () => {
     const at = new Date(Date.now() + 40_000).toISOString();
-    const schedule = await admin.post(`/api/v1/launch-configs/${world.configs.quick}/schedules`, {
+    const schedule = await admin.post(`/api/v1/operations/${world.configs.quick}/schedules`, {
       name: 'In a moment',
       kind: 'once',
       onceAt: at,
@@ -172,7 +172,7 @@ describe.skipIf(!on)('the lab', () => {
     const fired = await until(
       'the schedule to fire',
       async () => {
-        const list = await admin.get(`/api/v1/launch-configs/${world.configs.quick}/schedules`);
+        const list = await admin.get(`/api/v1/operations/${world.configs.quick}/schedules`);
         return list.find((s: Json) => s.id === schedule.id)?.last?.run;
       },
       150_000,
@@ -206,7 +206,7 @@ describe.skipIf(!on)('the lab', () => {
         if (r.isError) throw new Error(`${name}: ${text}`);
         return JSON.parse(text);
       };
-      const launched = await call('run_launch', { config: world.configs.quick });
+      const launched = await call('run_launch', { operation: world.configs.quick });
       expect(launched).toMatchObject({ state: 'queued', flow: 'Lab: route hosts by role' });
       const status = await until(
         'the run to end, read over MCP',
@@ -246,14 +246,14 @@ describe.skipIf(!on)('the lab', () => {
       throw new Error(
         `The build failed: ${done.error}\n${await admin.ok('GET', `/api/v1/environments/${env.id}/builds/${build.id}/log`)}`,
       );
-    await admin.patch(`/api/v1/launch-configs/${world.configs.quick}`, { environment: env.id });
+    await admin.patch(`/api/v1/operations/${world.configs.quick}`, { environment: env.id });
     try {
-      const launched = await olga.post(`/api/v1/launch-configs/${world.configs.quick}/launch`, {});
+      const launched = await olga.post(`/api/v1/operations/${world.configs.quick}/launch`, {});
       const run = await ended(olga, launched.id);
       expect(run.eeImage).toBe(done.image);
       expect(run.state).toBe('succeeded');
     } finally {
-      await admin.patch(`/api/v1/launch-configs/${world.configs.quick}`, { environment: null });
+      await admin.patch(`/api/v1/operations/${world.configs.quick}`, { environment: null });
     }
   });
 });

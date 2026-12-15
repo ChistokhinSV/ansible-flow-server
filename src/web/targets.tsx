@@ -1,4 +1,4 @@
-// AFS-337 (ADR-0041 §2): where runs go, in the pages. A launch configuration's targets editor (a
+// AFS-337 (ADR-0041 §2): where runs go, in the pages. An operation's targets editor (a
 // main target and up to four fallbacks, each a worker or a set of tags, a fallback's condition
 // and wait, No last resort), the words that say where its runs go, Runs › Queue (the queued runs
 // with their targets and why each waits; the workers' free slots for administrators), and the
@@ -445,7 +445,7 @@ const beforeName = (d: TargetDraft | undefined) =>
         : 'the tags before';
 
 /**
- * The targets of a launch configuration, as rows: the main one, the fallbacks (each with when it
+ * The targets of an operation, as rows: the main one, the fallbacks (each with when it
  * is used and for how long), and the server's last resort or none. The workers and tags offered
  * are those that may run the workspace (`choices`); without them (no rw on the workspace) a
  * worker is typed by name.
@@ -1187,7 +1187,7 @@ export function QueuePage() {
             <thead>
               <tr>
                 <th scope="col">Run</th>
-                <th scope="col">Flow and configuration</th>
+                <th scope="col">Flow and operation</th>
                 <th scope="col">Where it may go</th>
                 <th scope="col">Waits</th>
                 <th scope="col">Why it waits</th>
@@ -1217,7 +1217,7 @@ export function QueuePage() {
                   <td>
                     {q.run.flow.name}
                     <div className="muted qu-sub">
-                      {q.run.config ? `${q.run.config.name} · ` : ''}
+                      {q.run.operation ? `${q.run.operation.name} · ` : ''}
                       {q.run.requestedBy.name ?? q.run.requestedBy.login}
                     </div>
                   </td>
@@ -1252,7 +1252,7 @@ export function QueuePage() {
       )}
       <p className="muted qu-foot">
         Oldest first. A run nobody can take does not hold back the ones behind it. The marked target
-        is the one reached; a run moves on only as its configuration says
+        is the one reached; a run moves on only as its operation says
         {queue.data?.workers ? (
           <>
             {' '}

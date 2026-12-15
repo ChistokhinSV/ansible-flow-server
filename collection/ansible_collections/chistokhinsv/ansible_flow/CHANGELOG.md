@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Needs Ansible Flow Server 1.4 or newer: the server calls its launch configurations **operations** and answers on
+new addresses.
+
+### Changed
+
+- The module `launch_config` is `operation`. The old name still works and warns; its result is in `operation`, not
+  `launch_config`.
+- `run` and `schedule` take `operation` in place of `launch_config` (still read as an alias), and `run` returns
+  `operation`.
+- The `runs` lookup takes `operation` in place of `config` (still read as an alias), and each run it returns names
+  its operation in `operation`, not `config`.
+- `schedule` returns the schedule's operation in `operation`.
+
 ## 1.3.1
 
 No changes: released with Ansible Flow Server 1.3.1.
@@ -69,7 +84,7 @@ No changes: released with Ansible Flow Server 1.3.0.
 
 ### Added
 
-- `run` launches a launch configuration, optionally waits for the run to end, returns how each host
+- `run` launches an operation, optionally waits for the run to end, returns how each host
   ended and a link to the run's page, and fails when the run did not succeed. A run that waits for an
   approval is returned as waiting, or waited through.
 - `run_info` reads a run: its state, how each host ended, its approvals and the end of its output.
@@ -79,6 +94,6 @@ No changes: released with Ansible Flow Server 1.3.0.
   objects as code, with check mode and diff. `project` can start a hosted project from a sample and
   look at its source now.
 - Credentials send their secret only when made, unless `update_secret: always`.
-- The `runs` lookup lists runs by project, launch configuration, flow, state or who launched them.
+- The `runs` lookup lists runs by project, operation, flow, state or who launched them.
 - One `module_defaults` group, `afs`, sets the server address and token for every module; they can
   also come from `AFS_URL` and `AFS_TOKEN`.

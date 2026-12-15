@@ -78,10 +78,10 @@ def client(**kwargs):
 
 def test_request_sends_bearer_token_and_json(calls):
     calls["answers"].append((201, {"id": "r1"}))
-    out = client().post("/launch-configs/c1/launch", {"mode": "check"})
+    out = client().post("/operations/c1/launch", {"mode": "check"})
     assert out == {"id": "r1"}
     seen = calls["seen"][0]
-    assert seen["url"] == URL + "/api/v1/launch-configs/c1/launch"
+    assert seen["url"] == URL + "/api/v1/operations/c1/launch"
     assert seen["method"] == "POST"
     assert seen["headers"]["Authorization"] == "Bearer " + TOKEN
     assert seen["headers"]["Content-Type"] == "application/json"
@@ -141,7 +141,7 @@ def test_reads_are_retried_on_busy_answers(calls):
 def test_writes_are_not_retried(calls):
     calls["answers"].extend([(503, {"error": "busy"}), (201, {"id": "r2"})])
     with pytest.raises(AFSError):
-        client().post("/launch-configs/c1/launch", {})
+        client().post("/operations/c1/launch", {})
     assert len(calls["seen"]) == 1
 
 
@@ -155,7 +155,7 @@ def test_problems_of_a_refused_launch_are_listed(calls):
                                    "problems": [{"message": "devices is required"},
                                                 {"message": "No inventory"}]}))
     with pytest.raises(AFSError) as e:
-        client().post("/launch-configs/c1/launch", {})
+        client().post("/operations/c1/launch", {})
     assert "devices is required" in str(e.value) and "No inventory" in str(e.value)
 
 
@@ -172,7 +172,7 @@ def test_resolve_config_by_name(calls):
     ])
     assert client().resolve_config("Patch edge", "network", "edge")["id"] == "c1"
     assert calls["seen"][0]["url"].endswith("/api/v1/workspaces/network/projects")
-    assert calls["seen"][1]["url"].endswith("/api/v1/projects/p1/launch-configs")
+    assert calls["seen"][1]["url"].endswith("/api/v1/projects/p1/operations")
 
 
 def test_path_segments_are_quoted(calls):

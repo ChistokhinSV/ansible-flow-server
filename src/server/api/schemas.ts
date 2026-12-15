@@ -137,7 +137,7 @@ export function obj(
 }
 /** A named resource with more fields (written out: a closed check needs them in one object). */
 function withFields(
-  name: 'TokenInfo' | 'ActionToken',
+  name: 'TokenInfo' | 'PublicationToken',
   more: Record<string, JsonSchema>,
   description: string,
 ): JsonSchema {
@@ -190,11 +190,11 @@ const REACH = {
       'A flow with a grant of its own',
     ),
   ),
-  actions: listOf(
+  published: listOf(
     obj(
-      { config: str, title: str, projectKey: str, through: str },
+      { operation: str, title: str, projectKey: str, through: str },
       {},
-      'An action an action grant lets them run',
+      'A published operation a run grant lets them run',
     ),
   ),
   through: { ...strings, description: 'Whose grants gave it: user:dana, group:netops' },
@@ -343,7 +343,7 @@ const WORKER_JOB = obj(
       ...of('scenarios'),
       description: 'A scenario check, not a run: its number (below zero) is not shown',
     },
-    config: str,
+    operation: str,
     preparing: { ...bool, description: 'Claimed and not started yet' },
     pausedAt: { ...str, description: 'A step-by-step or debug run paused at this step' },
     debug: bool,
@@ -377,7 +377,7 @@ const BASES = {
     },
     'An access token, never the token itself',
   ),
-  ActionToken: obj(
+  PublicationToken: obj(
     { id: str, name: str, hint: str, createdAt: time, createdBy: str },
     { lastUsedAt: time },
     "A signed link's token (never the token itself)",
@@ -511,8 +511,8 @@ export const SCHEMAS = {
       ),
       latest: ref('EnvironmentBuild'),
       catalog: obj({ ansibleCore: str, collections: textMap }),
-      usedByConfigs: listOf(
-        obj({ id: str, name: str, projectKey: str }, {}, 'A launch configuration that runs in it'),
+      usedByOperations: listOf(
+        obj({ id: str, name: str, projectKey: str }, {}, 'An operation that runs in it'),
       ),
       registry: {
         ...str,
@@ -531,8 +531,7 @@ export const SCHEMAS = {
       operatorsDebug: { ...bool, description: 'AFS-179: operators may start debug runs' },
       requireScenarios: {
         ...bool,
-        description:
-          'AFS-45: new launch configurations start with "Real runs need passing scenarios" on',
+        description: 'AFS-45: new operations start with "Real runs need passing scenarios" on',
       },
       description: str,
       level: {
@@ -585,7 +584,7 @@ export const SCHEMAS = {
       cancelRequested: bool,
     },
     {
-      config: obj({ id: str, name: str }),
+      operation: obj({ id: str, name: str }),
       ref: str,
       inventory: str,
       eeImage: str,
@@ -600,7 +599,7 @@ export const SCHEMAS = {
       dev: { const: true },
       draft: { const: true },
       schedule: str,
-      action: str,
+      published: str,
       decidedAgainst: of('rejected', 'timed out'),
       credentialNames: strings,
       environment: obj({ id: str, name: str, workspace: str }),
@@ -785,12 +784,12 @@ export const SCHEMAS = {
                 mode: of('check', 'real'),
               },
               {
-                config: str,
+                operation: str,
                 debug: bool,
                 asRunner: {
                   ...bool,
                   description:
-                    "You reach it only as an action's runner: it opens as the action's progress",
+                    "You reach it only as a published operation's runner: it opens as its progress",
                 },
               },
             ),
@@ -909,7 +908,7 @@ export const SCHEMAS = {
     { commit: str, more: bool },
     "A project's flows at a commit",
   ),
-  LaunchConfig: obj(
+  Operation: obj(
     {
       id: str,
       project: str,
@@ -960,7 +959,7 @@ export const SCHEMAS = {
           },
         ),
         description:
-          "Where its runs go now (one config's answer): its targets resolved, each with its workers that may run the workspace, how many take jobs now, and their free slots",
+          "Where its runs go now (one operation's answer): its targets resolved, each with its workers that may run the workspace, how many take jobs now, and their free slots",
       },
       targets: {
         ...listOf(
@@ -983,7 +982,7 @@ export const SCHEMAS = {
           "AFS-45: a real launch is refused (409) unless the commit's scenarios passed in Ansible",
       },
     },
-    'A launch configuration: a flow of a project with what its runs start with',
+    'An operation: a flow of a project with what its runs start with',
   ),
   LaunchForm: obj(
     {
@@ -1020,7 +1019,7 @@ export const SCHEMAS = {
   Schedule: obj(
     {
       id: str,
-      config: str,
+      operation: str,
       name: str,
       kind: of('cron', 'once'),
       timezone: str,
@@ -1052,9 +1051,9 @@ export const SCHEMAS = {
         },
       ),
     },
-    'A schedule of a launch configuration',
+    'A schedule of an operation',
   ),
-  Action: obj(
+  Publication: obj(
     {
       id: str,
       title: str,
@@ -1080,9 +1079,9 @@ export const SCHEMAS = {
       },
       owner: obj({ login: str, name: str }),
     },
-    'An action: a launch configuration offered in plain words to the people who may run it',
+    'A published operation: an operation offered in plain words to the people who may run it',
   ),
-  ActionCard: obj(
+  PublishedOperation: obj(
     {
       id: str,
       title: str,
@@ -1097,9 +1096,9 @@ export const SCHEMAS = {
       ),
       off: str,
     },
-    'An action on the Actions page',
+    'A published operation on the Operations page',
   ),
-  ActionForm: obj(
+  PublishedForm: obj(
     {
       id: str,
       title: str,
@@ -1117,33 +1116,33 @@ export const SCHEMAS = {
     },
     {
       blocked: str,
-      configPage: str,
+      operationPage: str,
       editPage: str,
       runOnOpen: bool,
       replies: of('netbox', 'zabbix'),
     },
-    "An action's form: the inputs it asks, and what will happen",
+    "A published operation's form: the inputs it asks, and what will happen",
   ),
-  ActionGrant: obj(
+  OperationGrant: obj(
     {
       id: str,
-      config: str,
+      operation: str,
       principal: obj({ type: of('user', 'group'), id: str, name: str }),
       createdAt: time,
       createdBy: str,
     },
     {
-      action: obj(
-        { title: str, config: str, project: str, projectKey: str },
+      published: obj(
+        { title: str, operation: str, project: str, projectKey: str },
         { workspaceKey: str },
       ),
     },
-    'Someone who may run an action: a person or a group',
+    'Someone who may run a published operation: a person or a group',
   ),
-  ActionToken: BASES.ActionToken,
-  ActionProgress: obj(
+  PublicationToken: BASES.PublicationToken,
+  PublishedProgress: obj(
     {
-      action: obj({ id: str, title: str }),
+      published: obj({ id: str, title: str }),
       run: obj(
         {
           id: str,
@@ -1177,7 +1176,7 @@ export const SCHEMAS = {
       hosts: listOf(HOST_OUTCOME),
       hostsMore: int,
     },
-    'How a run of an action goes, in words',
+    'How a run of a published operation goes, in words',
   ),
   // AFS-328 (ADR-0041 §1): a worker, as administrators see it; never its token.
   Worker: obj(
@@ -1316,7 +1315,7 @@ export const SCHEMAS = {
   ),
   Branch: obj(
     { name: str, commit: str, author: str, at: time, subject: str, ahead: int },
-    { project: { const: true }, configurations: strings },
+    { project: { const: true }, operations: strings },
     'A branch of a project, with its newest commit',
   ),
   Push: obj(
@@ -1563,8 +1562,8 @@ export const SCHEMAS = {
         'workspace',
         'project',
         'flow',
-        'launch-config',
-        'action',
+        'operation',
+        'published-operation',
         'run',
         'environment',
         'user',
@@ -1608,10 +1607,9 @@ export const ANSWERS = {
       recent: listOf(WORKER_JOB),
     },
     {
-      configs: {
+      operations: {
         ...listOf(obj({ id: str, name: str, project: str, only: bool })),
-        description:
-          'Launch configurations that name it; `only`: it is their one place, last resort included',
+        description: 'Operations that name it; `only`: it is their one place, last resort included',
       },
     },
     'The runs a worker holds now, and the last ones it ended',
@@ -1724,8 +1722,8 @@ export const ANSWERS = {
       branch: str,
       commit: str,
       flows: listOf(obj({ name: str, file: str, key: str })),
-      configs: listOf(obj({ id: str, name: str, flow: str })),
-      schedules: listOf(obj({ id: str, name: str, config: str })),
+      operations: listOf(obj({ id: str, name: str, flow: str })),
+      schedules: listOf(obj({ id: str, name: str, operation: str })),
       left: strings,
     },
     {},
@@ -1742,7 +1740,7 @@ export const ANSWERS = {
       defaultImage: str,
       flows: strings,
     },
-    { cfgInventory: str, configs: strings },
+    { cfgInventory: str, operations: strings },
     'What a first check run of a playbook offers',
   ),
   firstCheck: obj(
@@ -1752,7 +1750,7 @@ export const ANSWERS = {
       branch: str,
     },
     {
-      config: obj({ id: str, name: str }),
+      operation: obj({ id: str, name: str }),
       run: obj({ id: str, number: int }),
       left: strings,
       noCredential: bool,
@@ -1855,15 +1853,15 @@ export const ANSWERS = {
     },
     'The hosts a launch would touch, read from its inventory',
   ),
-  environmentCheck: open(obj({}, {}, "Whether the configuration's image has what the flow needs")),
+  environmentCheck: open(obj({}, {}, "Whether the operation's image has what the flow needs")),
   scheduleTimes: obj(
     { times: listOf(time) },
     { problems: listOf(obj({ message: str }, { field: str })) },
     'The next times a schedule would fire; with check=1, also what is wrong with the cron or zone',
   ),
-  actionLink: obj(
+  publishedLink: obj(
     {
-      form: ref('ActionForm'),
+      form: ref('PublishedForm'),
       values: textMap,
       given: strings,
       missing: strings,
@@ -1876,9 +1874,9 @@ export const ANSWERS = {
       replyNote: str,
       counts: { type: 'object', additionalProperties: int },
     },
-    'What a link to an action gives',
+    'What a link to a published operation gives',
   ),
-  actionHosts: obj(
+  publishedHosts: obj(
     { hosts: strings, groups: strings },
     {
       dynamic: bool,
@@ -1886,9 +1884,9 @@ export const ANSWERS = {
       sizes: { type: 'object', additionalProperties: int },
       why: str,
     },
-    'The inventory names a host list of an action offers',
+    'The inventory names a host list of a published operation offers',
   ),
-  actionRunStarted: obj(
+  publishedRunStarted: obj(
     {
       id: str,
       number: int,
@@ -1896,42 +1894,42 @@ export const ANSWERS = {
       progress: { ...str, description: "The run's progress page" },
     },
     {},
-    'The run the action started',
+    'The run the published operation started',
   ),
-  newActionToken: withFields(
-    'ActionToken',
+  newPublicationToken: withFields(
+    'PublicationToken',
     { token: str },
     "A signed link's token just made: the token itself is in this answer only",
   ),
-  actionSettings: obj(
-    { action: { oneOf: [{ type: 'null' }, ref('Action')] }, mayManage: bool },
+  publication: obj(
+    { publication: { oneOf: [{ type: 'null' }, ref('Publication')] }, mayManage: bool },
     {
-      grants: listOf(ref('ActionGrant')),
+      grants: listOf(ref('OperationGrant')),
       people: obj({
         users: listOf(obj({ id: str, login: str, name: str })),
         groups: listOf(obj({ id: str, name: str })),
       }),
-      tokens: listOf(ref('ActionToken')),
+      tokens: listOf(ref('PublicationToken')),
       place: obj({
         workspaceKey: str,
         workspaceName: str,
         projectKey: str,
-        configName: str,
+        operationName: str,
         flowFile: str,
       }),
     },
-    "A launch configuration's action: none (null) or its settings, and for who may change it, who may run it",
+    "An operation's publication: none (null) or its settings, and for who may change it, who may run it",
   ),
-  workspaceAction: obj({
-    config: str,
+  workspacePublished: obj({
+    operation: str,
     title: str,
     enabled: bool,
-    configName: str,
+    operationName: str,
     file: str,
     project: str,
     projectKey: str,
     projectName: str,
-    grants: listOf(ref('ActionGrant')),
+    grants: listOf(ref('OperationGrant')),
   }),
   flowHistory: listOf(open(obj({}, {}, 'A commit that changed the flow'))),
   // AFS-45: a flow's scenario checks (ADR-0041 §5).
@@ -2061,7 +2059,7 @@ export const ANSWERS = {
     obj(
       { name: str, kind: of('group', 'user') },
       { label: str },
-      'Someone a launch configuration may tell: a login or a group name',
+      'Someone an operation may tell: a login or a group name',
     ),
   ),
   projectAccess: obj(
@@ -2329,7 +2327,7 @@ export const ANSWERS = {
         type: 'object',
         description: 'What the page names by id: its name and page, while it exists',
         additionalProperties: obj({
-          type: of('workspace', 'project', 'launch-config', 'run'),
+          type: of('workspace', 'project', 'operation', 'run'),
           name: str,
           path: str,
         }),

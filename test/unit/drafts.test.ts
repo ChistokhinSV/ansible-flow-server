@@ -931,7 +931,7 @@ describe("the module catalog of the flow's image", () => {
         (await post(shown, { request: { op: 'doc', fqcn: 'ping' } })).json.result,
       ).toMatchObject({ fqcn: 'ansible.builtin.ping' });
       expect((await post(shown, { request: { op: 'rebuild' } })).status).toBe(403);
-      // No launch configuration names an image: the server's default.
+      // No operation names an image: the server's default.
       expect(asked.every((a) => a === undefined)).toBe(true);
       await post(`/drafts/${draft}/save`, {});
     } finally {

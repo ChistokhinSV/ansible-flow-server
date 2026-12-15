@@ -6,18 +6,18 @@ Flows run in execution environment containers (Docker or Podman) using the same 
 [Ansible Flow Designer](https://github.com/ChistokhinSV/ansible-flow-designer), with fresh Ansible
 playbooks generated from the flow at the run's Git commit.
 
-## Launch configurations
+## Operations
 
-![A launch configuration with inputs, Check/Real choice and live What will run summary](images/launch.png)
+![An operation with inputs, Check/Real choice and live What will run summary](images/launch.png)
 
-A **launch configuration** binds a flow to everything needed to run it repeatedly under a clear
+A **operation** binds a flow to everything needed to run it repeatedly under a clear
 name. Operators (`operator` or higher) launch it; editors (`rw` on the flow) create and change it on
-the project's **Overview** (**Add a launch configuration**).
+the project's **Overview** (**Add an operation**).
 
-**A flow with no launch configuration yet** offers **Check it…** on its page, to people with `rw` on
-the workspace. It asks for the inventory, credentials and image, makes the configuration
+**A flow with no operation yet** offers **Check it…** on its page, to people with `rw` on
+the workspace. It asks for the inventory, credentials and image, makes the operation
 "<flow name> (check)" in Check mode and starts a check run. When the flow asks for inputs, its
-launch form opens first. Change the configuration later to run for real.
+launch form opens first. Change the operation later to run for real.
 
 | Setting             | What it sets                                                                                            |
 | ------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -35,9 +35,9 @@ launch form opens first. Change the configuration later to run for real.
 
 ### Where runs go
 
-A configuration's **Settings** say where its runs go, under **Runs on**, beside the image. One
+An operation's **Settings** say where its runs go, under **Runs on**, beside the image. One
 choice is enough: a worker, or the tags of the workers that may take the runs. The rest is folded
-under **Worker failover**, which opens by itself for a configuration that has fallbacks:
+under **Worker failover**, which opens by itself for an operation that has fallbacks:
 
 | #   | Target                           | When the one before is | For    |
 | --- | -------------------------------- | ---------------------- | ------ |
@@ -69,10 +69,10 @@ under **Worker failover**, which opens by itself for a configuration that has fa
 - The launch form's **What will run** says the same under **Where**, with each target's workers as
   they stand now: "Runs on fw-01 (1 of 2 slots free). If it is offline or busy for 5 minutes: a
   worker tagged `site-a` (2 of 3 online, 3 of 6 slots free). Last: server". When no worker of the
-  main target takes jobs now, it says so before **Launch**, also for a configuration without
+  main target takes jobs now, it says so before **Launch**, also for an operation without
   targets. People who may not change the settings read it under **Where runs go**.
 
-Through the API, `targets` when creating or changing a configuration:
+Through the API, `targets` when creating or changing an operation:
 
 ```json
 {
@@ -86,18 +86,18 @@ Through the API, `targets` when creating or changing a configuration:
 - A run moves one target at a time and never back; the targets it reached stay open to it, so a
   slot freed on the main target still takes it.
 - The server's **last resort** (`AFS_LAST_RESORT`, see [Configuration](configuration.md)) is added
-  after the last target, unless the configuration sets `"lastResort": "none"`.
-- A configuration without targets runs on the server's built-in worker, as before workers.
+  after the last target, unless the operation sets `"lastResort": "none"`.
+- An operation without targets runs on the server's built-in worker, as before workers.
 - A launch is refused (`422`) when no target, the last resort included, has a registered worker
-  that may run the workspace. The configuration's `where` (in `GET /api/v1/launch-configs/<id>`)
+  that may run the workspace. The operation's `where` (in `GET /api/v1/operations/<id>`)
   says so before Launch, in `refused`, with the same reason.
 - A queued run (a step-by-step or debug run too) says that it waits and why: `waits` in
   `GET /api/v1/runs/<id>`, with the queue's reason and since when. Its page and the debugger's
   status line read "Waiting in the queue for a worker for 3 min:" and the reason, a check run's
   too, and keep it while the page is updated live. **Runs › Queue** marks a debug or step-by-step
   run with its badge.
-- Someone who may only read a configuration sees its last resort as the server applies it, also
-  when the last resort is one of the configuration's own targets.
+- Someone who may only read an operation sees its last resort as the server applies it, also
+  when the last resort is one of the operation's own targets.
 - A refused target is named in the form: "The main target: a worker is needed." or "Fallback 2:
   ...".
 - `GET /api/v1/worker-targets?workspace=<key>` (`rw` on the workspace) lists the workers and tags
@@ -105,7 +105,7 @@ Through the API, `targets` when creating or changing a configuration:
 
 ### Launching a run
 
-Open a launch configuration's **Launch** tab (or click **Run** directly on a flow's canvas):
+Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas):
 
 - **Check vs Real**:
   - **Check** runs Ansible's `--check` mode (tasks report what they would change; tasks marked
@@ -113,16 +113,16 @@ Open a launch configuration's **Launch** tab (or click **Run** directly on a flo
     [approval gates](approvals.md) automatically. The pages say "shows what would change", never
     "changes nothing".
   - **Real** applies changes on target hosts and pauses at approval gates for human sign-off.
-- **The fields**: a configuration with a [launch form](actions.md) that is on shows what the form
+- **The fields**: an operation with a [form](actions.md) that is on shows what the form
   asks first, with the form's labels, help, choices and host picker (hosts and groups searched by
   name, the group and the number of hosts the form allows). An asked host list starts as the form
-  has it, not with the configuration's start value.
+  has it, not with the operation's start value.
   - With `rw` on the flow, **All inputs** opens the other inputs by their names, with the
-    configuration's start values.
-  - Without it (an operator), the other inputs run with the configuration's values, and the
+    operation's start values.
+  - Without it (an operator), the other inputs run with the operation's values, and the
     server refuses a launch that changes one, picks a value outside the choices or a host outside
     the form's group or count: through the API too.
-  - Without a launch form every input is shown. A host list is picked from the inventory's hosts
+  - Without an operation's form every input is shown. A host list is picked from the inventory's hosts
     and groups; **Type a pattern for … instead** gives the text field back (`edge:!sw-edge-01`),
     and it stays a text field when the inventory finds its hosts only as it runs or its names
     cannot be read.
@@ -137,14 +137,14 @@ Open a launch configuration's **Launch** tab (or click **Run** directly on a flo
   container. Under the groups the form says when a kept answer was read; **Read the inventory
   again** reads it now, for a host a dynamic source has just got. A new commit is always read.
 - Press **Launch check run** or **Launch real run** (`Ctrl+Enter` / `Cmd+Enter` from any field).
-  Every question before a real run (here, **Run again ▾**, an action's **Run**) starts on **Cancel**,
+  Every question before a real run (here, **Run again ▾**, a published operation's **Run**) starts on **Cancel**,
   so a stray Enter does not start a real change. Use
-  **Keep as start values** (`rw`) to save non-secret form edits back to the configuration. Launching
-  another branch or commit than the configuration's requires `rw`.
+  **Keep as start values** (`rw`) to save non-secret form edits back to the operation. Launching
+  another branch or commit than the operation's requires `rw`.
 - **A secret input** (an API token, a licence key) is typed hidden and is never a start value.
-  With `rw`, **Store this value** under it keeps what you typed with the launch configuration:
+  With `rw`, **Store this value** under it keeps what you typed with the operation:
   encrypted with the server's key, never shown again, masked in the run's output. Launches,
-  [schedules](schedules.md) and [actions](actions.md) of the configuration then run without asking
+  [schedules](schedules.md) and the operation's [published form](actions.md) then run without asking
   for it; a value typed at launch is used for that run only. **Replace the stored value** and
   **Forget the stored value** change it. The audit log names the input, never its value.
 
@@ -156,7 +156,7 @@ Queued runs execute up to `AFS_MAX_RUNS` (default `4`) on the server's built-in 
 `AFS_MAX_RUNS_PER_PROJECT` (`1`) per project.
 
 **Runs › Queue** (`/runs/queue`) lists the queued runs you may see, oldest first: the run and its
-mode, the flow and configuration with who launched it, **Where it may go** (its targets in order,
+mode, the flow and operation with who launched it, **Where it may go** (its targets in order,
 the one it reached underlined, those not reached yet greyed), how long it **waits**, and **Why it
 waits** in one line. **Stop** is there for who may stop the run (operator on its flow); who may
 stop none of them gets no Stop column. A queued run's own page reads why it waits again every 15
@@ -177,7 +177,7 @@ waits. A run's **What ran** says **Where it may go** (the target it reached unde
 **Why it waits** while it is queued, each move ("Moved to `site-a` at 21:43: fw-01 was busy for 5
 minutes") and **Ran on** (the worker, and the tags it was taken for). A run of a flow with approvals
 whose segments ran on different workers says **Segments ran on**, each segment with its worker. A
-run of a configuration that names no targets says only where it ran.
+run of an operation that names no targets says only where it ran.
 
 Once runs have gone to more than one worker, the **Runs** list has a **Worker** column (left out on
 a phone) and a **Worker** filter (`?worker=dc-east-1`; `GET /api/v1/runs?worker=` takes a worker's
@@ -217,8 +217,8 @@ were shown. The MCP tool `run_status` says why a queued run waits
 - **One line per host**: once the run ended, **Details › Hosts** says what happened to each host in
   plain words (see [How each host went](#how-each-host-went)).
 - **After a check run that went well**: Details says what Check mode did not test, and offers
-  **Launch for real**, **Schedule** and **Make it an action** to who may do each (**Open the
-  action** when its launch configuration is an action already). **Launch for real** says approvals
+  **Launch for real**, **Schedule** and **Publish it** to who may do each (**Open the published
+  operation** when its operation is published already). **Launch for real** says approvals
   are asked again only when the flow has one.
 - **Who launched it**: a run started from another one (**Run again ▾**, **Launch for real**) is the
   launch of whoever pressed it, even when the first run came from a schedule: only runs a schedule
@@ -298,10 +298,10 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   [debugger](debugging.md), pausing before the step where they failed. Defaults to **Check** mode,
   or choose **Real run** (which asks to confirm, names the hosts, and asks approvals again).
 
-**Rules**: every **Run again** validates against the launch configuration **as it stands now**
-(current credentials and environment). **A run whose launch configuration was deleted cannot run
-again** — launch from an active configuration instead. Re-running a run of another branch or commit
-than the configuration names, or a dev run, requires `rw` on the flow.
+**Rules**: every **Run again** validates against the operation **as it stands now**
+(current credentials and environment). **A run whose operation was deleted cannot run
+again** — launch from an active operation instead. Re-running a run of another branch or commit
+than the operation names, or a dev run, requires `rw` on the flow.
 
 ## Out of contact and lost runs
 
@@ -362,8 +362,8 @@ exposed on branches or pushed upstream) and runs it in **Check** mode only.
 saved ([Shared drafts](edit-flows.md#shared-drafts)): such a run is marked **draft**.
 
 A dev run can name the environment and the inventory it runs in, in place of the launch
-configuration's: an environment of the project's workspace, and an inventory file of the uploaded
-work. Runs of the branch always take the configuration's.
+operation's: an environment of the project's workspace, and an inventory file of the uploaded
+work. Runs of the branch always take the operation's.
 
 The [API reference](/docs/api) lists every launch, run, SSE stream, step and relaunch call and who
 may make it (see also [REST API and agents](api-and-mcp.md)).

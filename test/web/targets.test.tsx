@@ -349,7 +349,7 @@ describe('Runs › Queue', () => {
     state: 'queued',
     project: 'p1',
     flow: { file: 'edge.flow.yaml', key: 'edge', name: 'Edge VLAN change', version: '1.0.0' },
-    config: { id: 'c1', name: 'Edge baseline (real)' },
+    operation: { id: 'c1', name: 'Edge baseline (real)' },
     requestedBy: { id: 'u1', login: 'dana', name: 'Dana Whitfield' },
     createdAt: AGO(120_000),
     targets: [],
@@ -432,7 +432,7 @@ describe('Runs › Queue for who may stop none', () => {
                 name: 'Edge VLAN change',
                 version: '1.0.0',
               },
-              config: { id: 'c1', name: 'Edge baseline (real)' },
+              operation: { id: 'c1', name: 'Edge baseline (real)' },
               requestedBy: { id: 'u1', login: 'dana', name: 'Dana Whitfield' },
               createdAt: AGO(60_000),
               targets: [],
@@ -490,7 +490,7 @@ describe('the words of a wait, a refusal and a fallback (AFS-347, AFS-358)', () 
           targets: [{ tags: ['nomatch'] }],
           states: [{ workers: 0, online: 0, slots: 0, free: 0 }],
           refused:
-            'No worker can run this: no worker that may run this workspace has the tags `nomatch`, and the configuration has no last resort',
+            'No worker can run this: no worker that may run this workspace has the tags `nomatch`, and the operation has no last resort',
         }}
       />,
     );

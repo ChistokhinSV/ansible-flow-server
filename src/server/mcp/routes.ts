@@ -5,7 +5,7 @@
 // Tools:
 //   - the designer's flow tools that read (flow_list, flow_describe, flow_validate,
 //     flow_reference) on the server's projects (flowIO.ts);
-//   - the server's: projects, launch configurations, check and launch, runs (status, output, stop,
+//   - the server's: projects, operations, check and launch, runs (status, output, stop,
 //     list, run again: all hosts or the ones that did not go well, AFS-240), approvals (list; decide only with a token that allows it), step-by-step runs
 //     (run_launch's step; run_step only with a token that allows run control, AFS-177), and the
 //     inbox: what needs the token's owner now (AFS-276), and a flow's scenario checks (AFS-45:
@@ -36,7 +36,7 @@ const MAX_TEXT = 40_000;
 
 const INSTRUCTIONS = `Tools of an Ansible Flow Server: the flows of its projects (read-only) and their runs.
 Flows are named <workspace>/<project>/<file> (flow_list); read one with flow_describe. Flows change in git, not here.
-A run is launched from a launch configuration (launch_config_list): run_check says what a launch would run (commit, inputs, hosts) or what is in the way; run_launch queues it. Follow it with run_status and run_output; run_stop stops it.
+A run is launched from an operation (operation_list): run_check says what a launch would run (commit, inputs, hosts) or what is in the way; run_launch queues it. Follow it with run_status and run_output; run_stop stops it.
 run_relaunch runs a run again: the same commit, inputs and credentials, all its hosts or only those that did not go well (hosts: "not-ok"), in check mode if asked; its approvals are asked again. run_status says how each host went.
 A run launched with step: true pauses before each step until someone says Step, Continue or Stop on its page; run_step says it for an agent, and run_inspect reads a paused debug run's variables and evaluates expressions there, only with a token made to allow run control and when the user has told you to.
 A run of a flow with approvals waits at each until a person decides (approval_list). Approvals stay with people: approval_decide works only with a token made to allow it, and only for someone allowed to decide.
@@ -61,8 +61,8 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
   additionalProperties: false,
 });
 const LAUNCH = {
-  config: str(
-    'The launch configuration: its id, or <workspace>/<project>/<name> as launch_config_list shows it',
+  operation: str(
+    'The operation: its id, or <workspace>/<project>/<name> as operation_list shows it',
   ),
   mode: {
     type: 'string',
@@ -71,7 +71,7 @@ const LAUNCH = {
   },
   ref: str('Another branch to run the newest commit of (needs rw on the flow)'),
   commit: str('A commit to run, its id: 7 to 40 hex digits (needs rw on the flow)'),
-  limit: str("Ansible's --limit, in place of the configuration's; empty: no limit"),
+  limit: str("Ansible's --limit, in place of the operation's; empty: no limit"),
   inputs: {
     type: 'object',
     description: 'The flow\'s inputs as text, by name: "fw-edge-01, fw-edge-02" is a host list',
@@ -101,10 +101,10 @@ export const SERVER_TOOLS: ServerTool[] = [
     inputSchema: object({ workspace: str('The workspace: its key or id') }, ['workspace']),
   },
   {
-    name: 'launch_config_list',
-    title: 'List launch configurations',
+    name: 'operation_list',
+    title: 'List operations',
     description:
-      "A project's launch configurations: what each runs (flow, mode, inventory) and how its last run went",
+      "A project's operations: what each runs (flow, mode, inventory) and how its last run went",
     readOnly: true,
     inputSchema: object({ project: str('<workspace>/<project>, or the project id') }, ['project']),
   },
@@ -114,21 +114,21 @@ export const SERVER_TOOLS: ServerTool[] = [
     description:
       'What a launch would run (commit, inputs as the flow gets them, hosts) or everything in its way; nothing is run',
     readOnly: true,
-    inputSchema: object(LAUNCH, ['config']),
+    inputSchema: object(LAUNCH, ['operation']),
   },
   {
     name: 'run_launch',
     title: 'Launch a run',
     description:
-      "Queues a run of a launch configuration (operator on the flow). The run waits in the queue for a worker of the configuration's targets (its main target, then its fallbacks and the server's last resort, each after its condition held for its wait); the answer says where it may go, and run_status why it waits. A launch no worker of any target could ever take is refused. A real run changes devices: say what will run and get the user's go-ahead first (run_check)",
+      "Queues a run of an operation (operator on the flow). The run waits in the queue for a worker of the operation's targets (its main target, then its fallbacks and the server's last resort, each after its condition held for its wait); the answer says where it may go, and run_status why it waits. A launch no worker of any target could ever take is refused. A real run changes devices: say what will run and get the user's go-ahead first (run_check)",
     readOnly: false,
-    inputSchema: object(LAUNCH, ['config']),
+    inputSchema: object(LAUNCH, ['operation']),
   },
   {
     name: 'run_relaunch',
     title: 'Run a run again',
     description:
-      "Runs a run again as a new run (operator on the flow), through the launch's checks: the same commit (or the newest), inputs and credentials of its configuration; approvals are asked again. hosts: all, or only the hosts that did not go well (not-ok: failed, unreachable, stopped), or a set, or names; a lost run: not-finished (the hosts that did not finish), with avoidWorker to keep it off the worker it was lost with. A real run changes devices: say what will run and get the user's go-ahead first",
+      "Runs a run again as a new run (operator on the flow), through the launch's checks: the same commit (or the newest), inputs and credentials of its operation; approvals are asked again. hosts: all, or only the hosts that did not go well (not-ok: failed, unreachable, stopped), or a set, or names; a lost run: not-finished (the hosts that did not finish), with avoidWorker to keep it off the worker it was lost with. A real run changes devices: say what will run and get the user's go-ahead first",
     readOnly: false,
     inputSchema: object(
       {
@@ -258,8 +258,8 @@ export const SERVER_TOOLS: ServerTool[] = [
     readOnly: true,
     inputSchema: object({
       project: str('<workspace>/<project>, or the project id'),
-      config: str(
-        'Only runs of this launch configuration: its id, or <workspace>/<project>/<name> as launch_config_list shows it',
+      operation: str(
+        'Only runs of this operation: its id, or <workspace>/<project>/<name> as operation_list shows it',
       ),
       by: str('Only runs this person asked for: their login'),
       mine: { type: 'boolean', description: 'Only runs you asked for' },
@@ -415,7 +415,7 @@ function itemPath(item: InboxItem): string {
     return `/w/${encodeURIComponent(item.workspace.key)}/${encodeURIComponent(item.project.key)}/flow/${item.draft.file}?edit=1`;
   if (item.run)
     return item.run.asRunner
-      ? `/actions/runs/${encodeURIComponent(item.run.id)}`
+      ? `/operations/runs/${encodeURIComponent(item.run.id)}`
       : `/runs/${encodeURIComponent(item.run.id)}`;
   return '/';
 }
@@ -531,20 +531,20 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
       return (r.json as { id: string; key: string }[] | undefined)?.find?.((p) => p.key === key)
         ?.id;
     };
-    /** A launch configuration named <workspace>/<project>/<name>, or its id. */
+    /** An operation named <workspace>/<project>/<name>, or its id. */
     const configId = async (name: string): Promise<string | undefined> => {
       const parts = name.split('/');
       if (parts.length < 3) return name;
       const project = await projectId(`${parts[0]}/${parts[1]}`);
       if (!project) return undefined;
-      const r = await get(`/api/v1/projects/${project}/launch-configs`);
+      const r = await get(`/api/v1/projects/${project}/operations`);
       const wanted = parts.slice(2).join('/');
       return (r.json as { id: string; name: string }[] | undefined)?.find?.(
         (c) => c.name === wanted,
       )?.id;
     };
     const launchBody = (input: Record<string, unknown>) => {
-      const { config: _c, step, ...rest } = input;
+      const { operation: _c, step, ...rest } = input;
       // AFS-177: step: true is a run that pauses before every step.
       return { ...rest, ...(step === true ? { step: { every: true } } : {}) };
     };
@@ -606,10 +606,10 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           }),
         );
       },
-      launch_config_list: async ({ project }) => {
+      operation_list: async ({ project }) => {
         const id = await projectId(String(project));
         if (!id) return { text: `No project ${project}`, isError: true };
-        const r = await get(`/api/v1/projects/${id}/launch-configs`);
+        const r = await get(`/api/v1/projects/${id}/operations`);
         if (r.status !== 200) return refused(r);
         return json(
           (r.json as Record<string, unknown>[]).map((c) => ({
@@ -627,24 +627,24 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         );
       },
       run_check: async (input) => {
-        const id = await configId(String(input.config));
-        if (!id) return { text: `No launch configuration ${input.config}`, isError: true };
+        const id = await configId(String(input.operation));
+        if (!id) return { text: `No operation ${input.operation}`, isError: true };
         const r = await api(
           authorization,
           'POST',
-          `/api/v1/launch-configs/${id}/check`,
+          `/api/v1/operations/${id}/check`,
           launchBody(input),
         );
         if (r.status !== 200) return refused(r);
         return json((r.json as { launch: unknown }).launch);
       },
       run_launch: async (input) => {
-        const id = await configId(String(input.config));
-        if (!id) return { text: `No launch configuration ${input.config}`, isError: true };
+        const id = await configId(String(input.operation));
+        if (!id) return { text: `No operation ${input.operation}`, isError: true };
         const r = await api(
           authorization,
           'POST',
-          `/api/v1/launch-configs/${id}/launch`,
+          `/api/v1/operations/${id}/launch`,
           launchBody(input),
         );
         if (r.status !== 201) return refused(r);
@@ -815,7 +815,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               : `Run ${after.number} is asked to stop (it is ${after.state})`,
         };
       },
-      run_list: async ({ project, config, by, mine, state, limit, before }) => {
+      run_list: async ({ project, operation: config, by, mine, state, limit, before }) => {
         const query = new URLSearchParams();
         if (project) {
           const id = await projectId(String(project));
@@ -824,8 +824,8 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         }
         if (config) {
           const id = await configId(String(config));
-          if (!id) return { text: `No launch configuration ${config}`, isError: true };
-          query.set('config', id);
+          if (!id) return { text: `No operation ${config}`, isError: true };
+          query.set('operation', id);
         }
         // "mine" is the token's owner; with a login beside it, the login is asked for.
         const login = by ? String(by) : mine ? request.user?.login : undefined;
@@ -843,7 +843,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
             id: x.id,
             number: x.number,
             flow: (x.flow as { name: string }).name,
-            ...(x.config ? { config: (x.config as { name: string }).name } : {}),
+            ...(x.operation ? { operation: (x.operation as { name: string }).name } : {}),
             state: x.state,
             mode: x.mode,
             // AFS-205: a step-by-step run paused before a step: which.

@@ -514,7 +514,7 @@ const databases: [string, Config['database'] | undefined][] = [
   ['PostgreSQL', postgres ? { kind: 'postgres', url: postgres } : undefined],
 ];
 const launchOf = (project: string): PreparedLaunch => ({
-  config: 'c-stream',
+  operation: 'c-stream',
   project,
   commit: 'a'.repeat(40),
   ref: 'main',

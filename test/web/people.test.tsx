@@ -199,7 +199,7 @@ describe('People and groups', () => {
       // AFS-152: levels in words; a flow by its title when its project's list has one.
       'upgrade: Edit in core',
       // AFS-232: an operator of the workspace may run every action of it.
-      'every action of the workspace',
+      'every published operation of the workspace',
       'yes',
       'their own grant, group netops',
     ]);
@@ -381,17 +381,17 @@ describe('People and groups', () => {
         ],
       }),
       // AFS-207: the actions it lets its members run.
-      'GET /groups/g1/action-grants': () => ({
+      'GET /groups/g1/operation-grants': () => ({
         body: [
           {
             id: 'ag1',
-            config: 'c1',
+            operation: 'c1',
             principal: { type: 'group', id: 'g1', name: 'netops' },
             createdAt: '2026-11-03T09:00:00.000Z',
             createdBy: 'dana',
-            action: {
+            published: {
               title: 'Restart an edge switch',
-              config: 'c1',
+              operation: 'c1',
               project: 'p1',
               projectKey: 'core',
               workspaceKey: 'ops',
@@ -447,7 +447,7 @@ describe('People and groups', () => {
       (await within(named).findByRole('link', { name: 'Restart an edge switch' })).getAttribute(
         'href',
       ),
-    ).toBe('/actions/c1/edit');
+    ).toBe('/operations/c1/edit');
 
     fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'net-ops' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));

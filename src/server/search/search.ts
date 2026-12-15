@@ -4,7 +4,7 @@
 // the pages themselves.
 //   Workspaces and projects: by key and name.
 //   Flows: by name, key and file, at each visible project's commit (the cached flow list).
-//   Launch configurations: by name and flow file.
+//   Operations: by name and flow file.
 //   Actions (AFS-207): by title and sentence, those the person may run (a grant is enough).
 //   Runs: by number (`12`, `#12`, `run 12`), and the newest runs by flow and configuration name.
 //   Execution environments: by name.
@@ -73,8 +73,8 @@ export function score(question: string, texts: (string | undefined)[]): number {
 const ORDER: Record<SearchKind, number> = {
   flow: 0,
   project: 1,
-  'launch-config': 2,
-  action: 2,
+  operation: 2,
+  'published-operation': 2,
   run: 3,
   workspace: 4,
   environment: 5,
@@ -166,7 +166,7 @@ export async function search(
     if (!p || !ws || !access.onFlow(p.workspace, p.id, c.flow_file)) continue;
     add(
       {
-        kind: 'launch-config',
+        kind: 'operation',
         title: c.name,
         detail: `${where(ws, p)} · ${c.flow_file}`,
         to: `/w/${enc(ws.key)}/${enc(p.key)}/launch/${enc(c.id)}`,
@@ -183,10 +183,10 @@ export async function search(
     runsActions = true;
     add(
       {
-        kind: 'action',
+        kind: 'published-operation',
         title: a.title,
-        detail: `${a.place.workspaceName} · ${a.mode === 'real' ? 'action, for real' : 'action, a check'}`,
-        to: `/actions/${enc(a.id)}`,
+        detail: `${a.place.workspaceName} · ${a.mode === 'real' ? 'published operation, for real' : 'published operation, a check'}`,
+        to: `/operations/${enc(a.id)}`,
       },
       score(q, [a.title, a.summary]),
     );

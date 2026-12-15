@@ -232,7 +232,7 @@ export async function withRepo(
 }
 
 /**
- * AFS-246: the inventory runs of a flow use, as its launch configurations name it: theirs when
+ * AFS-246: the inventory runs of a flow use, as its operations name it: theirs when
  * they all name the same one, else what the repository's ansible.cfg names (as the canvas reads it).
  */
 export async function flowInventoryOf(

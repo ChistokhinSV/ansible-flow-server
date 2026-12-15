@@ -97,7 +97,7 @@ describe('execution environments', () => {
     ).closest('section') as HTMLElement;
     expect(await within(section).findByText(IMAGE)).toBeTruthy();
     // AFS-153: Used by in words in every row.
-    expect(within(section).getByText('1 launch configuration')).toBeTruthy();
+    expect(within(section).getByText('1 operation')).toBeTruthy();
     fireEvent.click(within(section).getByRole('button', { name: 'Add environment' }));
     fireEvent.change(within(section).getByLabelText('Name'), { target: { value: 'awx' } });
     fireEvent.change(within(section).getByLabelText('Kind'), { target: { value: 'image' } });
@@ -364,9 +364,7 @@ describe('execution environments', () => {
     const fact = await screen.findByText(/no: they get/);
     expect(fact.closest('dd')?.textContent).toMatch(/community-ansible-dev-tools/);
     fireEvent.click(screen.getByRole('button', { name: "Make it the server's default" }));
-    expect(
-      await screen.findByText(/yes: launch configurations without an environment/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/yes: operations without an environment/)).toBeTruthy();
     expect(sent('PUT /default-environment')).toEqual([{ environment: 'e1' }]);
     fireEvent.click(screen.getByRole('button', { name: 'Go back to AFS_EE_IMAGE' }));
     expect(await screen.findByText(/no: they get/)).toBeTruthy();
@@ -395,9 +393,7 @@ describe('execution environments', () => {
     expect(line.textContent).toMatch(/from the environment net-tools/);
     cleanup();
     open('/w/net/environments/e1');
-    expect(
-      await screen.findByText(/yes: launch configurations without an environment/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/yes: operations without an environment/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /server's default|AFS_EE_IMAGE/ })).toBeNull();
   });
 });

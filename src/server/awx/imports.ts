@@ -1,5 +1,5 @@
 // AFS-46 (ADR-0040 §3): import AWX or AAP job and workflow templates into a project: flows on a
-// new branch (one commit), a launch configuration per template (Check mode, on that branch) and
+// new branch (one commit), an operation per template (Check mode, on that branch) and
 // its schedules, turned off. AWX is read once, for the preview; the import uses the kept preview
 // with the person's mapping of AWX's inventories and credentials. No secret is copied: AWX gives
 // none, secret-looking extra variables are left out and named, and credentials are mapped to the
@@ -83,7 +83,7 @@ export interface AwxImportItem {
   };
   /** What did not map one to one, in the importer's and the reader's words. */
   notes: string[];
-  config: { name: string; mode: 'check' };
+  operation: { name: string; mode: 'check' };
   /**
    * AWX's inventory by name ('' when the template has none in AWX), and the repository inventory
    * suggested ('' none). Absent in previews kept before AFS-318 for a template with none.
@@ -98,8 +98,8 @@ export interface AwxImportItem {
   schedules: ScheduleItem[];
   /** "imported before as edge-baseline": an earlier import of the same template made that flow. */
   before?: string;
-  /** Set once imported: the configuration and schedules made. */
-  configId?: string;
+  /** Set once imported: the operation and schedules made. */
+  operationId?: string;
   scheduleIds?: string[];
 }
 
@@ -131,8 +131,30 @@ type Row = Schema['awx_import'];
 const withoutText = (items: KeptItem[]): AwxImportItem[] =>
   items.map(({ text: _t, values: _v, ...rest }) => rest);
 
+/**
+ * AFS-408: what a row keeps. A row written before 1.4 names an item's operation `config` and
+ * `configId`: those are read as `operation` and `operationId`, so a kept preview still imports
+ * and an earlier import is still known.
+ */
+function keptOf(json: string): { items: KeptItem[]; notRead?: string[] } {
+  const data = JSON.parse(json) as {
+    items: (KeptItem & { config?: KeptItem['operation']; configId?: string })[];
+    notRead?: string[];
+  };
+  return {
+    ...data,
+    items: data.items.map(({ config, configId, ...item }) => ({
+      ...item,
+      operation: item.operation ?? config,
+      ...(item.operationId === undefined && configId !== undefined
+        ? { operationId: configId }
+        : {}),
+    })),
+  };
+}
+
 function rowOf(row: Row): AwxImport & { kept: KeptItem[] } {
-  const data = JSON.parse(row.items_json) as { items: KeptItem[]; notRead?: string[] };
+  const data = keptOf(row.items_json);
   return {
     id: row.id,
     project: row.project_id,
@@ -184,8 +206,8 @@ export async function earlierImports(db: Db, project: string): Promise<Map<strin
     .execute();
   const out = new Map<string, string>();
   for (const r of rows)
-    for (const item of (JSON.parse(r.items_json) as { items: AwxImportItem[] }).items) {
-      if (item.configId === undefined) continue;
+    for (const item of keptOf(r.items_json).items) {
+      if (item.operationId === undefined) continue;
       out.set(templateKey(item), item.flow.key);
     }
   return out;
@@ -299,7 +321,7 @@ const words = (s: string) =>
 /**
  * AWX's inventory to a file of the repository: one whose name or folder matches AWX's name
  * ("Lab firewalls" and inventories/lab-firewalls.yml), else ansible.cfg's, else the only one,
- * else the one the project's launch configurations all use, else none to pick. AFS-308: `paths`
+ * else the one the project's operations all use, else none to pick. AFS-308: `paths`
  * holds every inventory the repository has (also lab.ini at the root), so "the only inventory"
  * is said only when it is.
  */
@@ -323,7 +345,7 @@ export function inventoryFor(
   if (paths.length === 1) return { suggested: paths[0] as string, why: 'the only inventory' };
   const usedHere = [...new Set(used)].filter((u) => paths.includes(u));
   if (usedHere.length === 1)
-    return { suggested: usedHere[0] as string, why: 'the launch configurations use it' };
+    return { suggested: usedHere[0] as string, why: 'the operations use it' };
   return { why: paths.length ? 'pick one' : 'the repository has no inventory' };
 }
 
@@ -419,13 +441,13 @@ export interface PreviewInput {
   earlier: Map<string, string>;
   /** When the preview must answer by (ms since the epoch): the rest are "not read". */
   until: number;
-  /** AFS-308: the inventories the project's launch configurations run with. */
+  /** AFS-308: the inventories the project's operations run with. */
   used?: readonly string[];
-  /** AFS-313: the project's launch configuration names, so the preview names what Import makes. */
+  /** AFS-313: the project's operation names, so the preview names what Import makes. */
   configNames?: readonly string[];
 }
 
-/** `base`, or `base 2`, `base 3` … : the first launch configuration name that is free. */
+/** `base`, or `base 2`, `base 3` … : the first operation name that is free. */
 export function nextConfigName(base: string, taken: ReadonlySet<string>): string {
   let name = base;
   for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
@@ -488,7 +510,7 @@ export async function previewItems(
         missing: [...new Set(missing)],
       },
       notes: [...made.notes, ...settings.notes].slice(0, 40),
-      config: { name: nextConfigName(src.name, configNames), mode: 'check' },
+      operation: { name: nextConfigName(src.name, configNames), mode: 'check' },
       // AFS-318: a template with no inventory in AWX gets the same pick (awx ''): its
       // configuration needs one as much as any other's.
       inventory: {
@@ -511,7 +533,7 @@ export async function previewItems(
       text: made.text,
       values: settings.extraVars,
     };
-    configNames.add(item.config.name);
+    configNames.add(item.operation.name);
     const before = p.earlier.get(templateKey(item));
     if (before) item.before = before;
     items.push(item);

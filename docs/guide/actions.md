@@ -1,63 +1,63 @@
-# Actions
+# Published operations
 
 [The guide](README.md)
 
-An **action** is a launch configuration with a **launch form**: a simple self-service form for
+A **published operation** is an operation with a **form**: a simple self-service form for
 people who need to run an approved task without reading flows, Git commits or inventories — such
 as a service desk resetting a port or an on-call manager restarting an edge switch. A launch is
-set up in one place: the launch configuration, with the launch form as one section of its
+set up in one place: the operation, with the operation's form as one section of its
 settings.
 
-![An action form on a phone](images/action-form.png)
+![The form of a published operation on a phone](images/action-form.png)
 
-## Turn a launch configuration into an action
+## Publish an operation
 
-With `rw` on the workspace (or as an administrator), open a launch configuration's **Settings**
-and, under **Launch form**, click **Make it an action** (the action's ID is its launch
-configuration's ID; the address `/actions/<id>/edit` opens that section). The same fields are what
-the configuration's **Launch** tab shows first: see [Launching a run](runs.md#launching-a-run).
+With `rw` on the workspace (or as an administrator), open an operation's **Settings**
+and, under **Operation's form**, click **Publish it** (the published operation's ID is its
+operation's ID; the address `/operations/<id>/edit` opens that section). The same fields are what
+the operation's **Launch** tab shows first: see [Launching a run](runs.md#launching-a-run).
 
 - **Title** and **What it does**: plain words shown to runners (_Restart the edge switch_). Whoever
-  saves the action last becomes its **owner**, named to runners when something goes wrong.
+  saves the form last becomes its **owner**, named to runners when something goes wrong.
 - **What it asks**: tick only the inputs the runner should choose, giving each a friendly label and
-  help text. Unticked inputs stay locked to the configuration's values (secrets are never asked —
+  help text. Unticked inputs stay locked to the operation's values (secrets are never asked —
   supply them via [credentials](credentials.md)).
   - Constrain inputs with comma-separated **Choices**, or restrict a host list to **Only hosts of
     group** (choices and a group cannot be combined) and cap **How many hosts** (_one host_, _up to
     N_, or _any number_). Asked host lists start empty unless you set **Starts with**: the launch
-    configuration's start value never fills them in.
-- **Values** (under Launch form, once it is an action): every input of the flow in one list. What the
-  action asks is shown as runners see it (label, help, choices, group, how many hosts). What it
-  does not ask runs with the launch configuration's start values, and you change them right here,
-  with the same fields as the launch form, then **Save values** (or **Discard**). They are the
-  configuration's start values: a launch from its Launch tab starts with them too. An asked
-  input shows its choices on a line of their own and the configuration's start value the form
+    operation's start value never fills them in.
+- **Values** (under Operation's form, once it is published): every input of the flow in one list.
+  What the form asks is shown as runners see it (label, help, choices, group, how many hosts). What
+  it does not ask runs with the operation's start values, and you change them right here,
+  with the same fields as the form, then **Save values** (or **Discard**). They are the
+  operation's start values: a launch from its Launch tab starts with them too. An asked
+  input shows its choices on a line of their own and the operation's start value the form
   starts with; a start value that is not one of the choices is said in a warning (the form then
   starts with none picked). An asked host list says what its form starts with: the hosts of
-  **Starts with**, or no host picked (the configuration's start value is not used for it, so one
+  **Starts with**, or no host picked (the operation's start value is not used for it, so one
   press of Run never reaches a whole group by itself). Changing them
   needs `rw` on the flow; otherwise the list is read-only. A secret input is never a start
-  value: the list says so. Store it on the configuration's launch form
-  ([Store this value](runs.md#launch-configurations)) or give it with a [credential](credentials.md). The audit log names
+  value: the list says so. Store it on the operation's launch form
+  ([Store this value](runs.md#operations)) or give it with a [credential](credentials.md). The audit log names
   the inputs changed, never their values.
-- **Mode and confirmation**: fix whether the action runs as **Check** or **Real**, and whether
-  **Run** asks to confirm first. Actions never run step by step. In a real run,
+- **Mode and confirmation**: fix whether the published operation runs as **Check** or **Real**, and
+  whether **Run** asks to confirm first. Published operations never run step by step. In a real run,
   [approvals](approvals.md) in the flow still wait for authorized approvers as usual; a check run
   passes them by itself, and the form says so.
-- **Who may run it**: grant the action to specific users or groups (workspace `rw` editors can grant
-  to users/groups who already have access in the workspace; administrators can grant to anyone). **May
-  run** exposes _only_ that action and the runner's own runs of it — nothing else in the
-  workspace. Operators, `rw` editors of the flow and administrators can already run it. On the
-  configuration's **Launch** tab an operator is held to the launch form too: see
+- **Who may run it**: grant the published operation to specific users or groups (workspace `rw`
+  editors can grant to users/groups who already have access in the workspace; administrators can
+  grant to anyone). **May run** exposes _only_ that operation and the runner's own runs of it —
+  nothing else in the workspace. Operators, `rw` editors of the flow and administrators can already run it. On the
+  operation's **Launch** tab an operator is held to the operation's form too: see
   [Launching a run](runs.md#launching-a-run).
 
-## Running an action and watching progress
+## Running a published operation and watching progress
 
-Runners open **Work › Actions**, fill the short form, review **What will happen** (mode, step titles
+Runners open **Work › Operations**, fill the short form, review **What will happen** (mode, step titles
 and any approvals ahead), and press **Run** (identical submissions within 30 seconds ask before
 running twice).
 
-A host input is picked, not typed. Its picker lists the hosts and groups the action allows (only
+A host input is picked, not typed. Its picker lists the hosts and groups the operation allows (only
 the group's hosts when it is narrowed to a group), with a search box (**Enter** takes the only
 match, **Esc** clears it). Groups are marked with their size ("edge · group, 12 hosts"). Each pick
 becomes a chip with **×** to take it out, and a counter says how many it takes ("1 of 1"):
@@ -70,18 +70,18 @@ becomes a chip with **×** to take it out, and a counter says how many it takes 
   and the reason under it ("Switch takes one host; edge is a group of 12").
 - The confirmation names the hosts: "Switch on 1 host: sw-edge-02".
 
-![Step-by-step progress of an action run](images/action-progress.png)
+![Step-by-step progress of a run of a published operation](images/action-progress.png)
 
-Progress updates live in plain words (`/actions/runs/<run>`): current step count, approval status,
-and clear error guidance naming the action's owner if a step fails, without Ansible's exit codes.
+Progress updates live in plain words (`/operations/runs/<run>`): current step count, approval status,
+and clear error guidance naming the published operation's owner if a step fails, without Ansible's exit codes.
 Once the run ended, it leads with one line per host ("sw-edge-04: failed at Apply config, put back
 as it was", see [How each host went](runs.md#how-each-host-went)), and the steps fold under
 **Details**. Users with `ro` on the flow also get **The full run page**.
 
 ## Links from NetBox and Zabbix
 
-Under **Links** on `/actions/<id>/edit`, you can generate pre-filled URLs
-(`https://flows.example.com/a/<action id>?<input>=<value>&…`):
+Under **Links** on `/operations/<id>/edit`, you can generate pre-filled URLs
+(`https://flows.example.com/a/<operation id>?<input>=<value>&…`):
 
 - **A link with values**: pre-fill some or all asked inputs to share in tickets, chat or runbooks
   (runners also have **Copy a link with these values** on the form; where the browser does not let
@@ -96,7 +96,7 @@ Under **Links** on `/actions/<id>/edit`, you can generate pre-filled URLs
 
 ### Result back
 
-Configure **Result back** on the action's settings with a workspace **NetBox token** or **Zabbix
+Configure **Result back** in the operation's form settings with a workspace **NetBox token** or **Zabbix
 token** [credential](credentials.md) (and set `AFS_PUBLIC_URL`) to post plain-language outcomes and
 progress links back when runs started from a link finish:
 
@@ -113,19 +113,19 @@ For Zabbix trigger actions or NetBox webhooks with no person to sign in, open **
 links**, enter a name and click **Make a signed link**:
 
 - The `afsl_…` token is **shown once** — store it in the calling system.
-- It is accepted **only in the `Authorization: Bearer` header** of `POST /api/v1/actions/<action
+- It is accepted **only in the `Authorization: Bearer` header** of `POST /api/v1/operations/published/<operation
   id>/run` — **never in a URL**, and no other endpoint accepts it:
 
 ```sh
-curl -X POST https://flows.example.com:8443/api/v1/actions/<action id>/run \
+curl -X POST https://flows.example.com:8443/api/v1/operations/published/<operation id>/run \
   -H 'Authorization: Bearer afsl_…' -H 'Content-Type: application/json' \
   -d '{"inputs": {"devices": "{HOST.HOST}"}, "reply": "event:{EVENT.ID}"}'
 ```
 
 - Every run started with the signed link **runs as you** (recorded in the [audit log](audit.md) with
   your account and the token's name).
-- **Revoke** stops the signed link immediately; disabling/removing the action or disabling/deleting
+- **Revoke** stops the signed link immediately; switching off or unpublishing the operation, or disabling/deleting
   your account stops it too.
 
-The [API reference](/docs/api) lists every `/api/v1/actions` and `/launch-configs/:id/action` call
+The [API reference](/docs/api) lists every `/api/v1/operations/published` and `/operations/:id/publication` call
 and who may make it.

@@ -1,4 +1,4 @@
-// The server's default image (AFS-163): what runs get when their launch configuration names no
+// The server's default image (AFS-163): what runs get when their operation names no
 // environment or image. An administrator picks an environment for it (kept in the settings
 // table); without one, or while the one picked has no image, it is AFS_EE_IMAGE.
 import type { Kysely } from 'kysely';

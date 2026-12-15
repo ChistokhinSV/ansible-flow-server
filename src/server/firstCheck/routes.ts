@@ -5,8 +5,8 @@
 //        credentials and environments, the image a run gets without one, the flow files there are
 //   POST /api/v1/projects/:id/first-check   {playbook, name?, inventory?, credentials?,
 //        environment?, branch?}: imports the playbook, commits flows/<key>/<key>.flow.yaml (one
-//        commit, the person its author), makes the launch configuration "<name> (check)" in Check
-//        mode and queues a check run: {flow, commit, config, run}. What fails after the commit is
+//        commit, the person its author), makes the operation "<name> (check)" in Check
+//        mode and queues a check run: {flow, commit, operation, run}. What fails after the commit is
 //        said in `left`, with what was made.
 //        AFS-383: {flow, ...} in place of `playbook`: a flow of the branch that is there already.
 //        Nothing is committed: the configuration is made and the check run queued.
@@ -74,8 +74,8 @@ export interface FirstCheckOffer {
   environments: { id: string; name: string }[];
   defaultImage: string;
   flows: string[];
-  /** AFS-308: the names of the project's launch configurations, so the sheet says the free one. */
-  configs?: string[];
+  /** AFS-308: the names of the project's operations, so the sheet says the free one. */
+  operations?: string[];
 }
 
 /** What a first check made, and what it left with why. */
@@ -83,7 +83,7 @@ export interface FirstCheckDone {
   flow: { file: string; key: string; name: string; steps: number; notes: string[] };
   commit: string;
   branch: string;
-  config?: { id: string; name: string };
+  operation?: { id: string; name: string };
   run?: { id: string; number: number };
   left?: string[];
   /** No credential: hosts that need a password or key will be unreachable. */
@@ -180,7 +180,7 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
           environments: environments.map((e) => ({ id: e.id, name: e.name })),
           defaultImage: image,
           flows: files.filter((f) => f.endsWith('.flow.yaml')),
-          configs: (await configs.list(project.id)).map((c) => c.name),
+          operations: (await configs.list(project.id)).map((c) => c.name),
         };
         return offer;
       } catch (e) {
@@ -274,19 +274,17 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
         const left: string[] = [];
         const config = await makeConfig(project, ref, file, name, body).catch((e: unknown) => {
           if (!(e instanceof LaunchError)) throw e;
-          left.push(
-            `The launch configuration was not made: ${e.message}. Add one on the flow's page.`,
-          );
+          left.push(`The operation was not made: ${e.message}. Add one on the flow's page.`);
           return undefined;
         });
         if (config) {
-          done.config = { id: config.id, name: config.name };
+          done.operation = { id: config.id, name: config.name };
           request.auditDetail.config = config.id;
           await recordAudit(db, {
             actor: { id: me.id, login: me.login },
             source: me.token ? 'api' : 'ui',
-            action: 'launch-config.create',
-            object: { type: 'launch-config', id: config.id, name: config.name },
+            action: 'operation.create',
+            object: { type: 'operation', id: config.id, name: config.name },
             result: 'ok',
             detail: { project: project.id, from: 'first check' },
           });
@@ -304,7 +302,7 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
               action: 'run.launch',
               object: { type: 'run', id: run.id, name: `${name} #${run.number}` },
               result: 'ok',
-              detail: { 'launch-config': config.id, mode: 'check', from: 'first check' },
+              detail: { operation: config.id, mode: 'check', from: 'first check' },
             });
           }
         }
@@ -358,7 +356,7 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
     const prepared = await prepareLaunch(deps, config, { mode: 'check' });
     if (!prepared.ok)
       return {
-        problem: `${prepared.problems[0]?.message ?? 'the launch is not ready'}. Open the launch configuration ${config.name} to finish it`,
+        problem: `${prepared.problems[0]?.message ?? 'the launch is not ready'}. Open the operation ${config.name} to finish it`,
       };
     const shown = withoutSecrets(prepared.launch, prepared.form.fields).inputs;
     const run = await deps.queue.enqueue(prepared.launch, shown, me, config.name);

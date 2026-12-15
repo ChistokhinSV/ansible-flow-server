@@ -61,7 +61,7 @@ export interface PreviewItem {
     awxOnly?: number;
   };
   notes: string[];
-  config: { name: string; mode: 'check' };
+  operation: { name: string; mode: 'check' };
   inventory?: { awx: string; suggested?: string; why: string };
   credentials: { name: string; type?: string; suggested?: string; choices: string[] }[];
   startValues: string[];
@@ -96,8 +96,8 @@ export interface Imported {
   branch: string;
   commit: string;
   flows: { name: string; file: string; key: string }[];
-  configs: { id: string; name: string; flow: string }[];
-  schedules: { id: string; name: string; config: string }[];
+  operations: { id: string; name: string; flow: string }[];
+  schedules: { id: string; name: string; operation: string }[];
   left: string[];
 }
 
@@ -720,8 +720,8 @@ export function AwxImportPage({
               aria-describedby={branchTaken || branchBad ? `${id}-branch-taken` : undefined}
             />
             <small className="muted">
-              made from <strong>{preview.base?.branch ?? project.gitRef}</strong>; configurations
-              point at it until it is merged
+              made from <strong>{preview.base?.branch ?? project.gitRef}</strong>; operations point
+              at it until it is merged
             </small>
           </div>
           {branchTaken ? (
@@ -768,9 +768,9 @@ export function AwxImportPage({
               {item.before ? ` · imported before as ${item.before}` : ''}
             </p>
             <dl className="awx-facts">
-              <dt>Launch configuration</dt>
+              <dt>Operation</dt>
               <dd>
-                {item.config.name} <span className="badge awx-check">Check</span>
+                {item.operation.name} <span className="badge awx-check">Check</span>
               </dd>
               {item.inventory && (
                 <>
@@ -824,8 +824,8 @@ export function AwxImportPage({
                         id={`${id}-inv-why-${index}`}
                       >
                         {unpicked.pickable
-                          ? 'Pick one: no ansible.cfg names an inventory, so the configuration would run with none'
-                          : 'The repository has no inventory: the configuration is made without one, and Left to do says so'}
+                          ? 'Pick one: no ansible.cfg names an inventory, so the operation would run with none'
+                          : 'The repository has no inventory: the operation is made without one, and Left to do says so'}
                       </small>
                     ) : (
                       <small className="muted" id={`${id}-inv-why-${index}`}>
@@ -955,7 +955,7 @@ export function AwxImportPage({
           <div className="notice error" role="alert" id={`${id}-import-waits`}>
             <p>
               The repository's inventories could not be read: {repoRead.error?.replace(/\.?$/, '.')}{' '}
-              Import waits until they are, as each configuration needs one picked.
+              Import waits until they are, as each operation needs one picked.
             </p>
             <button
               type="button"
@@ -1011,15 +1011,15 @@ export function AwxImportPage({
             <thead>
               <tr>
                 <th>Flow</th>
-                <th>Launch configuration</th>
+                <th>Operation</th>
                 <th>Schedules</th>
               </tr>
             </thead>
             <tbody>
               {done.flows.map((f) => {
-                const config = done.configs.find((c) => c.flow === f.file);
+                const config = done.operations.find((c) => c.flow === f.file);
                 const count = config
-                  ? done.schedules.filter((s) => s.config === config.id).length
+                  ? done.schedules.filter((s) => s.operation === config.id).length
                   : 0;
                 return (
                   <tr key={f.file}>

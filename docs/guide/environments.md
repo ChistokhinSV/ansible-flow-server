@@ -19,7 +19,7 @@ Environments**, editors (`rw` on the workspace) manage two kinds of environments
     scrolls and closes.
 - **Existing image**: point at a container image tag (`registry.example.com/ee/network:2`). Each
   **Pull** fetches and indexes its collections; private registries authenticate with a workspace
-  `registry` [credential](credentials.md) on the launch configuration.
+  `registry` [credential](credentials.md) on the operation.
 
 ## Pushing built images to a registry
 
@@ -43,12 +43,12 @@ Removing old builds beyond **Images kept** deletes only the server's local copie
 stay in the registry. A credential an environment pushes with cannot be deleted until the
 environment uses another one.
 
-An environment's page names the launch configurations that run in it under **Used by**, each a
+An environment's page names the operations that run in it under **Used by**, each a
 link to its settings: an environment in use is deleted only after they run in another one.
 
 ## Matching what a flow needs
 
-A launch configuration checks the collections required by its flow's steps (and the repository's
+An operation checks the collections required by its flow's steps (and the repository's
 `collections/requirements.yml`) against its environment's image:
 
 - When every required collection is present at a compatible version, the table folds neatly under
@@ -58,7 +58,7 @@ A launch configuration checks the collections required by its flow's steps (and 
 
 ## Default image and AWX export
 
-- **Server default image**: runs whose launch configuration names no environment use `AFS_EE_IMAGE`
+- **Server default image**: runs whose operation names no environment use `AFS_EE_IMAGE`
   until an administrator opens a built environment and clicks **Make it the server's default**
   (**Go back to AFS_EE_IMAGE** resets it).
 - **`ansible-builder` export**: every spec environment offers an `execution-environment.yml`
@@ -71,6 +71,6 @@ A launch configuration checks the collections required by its flow's steps (and 
   pickers and checks from the plugin docs the server reads from the image, without pulling it;
   the first reading of a large image takes a few minutes.
 
-Environments used by a launch configuration (or set as the server default) cannot be deleted until
+Environments used by an operation (or set as the server default) cannot be deleted until
 detached. The [API reference](/docs/api) lists every `/api/v1/environments`, `/default-environment`
 and `/galaxy/search` call and who may make it.

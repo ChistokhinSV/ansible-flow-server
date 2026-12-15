@@ -1,8 +1,8 @@
 // What a flow needs from its execution environment, over HTTP (AFS-33):
 //   GET  /api/v1/galaxy/search?q=                             collections from the collection server
-//   GET  /api/v1/launch-configs/:id/environment-check         the flow's needs against its environment
+//   GET  /api/v1/operations/:id/environment-check         the flow's needs against its environment
 //        ?environment=<id>                                    ... or against another of the workspace
-//   POST /api/v1/launch-configs/:id/environment               an environment made for the flow, built
+//   POST /api/v1/operations/:id/environment               an environment made for the flow, built
 // The flow and the requirements file are read at the commit the configuration would run.
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -91,7 +91,7 @@ export function registerFlowChecks(
   );
 
   app.get<P>(
-    '/api/v1/launch-configs/:id/environment-check',
+    '/api/v1/operations/:id/environment-check',
     {
       schema: {
         params: PARAMS,
@@ -102,9 +102,7 @@ export function registerFlowChecks(
       if (!signedIn(request, reply)) return reply;
       const config = await configs.get(request.params.id);
       if (!config)
-        return reply
-          .code(404)
-          .send({ error: 'not_found', message: 'No such launch configuration' });
+        return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
       const read = await needsOf(config, reply);
       if (!read) return reply;
       const envId = request.query.environment ?? config.environment;
@@ -141,7 +139,7 @@ export function registerFlowChecks(
   );
 
   app.post<{ Params: { id: string }; Body: { name: string } }>(
-    '/api/v1/launch-configs/:id/environment',
+    '/api/v1/operations/:id/environment',
     {
       schema: {
         params: PARAMS,
@@ -158,9 +156,7 @@ export function registerFlowChecks(
       if (!me) return reply;
       const config = await configs.get(request.params.id);
       if (!config)
-        return reply
-          .code(404)
-          .send({ error: 'not_found', message: 'No such launch configuration' });
+        return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
       const read = await needsOf(config, reply);
       if (!read) return reply;
       // Environments are the workspace's: making one is rw on it, not only on the flow.

@@ -13,7 +13,7 @@ description:
     inputs and credentials - as a new run with its own number.
   - With O(hosts), only some of the run's hosts, such as the ones that did not go well; with O(mode), O(commit)
     and O(step), in another mode, at the newest commit, or step by step. The server checks the run again as a
-    launch (the credentials its launch configuration gives now) and asks its approvals again.
+    launch (the credentials its operation gives now) and asks its approvals again.
   - Always makes a new run (C(changed=true)); in check mode it only reads the run.
   - Needs C(operator) or more on the run's flow.
 author:

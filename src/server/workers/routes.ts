@@ -154,8 +154,8 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
       if (!administrator(request, reply)) return reply;
       const jobs = await registry.jobs(request.params.id);
       if (!jobs) return missing(reply);
-      const configs = await deps.queue?.configsNaming(request.params.id);
-      return { ...jobs, ...(configs ? { configs } : {}) };
+      const operations = await deps.queue?.configsNaming(request.params.id);
+      return { ...jobs, ...(operations ? { operations } : {}) };
     },
   );
 

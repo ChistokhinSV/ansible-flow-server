@@ -1,22 +1,22 @@
 // AFS-175: actions over HTTP (ADR-0036). Who may run an action is checked here, on every route:
 // the catalog's access-level hook does not know action grants, so these routes are "may run the
 // action" there. A person who may not even see the workspace is told nothing is there (404).
-//   GET    /api/v1/actions                         the actions I may run, my last run of each
-//   GET    /api/v1/actions/:id                     its form: the asked inputs, what will happen
-//   GET    /api/v1/actions/:id/hosts               the inventory's names, for a host list
-//   POST   /api/v1/actions/:id/run                 run it with the asked values
-//   GET    /api/v1/actions/runs/:id                how a run of an action goes, in words
-//   GET    /api/v1/actions/runs/:id/events         the same, live (server-sent events)
-//   GET|PUT|DELETE /api/v1/launch-configs/:id/action
-//   POST   /api/v1/launch-configs/:id/action/grants
-//   DELETE /api/v1/launch-configs/:id/action/grants/:grant
-//   GET    /api/v1/workspaces/:id/action-grants    for the workspace's Access tab
-//   GET    /api/v1/workspaces/:id/actions          AFS-206: every action, with who may run it
-//   GET    /api/v1/groups/:id/action-grants        AFS-207: the actions a group may run
+//   GET    /api/v1/operations/published                         the actions I may run, my last run of each
+//   GET    /api/v1/operations/published/:id                     its form: the asked inputs, what will happen
+//   GET    /api/v1/operations/published/:id/hosts               the inventory's names, for a host list
+//   POST   /api/v1/operations/published/:id/run                 run it with the asked values
+//   GET    /api/v1/operations/published/runs/:id                how a run of an action goes, in words
+//   GET    /api/v1/operations/published/runs/:id/events         the same, live (server-sent events)
+//   GET|PUT|DELETE /api/v1/operations/:id/publication
+//   POST   /api/v1/operations/:id/publication/grants
+//   DELETE /api/v1/operations/:id/publication/grants/:grant
+//   GET    /api/v1/workspaces/:id/operation-grants    for the workspace's Access tab
+//   GET    /api/v1/workspaces/:id/published-operations          AFS-206: every action, with who may run it
+//   GET    /api/v1/groups/:id/operation-grants        AFS-207: the actions a group may run
 // AFS-176 (ADR-0037): links to actions from other systems.
-//   GET    /api/v1/actions/:id/link?<input>=<value>  what a link gives: ready to confirm, or a form
-//   GET|POST /api/v1/launch-configs/:id/action/tokens, DELETE …/tokens/:token   signed links
-//   POST   /api/v1/actions/:id/run also takes `Authorization: Bearer afsl_…` (a signed link)
+//   GET    /api/v1/operations/published/:id/link?<input>=<value>  what a link gives: ready to confirm, or a form
+//   GET|POST /api/v1/operations/:id/publication/tokens, DELETE …/tokens/:token   signed links
+//   POST   /api/v1/operations/published/:id/run also takes `Authorization: Bearer afsl_…` (a signed link)
 
 import type { ServerResponse } from 'node:http';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
@@ -93,7 +93,7 @@ const orWords = (names: string[]) =>
 const STATUS: Record<ActionError['code'], number> = { invalid: 400, not_found: 404, taken: 409 };
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
-const NO_ACTION = { error: 'not_found', message: 'No such action' };
+const NO_ACTION = { error: 'not_found', message: 'No such published operation' };
 const NO_RUN = { error: 'not_found', message: 'No such run' };
 const LOOK_MS = 1000;
 /** AFS-207: the same person, action and values within this long is taken for the same press. */
@@ -164,7 +164,7 @@ export interface ActionDeps extends PrepareDeps {
 }
 
 /**
- * "Nora Brandt (who set up this action)", then the administrators: whom a runner asks. AFS-207:
+ * "Nora Brandt (who published this operation)", then the administrators: whom a runner asks. AFS-207:
  * never the one who reads it (`viewer`, a login): Nora is not told to ask Nora.
  */
 async function whomToAsk(
@@ -180,7 +180,7 @@ async function whomToAsk(
     .orderBy('name')
     .execute();
   const owner = action?.owner && action.owner.login !== viewer ? action.owner : undefined;
-  const ask = owner ? [`${owner.name} (who set up this action)`] : [];
+  const ask = owner ? [`${owner.name} (who published this operation)`] : [];
   const names = admins
     .filter((a) => a.login !== viewer)
     .map((a) => a.name || a.login)
@@ -198,7 +198,7 @@ function againAddress(action: Action, run: Run): string {
   for (const a of action.asked)
     if (a.name in run.inputs) query.set(a.name, inputText(run.inputs[a.name]));
   const q = query.toString();
-  return `/actions/${action.id}${q ? `?${q}` : ''}`;
+  return `/operations/${action.id}${q ? `?${q}` : ''}`;
 }
 
 export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
@@ -246,7 +246,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           message: `You may not run "${action.title}"${await askWords(action, viewer, ' to let you')}`,
         });
 
-  /** AFS-207: ": ask Nora Brandt (who set up this action) or …<to>." for a refusal. */
+  /** AFS-207: ": ask Nora Brandt (who published this operation) or …<to>." for a refusal. */
   const askWords = async (action: Action, viewer: string, to = '') => {
     const ask = await whomToAsk(deps, action, viewer);
     return ask.length ? `: ask ${ask.join(' or ')}${to}.` : '.';
@@ -289,7 +289,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     return { user, access, action, place, config };
   };
 
-  app.get('/api/v1/actions', async (request, reply) => {
+  app.get('/api/v1/operations/published', async (request, reply) => {
     const user = signedIn(request, reply);
     if (!user) return reply;
     const access = await accessOf(db, request);
@@ -318,7 +318,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     const last = new Map<string, Run>();
     for (const { id } of runs) {
       const run = await deps.queue?.get(id);
-      if (run?.config && !last.has(run.config.id)) last.set(run.config.id, run);
+      if (run?.operation && !last.has(run.operation.id)) last.set(run.operation.id, run);
       if (last.size === mine.length) break;
     }
     const cards: ActionCard[] = [];
@@ -419,7 +419,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         : {}),
       ...(atLeast(access.onFlow(place.workspace, place.project, place.file), 'ro')
         ? {
-            configPage: `/w/${place.workspaceKey}/${place.projectKey}/launch/${place.config}`,
+            operationPage: `/w/${place.workspaceKey}/${place.projectKey}/launch/${place.config}`,
           }
         : {}),
       ...(atLeast(access.onWorkspace(place.workspace), 'rw')
@@ -454,7 +454,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     return counts;
   };
 
-  app.get<WithId>('/api/v1/actions/:id', { schema: ID }, async (request, reply) => {
+  app.get<WithId>('/api/v1/operations/published/:id', { schema: ID }, async (request, reply) => {
     const got = await runnable(request, reply, request.params.id);
     if (!got) return reply;
     return (await formFor(got)).form;
@@ -462,7 +462,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
 
   // AFS-176: what a link to an action gives. A GET only reads: nothing runs from here.
   app.get<WithId & { Querystring: Record<string, string | string[]> }>(
-    '/api/v1/actions/:id/link',
+    '/api/v1/operations/published/:id/link',
     { schema: ID },
     async (request, reply) => {
       const got = await runnable(request, reply, request.params.id);
@@ -523,12 +523,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
    * picker is not the card view's alone. Who may not change the flow reads what a runner of its
    * launch form would.
    */
-  app.get<WithId>('/api/v1/launch-configs/:id/hosts', { schema: ID }, async (request, reply) => {
+  app.get<WithId>('/api/v1/operations/:id/hosts', { schema: ID }, async (request, reply) => {
     // operator on its flow: checked before.
     if (!signedIn(request, reply)) return reply;
     const config = await configs.get(request.params.id);
-    if (!config)
-      return reply.code(404).send({ error: 'not_found', message: 'No such launch configuration' });
+    if (!config) return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
     const [action, place, access] = await Promise.all([
       getAction(db, config.id),
       placeOf(db, config.id),
@@ -542,13 +541,17 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     return hostsAnswer(deps, config, prepared.form, action?.enabled ? action : undefined, !full);
   });
 
-  app.get<WithId>('/api/v1/actions/:id/hosts', { schema: ID }, async (request, reply) => {
-    const got = await runnable(request, reply, request.params.id);
-    if (!got) return reply;
-    const { config, action } = got;
-    const prepared = await prepareLaunch(deps, { ...config, mode: action.mode }, {}, false);
-    return hostsAnswer(deps, config, prepared.form, action, true);
-  });
+  app.get<WithId>(
+    '/api/v1/operations/published/:id/hosts',
+    { schema: ID },
+    async (request, reply) => {
+      const got = await runnable(request, reply, request.params.id);
+      if (!got) return reply;
+      const { config, action } = got;
+      const prepared = await prepareLaunch(deps, { ...config, mode: action.mode }, {}, false);
+      return hostsAnswer(deps, config, prepared.form, action, true);
+    },
+  );
 
   const queue = deps.queue;
   if (queue) {
@@ -586,7 +589,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         wrongTokens.fail(address);
         reply.code(401).send({
           error: 'unauthorized',
-          message: 'This signed link is not valid for this action, or was revoked',
+          message: 'This signed link is not valid for this operation, or was revoked',
         });
         return undefined;
       }
@@ -666,7 +669,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       });
     };
     app.post<WithId & { Body: RunBody }>(
-      '/api/v1/actions/:id/run',
+      '/api/v1/operations/published/:id/run',
       {
         schema: {
           ...ID,
@@ -771,11 +774,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           return reply.code(409).send({
             error: 'duplicate',
             message: `You started "${action.title}" with the same values ${seconds} s ago (run #${twin.number})`,
-            run: { id: twin.id, number: twin.number, progress: `/actions/runs/${twin.id}` },
+            run: { id: twin.id, number: twin.number, progress: `/operations/runs/${twin.id}` },
           });
         }
         const run = await queue.enqueue(
-          { ...prepared.launch, action: action.title },
+          { ...prepared.launch, published: action.title },
           shown,
           user,
           config.name,
@@ -792,18 +795,18 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         request.log.info(
           {
             by: user.login,
-            action: action.title,
+            published: action.title,
             run: run.id,
             number: run.number,
             ...(signed ? { via: 'signed link' } : {}),
           },
-          'Action run',
+          'Published operation run',
         );
         return reply.code(201).send({
           id: run.id,
           number: run.number,
           state: run.state,
-          progress: `/actions/runs/${run.id}`,
+          progress: `/operations/runs/${run.id}`,
         });
       },
     );
@@ -815,19 +818,19 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const run = await queue.get(id);
       const access = await accessOf(db, request);
       const project = run && (await getProject(db, run.project));
-      if (!run?.action || !run.config || !project || !access) {
+      if (!run?.published || !run.operation || !project || !access) {
         reply.code(404).send(NO_RUN);
         return undefined;
       }
       const scope = user.token?.workspace;
       const place = {
-        config: run.config.id,
+        config: run.operation.id,
         workspace: project.workspace,
         project: project.id,
         file: run.flow.file,
       };
       const seesRun = !!access.onFlow(place.workspace, place.project, place.file);
-      const action = await getAction(db, run.config.id);
+      const action = await getAction(db, run.operation.id);
       const runs = !!action && mayRun(access, place, await grantedActions(db, user.id));
       // AFS-176 (AFS-175's note): who may only run the action follows the runs they started;
       // who sees the flow's runs (ro or more) follows them all. AFS-207: one's own runs stay
@@ -892,84 +895,91 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         : said;
     };
 
-    app.get<WithId>('/api/v1/actions/runs/:id', { schema: ID }, async (request, reply) => {
-      const got = await followable(request, reply, request.params.id);
-      if (!got) return reply;
-      return progress(got);
-    });
+    app.get<WithId>(
+      '/api/v1/operations/published/runs/:id',
+      { schema: ID },
+      async (request, reply) => {
+        const got = await followable(request, reply, request.params.id);
+        if (!got) return reply;
+        return progress(got);
+      },
+    );
 
-    app.get<WithId>('/api/v1/actions/runs/:id/events', { schema: ID }, async (request, reply) => {
-      const got = await followable(request, reply, request.params.id);
-      if (!got) return reply;
-      const id = got.run.id;
-      reply.hijack();
-      const raw = reply.raw;
-      raw.writeHead(200, {
-        'content-type': 'text/event-stream; charset=utf-8',
-        'cache-control': 'no-store',
-        connection: 'keep-alive',
-        'x-accel-buffering': 'no',
-      });
-      let open = true;
-      let last = '';
-      const send = async () => {
-        if (!open) return;
-        const run = await queue.get(id);
-        if (!run) return;
-        const now = await progress({ ...got, run });
-        const said = JSON.stringify(now);
-        if (said !== last && open) {
-          last = said;
-          raw.write(`event: progress\ndata: ${said}\n\n`);
-        }
-        if (!ACTIVE.includes(run.state as RunState)) {
-          raw.write(`event: end\ndata: ${JSON.stringify({ state: run.state })}\n\n`);
-          stop();
-          raw.end();
-        }
-      };
-      let unsubscribe: (() => void) | undefined;
-      let looking: NodeJS.Timeout | undefined;
-      let alive: NodeJS.Timeout | undefined;
-      let pending: NodeJS.Timeout | undefined;
-      const stop = () => {
-        open = false;
-        unsubscribe?.();
-        clearInterval(looking);
-        clearInterval(alive);
-        clearTimeout(pending);
-      };
-      raw.on('close', stop);
-      streams.add(raw);
-      raw.on('close', () => streams.delete(raw));
-      await send().catch(() => undefined);
-      if (!open) return reply;
-      // The view comes about twice a second: said again at most once a second.
-      unsubscribe = deps.hub?.subscribe(id, (news) => {
-        if (news.kind === 'output' || pending) return;
-        pending = setTimeout(() => {
-          pending = undefined;
-          void send().catch(() => undefined);
-        }, 500);
-      });
-      looking = setInterval(() => void send().catch(() => undefined), LOOK_MS * 2);
-      alive = setInterval(() => {
-        if (open) raw.write(': still here\n\n');
-      }, KEEP_ALIVE_MS);
-      return reply;
-    });
+    app.get<WithId>(
+      '/api/v1/operations/published/runs/:id/events',
+      { schema: ID },
+      async (request, reply) => {
+        const got = await followable(request, reply, request.params.id);
+        if (!got) return reply;
+        const id = got.run.id;
+        reply.hijack();
+        const raw = reply.raw;
+        raw.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        });
+        let open = true;
+        let last = '';
+        const send = async () => {
+          if (!open) return;
+          const run = await queue.get(id);
+          if (!run) return;
+          const now = await progress({ ...got, run });
+          const said = JSON.stringify(now);
+          if (said !== last && open) {
+            last = said;
+            raw.write(`event: progress\ndata: ${said}\n\n`);
+          }
+          if (!ACTIVE.includes(run.state as RunState)) {
+            raw.write(`event: end\ndata: ${JSON.stringify({ state: run.state })}\n\n`);
+            stop();
+            raw.end();
+          }
+        };
+        let unsubscribe: (() => void) | undefined;
+        let looking: NodeJS.Timeout | undefined;
+        let alive: NodeJS.Timeout | undefined;
+        let pending: NodeJS.Timeout | undefined;
+        const stop = () => {
+          open = false;
+          unsubscribe?.();
+          clearInterval(looking);
+          clearInterval(alive);
+          clearTimeout(pending);
+        };
+        raw.on('close', stop);
+        streams.add(raw);
+        raw.on('close', () => streams.delete(raw));
+        await send().catch(() => undefined);
+        if (!open) return reply;
+        // The view comes about twice a second: said again at most once a second.
+        unsubscribe = deps.hub?.subscribe(id, (news) => {
+          if (news.kind === 'output' || pending) return;
+          pending = setTimeout(() => {
+            pending = undefined;
+            void send().catch(() => undefined);
+          }, 500);
+        });
+        looking = setInterval(() => void send().catch(() => undefined), LOOK_MS * 2);
+        alive = setInterval(() => {
+          if (open) raw.write(': still here\n\n');
+        }, KEEP_ALIVE_MS);
+        return reply;
+      },
+    );
   }
 
-  // --- an action's settings and grants, on its launch configuration
+  // --- an action's settings and grants, on its operation
 
   const configPlace = async (reply: FastifyReply, id: string) => {
     const place = await placeOf(db, id);
-    if (!place)
-      reply.code(404).send({ error: 'not_found', message: 'No such launch configuration' });
+    if (!place) reply.code(404).send({ error: 'not_found', message: 'No such operation' });
     return place;
   };
 
-  app.get<WithId>('/api/v1/launch-configs/:id/action', { schema: ID }, async (request, reply) => {
+  app.get<WithId>('/api/v1/operations/:id/publication', { schema: ID }, async (request, reply) => {
     if (!signedIn(request, reply)) return reply;
     const place = await configPlace(reply, request.params.id);
     if (!place) return reply;
@@ -983,11 +993,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       workspaceKey: place.workspaceKey,
       workspaceName: place.workspaceName,
       projectKey: place.projectKey,
-      configName: place.configName,
+      operationName: place.configName,
       flowFile: place.file,
     };
     return {
-      action: action ?? null,
+      publication: action ?? null,
       ...(sees ? { place: where } : {}),
       // Who may run it: for who may change it (people's names are theirs to know).
       ...(manage ? { grants: await actionGrants(db, place.config) } : {}),
@@ -1001,16 +1011,14 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
   });
 
   app.put<WithId & { Body: ActionSettings }>(
-    '/api/v1/launch-configs/:id/action',
+    '/api/v1/operations/:id/publication',
     { schema: { ...ID, body: SETTINGS } },
     answering(async (request, reply) => {
       const me = signedIn(request, reply);
       if (!me) return reply;
       const config = await configs.get(request.params.id);
       if (!config)
-        return reply
-          .code(404)
-          .send({ error: 'not_found', message: 'No such launch configuration' });
+        return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
       const prepared = await prepareLaunch(deps, { ...config, mode: request.body.mode }, {}, false);
       if (!prepared.form)
         throw new ActionError(
@@ -1084,7 +1092,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
   );
 
   app.delete<WithId>(
-    '/api/v1/launch-configs/:id/action',
+    '/api/v1/operations/:id/publication',
     { schema: ID },
     async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
@@ -1096,7 +1104,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
   );
 
   app.post<WithId & { Body: { user?: string; group?: string } }>(
-    '/api/v1/launch-configs/:id/action/grants',
+    '/api/v1/operations/:id/publication/grants',
     {
       schema: {
         ...ID,
@@ -1113,10 +1121,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const place = await configPlace(reply, request.params.id);
       if (!place) return reply;
       if (!(await getAction(db, place.config)))
-        throw new ActionError(
-          'not_found',
-          'This configuration is not an action: make it one first',
-        );
+        throw new ActionError('not_found', 'This operation is not published: publish it first');
       // AFS-206: who is not an administrator names people of this workspace only.
       const grant = await grantAction(
         db,
@@ -1134,7 +1139,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
   );
 
   app.delete<{ Params: { id: string; grant: string } }>(
-    '/api/v1/launch-configs/:id/action/grants/:grant',
+    '/api/v1/operations/:id/publication/grants/:grant',
     {
       schema: {
         params: {
@@ -1160,7 +1165,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
 
   // AFS-176: signed links' tokens. Made only in a session: a leaked token must not make more.
   app.get<WithId>(
-    '/api/v1/launch-configs/:id/action/tokens',
+    '/api/v1/operations/:id/publication/tokens',
     { schema: ID },
     async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
@@ -1171,7 +1176,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
   );
 
   app.post<WithId & { Body: { name: string } }>(
-    '/api/v1/launch-configs/:id/action/tokens',
+    '/api/v1/operations/:id/publication/tokens',
     {
       schema: {
         ...ID,
@@ -1189,10 +1194,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const place = await configPlace(reply, request.params.id);
       if (!place) return reply;
       if (!(await getAction(db, place.config)))
-        throw new ActionError(
-          'not_found',
-          'This configuration is not an action: make it one first',
-        );
+        throw new ActionError('not_found', 'This operation is not published: publish it first');
       const made = await createActionToken(db, place.config, request.body.name, me);
       request.auditDetail = { link: made.info.name, signed: made.info.id };
       return reply.code(201).send({ ...made.info, token: made.token });
@@ -1200,7 +1202,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
   );
 
   app.delete<{ Params: { id: string; token: string } }>(
-    '/api/v1/launch-configs/:id/action/tokens/:token',
+    '/api/v1/operations/:id/publication/tokens/:token',
     {
       schema: {
         params: {
@@ -1223,7 +1225,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
   );
 
   app.get<WithId>(
-    '/api/v1/workspaces/:id/action-grants',
+    '/api/v1/workspaces/:id/operation-grants',
     { schema: ID },
     async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
@@ -1235,7 +1237,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
   );
 
   // AFS-207: a group's page says the actions it lets its members run.
-  app.get<WithId>('/api/v1/groups/:id/action-grants', { schema: ID }, async (request, reply) => {
+  app.get<WithId>('/api/v1/groups/:id/operation-grants', { schema: ID }, async (request, reply) => {
     if (!administrator(request, reply)) return reply;
     const group = await db
       .selectFrom('user_group')
@@ -1247,11 +1249,15 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       : reply.code(404).send({ error: 'not_found', message: 'No such group' });
   });
 
-  app.get<WithId>('/api/v1/workspaces/:id/actions', { schema: ID }, async (request, reply) => {
-    if (!signedIn(request, reply)) return reply;
-    const workspace = await getWorkspace(db, request.params.id);
-    if (!workspace)
-      return reply.code(404).send({ error: 'not_found', message: 'No such workspace' });
-    return workspaceActions(db, workspace.id);
-  });
+  app.get<WithId>(
+    '/api/v1/workspaces/:id/published-operations',
+    { schema: ID },
+    async (request, reply) => {
+      if (!signedIn(request, reply)) return reply;
+      const workspace = await getWorkspace(db, request.params.id);
+      if (!workspace)
+        return reply.code(404).send({ error: 'not_found', message: 'No such workspace' });
+      return workspaceActions(db, workspace.id);
+    },
+  );
 }
