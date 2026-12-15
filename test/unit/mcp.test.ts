@@ -224,7 +224,7 @@ for (const [name, config] of databases) {
       expect(await json(omar, 'operation_list', { project: 'net/edge' })).toEqual([
         expect.objectContaining({ name: 'Change', flow: 'flows/change.flow.yaml' }),
       ]);
-      const check = await json(omar, 'run_check', { config: 'net/edge/Change', mode: 'check' });
+      const check = await json(omar, 'run_check', { operation: 'net/edge/Change', mode: 'check' });
       expect(check).toMatchObject({
         flow: { file: 'flows/change.flow.yaml' },
         targets: ['fw-edge-01'],
@@ -232,17 +232,17 @@ for (const [name, config] of databases) {
 
       // rita reads only: the API refuses, and the agent says so.
       const refused = await call(await agent(tokens.rita as string), 'run_launch', {
-        config: configId,
+        operation: configId,
       });
       expect(refused).toMatchObject({ isError: true });
       expect(refused.text).toMatch(/^Refused \(403\)/);
       // A read-only token launches nothing either.
       expect(
-        (await call(await agent(tokens.omarReads as string), 'run_launch', { config: configId }))
+        (await call(await agent(tokens.omarReads as string), 'run_launch', { operation: configId }))
           .isError,
       ).toBe(true);
 
-      const launched = await json(omar, 'run_launch', { config: 'net/edge/Change' });
+      const launched = await json(omar, 'run_launch', { operation: 'net/edge/Change' });
       expect(launched).toMatchObject({ state: 'queued', flow: 'Engine test · approval segments' });
       // AFS-338: where it may go, in the queue's words: the default tags, then the last resort.
       expect(launched.where).toBe('`server`; server (last resort) if offline for 5 minutes');
@@ -251,7 +251,7 @@ for (const [name, config] of databases) {
       // AFS-337: a queued run says why it waits, in the queue's words.
       expect(status.waits).toMatch(/server/);
       const listed = await json(omar, 'run_list', { project: 'net/edge' });
-      expect(listed.runs[0]).toMatchObject({ id: launched.run, by: 'omar', config: 'Change' });
+      expect(listed.runs[0]).toMatchObject({ id: launched.run, by: 'omar', operation: 'Change' });
       expect(listed.next).toBeUndefined();
       // The configuration's list says how its last run stands.
       expect(await json(omar, 'operation_list', { project: 'net/edge' })).toEqual([
@@ -262,18 +262,18 @@ for (const [name, config] of databases) {
       ]);
 
       // By configuration, by who asked, and the caller's own.
-      const second = await json(omar, 'run_launch', { config: configId });
+      const second = await json(omar, 'run_launch', { operation: configId });
       const idsOf = async (client: Client, args: Record<string, unknown>) =>
         (await json(client, 'run_list', args)).runs.map((r: { id: string }) => r.id);
       const both = [second.run, launched.run];
-      expect(await idsOf(omar, { config: 'net/edge/Change' })).toEqual(both);
-      expect(await idsOf(omar, { config: configId, mine: true })).toEqual(both);
+      expect(await idsOf(omar, { operation: 'net/edge/Change' })).toEqual(both);
+      expect(await idsOf(omar, { operation: configId, mine: true })).toEqual(both);
       expect(await idsOf(omar, { by: 'omar' })).toEqual(both);
       expect(await idsOf(omar, { by: 'rita' })).toEqual([]);
       const rita = await agent(tokens.rita as string);
       expect(await idsOf(rita, { mine: true })).toEqual([]);
       expect(await idsOf(rita, { by: 'omar', project: 'net/edge' })).toEqual(both);
-      expect((await call(omar, 'run_list', { config: 'net/edge/Nothing' })).isError).toBe(true);
+      expect((await call(omar, 'run_list', { operation: 'net/edge/Nothing' })).isError).toBe(true);
       // A page at a time: a full page says where the next one starts.
       const first = await json(omar, 'run_list', { project: 'net/edge', limit: 1 });
       expect(first.runs.map((r: { id: string }) => r.id)).toEqual([second.run]);
@@ -283,7 +283,7 @@ for (const [name, config] of databases) {
       ]);
       // A token for another workspace does not reach the configuration's runs.
       const lab = await call(await agent(tokens.ritaLab as string), 'run_list', {
-        config: configId,
+        operation: configId,
       });
       expect(lab.isError).toBe(true);
       expect(lab.text).toMatch(/^Refused \(403\)/);
@@ -301,7 +301,7 @@ for (const [name, config] of databases) {
     it('approvals stay with people unless the token allows deciding them', async () => {
       // dana's run waits at its approval.
       const dana = await agent(tokens.dana as string);
-      const { run } = await json(dana, 'run_launch', { config: configId });
+      const { run } = await json(dana, 'run_launch', { operation: configId });
       let job = await queue.claim('w');
       while (job && job.run.id !== run) job = await queue.claim('w');
       await queue.wait(run, job?.token as string);
@@ -352,7 +352,7 @@ for (const [name, config] of databases) {
       });
       // dana's run waits at an approval omar may decide.
       const dana = await agent(tokens.dana as string);
-      const { run } = await json(dana, 'run_launch', { config: configId });
+      const { run } = await json(dana, 'run_launch', { operation: configId });
       let job = await queue.claim('w');
       while (job && job.run.id !== run) job = await queue.claim('w');
       await queue.wait(run, job?.token as string);

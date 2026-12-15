@@ -361,7 +361,11 @@ describe('MCP', () => {
     expect(await names(plain)).not.toContain('run_step');
     expect(await names(drives)).toContain('run_step');
     await clear();
-    const launched = await call(plain, 'run_launch', { config, mode: 'check', step: true });
+    const launched = await call(plain, 'run_launch', {
+      operation: config,
+      mode: 'check',
+      step: true,
+    });
     const run = JSON.parse(launched.text).run as string;
     expect((await queue.get(run))?.step).toMatchObject({ every: true });
     const job = await queue.claim('w');

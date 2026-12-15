@@ -29,13 +29,13 @@ attributes:
   platform:
     platforms: all
 options:
-  launch_config:
+  operation:
     description:
       - The operation to launch.
       - Its name when O(workspace) and O(project) are given, else its id.
     type: str
     required: true
-    aliases: [config]
+    aliases: [config, launch_config]
   workspace:
     description:
       - The key (or id) of the workspace of O(project).
@@ -59,12 +59,12 @@ options:
   mode:
     description:
       - V(check) for a check run (Ansible check mode), V(real) for a run that changes the hosts.
-      - If not set, the operation's mode is used; a new configuration is V(check) unless set otherwise.
+      - If not set, the operation's mode is used; a new operation is V(check) unless set otherwise.
     type: str
     choices: [check, real]
   ref:
     description:
-      - Another branch to run the newest commit of than the one the configuration names.
+      - Another branch to run the newest commit of than the one the operation names.
       - Needs rw on the flow, not only operator.
     type: str
   commit:
@@ -120,7 +120,7 @@ EXAMPLES = r"""
     token: "{{ afs_token }}"
     workspace: network
     project: edge
-    launch_config: Patch edge
+    operation: Patch edge
     inputs:
       devices: [edge-r1, edge-r2]
       maintenance_window: 30
@@ -137,16 +137,16 @@ EXAMPLES = r"""
   chistokhinsv.ansible_flow.run:
     workspace: network
     project: edge
-    launch_config: Patch edge
+    operation: Patch edge
     mode: real
     secret_inputs:
       enable_password: "{{ vault_enable_password }}"
     wait: true
   register: real_run
 
-- name: Launch by the configuration's id and do not fail on a failed run
+- name: Launch by the operation's id and do not fail on a failed run
   chistokhinsv.ansible_flow.run:
-    launch_config: 4d1c2a8e-5b7f-4e0a-9c3d-2f6b8a1e7c90
+    operation: 4d1c2a8e-5b7f-4e0a-9c3d-2f6b8a1e7c90
     wait: true
     fail_on_failure: false
 """
@@ -215,7 +215,7 @@ run:
   description: The run's record as the server answers it.
   returned: success, not in check mode
   type: dict
-launch_config:
+operation:
   description: The operation that was (or, in check mode, would be) launched.
   returned: success
   type: dict
@@ -244,7 +244,7 @@ from ansible_collections.chistokhinsv.ansible_flow.plugins.module_utils.afs impo
 def main():
     spec = connection_argument_spec()
     spec.update(
-        launch_config=dict(type="str", required=True, aliases=["config"]),
+        operation=dict(type="str", required=True, aliases=["config", "launch_config"]),
         workspace=dict(type="str"),
         project=dict(type="str"),
         inputs=dict(type="dict", default={}),
@@ -268,10 +268,10 @@ def main():
     p = module.params
     client = AFSClient.from_module(module)
     try:
-        config = client.resolve_config(p["launch_config"], p["workspace"], p["project"])
+        config = client.resolve_config(p["operation"], p["workspace"], p["project"])
         shown_config = dict((k, config.get(k)) for k in ("id", "name", "project", "flowFile", "mode"))
         if module.check_mode:
-            module.exit_json(changed=True, launch_config=shown_config)
+            module.exit_json(changed=True, operation=shown_config)
 
         inputs = dict(p["inputs"] or {})
         inputs.update(p["secret_inputs"] or {})
@@ -293,7 +293,7 @@ def main():
             run, timed_out = wait_for_run(client, run["id"], p["wait_timeout"], p["poll_interval"],
                                           through_approvals=p["wait_for_approvals"])
         result = run_result(client, run, with_view=bool(p["wait"]))
-        result.update(changed=True, launch_config=shown_config)
+        result.update(changed=True, operation=shown_config)
         if timed_out is not None:
             result["timed_out"] = timed_out
     except AFSError as e:

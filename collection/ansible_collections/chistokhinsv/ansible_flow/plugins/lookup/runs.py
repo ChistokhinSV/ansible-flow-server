@@ -96,7 +96,7 @@ class LookupModule(LookupBase):
             config_id = None
             if config:
                 if workspace and project:
-                    config_id = client.need_launch_config(project_id, config,
+                    config_id = client.need_operation(project_id, config,
                                                           " in %s/%s" % (workspace, project))["id"]
                 else:
                     config_id = config

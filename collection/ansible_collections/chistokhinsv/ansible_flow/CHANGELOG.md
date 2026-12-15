@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Needs Ansible Flow Server 1.4 or newer: the server calls its launch configurations **operations** and answers on
+new addresses.
+
+### Changed
+
+- The module `launch_config` is `operation`. The old name still works and warns; its result is in `operation`, not
+  `launch_config`.
+- `run` and `schedule` take `operation` in place of `launch_config` (still read as an alias), and `run` returns
+  `operation`.
+
 ## 1.3.1
 
 No changes: released with Ansible Flow Server 1.3.1.

@@ -206,7 +206,7 @@ describe.skipIf(!on)('the lab', () => {
         if (r.isError) throw new Error(`${name}: ${text}`);
         return JSON.parse(text);
       };
-      const launched = await call('run_launch', { config: world.configs.quick });
+      const launched = await call('run_launch', { operation: world.configs.quick });
       expect(launched).toMatchObject({ state: 'queued', flow: 'Lab: route hosts by role' });
       const status = await until(
         'the run to end, read over MCP',

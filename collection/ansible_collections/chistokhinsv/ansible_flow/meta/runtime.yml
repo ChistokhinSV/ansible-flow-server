@@ -5,7 +5,7 @@ action_groups:
     - approval
     - credential
     - grant
-    - launch_config
+    - operation
     - project
     - run
     - run_cancel
@@ -13,3 +13,11 @@ action_groups:
     - run_relaunch
     - schedule
     - workspace
+plugin_routing:
+  modules:
+    # The server calls its launch configurations operations since 1.4.
+    launch_config:
+      redirect: chistokhinsv.ansible_flow.operation
+      deprecation:
+        removal_version: 2.0.0
+        warning_text: Use chistokhinsv.ansible_flow.operation. Its result is in operation, not launch_config.

@@ -36,14 +36,15 @@ options:
       - The key (or id) of the project.
     type: str
     required: true
-  launch_config:
+  operation:
     description:
       - The operation (its name or id) the schedule launches.
     type: str
     required: true
+    aliases: [launch_config]
   name:
     description:
-      - The schedule's name, which tells it from the configuration's other schedules.
+      - The schedule's name, which tells it from the operation's other schedules.
     type: str
     required: true
   kind:
@@ -79,7 +80,7 @@ options:
     type: dict
   commit:
     description:
-      - Pin the runs to one commit; V("") for the newest of the configuration's branch when it fires.
+      - Pin the runs to one commit; V("") for the newest of the operation's branch when it fires.
     type: str
   missed:
     description:
@@ -109,7 +110,7 @@ EXAMPLES = r"""
     token: "{{ afs_token }}"
     workspace: network
     project: edge
-    launch_config: Patch edge
+    operation: Patch edge
     name: Nightly check
     kind: cron
     cron: "0 3 * * 1-5"
@@ -121,7 +122,7 @@ EXAMPLES = r"""
   chistokhinsv.ansible_flow.schedule:
     workspace: network
     project: edge
-    launch_config: Patch edge
+    operation: Patch edge
     name: CHG-1042
     kind: once
     once_at: "2026-12-01T02:00:00Z"
@@ -133,7 +134,7 @@ EXAMPLES = r"""
   chistokhinsv.ansible_flow.schedule:
     workspace: network
     project: edge
-    launch_config: Patch edge
+    operation: Patch edge
     name: Nightly check
     enabled: false
 """
@@ -191,7 +192,7 @@ def main():
     spec.update(
         workspace=dict(type="str", required=True),
         project=dict(type="str", required=True),
-        launch_config=dict(type="str", required=True),
+        operation=dict(type="str", required=True, aliases=["launch_config"]),
         name=dict(type="str", required=True),
         kind=dict(type="str", choices=["cron", "once"]),
         cron=dict(type="str"),
@@ -215,7 +216,7 @@ def main():
     try:
         workspace = client.need_workspace(p["workspace"])
         project = client.need_project(workspace["id"], p["project"])
-        config = client.need_launch_config(project["id"], p["launch_config"],
+        config = client.need_operation(project["id"], p["operation"],
                                            " in %s/%s" % (p["workspace"], p["project"]))
         base = "/operations/%s/schedules" % seg(config["id"])
         current = None

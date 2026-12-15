@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 DOCUMENTATION = r"""
-module: launch_config
+module: operation
 short_description: Manage operations of Ansible Flow Server
 description:
   - Creates, changes and deletes an operation of an Ansible Flow Server project - a flow of the
@@ -38,12 +38,12 @@ options:
     required: true
   name:
     description:
-      - The configuration's name, unique in the project.
+      - The operation's name, unique in the project.
     type: str
     required: true
   description:
     description:
-      - What the configuration is for. V("") clears it.
+      - What the operation is for. V("") clears it.
     type: str
   flow_file:
     description:
@@ -55,7 +55,7 @@ options:
     type: str
   commit:
     description:
-      - Pin the configuration to one commit (40 hex characters). V("") to unpin.
+      - Pin the operation to one commit (40 hex characters). V("") to unpin.
     type: str
   inventory:
     description:
@@ -107,7 +107,7 @@ options:
         elements: str
   state:
     description:
-      - V(present) makes the configuration as described; V(absent) deletes it.
+      - V(present) makes the operation as described; V(absent) deletes it.
     type: str
     choices: [present, absent]
     default: present
@@ -117,7 +117,7 @@ notes:
 
 EXAMPLES = r"""
 - name: Patch edge, as a check run unless a launch says otherwise
-  chistokhinsv.ansible_flow.launch_config:
+  chistokhinsv.ansible_flow.operation:
     url: https://afs.example.net
     token: "{{ afs_token }}"
     workspace: network
@@ -136,7 +136,7 @@ EXAMPLES = r"""
       to: [dana, netops]
 
 - name: Unpin the commit and drop the limit
-  chistokhinsv.ansible_flow.launch_config:
+  chistokhinsv.ansible_flow.operation:
     workspace: network
     project: edge
     name: Patch edge
@@ -145,8 +145,8 @@ EXAMPLES = r"""
 """
 
 RETURN = r"""
-launch_config:
-  description: The configuration as the server answers it (in check mode, as it would be); null after V(absent).
+operation:
+  description: The operation as the server answers it (in check mode, as it would be); null after V(absent).
   returned: success
   type: dict
   sample:
@@ -205,11 +205,11 @@ def main():
     try:
         workspace = client.need_workspace(p["workspace"])
         project = client.need_project(workspace["id"], p["project"])
-        current = client.launch_config(project["id"], p["name"])
+        current = client.operation(project["id"], p["name"])
         if p["state"] == "absent":
             changed, diff = ensure_absent(module.check_mode, current,
                                           lambda: client.delete("/operations/%s" % seg(current["id"])))
-            module.exit_json(changed=changed, diff=diff, launch_config=None)
+            module.exit_json(changed=changed, diff=diff, operation=None)
 
         if current is None and not p["flow_file"]:
             module.fail_json(msg="Operation %s does not exist: give its flow_file to create it" % p["name"])
@@ -257,7 +257,7 @@ def main():
             diff["after"]["notify"] = notify
     except AFSError as e:
         module.fail_json(msg=to_native(e), status=e.status, error=e.error)
-    module.exit_json(changed=changed, diff=diff, launch_config=config)
+    module.exit_json(changed=changed, diff=diff, operation=config)
 
 
 if __name__ == "__main__":

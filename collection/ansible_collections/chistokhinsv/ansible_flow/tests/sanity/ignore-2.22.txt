@@ -2,7 +2,7 @@ plugins/lookup/runs.py validate-modules:missing-gplv3-license # MIT licensed (se
 plugins/modules/approval.py validate-modules:missing-gplv3-license # MIT licensed (see galaxy.yml)
 plugins/modules/credential.py validate-modules:missing-gplv3-license # MIT licensed (see galaxy.yml)
 plugins/modules/grant.py validate-modules:missing-gplv3-license # MIT licensed (see galaxy.yml)
-plugins/modules/launch_config.py validate-modules:missing-gplv3-license # MIT licensed (see galaxy.yml)
+plugins/modules/operation.py validate-modules:missing-gplv3-license # MIT licensed (see galaxy.yml)
 plugins/modules/project.py validate-modules:missing-gplv3-license # MIT licensed (see galaxy.yml)
 plugins/modules/run.py validate-modules:missing-gplv3-license # MIT licensed (see galaxy.yml)
 plugins/modules/run_cancel.py validate-modules:missing-gplv3-license # MIT licensed (see galaxy.yml)

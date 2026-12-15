@@ -58,7 +58,7 @@ Set the connection once for every module of the collection with the `afs` action
       chistokhinsv.ansible_flow.run:
         workspace: network
         project: edge
-        launch_config: Patch edge
+        operation: Patch edge
 ```
 
 or export `AFS_URL` and `AFS_TOKEN` and leave the options out.
@@ -75,7 +75,7 @@ approval. So a step of a flow can launch another flow and wait for it with no co
   chistokhinsv.ansible_flow.run:
     workspace: network
     project: edge
-    launch_config: Back up edge
+    operation: Back up edge
     wait: true
 ```
 
@@ -87,7 +87,7 @@ A flow gives values back with its outputs (the designer's Run outputs): `run` wi
   chistokhinsv.ansible_flow.run:
     workspace: network
     project: edge
-    launch_config: Back up edge
+    operation: Back up edge
     wait: true
   register: backup
 
@@ -114,7 +114,7 @@ modules to change nothing.
       chistokhinsv.ansible_flow.run:
         workspace: network
         project: edge
-        launch_config: Patch edge
+        operation: Patch edge
         mode: check
         inputs:
           devices: [edge-r1, edge-r2]
@@ -130,7 +130,7 @@ modules to change nothing.
       chistokhinsv.ansible_flow.run:
         workspace: network
         project: edge
-        launch_config: Patch edge
+        operation: Patch edge
         mode: real
         inputs:
           devices: [edge-r1, edge-r2]
@@ -221,7 +221,7 @@ and says who decided it.
         sync: true
 
     - name: Operation
-      chistokhinsv.ansible_flow.launch_config:
+      chistokhinsv.ansible_flow.operation:
         workspace: network
         project: edge
         name: Patch edge
@@ -235,7 +235,7 @@ and says who decided it.
       chistokhinsv.ansible_flow.schedule:
         workspace: network
         project: edge
-        launch_config: Patch edge
+        operation: Patch edge
         name: Nightly check
         kind: cron
         cron: "0 3 * * 1-5"
@@ -276,10 +276,10 @@ secret is sent when the credential is made (`update_secret: on_create`, the defa
 | `chistokhinsv.ansible_flow.workspace`     | Workspaces                                                         |
 | `chistokhinsv.ansible_flow.project`       | Projects: mirrors of a repository, or hosted (from a sample); sync |
 | `chistokhinsv.ansible_flow.credential`    | Credentials of a workspace (secrets are write-only)                |
-| `chistokhinsv.ansible_flow.launch_config` | Operations of a project                                            |
+| `chistokhinsv.ansible_flow.operation` | Operations of a project                                            |
 | `chistokhinsv.ansible_flow.schedule`      | Schedules of an operation                                          |
 | `chistokhinsv.ansible_flow.grant`         | Access levels of users and groups in a workspace or on a flow      |
-| `chistokhinsv.ansible_flow.runs` (lookup) | List runs by project, configuration, flow, state, who launched     |
+| `chistokhinsv.ansible_flow.runs` (lookup) | List runs by project, operation, flow, state, who launched     |
 
 `ansible-doc chistokhinsv.ansible_flow.<name>` shows every option and return value.
 

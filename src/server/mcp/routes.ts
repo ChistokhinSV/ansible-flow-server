@@ -61,7 +61,9 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
   additionalProperties: false,
 });
 const LAUNCH = {
-  config: str('The operation: its id, or <workspace>/<project>/<name> as operation_list shows it'),
+  operation: str(
+    'The operation: its id, or <workspace>/<project>/<name> as operation_list shows it',
+  ),
   mode: {
     type: 'string',
     enum: ['check', 'real'],
@@ -112,7 +114,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     description:
       'What a launch would run (commit, inputs as the flow gets them, hosts) or everything in its way; nothing is run',
     readOnly: true,
-    inputSchema: object(LAUNCH, ['config']),
+    inputSchema: object(LAUNCH, ['operation']),
   },
   {
     name: 'run_launch',
@@ -120,7 +122,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     description:
       "Queues a run of an operation (operator on the flow). The run waits in the queue for a worker of the configuration's targets (its main target, then its fallbacks and the server's last resort, each after its condition held for its wait); the answer says where it may go, and run_status why it waits. A launch no worker of any target could ever take is refused. A real run changes devices: say what will run and get the user's go-ahead first (run_check)",
     readOnly: false,
-    inputSchema: object(LAUNCH, ['config']),
+    inputSchema: object(LAUNCH, ['operation']),
   },
   {
     name: 'run_relaunch',
@@ -256,7 +258,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     readOnly: true,
     inputSchema: object({
       project: str('<workspace>/<project>, or the project id'),
-      config: str(
+      operation: str(
         'Only runs of this operation: its id, or <workspace>/<project>/<name> as operation_list shows it',
       ),
       by: str('Only runs this person asked for: their login'),
@@ -542,7 +544,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
       )?.id;
     };
     const launchBody = (input: Record<string, unknown>) => {
-      const { config: _c, step, ...rest } = input;
+      const { operation: _c, step, ...rest } = input;
       // AFS-177: step: true is a run that pauses before every step.
       return { ...rest, ...(step === true ? { step: { every: true } } : {}) };
     };
@@ -625,8 +627,8 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         );
       },
       run_check: async (input) => {
-        const id = await configId(String(input.config));
-        if (!id) return { text: `No operation ${input.config}`, isError: true };
+        const id = await configId(String(input.operation));
+        if (!id) return { text: `No operation ${input.operation}`, isError: true };
         const r = await api(
           authorization,
           'POST',
@@ -637,8 +639,8 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         return json((r.json as { launch: unknown }).launch);
       },
       run_launch: async (input) => {
-        const id = await configId(String(input.config));
-        if (!id) return { text: `No operation ${input.config}`, isError: true };
+        const id = await configId(String(input.operation));
+        if (!id) return { text: `No operation ${input.operation}`, isError: true };
         const r = await api(
           authorization,
           'POST',
@@ -813,7 +815,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               : `Run ${after.number} is asked to stop (it is ${after.state})`,
         };
       },
-      run_list: async ({ project, config, by, mine, state, limit, before }) => {
+      run_list: async ({ project, operation: config, by, mine, state, limit, before }) => {
         const query = new URLSearchParams();
         if (project) {
           const id = await projectId(String(project));
@@ -841,7 +843,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
             id: x.id,
             number: x.number,
             flow: (x.flow as { name: string }).name,
-            ...(x.config ? { config: (x.config as { name: string }).name } : {}),
+            ...(x.config ? { operation: (x.config as { name: string }).name } : {}),
             state: x.state,
             mode: x.mode,
             // AFS-205: a step-by-step run paused before a step: which.

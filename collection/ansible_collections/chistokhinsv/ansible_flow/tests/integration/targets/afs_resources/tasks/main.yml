@@ -111,7 +111,7 @@
           - "'hi' not in (cred_always.diff | to_json)"
 
     - name: An operation
-      chistokhinsv.ansible_flow.launch_config:
+      chistokhinsv.ansible_flow.operation:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
         name: Hello localhost
@@ -123,7 +123,7 @@
       register: config
 
     - name: The operation again
-      chistokhinsv.ansible_flow.launch_config:
+      chistokhinsv.ansible_flow.operation:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
         name: Hello localhost
@@ -135,7 +135,7 @@
       register: config_again
 
     - name: Set a limit, then clear it
-      chistokhinsv.ansible_flow.launch_config:
+      chistokhinsv.ansible_flow.operation:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
         name: Hello localhost
@@ -147,17 +147,17 @@
       ansible.builtin.assert:
         that:
           - config is changed
-          - config.launch_config.credentials == [cred.credential.id]
+          - config.operation.credentials == [cred.credential.id]
           - config_again is not changed
           - config_limit.results[0] is changed
           - config_limit.results[1] is changed
-          - config_limit.results[1].launch_config.limit is not defined
+          - config_limit.results[1].operation.limit is not defined
 
     - name: A paused nightly schedule
       chistokhinsv.ansible_flow.schedule:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
-        launch_config: Hello localhost
+        operation: Hello localhost
         name: Nightly
         kind: cron
         cron: "0 3 * * *"
@@ -169,7 +169,7 @@
       chistokhinsv.ansible_flow.schedule:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
-        launch_config: Hello localhost
+        operation: Hello localhost
         name: Nightly
         kind: cron
         cron: "0 3 * * *"
@@ -234,14 +234,14 @@
           chistokhinsv.ansible_flow.schedule:
             workspace: "{{ afs_ws }}"
             project: "{{ afs_project }}"
-            launch_config: Hello localhost
+            operation: Hello localhost
             name: Nightly
             state: absent
           register: schedule_gone
           ignore_errors: true
 
         - name: Remove the operation
-          chistokhinsv.ansible_flow.launch_config:
+          chistokhinsv.ansible_flow.operation:
             workspace: "{{ afs_ws }}"
             project: "{{ afs_project }}"
             name: Hello localhost

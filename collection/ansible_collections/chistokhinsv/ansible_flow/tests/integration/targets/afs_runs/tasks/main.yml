@@ -21,7 +21,7 @@
         sample: hello
 
     - name: An operation
-      chistokhinsv.ansible_flow.launch_config:
+      chistokhinsv.ansible_flow.operation:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
         name: Hello localhost
@@ -32,7 +32,7 @@
       chistokhinsv.ansible_flow.run:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
-        launch_config: Hello localhost
+        operation: Hello localhost
         inputs:
           devices: [localhost]
       check_mode: true
@@ -42,7 +42,7 @@
       chistokhinsv.ansible_flow.run:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
-        launch_config: Hello localhost
+        operation: Hello localhost
         inputs:
           devices: [localhost]
         wait: true
@@ -65,7 +65,7 @@
 
     - name: Launch by the configuration's id without waiting
       chistokhinsv.ansible_flow.run:
-        launch_config: "{{ run.launch_config.id }}"
+        operation: "{{ run.operation.id }}"
         inputs:
           devices: localhost
       register: run_nowait
@@ -94,7 +94,7 @@
 
     - name: Launch one more to stop it
       chistokhinsv.ansible_flow.run:
-        launch_config: "{{ run.launch_config.id }}"
+        operation: "{{ run.operation.id }}"
         inputs:
           devices: localhost
       register: to_stop
@@ -153,7 +153,7 @@
           ignore_errors: true
 
         - name: Remove the operation
-          chistokhinsv.ansible_flow.launch_config:
+          chistokhinsv.ansible_flow.operation:
             workspace: "{{ afs_ws }}"
             project: "{{ afs_project }}"
             name: Hello localhost
