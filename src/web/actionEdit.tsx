@@ -1,72 +1,74 @@
-// AFS-201 (ADR-0038 §6): an action's settings on its own page, /actions/<id>/edit (the id is its
-// launch configuration's): title, sentence, what it asks, the links (the full link with values
-// too), who may run it. Changed by rw on its workspace; who may see its flow reads them. The launch
-// configuration's Settings keep one line that leads here.
-import { ActionRefused, actionEditAddress, ConfigActionSection, sentence } from './actions';
+// AFS-401 (ADR-0042): a launch configuration's launch form, a section of its Settings: the title
+// and sentence its runners see, what it asks, the links (the full link with values too), where a
+// result goes back and who may run it. A configuration with one is an action. Changed by rw on
+// its workspace; who may see its flow reads it. /actions/<id>/edit (AFS-201: the page these
+// settings had) opens that section.
+import { useEffect, useRef } from 'react';
+import { ActionRefused, ConfigActionSection } from './actions';
 import { ActionValues } from './actionValues';
 import { ApiError, api } from './api';
-import { usePageWorkspace } from './pageWorkspace';
-import { Link } from './router';
-import { Breadcrumb, Loading, PageHead, ProjectName, useLoad, WorkspaceName } from './ui';
+import { navigate } from './router';
+import { Loading, useLoad } from './ui';
 
 const configAddress = (workspace: string, project: string, config: string) =>
   `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(project)}/launch/${encodeURIComponent(config)}`;
 
+/** Where a configuration's launch form is: its Settings, at the section. */
+export const LAUNCH_FORM = 'launch-form';
+export const launchFormAddress = (workspace: string, project: string, config: string) =>
+  `${configAddress(workspace, project, config)}/settings#${LAUNCH_FORM}`;
+
+/** The old address of an action's settings: goes on to its configuration's Settings. */
 export function ActionEditPage({ id }: { id: string }) {
   const state = useLoad(() => api.configAction(id), [id]);
+  const place = state.data?.place;
+  const seen = !!state.data && (!!state.data.action || !!state.data.mayManage);
+  useEffect(() => {
+    if (place && seen)
+      navigate(launchFormAddress(place.workspaceKey, place.projectKey, id), { replace: true });
+  }, [place, seen, id]);
+  if (state.error) return <ActionRefused message={state.error} />;
+  if (state.data && (!place || !seen))
+    return <ActionRefused message="No such action, or it is not yours to see" />;
+  return <Loading state={state} />;
+}
+
+/**
+ * The launch form of a configuration, under its other settings: make it an action, change what
+ * its runners see and are asked, its links and who may run it.
+ */
+export function LaunchFormSection({ config }: { config: string }) {
+  const state = useLoad(() => api.configAction(config), [config]);
   // The flow's inputs, as the launch form reads them: what the action may ask. A flow that cannot
   // be read still says its fields when it can (the refusal carries the form).
   const form = useLoad(
     () =>
-      api.launchForm(id).catch((e) => {
+      api.launchForm(config).catch((e) => {
         const kept = e instanceof ApiError ? (e.details.form as { fields?: unknown }) : undefined;
         if (kept?.fields) return kept as Awaited<ReturnType<typeof api.launchForm>>;
         throw e;
       }),
-    [id],
+    [config],
   );
-  // AFS-296: the menu's workspace switcher shows the action's workspace, as the breadcrumb does.
-  usePageWorkspace(state.data?.place?.workspaceKey);
-  if (state.error) return <ActionRefused message={state.error} />;
   const data = state.data;
-  if (!data) return <Loading state={state} />;
-  const place = data.place;
+  const place = data?.place;
+  const shown = !!place && (!!data?.action || !!data?.mayManage) && !!(form.data || form.error);
+  // A link to the section (the old settings address, "Change this action") lands on it once it
+  // is there to land on.
+  const top = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (shown && window.location.hash === `#${LAUNCH_FORM}`)
+      top.current?.scrollIntoView?.({ block: 'start' });
+  }, [shown]);
+  if (!data || !place) return null;
   const action = data.action;
-  if (!place || (!action && !data.mayManage))
-    return <ActionRefused message="No such action, or it is not yours to see" />;
+  // Who may not make it an action is not told that it is none.
+  if (!action && !data.mayManage) return null;
   return (
-    <>
-      <Breadcrumb>
-        <Link to="/workspaces">Workspaces</Link> /{' '}
-        <Link to={`/w/${encodeURIComponent(place.workspaceKey)}`}>
-          <WorkspaceName workspace={place.workspaceKey} />
-        </Link>{' '}
-        /{' '}
-        <Link
-          to={`/w/${encodeURIComponent(place.workspaceKey)}/${encodeURIComponent(place.projectKey)}`}
-        >
-          <ProjectName workspace={place.workspaceKey} project={place.projectKey} />
-        </Link>{' '}
-        / {/* The configuration it runs ends the crumbs: one more part wrapped them at 1024px. */}
-        <Link to={configAddress(place.workspaceKey, place.projectKey, id)}>{place.configName}</Link>
-      </Breadcrumb>
-      <PageHead
-        help="actions.md"
-        title={action ? action.title : `Make ${place.configName} an action`}
-        lead={
-          <>
-            {action ? `${sentence(action.summary)} ` : ''}
-            Runs{' '}
-            <Link to={configAddress(place.workspaceKey, place.projectKey, id)}>
-              {place.configName}
-            </Link>
-            .
-          </>
-        }
-      />
+    <div id={LAUNCH_FORM} ref={top} data-launch-form>
       {!data.mayManage && (
         <p className="notice info" role="status">
-          Changing it needs read and write on the workspace {place.workspaceName}.
+          Changing the launch form needs read and write on the workspace {place.workspaceName}.
         </p>
       )}
       {form.error && (
@@ -76,16 +78,17 @@ export function ActionEditPage({ id }: { id: string }) {
       )}
       {(form.data || form.error) && (
         <ConfigActionSection
-          config={id}
+          config={config}
           name={place.configName}
+          heading="Launch form"
           inputs={form.data?.fields ?? []}
           workspace={place.workspaceKey}
           onChange={state.reload}
           values={(a) => (
             <ActionValues
-              config={id}
+              config={config}
               configName={place.configName}
-              configPage={configAddress(place.workspaceKey, place.projectKey, id)}
+              configPage={configAddress(place.workspaceKey, place.projectKey, config)}
               action={a}
               inputs={form.data?.fields ?? []}
             />
@@ -93,42 +96,6 @@ export function ActionEditPage({ id }: { id: string }) {
         />
       )}
       {!form.data && !form.error && <Loading state={form} />}
-    </>
-  );
-}
-
-/**
- * AFS-201: on a launch configuration's Settings, its action in one line: what it is called and
- * where its settings are, or (for who may make one) that it can be one.
- */
-export function ConfigActionLine({ config }: { config: string }) {
-  const state = useLoad(() => api.configAction(config), [config]);
-  const action = state.data?.action;
-  if (!state.data) return null;
-  if (!action && !state.data.mayManage) return null;
-  return (
-    <section className="panel" aria-label="Action">
-      <p data-action-line>
-        {action ? (
-          <>
-            Action <strong>{action.title}</strong>
-            {!action.enabled && (
-              <>
-                {' '}
-                <span className="badge warn">off</span>
-              </>
-            )}{' '}
-            ·{' '}
-            <Link to={actionEditAddress(config)}>
-              {state.data.mayManage ? 'Action settings' : "Action's page"}
-            </Link>
-          </>
-        ) : (
-          <>
-            Not an action · <Link to={actionEditAddress(config)}>Make it an action</Link>
-          </>
-        )}
-      </p>
-    </section>
+    </div>
   );
 }

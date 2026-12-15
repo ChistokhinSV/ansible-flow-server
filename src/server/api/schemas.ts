@@ -988,6 +988,15 @@ export const SCHEMAS = {
       origins: textMap,
       steps: strings,
       approvals: listOf(obj({ title: str, approvers: strings })),
+      launchForm: obj({
+        fields: listOf(
+          obj(
+            { name: str, label: str, required: bool, text: str },
+            { help: str, type: str, choices: strings, hosts: bool, group: str, max: int },
+          ),
+        ),
+        limited: bool,
+      }),
     },
     'What a launch would run, as a form: the inputs with the values they start with',
   ),

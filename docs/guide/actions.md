@@ -2,17 +2,20 @@
 
 [The guide](README.md)
 
-An **action** wraps a launch configuration in a simple self-service form for people who need to run
-an approved task without reading flows, Git commits or inventories — such as a service desk
-resetting a port or an on-call manager restarting an edge switch.
+An **action** is a launch configuration with a **launch form**: a simple self-service form for
+people who need to run an approved task without reading flows, Git commits or inventories — such
+as a service desk resetting a port or an on-call manager restarting an edge switch. A launch is
+set up in one place: the launch configuration, with the launch form as one section of its
+settings.
 
 ![An action form on a phone](images/action-form.png)
 
 ## Turn a launch configuration into an action
 
-With `rw` on the workspace (or as an administrator), open a launch configuration's **Settings** and
-click **Make it an action** (managed at `/actions/<id>/edit`; the action's ID is its launch
-configuration's ID):
+With `rw` on the workspace (or as an administrator), open a launch configuration's **Settings**
+and, under **Launch form**, click **Make it an action** (the action's ID is its launch
+configuration's ID; the address `/actions/<id>/edit` opens that section). The same fields are what
+the configuration's **Launch** tab shows first: see [Launching a run](runs.md#launching-a-run).
 
 - **Title** and **What it does**: plain words shown to runners (_Restart the edge switch_). Whoever
   saves the action last becomes its **owner**, named to runners when something goes wrong.
@@ -23,11 +26,11 @@ configuration's ID):
     group** (choices and a group cannot be combined) and cap **How many hosts** (_one host_, _up to
     N_, or _any number_). Asked host lists start empty unless you set **Starts with**: the launch
     configuration's start value never fills them in.
-- **Values** (under Settings, once it is an action): every input of the flow in one list. What the
+- **Values** (under Launch form, once it is an action): every input of the flow in one list. What the
   action asks is shown as runners see it (label, help, choices, group, how many hosts). What it
   does not ask runs with the launch configuration's start values, and you change them right here,
-  with the same fields as the launch form, then **Save values** (or **Discard**). They are one set
-  of values in two places: saving here changes the configuration's start values too. An asked
+  with the same fields as the launch form, then **Save values** (or **Discard**). They are the
+  configuration's start values: a launch from its Launch tab starts with them too. An asked
   input shows its choices on a line of their own and the configuration's start value the form
   starts with; a start value that is not one of the choices is said in a warning (the form then
   starts with none picked). An asked host list says what its form starts with: the hosts of
@@ -41,9 +44,11 @@ configuration's ID):
   [approvals](approvals.md) in the flow still wait for authorized approvers as usual; a check run
   passes them by itself, and the form says so.
 - **Who may run it**: grant the action to specific users or groups (workspace `rw` editors can grant
-  to users/groups who already have access in the workspace; administrators can grant to anyone). An
-  action grant exposes _only_ that action and the runner's own runs of it — nothing else in the
-  workspace. Operators, `rw` editors of the flow and administrators can already run it.
+  to users/groups who already have access in the workspace; administrators can grant to anyone). **May
+  run** exposes _only_ that action and the runner's own runs of it — nothing else in the
+  workspace. Operators, `rw` editors of the flow and administrators can already run it. On the
+  configuration's **Launch** tab an operator is held to the launch form too: see
+  [Launching a run](runs.md#launching-a-run).
 
 ## Running an action and watching progress
 
