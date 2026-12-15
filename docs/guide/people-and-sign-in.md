@@ -28,9 +28,9 @@ exception on a single flow:
   back Manage…**. Someone with Manage can point a mirrored project at any Git address the server
   can reach, so give it to people you would trust with that. Workspaces, access grants, people,
   secret providers and the server's settings stay with administrators.
-- **May run**: lets someone run a specific [action](actions.md) without seeing anything else in
-  the workspace. It is given in the operation's **Settings**, under **Launch form ›
-  Who may run it**, and listed with the levels under **Govern › Access**.
+- **May run**: lets someone run a specific [published operation](actions.md) without seeing
+  anything else in the workspace. It is given in the operation's **Settings**, under **Operation's
+  form › Who may run it**, and listed with the levels under **Govern › Access**.
 - **Managing grants**: open **Govern › Access** (`/w/<workspace>/-/access`) to view the **Who can do
   what** matrix, click **Give access**, or open any row's **⋯** menu to change or revoke a grant in
   place. Someone who already has a level there (on the workspace, or on the same flow) is not

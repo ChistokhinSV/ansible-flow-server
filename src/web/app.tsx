@@ -719,7 +719,7 @@ function Side({
         {
           to: '/operations',
           icon: 'actions',
-          label: 'Actions',
+          label: 'Operations',
           current: path === '/' || path.startsWith('/operations'),
         },
       ]
@@ -748,7 +748,7 @@ function Side({
               {
                 to: '/operations',
                 icon: 'actions' as const,
-                label: 'Actions',
+                label: 'Operations',
                 current: path.startsWith('/operations'),
               },
             ]

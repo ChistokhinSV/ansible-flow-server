@@ -93,7 +93,7 @@ const orWords = (names: string[]) =>
 const STATUS: Record<ActionError['code'], number> = { invalid: 400, not_found: 404, taken: 409 };
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
-const NO_ACTION = { error: 'not_found', message: 'No such action' };
+const NO_ACTION = { error: 'not_found', message: 'No such published operation' };
 const NO_RUN = { error: 'not_found', message: 'No such run' };
 const LOOK_MS = 1000;
 /** AFS-207: the same person, action and values within this long is taken for the same press. */
@@ -164,7 +164,7 @@ export interface ActionDeps extends PrepareDeps {
 }
 
 /**
- * "Nora Brandt (who set up this action)", then the administrators: whom a runner asks. AFS-207:
+ * "Nora Brandt (who published this operation)", then the administrators: whom a runner asks. AFS-207:
  * never the one who reads it (`viewer`, a login): Nora is not told to ask Nora.
  */
 async function whomToAsk(
@@ -180,7 +180,7 @@ async function whomToAsk(
     .orderBy('name')
     .execute();
   const owner = action?.owner && action.owner.login !== viewer ? action.owner : undefined;
-  const ask = owner ? [`${owner.name} (who set up this action)`] : [];
+  const ask = owner ? [`${owner.name} (who published this operation)`] : [];
   const names = admins
     .filter((a) => a.login !== viewer)
     .map((a) => a.name || a.login)
@@ -246,7 +246,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           message: `You may not run "${action.title}"${await askWords(action, viewer, ' to let you')}`,
         });
 
-  /** AFS-207: ": ask Nora Brandt (who set up this action) or …<to>." for a refusal. */
+  /** AFS-207: ": ask Nora Brandt (who published this operation) or …<to>." for a refusal. */
   const askWords = async (action: Action, viewer: string, to = '') => {
     const ask = await whomToAsk(deps, action, viewer);
     return ask.length ? `: ask ${ask.join(' or ')}${to}.` : '.';
@@ -589,7 +589,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         wrongTokens.fail(address);
         reply.code(401).send({
           error: 'unauthorized',
-          message: 'This signed link is not valid for this action, or was revoked',
+          message: 'This signed link is not valid for this operation, or was revoked',
         });
         return undefined;
       }
@@ -800,7 +800,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             number: run.number,
             ...(signed ? { via: 'signed link' } : {}),
           },
-          'Action run',
+          'Published operation run',
         );
         return reply.code(201).send({
           id: run.id,
@@ -1121,10 +1121,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const place = await configPlace(reply, request.params.id);
       if (!place) return reply;
       if (!(await getAction(db, place.config)))
-        throw new ActionError(
-          'not_found',
-          'This configuration is not an action: make it one first',
-        );
+        throw new ActionError('not_found', 'This operation is not published: publish it first');
       // AFS-206: who is not an administrator names people of this workspace only.
       const grant = await grantAction(
         db,
@@ -1197,10 +1194,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const place = await configPlace(reply, request.params.id);
       if (!place) return reply;
       if (!(await getAction(db, place.config)))
-        throw new ActionError(
-          'not_found',
-          'This configuration is not an action: make it one first',
-        );
+        throw new ActionError('not_found', 'This operation is not published: publish it first');
       const made = await createActionToken(db, place.config, request.body.name, me);
       request.auditDetail = { link: made.info.name, signed: made.info.id };
       return reply.code(201).send({ ...made.info, token: made.token });

@@ -29,7 +29,7 @@ export function ActionEditPage({ id }: { id: string }) {
   }, [place, seen, id]);
   if (state.error) return <ActionRefused message={state.error} />;
   if (state.data && (!place || !seen))
-    return <ActionRefused message="No such action, or it is not yours to see" />;
+    return <ActionRefused message="No such published operation, or it is not yours to see" />;
   return <Loading state={state} />;
 }
 
@@ -68,7 +68,7 @@ export function LaunchFormSection({ config }: { config: string }) {
     <div id={LAUNCH_FORM} ref={top} data-launch-form>
       {!data.mayManage && (
         <p className="notice info" role="status">
-          Changing the launch form needs read and write on the workspace {place.workspaceName}.
+          Changing the operation's form needs read and write on the workspace {place.workspaceName}.
         </p>
       )}
       {form.error && (
@@ -80,7 +80,7 @@ export function LaunchFormSection({ config }: { config: string }) {
         <ConfigActionSection
           config={config}
           name={place.configName}
-          heading="Launch form"
+          heading="Operation's form"
           inputs={form.data?.fields ?? []}
           workspace={place.workspaceKey}
           onChange={state.reload}

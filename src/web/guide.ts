@@ -87,7 +87,7 @@ export const GUIDE_PAGES: { title: string; page: string; about: string }[][] = [
       about: 'Approval gates that pause real runs until someone allowed decides',
     },
     {
-      title: 'Actions',
+      title: 'Published operations',
       page: 'actions.md',
       about: 'Short self-service forms and NetBox or Zabbix links for running approved tasks',
     },

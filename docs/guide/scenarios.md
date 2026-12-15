@@ -102,7 +102,7 @@ A [operation](launch-configurations.md) can say **Real runs need passing scenari
 commit that would run passed in Ansible. A flow with no scenarios file does not pass. Check runs are
 never held back.
 
-- A launch by hand, through an action, an agent (MCP) or the Ansible collection is answered `409`
+- A launch by hand, through a published operation, an agent (MCP) or the Ansible collection is answered `409`
   with `error: scenarios_not_passed` and why: "Scenarios of Hello, Ansible at 1a2b3c4: simulated
   only: 2 of 2 passed, not passed in Ansible". The audit log records it as a refused launch.
 - In the launch form, a real launch whose scenarios have not passed is refused at the scenarios

@@ -582,7 +582,7 @@ const ENDED_WHY: Record<string, string> = {
   'user.delete': 'the person was deleted',
   'group.delete': 'the group was deleted',
   'launch-config.delete': 'the operation was deleted',
-  'action.remove': 'the action was removed',
+  'action.remove': 'the operation was unpublished',
 };
 
 /** The name a thing made goes by, from the reply that made it. */

@@ -35,7 +35,7 @@ const form = {
     'It runs for real: it changes the machines it runs on.',
     'It goes through 2 steps: Restart, Check it answers.',
   ],
-  ask: ['Wanda Rossi (who set up this action)', 'the administrator Dana Whitfield'],
+  ask: ['Wanda Rossi (who published this operation)', 'the administrator Dana Whitfield'],
 };
 const progress = (extra: object = {}) => ({
   action: { id: 'c1', title: card.title },
@@ -114,7 +114,7 @@ describe('actions', () => {
     routes = actionOnly();
     window.history.replaceState(null, '', '/');
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Actions' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Operations' })).toBeTruthy();
     const link = await screen.findByRole('link', { name: /Restart the edge switch/ });
     expect(link.getAttribute('href')).toBe('/operations/c1');
     expect(link.textContent).toMatch(/You ran it just now: went well/);
@@ -124,7 +124,7 @@ describe('actions', () => {
       within(menu)
         .getAllByRole('link')
         .map((l) => l.textContent),
-    ).toEqual(['Actions']);
+    ).toEqual(['Operations']);
     expect(screen.queryByRole('navigation', { name: 'Build' })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Govern' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Runs' })).toBeNull();
@@ -235,7 +235,7 @@ describe('actions', () => {
       within(menu)
         .getAllByRole('link')
         .map((l) => l.textContent),
-    ).toEqual(['Actions']);
+    ).toEqual(['Operations']);
   });
 
   it('who has more sees Home, with Actions in the menu', async () => {
@@ -253,7 +253,7 @@ describe('actions', () => {
         within(menu)
           .getAllByRole('link')
           .map((l) => l.textContent),
-      ).toContain('Actions'),
+      ).toContain('Operations'),
     );
     expect(
       within(menu)
@@ -522,7 +522,7 @@ describe('actions', () => {
     render(<App />);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(
-      /failed at Check it answers\..*Ask Wanda Rossi \(who set up this action\) or the administrator Dana Whitfield/,
+      /failed at Check it answers\..*Ask Wanda Rossi \(who published this operation\) or the administrator Dana Whitfield/,
     );
     expect(screen.getByRole('link', { name: 'Run it again' }).getAttribute('href')).toBe(
       '/operations/c1',

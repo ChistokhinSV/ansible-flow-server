@@ -50,12 +50,12 @@ function startLine(
     return (
       <div className="muted" data-start-value={a.name}>
         {own.length
-          ? `The form starts with ${own.join(', ')} picked (the action's own start hosts, set under Settings).`
+          ? `The form starts with ${own.join(', ')} picked (the form's own start hosts, set under Settings).`
           : `The form starts with no host picked: who runs it picks.${
               a.name in startValues && inputText(startValues[a.name]).trim()
                 ? ` The operation's start value (${inputText(startValues[a.name]).trim()}) is not used for a host list.`
                 : ''
-            } To start with hosts picked, give them under Launch form.`}
+            } To start with hosts picked, give them under Operation's form.`}
       </div>
     );
   }
@@ -138,7 +138,7 @@ export function ActionValues({
       await api.changeLaunchConfig(config, { inputs: next });
       setTyped({});
       holdUnsaved(self, false);
-      setSaved('Saved: the action and its operation run with these values.');
+      setSaved('Saved: the operation and its form run with these values.');
       stored.reload();
       land(() => said.current);
     } catch (e) {
@@ -238,7 +238,7 @@ export function ActionValues({
           <p className="muted small">What it asks, and how, is changed under Settings.</p>
         </>
       )}
-      <h3 className="values-head">Fixed by the action</h3>
+      <h3 className="values-head">Fixed by the form</h3>
       {fixed.length === 0 && <p className="muted">It asks every input the flow takes.</p>}
       {fixed.length > 0 && !mayChange && (
         <>

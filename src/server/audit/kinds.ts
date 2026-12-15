@@ -19,7 +19,7 @@ export const AUDIT_KINDS: Record<string, string> = {
   schedule: 'schedules',
   environment: 'environments',
   run: 'runs',
-  action: 'actions',
+  action: 'published operations',
   approval: 'approvals',
   'dev-bundle': 'designer uploads',
   notification: 'notifications',
@@ -42,13 +42,13 @@ export const AUDIT_KINDS: Record<string, string> = {
  * these, with the code beside them for a filter. A code missing here is shown as it is.
  */
 export const AUDIT_ACTION_WORDS: Record<string, string> = {
-  'action.grant': 'gave an action',
-  'action.grant-remove': 'took back an action',
+  'action.grant': 'gave a run grant',
+  'action.grant-remove': 'took back a run grant',
   'action.link-create': 'made a signed link',
   'action.link-revoke': 'revoked a signed link',
-  'action.remove': 'removed an action',
-  'action.run': 'ran an action',
-  'action.set': 'set up an action',
+  'action.remove': 'unpublished an operation',
+  'action.run': 'ran a published operation',
+  'action.set': 'set up a published operation',
   'approval.decide': 'decided an approval',
   'audit.export': 'exported the audit log',
   'certificate.install': 'installed a certificate',

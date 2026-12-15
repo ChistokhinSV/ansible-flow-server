@@ -113,7 +113,7 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
     [approval gates](approvals.md) automatically. The pages say "shows what would change", never
     "changes nothing".
   - **Real** applies changes on target hosts and pauses at approval gates for human sign-off.
-- **The fields**: a configuration with a [launch form](actions.md) that is on shows what the form
+- **The fields**: a configuration with a [form](actions.md) that is on shows what the form
   asks first, with the form's labels, help, choices and host picker (hosts and groups searched by
   name, the group and the number of hosts the form allows). An asked host list starts as the form
   has it, not with the configuration's start value.
@@ -122,7 +122,7 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
   - Without it (an operator), the other inputs run with the configuration's values, and the
     server refuses a launch that changes one, picks a value outside the choices or a host outside
     the form's group or count: through the API too.
-  - Without a launch form every input is shown. A host list is picked from the inventory's hosts
+  - Without an operation's form every input is shown. A host list is picked from the inventory's hosts
     and groups; **Type a pattern for … instead** gives the text field back (`edge:!sw-edge-01`),
     and it stays a text field when the inventory finds its hosts only as it runs or its names
     cannot be read.
@@ -137,14 +137,14 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
   container. Under the groups the form says when a kept answer was read; **Read the inventory
   again** reads it now, for a host a dynamic source has just got. A new commit is always read.
 - Press **Launch check run** or **Launch real run** (`Ctrl+Enter` / `Cmd+Enter` from any field).
-  Every question before a real run (here, **Run again ▾**, an action's **Run**) starts on **Cancel**,
+  Every question before a real run (here, **Run again ▾**, a published operation's **Run**) starts on **Cancel**,
   so a stray Enter does not start a real change. Use
   **Keep as start values** (`rw`) to save non-secret form edits back to the configuration. Launching
   another branch or commit than the configuration's requires `rw`.
 - **A secret input** (an API token, a licence key) is typed hidden and is never a start value.
   With `rw`, **Store this value** under it keeps what you typed with the operation:
   encrypted with the server's key, never shown again, masked in the run's output. Launches,
-  [schedules](schedules.md) and [actions](actions.md) of the configuration then run without asking
+  [schedules](schedules.md) and the [published operation](actions.md) of the configuration then run without asking
   for it; a value typed at launch is used for that run only. **Replace the stored value** and
   **Forget the stored value** change it. The audit log names the input, never its value.
 
@@ -217,8 +217,8 @@ were shown. The MCP tool `run_status` says why a queued run waits
 - **One line per host**: once the run ended, **Details › Hosts** says what happened to each host in
   plain words (see [How each host went](#how-each-host-went)).
 - **After a check run that went well**: Details says what Check mode did not test, and offers
-  **Launch for real**, **Schedule** and **Make it an action** to who may do each (**Open the
-  action** when its operation is an action already). **Launch for real** says approvals
+  **Launch for real**, **Schedule** and **Publish it** to who may do each (**Open the published
+  operation** when its operation is published already). **Launch for real** says approvals
   are asked again only when the flow has one.
 - **Who launched it**: a run started from another one (**Run again ▾**, **Launch for real**) is the
   launch of whoever pressed it, even when the first run came from a schedule: only runs a schedule

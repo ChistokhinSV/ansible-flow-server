@@ -249,7 +249,7 @@ for (const [name, config] of databases) {
       expect(await pages('dana', 'access')).toContain('Access · Network /w/net/-/access');
       expect(await pages('rita', 'workers')).not.toContain('Workers /admin/workers');
       expect(await pages('dana', 'workers')).toContain('Workers /admin/workers');
-      expect(await pages('dana', 'actions')).toContain('Actions /operations');
+      expect(await pages('dana', 'actions')).toContain('Operations /operations');
     });
 
     it('a grant on one flow finds that flow and its runs, not the flow beside it', async () => {

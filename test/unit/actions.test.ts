@@ -99,7 +99,7 @@ describe('host lists of an action (AFS-207)', () => {
       'Switch takes one host; core is a group of 1',
     );
     expect(hostProblem({ ...one, max: 2 }, 'edge', inventory)?.message).toMatch(
-      /^Switch: edge is 4 hosts \(sw-edge-01, .*\): this action takes at most 2 hosts/,
+      /^Switch: edge is 4 hosts \(sw-edge-01, .*\): this operation takes at most 2 hosts/,
     );
     expect(hostProblem({ ...one, max: 2 }, 'sw-edge-01, core', inventory)).toBeUndefined();
     expect(hostProblem(one, 'sw-edge-*', inventory)?.message).toMatch(/not a pattern/);
@@ -116,7 +116,7 @@ describe('host lists of an action (AFS-207)', () => {
       )?.message,
     ).toBe('Switch: c5-other is not a host or group of the inventory');
     expect(hostProblem(one, 'sw-edge-01,sw-edge-02', inventory)?.message).toBe(
-      'Switch: sw-edge-01,sw-edge-02 is 2 hosts: this action takes one host. Pick one.',
+      'Switch: sw-edge-01,sw-edge-02 is 2 hosts: this operation takes one host. Pick one.',
     );
     // A dynamic inventory finds its hosts when it runs: an unknown name may be one.
     expect(
@@ -567,7 +567,7 @@ for (const [name, config] of databases) {
       });
       expect(notAsked.status).toBe(403);
       expect(notAsked.body).toMatchObject({ field: 'retries' });
-      expect(notAsked.body.message).toMatch(/not asked by this configuration's launch form/);
+      expect(notAsked.body.message).toMatch(/not asked by this operation's form/);
       const outside = await call('otto', 'POST', launch, {
         mode: 'check',
         inputs: { devices: 'sw-core-01' },
@@ -625,7 +625,7 @@ for (const [name, config] of databases) {
         'Read a few facts',
         'Say hello',
       ]);
-      expect((mine.body.ask as string[])[0]).toMatch(/wanda \(who set up this action\)/);
+      expect((mine.body.ask as string[])[0]).toMatch(/wanda \(who published this operation\)/);
       // AFS-176: not shared with another who may only run it; the full run page for who may
       // see the run.
       expect((await call('gail', 'GET', `/api/v1/operations/published/runs/${run}`)).status).toBe(
@@ -819,7 +819,7 @@ for (const [name, config] of databases) {
       expect(off.body.message).toMatch(/is switched off for now.*ask wanda/);
       expect(
         (await call('nobody', 'GET', `/api/v1/operations/published/${edge}`)).body.message,
-      ).toBe('No such action');
+      ).toBe('No such published operation');
       // AFS-260: it stays on its runner's Actions, said to be off, with whom to ask.
       const cards = (await call('mia', 'GET', '/api/v1/operations/published')).body as unknown as {
         id: string;

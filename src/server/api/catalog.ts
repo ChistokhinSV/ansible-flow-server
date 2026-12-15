@@ -31,7 +31,7 @@ export type Who =
   | 'manage on the workspace'
   // AFS-175: an action's grant, operator on its flow, or an administrator; the route checks it
   // (ADR-0036: the access levels do not know action grants).
-  | 'may run the action'
+  | 'may run the published operation'
   // AFS-328 (ADR-0041 §0): a worker's own token (`afsw_`), which reaches only the worker routes;
   // and a registration token (`afsr_`) in the body, spent once.
   | 'worker'
@@ -258,7 +258,10 @@ export const ROUTES: Record<string, RouteDoc> = {
     'People',
     'administrators',
     'server',
-  )('AFS-207: the actions a group lets its members run, in every workspace', list('ActionGrant')),
+  )(
+    'AFS-207: the published operations a group lets its members run, in every workspace',
+    list('ActionGrant'),
+  ),
 
   'GET /api/v1/workspaces': S('Workspaces', 'signed in', 'server')('Workspaces', list('Workspace')),
   'POST /api/v1/workspaces': S(
@@ -828,7 +831,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     C,
   )(
-    "Change an operation. `storedInputs` (AFS-400): secret inputs of the flow to store, by name; write-only, sealed with the server's key, used by every launch that gives no value of its own (schedules and actions too) and masked in the run; null or an empty text forgets one. The launch form marks such an input `stored`. 400 for an input that is not secret",
+    "Change an operation. `storedInputs` (AFS-400): secret inputs of the flow to store, by name; write-only, sealed with the server's key, used by every launch that gives no value of its own (schedules and published operations too) and masked in the run; null or an empty text forgets one. The launch form marks such an input `stored`. 400 for an input that is not secret",
     one('LaunchConfig'),
   ),
   'DELETE /api/v1/operations/:id': S(
@@ -869,121 +872,124 @@ export const ROUTES: Record<string, RouteDoc> = {
   )('Launch: the run goes in the queue', one('Run', 201)),
 
   'GET /api/v1/operations/published': S(
-    'Actions',
+    'Published operations',
     'signed in',
     'self',
   )(
-    'The actions you may run (title, sentence, workspace), each with your newest run of it',
+    'The published operations you may run (title, sentence, workspace), each with your newest run of it',
     list('ActionCard'),
   ),
   'GET /api/v1/operations/published/:id': S(
-    'Actions',
-    'may run the action',
+    'Published operations',
+    'may run the published operation',
     C,
   )(
-    "An action's form: only the inputs it asks (label, help, choices), what will happen in words, whom to ask",
+    "A published operation's form: only the inputs it asks (label, help, choices), what will happen in words, whom to ask",
     one('ActionForm'),
   ),
   'GET /api/v1/operations/published/:id/link': S(
-    'Actions',
-    'may run the action',
+    'Published operations',
+    'may run the published operation',
     C,
   )(
-    'AFS-176: what a link to an action gives (its query: values by input name, `_reply` where the result goes back): the form, the values, what is missing or not right, and whether it is ready to confirm. Nothing runs',
+    'AFS-176: what a link to a published operation gives (its query: values by input name, `_reply` where the result goes back): the form, the values, what is missing or not right, and whether it is ready to confirm. Nothing runs',
     json(ANSWERS.actionLink),
   ),
   'GET /api/v1/operations/published/:id/hosts': S(
-    'Actions',
-    'may run the action',
+    'Published operations',
+    'may run the published operation',
     C,
   )(
-    "The inventory's hosts and groups by name, for a host list the action asks",
+    "The inventory's hosts and groups by name, for a host list the published operation asks",
     json(ANSWERS.actionHosts),
   ),
   'POST /api/v1/operations/published/:id/run': S(
-    'Actions',
-    'may run the action',
+    'Published operations',
+    'may run the published operation',
     C,
   )(
-    'Run an action with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the action says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only',
+    'Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only',
     json(ANSWERS.actionRunStarted, 201),
   ),
   'GET /api/v1/operations/published/runs/:id': S(
-    'Actions',
-    'may run the action',
+    'Published operations',
+    'may run the published operation',
     R,
   )(
-    'How a run of an action goes, in words: steps done of N, who an approval waits for, done or failed and why, whom to ask',
+    'How a run of a published operation goes, in words: steps done of N, who an approval waits for, done or failed and why, whom to ask',
     one('ActionProgress'),
   ),
   'GET /api/v1/operations/published/runs/:id/events': S(
-    'Actions',
-    'may run the action',
+    'Published operations',
+    'may run the published operation',
     R,
   )(
     'The same, live, as server-sent events: progress, end',
-    EVENTS('progress: the run of the action as it goes'),
+    EVENTS('progress: the run of the published operation as it goes'),
   ),
   'GET /api/v1/operations/:id/publication': S(
-    'Actions',
+    'Published operations',
     'signed in',
     C,
   )(
-    "An operation's action (null when it is none), and who may run it",
+    "An operation's publication (null when it is not published), and who may run it",
     json(ANSWERS.actionSettings),
   ),
   'PUT /api/v1/operations/:id/publication': S(
-    'Actions',
+    'Published operations',
     'administrators',
     C,
   )(
-    'Make an operation an action, or change it: title, sentence, the inputs it asks, mode, confirm, on or off',
+    'Publish an operation, or change its publication: title, sentence, the inputs it asks, mode, confirm, on or off',
     one('Action'),
   ),
   'DELETE /api/v1/operations/:id/publication': S(
-    'Actions',
+    'Published operations',
     'administrators',
     C,
-  )('Stop an operation being an action (its grants go too)', EMPTY),
+  )('Unpublish an operation (its run grants go too)', EMPTY),
   'POST /api/v1/operations/:id/publication/grants': S(
-    'Actions',
-    'administrators',
-    C,
-  )('Let a user or group run the action (nothing else of the workspace)', one('ActionGrant', 201)),
-  'DELETE /api/v1/operations/:id/publication/grants/:grant': S(
-    'Actions',
-    'administrators',
-    C,
-  )('Take back who may run the action', EMPTY),
-  'GET /api/v1/operations/:id/publication/tokens': S(
-    'Actions',
-    'administrators',
-    C,
-  )("An action's signed links, by name (never the tokens)", list('ActionToken')),
-  'POST /api/v1/operations/:id/publication/tokens': S(
-    'Actions',
+    'Published operations',
     'administrators',
     C,
   )(
-    'Make a signed link for a system with no person (a Zabbix action, a NetBox webhook): a token that runs this action only, as you, shown this once. In a session only',
+    'Let a user or group run the published operation (nothing else of the workspace)',
+    one('ActionGrant', 201),
+  ),
+  'DELETE /api/v1/operations/:id/publication/grants/:grant': S(
+    'Published operations',
+    'administrators',
+    C,
+  )('Take back who may run the published operation', EMPTY),
+  'GET /api/v1/operations/:id/publication/tokens': S(
+    'Published operations',
+    'administrators',
+    C,
+  )("A published operation's signed links, by name (never the tokens)", list('ActionToken')),
+  'POST /api/v1/operations/:id/publication/tokens': S(
+    'Published operations',
+    'administrators',
+    C,
+  )(
+    'Make a signed link for a system with no person (a Zabbix action, a NetBox webhook): a token that runs this published operation only, as you, shown this once. In a session only',
     json(ANSWERS.newActionToken, 201),
   ),
   'DELETE /api/v1/operations/:id/publication/tokens/:token': S(
-    'Actions',
+    'Published operations',
     'administrators',
     C,
   )('Revoke a signed link: it stops at once', EMPTY),
   'GET /api/v1/workspaces/:id/operation-grants': S(
-    'Actions',
+    'Published operations',
     'administrators',
     W,
-  )("Who may run the workspace's actions", list('ActionGrant')),
+  )("Who may run the workspace's published operations", list('ActionGrant')),
   'GET /api/v1/workspaces/:id/published-operations': S(
-    'Actions',
+    'Published operations',
     'administrators',
     W,
   )(
-    'Every action of the workspace, on or off, with who may run it through a grant (operators of its flow and administrators may too)',
+    'Every published operation of the workspace, on or off, with who may run it through a grant (operators of its flow and administrators may too)',
     json({ type: 'array', items: ANSWERS.workspaceAction }),
   ),
 

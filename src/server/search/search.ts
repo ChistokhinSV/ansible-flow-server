@@ -185,7 +185,7 @@ export async function search(
       {
         kind: 'action',
         title: a.title,
-        detail: `${a.place.workspaceName} · ${a.mode === 'real' ? 'action, for real' : 'action, a check'}`,
+        detail: `${a.place.workspaceName} · ${a.mode === 'real' ? 'published operation, for real' : 'published operation, a check'}`,
         to: `/operations/${enc(a.id)}`,
       },
       score(q, [a.title, a.summary]),

@@ -236,9 +236,9 @@ export function checkSettings(
   const title = text(input.title, 'title', 100);
   const summary = text(input.summary, 'summary', 300);
   if (input.mode !== 'check' && input.mode !== 'real')
-    throw invalid('An action runs in check or real mode', 'mode');
+    throw invalid('A published operation runs in check or real mode', 'mode');
   if (!Array.isArray(input.asked) || input.asked.length > 20)
-    throw invalid('An action asks at most 20 inputs', 'asked');
+    throw invalid('A published operation asks at most 20 inputs', 'asked');
   const byName = new Map(fields.map((f) => [f.name, f]));
   const seen = new Set<string>();
   const asked: ActionInput[] = input.asked.map((a) => {
@@ -246,7 +246,7 @@ export function checkSettings(
     if (!field) throw invalid(`The flow has no input ${String(a.name).slice(0, 60)}`, 'asked');
     if (field.secret)
       throw invalid(
-        `${a.name} looks like a secret: an action does not ask for it. Use a credential`,
+        `${a.name} looks like a secret: a published operation does not ask for it. Use a credential`,
         'asked',
       );
     if (seen.has(a.name)) throw invalid(`${a.name} is asked twice`, 'asked');
@@ -675,7 +675,7 @@ export async function grantAction(
     .where('principal_type', '=', type)
     .where('principal_id', '=', principal.id)
     .executeTakeFirst();
-  if (same) throw new ActionError('taken', 'They may run this action already');
+  if (same) throw new ActionError('taken', 'They may run this operation already');
   const id = randomUUID();
   await db
     .insertInto('launch_grant')
@@ -813,7 +813,7 @@ export function fillAction(
     if (!byName.has(name))
       return {
         field: name,
-        error: `This action does not ask for ${name.slice(0, 60)}: it runs with its own value`,
+        error: `This operation does not ask for ${name.slice(0, 60)}: it runs with its own value`,
       };
   const texts: Record<string, string> = {};
   const missing: string[] = [];
@@ -934,7 +934,7 @@ export function hostProblem(
   const listed = names(text).length === count;
   const shown = listed ? '' : all.slice(0, 4).join(', ') + (all.length > 4 ? ', …' : '');
   return at(
-    `${text.trim().slice(0, 60)} is ${hostWords(count)}${shown ? ` (${shown})` : ''}: this action takes ${field.max === 1 ? 'one host. Pick one.' : `at most ${field.max} hosts.`}`,
+    `${text.trim().slice(0, 60)} is ${hostWords(count)}${shown ? ` (${shown})` : ''}: this operation takes ${field.max === 1 ? 'one host. Pick one.' : `at most ${field.max} hosts.`}`,
   );
 }
 
@@ -1010,7 +1010,9 @@ export async function createActionToken(
     .where('config_id', '=', config)
     .executeTakeFirstOrThrow();
   if (Number(count.n) >= ACTION_TOKEN_LIMIT)
-    throw invalid(`An action has at most ${ACTION_TOKEN_LIMIT} signed links: revoke one first`);
+    throw invalid(
+      `A published operation has at most ${ACTION_TOKEN_LIMIT} signed links: revoke one first`,
+    );
   const token = `${ACTION_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
   const row: TokenRow = {
     id: randomUUID(),

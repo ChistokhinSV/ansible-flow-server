@@ -25,7 +25,7 @@ change a stored secret, send the whole secret again). Each secret field can be *
 | `registry`          | `host`, `username`   | `password`                 | Pulling execution environment images from private registries, and pushing built environments to one             |
 | `git_token`         | `username`           | `token`                    | Reading and pushing to private HTTPS Git repositories                                                           |
 | `awx`               | `url`                | `token`                    | [Importing AWX templates](import-playbooks.md#import-from-awx-or-automation-controller) (never exposed to runs) |
-| `netbox` / `zabbix` | `address`            | `token`                    | Posting [action](actions.md) results back to NetBox or Zabbix                                                   |
+| `netbox` / `zabbix` | `address`            | `token`                    | Posting [published operation](actions.md) results back to NetBox or Zabbix                                      |
 
 ## SSH keys and host keys
 

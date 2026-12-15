@@ -498,7 +498,7 @@ function InputField({
       : '',
     field.secret
       ? field.stored
-        ? 'Secret: a value is stored with this operation, so launches, schedules and actions need not give it. What you type here is for this run only.'
+        ? 'Secret: a value is stored with this operation, so launches, schedules and published operations need not give it. What you type here is for this run only.'
         : onForget
           ? 'Secret: typed hidden. Store this value keeps it with the operation, never to be shown again.'
           : 'Secret: typed hidden, never kept.'
@@ -1128,7 +1128,7 @@ async function deleteQuestion(config: LaunchConfig): Promise<string> {
       g.principal.type === 'group' ? `group ${g.principal.name}` : g.principal.name,
     );
     parts.push(
-      `It is the action "${info.action.title}": the action ends${who.length ? ` and ${who.join(', ')} can no longer run it` : ''}.`,
+      `It is published as "${info.action.title}": the published operation ends${who.length ? ` and ${who.join(', ')} can no longer run it` : ''}.`,
     );
   }
   const going = runs.filter((r) => ['queued', 'running', 'waiting'].includes(r.state));
@@ -1764,7 +1764,7 @@ export function LaunchConfigPage({
   const forget = async (name: string) => {
     if (
       !(await ask(
-        `Forget the stored value of ${name}? Launches, schedules and actions will need it given.`,
+        `Forget the stored value of ${name}? Launches, schedules and published operations will need it given.`,
         { yes: 'Forget', danger: true },
       ))
     )
@@ -1986,7 +1986,7 @@ export function LaunchConfigPage({
                         onClick={() => setAllInputs(!allInputs)}
                       >
                         {allInputs
-                          ? 'Only what the launch form asks'
+                          ? "Only what the operation's form asks"
                           : `All inputs (${rest.length} more)`}
                       </button>
                     )}

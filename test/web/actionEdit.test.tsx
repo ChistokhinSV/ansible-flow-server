@@ -134,7 +134,7 @@ describe("an action's launch form", () => {
     ])
       routes[`GET /operations/published/c1/link?${q}`] = () => ({ body: linkAnswer(q) });
     section();
-    expect(await screen.findByRole('heading', { name: 'Launch form' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: "Operation's form" })).toBeTruthy();
     // AFS-201: Values, every input: what it asks, then what it runs with, changed in place.
     const values = (await screen.findByRole('heading', { name: 'Values' })).closest(
       'section',
@@ -148,7 +148,7 @@ describe("an action's launch form", () => {
     expect(values.textContent).toContain('Choices: sw-edge-01, sw-edge-02');
     // AFS-312: a host list starts with the action's own start hosts, never the configuration's.
     expect(values.querySelector('[data-start-value="devices"]')?.textContent).toBe(
-      "The form starts with no host picked: who runs it picks. The operation's start value (sw-core-09) is not used for a host list. To start with hosts picked, give them under Launch form.",
+      "The form starts with no host picked: who runs it picks. The operation's start value (sw-core-09) is not used for a host list. To start with hosts picked, give them under Operation's form.",
     );
     expect(values.querySelector('[data-start-value="reason"]')).toBeNull();
     expect(
@@ -204,7 +204,7 @@ describe("an action's launch form", () => {
     await vi.waitFor(() =>
       expect(patched).toEqual([{ inputs: { wait_s: '45', devices: 'sw-core-09' } }]),
     );
-    expect(await screen.findByText(/Saved: the action and its operation/)).toBeTruthy();
+    expect(await screen.findByText(/Saved: the operation and its form/)).toBeTruthy();
     // A value refused is said at its field.
     routes['PATCH /operations/c1'] = () => ({
       status: 400,
@@ -259,11 +259,11 @@ describe("an action's launch form", () => {
     section();
     expect(
       await screen.findByText(
-        /Changing the launch form needs read and write on the workspace Network/,
+        /Changing the operation's form needs read and write on the workspace Network/,
       ),
     ).toBeTruthy();
-    await screen.findByRole('heading', { name: 'Launch form' });
-    expect(screen.queryByRole('button', { name: 'Change the action' })).toBeNull();
+    await screen.findByRole('heading', { name: "Operation's form" });
+    expect(screen.queryByRole('button', { name: 'Change the form' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Who may run it' })).toBeNull();
   });
 
@@ -274,17 +274,19 @@ describe("an action's launch form", () => {
     };
     window.history.replaceState(null, '', '/operations/c1/edit');
     render(<App />);
-    expect(await screen.findByText(/No such action, or it is not yours to see/)).toBeTruthy();
+    expect(
+      await screen.findByText(/No such published operation, or it is not yours to see/),
+    ).toBeTruthy();
   });
 
   it('an empty sentence is said by the field\'s label, not "Summary"', async () => {
     routes = pageRoutes(true);
     section();
-    fireEvent.click(await screen.findByRole('button', { name: 'Change the action' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the form' }));
     fireEvent.change(screen.getByRole('textbox', { name: /What it does/ }), {
       target: { value: '  ' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save the action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save the form' }));
     expect(await screen.findByText(/What it does is needed/)).toBeTruthy();
     expect(asked.some((a) => a.key === 'PUT /operations/c1/publication')).toBe(false);
   });
@@ -313,16 +315,16 @@ describe("an action's launch form", () => {
         <LaunchFormSection config="c1" />
       </>,
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Change the action' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the form' }));
     fireEvent.change(screen.getByRole('textbox', { name: /Title/ }), {
       target: { value: 'Restart one switch' },
     });
     fireEvent.click(screen.getByRole('link', { name: 'Elsewhere' }));
     expect(questions).toEqual(['Leave this page? What you typed is not saved.']);
     expect(window.location.pathname).toBe(SETTINGS);
-    fireEvent.click(screen.getByRole('button', { name: 'Save the action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save the form' }));
     expect(await screen.findByText('Restart one switch')).toBeTruthy();
-    expect(screen.getByText('The action is changed.')).toBeTruthy();
+    expect(screen.getByText('The published operation is changed.')).toBeTruthy();
   });
 
   it('AFS-254: a group and choices are not both kept in silence; the summary says the choices', async () => {
@@ -334,7 +336,7 @@ describe("an action's launch form", () => {
         'Switch: any number of hosts from sw-edge-01, sw-edge-02, starts empty',
       ),
     ).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: 'Change the action' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the form' }));
     const choices = screen.getAllByRole('textbox', { name: /Choices/ })[0] as HTMLElement;
     fireEvent.change(choices, { target: { value: '' } });
     fireEvent.change(screen.getByRole('combobox', { name: /Only hosts of group/ }), {
@@ -343,7 +345,7 @@ describe("an action's launch form", () => {
     fireEvent.change(choices, { target: { value: 'sw-edge-01' } });
     // The group stays in sight, and Save says they do not go together.
     expect(screen.getByRole('combobox', { name: /Only hosts of group/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Save the action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save the form' }));
     expect(
       await screen.findByText(/Switch: give Choices or Only hosts of group, not both/),
     ).toBeTruthy();
@@ -358,8 +360,10 @@ describe("an operation's Settings", () => {
       'GET /operations/c1/publication': () => ({ body: { action: null, place, mayManage: true } }),
     };
     section();
-    expect(await screen.findByRole('button', { name: 'Make it an action' })).toBeTruthy();
-    expect(screen.getByText(/Not an action\. With a launch form it is one/)).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Publish it' })).toBeTruthy();
+    expect(
+      screen.getByText(/Not published\. Publish it and the people you choose run it/),
+    ).toBeTruthy();
   });
 
   it('say nothing of a launch form to who may not make one', async () => {
@@ -411,10 +415,10 @@ describe('a runner', () => {
       target: { value: 'CHG 1042 & more' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Copy a link with these values' }));
-    expect(await screen.findByText(/Copied: the link opens this action/)).toBeTruthy();
+    expect(await screen.findByText(/Copied: the link opens this operation/)).toBeTruthy();
     expect(copied).toEqual([`${window.location.origin}/a/c1?reason=CHG+1042+%26+more`]);
     // Who may change it finds its page from the form.
-    expect(screen.getByRole('link', { name: 'Change this action' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: 'Change this operation' }).getAttribute('href')).toBe(
       '/operations/c1/edit',
     );
   });

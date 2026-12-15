@@ -199,7 +199,7 @@ describe('People and groups', () => {
       // AFS-152: levels in words; a flow by its title when its project's list has one.
       'upgrade: Edit in core',
       // AFS-232: an operator of the workspace may run every action of it.
-      'every action of the workspace',
+      'every published operation of the workspace',
       'yes',
       'their own grant, group netops',
     ]);

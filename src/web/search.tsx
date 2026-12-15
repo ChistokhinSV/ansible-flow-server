@@ -15,7 +15,7 @@ const KIND_LABEL: Record<string, string> = {
   project: 'project',
   flow: 'flow',
   'launch-config': 'operation',
-  action: 'action',
+  action: 'published operation',
   run: 'run',
   environment: 'environment',
   user: 'person',

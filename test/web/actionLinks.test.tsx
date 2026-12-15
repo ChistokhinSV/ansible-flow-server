@@ -20,7 +20,7 @@ const form = {
     { name: 'ip', label: 'Address', type: 'string', required: true, text: '' },
   ],
   happens: ['It runs as a check: it shows what would change.'],
-  ask: ['Wanda Rossi (who set up this action)'],
+  ask: ['Wanda Rossi (who published this operation)'],
   replies: 'netbox',
 };
 const link = (extra: object = {}) => ({
@@ -264,9 +264,11 @@ describe('a link to an action', () => {
     };
     window.history.replaceState(null, '', `/a/c1${QUERY}`);
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'This action cannot be run' })).toBeTruthy();
+    expect(
+      await screen.findByRole('heading', { name: 'This operation cannot be run' }),
+    ).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toMatch(/switched off.*Wanda Rossi/);
-    expect(screen.getByRole('link', { name: 'Back to actions' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: 'Back to operations' }).getAttribute('href')).toBe(
       '/operations',
     );
   });
@@ -417,7 +419,7 @@ describe('Copy link for NetBox and Zabbix', () => {
         workspace="net"
       />,
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Make it an action' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish it' }));
     const ask = screen.getByRole('checkbox', { name: /Ask for/ }) as HTMLInputElement;
     if (!ask.checked) fireEvent.click(ask);
     const field = await screen.findByRole('combobox', { name: /Only hosts of group/ });

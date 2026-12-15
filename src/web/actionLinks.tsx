@@ -92,9 +92,9 @@ export function ActionLinkPage({ id }: { id: string }) {
           </p>
           <div className="actions">
             <Link to={actionAddress(id)} className="button">
-              Open the action's form
+              Open the operation's form
             </Link>
-            <Link to="/operations">All actions</Link>
+            <Link to="/operations">All operations</Link>
           </div>
           {/* AFS-309: nobody else to ask (its owner opened it): no line with an empty name. */}
           {f.ask.length > 0 && (
@@ -127,9 +127,9 @@ export function ActionLinkPage({ id }: { id: string }) {
           <p className="notice info" role="status">
             {/* AFS-207: a wrong value is said as one, not as one missing. */}
             {l.problems.length
-              ? `The link gives ${l.problems.length === 1 ? 'a value' : 'values'} this action does not take: pick again below, then Run.`
+              ? `The link gives ${l.problems.length === 1 ? 'a value' : 'values'} this operation does not take: pick again below, then Run.`
               : l.missing.length && l.given.length
-                ? 'The link gives some of what this action needs: fill in the rest, then Run.'
+                ? 'The link gives some of what this operation needs: fill in the rest, then Run.'
                 : 'The link gives no values: fill in what it asks, then Run.'}
           </p>
         )}
@@ -152,12 +152,12 @@ export function ActionLinkPage({ id }: { id: string }) {
   return (
     <>
       {head}
-      <section className="panel action-form confirm-link" aria-label="Run this action">
+      <section className="panel action-form confirm-link" aria-label="Run this operation">
         <p className="lead" role="status" aria-live="polite">
           {f.runOnOpen
             ? busy
               ? 'Starting it now…'
-              : 'This action runs as its link opens.'
+              : 'This operation runs as its link opens.'
             : 'The link gives everything it needs. Check the values, then Run.'}
         </p>
         <dl className="facts">
@@ -302,7 +302,7 @@ export function linkTemplate(
         ...(Object.values(picks).some((v) => v.includes('{MANUALINPUT}'))
           ? {
               manualinput: 1,
-              manualinput_prompt: 'Value for the action',
+              manualinput_prompt: 'Value for the operation',
               manualinput_validator_type: 0,
               manualinput_validator: '.+',
             }
@@ -496,7 +496,7 @@ export function ActionLinks({
     <>
       <Fold summary="Links from NetBox and Zabbix">
         <p className="muted small">
-          Opens this action with values from the NetBox or Zabbix object.{' '}
+          Opens this operation with values from the NetBox or Zabbix object.{' '}
           <a
             href="/help/guide/actions.md#links-from-netbox-and-zabbix"
             target="_blank"
@@ -654,7 +654,8 @@ function SignedLinks({
       onToggle={setOpen}
     >
       <p className="muted small">
-        Bearer token for automated callers (Zabbix actions, webhooks): runs only this action as you.
+        Bearer token for automated callers (Zabbix actions, webhooks): runs only this operation as
+        you.
       </p>
       {made && (
         <div className="notice ok" role="status">

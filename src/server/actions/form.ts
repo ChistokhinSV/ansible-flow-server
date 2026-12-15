@@ -159,7 +159,7 @@ export async function heldToForm(
           body: {
             error: 'forbidden',
             field: name,
-            message: `${name.slice(0, 60)} is not asked by this configuration's launch form: changing it needs read and write on the flow`,
+            message: `${name.slice(0, 60)} is not asked by this operation's form: changing it needs read and write on the flow`,
           },
         },
       };

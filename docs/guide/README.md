@@ -29,7 +29,7 @@ Start with the tasks you use every day:
 | [Execution environments](environments.md)                  | Container images for runs, built from Ansible collections or pulled from a registry          |
 | [Credentials](credentials.md)                              | SSH keys, passwords, vault passwords and tokens, encrypted with the master key               |
 | [Approvals](approvals.md)                                  | Approval gates that pause real runs until an allowed approver decides                        |
-| [Actions](actions.md)                                      | Short self-service forms and NetBox or Zabbix links for running approved tasks without flows |
+| [Published operations](actions.md)                         | Short self-service forms and NetBox or Zabbix links for running approved tasks without flows |
 | [Schedules](schedules.md)                                  | Cron and one-time scheduled launches with time zones                                         |
 | [Inbox and navigation](inbox-and-navigation.md)            | Home inbox, cross-workspace lists, search (`/` or `Ctrl+K`), shortcuts and themes            |
 

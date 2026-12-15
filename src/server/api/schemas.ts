@@ -194,7 +194,7 @@ const REACH = {
     obj(
       { config: str, title: str, projectKey: str, through: str },
       {},
-      'An action an action grant lets them run',
+      'A published operation a run grant lets them run',
     ),
   ),
   through: { ...strings, description: 'Whose grants gave it: user:dana, group:netops' },
@@ -789,7 +789,7 @@ export const SCHEMAS = {
                 asRunner: {
                   ...bool,
                   description:
-                    "You reach it only as an action's runner: it opens as the action's progress",
+                    "You reach it only as a published operation's runner: it opens as its progress",
                 },
               },
             ),
@@ -1079,7 +1079,7 @@ export const SCHEMAS = {
       },
       owner: obj({ login: str, name: str }),
     },
-    'An action: an operation offered in plain words to the people who may run it',
+    'A published operation: an operation offered in plain words to the people who may run it',
   ),
   ActionCard: obj(
     {
@@ -1096,7 +1096,7 @@ export const SCHEMAS = {
       ),
       off: str,
     },
-    'An action on the Actions page',
+    'A published operation on the Operations page',
   ),
   ActionForm: obj(
     {
@@ -1121,7 +1121,7 @@ export const SCHEMAS = {
       runOnOpen: bool,
       replies: of('netbox', 'zabbix'),
     },
-    "An action's form: the inputs it asks, and what will happen",
+    "A published operation's form: the inputs it asks, and what will happen",
   ),
   ActionGrant: obj(
     {
@@ -1137,7 +1137,7 @@ export const SCHEMAS = {
         { workspaceKey: str },
       ),
     },
-    'Someone who may run an action: a person or a group',
+    'Someone who may run a published operation: a person or a group',
   ),
   ActionToken: BASES.ActionToken,
   ActionProgress: obj(
@@ -1176,7 +1176,7 @@ export const SCHEMAS = {
       hosts: listOf(HOST_OUTCOME),
       hostsMore: int,
     },
-    'How a run of an action goes, in words',
+    'How a run of a published operation goes, in words',
   ),
   // AFS-328 (ADR-0041 §1): a worker, as administrators see it; never its token.
   Worker: obj(
@@ -1874,7 +1874,7 @@ export const ANSWERS = {
       replyNote: str,
       counts: { type: 'object', additionalProperties: int },
     },
-    'What a link to an action gives',
+    'What a link to a published operation gives',
   ),
   actionHosts: obj(
     { hosts: strings, groups: strings },
@@ -1884,7 +1884,7 @@ export const ANSWERS = {
       sizes: { type: 'object', additionalProperties: int },
       why: str,
     },
-    'The inventory names a host list of an action offers',
+    'The inventory names a host list of a published operation offers',
   ),
   actionRunStarted: obj(
     {
@@ -1894,7 +1894,7 @@ export const ANSWERS = {
       progress: { ...str, description: "The run's progress page" },
     },
     {},
-    'The run the action started',
+    'The run the published operation started',
   ),
   newActionToken: withFields(
     'ActionToken',
@@ -1918,7 +1918,7 @@ export const ANSWERS = {
         flowFile: str,
       }),
     },
-    "An operation's action: none (null) or its settings, and for who may change it, who may run it",
+    "An operation's publication: none (null) or its settings, and for who may change it, who may run it",
   ),
   workspaceAction: obj({
     config: str,
