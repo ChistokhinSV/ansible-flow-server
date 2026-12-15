@@ -180,6 +180,7 @@ for (const [name, config] of databases) {
         expect.arrayContaining([
           'flow_list',
           'flow_describe',
+          'environment_list',
           'run_launch',
           'run_status',
           'approval_list',

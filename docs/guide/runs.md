@@ -343,5 +343,9 @@ exposed on branches or pushed upstream) and runs it in **Check** mode only.
 **Check…** on a flow being edited in the pages does the same with the flow's draft, before it is
 saved ([Shared drafts](edit-flows.md#shared-drafts)): such a run is marked **draft**.
 
+A dev run can name the environment and the inventory it runs in, in place of the launch
+configuration's: an environment of the project's workspace, and an inventory file of the uploaded
+work. Runs of the branch always take the configuration's.
+
 The [API reference](/docs/api) lists every launch, run, SSE stream, step and relaunch call and who
 may make it (see also [REST API and agents](api-and-mcp.md)).

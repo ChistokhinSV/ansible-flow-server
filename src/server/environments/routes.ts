@@ -5,13 +5,17 @@
 //   GET|POST /api/v1/environments/:id/builds
 //   GET /api/v1/environments/:id/builds/:build/log
 //   GET /api/v1/environments/:id/execution-environment.yml
+//   GET /api/v1/environments/:id/catalog, /catalog/collections/:name (AFS-396)
+import { createReadStream } from 'node:fs';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { changedKeys } from '../audit/changes';
 import { administrator, signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { getWorkspace } from '../projects/store';
+import type { CatalogState } from '../runs/catalogs';
 import { EnvironmentError, type Environments } from './environments';
+import { environmentImage } from './image';
 import { serverDefault, setServerDefault } from './serverDefault';
 import type { EnvironmentInput } from './types';
 
@@ -58,7 +62,15 @@ const STATUS: Record<EnvironmentError['code'], number> = {
 
 export function registerEnvironments(
   app: FastifyInstance,
-  deps: { db: Kysely<Schema>; environments: Environments },
+  deps: {
+    db: Kysely<Schema>;
+    environments: Environments;
+    /** AFS-396: the module catalogs read from images, and the docs they were built from. */
+    catalog?: {
+      get(image?: string): CatalogState;
+      docs?(image: string): { name: string; version: string; path: string }[] | undefined;
+    };
+  },
 ): void {
   const { environments } = deps;
   const answering =
@@ -246,5 +258,69 @@ export function registerEnvironments(
         .header('content-disposition', 'attachment; filename="execution-environment.yml"')
         .send(await environments.builderFile(env.id));
     }),
+  );
+
+  /**
+   * AFS-396: the collections of the environment's image whose plugin docs the server has read, so
+   * a designer on another machine fills its pickers and checks from them without the image. The
+   * first call starts the reading (`loading`); it takes minutes for a large image.
+   */
+  const catalogOf = async (id: string) => {
+    const env = await environmentImage(deps.db, id);
+    if (!env.name) return undefined;
+    if (!env.image) return { state: 'error' as const, error: env.why ?? 'It has no image' };
+    if (!deps.catalog)
+      return { state: 'error' as const, error: 'This server reads no module catalogs' };
+    const state = deps.catalog.get(env.image);
+    if (state.state === 'error')
+      return { state: 'error' as const, image: env.image, error: state.error };
+    const docs = state.state === 'ready' ? deps.catalog.docs?.(env.image) : undefined;
+    return docs
+      ? { state: 'ready' as const, image: env.image, docs }
+      : { state: 'loading' as const, image: env.image };
+  };
+
+  app.get<P>(
+    '/api/v1/environments/:id/catalog',
+    { schema: { params: PARAMS } },
+    async (request, reply) => {
+      if (!signedIn(request, reply)) return reply;
+      const found = await catalogOf(request.params.id);
+      if (!found) return reply.code(404).send(NONE);
+      if (found.state !== 'ready') return found;
+      return {
+        state: found.state,
+        image: found.image,
+        collections: found.docs.map(({ name, version }) => ({ name, version })),
+      };
+    },
+  );
+
+  app.get<{ Params: { id: string; name: string } }>(
+    '/api/v1/environments/:id/catalog/collections/:name',
+    {
+      schema: {
+        params: {
+          type: 'object',
+          properties: { id, name: { type: 'string', pattern: '^[\\w.]{1,200}$' } },
+          required: ['id', 'name'],
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!signedIn(request, reply)) return reply;
+      const found = await catalogOf(request.params.id);
+      if (!found) return reply.code(404).send(NONE);
+      const doc =
+        found.state === 'ready'
+          ? found.docs.find((d) => d.name === request.params.name)
+          : undefined;
+      if (!doc)
+        return reply.code(404).send({
+          error: 'not_found',
+          message: 'No docs of that collection for this environment: read its catalog first',
+        });
+      return reply.type('application/json; charset=utf-8').send(createReadStream(doc.path));
+    },
   );
 }

@@ -93,6 +93,14 @@ export const SERVER_TOOLS: ServerTool[] = [
     inputSchema: object({}),
   },
   {
+    name: 'environment_list',
+    title: 'List execution environments',
+    description:
+      "A workspace's execution environments: the image runs get, whether another machine can pull it, and the collections and Python packages it holds",
+    readOnly: true,
+    inputSchema: object({ workspace: str('The workspace: its key or id') }, ['workspace']),
+  },
+  {
     name: 'launch_config_list',
     title: 'List launch configurations',
     description:
@@ -572,6 +580,31 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
             });
         }
         return json(out);
+      },
+      environment_list: async ({ workspace }) => {
+        const r = await get(
+          `/api/v1/workspaces/${encodeURIComponent(String(workspace))}/environments`,
+        );
+        if (r.status !== 200) return refused(r);
+        return json(
+          (r.json as Record<string, unknown>[]).map((e) => {
+            const spec = e.spec as { python?: string[] } | undefined;
+            const catalog = e.catalog as
+              | { ansibleCore?: string; collections?: Record<string, string> }
+              | undefined;
+            return {
+              id: e.id,
+              name: e.name,
+              kind: e.kind,
+              ...(e.description ? { description: e.description } : {}),
+              ...(e.current ? { image: e.current } : {}),
+              ...(e.pull ? { pull: e.pull } : {}),
+              ...(catalog?.ansibleCore ? { ansibleCore: catalog.ansibleCore } : {}),
+              ...(catalog?.collections ? { collections: catalog.collections } : {}),
+              ...(spec?.python?.length ? { python: spec.python } : {}),
+            };
+          }),
+        );
       },
       launch_config_list: async ({ project }) => {
         const id = await projectId(String(project));

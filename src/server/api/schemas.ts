@@ -501,6 +501,11 @@ export const SCHEMAS = {
       image: str,
       spec: open(obj({}, {}, 'What the image is built from')),
       current: str,
+      pull: obj(
+        {},
+        { image: str, why: str },
+        'AFS-396: the image as another machine pulls it, or why it cannot',
+      ),
       latest: ref('EnvironmentBuild'),
       catalog: obj({ ansibleCore: str, collections: textMap }),
       usedByConfigs: listOf(
@@ -2356,6 +2361,14 @@ export const ANSWERS = {
   ),
   collections: listOf(
     obj({ name: str, version: str }, { description: str, requiresAnsible: str }, 'A collection'),
+  ),
+  environmentCatalog: obj(
+    { state: of('ready', 'loading', 'error') },
+    { image: str, error: str, collections: listOf(obj({ name: str, version: str })) },
+    "The collections whose plugin docs were read from an environment's image",
+  ),
+  collectionDocs: open(
+    obj({}, {}, "A collection's plugin docs, as the designer's catalog reads them"),
   ),
   signInMethods: obj(
     { local: of('all', 'admins'), providers: listOf(obj({ key: str, name: str })) },

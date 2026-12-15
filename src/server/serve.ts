@@ -709,6 +709,7 @@ export async function startServer(
             ? executor.catalog(image)
             : { state: 'error', image: image ?? '', error: 'This server is still starting' },
         retry: (image) => executor?.retryCatalog(image),
+        docs: (image) => executor?.catalogDocs(image),
       },
       // AFS-67: the executor reads inventories with the engine it found. AFS-333: where the
       // configuration's runs would run: a remote worker of its targets reads it there.

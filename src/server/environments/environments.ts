@@ -286,6 +286,18 @@ export class Environments {
           ? undefined
           : (row.image ?? undefined)
         : (good?.pushed_image ?? good?.image ?? undefined);
+    const pull =
+      row.kind === 'image'
+        ? current
+          ? { image: current }
+          : { why: 'Its image could not be pulled on the server' }
+        : good?.pushed_image
+          ? { image: good.pushed_image }
+          : good
+            ? {
+                why: 'Its image was built on the server and is not pushed to a registry: set a registry on the environment',
+              }
+            : { why: 'It has no successful build yet' };
     return {
       id: row.id,
       workspace: row.workspace_id,
@@ -298,6 +310,7 @@ export class Environments {
       ...(row.registry ? { registry: row.registry } : {}),
       ...(row.registry_credential_id ? { registryCredential: row.registry_credential_id } : {}),
       ...(current ? { current } : {}),
+      pull,
       ...(latest ? { latest: this.buildOf(latest) } : {}),
       ...(good?.catalog_json ? { catalog: JSON.parse(good.catalog_json) as ImageCatalog } : {}),
       usedBy: Number(used?.n ?? 0),
