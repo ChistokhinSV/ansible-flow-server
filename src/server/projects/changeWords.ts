@@ -10,6 +10,9 @@ import type { FileChange } from './files';
 export function changeWords(c: FileChange, existed?: (path: string) => boolean): string {
   switch (c.op) {
     case 'write':
+      // AFS-389: the file that keeps an empty folder, in the words of what it is for.
+      if (c.path.endsWith('/.gitkeep') && !existed?.(c.path))
+        return `Keep the empty folder ${c.path.slice(0, -'/.gitkeep'.length)}`;
       // AFS-210: an upload over a file that is there says it replaces it.
       if (c.text === undefined)
         return existed?.(c.path) ? `Replace ${c.path} with an upload` : `Upload ${c.path}`;

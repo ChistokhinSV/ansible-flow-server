@@ -1194,6 +1194,14 @@ async function start(): Promise<void> {
             );
             return;
           }
+          case 'expandRole':
+            // AFS-390: asked without waiting for an answer: said, not dropped.
+            send({
+              type: 'notify',
+              level: 'info',
+              text: 'Edit the flow to expand a role into a subflow: this page only shows it.',
+            });
+            return;
           default:
             if ('reqId' in message && typeof message.reqId === 'number')
               send({

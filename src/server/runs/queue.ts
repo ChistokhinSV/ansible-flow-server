@@ -16,7 +16,9 @@ import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql } from 'kysely';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
+import { DRAFT_PREFIX } from '../launch/dev';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
+import { keepStoredInputs, openStoredInputs } from '../launch/storedInputs';
 import { serverMeta } from '../meta';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
@@ -120,6 +122,8 @@ export interface Run {
   hosts?: { total: number; failed: number };
   /** AFS-26: a dev run: a check run of someone's unpushed work. */
   dev?: true;
+  /** AFS-403: the dev run is of a flow's draft, checked in the pages before it was saved. */
+  draft?: true;
   /** AFS-34: the schedule that launched it. */
   schedule?: string;
   /** AFS-175: started through an action: the action's title then. */
@@ -548,6 +552,16 @@ export class RunQueue {
     readonly targeting: TargetingOptions = {},
   ) {}
 
+  /** AFS-400: a configuration's stored secret inputs, opened for a launch. Never log this. */
+  storedInputs(config: string): Promise<Record<string, string>> {
+    return openStoredInputs(this.db, this.key, config);
+  }
+
+  /** AFS-400: stores (or, with null, forgets) secret inputs of a configuration. */
+  keepStoredInputs(config: string, changes: Record<string, string | null>): Promise<void> {
+    return keepStoredInputs(this.db, this.key, config, changes);
+  }
+
   /** AFS-330: the targeting settings now, with their defaults. */
   private settings(): TargetSettings & { queueWaitMinutes: number } {
     const t = this.targeting;
@@ -889,6 +903,7 @@ export class RunQueue {
         ? { hosts: { total: row.host_count, failed: row.failed_count ?? 0 } }
         : {}),
       ...(row.dev_bundle ? { dev: true } : {}),
+      ...(row.dev_bundle?.startsWith(DRAFT_PREFIX) ? { draft: true } : {}),
       ...(row.schedule_id ? { schedule: row.schedule_id } : {}),
       ...(row.action_title ? { action: row.action_title } : {}),
       ...(row.ee_default === 1 ? { serverDefault: true as const } : {}),

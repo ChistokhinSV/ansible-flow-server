@@ -200,3 +200,238 @@ describe('save a subflow to the library', () => {
     );
   });
 });
+
+// AFS-394: a subflow whose steps run a role and a file of this repository (an expanded role, say):
+// saved with what it needs, the library gets them in the same commit and the steps are no drafts.
+describe('save a subflow with the roles and files it needs', () => {
+  const id = (n: number) => `01JQ3940000000000000000${String(n).padStart(3, '0')}`;
+  const wire = (n: number, from: number, to: number) =>
+    `- { id: ${id(n)}, from: { node: ${id(from)}, port: ok_hosts }, to: { node: ${id(to)}, port: in } }`;
+  const NEEDS = 'flows/banner/banner.flow.yaml';
+  const FLOW = [
+    'schema_version: 2',
+    'flow:',
+    `  id: ${id(1)}`,
+    '  key: banner',
+    '  name: Banner',
+    '  version: 1',
+    '  inputs:',
+    '    devices: { type: host_list, required: true, targets: true }',
+    'nodes:',
+    `- { id: ${id(2)}, key: start, type: start, title: Start }`,
+    `- id: ${id(3)}`,
+    '  key: set-banner',
+    '  type: subflow',
+    '  title: Set banner',
+    '  status: implemented',
+    '  subflow:',
+    '    nodes:',
+    `    - { id: ${id(4)}, key: backup, type: task, title: Backup, status: implemented, impl: { kind: role, ref: backup } }`,
+    `    - id: ${id(5)}`,
+    '      key: motd',
+    '      type: task',
+    '      title: Message of the day',
+    '      status: implemented',
+    '      impl:',
+    '        kind: module',
+    '        ref: ansible.builtin.copy',
+    '        params: { src: files/motd.txt, dest: /etc/motd }',
+    '    edges:',
+    `    ${wire(10, 4, 5)}`,
+    '    boundary:',
+    `      in: ${id(4)}`,
+    '      outputs:',
+    `        ok_hosts: [{ node: ${id(5)}, port: ok_hosts }]`,
+    `- { id: ${id(6)}, key: done, type: end, title: Done, outcome: success }`,
+    'edges:',
+    wire(11, 2, 3),
+    wire(12, 3, 6),
+    '',
+  ].join('\n');
+  let own: string;
+  const ask = (body: Record<string, unknown>) =>
+    call(omar, 'POST', `/api/v1/drafts/${own}/save-to-library`, {
+      library: 'platform/patterns',
+      node: id(3),
+      link: false,
+      ...body,
+    });
+
+  beforeAll(async () => {
+    const wrote = await call(omar, 'POST', `/api/v1/projects/${edge.id}/files`, {
+      message: 'Banner flow with its role',
+      changes: [
+        { op: 'write', path: NEEDS, text: FLOW },
+        { op: 'write', path: 'roles/backup/tasks/main.yml', text: '- ansible.builtin.ping:\n' },
+        {
+          op: 'write',
+          path: 'roles/backup/templates/note.j2',
+          text: 'by {{ inventory_hostname }}\n',
+        },
+        { op: 'write', path: 'files/motd.txt', text: 'Maintained by the network team\n' },
+      ],
+    });
+    expect(wrote.statusCode, wrote.body).toBe(201);
+    const opened = await call(omar, 'POST', `/api/v1/projects/${edge.id}/drafts?path=${NEEDS}`);
+    expect(opened.statusCode, opened.body).toBeLessThan(300);
+    own = opened.json().id;
+  });
+
+  it('the preview says what a copy takes; a save without it leaves the steps drafts', async () => {
+    const preview = (await ask({ preview: true })).json();
+    expect(preview.needs).toEqual([
+      expect.objectContaining({
+        step: 'backup',
+        kind: 'role',
+        path: 'backup',
+        missing: true,
+        files: 2,
+      }),
+      expect.objectContaining({
+        step: 'motd',
+        kind: 'file',
+        path: 'files/motd.txt',
+        missing: true,
+        files: 1,
+      }),
+    ]);
+    expect(preview.copy).toMatchObject({ files: 3 });
+    const plain = await ask({ key: 'banner-plain' });
+    expect(plain.statusCode).toBe(201);
+    expect(plain.json().library.copied).toBeUndefined();
+    const commit = plain.json().library.commit;
+    expect(await git.files(library.id, commit)).not.toContain('files/motd.txt');
+    const text = (
+      await git.read(library.id, commit, 'flows/banner-plain/banner-plain.flow.yaml')
+    )?.toString('utf8');
+    const steps = subflowsOf(parseFlow(text ?? '').doc as never)[0]?.node.subflow?.nodes ?? [];
+    expect(steps.map((s) => s.status)).toEqual(['draft', 'draft']);
+  });
+
+  it('with copy: the role and the file go in the same commit, and the steps keep their status', async () => {
+    const saved = await ask({ key: 'banner', copy: true });
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(saved.json().library).toMatchObject({ copied: 3, version: 1 });
+    const commit = saved.json().library.commit;
+    const files = await git.files(library.id, commit);
+    expect(files).toEqual(
+      expect.arrayContaining([
+        'flows/banner/banner.flow.yaml',
+        'roles/backup/tasks/main.yml',
+        'roles/backup/templates/note.j2',
+        'files/motd.txt',
+      ]),
+    );
+    expect((await git.read(library.id, commit, 'files/motd.txt'))?.toString('utf8')).toBe(
+      'Maintained by the network team\n',
+    );
+    const text = (await git.read(library.id, commit, 'flows/banner/banner.flow.yaml'))?.toString(
+      'utf8',
+    );
+    const sub = subflowsOf(parseFlow(text ?? '').doc as never)[0]?.node;
+    expect(sub?.status).toBe('implemented');
+    expect(sub?.subflow?.nodes?.map((s) => s.status)).toEqual(['implemented', 'implemented']);
+    const audit = await listAudit(database.db, { action: 'library.save' });
+    expect(audit.entries[0]?.detail).toMatchObject({ copied: 3 });
+    // The library has them now: nothing is missing, and nothing is copied over its files.
+    const again = (await ask({ key: 'banner-again', preview: true })).json();
+    expect(again.needs.map((n: { missing: boolean }) => n.missing)).toEqual([false, false]);
+    expect(again.copy).toBeUndefined();
+  });
+
+  // AFS-405: the same save from a client that edits the flow outside the server (VS Code).
+  describe('from a flow a client sends', () => {
+    const b64 = (text: string) => Buffer.from(text).toString('base64');
+    const sendFlow = (body: Record<string, unknown>, who = omar) =>
+      call(who, 'POST', '/api/v1/library/save', {
+        library: 'platform/patterns',
+        flow: FLOW,
+        file: NEEDS,
+        source: 'edge-repo',
+        node: id(3),
+        ...body,
+      });
+    const files = [
+      { path: 'roles/backup/tasks/main.yml', base64: b64('- ansible.builtin.debug:\n') },
+      { path: 'files/motd.txt', base64: b64('From the working copy\n') },
+      { path: 'secrets/vault.yml', base64: b64('not needed by any step\n') },
+    ];
+
+    it('the server says it takes them, and the preview says what to send', async () => {
+      const meta = (await call(omar, 'GET', '/api/v1/meta')).json();
+      expect(meta.features).toContain('library-save');
+      const preview = await sendFlow({ key: 'sent-banner', preview: true });
+      expect(preview.statusCode, preview.body).toBe(200);
+      expect(
+        preview.json().needs.map((n: { path: string; missing: boolean }) => [n.path, n.missing]),
+      ).toEqual([
+        ['backup', false],
+        ['files/motd.txt', false],
+      ]);
+      expect(preview.json().adopt).toBeUndefined();
+    });
+
+    it('saves with the files sent for what the library lacks, and nothing else', async () => {
+      // A library of its own, without the role and the file.
+      const fresh = (
+        await call(dana, 'POST', '/api/v1/workspaces/platform/projects', {
+          key: 'fresh',
+          name: 'Fresh',
+          sample: 'hello',
+        })
+      ).json();
+      await call(dana, 'PATCH', `/api/v1/projects/${fresh.id}`, { library: true });
+      const preview = (
+        await sendFlow({ library: 'platform/fresh', key: 'sent', preview: true, files })
+      ).json();
+      expect(preview.needs.map((n: { missing: boolean; files?: number }) => n.files)).toEqual([
+        1, 1,
+      ]);
+      expect(preview.copy).toMatchObject({ files: 2 });
+      const saved = await sendFlow({ library: 'platform/fresh', key: 'sent', copy: true, files });
+      expect(saved.statusCode, saved.body).toBe(201);
+      const answer = saved.json();
+      expect(answer.library).toMatchObject({ copied: 2, version: 1 });
+      expect(answer.linked).toBe(false);
+      expect(answer.library.from).toBe('afs://platform/fresh/flows/sent/sent.flow.yaml#set-banner');
+      expect(answer.adopt.design).toEqual(expect.any(String));
+      expect(answer.adopt.source.id).toBe(id(3));
+      const tree = await git.files(fresh.id, answer.library.commit);
+      expect(tree).toEqual(
+        expect.arrayContaining([
+          'flows/sent/sent.flow.yaml',
+          'roles/backup/tasks/main.yml',
+          'files/motd.txt',
+        ]),
+      );
+      expect(tree).not.toContain('secrets/vault.yml');
+      expect(
+        (await git.read(fresh.id, answer.library.commit, 'files/motd.txt'))?.toString('utf8'),
+      ).toBe('From the working copy\n');
+      const audit = await listAudit(database.db, { action: 'library.save' });
+      expect(audit.entries[0]?.detail).toMatchObject({
+        source: `edge-repo/${NEEDS}`,
+        client: true,
+        copied: 2,
+        linked: false,
+      });
+    });
+
+    it('refuses a path out of the repository, a flow that does not read, and who may not write', async () => {
+      const out = await sendFlow({
+        key: 'sent-out',
+        copy: true,
+        files: [{ path: '../outside.txt', base64: b64('x') }],
+      });
+      expect(out.statusCode).toBe(422);
+      expect(out.json().message).toMatch(/not a path in a repository/);
+      const broken = await sendFlow({ key: 'sent-broken', flow: 'nodes: [' });
+      expect(broken.statusCode).toBe(422);
+      const taken = await sendFlow({ library: 'platform/fresh', key: 'sent' });
+      expect(taken.statusCode).toBe(409);
+      expect(taken.json().taken).toMatchObject({ version: 1 });
+      const readOnly = await sendFlow({ key: 'sent-lina' }, lina);
+      expect(readOnly.statusCode).toBe(403);
+    });
+  });
+});

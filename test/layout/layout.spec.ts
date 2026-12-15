@@ -115,6 +115,10 @@ function look() {
   // And what is in sight: a point inside each cell shows that cell, not something over it.
   for (const c of document.querySelectorAll('main td')) {
     if (covered.size > 5 || !vis(c)) continue;
+    // A cell inside a closed fold (a details not opened) is laid out but not shown: what is
+    // drawn where it would be is not over it. Seen once a page opened scrolled to a section
+    // (AFS-401), which brings such a fold into the window.
+    if (c.checkVisibility?.() === false) continue;
     const r = c.getBoundingClientRect();
     const x = r.left + Math.min(r.width / 2, 12);
     const y = r.top + r.height / 2;
@@ -552,6 +556,32 @@ test('debugRun at 390 x 844: the status line is in the window, the side bar not 
 });
 
 // AFS-312: a run that goes (here a real run waiting at an approval) can be stopped on a phone: its
+// AFS-395: a summary is the flow's own Markdown or HTML: a table wider than a phone scrolls
+// inside the summary's box, on the Approvals page and on the run's page, and the page does not.
+for (const where of ['approvals', 'run'] as const) {
+  test(`an approval's summary at 390 x 844 (${where}): a wide table scrolls in its box`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(stack.base + (where === 'run' ? stack.pages?.approvalRun : '/approvals'));
+    // A phone's run page keeps the approvals under Details.
+    if (where === 'run')
+      await page.getByRole('tab', { name: 'Details' }).click({ timeout: 45_000 });
+    const box = page.locator('.summary-text').first();
+    await expect(box.locator('table')).toBeVisible({ timeout: 45_000 });
+    await expect(box.locator('strong').first()).toHaveText('2 hosts');
+    const m = await box.evaluate((e) => ({
+      inner: e.scrollWidth,
+      own: e.clientWidth,
+      right: e.getBoundingClientRect().right,
+      page: document.documentElement.scrollWidth,
+    }));
+    expect(m.inner, 'the table is wider than the box').toBeGreaterThan(m.own);
+    expect(m.right, 'the box ends inside the window').toBeLessThanOrEqual(390.5);
+    expect(m.page, 'the page does not scroll sideways').toBeLessThanOrEqual(390);
+  });
+}
+
 // Stop is shown, named, and in the window, not only in the wider layouts' toolbar.
 test('a going run at 390 x 844: Stop is on screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1156,6 +1186,39 @@ for (const [width, height] of SIZES)
     }
     const found = await page.evaluate(look);
     expect(found, `the host lines at ${width}px`).toEqual([]);
+  });
+
+// AFS-398: a run as a report (what people who may not edit the flow get, and anyone who picks
+// Report): one column, with the output in a box of its own that scrolls sideways.
+for (const [width, height] of SIZES)
+  test(`a run's report at ${width}px${height === 720 ? ` x ${height}` : ''}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => {
+      try {
+        window.localStorage.setItem('afs.run.view', 'report');
+      } catch {}
+    });
+    await page.route('**/api/v1/runs/*/hosts', (route) =>
+      route.fulfill({ json: { hosts: OUTCOMES, total: OUTCOMES.length, page: 1 } }),
+    );
+    await page.goto(stack.base + (stack.pages?.checkRun ?? '/runs'));
+    await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
+    await expect(page.locator('[data-run-report]')).toBeVisible({ timeout: 45_000 });
+    await expect(page.locator('[data-run-report] [data-host-outcomes]')).toBeAttached({
+      timeout: 45_000,
+    });
+    await expect(page.locator('.flow-frame')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Diagram' })).toBeVisible();
+    await page.waitForTimeout(600);
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({
+        path: join(shots, `run-report-${width}x${height}.png`),
+        fullPage: true,
+      });
+    }
+    const found = await page.evaluate(look);
+    expect(found, `the run's report at ${width}px`).toEqual([]);
   });
 
 // AFS-359 R1E4-2, R1E4-9: the flow's Scenarios panel between the widths the page's own sizes

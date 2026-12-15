@@ -36,6 +36,7 @@ import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
 import { runOutcomes } from '../runs/outcomes';
 import { ACTIVE, type Run, type RunQueue, type RunState } from '../runs/queue';
+import { inventoryOf as formInventory, hostsAnswer, problemsOf } from './form';
 import { flowSteps, progressOf, runLine } from './progress';
 import {
   ActionError,
@@ -434,48 +435,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
    * AFS-207: the inventory a host list's value is checked against, read at a commit (AFS-176:
    * a group narrows to its hosts). Undefined when it cannot be read.
    */
-  const inventoryOf = async (
-    config: LaunchConfig,
-    commit: string | undefined,
-  ): Promise<InventoryNames | undefined> => {
-    if (!commit || !deps.vars) return undefined;
-    try {
-      return await deps.vars.index(config.project, commit, { inventory: config.inventory ?? '' });
-    } catch {
-      return undefined;
-    }
-  };
-
-  /** The values given for an action that are not right, at their names, in the form's words. */
-  const problemsOf = (
-    fields: readonly ActionField[],
-    values: Record<string, string>,
-    inventory: InventoryNames | undefined,
-  ) => {
-    const problems: { field: string; message: string }[] = [];
-    for (const f of fields) {
-      const value = values[f.name]?.trim() ?? '';
-      if (!value) continue;
-      const chosen = fillAction([f], { [f.name]: value });
-      if ('error' in chosen) {
-        problems.push({ field: f.name, message: chosen.error });
-        continue;
-      }
-      const read = parseInput(f.type, value);
-      if ('error' in read) {
-        problems.push({ field: f.name, message: `${f.label}: ${read.error}` });
-        continue;
-      }
-      if (f.type !== 'host_list' || !inventory) continue;
-      // A group the inventory does not have offers no hosts: every name is outside it.
-      const outside = f.group
-        ? outsideGroup(f, value, groupHosts(inventory.groups, f.group) ?? [])
-        : undefined;
-      const wrong = outside ?? hostProblem(f, value, inventory);
-      if (wrong) problems.push(wrong);
-    }
-    return problems;
-  };
+  const inventoryOf = (config: LaunchConfig, commit: string | undefined) =>
+    formInventory(deps, config, commit);
 
   /** AFS-207: how many hosts each host list's value names, when the inventory says. */
   const countsOf = (
@@ -557,57 +518,36 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     },
   );
 
+  /**
+   * AFS-401 (ADR-0042 §5): the same names for the Launch tab of any configuration: the host
+   * picker is not the card view's alone. Who may not change the flow reads what a runner of its
+   * launch form would.
+   */
+  app.get<WithId>('/api/v1/launch-configs/:id/hosts', { schema: ID }, async (request, reply) => {
+    // operator on its flow: checked before.
+    if (!signedIn(request, reply)) return reply;
+    const config = await configs.get(request.params.id);
+    if (!config)
+      return reply.code(404).send({ error: 'not_found', message: 'No such launch configuration' });
+    const [action, place, access] = await Promise.all([
+      getAction(db, config.id),
+      placeOf(db, config.id),
+      accessOf(db, request),
+    ]);
+    const full =
+      !!access &&
+      !!place &&
+      (access.admin || atLeast(access.onFlow(place.workspace, place.project, place.file), 'rw'));
+    const prepared = await prepareLaunch(deps, config, {}, false);
+    return hostsAnswer(deps, config, prepared.form, action?.enabled ? action : undefined, !full);
+  });
+
   app.get<WithId>('/api/v1/actions/:id/hosts', { schema: ID }, async (request, reply) => {
     const got = await runnable(request, reply, request.params.id);
     if (!got) return reply;
     const { config, action } = got;
     const prepared = await prepareLaunch(deps, { ...config, mode: action.mode }, {}, false);
-    const answer: ActionHosts = { hosts: [], groups: [] };
-    if (!prepared.form || !deps.vars)
-      return { ...answer, why: 'The inventory cannot be read now: type the names' };
-    try {
-      const index = await deps.vars.index(config.project, prepared.form.commit, {
-        inventory: config.inventory ?? '',
-      });
-      const groups = Object.keys(index.groups)
-        .filter((g) => g !== 'all' && g !== 'ungrouped')
-        .sort();
-      // AFS-176: a host list narrowed to a group offers only that group's hosts.
-      const narrowed = [
-        ...new Set(action.asked.flatMap((a) => (a.group && !a.choices?.length ? [a.group] : []))),
-      ];
-      // AFS-207: when every host list it asks is narrowed, the rest of the inventory is not its
-      // runners' to read.
-      const picked = action.asked.filter((a) =>
-        prepared.form?.fields.some(
-          (f) => f.name === a.name && f.type === 'host_list' && !a.choices?.length,
-        ),
-      );
-      const allNarrowed = picked.length > 0 && picked.every((a) => a.group);
-      const sizes = groupSizes(index.groups);
-      return {
-        hosts: allNarrowed ? [] : index.hosts,
-        groups: allNarrowed ? [] : groups,
-        sizes: allNarrowed ? Object.fromEntries(narrowed.map((g) => [g, sizes[g] ?? 0])) : sizes,
-        ...(narrowed.length
-          ? {
-              inGroup: Object.fromEntries(
-                narrowed.map((g) => [g, groupHosts(index.groups, g) ?? []]),
-              ),
-            }
-          : {}),
-        ...(index.dynamic ? { dynamic: true } : {}),
-        ...(!index.hosts.length && !groups.length
-          ? {
-              why: index.dynamic
-                ? 'The inventory finds its hosts when it runs: type the names'
-                : 'The inventory names no hosts',
-            }
-          : {}),
-      };
-    } catch {
-      return { ...answer, why: 'The inventory cannot be read now: type the names' };
-    }
+    return hostsAnswer(deps, config, prepared.form, action, true);
   });
 
   const queue = deps.queue;
@@ -700,13 +640,13 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const since = new Date(Date.now() - TWIN_MS).toISOString();
       const rows = await db
         .selectFrom('run')
-        .leftJoin('action_reply', 'action_reply.run_id', 'run.id')
+        .leftJoin('launch_reply', 'launch_reply.run_id', 'run.id')
         .select([
           'run.id',
           'run.number',
           'run.created_at',
           'run.inputs_shown_json',
-          'action_reply.object',
+          'launch_reply.object',
         ])
         .where('run.requested_by', '=', by)
         .where('run.config_id', '=', config)

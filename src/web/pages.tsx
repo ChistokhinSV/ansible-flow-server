@@ -396,6 +396,9 @@ export function Workspace({
   tab?: WorkspaceTab;
 }) {
   const space = useLoad(() => api.workspace(workspace), [workspace]);
+  // AFS-397: an administrator, or someone with Manage on this workspace: its projects and
+  // credentials are theirs to add, change and delete.
+  const manages = me.admin || !!space.data?.manage;
   // AFS-152: read once the workspace is there: a workspace not there (or not shared) is asked for once.
   const projects = useLoad(
     async () => (space.data ? api.projects(workspace) : undefined),
@@ -454,7 +457,7 @@ export function Workspace({
         lead={space.data?.description}
       >
         {/* AFS-94: the head's action is the tab's own: the other tabs have theirs. */}
-        {me.admin && space.data && !adding && tab === '' && (
+        {manages && space.data && !adding && tab === '' && (
           <button type="button" className="primary" onClick={() => setAdding(true)}>
             Add project
           </button>
@@ -633,8 +636,11 @@ export function Workspace({
             ))}
           </ul>
           {/* AFS-192: who has no Add project learns who adds one. */}
-          {!me.admin && space.data && (
-            <p className="muted small">Projects are added by administrators of the server.</p>
+          {!manages && space.data && (
+            <p className="muted small">
+              Projects are added by who has Manage on the workspace, and by administrators of the
+              server.
+            </p>
           )}
         </>
       )}
@@ -646,7 +652,7 @@ export function Workspace({
         />
       )}
       {space.data && tab === '-/credentials' && (
-        <WorkspaceCredentials workspace={space.data.key} admin={me.admin} />
+        <WorkspaceCredentials workspace={space.data.key} admin={manages} refsToo={me.admin} />
       )}
       {!me.admin && tab === '-/access' && (
         <p className="empty">
@@ -1675,6 +1681,8 @@ export function ProjectPage({
       <MissingProject workspace={workspace} project={key} error={found.error} />
     );
   const mayPush = me.admin || access?.workspace === 'rw';
+  // AFS-397: an administrator, or someone with Manage on the project's workspace.
+  const manages = me.admin || !!access?.manage;
   const mayReadFiles = me.admin || atLeast(access?.workspace ?? null, 'ro');
   const base = `/w/${workspace}/${key}`;
   const repositoryTabs = [
@@ -1710,11 +1718,11 @@ export function ProjectPage({
           {project.sync.error && <div className="bad-text">{project.sync.error}</div>}
         </dd>
       </dl>
-      {me.admin && <SourceAddress project={project} onSaved={found.reload} />}
+      {manages && <SourceAddress project={project} onSaved={found.reload} />}
       {sshUrl(project.gitUrl) && (
-        <HostKey project={project} admin={me.admin} onChanged={found.reload} />
+        <HostKey project={project} admin={manages} onChanged={found.reload} />
       )}
-      {me.admin && signsIn(project.gitUrl) && (
+      {manages && signsIn(project.gitUrl) && (
         <SourceSignIn project={project} workspace={workspace} onSaved={found.reload} />
       )}
     </section>
@@ -1972,7 +1980,7 @@ export function ProjectPage({
       {tab === 'settings' && !flowOnly && (
         <>
           {sourceFirst && source}
-          {me.admin && (
+          {manages && (
             <section className="panel" aria-labelledby="details">
               <h2 id="details">Name and branch</h2>
               <ProjectDetails
@@ -2007,7 +2015,7 @@ export function ProjectPage({
 
           {!sourceFirst && source}
 
-          {me.admin && !project.hosted && <PushHook project={project} onChanged={found.reload} />}
+          {manages && !project.hosted && <PushHook project={project} onChanged={found.reload} />}
 
           <section className="panel" aria-labelledby="library">
             <h2 id="library">Library</h2>
@@ -2026,7 +2034,7 @@ export function ProjectPage({
             )}
           </section>
 
-          {me.admin && (
+          {manages && (
             <DeleteSection
               what="project"
               name={project.name}

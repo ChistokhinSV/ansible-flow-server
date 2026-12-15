@@ -858,6 +858,20 @@ export class Git {
     return commit;
   }
 
+  /**
+   * AFS-403: keeps a commit the server made itself (a draft as a commit) under refs/afs/dev/<id>,
+   * as a bundle's commit is kept: on no branch, never shown to who clones.
+   */
+  async keepDev(projectId: string, id: string, commit: string): Promise<void> {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) throw new GitError('Not a bundle id');
+    if (!COMMIT.test(commit) || !(await this.hasCommit(projectId, commit)))
+      throw new GitError('Not a commit of this repository');
+    await this.run(['update-ref', `refs/afs/dev/${id}`, commit], {
+      cwd: this.mirror(projectId),
+      timeoutMs: READ_TIMEOUT_MS,
+    });
+  }
+
   /** AFS-26: lets go of a dev run's commit (its objects stay until the repository is cleaned). */
   async dropDev(projectId: string, id: string): Promise<void> {
     if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) return;

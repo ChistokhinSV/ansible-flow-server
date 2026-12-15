@@ -626,7 +626,14 @@ function Reach({ load }: { load: ReturnType<typeof useLoad<UserReach | undefined
                   <td>
                     <Link to={`/w/${workspace.key}`}>{workspace.name || workspace.key}</Link>
                   </td>
-                  <td>{who.level && <span className="badge">{LEVEL_NAME[who.level]}</span>}</td>
+                  <td>
+                    {who.level && (
+                      <span className="badge">
+                        {/* AFS-397: Manage edits too: said once, by its name. */}
+                        {who.manage ? LEVEL_NAME.manage : LEVEL_NAME[who.level]}
+                      </span>
+                    )}
+                  </td>
                   <td>
                     {who.flows.map((f) => (
                       <div key={`${f.project}/${f.file}`}>

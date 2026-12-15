@@ -94,6 +94,7 @@ beforeAll(async () => {
     'flows/four/four.flow.yaml': EMPTY('four'),
     'flows/five/five.flow.yaml': EMPTY('five'),
     'flows/six/six.flow.yaml': EMPTY('six'),
+    'flows/expand/expand.flow.yaml': EMPTY('expand'),
   });
   const bare = join(root, 'source.git');
   execFileSync('git', ['clone', '--quiet', '--bare', source.dir, bare]);
@@ -426,6 +427,47 @@ describe('an empty flow starts from something', () => {
       playbook: 'nowhere.yml',
     });
     expect(missing.status).toBe(422);
+  });
+
+  it('AFS-390: a role step expands into the subflow of its tasks, as one edit; refused for others', async () => {
+    type Node = {
+      id: string;
+      type: string;
+      impl?: { kind: string; ref?: string };
+      subflow?: { nodes: Node[] };
+      expanded_from?: { role: string };
+    };
+    // Every level: an imported play is a subflow with its steps inside.
+    const all = (nodes: Node[]): Node[] =>
+      nodes.flatMap((n) => [n, ...all(n.subflow?.nodes ?? [])]);
+    const nodesOf = async (id: string) => all((await textOf(id)).nodes as unknown as Node[]);
+    const id = await draftOf('expand');
+    await call('mia', 'POST', `/drafts/${id}/start-from`, { playbook: 'site.yml' });
+    const before = await nodesOf(id);
+    const role = before.find((n) => n.impl?.kind === 'role') as Node;
+    expect(role, 'the sample playbook runs a role').toBeTruthy();
+    // Someone who only reads the project expands nothing.
+    expect(
+      (await call('lena', 'POST', `/drafts/${id}/expand-role`, { node: role.id })).status,
+    ).toBe(403);
+    const done = await call('mia', 'POST', `/drafts/${id}/expand-role`, { node: role.id });
+    expect(done.status, JSON.stringify(done.json)).toBe(200);
+    expect(Array.isArray(done.json.notes)).toBe(true);
+    const after = (await nodesOf(id)).find((n) => n.id === role.id) as Node;
+    expect(after.type).toBe('subflow');
+    expect(after.subflow?.nodes.length).toBeGreaterThan(0);
+    expect(after.expanded_from?.role).toBe(role.impl?.ref);
+    // One edit: Ctrl+Z gives the role step back.
+    expect((await call('mia', 'POST', `/drafts/${id}/undo`)).status).toBe(200);
+    expect((await nodesOf(id)).find((n) => n.id === role.id)?.impl?.kind).toBe('role');
+    // A step that runs no role, and a step that is not there.
+    const other = before.find((n) => n.type === 'task' && n.impl?.kind !== 'role') as Node;
+    const refused = await call('mia', 'POST', `/drafts/${id}/expand-role`, { node: other.id });
+    expect(refused.status).toBe(422);
+    expect(refused.json.message).toMatch(/runs a role/);
+    expect(
+      (await call('mia', 'POST', `/drafts/${id}/expand-role`, { node: 'nowhere' })).status,
+    ).toBe(404);
   });
 
   it('an AWX template, read from AWX with the credential; the job playbook the repository has', async () => {

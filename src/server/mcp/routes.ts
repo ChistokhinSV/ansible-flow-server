@@ -26,6 +26,7 @@ import { ProjectFlows } from '../projects/flows';
 import type { Git } from '../projects/git';
 import { type RunCursor, runCursor } from '../runs/cursor';
 import { type HostOutcomeLine, outcomeWords } from '../runs/outcomes';
+import { summaryPlain } from '../runs/summaries';
 import { type RunTarget, targetsWords } from '../runs/targets';
 import { READ_TOOLS, ServerFlowIO } from './flowIO';
 import { MCP_CALL, MCP_HEADER } from './mark';
@@ -90,6 +91,14 @@ export const SERVER_TOOLS: ServerTool[] = [
     description: 'The workspaces and projects you may see: their commit and how their sync stands',
     readOnly: true,
     inputSchema: object({}),
+  },
+  {
+    name: 'environment_list',
+    title: 'List execution environments',
+    description:
+      "A workspace's execution environments: the image runs get, whether another machine can pull it, and the collections and Python packages it holds",
+    readOnly: true,
+    inputSchema: object({ workspace: str('The workspace: its key or id') }, ['workspace']),
   },
   {
     name: 'launch_config_list',
@@ -572,6 +581,31 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         }
         return json(out);
       },
+      environment_list: async ({ workspace }) => {
+        const r = await get(
+          `/api/v1/workspaces/${encodeURIComponent(String(workspace))}/environments`,
+        );
+        if (r.status !== 200) return refused(r);
+        return json(
+          (r.json as Record<string, unknown>[]).map((e) => {
+            const spec = e.spec as { python?: string[] } | undefined;
+            const catalog = e.catalog as
+              | { ansibleCore?: string; collections?: Record<string, string> }
+              | undefined;
+            return {
+              id: e.id,
+              name: e.name,
+              kind: e.kind,
+              ...(e.description ? { description: e.description } : {}),
+              ...(e.current ? { image: e.current } : {}),
+              ...(e.pull ? { pull: e.pull } : {}),
+              ...(catalog?.ansibleCore ? { ansibleCore: catalog.ansibleCore } : {}),
+              ...(catalog?.collections ? { collections: catalog.collections } : {}),
+              ...(spec?.python?.length ? { python: spec.python } : {}),
+            };
+          }),
+        );
+      },
       launch_config_list: async ({ project }) => {
         const id = await projectId(String(project));
         if (!id) return { text: `No project ${project}`, isError: true };
@@ -690,10 +724,12 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                 summary?: {
                   nodes?: Record<string, unknown>;
                   outputs?: Record<string, Record<string, unknown>>;
+                  summaries?: Record<string, unknown>;
                 };
               }
             | undefined
         )?.summary;
+        const said = summary?.summaries;
         // AFS-337 (ADR-0041 §6): where a queued run waits and why, in the queue's words; the
         // worker a run ran on by name.
         const runJson = r.json as {
@@ -743,6 +779,14 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           ...(summary?.nodes ? { steps: summary.nodes } : {}),
           // AFS-117: what the run gave back (its flow's outputs), per host.
           ...(summary?.outputs ? { outputs: summary.outputs } : {}),
+          // AFS-395: what the flow's approvals and ends said, by step id, as text.
+          ...(said && Object.keys(said).length
+            ? {
+                summaries: Object.fromEntries(
+                  Object.entries(said).map(([node, text]) => [node, summaryPlain(String(text))]),
+                ),
+              }
+            : {}),
         });
       },
       run_output: async ({ run, tail }) => {
@@ -822,6 +866,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
             const gate = a.gate as {
               node: { key: string; title: string };
               message?: string;
+              summary?: string;
               deadline?: string;
             };
             const run = a.run as { id: string; number: number; flow: { name: string } };
@@ -832,6 +877,8 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               node: gate.node.key,
               title: gate.node.title,
               ...(gate.message ? { message: gate.message } : {}),
+              // AFS-395: what the flow found for the approvers, as text.
+              ...(gate.summary ? { summary: summaryPlain(gate.summary) } : {}),
               ...(gate.deadline ? { deadline: gate.deadline } : {}),
               launchedBy: a.requestedBy,
               mayDecide: a.mayDecide,

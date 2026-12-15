@@ -3,7 +3,10 @@
 [The guide](README.md)
 
 Credentials hold the secrets that runs, Git mirrors and integrations sign in with. Administrators
-manage them per workspace under **Build › Credentials**.
+and people with [**Manage**](people-and-sign-in.md) on the workspace manage them per workspace
+under **Build › Credentials**. Taking a secret from a [secret provider](secret-providers.md) stays
+an administrator's: someone with Manage stores the secret on the server, and cannot change a
+credential that reads from a provider (they can delete it).
 
 Secrets are write-only — once saved, neither the pages nor the API ever return a secret value (to
 change a stored secret, send the whole secret again). Each secret field can be **Stored here**
@@ -74,7 +77,8 @@ are secrets, so the word `False` would be masked wherever it shows in the run's 
 
 ## The master key
 
-Stored secrets, sealed run inputs, TLS private keys, SMTP passwords and webhook signing keys are
+Stored secrets, sealed run inputs, the launch configurations' stored secret inputs, TLS private
+keys, SMTP passwords and webhook signing keys are
 encrypted with a 32-byte **master key** kept outside the database:
 
 - By default, first startup generates `<data>/master.key` and logs its key ID. **Back this key up

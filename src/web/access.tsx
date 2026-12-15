@@ -69,6 +69,7 @@ const LEVEL_DOES: Record<GrantLevel, string> = {
   operator: 'launches as configured, stops runs',
   rw: 'any branch, configurations, pushes',
   approve: 'decides approval gates',
+  manage: 'adds, changes and deletes projects and credentials; edits too',
 };
 /**
  * AFS-206: what a level gives on one flow: that flow and its runs, never the repository (a flow
@@ -79,6 +80,8 @@ const FLOW_DOES: Record<GrantLevel, string> = {
   operator: 'launches it as configured, stops its runs',
   rw: 'launches any branch, manages its configurations',
   approve: 'decides its approval gates',
+  // Never given on one flow: the words are for the type only.
+  manage: 'adds, changes and deletes projects and credentials',
 };
 const wordsOf = (does: Record<GrantLevel, string>) =>
   Object.fromEntries(
@@ -87,6 +90,9 @@ const wordsOf = (does: Record<GrantLevel, string>) =>
       `${name[0]?.toUpperCase()}${name.slice(1)}: ${does[level as GrantLevel]}`,
     ]),
   ) as Record<GrantLevel, string>;
+/** AFS-397: Approve and Manage are grants of their own, beside a level; the rest are levels. */
+const isOwn = (level: GrantLevel): level is 'approve' | 'manage' =>
+  level === 'approve' || level === 'manage';
 const LEVEL_WORDS = wordsOf(LEVEL_DOES);
 const FLOW_LEVEL_WORDS = wordsOf(FLOW_DOES);
 
@@ -105,17 +111,22 @@ export function accessWords({
   level,
   flows = [],
   approve = false,
+  manage = false,
   actions = [],
 }: {
   level: Level | 'admin' | null;
   flows?: OwnFlow[];
   approve?: boolean;
+  /** AFS-397: manages the workspace's projects and credentials. */
+  manage?: boolean;
   /** AFS-206: the titles of the actions an action grant lets them run. */
   actions?: string[];
 }): string {
   if (level === 'admin') return 'administrator: everything';
   const parts: string[] = [];
-  if (level) parts.push(`${LEVEL_NAME[level]} (${LEVEL_DOES[level]})`);
+  if (manage) parts.push(`${LEVEL_NAME.manage} (${LEVEL_DOES.manage})`);
+  // Manage edits too: Edit is not said twice.
+  else if (level) parts.push(`${LEVEL_NAME[level]} (${LEVEL_DOES[level]})`);
   const byLevel = new Map<Level | null, string[]>();
   for (const f of flows) byLevel.set(f.level, [...(byLevel.get(f.level) ?? []), f.title]);
   for (const [l, titles] of byLevel)
@@ -135,16 +146,23 @@ export function YourAccess({
   level,
   flows,
   approve,
+  manage,
 }: {
   level: Level | 'admin' | null | undefined;
   flows?: OwnFlow[];
   approve?: boolean;
+  manage?: boolean;
 }) {
   if (level === undefined) return null;
   return (
     <span className="your-access" data-your-access={level ?? 'none'}>
       Your access:{' '}
-      {accessWords({ level, ...(flows ? { flows } : {}), ...(approve ? { approve } : {}) })}
+      {accessWords({
+        level,
+        ...(flows ? { flows } : {}),
+        ...(approve ? { approve } : {}),
+        ...(manage ? { manage } : {}),
+      })}
     </span>
   );
 }
@@ -170,7 +188,14 @@ export function ProjectYourAccess({
       title: flows?.find((f) => f.file === file)?.name ?? flowName(file),
       level,
     }));
-  return <YourAccess level={access.workspace} flows={own} approve={access.approve} />;
+  return (
+    <YourAccess
+      level={access.workspace}
+      flows={own}
+      approve={access.approve}
+      {...(access.manage ? { manage: true } : {})}
+    />
+  );
 }
 
 /** AFS-152: the titles of flows in these projects (by `project id/file`), from their flow lists. */
@@ -350,7 +375,21 @@ export function WorkspaceAccess({
       ? `They can still approve on ${approving.map((o) => `${grantWhere(o)}${through(o)}`).join('; ')}.`
       : 'They can no longer approve here.';
     if (g.level === 'approve') return stillApprove;
-    const kept = others.filter((o) => o.level !== 'approve');
+    const managing = others.filter((o) => o.level === 'manage');
+    const kept = others.filter((o) => !isOwn(o.level));
+    // AFS-397: Manage gave Edit too: what is left is what their other grants give.
+    if (g.level === 'manage')
+      return managing.length
+        ? `They still manage through ${managing.map((o) => `group ${o.principal.name}`).join(', ')}.`
+        : `They can no longer add or change projects and credentials here. ${
+            kept.length
+              ? `They keep ${kept
+                  .map((o) => `${LEVEL_NAME[o.level]} on ${grantWhere(o)}${through(o)}`)
+                  .join('; ')}.`
+              : 'They keep no level here.'
+          }`;
+    if (managing.length)
+      return `They still manage the workspace${through(managing[0] as Grant)}, which edits too.`;
     if (!kept.length)
       return approving.length
         ? `They keep no level here. ${stillApprove}`
@@ -371,7 +410,7 @@ export function WorkspaceAccess({
     const from =
       g.principal.type === 'user'
         ? who.data?.find((w) => w.user.id === g.principal.id)?.workspace
-        : whole('group', g.principal.id).find((o) => o.level !== 'approve')?.level;
+        : whole('group', g.principal.id).find((o) => !isOwn(o.level))?.level;
     return from ? `${LEVEL_NAME[from]}, from the workspace` : 'nothing';
   };
   const [note, setNote] = useState<string>();
@@ -469,23 +508,29 @@ export function WorkspaceAccess({
       (input.project ? g.flow?.project === input.project && g.flow.file === input.flow : !g.flow),
   );
   const taken = {
-    level: already.find((g) => g.level !== 'approve'),
+    level: already.find((g) => !isOwn(g.level)),
     approve: already.find((g) => g.level === 'approve'),
+    manage: already.find((g) => g.level === 'manage'),
   };
-  const isTaken = (l: GrantLevel) => !!(l === 'approve' ? taken.approve : taken.level);
-  const chosenLevel: GrantLevel = isTaken(input.level)
-    ? ((['ro', 'operator', 'rw', 'approve'] as const).find((l) => !isTaken(l)) ?? input.level)
-    : input.level;
+  // AFS-397: Manage is for a whole workspace: on one flow it is not offered.
+  const offered: readonly GrantLevel[] = input.project
+    ? ['ro', 'operator', 'rw', 'approve']
+    : ['ro', 'operator', 'rw', 'approve', 'manage'];
+  const isTaken = (l: GrantLevel) => !!(isOwn(l) ? taken[l] : taken.level);
+  const chosenLevel: GrantLevel =
+    isTaken(input.level) || !offered.includes(input.level)
+      ? (offered.find((l) => !isTaken(l)) ?? input.level)
+      : input.level;
   const askAbout = (grant: Grant, what: 'take' | 'change', row: string) => {
     setNote(undefined);
     setTakeError(undefined);
     setGiven(undefined);
-    setLevel(grant.level === 'approve' ? 'ro' : grant.level);
+    setLevel(isOwn(grant.level) ? 'ro' : grant.level);
     setAsking({ grant, what, row });
   };
   const menuOf = (own: Grant[], row: string): RowMenuItem[] =>
     own.flatMap((g) => [
-      ...(g.level === 'approve'
+      ...(isOwn(g.level)
         ? []
         : [{ label: 'Change the level…', onSelect: () => askAbout(g, 'change', row) }]),
       { label: `Take back ${LEVEL_NAME[g.level]}…`, onSelect: () => askAbout(g, 'take', row) },
@@ -617,7 +662,7 @@ export function WorkspaceAccess({
               <thead>
                 <tr>
                   <th scope="col">Person or group</th>
-                  {(['ro', 'operator', 'rw', 'approve'] as const).map((l) => (
+                  {(['ro', 'operator', 'rw', 'approve', 'manage'] as const).map((l) => (
                     <th key={l} scope="col" className="mark-col" title={LEVEL_WORDS[l]}>
                       {COLUMN[l]}
                     </th>
@@ -631,7 +676,11 @@ export function WorkspaceAccess({
               <tbody>
                 {groupRows.map((g) => {
                   const own = whole('group', g.id);
-                  const lvl = own.find((o) => o.level !== 'approve')?.level as Level | undefined;
+                  const manages = own.some((o) => o.level === 'manage');
+                  // Manage edits too.
+                  const lvl = manages
+                    ? 'rw'
+                    : (own.find((o) => !isOwn(o.level))?.level as Level | undefined);
                   const count = memberCount(g.id);
                   return (
                     <Fragment key={`group:${g.id}`}>
@@ -657,6 +706,13 @@ export function WorkspaceAccess({
                               : NO('Approve'))}
                           />
                         </td>
+                        <td className="mark-col">
+                          <Mark
+                            {...(manages
+                              ? { kind: 'given', words: 'Manage: given here' }
+                              : NO('Manage'))}
+                          />
+                        </td>
                         <td className="muted">given here</td>
                         <td className="act">
                           <RowMenu
@@ -666,15 +722,17 @@ export function WorkspaceAccess({
                           />
                         </td>
                       </tr>
-                      {own.map((o) => inPlace(o, 7))}
+                      {own.map((o) => inPlace(o, 8))}
                     </Fragment>
                   );
                 })}
                 {who.data.map((w) => {
                   const own = whole('user', w.user.id);
-                  const ownLevel = own.find((o) => o.level !== 'approve')?.level as
-                    | Level
-                    | undefined;
+                  const ownManage = own.some((o) => o.level === 'manage');
+                  // Manage edits too: Edit then is given here, not through a group.
+                  const ownLevel = ownManage
+                    ? 'rw'
+                    : (own.find((o) => !isOwn(o.level))?.level as Level | undefined);
                   const viaGroups = w.through
                     .filter((t) => t.startsWith('group:'))
                     .map((t) => t.slice(6));
@@ -715,6 +773,20 @@ export function WorkspaceAccess({
                                     })}
                           />
                         </td>
+                        <td className="mark-col">
+                          <Mark
+                            {...(w.admin
+                              ? { kind: 'admin', words: 'Manage: administrator' }
+                              : !w.manage
+                                ? NO('Manage')
+                                : ownManage
+                                  ? { kind: 'given', words: 'Manage: given here' }
+                                  : {
+                                      kind: 'group',
+                                      words: `Manage: through ${viaGroups.join(', ') || 'a group'}`,
+                                    })}
+                          />
+                        </td>
                         <td className="muted">{throughOf(w, own.length > 0, viaGroups)}</td>
                         <td className="act">
                           <RowMenu
@@ -724,7 +796,7 @@ export function WorkspaceAccess({
                           />
                         </td>
                       </tr>
-                      {own.map((o) => inPlace(o, 7))}
+                      {own.map((o) => inPlace(o, 8))}
                     </Fragment>
                   );
                 })}
@@ -843,7 +915,7 @@ export function WorkspaceAccess({
             </div>
             <fieldset className="choices">
               <legend>Level</legend>
-              {(['ro', 'operator', 'rw', 'approve'] as const).map((level) => (
+              {offered.map((level) => (
                 <label key={level} className="inline">
                   <input
                     type="radio"
@@ -855,6 +927,7 @@ export function WorkspaceAccess({
                   {/* AFS-206: on one flow, what a flow grant gives (no clone, no files). */}
                   {(input.project ? FLOW_LEVEL_WORDS : LEVEL_WORDS)[level]}
                   {level === 'approve' && taken.approve ? ' · they approve here already' : ''}
+                  {level === 'manage' && taken.manage ? ' · they manage here already' : ''}
                 </label>
               ))}
               {taken.level && (

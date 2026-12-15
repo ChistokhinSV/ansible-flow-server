@@ -169,3 +169,10 @@ body.afs-host-toolbar.afs-toolbar-floats .afd-breadcrumb {
 .afd-node .afd-node-run {
   white-space: normal;
 }
+
+/* AFS-392: the launch dialog's inventory groups wrap onto more lines instead of running off to
+   the right: designer 1.4.0-rc.4 wraps chips only in the flow description. Drop this once the
+   pinned designer wraps them itself. More specific than the designer's rule, which loads later. */
+fieldset.afd-chips.afd-launch-groups {
+  flex-wrap: wrap;
+}

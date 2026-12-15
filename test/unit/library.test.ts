@@ -77,10 +77,11 @@ describe('the flow library', () => {
   it('offers a library project subflows to those who may read its workspace', async () => {
     // Not a library yet: nothing offered.
     expect(await listed(dana)).toEqual([]);
-    // Only an administrator makes a project a library.
+    // Only an administrator makes a project a library. Omar has no access to its workspace: the
+    // project is not there for him (AFS-397: as on every route, not "forbidden").
     expect(
       (await call(omar, 'PATCH', `/api/v1/projects/${library.id}`, { library: true })).statusCode,
-    ).toBe(403);
+    ).toBe(404);
     const made = await call(dana, 'PATCH', `/api/v1/projects/${library.id}`, { library: true });
     expect(made.json()).toMatchObject({ library: true });
 

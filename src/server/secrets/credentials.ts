@@ -7,6 +7,7 @@ import type { Kysely } from 'kysely';
 import { resealDirectories } from '../auth/ldap/directories';
 import { resealProviders } from '../auth/oidc/providers';
 import type { Schema } from '../db/schema';
+import { resealStoredInputs } from '../launch/storedInputs';
 import { SEALED_SETTINGS, settingContext } from '../notify/settings';
 import { resealHookSecrets } from '../projects/store';
 import { resealSettings } from '../settings/settings';
@@ -687,6 +688,8 @@ export async function rotate(db: Db, from: MasterKey, to: MasterKey): Promise<nu
     const streams = await resealSinks(trx, again);
     // AFS-200: secret settings saved in the Settings page (the metrics token).
     const serverSettings = await resealSettings(trx, again);
+    // AFS-400: the launch configurations' stored secret inputs.
+    const storedInputs = await resealStoredInputs(trx, again);
     await trx.deleteFrom('setting').where('name', '=', CHECK).execute();
     await trx
       .insertInto('setting')
@@ -701,7 +704,8 @@ export async function rotate(db: Db, from: MasterKey, to: MasterKey): Promise<nu
       hooks +
       secretProviders +
       streams +
-      serverSettings
+      serverSettings +
+      storedInputs
     );
   });
 }

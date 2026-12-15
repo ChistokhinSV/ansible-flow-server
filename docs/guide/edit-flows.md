@@ -71,13 +71,26 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   canvas, **Stop editing** and **Save** on **Edit**, and **Discard** on **Bring back**.
 - **Code mode** (design against code) needs the repository compiled in an Ansible environment,
   which VS Code does: in the pages, **Re-sync from Git** says to open the flow in VS Code.
-- **Runs use the branch, not the draft**: save your draft before launching a run.
+- **Check before saving**: **Check…** keeps the draft as it is at that moment and offers the
+  flow's launch configurations, each opening its launch form in a new tab. The form's inputs are
+  the draft's, the run is a **Check** run only, and its page marks it **draft, not saved**. Nothing
+  reaches the branch and the draft stays open, so you can fix the flow, check again and save once.
+  It needs a launch configuration of the flow (for its inventory and environment) and checks the
+  flow as edited, on the commit the draft began from: files and inventory changed elsewhere and
+  not yet committed are not part of it. A kept draft is dropped after 24 hours.
+- **Real runs use the branch, not the draft**: save your draft before launching a real run.
 - **Repository files**: a step bound to a script or a file (`copy`'s `src`, say) that is not in the
   repository gets a warning on the canvas while you edit, as in VS Code: check runs and scenarios
   skip scripts, so nothing else says it before a real run.
 - **Scenarios** stay read only in a draft: the canvas's Scenarios panel simulates each host's end on
   the draft as it is edited, beside the verdicts at the commit the draft began at
   ([Scenario tests](scenarios.md)).
+- **Roles as steps you can read**: on a step that runs a role of the project's repository,
+  **Expand into Subflow** (the step's menu) puts the role's tasks in its place as a subflow, with
+  the role's defaults as its inputs. The steps are a copy: the role's files do not change.
+  **Update Expanded Role** reads the role again after it changed, **Collapse to Role Step** goes
+  back to the one step, and `Ctrl+Z` takes each back. A note says which variables the tasks read
+  that neither the role nor the step sets (inventory variables are among them).
 
 ## Inspect variables and changes
 
@@ -125,8 +138,14 @@ The dialog asks:
   under the fields, and no file is shown until the key is right.
 - **Takes and gives**: the subflow's inputs and outputs, which become the new flow's.
 - **Needs**: the playbooks, roles and files of this repository the steps run that the library
-  project does not have. They are not copied: those steps are drafts in the library until it has
-  them.
+  project does not have. Left as they are, those steps are drafts in the library until it has
+  them. Tick **Copy what the steps run to _library_** to send them along: a role's whole folder
+  (`roles/<name>`), a playbook or a file, as of the commit your draft started from, in the same
+  commit as the flow. The steps then keep their status there. Nothing the library already has is
+  written over, links are left behind, and at most 500 files or 8 MB go in one save (push more
+  with git). This is how an expanded role becomes a shared subflow: **Expand Role**, then **Save
+  to Library…** on the subflow with the tick, so the templates and files its tasks read, and the
+  roles it still includes, come with it.
 - Steps that read from the flow around the subflow without going through its inputs are named
   ("reads `target_version` from the flow: add it as an input first"). Saving is still possible;
   those steps are then incomplete in the library.
@@ -143,7 +162,12 @@ to the key. The focus is on **Rename** when that screen opens, and on the key wh
 
 Afterwards the page says the commit and links **Open in Library**: **Build › Library** lists the new
 subflow at once. The audit log records "saved a subflow to a library" with the flow it came from, the
-library project, the file, the version, the commit and whether the copy is used here.
+library project, the file, the version, the commit, how many files were copied with it and whether
+the copy is used here.
+
+A subflow can also be saved to a library from the VS Code extension connected to this server
+(**Save to Library…** on a subflow there): the same single commit, version and audit entry, with
+the roles and files its steps run sent from the working copy when asked.
 
 ## Shortcuts
 

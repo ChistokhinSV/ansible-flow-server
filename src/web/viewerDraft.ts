@@ -577,6 +577,18 @@ export function editDraft(options: {
               openWebLink(new URL(GET_STARTED, window.location.origin).href);
             else tellPage({ type: 'afs-draft-start-from', what: message.what });
             return;
+          case 'expandRole':
+            // AFS-390: the canvas waits for no answer: the server reads the role and edits the
+            // draft, which comes back as the next snapshot; what the importer noted is said here.
+            void json('POST', `${base}/expand-role`, { node: asked.node }).then(
+              (r) => {
+                if (!r.ok) return notify(String(r.data?.message ?? answerWords(r.status)));
+                const notes = (r.data?.notes as string[] | undefined) ?? [];
+                if (notes.length) notify(notes.join(' '), 'info');
+              },
+              () => notify('The server does not answer'),
+            );
+            return;
           case 'insertShared':
             tellPage({
               type: 'afs-draft-insert-shared',

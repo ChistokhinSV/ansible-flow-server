@@ -61,6 +61,37 @@ export async function addDevBundle(
   }
 }
 
+/** AFS-403: how the id of a draft kept for a check run begins. */
+export const DRAFT_PREFIX = 'draft-';
+
+/**
+ * AFS-403: a commit the server made (a flow's draft as a commit on top of what it began from),
+ * kept for a dev run as a bundle's commit is: under refs/afs/dev/<id>, for a while, check runs only.
+ */
+export async function addDevCommit(
+  db: Db,
+  git: Git,
+  input: { project: string; commit: string; by: { id: string; login: string }; keepHours: number },
+  now = new Date(),
+): Promise<DevBundle> {
+  // The id says what it is: a run keeps only the id, and names a draft's run by it (the row here
+  // goes when its time is up).
+  const id = `${DRAFT_PREFIX}${randomUUID()}`;
+  await git.keepDev(input.project, id, input.commit);
+  const row: Schema['dev_bundle'] = {
+    id,
+    project_id: input.project,
+    commit_id: input.commit,
+    size: 0,
+    created_by: input.by.id,
+    created_login: input.by.login,
+    created_at: now.toISOString(),
+    expires_at: new Date(now.getTime() + input.keepHours * 3_600_000).toISOString(),
+  };
+  await db.insertInto('dev_bundle').values(row).execute();
+  return bundleOf(row);
+}
+
 /** A bundle that has not expired. */
 export async function getDevBundle(
   db: Db,

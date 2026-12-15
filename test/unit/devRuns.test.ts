@@ -204,6 +204,7 @@ for (const [name, config] of databases) {
       const run = await launch('rita', { dev: dev.id });
       expect(run.statusCode).toBe(201);
       expect(run.json()).toMatchObject({ commit: dev.commit, mode: 'check', dev: true });
+      expect(run.json().draft).toBeUndefined();
       expect(
         (
           await app.inject({
@@ -227,6 +228,176 @@ for (const [name, config] of databases) {
         action: 'dev-bundle.upload',
         actor: { login: 'rita' },
         result: 'ok',
+      });
+    });
+
+    it('AFS-403: a draft is checked before it is saved, twice, and the branch never moves', async () => {
+      const as = (who: string, method: 'GET' | 'POST', url: string, body?: unknown) =>
+        app.inject({
+          method,
+          url: `/api/v1${url}`,
+          headers: {
+            authorization: `Bearer ${tokens[who]}`,
+            ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+          },
+          ...(body !== undefined ? { payload: JSON.stringify(body) } : {}),
+        });
+      const opened = await as(
+        'rita',
+        'POST',
+        `/projects/${project}/drafts?path=flows/hello.flow.yaml`,
+      );
+      expect(opened.statusCode, opened.body).toBe(201);
+      const draft = opened.json().id as string;
+      const rename = (name: string) =>
+        as('rita', 'POST', `/drafts/${draft}/commands`, {
+          command: { kind: 'updateFlow', patch: { name } },
+        });
+      expect((await rename('Hello, first try')).statusCode).toBe(200);
+
+      // Who only operates the flow keeps no draft as a commit.
+      expect((await as('omar', 'POST', `/drafts/${draft}/dev-bundle`, {})).statusCode).toBe(403);
+      const first = await as('rita', 'POST', `/drafts/${draft}/dev-bundle`, {});
+      expect(first.statusCode, first.body).toBe(201);
+      const kept = first.json() as { id: string; commit: string; base: string; file: string };
+      expect(kept).toMatchObject({ base, file: 'flows/hello.flow.yaml', project });
+      expect(kept.commit).not.toBe(base);
+      // It is the draft's flow, on top of the commit the draft began from.
+      expect(
+        (await repos.read(project, kept.commit, 'flows/hello.flow.yaml'))?.toString('utf8'),
+      ).toContain('name: Hello, first try');
+      const check = await launch('rita', { dev: kept.id }, 'check');
+      expect(check.json().launch).toMatchObject({
+        commit: kept.commit,
+        mode: 'check',
+        flow: { name: 'Hello, first try' },
+      });
+      // The launch form is the draft's too: the pages read it at the kept commit.
+      const form = await as(
+        'rita',
+        'GET',
+        `/launch-configs/${configId}/form?commit=${kept.commit}`,
+      );
+      expect(form.statusCode, form.body).toBe(200);
+      expect(form.json()).toMatchObject({ commit: kept.commit });
+      const run = await launch('rita', { dev: kept.id });
+      expect(run.statusCode, run.body).toBe(201);
+      // The run says it ran a draft.
+      expect(run.json()).toMatchObject({
+        commit: kept.commit,
+        mode: 'check',
+        dev: true,
+        draft: true,
+      });
+      // Never a real run: that takes a saved commit.
+      expect((await launch('rita', { dev: kept.id, mode: 'real' })).statusCode).toBe(422);
+
+      // Fixed in the browser, checked again: another commit, the first one still there.
+      expect((await rename('Hello, second try')).statusCode).toBe(200);
+      const second = (await as('rita', 'POST', `/drafts/${draft}/dev-bundle`, {})).json() as {
+        id: string;
+        commit: string;
+      };
+      expect(second.commit).not.toBe(kept.commit);
+      expect((await launch('rita', { dev: second.id }, 'check')).json().launch).toMatchObject({
+        flow: { name: 'Hello, second try' },
+      });
+
+      // Nothing reached the branch, nobody who clones sees it, and the draft is still a draft.
+      expect((await getProject(db(), project))?.commit).toBe(base);
+      expect(await repos.branches(project)).toEqual(['main']);
+      expect((await repos.advertise(project, 'upload-pack')).toString('utf8')).not.toContain(
+        'refs/afs',
+      );
+      const still = await as('rita', 'GET', `/drafts/${draft}`);
+      expect(still.statusCode).toBe(200);
+      expect((await listAudit(db(), { action: 'draft.check' })).entries[0]).toMatchObject({
+        actor: { login: 'rita' },
+        result: 'ok',
+      });
+      // The draft keeps its edits, to be saved once (this project's source is not a bare
+      // repository, so the save itself is the drafts tests').
+      expect(JSON.stringify(still.json())).toContain('Hello, second try');
+    });
+
+    it('AFS-396: a dev run names the environment and the inventory it runs in; other runs do not', async () => {
+      const dev = (await send(app, 'rita', bundle(base))).json() as { id: string };
+      const net = (
+        await db()
+          .selectFrom('workspace')
+          .select('id')
+          .where('key', '=', 'net')
+          .executeTakeFirstOrThrow()
+      ).id;
+      const other = (await createWorkspace(db(), { key: 'lab', name: 'Lab' })).id;
+      const now = new Date().toISOString();
+      const env = (id: string, workspace: string, image: string) => ({
+        id,
+        workspace_id: workspace,
+        name: id,
+        description: null,
+        kind: 'image',
+        image,
+        spec_json: null,
+        keep: 3,
+        registry: null,
+        registry_credential_id: null,
+        created_by: 'rita',
+        created_at: now,
+        updated_at: now,
+      });
+      await db()
+        .insertInto('environment')
+        .values([
+          env('net-ee', net, 'registry.example.com/net/ee:1'),
+          env('lab-ee', other, 'registry.example.com/lab/ee:1'),
+        ])
+        .execute();
+
+      const check = await launch(
+        'rita',
+        { dev: dev.id, environment: 'net-ee', inventory: 'inventory/hosts.yaml' },
+        'check',
+      );
+      expect(check.statusCode).toBe(200);
+      expect(check.json().launch).toMatchObject({
+        mode: 'check',
+        eeImage: 'registry.example.com/net/ee:1',
+        inventory: 'inventory/hosts.yaml',
+      });
+      // Another workspace's environment is none of this project's; a path must be in the work.
+      const foreign = await launch('rita', { dev: dev.id, environment: 'lab-ee' }, 'check');
+      expect(foreign.statusCode).toBe(422);
+      expect(foreign.json().problems).toEqual([expect.objectContaining({ field: 'environment' })]);
+      const missing = await launch(
+        'rita',
+        { dev: dev.id, inventory: 'inventory/none.ini' },
+        'check',
+      );
+      expect(missing.json().problems).toEqual([expect.objectContaining({ field: 'inventory' })]);
+      const outside = await launch('rita', { dev: dev.id, inventory: '../hosts' }, 'check');
+      expect(outside.json().problems).toEqual([expect.objectContaining({ field: 'inventory' })]);
+      // Without a dev bundle the configuration decides: a run of the branch takes neither.
+      const plain = await launch('rita', { environment: 'net-ee' }, 'check');
+      expect(plain.statusCode).toBe(400);
+      expect(plain.json()).toMatchObject({ field: 'environment' });
+      expect((await launch('rita', { inventory: 'inventory/hosts.yaml' })).statusCode).toBe(400);
+
+      const run = await launch('rita', {
+        dev: dev.id,
+        environment: 'net-ee',
+        inventory: 'inventory/hosts.yaml',
+      });
+      expect(run.statusCode).toBe(201);
+      const row = await db()
+        .selectFrom('run')
+        .select(['ee_image', 'inventory', 'mode'])
+        .where('id', '=', run.json().id)
+        .executeTakeFirstOrThrow();
+      expect(row).toEqual({
+        ee_image: 'registry.example.com/net/ee:1',
+        inventory: 'inventory/hosts.yaml',
+        mode: 'check',
       });
     });
 

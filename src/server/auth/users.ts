@@ -252,7 +252,7 @@ export async function deleteUser(db: Db, id: string): Promise<void> {
     await trx.deleteFrom('api_token').where('user_id', '=', id).execute();
     await trx.deleteFrom('inbox_read').where('user_id', '=', id).execute();
     // AFS-176: signed links act as whoever made them: theirs end with them.
-    await trx.deleteFrom('action_token').where('created_by', '=', id).execute();
+    await trx.deleteFrom('launch_token').where('created_by', '=', id).execute();
     await trx.deleteFrom('group_member').where('user_id', '=', id).execute();
     await trx
       .deleteFrom('access_grant')
@@ -260,7 +260,7 @@ export async function deleteUser(db: Db, id: string): Promise<void> {
       .where('principal_id', '=', id)
       .execute();
     await trx
-      .deleteFrom('action_grant')
+      .deleteFrom('launch_grant')
       .where('principal_type', '=', 'user')
       .where('principal_id', '=', id)
       .execute();
@@ -413,7 +413,7 @@ export async function deleteGroup(db: Db, id: string): Promise<void> {
       .where('principal_id', '=', id)
       .execute();
     await trx
-      .deleteFrom('action_grant')
+      .deleteFrom('launch_grant')
       .where('principal_type', '=', 'group')
       .where('principal_id', '=', id)
       .execute();

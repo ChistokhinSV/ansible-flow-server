@@ -370,6 +370,18 @@ scenarios:
         JSON.stringify({
           approvers: [],
           message: 'Check the change ticket first',
+          // AFS-395: a summary with a table wider than a phone and a word that does not break:
+          // it scrolls inside its box, never the page.
+          summary: [
+            '**2 hosts** will change:',
+            '',
+            '| Host | Model | Now | Target | Window | Change ticket |',
+            '| --- | --- | --- | --- | --- | --- |',
+            `| ${hosts[1]} | edge-router-with-a-long-model-name | 17.6.5 | 17.9.4a | 02:00-04:00 | CHG-0001234567 |`,
+            '| localhost | lab | 17.6.5 | 17.9.4a | 02:00-04:00 | CHG-0001234568 |',
+            '',
+            `<p>${LONG}</p>`,
+          ].join('\n'),
           next: { approved: 'Say hello to the team', rejected: 'Not approved' },
           after: ['Say hello to the team', `${LONG}-step`.slice(0, 80), 'Done'],
         }),
@@ -667,7 +679,8 @@ scenarios:
     action: `/actions/${edgeConfig.id}`,
     actionRun: `/actions/runs/${actionRun.id}`,
     edgeLaunchSettings: `/w/network/edge/launch/${edgeConfig.id}/settings`,
-    // AFS-201: the action's own page: its settings, links (a link with values) and grants.
+    // AFS-401: the address an action's settings had: it opens its configuration's Settings at the
+    // Launch form (its settings, links with values, and grants).
     actionEdit: `/actions/${edgeConfig.id}/edit`,
     // AFS-176: a link to the action: every value given (a confirm page), and one left out (a form).
     actionConfirm: `/a/${edgeConfig.id}?devices=sw-edge-01&site=Berlin`,

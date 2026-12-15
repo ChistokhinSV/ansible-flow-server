@@ -1037,6 +1037,51 @@ textarea {
   font-style: italic;
 }
 
+/* AFS-395: a summary the flow rendered: its own Markdown or HTML, kept inside its box (a wide
+   table scrolls there, never the page). */
+.summary-text {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--line);
+  background: var(--bg);
+}
+.summary-text > :first-child {
+  margin-top: 0;
+}
+.summary-text > :last-child {
+  margin-bottom: 0;
+}
+.summary-text p,
+.summary-text ul,
+.summary-text ol,
+.summary-text pre,
+.summary-text table {
+  margin: 0 0 0.5rem;
+}
+.summary-text h1,
+.summary-text h2,
+.summary-text h3,
+.summary-text h4,
+.summary-text h5,
+.summary-text h6 {
+  margin: 0.5rem 0 0.35rem;
+  font-size: 1rem;
+}
+.summary-text table {
+  border-collapse: collapse;
+}
+.summary-text th,
+.summary-text td {
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.run-summary .summary-text + .summary-text {
+  margin-top: 0.75rem;
+}
+
 /* The server certificate page (AFS-54): PEM text, and a fingerprint that wraps. */
 textarea.mono {
   font-family: var(--mono);
@@ -6422,6 +6467,19 @@ button.switcher {
   background: var(--raised);
   border: 1px solid var(--border);
 }
+/* AFS-397: one workspace and nothing to switch to: the same place and size, but not a button. */
+.switcher-static {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 6px;
+  padding: 7px 10px;
+  min-width: 0;
+}
+.rail-static:hover {
+  background: transparent;
+  color: var(--fg2);
+}
 button.switcher:hover:not(:disabled),
 button.switcher[aria-expanded="true"] {
   background: var(--button);
@@ -8222,6 +8280,18 @@ fieldset.tg-when {
   font-size: 13px;
   white-space: nowrap;
 }
+/* AFS-399: the fallback chain, the last resort and Add, folded for who needs one target. */
+.tg-failover {
+  margin-top: 8px;
+}
+.tg-failover > summary {
+  cursor: pointer;
+  padding: 4px 0;
+  font-weight: 600;
+}
+.tg-failover > summary .muted {
+  font-weight: 400;
+}
 .tg-add {
   display: flex;
   flex-wrap: wrap;
@@ -8658,4 +8728,54 @@ a.last-run-ago > .muted {
   position: sticky;
   bottom: 0;
   z-index: 3;
+}
+/* AFS-398: a run as a report: one column inside the page's edges, where the run stands first,
+   then its problems, how each host went, what ran, and the output last. */
+.run-report {
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+  min-width: 0;
+  padding-top: 4px;
+}
+.run-report h2 {
+  font-size: 16px;
+}
+.run-report .run-side {
+  flex: none;
+  max-width: none;
+  padding: 0;
+  background: transparent;
+}
+.run-report .wb-toolbar {
+  flex: none;
+}
+.run-report-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.run-report-status:focus {
+  outline: none;
+}
+.run-report .run-output .output {
+  max-height: 70vh;
+}
+.run-output-host {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.run-output-host select {
+  max-width: 14rem;
+}
+
+/* AFS-400: Store and Forget under a secret input: on a line of their own, wrapping on a phone. */
+.stored-input {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
 }

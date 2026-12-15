@@ -664,3 +664,55 @@ describe('the wires of a step put in', () => {
     );
   });
 });
+
+describe('checking a draft before saving it (AFS-403)', () => {
+  it('Check… keeps the draft as it is and offers its launch forms, in a new tab; Save is not asked', async () => {
+    const KEPT = 'b7d1c2a4e5f60718293a4b5c6d7e8f9012345678';
+    routes = {
+      ...base(),
+      'GET /projects/p1/launch-configs': () => ({
+        body: [
+          { id: 'c1', name: 'Nightly check', flowFile: FILE },
+          { id: 'c2', name: 'Lab', flowFile: FILE },
+          { id: 'c9', name: 'Another flow', flowFile: 'flows/other.flow.yaml' },
+        ],
+      }),
+      'POST /drafts/d1/dev-bundle': () => ({
+        status: 201,
+        body: {
+          id: 'b1',
+          commit: KEPT,
+          base: COMMIT,
+          file: FILE,
+          expiresAt: '2026-11-19T10:00:00.000Z',
+        },
+      }),
+    };
+    await editing();
+    fireEvent.click(screen.getByRole('button', { name: 'Check…' }));
+    const ready = await waitFor(() => {
+      const found = document.querySelector('[data-draft-check]');
+      if (!found) throw new Error('not yet');
+      return found as HTMLElement;
+    });
+    expect(ready.getAttribute('data-draft-check')).toBe(KEPT);
+    expect(ready.textContent).toContain('Nothing is saved.');
+    const links = [...ready.querySelectorAll('a')];
+    expect(links.map((a) => a.textContent)).toEqual(['Check with Nightly check', 'Check with Lab']);
+    expect(links[0]?.getAttribute('href')).toBe(`/w/net/core/launch/c1?draft=b1&commit=${KEPT}`);
+    expect(links[0]?.getAttribute('target')).toBe('_blank');
+    // The draft is still being edited: nothing was saved or left.
+    expect(bodies['POST /drafts/d1/save']).toBeUndefined();
+    expect(screen.getByRole('button', { name: 'Stop editing' })).toBeTruthy();
+  });
+
+  it('a flow with no launch configuration says what a check run needs, and keeps nothing', async () => {
+    routes = base();
+    await editing();
+    fireEvent.click(screen.getByRole('button', { name: 'Check…' }));
+    expect(
+      await screen.findByText(/A check run needs a launch configuration of this flow/),
+    ).toBeTruthy();
+    expect(bodies['POST /drafts/d1/dev-bundle']).toBeUndefined();
+  });
+});

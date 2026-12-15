@@ -9,6 +9,58 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-401 (ADR-0042): one launch template. An action was a launch configuration with a row of
+  // its own; its settings are the configuration's launch form now, in `form_*` columns
+  // (`form_title` null: it has no form). Who may run it, its signed links and the results it
+  // sends back keep their rows, ids and token hashes: only the tables are named after the
+  // configuration they hang on.
+  '0052_launch_form': {
+    async up(db: Kysely<unknown>) {
+      const text = (name: string) =>
+        db.schema.alterTable('launch_config').addColumn(name, 'text').execute();
+      const flag = (name: string) =>
+        db.schema
+          .alterTable('launch_config')
+          .addColumn(name, 'integer', (c) => c.notNull().defaultTo(0))
+          .execute();
+      await text('form_title');
+      await text('form_summary');
+      await text('form_asked_json');
+      await text('form_mode');
+      await flag('form_confirm');
+      await flag('form_enabled');
+      await flag('form_run_on_open');
+      await text('form_reply_json');
+      await text('form_owner_id');
+      await text('form_owner_login');
+      await text('form_created_at');
+      await text('form_updated_at');
+      const any = db as Kysely<Record<string, Record<string, unknown>>>;
+      for (const a of await any.selectFrom('launch_action').selectAll().execute())
+        await any
+          .updateTable('launch_config')
+          .set({
+            form_title: a.title,
+            form_summary: a.summary,
+            form_asked_json: a.asked_json,
+            form_mode: a.mode,
+            form_confirm: a.confirm,
+            form_enabled: a.enabled,
+            form_run_on_open: a.run_on_open,
+            form_reply_json: a.reply_json,
+            form_owner_id: a.owner_id,
+            form_owner_login: a.owner_login,
+            form_created_at: a.created_at,
+            form_updated_at: a.updated_at,
+          })
+          .where('id', '=', a.config_id)
+          .execute();
+      await db.schema.dropTable('launch_action').execute();
+      await db.schema.alterTable('action_grant').renameTo('launch_grant').execute();
+      await db.schema.alterTable('action_token').renameTo('launch_token').execute();
+      await db.schema.alterTable('action_reply').renameTo('launch_reply').execute();
+    },
+  },
   // AFS-45 (ADR-0041 §5): scenario checks of a flow at a commit: the simulation's results, the
   // Ansible job's (a run of kind `scenarios`) as each scenario ends, the scenario key a later
   // commit reuses the verdict by, the image, and why it ran. A launch configuration may refuse
@@ -62,6 +114,22 @@ const MIGRATIONS: Record<string, Migration> = {
       await db.schema
         .alterTable('workspace')
         .addColumn('require_scenarios', 'integer', (c) => c.notNull().defaultTo(0))
+        .execute();
+    },
+  },
+  // AFS-400: a launch configuration's stored secret inputs: one sealed value per input name,
+  // gone with the configuration.
+  '0053_launch_config_input': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('launch_config_input')
+        .addColumn('config_id', 'text', (c) =>
+          c.notNull().references('launch_config.id').onDelete('cascade'),
+        )
+        .addColumn('name', 'text', (c) => c.notNull())
+        .addColumn('sealed', 'text', (c) => c.notNull())
+        .addColumn('updated_at', 'text', (c) => c.notNull())
+        .addPrimaryKeyConstraint('launch_config_input_pk', ['config_id', 'name'])
         .execute();
     },
   },

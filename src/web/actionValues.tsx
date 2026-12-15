@@ -55,7 +55,7 @@ function startLine(
               a.name in startValues && inputText(startValues[a.name]).trim()
                 ? ` The launch configuration's start value (${inputText(startValues[a.name]).trim()}) is not used for a host list.`
                 : ''
-            } To start with hosts picked, give them under Settings.`}
+            } To start with hosts picked, give them under Launch form.`}
       </div>
     );
   }
@@ -208,8 +208,9 @@ export function ActionValues({
     <section className="panel action-values" aria-labelledby={`${id}-values`}>
       <h2 id={`${id}-values`}>Values</h2>
       <p className="muted small">
-        These values are also the start values of the launch configuration{' '}
-        <Link to={configPage}>{configName}</Link>. One set, two places.
+        These are the start values of the launch configuration{' '}
+        <Link to={configPage}>{configName}</Link>: a launch from its Launch tab starts with them
+        too.
       </p>
       {asked.length > 0 && (
         <>
@@ -276,8 +277,9 @@ export function ActionValues({
                   {i.name} <span className="badge">secret</span>
                 </span>
                 <small className="muted">
-                  Never kept in a launch configuration: a credential of {configName} gives it, or
-                  the flow runs without it.
+                  Never kept in a launch configuration as a start value: store it on the launch form
+                  of {configName}, or a credential of {configName} gives it, or the flow runs
+                  without it.
                 </small>
               </div>
             ) : (

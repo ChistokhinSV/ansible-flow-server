@@ -417,7 +417,7 @@ export class LaunchConfigs {
       if (!field) throw invalid(`The flow has no input ${key.slice(0, 60)}`, key);
       if (field.secret)
         throw invalid(
-          `${key} looks like a secret: it is not kept in a launch configuration. Use a credential, or give it at launch`,
+          `${key} is a secret input: it is not kept as a start value. Store it on the launch form (Store this value), use a credential, or give it at launch`,
           key,
         );
       const read = parseInput(field.type, inputText(value));
@@ -661,10 +661,9 @@ export class LaunchConfigs {
       // AFS-34: its schedules go with it.
       await trx.deleteFrom('schedule').where('config_id', '=', id).execute();
       // AFS-175: its action and who may run it go with it.
-      await trx.deleteFrom('action_grant').where('config_id', '=', id).execute();
-      await trx.deleteFrom('launch_action').where('config_id', '=', id).execute();
+      await trx.deleteFrom('launch_grant').where('config_id', '=', id).execute();
       // AFS-176: and its signed links' tokens.
-      await trx.deleteFrom('action_token').where('config_id', '=', id).execute();
+      await trx.deleteFrom('launch_token').where('config_id', '=', id).execute();
       const done = await trx.deleteFrom('launch_config').where('id', '=', id).executeTakeFirst();
       if (!done.numDeletedRows) throw new LaunchError('not_found', 'No such launch configuration');
     });

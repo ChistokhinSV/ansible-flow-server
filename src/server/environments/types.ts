@@ -76,6 +76,11 @@ export interface Environment {
    * the registered image.
    */
   current?: string;
+  /**
+   * AFS-396: the image as another machine pulls it (a registered image, or a build pushed to a
+   * registry), or why it cannot: built here and not pushed, or no good build yet.
+   */
+  pull?: { image?: string; why?: string };
   /** The newest build, whatever its state. */
   latest?: EnvironmentBuild;
   /** What the image a launch gets holds (from its build, or read from a registered image). */

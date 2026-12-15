@@ -27,6 +27,8 @@ export type Who =
   | 'rw'
   | 'ro on the workspace'
   | 'rw on the workspace'
+  // AFS-397: the workspace's managers (a Manage grant on it) and administrators.
+  | 'manage on the workspace'
   // AFS-175: an action's grant, operator on its flow, or an administrator; the route checks it
   // (ADR-0036: the access levels do not know action grants).
   | 'may run the action'
@@ -558,6 +560,15 @@ export const ROUTES: Record<string, RouteDoc> = {
     "Save a subflow of the draft (`node`: its id) to a library project (`library`: `<workspace>/<project>`, rw on its workspace) as the flow `flows/<key>/<key>.flow.yaml`: its inputs and outputs become the flow's, and steps that run this repository's playbooks or roles are drafts there. One commit by you in the library project; with `link` (the default), the draft's subflow becomes the library's copy, pinned to that version and commit (an edit of the draft, taken back with undo). With `preview`: the file, version, contract, needs and whether the key is taken; nothing is written. 409 when the key is taken and `replace` is not set (a replace makes the next version); 403 without rw on the library's workspace",
     { ...json(ANSWERS.librarySaved, 201), also: 200 },
   ),
+  // AFS-405: the same save from a client that edits the flow outside the server.
+  'POST /api/v1/library/save': S(
+    'Library',
+    'signed in',
+    'server',
+  )(
+    "Save a subflow of a flow you send (`flow`: its text, `file`: its path, `node`: the subflow's id) to a library project (`library`, rw on its workspace), as the draft route does: one commit by you, `flows/<key>/<key>.flow.yaml`. With `copy`, the roles and files the steps run that the library lacks are taken from `files` (`path` in your repository, `base64`), in the same commit; files no step needs are left out. With `preview`: the plan, with `needs[].missing` saying what to send; nothing is written. Nothing of yours is changed: `adopt` (`design`, `source`) with `library.from`, `version` and `commit` is what makes your step the library's copy. 409 when the key is taken and `replace` is not set",
+    { ...json(ANSWERS.librarySaved, 201), also: 200 },
+  ),
   'GET /api/v1/projects/:id/drafts': S(
     'Editing',
     'signed in',
@@ -634,6 +645,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     "Save the draft as one commit on the project's branch (merged first when the branch moved; `choices` keeps the draft's or the branch's side per conflict, `force` the draft's side of the rest)",
     json(ANSWERS.draftSaved),
   ),
+  'POST /api/v1/drafts/:id/dev-bundle': S(
+    'Editing',
+    'signed in',
+    D,
+  )(
+    "Keep the draft as a commit for a check run before it is saved (on top of the commit it began from, on no branch): launch it with `dev` and the answer's `id`",
+    json(ANSWERS.draftCheck, 201),
+  ),
   'DELETE /api/v1/drafts/:id': S(
     'Editing',
     'signed in',
@@ -686,6 +705,14 @@ export const ROUTES: Record<string, RouteDoc> = {
   )(
     'An empty flow made from a sample, a playbook of the repository or an AWX template',
     json(ANSWERS.started),
+  ),
+  'POST /api/v1/drafts/:id/expand-role': S(
+    'Editing',
+    'signed in',
+    D,
+  )(
+    "A step that runs a role (`node`) made the subflow of the role's tasks, read at the draft's commit; `notes` say what to look at",
+    json(ANSWERS.roleExpanded),
   ),
   'POST /api/v1/drafts/:id/catalog': S(
     'Editing',
@@ -800,7 +827,10 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Launch configurations',
     'administrators',
     C,
-  )('Change a launch configuration', one('LaunchConfig')),
+  )(
+    "Change a launch configuration. `storedInputs` (AFS-400): secret inputs of the flow to store, by name; write-only, sealed with the server's key, used by every launch that gives no value of its own (schedules and actions too) and masked in the run; null or an empty text forgets one. The launch form marks such an input `stored`. 400 for an input that is not secret",
+    one('LaunchConfig'),
+  ),
   'DELETE /api/v1/launch-configs/:id': S(
     'Launch configurations',
     'administrators',
@@ -823,6 +853,14 @@ export const ROUTES: Record<string, RouteDoc> = {
   )(
     "The hosts a launch would touch, read from the inventory in the launch's image; with groups: true, the inventory's groups too",
     json(ANSWERS.facts),
+  ),
+  'GET /api/v1/launch-configs/:id/hosts': S(
+    'Launch configurations',
+    'signed in',
+    C,
+  )(
+    "The inventory's hosts and groups by name, for the host lists of its launch form",
+    json(ANSWERS.actionHosts),
   ),
   'POST /api/v1/launch-configs/:id/launch': S(
     'Launch configurations',
@@ -1139,7 +1177,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    'From a playbook to its first check run in one press: imports `playbook`, commits flows/<key>/<key>.flow.yaml on `branch` (one commit, you its author; a key that is taken gets -2), makes the launch configuration "<name> (check)" in Check mode with `inventory`, `credentials` (none is allowed: hosts that need one are unreachable) and `environment`, and queues a check run. What fails after the commit is said in `left`, with what was made. 404 for a file that is not a playbook of the branch',
+    'From a playbook to its first check run in one press: imports `playbook`, commits flows/<key>/<key>.flow.yaml on `branch` (one commit, you its author; a key that is taken gets -2), makes the launch configuration "<name> (check)" in Check mode with `inventory`, `credentials` (none is allowed: hosts that need one are unreachable) and `environment`, and queues a check run. What fails after the commit is said in `left`, with what was made. 404 for a file that is not a playbook of the branch. With `flow` in place of `playbook` (a flow file of the branch): nothing is committed; the configuration is made for that flow and its check run queued. 422 when both or neither are given',
     json(ANSWERS.firstCheck, 201),
   ),
   'GET /api/v1/runs/:id/hosts': S(
@@ -1387,6 +1425,22 @@ export const ROUTES: Record<string, RouteDoc> = {
     text: 'application/yaml',
     description: "ansible-builder's file for the environment's image",
   }),
+  'GET /api/v1/environments/:id/catalog': S(
+    'Environments',
+    'signed in',
+    E,
+  )(
+    "The collections of the environment's image whose plugin docs the server has read (`ready`), for a designer that fills its module pickers and checks from them without the image; `loading` while they are first read, `error` with why",
+    json(ANSWERS.environmentCatalog),
+  ),
+  'GET /api/v1/environments/:id/catalog/collections/:name': S(
+    'Environments',
+    'signed in',
+    E,
+  )(
+    "One collection's plugin docs from the environment's image, as the designer's catalog reads them",
+    json(ANSWERS.collectionDocs),
+  ),
   'GET /api/v1/default-environment': S(
     'Environments',
     'signed in',
@@ -1962,6 +2016,17 @@ export const ROUTES: Record<string, RouteDoc> = {
  * (workspaces, projects, flows, runs) are narrowed by their handlers.
  */
 const NEEDS: Record<string, Who> = {
+  // AFS-397: a workspace's projects and credentials are its managers' to add, change and delete.
+  'POST /api/v1/workspaces/:id/projects': 'manage on the workspace',
+  'POST /api/v1/workspaces/:id/projects/check': 'manage on the workspace',
+  'PATCH /api/v1/projects/:id': 'manage on the workspace',
+  'DELETE /api/v1/projects/:id': 'manage on the workspace',
+  'POST /api/v1/projects/:id/host-key/forget': 'manage on the workspace',
+  'POST /api/v1/projects/:id/hook': 'manage on the workspace',
+  'DELETE /api/v1/projects/:id/hook': 'manage on the workspace',
+  'POST /api/v1/workspaces/:id/credentials': 'manage on the workspace',
+  'PATCH /api/v1/credentials/:id': 'manage on the workspace',
+  'DELETE /api/v1/credentials/:id': 'manage on the workspace',
   'GET /api/v1/workspaces/:id': 'can see',
   'GET /api/v1/workspaces/:id/projects': 'can see',
   'GET /api/v1/projects/:id': 'can see',
@@ -1984,6 +2049,7 @@ const NEEDS: Record<string, Who> = {
   'POST /api/v1/drafts/:id/here': 'ro',
   'POST /api/v1/drafts/:id/flushed': 'ro',
   'POST /api/v1/drafts/:id/save': 'rw',
+  'POST /api/v1/drafts/:id/dev-bundle': 'rw',
   'POST /api/v1/drafts/:id/save-to-library': 'rw',
   'DELETE /api/v1/drafts/:id': 'rw',
   'POST /api/v1/projects/:id/drafts/restore': 'rw',
@@ -1993,6 +2059,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/drafts/:id/start-from': 'rw',
   'GET /api/v1/drafts/:id/start-from/awx': 'rw',
   'POST /api/v1/drafts/:id/start-from': 'rw',
+  'POST /api/v1/drafts/:id/expand-role': 'rw',
   'GET /api/v1/projects/:id/changes': 'can see',
   'GET /api/v1/projects/:id/flows/history': 'ro',
   'GET /api/v1/projects/:id/scenarios': 'ro',
@@ -2030,6 +2097,8 @@ const NEEDS: Record<string, Who> = {
   'POST /api/v1/launch-configs/:id/check': 'ro',
   // AFS-67: it starts a container, so it is for who may launch.
   'POST /api/v1/launch-configs/:id/facts': 'operator',
+  // AFS-401: the names a launch may pick from: for who may launch.
+  'GET /api/v1/launch-configs/:id/hosts': 'operator',
   // Another branch or commit than the configuration's: the handler asks for rw.
   'POST /api/v1/launch-configs/:id/launch': 'operator',
   // AFS-32: environments are read by who sees the workspace, set up by who may push to it.
@@ -2042,6 +2111,8 @@ const NEEDS: Record<string, Who> = {
   'POST /api/v1/environments/:id/builds': 'rw on the workspace',
   'GET /api/v1/environments/:id/builds/:build/log': 'ro on the workspace',
   'GET /api/v1/environments/:id/execution-environment.yml': 'ro on the workspace',
+  'GET /api/v1/environments/:id/catalog': 'ro on the workspace',
+  'GET /api/v1/environments/:id/catalog/collections/:name': 'ro on the workspace',
   // AFS-33: the check reads like the configuration; making an environment asks rw on the workspace too.
   'GET /api/v1/launch-configs/:id/environment-check': 'ro',
   'POST /api/v1/launch-configs/:id/environment': 'rw',
@@ -2607,6 +2678,21 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
     const key = `${request.method} ${route}`;
     const doc = ROUTES[key];
     if (!doc) return;
+    if (doc.who === 'manage on the workspace') {
+      // AFS-397: these routes were the administrators' alone, and their handlers no longer ask
+      // for one: nobody passes here without Manage on the workspace reached. What is not there
+      // is not found for who is not an administrator, whatever the handler would say.
+      const access = await accessOf(deps.db, request);
+      if (!access || access.admin) return;
+      const target = await targetOf(deps.db, doc.reach, request);
+      if (target && access.manages(target.workspace)) return;
+      if (!target || !access.sees(target.workspace, target.project))
+        return reply.code(404).send({ error: 'not_found', message: missingOf(doc.reach) });
+      return reply.code(403).send({
+        error: 'forbidden',
+        message: 'This needs Manage on the workspace, or an administrator',
+      });
+    }
     const level = LEVEL_OF[doc.who];
     if (!level) return;
     const target = await targetOf(deps.db, doc.reach, request, FLOW_QUERY[key]);

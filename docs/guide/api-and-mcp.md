@@ -51,6 +51,7 @@ calls enforce the token owner's permissions (and optional workspace scope) and l
 | `run_step`, `run_inspect`                                                       | Drive step/debug runs and inspect paused variables; requires `mcpRunControl`             |
 | `inbox`                                                                         | What needs the token's owner now, one line per item with its link and what they may do   |
 | `inventory`                                                                     | A project's [inventory](inventory.md) as its files have it, masked; list only            |
+| `environment_list`                                                              | A workspace's [environments](environments.md): image, whether it can be pulled, contents |
 | `scenarios`                                                                     | A flow's [scenario](scenarios.md) verdicts; `check: true` requires `mcpRunControl`       |
 
 `inbox` answers what the **Inbox** page shows: approvals the owner may decide (with the step and

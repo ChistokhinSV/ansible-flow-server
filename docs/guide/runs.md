@@ -14,6 +14,11 @@ A **launch configuration** binds a flow to everything needed to run it repeatedl
 name. Operators (`operator` or higher) launch it; editors (`rw` on the flow) create and change it on
 the project's **Overview** (**Add a launch configuration**).
 
+**A flow with no launch configuration yet** offers **Check it…** on its page, to people with `rw` on
+the workspace. It asks for the inventory, credentials and image, makes the configuration
+"<flow name> (check)" in Check mode and starts a check run. When the flow asks for inputs, its
+launch form opens first. Change the configuration later to run for real.
+
 | Setting             | What it sets                                                                                            |
 | ------------------- | ------------------------------------------------------------------------------------------------------- |
 | **Flow**            | Path to `*.flow.yaml` in the project (flows with validation errors cannot launch)                       |
@@ -30,7 +35,9 @@ the project's **Overview** (**Add a launch configuration**).
 
 ### Where runs go
 
-A configuration's **Settings** say where its runs go, under **Where runs go**, beside the image:
+A configuration's **Settings** say where its runs go, under **Runs on**, beside the image. One
+choice is enough: a worker, or the tags of the workers that may take the runs. The rest is folded
+under **Worker failover**, which opens by itself for a configuration that has fallbacks:
 
 | #   | Target                           | When the one before is | For    |
 | --- | -------------------------------- | ---------------------- | ------ |
@@ -39,9 +46,13 @@ A configuration's **Settings** say where its runs go, under **Where runs go**, b
 | 3   | Worker `sw-edge-02`              | offline                | 10 min |
 | ∞   | Last resort: `server`            | offline (the server's) | 5 min  |
 
-- The **main target**, then up to four **fallbacks** (**+ Add fallback**). Each is a **Worker**
+- The **main target**, then under **Worker failover** up to four **fallbacks** (**+ Add
+  fallback**) and the last resort. Each is a **Worker**
   (its name, offered from the workers that may run the workspace) or **Tags** (Enter or a comma adds
   a tag, Backspace in the empty box removes the last; every worker with all of them).
+- When the chosen environment is built on the server and pushed to no registry, and the main
+  target is another worker, the form warns: that worker cannot pull the image. Give the environment
+  a registry, or run on the server's own worker.
 - Under each target the page names the workers it matches now. A target no registered worker
   matches (a typo, a worker not registered yet) is said in a warning; it can still be saved.
 - A fallback says **when** the target before it is `offline` (the default), `busy`, `draining` or
@@ -102,16 +113,40 @@ Open a launch configuration's **Launch** tab (or click **Run** directly on a flo
     [approval gates](approvals.md) automatically. The pages say "shows what would change", never
     "changes nothing".
   - **Real** applies changes on target hosts and pauses at approval gates for human sign-off.
+- **The fields**: a configuration with a [launch form](actions.md) that is on shows what the form
+  asks first, with the form's labels, help, choices and host picker (hosts and groups searched by
+  name, the group and the number of hosts the form allows). An asked host list starts as the form
+  has it, not with the configuration's start value.
+  - With `rw` on the flow, **All inputs** opens the other inputs by their names, with the
+    configuration's start values.
+  - Without it (an operator), the other inputs run with the configuration's values, and the
+    server refuses a launch that changes one, picks a value outside the choices or a host outside
+    the form's group or count: through the API too.
+  - Without a launch form every input is shown. A host list is picked from the inventory's hosts
+    and groups; **Type a pattern for … instead** gives the text field back (`edge:!sw-edge-01`),
+    and it stays a text field when the inventory finds its hosts only as it runs or its names
+    cannot be read.
 - **What will run**: updates live beside the form as you type — showing the flow version and commit,
   expected step path, matched inventory hosts (with group quick-pick buttons and warnings for
   unknown hosts or empty limits), image, credentials, upcoming approvals and the last run. Under
   each input, a precedence note shows which steps read it and which `group_vars` / `host_vars`
   definitions it overrides.
+- **The inventory is read once**: opening the tab reads the inventory's groups and hosts in the
+  launch's image. The server keeps the answer for 10 minutes (for the same commit, inventory,
+  image and credentials), so opening the tab again, or typing targets it already read, starts no
+  container. Under the groups the form says when a kept answer was read; **Read the inventory
+  again** reads it now, for a host a dynamic source has just got. A new commit is always read.
 - Press **Launch check run** or **Launch real run** (`Ctrl+Enter` / `Cmd+Enter` from any field).
   Every question before a real run (here, **Run again ▾**, an action's **Run**) starts on **Cancel**,
   so a stray Enter does not start a real change. Use
   **Keep as start values** (`rw`) to save non-secret form edits back to the configuration. Launching
   another branch or commit than the configuration's requires `rw`.
+- **A secret input** (an API token, a licence key) is typed hidden and is never a start value.
+  With `rw`, **Store this value** under it keeps what you typed with the launch configuration:
+  encrypted with the server's key, never shown again, masked in the run's output. Launches,
+  [schedules](schedules.md) and [actions](actions.md) of the configuration then run without asking
+  for it; a value typed at launch is used for that run only. **Replace the stored value** and
+  **Forget the stored value** change it. The audit log names the input, never its value.
 
 ## Watching a run
 
@@ -159,8 +194,18 @@ were shown. The MCP tool `run_status` says why a queued run waits
 | `succeeded`, `failed`, `cancelled` | Completed outcome (approvals rejected or timed out filter under **Rejected**)                                                        |
 | `lost`                             | Worker stopped answering: requeued up to `3` tries if not yet started; marked `lost` and **never restarted on its own** once started |
 
+- **Report or workbench**: a run's page shows the run in one of two ways, and **Diagram** or
+  **Report** beside **Run again ▾** changes it. The choice is kept in the browser.
+  - **Report**: one page to read down: where the run stands, **Problems**, how each host went,
+    flow outputs, what ran, and the **Output** at the end. **Host** above the output narrows it to
+    one host: its results under their tasks, and its line of the recap. After a run with failed
+    hosts, **Run failed hosts again** stands beside **Run again ▾** for people who may run it.
+  - **Workbench**: the diagram with the panels described below.
+  - Until you choose, people who may edit the flow get the workbench, and people who run, approve
+    or only read it get the report. A debug run always opens on the workbench.
 - **Workbench**: the **canvas** updates live as hosts move along wires; **Details** (`Ctrl+B`) lists
-  approvals, hosts (problem hosts first), flow outputs and what ran (including `skippedTargets` not
+  approvals, the [summary](approvals.md#the-summary-a-flow-computes) an end of the flow computed,
+  hosts (problem hosts first), flow outputs and what ran (including `skippedTargets` not
   present in the inventory); the bottom panel (`Ctrl+J`) streams **Terminal** output (secrets
   masked) and **Problems**. The Terminal follows the end of the output until you scroll up, and
   follows again once you scroll back to the end. A failed run opened after it ended shows
@@ -312,6 +357,13 @@ With `rw` on a workspace, **Check My Work on Server** in
 [Ansible Flow Designer](https://github.com/ChistokhinSV/ansible-flow-designer) uploads uncommitted
 local work as a temporary Git bundle (kept `AFS_DEV_KEEP_HOURS`, `24` h, under a hidden ref never
 exposed on branches or pushed upstream) and runs it in **Check** mode only.
+
+**Check…** on a flow being edited in the pages does the same with the flow's draft, before it is
+saved ([Shared drafts](edit-flows.md#shared-drafts)): such a run is marked **draft**.
+
+A dev run can name the environment and the inventory it runs in, in place of the launch
+configuration's: an environment of the project's workspace, and an inventory file of the uploaded
+work. Runs of the branch always take the configuration's.
 
 The [API reference](/docs/api) lists every launch, run, SSE stream, step and relaunch call and who
 may make it (see also [REST API and agents](api-and-mcp.md)).

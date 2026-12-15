@@ -1,12 +1,13 @@
-// AFS-201: an action is changed on its own page (/actions/<id>/edit): its settings, the full link
-// with values (checked by the link's own question, which runs nothing), and who may run it. The
-// launch configuration's Settings keep one line leading there; a runner copies a link with the
-// values they filled in.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+// AFS-401 (ADR-0042): an action is changed in its launch configuration's Settings, in the section
+// Launch form: its settings, the full link with values (checked by the link's own question, which
+// runs nothing), and who may run it. The address these settings had (/actions/<id>/edit, AFS-201)
+// goes on to that section; a runner copies a link with the values they filled in.
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConfigActionLine } from '../../src/web/actionEdit';
+import { ActionEditPage, LaunchFormSection } from '../../src/web/actionEdit';
 import { linkWithValues } from '../../src/web/actions';
 import { App } from '../../src/web/app';
+import { Link } from '../../src/web/router';
 
 const wanda = { id: 'u1', login: 'wanda', name: 'Wanda Rossi', admin: false, groups: [] };
 const action = {
@@ -113,7 +114,14 @@ const pageRoutes = (mayManage: boolean, level = mayManage ? 'rw' : 'ro') => ({
   'GET /workspaces/net/credentials': () => ({ body: [] }),
 });
 
-describe("an action's own page", () => {
+const SETTINGS = '/w/net/core/launch/c1/settings';
+/** The section, on its configuration's Settings. */
+const section = () => {
+  window.history.replaceState(null, '', SETTINGS);
+  return render(<LaunchFormSection config="c1" />);
+};
+
+describe("an action's launch form", () => {
   it('shows its settings, the values it runs with, the links and who may run it', async () => {
     routes = {
       ...pageRoutes(true),
@@ -125,19 +133,14 @@ describe("an action's own page", () => {
       'devices=sw-core-01&reason=CHG-1042',
     ])
       routes[`GET /actions/c1/link?${q}`] = () => ({ body: linkAnswer(q) });
-    window.history.replaceState(null, '', '/actions/c1/edit');
-    render(<App />);
-    expect(await screen.findByRole('heading', { level: 1, name: action.title })).toBeTruthy();
-    // Where it is: the crumbs lead back to its configuration.
-    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    expect(crumbs.textContent).toContain('Edge restart');
-    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
+    section();
+    expect(await screen.findByRole('heading', { name: 'Launch form' })).toBeTruthy();
     // AFS-201: Values, every input: what it asks, then what it runs with, changed in place.
     const values = (await screen.findByRole('heading', { name: 'Values' })).closest(
       'section',
     ) as HTMLElement;
     expect(values.textContent).toContain(
-      'These values are also the start values of the launch configuration Edge restart',
+      'These are the start values of the launch configuration Edge restart',
     );
     expect(values.textContent).toContain('Switch (devices)');
     expect(values.textContent).toContain('A ticket number is enough.');
@@ -145,7 +148,7 @@ describe("an action's own page", () => {
     expect(values.textContent).toContain('Choices: sw-edge-01, sw-edge-02');
     // AFS-312: a host list starts with the action's own start hosts, never the configuration's.
     expect(values.querySelector('[data-start-value="devices"]')?.textContent).toBe(
-      "The form starts with no host picked: who runs it picks. The launch configuration's start value (sw-core-09) is not used for a host list. To start with hosts picked, give them under Settings.",
+      "The form starts with no host picked: who runs it picks. The launch configuration's start value (sw-core-09) is not used for a host list. To start with hosts picked, give them under Launch form.",
     );
     expect(values.querySelector('[data-start-value="reason"]')).toBeNull();
     expect(
@@ -187,8 +190,7 @@ describe("an action's own page", () => {
         return { body: { id: 'c1', project: 'p1', flowFile: 'restart.flow.yaml', inputs: body } };
       },
     };
-    window.history.replaceState(null, '', '/actions/c1/edit');
-    render(<App />);
+    section();
     const wait = (await screen.findByRole('textbox', { name: /^wait_s/ })) as HTMLInputElement;
     const save = screen.getByRole('button', { name: 'Save values' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
@@ -215,8 +217,7 @@ describe("an action's own page", () => {
 
   it('AFS-201: the values are read only without rw on the flow', async () => {
     routes = pageRoutes(true, 'operator');
-    window.history.replaceState(null, '', '/actions/c1/edit');
-    render(<App />);
+    section();
     expect(
       await screen.findByText(/Changing them needs read and write on the flow restart.flow.yaml/),
     ).toBeTruthy();
@@ -225,22 +226,12 @@ describe("an action's own page", () => {
     expect(document.body.textContent).toContain('30');
   });
 
-  it("AFS-296: the menu's workspace switcher shows the action's workspace", async () => {
-    routes = {
-      ...pageRoutes(false),
-      'GET /workspaces': () => ({
-        body: [
-          { key: 'lab', name: 'Lab' },
-          { key: 'net', name: 'Network' },
-        ],
-      }),
-    };
-    // No workspace kept from a page before: the first would be shown.
-    window.localStorage.clear();
+  it('the address its settings had goes on to the section', async () => {
+    routes = pageRoutes(true);
     window.history.replaceState(null, '', '/actions/c1/edit');
-    render(<App />);
-    expect(await screen.findByRole('heading', { level: 1, name: action.title })).toBeTruthy();
-    expect(await screen.findByRole('button', { name: 'Workspace: Network, change' })).toBeTruthy();
+    render(<ActionEditPage id="c1" />);
+    await waitFor(() => expect(window.location.pathname).toBe(SETTINGS));
+    expect(window.location.hash).toBe('#launch-form');
   });
 
   it('says a wrong value at its field, as the form would', async () => {
@@ -254,8 +245,7 @@ describe("an action's own page", () => {
         },
       }),
     };
-    window.history.replaceState(null, '', '/actions/c1/edit');
-    render(<App />);
+    section();
     fireEvent.click(await screen.findByText('A link with values'));
     fireEvent.change(await screen.findByRole('textbox', { name: 'Why' }), {
       target: { value: 'x' },
@@ -266,12 +256,13 @@ describe("an action's own page", () => {
 
   it('read only for who may see the flow but not change it', async () => {
     routes = pageRoutes(false);
-    window.history.replaceState(null, '', '/actions/c1/edit');
-    render(<App />);
+    section();
     expect(
-      await screen.findByText(/Changing it needs read and write on the workspace Network/),
+      await screen.findByText(
+        /Changing the launch form needs read and write on the workspace Network/,
+      ),
     ).toBeTruthy();
-    await screen.findByRole('heading', { name: 'Settings' });
+    await screen.findByRole('heading', { name: 'Launch form' });
     expect(screen.queryByRole('button', { name: 'Change the action' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Who may run it' })).toBeNull();
   });
@@ -288,8 +279,7 @@ describe("an action's own page", () => {
 
   it('an empty sentence is said by the field\'s label, not "Summary"', async () => {
     routes = pageRoutes(true);
-    window.history.replaceState(null, '', '/actions/c1/edit');
-    render(<App />);
+    section();
     fireEvent.click(await screen.findByRole('button', { name: 'Change the action' }));
     fireEvent.change(screen.getByRole('textbox', { name: /What it does/ }), {
       target: { value: '  ' },
@@ -299,7 +289,7 @@ describe("an action's own page", () => {
     expect(asked.some((a) => a.key === 'PUT /launch-configs/c1/action')).toBe(false);
   });
 
-  it('AFS-254: asks before an unsaved change is left; a save renames the page at once', async () => {
+  it('AFS-254: asks before an unsaved change is left; a save shows the new title at once', async () => {
     const questions: string[] = [];
     vi.stubGlobal('confirm', (text: string) => {
       questions.push(text);
@@ -316,26 +306,28 @@ describe("an action's own page", () => {
         return { body: saved };
       },
     };
-    window.history.replaceState(null, '', '/actions/c1/edit');
-    render(<App />);
+    window.history.replaceState(null, '', SETTINGS);
+    render(
+      <>
+        <Link to="/actions">Elsewhere</Link>
+        <LaunchFormSection config="c1" />
+      </>,
+    );
     fireEvent.click(await screen.findByRole('button', { name: 'Change the action' }));
     fireEvent.change(screen.getByRole('textbox', { name: /Title/ }), {
       target: { value: 'Restart one switch' },
     });
-    fireEvent.click(screen.getAllByRole('link', { name: 'Edge restart' })[0] as HTMLElement);
+    fireEvent.click(screen.getByRole('link', { name: 'Elsewhere' }));
     expect(questions).toEqual(['Leave this page? What you typed is not saved.']);
-    expect(window.location.pathname).toBe('/actions/c1/edit');
+    expect(window.location.pathname).toBe(SETTINGS);
     fireEvent.click(screen.getByRole('button', { name: 'Save the action' }));
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'Restart one switch' }),
-    ).toBeTruthy();
+    expect(await screen.findByText('Restart one switch')).toBeTruthy();
     expect(screen.getByText('The action is changed.')).toBeTruthy();
   });
 
   it('AFS-254: a group and choices are not both kept in silence; the summary says the choices', async () => {
     routes = pageRoutes(true);
-    window.history.replaceState(null, '', '/actions/c1/edit');
-    render(<App />);
+    section();
     // The summary says what a host list may be picked from.
     expect(
       await screen.findByText(
@@ -360,21 +352,27 @@ describe("an action's own page", () => {
 });
 
 describe("a launch configuration's Settings", () => {
-  it('keep one line that leads to the action', async () => {
-    routes = { 'GET /launch-configs/c1/action': () => ({ body: { action, mayManage: true } }) };
-    render(<ConfigActionLine config="c1" />);
-    const to = await screen.findByRole('link', { name: 'Action settings' });
-    expect(to.getAttribute('href')).toBe('/actions/c1/edit');
-    expect(screen.queryByRole('button', { name: 'Change the action' })).toBeNull();
+  it('offer to make it an action, for who may', async () => {
+    routes = {
+      ...pageRoutes(true),
+      'GET /launch-configs/c1/action': () => ({ body: { action: null, place, mayManage: true } }),
+    };
+    section();
+    expect(await screen.findByRole('button', { name: 'Make it an action' })).toBeTruthy();
+    expect(screen.getByText(/Not an action\. With a launch form it is one/)).toBeTruthy();
   });
 
-  it('offer to make one, for who may', async () => {
+  it('say nothing of a launch form to who may not make one', async () => {
     routes = {
-      'GET /launch-configs/c1/action': () => ({ body: { action: null, mayManage: true } }),
+      ...pageRoutes(false),
+      'GET /launch-configs/c1/action': () => ({ body: { action: null, place, mayManage: false } }),
     };
-    render(<ConfigActionLine config="c1" />);
-    const to = await screen.findByRole('link', { name: 'Make it an action' });
-    expect(to.getAttribute('href')).toBe('/actions/c1/edit');
+    const { container } = section();
+    await waitFor(() =>
+      expect(asked.some((a) => a.key === 'GET /launch-configs/c1/action')).toBe(true),
+    );
+    await Promise.resolve();
+    expect(container.textContent).toBe('');
   });
 });
 
