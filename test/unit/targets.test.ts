@@ -176,7 +176,7 @@ for (const [name, config] of databases) {
         .execute();
     };
     const launchOf = (configId: string, project = a, image?: string): PreparedLaunch => ({
-      config: configId,
+      operation: configId,
       project,
       commit: 'a'.repeat(40),
       flow: { file: 'ping.flow.yaml', key: 'ping', name: 'Ping', version: 1 },

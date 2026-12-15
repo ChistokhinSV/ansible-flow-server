@@ -77,7 +77,7 @@ const run = (n: number, state: string, of?: string, at = '2026-11-13T12:00:00.00
     id: `r${n}`,
     number: n,
     project: 'p1',
-    ...(of ? { config: { id: of, name: of === 'c1' ? 'Nightly check' : 'Another' } } : {}),
+    ...(of ? { operation: { id: of, name: of === 'c1' ? 'Nightly check' : 'Another' } } : {}),
     commit: COMMIT,
     flow,
     mode: 'check',
@@ -243,7 +243,7 @@ describe("an operation's tabs (AFS-85)", () => {
         tab={tab}
       />,
     );
-  const RUNS = 'GET /runs?config=c1&limit=100';
+  const RUNS = 'GET /runs?operation=c1&limit=100';
 
   it('Launch: the form first, the rare fields folded, the settings in one line', async () => {
     routes = common(dana);
@@ -455,7 +455,7 @@ describe("an operation's tabs (AFS-85)", () => {
     routes = {
       ...common(dana),
       [RUNS]: () => ({ body: newest }),
-      [`GET /runs?config=c1&limit=100&before=${cursor}`]: () => ({
+      [`GET /runs?operation=c1&limit=100&before=${cursor}`]: () => ({
         body: [run(42, 'failed', 'c1', '2026-11-12T08:00:00.000Z')],
       }),
     };
@@ -584,7 +584,7 @@ describe('the launch form', () => {
           : {
               body: {
                 launch: {
-                  config: 'c1',
+                  operation: 'c1',
                   project: 'p1',
                   commit: COMMIT,
                   ref: 'main',
@@ -635,7 +635,7 @@ describe('the launch form', () => {
       'POST /operations/c1/check': () => ({
         body: {
           launch: {
-            config: 'c1',
+            operation: 'c1',
             project: 'p1',
             commit: COMMIT,
             flow,
@@ -1272,7 +1272,7 @@ describe('AFS-150: leaving with typing not saved', () => {
   it('the launch page asks when the configuration is left, not on its own tabs', async () => {
     routes = {
       ...settingsRoutes(),
-      'GET /runs?config=c1&limit=100': () => ({ body: [] }),
+      'GET /runs?operation=c1&limit=100': () => ({ body: [] }),
     };
     const questions: string[] = [];
     vi.stubGlobal('confirm', (text: string) => {
@@ -1425,7 +1425,7 @@ describe('AFS-208: launching says what it is about', () => {
       'POST /operations/c1/check': () => ({
         body: {
           launch: {
-            config: 'c1',
+            operation: 'c1',
             project: 'p1',
             commit: COMMIT,
             ref: 'main',

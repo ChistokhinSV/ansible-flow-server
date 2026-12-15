@@ -11,6 +11,9 @@ new addresses.
   `launch_config`.
 - `run` and `schedule` take `operation` in place of `launch_config` (still read as an alias), and `run` returns
   `operation`.
+- The `runs` lookup takes `operation` in place of `config` (still read as an alias), and each run it returns names
+  its operation in `operation`, not `config`.
+- `schedule` returns the schedule's operation in `operation`.
 
 ## 1.3.1
 

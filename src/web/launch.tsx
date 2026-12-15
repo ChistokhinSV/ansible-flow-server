@@ -1101,7 +1101,7 @@ function SettingsFacts({
  * configuration's own runs.
  */
 function ConfigRuns({ config, me }: { config: LaunchConfig; me: User }) {
-  const pages = useRunPages({ config: config.id });
+  const pages = useRunPages({ operation: config.id });
   const { list, rows, fresh } = pages;
   return (
     <section className="panel" aria-label="Runs">
@@ -1120,15 +1120,15 @@ function ConfigRuns({ config, me }: { config: LaunchConfig; me: User }) {
 async function deleteQuestion(config: LaunchConfig): Promise<string> {
   const [info, runs] = await Promise.all([
     api.configAction(config.id).catch(() => undefined),
-    api.runs({ config: config.id, limit: 20 }).catch(() => []),
+    api.runs({ operation: config.id, limit: 20 }).catch(() => []),
   ]);
   const parts = [`Delete the operation "${config.name}"?`];
-  if (info?.action) {
+  if (info?.publication) {
     const who = (info.grants ?? []).map((g) =>
       g.principal.type === 'group' ? `group ${g.principal.name}` : g.principal.name,
     );
     parts.push(
-      `It is published as "${info.action.title}": the published operation ends${who.length ? ` and ${who.join(', ')} can no longer run it` : ''}.`,
+      `It is published as "${info.publication.title}": the published operation ends${who.length ? ` and ${who.join(', ')} can no longer run it` : ''}.`,
     );
   }
   const going = runs.filter((r) => ['queued', 'running', 'waiting'].includes(r.state));

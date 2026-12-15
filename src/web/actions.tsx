@@ -822,10 +822,10 @@ export function ActionFormView({
       )}
       <p className="muted small">
         {f.ask.length ? `Questions about it: ask ${f.ask.join(' or ')}.` : ''}
-        {f.configPage && (
+        {f.operationPage && (
           <>
             {' '}
-            <Link to={f.configPage}>Its operation</Link>
+            <Link to={f.operationPage}>Its operation</Link>
           </>
         )}
         {f.editPage && (
@@ -893,7 +893,7 @@ export function ActionRunPage({ run }: { run: string }) {
   return (
     <>
       <PageHead
-        title={p.action.title}
+        title={p.published.title}
         lead={`Run #${p.run.number}, started by ${p.run.startedBy} ${ago(p.run.createdAt)}`}
         help="actions.md"
       />
@@ -901,7 +901,7 @@ export function ActionRunPage({ run }: { run: string }) {
         {/* AFS-176: an action that runs as its link opens says what the link started. */}
         {new URLSearchParams(window.location.search).get('started') === 'link' && (
           <p className="notice ok">
-            The link started {p.action.title} (run #{p.run.number}).
+            The link started {p.published.title} (run #{p.run.number}).
           </p>
         )}
         {/* AFS-207: the link opened again a moment later (Back, a second tab) started nothing. */}
@@ -1083,7 +1083,7 @@ export function ConfigActionSection({
     setEditing(false);
   };
   const state = useLoad(() => api.configAction(config), [config]);
-  const action = state.data?.action ?? undefined;
+  const action = state.data?.publication ?? undefined;
   const manage = !!state.data?.mayManage;
   const [editing, setEditing] = useState(false);
   // AFS-232: every group of the configuration's inventory with its number of hosts, for "Only
@@ -1844,13 +1844,13 @@ export function WorkspaceActions({ workspace }: { workspace: string }) {
             </thead>
             <tbody>
               {actions.data.map((a) => (
-                <tr key={a.config}>
+                <tr key={a.operation}>
                   <td>
-                    <Link to={actionEditAddress(a.config)}>{a.title}</Link>
+                    <Link to={actionEditAddress(a.operation)}>{a.title}</Link>
                     {!a.enabled && <span className="muted"> · off</span>}
                   </td>
                   <td>
-                    {a.configName} <span className="muted">in {a.projectName}</span>
+                    {a.operationName} <span className="muted">in {a.projectName}</span>
                   </td>
                   <td>
                     {a.grants.map((g) => (

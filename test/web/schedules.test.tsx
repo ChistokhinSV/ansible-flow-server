@@ -56,7 +56,7 @@ const form = {
 };
 const weekdays = {
   id: 's1',
-  config: 'c1',
+  operation: 'c1',
   name: 'Weekdays at three',
   kind: 'cron',
   cron: '0 3 * * 1-5',

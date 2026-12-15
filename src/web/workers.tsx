@@ -725,7 +725,7 @@ function TokenDialog({
 
 /** Revoke asks first, with what the worker holds: those runs never report again. */
 /** AFS-338: "Edge baseline (network) names only dc-east-1, and has no last resort." */
-function onlyHereWords(w: WorkerInfo, configs: WorkerJobs['configs']): string | undefined {
+function onlyHereWords(w: WorkerInfo, configs: WorkerJobs['operations']): string | undefined {
   const only = (configs ?? []).filter((c) => c.only);
   if (!only.length) return undefined;
   const names = only.map((c) => `${c.name} (${c.project})`);
@@ -742,7 +742,7 @@ function RevokeDialog({
   onClose,
 }: {
   worker: WorkerInfo;
-  configs?: WorkerJobs['configs'];
+  configs?: WorkerJobs['operations'];
   onClose(revoked?: WorkerInfo): void;
 }) {
   const preview = useLoad(() => workersApi.revoke(worker.id, true), [worker.id]);
@@ -953,7 +953,7 @@ export function WorkerPage({ id }: { id: string }) {
             disabled={busy}
             onClick={async () => {
               // AFS-338 (ADR-0041 §2): draining the one place of a configuration says so first.
-              const onlyHere = onlyHereWords(w, jobs.data?.configs);
+              const onlyHere = onlyHereWords(w, jobs.data?.operations);
               if (onlyHere && !(await ask(`Drain ${w.name}? ${onlyHere}`, { yes: 'Drain' })))
                 return;
               await act(
@@ -1086,7 +1086,7 @@ export function WorkerPage({ id }: { id: string }) {
           <div className="wk-columns">
             <section className="panel wk-details" aria-labelledby="wk-details">
               <h2 id="wk-details">Details</h2>
-              <Details worker={w} serverVersion={serverVersion} configs={jobs.data?.configs} />
+              <Details worker={w} serverVersion={serverVersion} configs={jobs.data?.operations} />
             </section>
             {!w.builtIn && (
               <section className="panel wk-images" aria-labelledby="wk-images">
@@ -1132,7 +1132,7 @@ export function WorkerPage({ id }: { id: string }) {
           {revoking && (
             <RevokeDialog
               worker={w}
-              configs={jobs.data?.configs}
+              configs={jobs.data?.operations}
               onClose={(after) => {
                 setRevoking(false);
                 if (after) {
@@ -1299,7 +1299,7 @@ function Details({
 }: {
   worker: WorkerInfo;
   serverVersion?: string;
-  configs?: WorkerJobs['configs'];
+  configs?: WorkerJobs['operations'];
 }) {
   const rows: [string, ReactNode][] = [
     ['Tags', <Tags key="t" tags={w.tags} />],

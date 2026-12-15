@@ -245,7 +245,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const access = await accessOf(deps.db, request);
     const level = access?.onFlow(project.workspace, project.id, run.flow.file);
     if (!atLeast(level, 'operator')) return none('Operators of this flow run it again');
-    const config = run.config ? await configs.get(run.config.id) : undefined;
+    const config = run.operation ? await configs.get(run.operation.id) : undefined;
     if (!config || config.flowFile !== run.flow.file)
       return none(
         config
@@ -285,7 +285,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     if (!old) return undefined;
     if (ACTIVE.includes(old.state))
       return refuse(409, `Run #${old.number} is still going: run it again once it has ended`);
-    const config = old.config ? await configs.get(old.config.id) : undefined;
+    const config = old.operation ? await configs.get(old.operation.id) : undefined;
     if (!config)
       return refuse(
         422,

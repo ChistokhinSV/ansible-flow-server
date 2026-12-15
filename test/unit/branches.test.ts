@@ -149,14 +149,14 @@ describe('branches of a hosted project', () => {
       author: 'Dana Reyes',
       subject: 'Change notes.md',
     });
-    expect(by.release).toMatchObject({ ahead: 0, configurations: ['Release check'] });
+    expect(by.release).toMatchObject({ ahead: 0, operations: ['Release check'] });
 
     const del = (name: string, force = false) =>
       call(omar, 'DELETE', `${url}?name=${encodeURIComponent(name)}${force ? '&force=true' : ''}`);
     expect((await del('main')).json()).toMatchObject({ error: 'project_branch' });
     expect((await del('release')).json()).toMatchObject({
       error: 'in_use',
-      configurations: ['Release check'],
+      operations: ['Release check'],
     });
     const unmerged = await del('try/idea');
     expect(unmerged.statusCode).toBe(409);

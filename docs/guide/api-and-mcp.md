@@ -26,6 +26,13 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   "https://flows.example.com:8443/api/v1/runs?workspace=network&state=failed&limit=20"
 ```
 
+- **Names**: fields are named as the pages name things. An operation is `operation` everywhere: a
+  run's `operation` (`{"id", "name"}`), a schedule's `operation` (its id) and the run filter
+  `GET /api/v1/runs?operation=<id>`. A run started through a published operation has its title in
+  `published`, and `GET /api/v1/operations/<id>/publication` answers `publication` (`null` when
+  the operation is not published). Search results have the kinds `operation` and
+  `published-operation`. The names from before 1.4 (`config`, `action`) are gone: a run list asked
+  with `?config=` is refused (400) with the new name.
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.
 - **Live streams**: follow runs (`GET /api/v1/runs/<id>/events`), the progress of a published operation and collaborative
   drafts over Server-Sent Events (`text/event-stream`).

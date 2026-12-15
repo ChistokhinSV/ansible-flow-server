@@ -174,7 +174,7 @@ export async function inboxFor(
     number: r.number,
     flow: { file: r.flow_file, name: r.flow_name },
     mode: r.mode === 'check' ? 'check' : 'real',
-    ...(r.config_name ? { config: r.config_name } : {}),
+    ...(r.config_name ? { operation: r.config_name } : {}),
     ...(isDebug(r.step_json) ? { debug: true as const } : {}),
     ...(asRunner ? { asRunner } : {}),
   });

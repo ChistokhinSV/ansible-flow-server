@@ -174,7 +174,7 @@ and says who decided it.
   ansible.builtin.debug:
     msg: "{{ item.number }} {{ item.createdAt }} {{ item.error | default('') }}"
   loop: "{{ query('chistokhinsv.ansible_flow.runs', workspace='network', project='edge',
-    config='Patch edge', state='failed', limit=5) }}"
+    operation='Patch edge', state='failed', limit=5) }}"
 ```
 
 ## Bootstrap a server as code

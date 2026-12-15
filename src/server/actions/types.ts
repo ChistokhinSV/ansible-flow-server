@@ -99,7 +99,7 @@ export interface Action extends ActionSettings {
 /** Someone who may run an action: a person or a group. */
 export interface ActionGrant {
   id: string;
-  config: string;
+  operation: string;
   principal: { type: 'user' | 'group'; id: string; name: string };
   createdAt: string;
   createdBy: string;
@@ -107,9 +107,9 @@ export interface ActionGrant {
 
 /** An action grant as the workspace's Access tab lists it: with the action's title. */
 export interface WorkspaceActionGrant extends ActionGrant {
-  action: {
+  published: {
     title: string;
-    config: string;
+    operation: string;
     project: string;
     projectKey: string;
     /** AFS-207: on a group's page, which lists them across workspaces. */
@@ -119,11 +119,11 @@ export interface WorkspaceActionGrant extends ActionGrant {
 
 /** AFS-206: an action of a workspace as its Access tab lists it: with who may run it. */
 export interface WorkspaceAction {
-  /** The action's id: its operation's. */
-  config: string;
+  /** The published operation's id: its operation's. */
+  operation: string;
   title: string;
   enabled: boolean;
-  configName: string;
+  operationName: string;
   /** The flow it runs (its file). */
   file: string;
   project: string;
@@ -191,7 +191,7 @@ export interface ActionForm {
   /** Why it cannot run now (its flow is gone, has errors): said instead of a form that fails. */
   blocked?: string;
   /** Who may also open its configuration (ro on the flow): the address of its page. */
-  configPage?: string;
+  operationPage?: string;
   /** AFS-201: who may change it (rw on its workspace): the address of its own settings page. */
   editPage?: string;
   /** AFS-176: a link with every value runs as its page opens. */
@@ -244,7 +244,7 @@ export type StepState = 'done' | 'running' | 'waiting' | 'failed' | 'not run' | 
 
 /** How a run of an action goes, in words: what the progress view shows. */
 export interface ActionProgress {
-  action: { id: string; title: string };
+  published: { id: string; title: string };
   run: ActionRunLine & { mode: ActionMode; startedBy: string; startedAt?: string };
   /** One sentence: where it is now. */
   headline: string;
@@ -284,7 +284,7 @@ export interface ActionPlaceWords {
   workspaceKey: string;
   workspaceName: string;
   projectKey: string;
-  configName: string;
+  operationName: string;
   flowFile: string;
 }
 

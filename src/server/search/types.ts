@@ -4,9 +4,9 @@ export type SearchKind =
   | 'workspace'
   | 'project'
   | 'flow'
-  | 'launch-config'
-  // AFS-207: an action one may run.
-  | 'action'
+  | 'operation'
+  // AFS-207: a published operation one may run.
+  | 'published-operation'
   | 'run'
   | 'environment'
   | 'user'

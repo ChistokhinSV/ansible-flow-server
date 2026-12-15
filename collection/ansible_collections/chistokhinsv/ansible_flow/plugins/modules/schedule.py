@@ -146,7 +146,7 @@ schedule:
   type: dict
   sample:
     id: 5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b
-    config: 4d1c2a8e-5b7f-4e0a-9c3d-2f6b8a1e7c90
+    operation: 4d1c2a8e-5b7f-4e0a-9c3d-2f6b8a1e7c90
     name: Nightly check
     kind: cron
     cron: "0 3 * * 1-5"

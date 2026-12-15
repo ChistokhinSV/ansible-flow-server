@@ -570,7 +570,7 @@ describe('home, the inbox', () => {
   it('offers to launch again what this person launched, newest first (AFS-85)', async () => {
     const of = (n: number, id: string, more: object = {}) => ({
       ...run(n, 'succeeded'),
-      config: { id, name: `Configuration ${id}` },
+      operation: { id, name: `Configuration ${id}` },
       ...more,
     });
     routes = {

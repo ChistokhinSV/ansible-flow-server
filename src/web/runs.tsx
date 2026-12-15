@@ -313,7 +313,7 @@ export function RunList({
                   under the run. */}
               <span className="c-facts">
                 {workspaceOf && <span className="c-fact">{workspaceOf(run) ?? ''}</span>}
-                {showConfig && <span className="c-fact">{run.config?.name ?? ''}</span>}
+                {showConfig && <span className="c-fact">{run.operation?.name ?? ''}</span>}
                 <span className="c-fact">
                   <ModeBadge mode={run.mode} />
                 </span>
@@ -437,7 +437,8 @@ function choicesInAddress(): Choices {
     workspace: (query.get('workspace') ?? '').slice(0, 100),
     project,
     // A configuration is one of a project's: without its project it is not a choice.
-    config: project ? (query.get('config') ?? '') : '',
+    // AFS-408: the address says `operation`; a bookmark from before 1.4 says `config`.
+    config: project ? (query.get('operation') ?? query.get('config') ?? '') : '',
     mine: query.get('mine') === '1',
     q: (query.get('q') ?? '').slice(0, 200),
     worker: (query.get('worker') ?? '').slice(0, 63),
@@ -573,7 +574,7 @@ export function RunsPage({ me }: { me: User }) {
     ...(state ? { state } : {}),
     ...(workspace ? { workspace } : {}),
     ...(project ? { project } : {}),
-    ...(project && config ? { config } : {}),
+    ...(project && config ? { operation: config } : {}),
     // "Mine" is the runs this person asked for: the server is asked for their login's.
     ...(mine ? { by: me.login } : {}),
     ...(worker ? { worker } : {}),
@@ -598,7 +599,7 @@ export function RunsPage({ me }: { me: User }) {
       ...(state ? { state } : {}),
       ...(workspace ? { workspace } : {}),
       ...(project ? { project } : {}),
-      ...(project && config ? { config } : {}),
+      ...(project && config ? { operation: config } : {}),
       ...(mine ? { mine: '1' } : {}),
       ...(q ? { q } : {}),
       ...(worker ? { worker } : {}),
@@ -1593,7 +1594,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   useFrameFeed(frame, fed.feed);
   const projectId = run?.project;
   const flowFile = run?.flow.file;
-  const configId = run?.config?.id;
+  const configId = run?.operation?.id;
   const where = useLoad(
     async () => (projectId && flowFile ? belongs(projectId, flowFile, configId) : null),
     [projectId, flowFile, configId],
@@ -1905,8 +1906,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               }
             : {})}
           {...(where?.config && rwFlow ? { schedule: `${where.config}/schedules` } : {})}
-          {...(configAction?.action && run.config
-            ? { action: actionEditAddress(run.config.id), isAction: true }
+          {...(configAction?.publication && run.operation
+            ? { action: actionEditAddress(run.operation.id), isAction: true }
             : where?.config && rwWorkspace
               ? { action: `${where.config}/settings` }
               : {})}
@@ -1954,14 +1955,14 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           <dt>Launched</dt>
           <dd>
             by <span title={run.requestedBy.login}>{by}</span>
-            {run.config && (
+            {run.operation && (
               <>
                 {' '}
                 from{' '}
                 {where?.config ? (
-                  <Link to={where.config}>{run.config.name}</Link>
+                  <Link to={where.config}>{run.operation.name}</Link>
                 ) : (
-                  <>“{run.config.name}”</>
+                  <>“{run.operation.name}”</>
                 )}
               </>
             )}
@@ -2137,10 +2138,10 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
                 <Link to={`/w/${part(where.workspace)}/${part(where.project)}`}>
                   {where.projectName ?? where.project}
                 </Link>{' '}
-                {where.config && run.config && (
+                {where.config && run.operation && (
                   <>
                     {' '}
-                    / <Link to={where.config}>{run.config.name}</Link>
+                    / <Link to={where.config}>{run.operation.name}</Link>
                   </>
                 )}
               </>

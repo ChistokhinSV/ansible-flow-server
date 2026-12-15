@@ -385,13 +385,13 @@ describe('People and groups', () => {
         body: [
           {
             id: 'ag1',
-            config: 'c1',
+            operation: 'c1',
             principal: { type: 'group', id: 'g1', name: 'netops' },
             createdAt: '2026-11-03T09:00:00.000Z',
             createdBy: 'dana',
-            action: {
+            published: {
               title: 'Restart an edge switch',
-              config: 'c1',
+              operation: 'c1',
               project: 'p1',
               projectKey: 'core',
               workspaceKey: 'ops',

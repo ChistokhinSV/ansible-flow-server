@@ -22,7 +22,7 @@ export const launchFormAddress = (workspace: string, project: string, config: st
 export function ActionEditPage({ id }: { id: string }) {
   const state = useLoad(() => api.configAction(id), [id]);
   const place = state.data?.place;
-  const seen = !!state.data && (!!state.data.action || !!state.data.mayManage);
+  const seen = !!state.data && (!!state.data.publication || !!state.data.mayManage);
   useEffect(() => {
     if (place && seen)
       navigate(launchFormAddress(place.workspaceKey, place.projectKey, id), { replace: true });
@@ -52,7 +52,8 @@ export function LaunchFormSection({ config }: { config: string }) {
   );
   const data = state.data;
   const place = data?.place;
-  const shown = !!place && (!!data?.action || !!data?.mayManage) && !!(form.data || form.error);
+  const shown =
+    !!place && (!!data?.publication || !!data?.mayManage) && !!(form.data || form.error);
   // A link to the section (the old settings address, "Change this action") lands on it once it
   // is there to land on.
   const top = useRef<HTMLDivElement>(null);
@@ -61,7 +62,7 @@ export function LaunchFormSection({ config }: { config: string }) {
       top.current?.scrollIntoView?.({ block: 'start' });
   }, [shown]);
   if (!data || !place) return null;
-  const action = data.action;
+  const action = data.publication;
   // Who may not make it an action is not told that it is none.
   if (!action && !data.mayManage) return null;
   return (
@@ -79,7 +80,7 @@ export function LaunchFormSection({ config }: { config: string }) {
       {(form.data || form.error) && (
         <ConfigActionSection
           config={config}
-          name={place.configName}
+          name={place.operationName}
           heading="Operation's form"
           inputs={form.data?.fields ?? []}
           workspace={place.workspaceKey}
@@ -87,7 +88,7 @@ export function LaunchFormSection({ config }: { config: string }) {
           values={(a) => (
             <ActionValues
               config={config}
-              configName={place.configName}
+              configName={place.operationName}
               configPage={configAddress(place.workspaceKey, place.projectKey, config)}
               action={a}
               inputs={form.data?.fields ?? []}

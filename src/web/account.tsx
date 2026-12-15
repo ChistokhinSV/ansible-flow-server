@@ -188,7 +188,7 @@ function MyAccessPanel() {
                     })),
                     approve: w.approve,
                     ...(w.manage ? { manage: true } : {}),
-                    actions: (w.actions ?? []).map((a) => a.title),
+                    actions: (w.published ?? []).map((a) => a.title),
                   })}
                 </p>
                 <p className="muted">

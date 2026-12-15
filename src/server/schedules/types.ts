@@ -10,7 +10,7 @@ export type FireResult = 'ok' | 'skipped' | 'refused' | 'failed';
 
 export interface Schedule {
   id: string;
-  config: string;
+  operation: string;
   name: string;
   kind: ScheduleKind;
   cron?: string;

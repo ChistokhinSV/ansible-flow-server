@@ -20,7 +20,7 @@ const run = (over: Partial<RunRecord>): RunRecord => ({
   createdAt: '2026-11-18T00:44:00.000Z',
   startedAt: '2026-11-18T00:44:02.000Z',
   commit: 'a'.repeat(40),
-  config: { id: 'c1', name: 'Edge switches' },
+  operation: { id: 'c1', name: 'Edge switches' },
   flow: { version: 3 },
   hosts: { total: 4, failed: 0 },
   ...over,

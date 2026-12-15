@@ -364,7 +364,7 @@ export interface WhoCan {
   manage?: boolean;
   flows: { project: string; projectId: string; file: string; level: Level | null }[];
   /** AFS-206: the actions an action grant lets them run. */
-  actions: ReachedAction[];
+  published: ReachedAction[];
   through: string[];
 }
 
@@ -376,7 +376,7 @@ export interface RunsFilter {
   project?: string;
   flow?: string;
   /** An operation's id: its runs. */
-  config?: string;
+  operation?: string;
   /** A login: the runs that person asked for. */
   by?: string;
   /** AFS-147: words in the flow's or configuration's name, a login, or a run's number. */
@@ -974,7 +974,7 @@ export const api = {
   /** AFS-175: a configuration's action (null: none), and who may run it (for who may change it). */
   configAction: (config: string) =>
     call<{
-      action: Action | null;
+      publication: Action | null;
       grants?: ActionGrant[];
       tokens?: ActionToken[];
       /** AFS-206: whom it may be given to: the workspace's people and groups. */

@@ -1217,7 +1217,7 @@ export function QueuePage() {
                   <td>
                     {q.run.flow.name}
                     <div className="muted qu-sub">
-                      {q.run.config ? `${q.run.config.name} · ` : ''}
+                      {q.run.operation ? `${q.run.operation.name} · ` : ''}
                       {q.run.requestedBy.name ?? q.run.requestedBy.login}
                     </div>
                   </td>

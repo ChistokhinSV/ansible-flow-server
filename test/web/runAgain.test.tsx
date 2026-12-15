@@ -31,7 +31,7 @@ const run = {
   id: 'r1',
   number: 41,
   project: 'p1',
-  config: { id: 'c1', name: 'Edge change' },
+  operation: { id: 'c1', name: 'Edge change' },
   commit: '3f9c2a1d0b4e5f60718293a4b5c6d7e8f9012345',
   ref: 'main',
   flow: { file: 'flows/edge.flow.yaml', key: 'edge', name: 'Edge change', version: 3 },

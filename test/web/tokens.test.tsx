@@ -110,7 +110,7 @@ describe('My account', () => {
           workspace: { id: 'w1', key: 'net', name: 'Network' },
           level: 'ro',
           flows: [],
-          actions: [],
+          published: [],
           through: [],
         },
       ],

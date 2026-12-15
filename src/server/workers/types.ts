@@ -94,7 +94,7 @@ export interface WorkerJobRow {
    */
   kind?: 'scenarios';
   flow: string;
-  config?: string;
+  operation?: string;
   mode: string;
   state: string;
   /** Claimed, its snapshot and image being fetched: it has not started. */
@@ -123,7 +123,7 @@ export interface WorkerJobs {
    * The operations that name it as a target; `only`: it is their one place (no other
    * target, no last resort), so revoking or draining it leaves their runs waiting.
    */
-  configs?: { id: string; name: string; project: string; only: boolean }[];
+  operations?: { id: string; name: string; project: string; only: boolean }[];
 }
 
 /** What a registration made: the worker, and the token shown this once. */

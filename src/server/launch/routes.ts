@@ -296,7 +296,7 @@ export function registerLaunch(
         return reply;
       const made = await configs.create(request.params.id, request.body);
       request.log.info(
-        { by: me.login, config: made.name, flow: made.flowFile, mode: made.mode },
+        { by: me.login, operation: made.name, flow: made.flowFile, mode: made.mode },
         'Operation added',
       );
       return reply.code(201).send(made);
@@ -447,7 +447,7 @@ export function registerLaunch(
           : {}),
       };
       request.log.info(
-        { by: me.login, config: changed.name, changed: Object.keys(request.body) },
+        { by: me.login, operation: changed.name, changed: Object.keys(request.body) },
         'Operation changed',
       );
       return changed;
@@ -463,7 +463,7 @@ export function registerLaunch(
       const config = await configs.get(request.params.id);
       if (!config) return reply.code(404).send(NONE);
       await configs.delete(config.id);
-      request.log.info({ by: me.login, config: config.name }, 'Operation deleted');
+      request.log.info({ by: me.login, operation: config.name }, 'Operation deleted');
       return reply.code(204).send();
     }),
   );

@@ -60,7 +60,7 @@
       ansible.builtin.set_fact:
         listed: "{{ query('chistokhinsv.ansible_flow.runs', url=afs_url, token=afs_token,
           validate_certs=afs_validate_certs, workspace=afs_ws, project=afs_project,
-          config='Hello localhost', state='succeeded', limit=5) }}"
+          operation='Hello localhost', state='succeeded', limit=5) }}"
       no_log: true
 
     - name: Launch by the operation's id without waiting

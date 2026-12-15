@@ -21,14 +21,14 @@ export interface FirstCheckOffer {
   defaultImage: string;
   flows: string[];
   /** The project's operation names (AFS-308): the sheet says the free name. */
-  configs?: string[];
+  operations?: string[];
 }
 
 export interface FirstCheckDone {
   flow: { file: string; key: string; name: string; steps: number; notes: string[] };
   commit: string;
   branch: string;
-  config?: { id: string; name: string };
+  operation?: { id: string; name: string };
   run?: { id: string; number: number };
   left?: string[];
   noCredential?: true;
@@ -164,7 +164,10 @@ export function FirstCheckSheet({
   const [problem, setProblem] = useState<string>();
   const [done, setDone] = useState<FirstCheckDone>();
   const file = freeFlowFile(name.trim() || nameOfPlaybook(playbook), offer.flows);
-  const configName = freeConfigName(name.trim() || nameOfPlaybook(playbook), offer.configs ?? []);
+  const configName = freeConfigName(
+    name.trim() || nameOfPlaybook(playbook),
+    offer.operations ?? [],
+  );
   const base = `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(project.key)}`;
   const needsPick = !offer.cfgInventory && offer.inventories.length > 1 && !inventory;
 
@@ -189,8 +192,8 @@ export function FirstCheckSheet({
       );
       if (made.run && !made.left?.length) navigate(`/runs/${encodeURIComponent(made.run.id)}`);
       // AFS-383: a flow that asks for inputs: its launch form is where they are given.
-      else if (flow && made.config && !made.run)
-        navigate(`${base}/launch/${encodeURIComponent(made.config.id)}`);
+      else if (flow && made.operation && !made.run)
+        navigate(`${base}/launch/${encodeURIComponent(made.operation.id)}`);
       else setDone(made);
     } catch (e) {
       setProblem(messageOf(e));
@@ -226,12 +229,12 @@ export function FirstCheckSheet({
                   <code>{done.commit.slice(0, 12)}</code> on {done.branch}
                 </>
               )}
-              {done.config && (
+              {done.operation && (
                 <>
                   {' '}
                   {flow ? '' : 'and '}the operation{' '}
-                  <Link to={`${base}/launch/${encodeURIComponent(done.config.id)}`}>
-                    {done.config.name}
+                  <Link to={`${base}/launch/${encodeURIComponent(done.operation.id)}`}>
+                    {done.operation.name}
                   </Link>
                 </>
               )}
@@ -247,10 +250,10 @@ export function FirstCheckSheet({
               <button type="button" onClick={onClose}>
                 Close
               </button>
-              {done.config ? (
+              {done.operation ? (
                 <Link
                   className="button primary"
-                  to={`${base}/launch/${encodeURIComponent(done.config.id)}`}
+                  to={`${base}/launch/${encodeURIComponent(done.operation.id)}`}
                 >
                   Open the operation
                 </Link>

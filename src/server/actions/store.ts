@@ -421,7 +421,7 @@ async function grantRows(db: Db, where: { config?: string; configs?: string[] })
 
 const grantOf = (r: Awaited<ReturnType<typeof grantRows>>[number]): ActionGrant => ({
   id: r.id,
-  config: r.config_id,
+  operation: r.config_id,
   principal: {
     type: r.principal_type as 'user' | 'group',
     id: r.principal_id,
@@ -460,9 +460,9 @@ export async function workspaceActionGrants(
       ? [
           {
             ...grantOf(r),
-            action: {
+            published: {
               title: a.title,
-              config: a.config_id,
+              operation: a.config_id,
               project: a.project_id,
               projectKey: a.project_key,
             },
@@ -559,15 +559,15 @@ export async function workspaceActions(db: Db, workspace: string): Promise<Works
     .execute();
   const grants = (await grantRows(db, { configs: actions.map((a) => a.config_id) })).map(grantOf);
   return actions.map((a) => ({
-    config: a.config_id,
+    operation: a.config_id,
     title: a.title,
     enabled: a.enabled === 1,
-    configName: a.config_name,
+    operationName: a.config_name,
     file: a.flow_file,
     project: a.project_id,
     projectKey: a.project_key,
     projectName: a.project_name,
-    grants: grants.filter((g) => g.config === a.config_id),
+    grants: grants.filter((g) => g.operation === a.config_id),
   }));
 }
 
@@ -602,9 +602,9 @@ export async function groupActionGrants(db: Db, group: string): Promise<Workspac
       ? [
           {
             ...grantOf(r),
-            action: {
+            published: {
               title: a.title,
-              config: a.config_id,
+              operation: a.config_id,
               project: a.project_id,
               projectKey: a.project_key,
               workspaceKey: a.workspace_key,

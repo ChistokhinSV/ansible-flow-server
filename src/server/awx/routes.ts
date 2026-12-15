@@ -581,7 +581,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
         const left: string[] = [];
         const done: KeptItem[] = [];
         const configsMade: { id: string; name: string; flow: string }[] = [];
-        const schedulesMade: { id: string; name: string; config: string }[] = [];
+        const schedulesMade: { id: string; name: string; operation: string }[] = [];
         const names = new Set((await configs.list(project.id)).map((c) => c.name));
         for (const item of items) {
           const out: KeptItem = { ...item };
@@ -597,9 +597,9 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
               `${item.name}: extra variables that are not inputs of the flow were left out: ${unused.join(', ')}`,
             );
           // The preview named a free name; one taken since gets the next free name after AWX's.
-          const name = names.has(item.config.name)
+          const name = names.has(item.operation.name)
             ? nextConfigName(item.name, names)
-            : item.config.name;
+            : item.operation.name;
           if (noInventory.has(item))
             left.push(
               `${item.name}: its operation has no inventory, as the repository has none: add one to the repository and set it on the operation`,
@@ -631,7 +631,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
               credentials: [...new Set(creds)],
             });
             names.add(config.name);
-            out.configId = config.id;
+            out.operationId = config.id;
             configsMade.push({ id: config.id, name: config.name, flow: item.flow.file });
             await recordAudit(db, {
               actor: { id: me.id, login: me.login },
@@ -673,7 +673,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
                   { id: me.id, login: me.login },
                 );
                 out.scheduleIds.push(made.id);
-                schedulesMade.push({ id: made.id, name: made.name, config: config.id });
+                schedulesMade.push({ id: made.id, name: made.name, operation: config.id });
                 await recordAudit(db, {
                   actor: { id: me.id, login: me.login },
                   source: me.token ? 'api' : 'ui',
@@ -730,7 +730,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
           branch: made.name,
           commit,
           flows: items.map((i) => ({ name: i.name, file: i.flow.file, key: i.flow.key })),
-          configs: configsMade,
+          operations: configsMade,
           schedules: schedulesMade,
           // AFS-303: one line once, however many templates or steps say it.
           left: [...new Set(left)],

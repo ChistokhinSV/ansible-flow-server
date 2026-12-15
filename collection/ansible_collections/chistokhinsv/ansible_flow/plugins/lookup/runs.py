@@ -25,10 +25,12 @@ options:
     description:
       - The project whose runs to list - its key with O(workspace), else its id.
     type: str
-  config:
+  operation:
     description:
       - The operation whose runs to list - its name with O(workspace) and O(project), else its id.
+      - O(config) is its name from before the server's 1.4.
     type: str
+    aliases: [config]
   flow:
     description:
       - The flow's file in the repository; with O(project).
@@ -54,7 +56,7 @@ EXAMPLES = r"""
   ansible.builtin.debug:
     msg: "{{ item.number }} {{ item.createdAt }} {{ item.error | default('') }}"
   loop: "{{ query('chistokhinsv.ansible_flow.runs', workspace='network', project='edge',
-            config='Patch edge', state='failed', limit=5) }}"
+            operation='Patch edge', state='failed', limit=5) }}"
 
 - name: Does any run of the edge project wait for approval?
   ansible.builtin.set_fact:
@@ -66,7 +68,7 @@ RETURN = r"""
 _raw:
   description:
     - The runs, the newest first, as the server answers them. Each has C(id), C(number), C(state),
-      C(mode), C(flow), C(config), C(commit), C(requestedBy), C(createdAt) and, once ended, C(endedAt).
+      C(mode), C(flow), C(operation), C(commit), C(requestedBy), C(createdAt) and, once ended, C(endedAt).
   type: list
   elements: dict
 """
@@ -85,7 +87,7 @@ class LookupModule(LookupBase):
         opt = self.get_option
         try:
             client = AFSClient(opt("url"), opt("token"), opt("validate_certs"), opt("ca_path"), opt("timeout"))
-            workspace, project, config = opt("workspace"), opt("project"), opt("config")
+            workspace, project, operation = opt("workspace"), opt("project"), opt("operation")
             project_id = None
             if project:
                 if workspace:
@@ -93,16 +95,17 @@ class LookupModule(LookupBase):
                     project_id = client.need_project(ws["id"], project)["id"]
                 else:
                     project_id = project
-            config_id = None
-            if config:
+            operation_id = None
+            if operation:
                 if workspace and project:
-                    config_id = client.need_operation(project_id, config,
-                                                          " in %s/%s" % (workspace, project))["id"]
+                    operation_id = client.need_operation(project_id, operation,
+                                                         " in %s/%s" % (workspace, project))["id"]
                 else:
-                    config_id = config
+                    operation_id = operation
             limit = opt("limit")
-            query = dict(project=project_id, config=config_id, flow=opt("flow"), state=opt("state"),
-                         by=opt("by"), limit=max(1, min(int(limit), 200)) if limit else None)
+            query = dict(project=project_id, operation=operation_id, flow=opt("flow"),
+                         state=opt("state"), by=opt("by"),
+                         limit=max(1, min(int(limit), 200)) if limit else None)
             return client.get("/runs", query=query) or []
         except AFSError as e:
             raise AnsibleError("chistokhinsv.ansible_flow.runs: %s" % to_native(e))

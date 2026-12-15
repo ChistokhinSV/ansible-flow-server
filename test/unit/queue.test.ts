@@ -44,7 +44,7 @@ const DANA = { id: 'u-dana', login: 'dana' };
 
 /** A settled launch as AFS-18 makes one, for a project. */
 const launchOf = (project: string, inputs: Record<string, unknown> = {}): PreparedLaunch => ({
-  config: 'c-1',
+  operation: 'c-1',
   project,
   commit: 'a'.repeat(40),
   ref: 'main',
@@ -126,7 +126,7 @@ for (const [name, config] of databases) {
       expect(run).toMatchObject({
         number: 1,
         project: a,
-        config: { id: 'c-1', name: 'Nightly' },
+        operation: { id: 'c-1', name: 'Nightly' },
         state: 'queued',
         attempts: 0,
         cancelRequested: false,
@@ -389,14 +389,14 @@ for (const [name, config] of databases) {
       const q = queue();
       const omar = { id: 'u-omar', login: 'omar' };
       const one = await q.enqueue(launchOf(a), {}, DANA, 'Nightly', at(0));
-      const two = await q.enqueue({ ...launchOf(a), config: 'c-2' }, {}, omar, 'Other', at(1));
-      const three = await q.enqueue({ ...launchOf(b), config: 'c-2' }, {}, DANA, 'Other', at(2));
+      const two = await q.enqueue({ ...launchOf(a), operation: 'c-2' }, {}, omar, 'Other', at(1));
+      const three = await q.enqueue({ ...launchOf(b), operation: 'c-2' }, {}, DANA, 'Other', at(2));
       const idsOf = async (filter: Parameters<RunQueue['list']>[0]) =>
         (await q.list(filter)).map((r) => r.id);
-      expect(await idsOf({ config: 'c-2' })).toEqual([three.id, two.id]);
-      expect(await idsOf({ config: 'c-2', project: a })).toEqual([two.id]);
+      expect(await idsOf({ operation: 'c-2' })).toEqual([three.id, two.id]);
+      expect(await idsOf({ operation: 'c-2', project: a })).toEqual([two.id]);
       expect(await idsOf({ by: 'dana' })).toEqual([three.id, one.id]);
-      expect(await idsOf({ by: 'omar', config: 'c-1' })).toEqual([]);
+      expect(await idsOf({ by: 'omar', operation: 'c-1' })).toEqual([]);
       // AFS-147: words: the configuration's name, a login, a number; % is not a wildcard.
       expect(await idsOf({ q: 'nIGHT' })).toEqual([one.id]);
       expect(await idsOf({ q: 'oma' })).toEqual([two.id]);
@@ -408,7 +408,10 @@ for (const [name, config] of databases) {
       // The filters narrow what someone may see, never widen it.
       expect(await idsOf({ by: 'dana', visible: { workspaces: [], flows: [] } })).toEqual([]);
       expect(
-        await idsOf({ config: 'c-2', visible: { workspaces: [], flows: [[a, 'ping.flow.yaml']] } }),
+        await idsOf({
+          operation: 'c-2',
+          visible: { workspaces: [], flows: [[a, 'ping.flow.yaml']] },
+        }),
       ).toEqual([two.id]);
     });
 
@@ -453,7 +456,7 @@ for (const [name, config] of databases) {
       await q.enqueue(launchOf(a), {}, DANA, 'Nightly', at(0));
       const ping = await q.enqueue(launchOf(a), {}, DANA, 'Nightly', at(1));
       const moved = await q.enqueue(other, {}, DANA, 'Nightly', at(2));
-      const two = await q.enqueue({ ...other, config: 'c-2' }, {}, DANA, 'Other', at(3));
+      const two = await q.enqueue({ ...other, operation: 'c-2' }, {}, DANA, 'Other', at(3));
       await q.enqueue(launchOf(b), {}, DANA, 'Nightly', at(4));
       const everything = () => true;
       const configs = await lastRuns(db(), a, 'config', everything);
@@ -597,7 +600,7 @@ describe('launching over HTTP', () => {
     expect(run).toMatchObject({
       number: 1,
       state: 'queued',
-      config: { id: configId, name: 'Ping the edge' },
+      operation: { id: configId, name: 'Ping the edge' },
       flow: { file: 'ping.flow.yaml', key: 'hello' },
       mode: 'check',
       targets: ['fw-edge-01'],

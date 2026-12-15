@@ -614,7 +614,7 @@ for (const [name, config] of databases) {
       ): Promise<{ id: string; number: number; createdAt: string }> =>
         queue.enqueue(
           {
-            config,
+            operation: config,
             project,
             commit: 'a'.repeat(40),
             flow: { file, key: 'k', name: 'K', version: 1 },
@@ -645,25 +645,30 @@ for (const [name, config] of databases) {
 
       it('runs are filtered by configuration and by who asked, within what the person sees', async () => {
         const idsOf = (r: { body: { id: string }[] }) => r.body.map((x) => x.id);
-        expect(idsOf(await get('dana', `/api/v1/runs?config=${c1}`))).toEqual([run]);
-        expect(idsOf(await get('dana', `/api/v1/runs?config=${c2}`))).toEqual([ofB.id]);
+        expect(idsOf(await get('dana', `/api/v1/runs?operation=${c1}`))).toEqual([run]);
+        expect(idsOf(await get('dana', `/api/v1/runs?operation=${c2}`))).toEqual([ofB.id]);
         expect(idsOf(await get('dana', '/api/v1/runs?by=otto')).sort()).toEqual(
           [ofB.id, inLab.id].sort(),
         );
         expect(idsOf(await get('dana', `/api/v1/runs?by=otto&project=${core.id}`))).toEqual([
           ofB.id,
         ]);
-        expect(idsOf(await get('dana', `/api/v1/runs?by=dana&config=${c2}`))).toEqual([]);
+        expect(idsOf(await get('dana', `/api/v1/runs?by=dana&operation=${c2}`))).toEqual([]);
         // rita reads net: otto's run there, not the lab's, however she asks.
         expect(idsOf(await get('rita', '/api/v1/runs?by=otto'))).toEqual([ofB.id]);
-        expect(idsOf(await get('rita', '/api/v1/runs?config=c-lab'))).toEqual([]);
+        expect(idsOf(await get('rita', '/api/v1/runs?operation=c-lab'))).toEqual([]);
         // fiona has flow A only: flow B's configuration shows her nothing.
-        expect(idsOf(await get('fiona', `/api/v1/runs?config=${c2}`))).toEqual([]);
+        expect(idsOf(await get('fiona', `/api/v1/runs?operation=${c2}`))).toEqual([]);
         expect(idsOf(await get('fiona', '/api/v1/runs?by=otto'))).toEqual([]);
-        expect(idsOf(await get('fiona', `/api/v1/runs?config=${c1}`))).toEqual([run]);
+        expect(idsOf(await get('fiona', `/api/v1/runs?operation=${c1}`))).toEqual([run]);
         // nina has no grant at all.
         expect(idsOf(await get('nina', '/api/v1/runs?by=otto'))).toEqual([]);
         expect((await get('dana', '/api/v1/runs?before=a,b')).status).toBe(400);
+        // AFS-408: the filter's name before 1.4 is refused in words, never taken for no filter.
+        const old = await get('dana', `/api/v1/runs?config=${c2}`);
+        expect(old.status).toBe(400);
+        expect(old.body).toMatchObject({ error: 'invalid', field: 'config' });
+        expect(old.body.message).toContain('?operation=');
         // AFS-274: by workspace, still within what each sees; one they may not see is not there.
         expect(idsOf(await get('dana', '/api/v1/runs?by=otto&workspace=net'))).toEqual([ofB.id]);
         expect(idsOf(await get('dana', '/api/v1/runs?by=otto&workspace=lab'))).toEqual([inLab.id]);
@@ -677,13 +682,17 @@ for (const [name, config] of databases) {
         const net = (
           await createToken(db(), ids.dana as string, { name: 'net', workspace: core.workspace })
         ).token;
-        const mine = await get(net, `/api/v1/runs?config=${c2}`);
+        const mine = await get(net, `/api/v1/runs?operation=${c2}`);
         expect(mine.status).toBe(200);
         expect(mine.body.map((r: { id: string }) => r.id)).toEqual([ofB.id]);
         // The project named decides what it reaches: another workspace's is refused.
-        expect((await get(net, `/api/v1/runs?config=${c2}&project=${toys.id}`)).status).toBe(403);
+        expect((await get(net, `/api/v1/runs?operation=${c2}&project=${toys.id}`)).status).toBe(
+          403,
+        );
         // A configuration that is not there reaches nothing, and who asked reaches every workspace.
-        expect((await get(net, '/api/v1/runs?config=c-lab')).status).toBe(403);
+        expect((await get(net, '/api/v1/runs?operation=c-lab')).status).toBe(403);
+        // AFS-408: the old name of the filter is told so, not taken for a list of every workspace.
+        expect((await get(net, `/api/v1/runs?config=${c2}`)).status).toBe(400);
         expect((await get(net, '/api/v1/runs?by=otto')).status).toBe(403);
         expect((await get(net, `/api/v1/runs?by=otto&project=${core.id}`)).status).toBe(200);
         // What spans workspaces is not for it.
@@ -761,7 +770,7 @@ for (const [name, config] of databases) {
               level: 'rw',
               approve: false,
               flows: [{ project: 'core', projectId: core.id, file: B, level: 'ro' }],
-              actions: [],
+              published: [],
               through: expect.arrayContaining(['group:net-ops', 'user:gary']),
             },
           ],

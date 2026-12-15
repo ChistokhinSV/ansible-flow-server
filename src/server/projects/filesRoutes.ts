@@ -202,7 +202,7 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
           });
           if (gone.repointed.length)
             request.log.info(
-              { by: me.login, project: project.key, configs: gone.repointed.map((c) => c.name) },
+              { by: me.login, project: project.key, operations: gone.repointed.map((c) => c.name) },
               'Operations follow their moved flow',
             );
           if (gone.off.length)

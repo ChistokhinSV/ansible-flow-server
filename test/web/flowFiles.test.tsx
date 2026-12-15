@@ -200,11 +200,11 @@ describe('flows in the pages', () => {
             ? { id: 'c2', name: 'Pinned', commit: 'c'.repeat(40) }
             : key === 'GET /operations/c1/schedules'
               ? [
-                  { id: 's1', config: 'c1', name: 'Every night', enabled: true },
-                  { id: 's2', config: 'c1', name: 'Paused one', enabled: false },
+                  { id: 's1', operation: 'c1', name: 'Every night', enabled: true },
+                  { id: 's2', operation: 'c1', name: 'Paused one', enabled: false },
                 ]
               : key === 'GET /operations/c2/schedules'
-                ? [{ id: 's3', config: 'c2', name: 'On the pin', enabled: true }]
+                ? [{ id: 's3', operation: 'c2', name: 'On the pin', enabled: true }]
                 : { branch: 'main', commit: 'b'.repeat(40), files: [] };
       return { ok: true, status: 200, json: async () => body } as Response;
     });

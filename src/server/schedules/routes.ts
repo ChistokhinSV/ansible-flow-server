@@ -91,7 +91,7 @@ export function registerSchedules(
       if (!config) return reply.code(404).send(NO_CONFIG);
       const made = await schedules.create(config, request.body, { id: me.id, login: me.login });
       request.log.info(
-        { by: me.login, schedule: made.name, config: config.name },
+        { by: me.login, schedule: made.name, operation: config.name },
         'Schedule added',
       );
       return reply.code(201).send(made);
@@ -103,7 +103,7 @@ export function registerSchedules(
     const found = request.params.schedule
       ? await schedules.get(request.params.schedule)
       : undefined;
-    if (found && found.config === request.params.id) return found;
+    if (found && found.operation === request.params.id) return found;
     reply.code(404).send(NO_SCHEDULE);
     return undefined;
   };

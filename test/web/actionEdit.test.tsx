@@ -27,7 +27,7 @@ const place = {
   workspaceKey: 'net',
   workspaceName: 'Network',
   projectKey: 'core',
-  configName: 'Edge restart',
+  operationName: 'Edge restart',
   flowFile: 'restart.flow.yaml',
 };
 const launchForm = {
@@ -104,7 +104,7 @@ const pageRoutes = (mayManage: boolean, level = mayManage ? 'rw' : 'ro') => ({
   'GET /approvals': () => ({ body: [] }),
   'GET /operations/c1/publication': () => ({
     body: {
-      action,
+      publication: action,
       place,
       mayManage,
       ...(mayManage ? { grants: [], tokens: [], people: { users: [], groups: [] } } : {}),
@@ -270,7 +270,7 @@ describe("an action's launch form", () => {
   it('refused for who may not see where it is', async () => {
     routes = {
       ...pageRoutes(false),
-      'GET /operations/c1/publication': () => ({ body: { action, mayManage: false } }),
+      'GET /operations/c1/publication': () => ({ body: { publication: action, mayManage: false } }),
     };
     window.history.replaceState(null, '', '/operations/c1/edit');
     render(<App />);
@@ -301,7 +301,7 @@ describe("an action's launch form", () => {
     routes = {
       ...pageRoutes(true),
       'GET /operations/c1/publication': () => ({
-        body: { action: saved, place, mayManage: true, grants: [], tokens: [] },
+        body: { publication: saved, place, mayManage: true, grants: [], tokens: [] },
       }),
       'PUT /operations/c1/publication': (body) => {
         saved = { ...action, ...(body as object) };
@@ -357,7 +357,9 @@ describe("an operation's Settings", () => {
   it('offer to make it an action, for who may', async () => {
     routes = {
       ...pageRoutes(true),
-      'GET /operations/c1/publication': () => ({ body: { action: null, place, mayManage: true } }),
+      'GET /operations/c1/publication': () => ({
+        body: { publication: null, place, mayManage: true },
+      }),
     };
     section();
     expect(await screen.findByRole('button', { name: 'Publish it' })).toBeTruthy();
@@ -369,7 +371,9 @@ describe("an operation's Settings", () => {
   it('say nothing of a launch form to who may not make one', async () => {
     routes = {
       ...pageRoutes(false),
-      'GET /operations/c1/publication': () => ({ body: { action: null, place, mayManage: false } }),
+      'GET /operations/c1/publication': () => ({
+        body: { publication: null, place, mayManage: false },
+      }),
     };
     const { container } = section();
     await waitFor(() =>

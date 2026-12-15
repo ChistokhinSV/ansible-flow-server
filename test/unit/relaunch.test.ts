@@ -87,7 +87,7 @@ describe('run again', () => {
   const db = () => database.db;
 
   const launchOf = (extra: Partial<PreparedLaunch> = {}): PreparedLaunch => ({
-    config: configId,
+    operation: configId,
     project: project.id,
     commit: first,
     ref: 'main',

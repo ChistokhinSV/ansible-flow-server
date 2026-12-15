@@ -155,7 +155,7 @@ describe('the progress of an action run in words (AFS-207)', () => {
         inputs: {},
         createdAt: new Date().toISOString(),
         flow: { name: 'Edge', file: 'edge.flow.yaml' },
-        config: { id: 'c1', name: 'Edge' },
+        operation: { id: 'c1', name: 'Edge' },
       } as never,
       doc: doc as never,
       view: {
@@ -448,7 +448,7 @@ for (const [name, config] of databases) {
       );
       // AFS-309: a check can change what is set to run even in a check: never "changes nothing".
       expect((form.body.happens as string[]).join(' ')).not.toMatch(/changes nothing/);
-      expect(form.body.configPage).toBeUndefined();
+      expect(form.body.operationPage).toBeUndefined();
       expect(form.body.editPage).toBeUndefined();
       // AFS-305: a check action's approval passes by itself: it does not say it waits.
       const gatedSays = (
@@ -472,7 +472,7 @@ for (const [name, config] of databases) {
       const found = (q: string, who: Person) =>
         call(who, 'GET', `/api/v1/search?q=${q}`).then((r) =>
           (r.body as unknown as { kind: string; title: string; to: string }[]).filter(
-            (h) => h.kind === 'action',
+            (h) => h.kind === 'published-operation',
           ),
         );
       expect(await found('restart edge', 'mia')).toEqual([
@@ -613,7 +613,7 @@ for (const [name, config] of databases) {
       const mine = await call('mia', 'GET', `/api/v1/operations/published/runs/${run}`);
       expect(mine.status).toBe(200);
       expect(mine.body).toMatchObject({
-        action: { id: edge, title: SETTINGS.title },
+        published: { id: edge, title: SETTINGS.title },
         headline: expect.stringMatching(/^Waiting to start/),
         inputs: [{ label: 'Switch', value: 'sw-edge-02' }],
         // AFS-207: again with the same values.
@@ -889,20 +889,24 @@ for (const [name, config] of databases) {
         ]),
       );
       const mia = (await call('dana', 'GET', `/api/v1/users/${ids.mia}/access`)).body as {
-        workspaces: { workspace: { key: string }; level: unknown; actions: { title: string }[] }[];
+        workspaces: {
+          workspace: { key: string };
+          level: unknown;
+          published: { title: string }[];
+        }[];
       };
       expect(mia.workspaces).toEqual([
         expect.objectContaining({
           workspace: expect.objectContaining({ key: 'net' }),
           level: null,
-          actions: [expect.objectContaining({ title: 'Gated change' })],
+          published: [expect.objectContaining({ title: 'Gated change' })],
         }),
       ]);
       const who = (await call('dana', 'GET', '/api/v1/workspaces/net/access')).body as unknown as {
         user: { login: string };
-        actions: { title: string }[];
+        published: { title: string }[];
       }[];
-      expect(who.find((w) => w.user.login === 'mia')?.actions.map((a) => a.title)).toEqual([
+      expect(who.find((w) => w.user.login === 'mia')?.published.map((a) => a.title)).toEqual([
         'Gated change',
       ]);
       const all = (await call('wanda', 'GET', '/api/v1/workspaces/net/published-operations'))

@@ -86,7 +86,7 @@ export interface Run {
   number: number;
   project: string;
   /** The operation it came from, as it was named then. */
-  config?: { id: string; name: string };
+  operation?: { id: string; name: string };
   commit: string;
   /** The branch the commit was the newest of, when that is how it was found. */
   ref?: string;
@@ -126,8 +126,8 @@ export interface Run {
   draft?: true;
   /** AFS-34: the schedule that launched it. */
   schedule?: string;
-  /** AFS-175: started through an action: the action's title then. */
-  action?: string;
+  /** AFS-175: started through a published operation: its title then. */
+  published?: string;
   /**
    * AFS-146: a failed run that failed because its approval was rejected (or nobody decided in
    * time): the pages say so, not "failed". Added by the API (runs/routes.ts).
@@ -312,7 +312,7 @@ export interface RunFilter {
    */
   state?: RunState | 'rejected' | 'paused' | 'going' | 'out-of-contact';
   /** Runs of this operation (its id). */
-  config?: string;
+  operation?: string;
   /** Runs this person asked for (their login). */
   by?: string;
   /**
@@ -872,7 +872,7 @@ export class RunQueue {
       id: row.id,
       number: row.number,
       project: row.project_id,
-      ...(row.config_id ? { config: { id: row.config_id, name: row.config_name ?? '' } } : {}),
+      ...(row.config_id ? { operation: { id: row.config_id, name: row.config_name ?? '' } } : {}),
       commit: row.commit_id,
       ...(row.git_ref ? { ref: row.git_ref } : {}),
       flow: {
@@ -905,7 +905,7 @@ export class RunQueue {
       ...(row.dev_bundle ? { dev: true } : {}),
       ...(row.dev_bundle?.startsWith(DRAFT_PREFIX) ? { draft: true } : {}),
       ...(row.schedule_id ? { schedule: row.schedule_id } : {}),
-      ...(row.action_title ? { action: row.action_title } : {}),
+      ...(row.action_title ? { published: row.action_title } : {}),
       ...(row.ee_default === 1 ? { serverDefault: true as const } : {}),
       ...(row.step_json ? { step: stepAsked(row.step_json) } : {}),
       ...(row.step_paused
@@ -980,12 +980,12 @@ export class RunQueue {
         .executeTakeFirst();
       const id = randomUUID();
       const at = iso(now);
-      const targets = await this.targetsFor(trx, launch.config);
+      const targets = await this.targetsFor(trx, launch.operation);
       const row: Row = {
         id,
         number: Number(last?.n ?? 0) + 1,
         project_id: launch.project,
-        config_id: launch.config,
+        config_id: launch.operation,
         config_name: configName ?? null,
         commit_id: launch.commit,
         git_ref: launch.ref ?? null,
@@ -1024,7 +1024,7 @@ export class RunQueue {
         segments_json: null,
         dev_bundle: launch.dev ?? null,
         schedule_id: launch.schedule ?? null,
-        action_title: launch.action ?? null,
+        action_title: launch.published ?? null,
         step_json: launch.step ? JSON.stringify(launch.step) : null,
         step_paused: null,
         step_paused_after: null,
@@ -1215,7 +1215,7 @@ export class RunQueue {
     else if (filter.state === 'out-of-contact')
       query = query.where('state', '=', 'running').where('contact_lost_at', 'is not', null);
     else if (filter.state) query = query.where('state', '=', filter.state);
-    if (filter.config) query = query.where('config_id', '=', filter.config);
+    if (filter.operation) query = query.where('config_id', '=', filter.operation);
     if (filter.by) query = query.where('requested_login', '=', filter.by);
     if (filter.since) query = query.where('created_at', '>=', new Date(filter.since).toISOString());
     const worker = filter.worker?.trim().toLowerCase();

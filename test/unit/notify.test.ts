@@ -239,7 +239,7 @@ const databases: [string, Config['database'] | undefined][] = [
 ];
 
 const launchOf = (project: string, inputs: Record<string, unknown> = {}): PreparedLaunch => ({
-  config: 'c-notify',
+  operation: 'c-notify',
   project,
   commit: 'a'.repeat(40),
   ref: 'main',

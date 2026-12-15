@@ -305,7 +305,9 @@ for (const [name, config] of databases) {
         current: b.image,
         usedBy: 1,
         // AFS-305: named, with its project, so it can be given another one before a delete.
-        usedByConfigs: [expect.objectContaining({ id: configId, projectKey: expect.any(String) })],
+        usedByOperations: [
+          expect.objectContaining({ id: configId, projectKey: expect.any(String) }),
+        ],
       });
     });
 

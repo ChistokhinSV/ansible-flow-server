@@ -916,10 +916,10 @@ export function EnvironmentPage({
             <dd data-used-by>
               {env.usedBy ? `${env.usedBy} operation${env.usedBy === 1 ? '' : 's'}` : 'nothing'}
               {/* AFS-305: named, so they can be given another environment before Delete. */}
-              {!!env.usedByConfigs?.length && (
+              {!!env.usedByOperations?.length && (
                 <>
                   :{' '}
-                  {env.usedByConfigs.map((c, i) => (
+                  {env.usedByOperations.map((c, i) => (
                     <span key={c.id}>
                       {i > 0 && ', '}
                       <Link to={`/w/${workspace}/${c.projectKey}/launch/${c.id}/settings`}>
@@ -927,8 +927,8 @@ export function EnvironmentPage({
                       </Link>
                     </span>
                   ))}
-                  {env.usedBy > env.usedByConfigs.length &&
-                    ` and ${env.usedBy - env.usedByConfigs.length} more`}
+                  {env.usedBy > env.usedByOperations.length &&
+                    ` and ${env.usedBy - env.usedByOperations.length} more`}
                 </>
               )}
             </dd>

@@ -318,7 +318,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     const last = new Map<string, Run>();
     for (const { id } of runs) {
       const run = await deps.queue?.get(id);
-      if (run?.config && !last.has(run.config.id)) last.set(run.config.id, run);
+      if (run?.operation && !last.has(run.operation.id)) last.set(run.operation.id, run);
       if (last.size === mine.length) break;
     }
     const cards: ActionCard[] = [];
@@ -419,7 +419,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         : {}),
       ...(atLeast(access.onFlow(place.workspace, place.project, place.file), 'ro')
         ? {
-            configPage: `/w/${place.workspaceKey}/${place.projectKey}/launch/${place.config}`,
+            operationPage: `/w/${place.workspaceKey}/${place.projectKey}/launch/${place.config}`,
           }
         : {}),
       ...(atLeast(access.onWorkspace(place.workspace), 'rw')
@@ -778,7 +778,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           });
         }
         const run = await queue.enqueue(
-          { ...prepared.launch, action: action.title },
+          { ...prepared.launch, published: action.title },
           shown,
           user,
           config.name,
@@ -795,7 +795,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         request.log.info(
           {
             by: user.login,
-            action: action.title,
+            published: action.title,
             run: run.id,
             number: run.number,
             ...(signed ? { via: 'signed link' } : {}),
@@ -818,19 +818,19 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const run = await queue.get(id);
       const access = await accessOf(db, request);
       const project = run && (await getProject(db, run.project));
-      if (!run?.action || !run.config || !project || !access) {
+      if (!run?.published || !run.operation || !project || !access) {
         reply.code(404).send(NO_RUN);
         return undefined;
       }
       const scope = user.token?.workspace;
       const place = {
-        config: run.config.id,
+        config: run.operation.id,
         workspace: project.workspace,
         project: project.id,
         file: run.flow.file,
       };
       const seesRun = !!access.onFlow(place.workspace, place.project, place.file);
-      const action = await getAction(db, run.config.id);
+      const action = await getAction(db, run.operation.id);
       const runs = !!action && mayRun(access, place, await grantedActions(db, user.id));
       // AFS-176 (AFS-175's note): who may only run the action follows the runs they started;
       // who sees the flow's runs (ro or more) follows them all. AFS-207: one's own runs stay
@@ -993,11 +993,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       workspaceKey: place.workspaceKey,
       workspaceName: place.workspaceName,
       projectKey: place.projectKey,
-      configName: place.configName,
+      operationName: place.configName,
       flowFile: place.file,
     };
     return {
-      action: action ?? null,
+      publication: action ?? null,
       ...(sees ? { place: where } : {}),
       // Who may run it: for who may change it (people's names are theirs to know).
       ...(manage ? { grants: await actionGrants(db, place.config) } : {}),

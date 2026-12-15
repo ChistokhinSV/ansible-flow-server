@@ -142,7 +142,7 @@ function of(row: Row, now = new Date()): Schedule {
         : [];
   return {
     id: row.id,
-    config: row.config_id,
+    operation: row.config_id,
     name: row.name,
     kind: row.kind as ScheduleKind,
     ...(row.cron ? { cron: row.cron } : {}),

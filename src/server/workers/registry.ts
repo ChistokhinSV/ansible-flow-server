@@ -641,7 +641,7 @@ export class WorkerRegistry {
         number: r.number,
         ...(r.kind === 'scenarios' ? { kind: 'scenarios' as const } : {}),
         flow: r.flow_name,
-        ...(r.config_name ? { config: r.config_name } : {}),
+        ...(r.config_name ? { operation: r.config_name } : {}),
         mode: r.mode,
         state: r.state,
         // A remote job has started once its start was taken (events_seq set); the built-in

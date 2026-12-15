@@ -1326,7 +1326,7 @@ const AWX_ITEM = (name: string, key: string) => ({
   notes: [
     'Not one to one: the workflow\u2019s "always" edge after Apply becomes the failed_hosts and ok_hosts ports of Verify.',
   ],
-  config: { name, mode: 'check' },
+  operation: { name, mode: 'check' },
   inventory: { awx: 'Edge switches', suggested: 'inventory.ini', why: 'the only inventory' },
   credentials: [
     { name: 'Edge SSH', type: 'ssh', suggested: 'k1', choices: ['k1'] },
@@ -1386,14 +1386,14 @@ for (const [width, height] of SIZES)
               key: 'edge-change-window',
             },
           ],
-          configs: [
+          operations: [
             {
               id: 'c1',
               name: AWX_LONG,
               flow: 'flows/edge-change-window/edge-change-window.flow.yaml',
             },
           ],
-          schedules: [{ id: 's1', name: 'Saturday window', config: 'c1' }],
+          schedules: [{ id: 's1', name: 'Saturday window', operation: 'c1' }],
           left: [
             `${AWX_LONG}: 1 step is a draft (playbooks/notify.yml not in the repository)`,
             'Schedules are off. Turn them on after awx-import-2026-11-29 is merged and their operations point at main.',

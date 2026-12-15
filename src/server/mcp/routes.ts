@@ -825,7 +825,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         if (config) {
           const id = await configId(String(config));
           if (!id) return { text: `No operation ${config}`, isError: true };
-          query.set('config', id);
+          query.set('operation', id);
         }
         // "mine" is the token's owner; with a login beside it, the login is asked for.
         const login = by ? String(by) : mine ? request.user?.login : undefined;
@@ -843,7 +843,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
             id: x.id,
             number: x.number,
             flow: (x.flow as { name: string }).name,
-            ...(x.config ? { operation: (x.config as { name: string }).name } : {}),
+            ...(x.operation ? { operation: (x.operation as { name: string }).name } : {}),
             state: x.state,
             mode: x.mode,
             // AFS-205: a step-by-step run paused before a step: which.

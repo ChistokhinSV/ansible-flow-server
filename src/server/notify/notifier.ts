@@ -302,7 +302,7 @@ export class Notifier {
       flow: { file: run.flowFile, name: run.flowName },
       project: run.project,
       workspace: run.workspace,
-      ...(run.configName ? { config: run.configName } : {}),
+      ...(run.configName ? { operation: run.configName } : {}),
       requestedBy: run.requestedLogin,
       // AFS-232: a run ended by a rejection says so beside its state.
       ...(run.against ? { decidedAgainst: run.against } : {}),

@@ -300,12 +300,14 @@ for (const [dbName, config] of databases)
           key: 'firewall-baseline',
         },
       ]);
-      expect(done.configs).toHaveLength(1);
+      expect(done.operations).toHaveLength(1);
       expect(done.schedules).toHaveLength(1);
       expect(done.left.join('\n')).toMatch(/Lab vault/);
       expect(done.left.join('\n')).toMatch(/Second Tuesday" is not imported/);
       expect(done.left.join('\n')).toMatch(/Schedules are off/);
-      const config = (await call(omar, 'GET', `/api/v1/operations/${done.configs[0].id}`)).json();
+      const config = (
+        await call(omar, 'GET', `/api/v1/operations/${done.operations[0].id}`)
+      ).json();
       expect(config).toMatchObject({
         name: 'Firewall baseline',
         gitRef: 'awx-import-2026-11-29',
@@ -316,7 +318,7 @@ for (const [dbName, config] of databases)
         credentials: [sshCred],
       });
       const schedules = (
-        await call(omar, 'GET', `/api/v1/operations/${done.configs[0].id}/schedules`)
+        await call(omar, 'GET', `/api/v1/operations/${done.operations[0].id}/schedules`)
       ).json();
       const list = Array.isArray(schedules) ? schedules : schedules.schedules;
       expect(list[0]).toMatchObject({ name: 'Nightly', enabled: false, cron: '0 2 * * *' });
@@ -354,6 +356,23 @@ for (const [dbName, config] of databases)
         from: 'main',
       });
       expect(made.statusCode, made.body).toBe(201);
+      // AFS-408: an import kept before 1.4 names what it made `config` and `configId`. It is read
+      // as today's: listed with `operation`, and its template still known as imported before.
+      for (const row of await database.db
+        .selectFrom('awx_import')
+        .select(['id', 'items_json'])
+        .execute()) {
+        expect(row.items_json).toContain('"operationId":');
+        await database.db
+          .updateTable('awx_import')
+          .set({
+            items_json: row.items_json
+              .replaceAll('"operation":', '"config":')
+              .replaceAll('"operationId":', '"configId":'),
+          })
+          .where('id', '=', row.id)
+          .execute();
+      }
       const second = (
         await call(omar, 'POST', `/api/v1/projects/${project.id}/awx/previews`, {
           source: { credential: awxCred },
@@ -365,7 +384,7 @@ for (const [dbName, config] of databases)
       // base, which does not have it.
       expect(second.items[0].before).toBe('firewall-baseline');
       // AFS-313: the preview names the configuration as Import will, the name taken.
-      expect(second.items[0].config.name).toBe('Firewall baseline 2');
+      expect(second.items[0].operation.name).toBe('Firewall baseline 2');
       // AFS-313: no inventory picked and no ansible.cfg that names one: refused, nothing made.
       const unpicked = await call(omar, 'POST', `/api/v1/awx-imports/${second.id}/import`, {
         branch: 'awx-import-no-pick',
@@ -390,6 +409,11 @@ for (const [dbName, config] of databases)
         'imported',
         'preview',
       ]);
+      const old = listed.imports.find((i: { state: string }) => i.state === 'imported').items[0];
+      expect(old.operation.name).toBe('Firewall baseline');
+      expect(old.operationId).toEqual(expect.any(String));
+      expect(old.config).toBeUndefined();
+      expect(old.configId).toBeUndefined();
       const looked = await call(
         lina,
         'GET',
@@ -450,7 +474,7 @@ for (const [dbName, config] of databases)
       });
       expect(picked.statusCode, picked.body).toBe(201);
       const config = (
-        await call(omar, 'GET', `/api/v1/operations/${picked.json().configs[0].id}`)
+        await call(omar, 'GET', `/api/v1/operations/${picked.json().operations[0].id}`)
       ).json();
       expect(config.inventory).toBe('inventories/lab-firewalls.yml');
     });

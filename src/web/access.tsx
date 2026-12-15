@@ -276,8 +276,8 @@ function throughOf(w: WhoCan, own: boolean, groups: string[]): string {
   }
   for (const [words, n] of levels) parts.push(`${words} on ${n === 1 ? '1 flow' : `${n} flows`}`);
   // AFS-206, AFS-232: actions run through a grant; operators of the workspace run every one.
-  if (w.actions?.length && w.workspace !== 'operator' && w.workspace !== 'rw')
-    parts.push(`runs ${w.actions.map((a) => a.title).join(', ')}`);
+  if (w.published?.length && w.workspace !== 'operator' && w.workspace !== 'rw')
+    parts.push(`runs ${w.published.map((a) => a.title).join(', ')}`);
   return parts.join(' · ') || '–';
 }
 

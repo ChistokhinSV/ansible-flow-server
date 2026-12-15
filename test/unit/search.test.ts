@@ -210,7 +210,7 @@ for (const [name, config] of databases) {
       expect(hello.map((h) => `${h.kind} ${h.title}`)).toEqual(
         expect.arrayContaining([
           'flow Hello, Ansible',
-          'launch-config Hello nightly',
+          'operation Hello nightly',
           `run Hello, Ansible #${runNumber}`,
         ]),
       );

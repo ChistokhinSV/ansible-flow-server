@@ -34,7 +34,7 @@ const link = (extra: object = {}) => ({
   ...extra,
 });
 const progress = {
-  action: { id: 'c1', title: form.title },
+  published: { id: 'c1', title: form.title },
   run: {
     id: 'r1',
     number: 3,
@@ -359,7 +359,7 @@ describe('Copy link for NetBox and Zabbix', () => {
     ];
     routes = {
       'GET /operations/c1/publication': () => ({
-        body: { action, grants: [], tokens, mayManage: true },
+        body: { publication: action, grants: [], tokens, mayManage: true },
       }),
       'GET /workspaces/net/credentials': () => ({ body: [] }),
       'POST /operations/c1/publication/tokens': () => {
@@ -395,7 +395,7 @@ describe('Copy link for NetBox and Zabbix', () => {
   it("AFS-232: Only hosts of group offers every group of the configuration's inventory, before the action is saved", async () => {
     routes = {
       'GET /operations/c1/publication': () => ({
-        body: { action: null, grants: [], tokens: [], mayManage: true },
+        body: { publication: null, grants: [], tokens: [], mayManage: true },
       }),
       'GET /workspaces/net/credentials': () => ({ body: [] }),
       'POST /operations/c1/facts': () => ({

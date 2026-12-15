@@ -83,7 +83,7 @@ export interface AwxImportItem {
   };
   /** What did not map one to one, in the importer's and the reader's words. */
   notes: string[];
-  config: { name: string; mode: 'check' };
+  operation: { name: string; mode: 'check' };
   /**
    * AWX's inventory by name ('' when the template has none in AWX), and the repository inventory
    * suggested ('' none). Absent in previews kept before AFS-318 for a template with none.
@@ -98,8 +98,8 @@ export interface AwxImportItem {
   schedules: ScheduleItem[];
   /** "imported before as edge-baseline": an earlier import of the same template made that flow. */
   before?: string;
-  /** Set once imported: the configuration and schedules made. */
-  configId?: string;
+  /** Set once imported: the operation and schedules made. */
+  operationId?: string;
   scheduleIds?: string[];
 }
 
@@ -131,8 +131,30 @@ type Row = Schema['awx_import'];
 const withoutText = (items: KeptItem[]): AwxImportItem[] =>
   items.map(({ text: _t, values: _v, ...rest }) => rest);
 
+/**
+ * AFS-408: what a row keeps. A row written before 1.4 names an item's operation `config` and
+ * `configId`: those are read as `operation` and `operationId`, so a kept preview still imports
+ * and an earlier import is still known.
+ */
+function keptOf(json: string): { items: KeptItem[]; notRead?: string[] } {
+  const data = JSON.parse(json) as {
+    items: (KeptItem & { config?: KeptItem['operation']; configId?: string })[];
+    notRead?: string[];
+  };
+  return {
+    ...data,
+    items: data.items.map(({ config, configId, ...item }) => ({
+      ...item,
+      operation: item.operation ?? config,
+      ...(item.operationId === undefined && configId !== undefined
+        ? { operationId: configId }
+        : {}),
+    })),
+  };
+}
+
 function rowOf(row: Row): AwxImport & { kept: KeptItem[] } {
-  const data = JSON.parse(row.items_json) as { items: KeptItem[]; notRead?: string[] };
+  const data = keptOf(row.items_json);
   return {
     id: row.id,
     project: row.project_id,
@@ -184,8 +206,8 @@ export async function earlierImports(db: Db, project: string): Promise<Map<strin
     .execute();
   const out = new Map<string, string>();
   for (const r of rows)
-    for (const item of (JSON.parse(r.items_json) as { items: AwxImportItem[] }).items) {
-      if (item.configId === undefined) continue;
+    for (const item of keptOf(r.items_json).items) {
+      if (item.operationId === undefined) continue;
       out.set(templateKey(item), item.flow.key);
     }
   return out;
@@ -488,7 +510,7 @@ export async function previewItems(
         missing: [...new Set(missing)],
       },
       notes: [...made.notes, ...settings.notes].slice(0, 40),
-      config: { name: nextConfigName(src.name, configNames), mode: 'check' },
+      operation: { name: nextConfigName(src.name, configNames), mode: 'check' },
       // AFS-318: a template with no inventory in AWX gets the same pick (awx ''): its
       // configuration needs one as much as any other's.
       inventory: {
@@ -511,7 +533,7 @@ export async function previewItems(
       text: made.text,
       values: settings.extraVars,
     };
-    configNames.add(item.config.name);
+    configNames.add(item.operation.name);
     const before = p.earlier.get(templateKey(item));
     if (before) item.before = before;
     items.push(item);

@@ -91,8 +91,8 @@ async function launchAgain(runs: Run[], projects: ProjectAt[]): Promise<Again[]>
   const rows = await Promise.all(
     runs.map(async (run): Promise<Again | undefined> => {
       const project = projects.find((p) => p.id === run.project);
-      if (!project || !run.config) return undefined;
-      const config = (await configsOf(project.id)).find((c) => c.id === run.config?.id);
+      if (!project || !run.operation) return undefined;
+      const config = (await configsOf(project.id)).find((c) => c.id === run.operation?.id);
       // AFS-187: a configuration whose flow is gone cannot be launched again.
       if (!config || config.flowGone) return undefined;
       return {
@@ -677,13 +677,13 @@ export function Home({ me }: { me: User }) {
   // that are gone since.
   const started: Run[] = [];
   for (const run of here) {
-    if (!run.config || run.schedule || run.requestedBy.login !== me.login) continue;
-    if (started.some((r) => r.config?.id === run.config?.id)) continue;
+    if (!run.operation || run.schedule || run.requestedBy.login !== me.login) continue;
+    if (started.some((r) => r.operation?.id === run.operation?.id)) continue;
     if (started.push(run) >= AGAIN + 3) break;
   }
   const again = useLoad(
     () => launchAgain(started, projects.data ?? []),
-    [started.map((r) => `${r.config?.id}@${r.id}`).join(' '), projects.data],
+    [started.map((r) => `${r.operation?.id}@${r.id}`).join(' '), projects.data],
   );
   const going = here.filter(
     (r) => r.state === 'queued' || (r.state === 'running' && !r.pausedBefore && !r.pausedAfter),

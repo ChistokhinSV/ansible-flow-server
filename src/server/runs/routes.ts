@@ -158,11 +158,11 @@ export function registerRuns(
       .where('id', '=', run.id)
       .executeTakeFirst();
     const config =
-      recorded?.ee_default == null && run.eeImage && run.config
+      recorded?.ee_default == null && run.eeImage && run.operation
         ? await db
             .selectFrom('launch_config')
             .select(['environment_id', 'ee_image'])
-            .where('id', '=', run.config.id)
+            .where('id', '=', run.operation.id)
             .executeTakeFirst()
         : undefined;
     const serverDefault =
@@ -442,7 +442,7 @@ export function registerRuns(
       project?: string;
       flow?: string;
       state?: RunState | 'rejected' | 'paused' | 'going' | 'out-of-contact';
-      config?: string;
+      operation?: string;
       by?: string;
       worker?: string;
       q?: string;
@@ -453,6 +453,18 @@ export function registerRuns(
   }>(
     '/api/v1/runs',
     {
+      // AFS-408: the operation filter was `config` before 1.4. A client that still sends it is
+      // told the new name, before the form check (which would only say "unknown") and before a
+      // workspace token's scope check (which, with no operation named, would say "out of scope").
+      preValidation: async (request, reply) => {
+        if ('config' in (request.query as object))
+          return reply.code(400).send({
+            error: 'invalid',
+            message:
+              'The filter config is operation since Ansible Flow Server 1.4: ask ?operation=<id>',
+            field: 'config',
+          });
+      },
       schema: {
         querystring: {
           type: 'object',
@@ -470,7 +482,7 @@ export function registerRuns(
               enum: [...STATES, 'rejected', 'paused', 'going', 'out-of-contact'],
             },
             // An operation's id: its runs.
-            config: text(64, 1),
+            operation: text(64, 1),
             // A login: the runs that person asked for.
             by: text(200, 1),
             // AFS-338: a worker's id or name: the runs it took.

@@ -338,7 +338,7 @@ export class Environments {
       .orderBy('launch_config.name')
       .limit(USED_BY_NAMED)
       .execute();
-    return { ...env, usedByConfigs: named };
+    return { ...env, usedByOperations: named };
   }
 
   /** The image a launch in this environment gets now; undefined: none yet (with why). */

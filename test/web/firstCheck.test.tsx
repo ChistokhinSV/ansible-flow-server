@@ -60,7 +60,7 @@ describe('the first-check sheet', () => {
         workspace="network"
         project={PROJECT}
         playbook="site.yml"
-        offer={{ ...OFFER, configs: ['Site (check)'] }}
+        offer={{ ...OFFER, operations: ['Site (check)'] }}
         onClose={() => undefined}
       />,
     );
@@ -97,7 +97,7 @@ describe('the first-check sheet', () => {
           },
           commit: 'b'.repeat(40),
           branch: 'main',
-          config: { id: 'c9', name: 'Site (check)' },
+          operation: { id: 'c9', name: 'Site (check)' },
           left: ['The check run did not start: devices needs a value.'],
         },
         { status: 201 },
@@ -142,7 +142,7 @@ describe('the first-check sheet', () => {
           },
           commit: 'a'.repeat(40),
           branch: 'main',
-          config: { id: 'c9', name: 'Site (check)' },
+          operation: { id: 'c9', name: 'Site (check)' },
           left: ['The check run did not start: devices is required.'],
         },
         { status: 201 },

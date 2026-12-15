@@ -51,14 +51,14 @@ export interface Reach {
    * AFS-206: the actions an action grant lets them run (their own or a group's): one access
    * table says everything a person reaches (ADR-0036's grants are not levels, but are access).
    */
-  actions: ReachedAction[];
+  published: ReachedAction[];
   through: string[];
 }
 
 /** AFS-206: an action a person may run through an action grant, by its title. */
 export interface ReachedAction {
-  /** The action's id: its operation's. */
-  config: string;
+  /** The published operation's id: its operation's. */
+  operation: string;
   title: string;
   /** The project's key, for the address of the configuration's Settings. */
   projectKey: string;

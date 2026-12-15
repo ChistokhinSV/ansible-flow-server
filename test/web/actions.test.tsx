@@ -38,7 +38,7 @@ const form = {
   ask: ['Wanda Rossi (who published this operation)', 'the administrator Dana Whitfield'],
 };
 const progress = (extra: object = {}) => ({
-  action: { id: 'c1', title: card.title },
+  published: { id: 'c1', title: card.title },
   run: {
     id: 'r1',
     number: 12,

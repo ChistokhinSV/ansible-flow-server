@@ -61,7 +61,7 @@ export interface PreviewItem {
     awxOnly?: number;
   };
   notes: string[];
-  config: { name: string; mode: 'check' };
+  operation: { name: string; mode: 'check' };
   inventory?: { awx: string; suggested?: string; why: string };
   credentials: { name: string; type?: string; suggested?: string; choices: string[] }[];
   startValues: string[];
@@ -96,8 +96,8 @@ export interface Imported {
   branch: string;
   commit: string;
   flows: { name: string; file: string; key: string }[];
-  configs: { id: string; name: string; flow: string }[];
-  schedules: { id: string; name: string; config: string }[];
+  operations: { id: string; name: string; flow: string }[];
+  schedules: { id: string; name: string; operation: string }[];
   left: string[];
 }
 
@@ -770,7 +770,7 @@ export function AwxImportPage({
             <dl className="awx-facts">
               <dt>Operation</dt>
               <dd>
-                {item.config.name} <span className="badge awx-check">Check</span>
+                {item.operation.name} <span className="badge awx-check">Check</span>
               </dd>
               {item.inventory && (
                 <>
@@ -1017,9 +1017,9 @@ export function AwxImportPage({
             </thead>
             <tbody>
               {done.flows.map((f) => {
-                const config = done.configs.find((c) => c.flow === f.file);
+                const config = done.operations.find((c) => c.flow === f.file);
                 const count = config
-                  ? done.schedules.filter((s) => s.config === config.id).length
+                  ? done.schedules.filter((s) => s.operation === config.id).length
                   : 0;
                 return (
                   <tr key={f.file}>

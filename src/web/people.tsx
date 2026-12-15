@@ -652,9 +652,9 @@ function Reach({ load }: { load: ReturnType<typeof useLoad<UserReach | undefined
                       'every published operation of the workspace'
                     ) : (
                       <>
-                        {who.actions?.map((a) => (
-                          <div key={a.config}>
-                            <Link to={actionEditAddress(a.config)}>{a.title}</Link>
+                        {who.published?.map((a) => (
+                          <div key={a.operation}>
+                            <Link to={actionEditAddress(a.operation)}>{a.title}</Link>
                           </div>
                         ))}
                         {who.flows.some((f) => f.level === 'operator' || f.level === 'rw') && (
@@ -912,8 +912,8 @@ function NamedIn({ group }: { group: Group }) {
           <ul className="list plain">
             {actions.map((g) => (
               <li key={g.id}>
-                <Link to={actionEditAddress(g.action.config)}>{g.action.title}</Link>{' '}
-                <span className="muted">in {g.action.workspaceKey}</span>
+                <Link to={actionEditAddress(g.published.operation)}>{g.published.title}</Link>{' '}
+                <span className="muted">in {g.published.workspaceKey}</span>
               </li>
             ))}
           </ul>

@@ -519,7 +519,7 @@ const reachedActions = (rows: ActionGrantRow[]): ReachedAction[] => [
   ...new Map(
     rows.map((r) => [
       r.config,
-      { config: r.config, title: r.title, projectKey: r.projectKey, through: r.through },
+      { operation: r.config, title: r.title, projectKey: r.projectKey, through: r.through },
     ]),
   ).values(),
 ];
@@ -587,7 +587,7 @@ function reachIn(
     approve: access.approves(workspace),
     ...(access.manages(workspace) ? { manage: true } : {}),
     flows,
-    actions: reachedActions(actions),
+    published: reachedActions(actions),
     through: [
       ...new Set([
         ...mine.map((g) => `${g.principal.type}:${g.principal.name}`),

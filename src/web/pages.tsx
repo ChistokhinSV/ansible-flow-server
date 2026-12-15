@@ -1327,9 +1327,7 @@ function BranchesPanel({
                         <span className="badge ok">runs</span>
                       </>
                     )}
-                    {b.configurations && (
-                      <div className="muted">used by {b.configurations.join(', ')}</div>
-                    )}
+                    {b.operations && <div className="muted">used by {b.operations.join(', ')}</div>}
                   </td>
                   <td>
                     <code>{b.commit.slice(0, 8)}</code> {b.subject}
@@ -1347,7 +1345,7 @@ function BranchesPanel({
                             Make it the project's branch
                           </button>
                         )}
-                        {mayChange && !b.project && !b.configurations && (
+                        {mayChange && !b.project && !b.operations && (
                           <button
                             type="button"
                             className="danger"

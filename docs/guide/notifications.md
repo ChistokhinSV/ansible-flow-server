@@ -21,8 +21,9 @@ The server sends notifications by **email** and **webhook** whenever action or a
   relay) under **Govern › Settings › Notifications** (`/admin/notifications/settings`, requires an
   administrator password session). Set `AFS_PUBLIC_URL` so links in messages resolve.
 - **Webhooks and headers**: payloads are JSON with a Slack / Mattermost / Rocket.Chat compatible
-  `text` line plus `event`, `at`, `server`, `run` and `approval` (for a waiting approval with its
-  `message` or `intent`, its `hosts`, and the [summary](approvals.md#the-summary-a-flow-computes)
+  `text` line plus `event`, `at`, `server`, `run` (with its `operation`, by name, when it came from
+  one) and `approval` (for a waiting approval with its `message` or `intent`, its `hosts`, and the
+  [summary](approvals.md#the-summary-a-flow-computes)
   the flow computed, as text). Every delivery sends:
   - `X-AFS-Event` (event type, e.g. `approval.waiting`),
   - `X-AFS-Delivery` (unique delivery ID),
