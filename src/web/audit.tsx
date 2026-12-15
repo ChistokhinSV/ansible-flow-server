@@ -113,7 +113,8 @@ function TokenUsed({ entry }: { entry: AuditEntry }) {
 type Refs = Record<string, AuditRef>;
 
 /** The kinds the server names by id (server/audit/refs.ts): one missing from `refs` is gone. */
-const NAMED = new Set(['workspace', 'project', 'launch-config', 'run']);
+// 'launch-config': the key an entry written before 1.4 names its operation by.
+const NAMED = new Set(['workspace', 'project', 'operation', 'launch-config', 'run']);
 
 /** AFS-106: what an id names: its name, linked to its page while it exists. */
 function Named({ id, type, name, refs }: { id: string; type: string; name?: string; refs: Refs }) {

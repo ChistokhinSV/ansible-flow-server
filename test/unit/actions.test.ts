@@ -796,7 +796,7 @@ for (const [name, config] of databases) {
       const set = await db()
         .selectFrom('audit_entry')
         .select('detail_json')
-        .where('action', '=', 'action.set')
+        .where('action', '=', 'published-operation.set')
         .where('object_id', '=', other)
         .orderBy('at', 'desc')
         .executeTakeFirst();
@@ -867,18 +867,28 @@ for (const [name, config] of databases) {
         .selectFrom('audit_entry')
         .select(['action', 'result', 'object_name', 'detail_json'])
         .orderBy('at')
-        .where('object_type', '=', 'action')
+        .where('object_type', '=', 'published-operation')
         .execute();
       const ok = rows.filter((r) => r.result === 'ok').map((r) => r.action);
-      for (const a of ['action.set', 'action.grant', 'action.grant-remove', 'action.run'])
+      for (const a of [
+        'published-operation.set',
+        'published-operation.grant',
+        'published-operation.grant-remove',
+        'published-operation.run',
+      ])
         expect(ok, a).toContain(a);
       const ran = rows.find(
-        (r) => r.action === 'action.run' && r.result === 'ok' && r.object_name === SETTINGS.title,
+        (r) =>
+          r.action === 'published-operation.run' &&
+          r.result === 'ok' &&
+          r.object_name === SETTINGS.title,
       );
       expect(ran?.object_name).toBe(SETTINGS.title);
       expect(JSON.parse(ran?.detail_json ?? '{}').run).toBeTruthy();
       // A refused run (not asked) is recorded too, with its reason.
-      expect(rows.some((r) => r.action === 'action.run' && r.result === 'refused')).toBe(true);
+      expect(
+        rows.some((r) => r.action === 'published-operation.run' && r.result === 'refused'),
+      ).toBe(true);
     });
 
     it('one access table: actions in what a person reaches and every action of a workspace (AFS-206)', async () => {
@@ -937,18 +947,18 @@ for (const [name, config] of databases) {
         .execute();
       const detail = (action: string) =>
         JSON.parse(entries.find((e) => e.action === action)?.detail_json ?? 'null');
-      expect(detail('launch-config.delete')).toMatchObject({
+      expect(detail('operation.delete')).toMatchObject({
         action: 'Gated change',
         actionGrants: ['mia may run Gated change'],
       });
-      expect(entries.find((e) => e.action === 'action.remove')).toMatchObject({
-        object_type: 'action',
+      expect(entries.find((e) => e.action === 'published-operation.remove')).toMatchObject({
+        object_type: 'published-operation',
         object_name: 'Gated change',
       });
-      expect(detail('action.remove')).toMatchObject({
+      expect(detail('published-operation.remove')).toMatchObject({
         why: 'the operation was deleted',
       });
-      expect(detail('action.grant-remove')).toEqual({
+      expect(detail('published-operation.grant-remove')).toEqual({
         who: 'mia',
         why: 'the operation was deleted',
       });
@@ -971,7 +981,7 @@ for (const [name, config] of databases) {
       const ended = await db()
         .selectFrom('audit_entry')
         .select(['object_name', 'detail_json'])
-        .where('action', '=', 'action.grant-remove')
+        .where('action', '=', 'published-operation.grant-remove')
         .where('object_id', '=', edge)
         .execute();
       expect(ended.map((e) => JSON.parse(e.detail_json ?? '{}'))).toContainEqual({
@@ -991,7 +1001,7 @@ for (const [name, config] of databases) {
       const given = await db()
         .selectFrom('audit_entry')
         .select('detail_json')
-        .where('action', '=', 'action.grant')
+        .where('action', '=', 'published-operation.grant')
         .execute();
       for (const g of given) expect(JSON.parse(g.detail_json ?? '{}').grant).toBeUndefined();
     });

@@ -100,30 +100,36 @@ export const ACTIONS: Record<string, Action> = {
   'PATCH /api/v1/credentials/:id': { action: 'credential.change', id: at() },
   'DELETE /api/v1/credentials/:id': { action: 'credential.delete', id: at() },
   'POST /api/v1/projects/:id/operations': {
-    action: 'launch-config.create',
+    action: 'operation.create',
     id: 'reply',
     parent: 'project',
   },
-  'PATCH /api/v1/operations/:id': { action: 'launch-config.change', id: at() },
-  'DELETE /api/v1/operations/:id': { action: 'launch-config.delete', id: at() },
+  'PATCH /api/v1/operations/:id': { action: 'operation.change', id: at() },
+  'DELETE /api/v1/operations/:id': { action: 'operation.delete', id: at() },
   'POST /api/v1/operations/:id/launch': {
     action: 'run.launch',
     id: 'reply',
-    parent: 'launch-config',
+    parent: 'operation',
   },
   // AFS-175: actions, who may run them, and their runs.
-  'PUT /api/v1/operations/:id/publication': { action: 'action.set', id: at() },
-  'DELETE /api/v1/operations/:id/publication': { action: 'action.remove', id: at() },
-  'POST /api/v1/operations/:id/publication/grants': { action: 'action.grant', id: at() },
-  'DELETE /api/v1/operations/:id/publication/grants/:grant': {
-    action: 'action.grant-remove',
+  'PUT /api/v1/operations/:id/publication': { action: 'published-operation.set', id: at() },
+  'DELETE /api/v1/operations/:id/publication': { action: 'published-operation.remove', id: at() },
+  'POST /api/v1/operations/:id/publication/grants': {
+    action: 'published-operation.grant',
     id: at(),
   },
-  'POST /api/v1/operations/published/:id/run': { action: 'action.run', id: at() },
+  'DELETE /api/v1/operations/:id/publication/grants/:grant': {
+    action: 'published-operation.grant-remove',
+    id: at(),
+  },
+  'POST /api/v1/operations/published/:id/run': { action: 'published-operation.run', id: at() },
   // AFS-176: signed links for systems with no person.
-  'POST /api/v1/operations/:id/publication/tokens': { action: 'action.link-create', id: at() },
+  'POST /api/v1/operations/:id/publication/tokens': {
+    action: 'published-operation.link-create',
+    id: at(),
+  },
   'DELETE /api/v1/operations/:id/publication/tokens/:token': {
-    action: 'action.link-revoke',
+    action: 'published-operation.link-revoke',
     id: at(),
   },
   'POST /api/v1/workspaces/:id/grants': {
@@ -167,7 +173,7 @@ export const ACTIONS: Record<string, Action> = {
   'POST /api/v1/operations/:id/environment': {
     action: 'environment.create',
     id: 'reply',
-    parent: 'launch-config',
+    parent: 'operation',
   },
   'POST /api/v1/workspaces/:id/environments': {
     action: 'environment.create',
@@ -181,7 +187,7 @@ export const ACTIONS: Record<string, Action> = {
   'POST /api/v1/operations/:id/schedules': {
     action: 'schedule.create',
     id: 'reply',
-    parent: 'launch-config',
+    parent: 'operation',
   },
   'PATCH /api/v1/operations/:id/schedules/:schedule': {
     action: 'schedule.change',
@@ -295,12 +301,12 @@ const REASONED = new Set([
   'workspace',
   'project',
   'grant',
-  'launch-config',
+  'operation',
   'schedule',
   'environment',
   'run',
   'approval',
-  'action',
+  'published-operation',
 ]);
 const typeOf = (action: string) => action.slice(0, action.indexOf('.'));
 
@@ -357,14 +363,14 @@ async function nameOf(
       return one(
         db.selectFrom('credential').select('name as n').where('id', '=', id).executeTakeFirst(),
       );
-    case 'launch-config':
+    case 'operation':
       return one(
         db.selectFrom('launch_config').select('name as n').where('id', '=', id).executeTakeFirst(),
       );
     case 'approval':
       return nameOf(db, 'run', id);
     // AFS-175: an action by its title; one removed since, by its configuration's name.
-    case 'action':
+    case 'published-operation':
       return (
         (await one(
           db
@@ -374,7 +380,7 @@ async function nameOf(
             .where('form_title', 'is not', null)
             .$narrowType<{ n: string }>()
             .executeTakeFirst(),
-        )) ?? nameOf(db, 'launch-config', id)
+        )) ?? nameOf(db, 'operation', id)
       );
     case 'grant': {
       const grant = await db
@@ -581,8 +587,8 @@ async function actionGrantsOf(
 const ENDED_WHY: Record<string, string> = {
   'user.delete': 'the person was deleted',
   'group.delete': 'the group was deleted',
-  'launch-config.delete': 'the operation was deleted',
-  'action.remove': 'the operation was unpublished',
+  'operation.delete': 'the operation was deleted',
+  'published-operation.remove': 'the operation was unpublished',
 };
 
 /** The name a thing made goes by, from the reply that made it. */
@@ -730,7 +736,7 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
       request.auditActionGrants = await actionGrantsOf(db, { type, id });
     }
     // AFS-206: a configuration that is an action ends the action and who may run it with it.
-    if (spec.action === 'launch-config.delete' || spec.action === 'action.remove') {
+    if (spec.action === 'operation.delete' || spec.action === 'published-operation.remove') {
       const action = await db
         .selectFrom('launch_config')
         .select('form_title as title')
@@ -870,10 +876,14 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
     if (endedActions.length > 0)
       detail.actionGrants = endedActions.map((g) => `${g.who} may run ${g.title}`);
     const endedAction =
-      result === 'ok' && spec.action === 'launch-config.delete' ? request.auditAction : undefined;
+      result === 'ok' && spec.action === 'operation.delete' ? request.auditAction : undefined;
     if (endedAction) detail.action = endedAction.title;
     // AFS-206: an action set for the first time is named by its title, not its configuration's.
-    if (spec.action === 'action.set' && status < 400 && typeof answer.title === 'string')
+    if (
+      spec.action === 'published-operation.set' &&
+      status < 400 &&
+      typeof answer.title === 'string'
+    )
       object = { ...object, name: answer.title };
 
     try {
@@ -902,8 +912,8 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
       if (endedAction)
         await recordAudit(db, {
           ...by,
-          action: 'action.remove',
-          object: { type: 'action', id: endedAction.config, name: endedAction.title },
+          action: 'published-operation.remove',
+          object: { type: 'published-operation', id: endedAction.config, name: endedAction.title },
           result,
           status,
           detail: { why },
@@ -911,8 +921,8 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
       for (const grant of endedActions)
         await recordAudit(db, {
           ...by,
-          action: 'action.grant-remove',
-          object: { type: 'action', id: grant.config, name: grant.title },
+          action: 'published-operation.grant-remove',
+          object: { type: 'published-operation', id: grant.config, name: grant.title },
           result,
           status,
           detail: { who: grant.who, why },

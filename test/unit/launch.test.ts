@@ -594,7 +594,7 @@ for (const [name, config] of databases) {
         body: { inputs: { retries: '7', devices: 'fw-edge-01' } },
       });
       expect(values.statusCode, values.body).toBe(200);
-      const entry = (await listAudit(database.db, { action: 'launch-config.change' })).entries[0];
+      const entry = (await listAudit(database.db, { action: 'operation.change' })).entries[0];
       expect(entry?.detail).toEqual({ changed: ['inputs'], inputs: ['devices', 'retries'] });
       expect(JSON.stringify(entry)).not.toContain('fw-edge-01');
       expect(

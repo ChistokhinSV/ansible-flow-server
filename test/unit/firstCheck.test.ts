@@ -171,7 +171,7 @@ describe('the first check run of a playbook (AFS-217)', () => {
       config: done.operation.id,
       run: done.run.id,
     });
-    const made = await listAudit(database.db, { action: 'launch-config.create' });
+    const made = await listAudit(database.db, { action: 'operation.create' });
     expect(made.entries.some((e) => e.detail?.from === 'first check')).toBe(true);
   });
 

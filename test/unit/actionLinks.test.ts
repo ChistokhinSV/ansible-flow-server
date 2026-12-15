@@ -397,7 +397,7 @@ describe('links to actions on SQLite', () => {
     const entry = await db()
       .selectFrom('audit_entry')
       .select('detail_json')
-      .where('action', '=', 'action.run')
+      .where('action', '=', 'published-operation.run')
       .where('result', '=', 'ok')
       .orderBy('at', 'desc')
       .executeTakeFirstOrThrow();
@@ -571,7 +571,7 @@ describe('links to actions on SQLite', () => {
     const entry = await db()
       .selectFrom('audit_entry')
       .select(['actor_login', 'source', 'detail_json'])
-      .where('action', '=', 'action.run')
+      .where('action', '=', 'published-operation.run')
       .where('result', '=', 'ok')
       .orderBy('at', 'desc')
       .executeTakeFirstOrThrow();
@@ -604,14 +604,14 @@ describe('links to actions on SQLite', () => {
     const rows = await db()
       .selectFrom('audit_entry')
       .select(['action', 'result'])
-      .where('action', 'like', 'action.link-%')
+      .where('action', 'like', 'published-operation.link-%')
       .execute();
     expect(
       rows
         .filter((r) => r.result === 'ok')
         .map((r) => r.action)
         .sort(),
-    ).toEqual(['action.link-create', 'action.link-revoke']);
+    ).toEqual(['published-operation.link-create', 'published-operation.link-revoke']);
   });
 
   it('an action that runs on open says so in its form', async () => {

@@ -281,8 +281,8 @@ export async function turnOffGoneFlows(
       await recordAudit(db, {
         actor: by,
         source: 'server',
-        action: 'launch-config.change',
-        object: { type: 'launch-config', id: config.id, name: config.name },
+        action: 'operation.change',
+        object: { type: 'operation', id: config.id, name: config.name },
         result: 'ok',
         detail: { changed: ['flowFile'], why: `Its flow ${config.flow_file} was moved to ${to}` },
       });

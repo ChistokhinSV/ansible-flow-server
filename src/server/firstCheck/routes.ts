@@ -283,8 +283,8 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
           await recordAudit(db, {
             actor: { id: me.id, login: me.login },
             source: me.token ? 'api' : 'ui',
-            action: 'launch-config.create',
-            object: { type: 'launch-config', id: config.id, name: config.name },
+            action: 'operation.create',
+            object: { type: 'operation', id: config.id, name: config.name },
             result: 'ok',
             detail: { project: project.id, from: 'first check' },
           });
@@ -302,7 +302,7 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
               action: 'run.launch',
               object: { type: 'run', id: run.id, name: `${name} #${run.number}` },
               result: 'ok',
-              detail: { 'launch-config': config.id, mode: 'check', from: 'first check' },
+              detail: { operation: config.id, mode: 'check', from: 'first check' },
             });
           }
         }

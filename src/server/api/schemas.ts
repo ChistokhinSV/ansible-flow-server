@@ -2327,7 +2327,7 @@ export const ANSWERS = {
         type: 'object',
         description: 'What the page names by id: its name and page, while it exists',
         additionalProperties: obj({
-          type: of('workspace', 'project', 'launch-config', 'run'),
+          type: of('workspace', 'project', 'operation', 'run'),
           name: str,
           path: str,
         }),

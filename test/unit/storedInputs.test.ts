@@ -158,7 +158,7 @@ describe('stored secret inputs of an operation (AFS-400)', () => {
     const rows = await database.db.selectFrom('launch_config_input').selectAll().execute();
     expect(rows.map((r) => [r.config_id, r.name])).toEqual([[config, 'api_token']]);
     expect(JSON.stringify(rows)).not.toContain(VALUE);
-    const audit = await listAudit(database.db, { action: 'launch-config.change' });
+    const audit = await listAudit(database.db, { action: 'operation.change' });
     expect(audit.entries[0]?.detail).toMatchObject({ stored: ['api_token'], forgotten: [] });
     expect(JSON.stringify(audit.entries)).not.toContain(VALUE);
   });

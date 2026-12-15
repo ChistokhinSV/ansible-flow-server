@@ -636,8 +636,8 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
             await recordAudit(db, {
               actor: { id: me.id, login: me.login },
               source: me.token ? 'api' : 'ui',
-              action: 'launch-config.create',
-              object: { type: 'launch-config', id: config.id, name: config.name },
+              action: 'operation.create',
+              object: { type: 'operation', id: config.id, name: config.name },
               result: 'ok',
               request: request.id,
               detail: { project: project.id, from: 'AWX import', import: preview.id },
@@ -681,7 +681,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
                   object: { type: 'schedule', id: made.id, name: made.name },
                   result: 'ok',
                   request: request.id,
-                  detail: { 'launch-config': config.id, from: 'AWX import', enabled: false },
+                  detail: { operation: config.id, from: 'AWX import', enabled: false },
                 });
               } catch (e) {
                 if (!(e instanceof ScheduleError)) throw e;

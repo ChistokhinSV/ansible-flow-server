@@ -106,7 +106,11 @@ All notable changes to Ansible Flow Server.
   | Search result kinds                            | `launch-config`, `action`                                                                            | `operation`, `published-operation`                                                                                           |
   | Names in the OpenAPI document                  | `LaunchConfig`, `Action`, `ActionCard`, `ActionForm`, `ActionGrant`, `ActionToken`, `ActionProgress` | `Operation`, `Publication`, `PublishedOperation`, `PublishedForm`, `OperationGrant`, `PublicationToken`, `PublishedProgress` |
 
-  The audit log's codes (`launch-config.create`, `action.run` and the others) are as before.
+- **The audit log's codes follow the words**, also on entries written before: `launch-config.create`, `.change` and
+  `.delete` are `operation.create`, `.change` and `.delete`; `action.set`, `.remove`, `.run`, `.grant`, `.grant-remove`,
+  `.link-create` and `.link-revoke` are `published-operation.` with the same ending. The object types `launch-config`
+  and `action` are `operation` and `published-operation`. A filter, an export or an event stream that picks entries by
+  the old codes needs the new ones.
 - **Needs Ansible Flow Designer 1.4 in VS Code:** the server's `meta` names the feature `operations` in place of `launch-configs`. An older extension is told that the address it asks for moved; the 1.4 extension refuses an older server in plain words.
 - **Operation › Runs on:** the form shows one choice, the worker or tags that take the runs. Fallbacks and the last resort are folded under **Worker failover**, which is open for a configuration that has them.
 - The operation form warns when the chosen environment is built on the server and pushed to no registry while the runs go to another worker, which could not pull its image.

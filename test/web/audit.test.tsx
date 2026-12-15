@@ -154,8 +154,8 @@ describe('the audit log', () => {
         body: {
           entries: [
             entry(1, {
-              action: 'launch-config.create',
-              object: { type: 'launch-config', id: LC, name: 'Back up edge' },
+              action: 'operation.create',
+              object: { type: 'operation', id: LC, name: 'Back up edge' },
               detail: { project: PROJECT },
             }),
             entry(2, {
@@ -169,11 +169,11 @@ describe('the audit log', () => {
             entry(3, {
               action: 'run.launch',
               object: { type: 'run' },
-              detail: { 'launch-config': GONE, error: 'not_ready' },
+              detail: { operation: GONE, error: 'not_ready' },
             }),
           ],
           refs: {
-            [LC]: { type: 'launch-config', name: 'Back up edge', path: `/w/net/edge/launch/${LC}` },
+            [LC]: { type: 'operation', name: 'Back up edge', path: `/w/net/edge/launch/${LC}` },
             [PROJECT]: { type: 'project', name: 'net/edge', path: '/w/net/edge' },
           },
         },

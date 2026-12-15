@@ -473,7 +473,7 @@ for (const [name, config] of databases) {
         flowFile: 'flows/nope.flow.yaml',
       });
       expect(moved.statusCode).toBe(400);
-      const lcRefused = (await listAudit(db(), { action: 'launch-config.change' })).entries.find(
+      const lcRefused = (await listAudit(db(), { action: 'operation.change' })).entries.find(
         (e) => e.result === 'refused',
       );
       expect(lcRefused?.detail?.changed).toEqual(['description', 'flowFile']);

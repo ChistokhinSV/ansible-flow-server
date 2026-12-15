@@ -7,7 +7,7 @@ import type { Schema } from '../db/schema';
 import type { AuditEntry } from './store';
 
 export interface AuditRef {
-  type: 'workspace' | 'project' | 'launch-config' | 'run';
+  type: 'workspace' | 'project' | 'operation' | 'run';
   name: string;
   /** The page of the pages that shows it. */
   path: string;
@@ -17,7 +17,9 @@ export interface AuditRef {
 const DETAIL_KEYS: Record<string, AuditRef['type']> = {
   workspace: 'workspace',
   project: 'project',
-  'launch-config': 'launch-config',
+  operation: 'operation',
+  // An entry written before 1.4 names its operation by the old key.
+  'launch-config': 'operation',
   run: 'run',
 };
 const KINDS = new Set<string>(Object.values(DETAIL_KEYS));
@@ -31,7 +33,7 @@ export async function auditRefs(
   const wanted: Record<AuditRef['type'], Set<string>> = {
     workspace: new Set(),
     project: new Set(),
-    'launch-config': new Set(),
+    operation: new Set(),
     run: new Set(),
   };
   for (const e of entries) {
@@ -63,7 +65,7 @@ export async function auditRefs(
         name: `${p.ws}/${p.key}`,
         path: `/w/${seg(p.ws)}/${seg(p.key)}`,
       };
-  if (wanted['launch-config'].size > 0)
+  if (wanted['operation'].size > 0)
     for (const c of await db
       .selectFrom('launch_config')
       .innerJoin('project', 'project.id', 'launch_config.project_id')
@@ -74,10 +76,10 @@ export async function auditRefs(
         'project.key as project',
         'workspace.key as ws',
       ])
-      .where('launch_config.id', 'in', ids('launch-config'))
+      .where('launch_config.id', 'in', ids('operation'))
       .execute())
       refs[c.id] = {
-        type: 'launch-config',
+        type: 'operation',
         name: c.name,
         path: `/w/${seg(c.ws)}/${seg(c.project)}/launch/${seg(c.id)}`,
       };
