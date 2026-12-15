@@ -15,6 +15,8 @@ import { indexInputs } from '@ansible-flow/core/inventory/varIndex';
 import { checkInputs } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
+import { heldToForm } from '../actions/form';
+import { actionFields, getAction } from '../actions/store';
 import { signedIn } from '../auth/guards';
 import { environmentImage } from '../environments/image';
 import { GitError } from '../projects/git';
@@ -489,7 +491,24 @@ export function registerLaunch(
         const access = await accessOf(deps.db, request);
         const repo = !!project && atLeast(access?.onWorkspace(project.workspace), 'ro');
         const origins = await inputOrigins(deps, config, prepared.form, repo);
-        return origins ? { ...prepared.form, origins } : prepared.form;
+        // AFS-401 (ADR-0042 §5): its launch form, for the fields the Launch tab shows first.
+        const action = await getAction(deps.db, config.id);
+        const full =
+          !!project &&
+          (access?.admin === true ||
+            atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
+        return {
+          ...prepared.form,
+          ...(origins ? { origins } : {}),
+          ...(action?.enabled
+            ? {
+                launchForm: {
+                  fields: actionFields(action, prepared.form.fields),
+                  limited: !full,
+                },
+              }
+            : {}),
+        };
       }
       // AFS-132: the first problem as the message (a deleted flow), not a bare status.
       const problems = prepared.ok ? [] : prepared.problems;
@@ -747,6 +766,24 @@ export function registerLaunch(
       if ('status' in asked) {
         const { status, ...refusal } = asked;
         return reply.code(status).send(refusal);
+      }
+      // AFS-401 (ADR-0042 §6): who may not change the flow launches within its launch form.
+      const launchForm = await getAction(deps.db, config.id);
+      if (launchForm?.enabled) {
+        const project = await getProject(deps.db, config.project);
+        const access = await accessOf(deps.db, request);
+        const full =
+          !!project &&
+          (access?.admin === true ||
+            atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
+        const at = full
+          ? undefined
+          : await prepareLaunch(deps, config, { ...asked, inputs: {} }, false);
+        if (at?.form) {
+          const held = await heldToForm(deps, config, launchForm, at.form, asked.inputs);
+          if ('refused' in held) return reply.code(held.refused.status).send(held.refused.body);
+          asked.inputs = held.inputs;
+        }
       }
       const prepared = await prepareLaunch(deps, config, asked);
       if (!prepared.ok)

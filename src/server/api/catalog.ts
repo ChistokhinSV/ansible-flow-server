@@ -845,6 +845,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     "The hosts a launch would touch, read from the inventory in the launch's image; with groups: true, the inventory's groups too",
     json(ANSWERS.facts),
   ),
+  'GET /api/v1/launch-configs/:id/hosts': S(
+    'Launch configurations',
+    'signed in',
+    C,
+  )(
+    "The inventory's hosts and groups by name, for the host lists of its launch form",
+    json(ANSWERS.actionHosts),
+  ),
   'POST /api/v1/launch-configs/:id/launch': S(
     'Launch configurations',
     'administrators',
@@ -2080,6 +2088,8 @@ const NEEDS: Record<string, Who> = {
   'POST /api/v1/launch-configs/:id/check': 'ro',
   // AFS-67: it starts a container, so it is for who may launch.
   'POST /api/v1/launch-configs/:id/facts': 'operator',
+  // AFS-401: the names a launch may pick from: for who may launch.
+  'GET /api/v1/launch-configs/:id/hosts': 'operator',
   // Another branch or commit than the configuration's: the handler asks for rw.
   'POST /api/v1/launch-configs/:id/launch': 'operator',
   // AFS-32: environments are read by who sees the workspace, set up by who may push to it.

@@ -1749,3 +1749,148 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
     });
   });
 });
+
+// AFS-401 (ADR-0042 §5): the Launch tab shows what the configuration's launch form asks first, in
+// the form's words and with its host picker; the rest is behind All inputs for who may change the
+// flow, and not offered to who may not. Without a launch form a host list is picked too.
+describe('AFS-401: the Launch tab uses the launch form', () => {
+  const page = (me: object = dana) =>
+    render(
+      <LaunchConfigPage
+        me={me as unknown as User}
+        workspace="net"
+        project="core"
+        id="c1"
+        tab="launch"
+      />,
+    );
+  const launchForm = (limited: boolean) => ({
+    limited,
+    fields: [
+      {
+        name: 'devices',
+        label: 'Switch',
+        help: 'The switch to restart',
+        type: 'host_list',
+        required: true,
+        hosts: true,
+        max: 1,
+        text: '',
+      },
+    ],
+  });
+  const names = { hosts: ['fw-edge-01', 'sw-edge-01'], groups: ['edge'], sizes: { edge: 2 } };
+  const started = {
+    'POST /launch-configs/c1/launch': () => ({
+      status: 201,
+      body: { id: 'r9', number: 9, state: 'queued' },
+    }),
+  };
+  const sent = () =>
+    (asked.find((a) => a.key === 'POST /launch-configs/c1/launch')?.body as { inputs: object })
+      ?.inputs;
+  /** Picks a name of the list, once the names are read. */
+  const pick = async (name: string) =>
+    fireEvent.click(
+      await within(await screen.findByRole('list', { name: /^Hosts and groups for/ })).findByRole(
+        'button',
+        { name },
+      ),
+    );
+
+  it('shows what the form asks first, in its words; All inputs opens the rest', async () => {
+    routes = {
+      ...common(dana),
+      ...started,
+      'GET /launch-configs/c1/form?': () => ({ body: { ...form, launchForm: launchForm(false) } }),
+      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+    };
+    page();
+    expect(await screen.findByLabelText('Search the hosts and groups for Switch')).toBeTruthy();
+    expect(screen.getByText(/The switch to restart\. It takes one host\./)).toBeTruthy();
+    // The inputs it does not ask are not in the way.
+    expect(screen.queryByLabelText(/^retries/)).toBeNull();
+    const all = screen.getByRole('button', { name: 'All inputs (2 more)' });
+    expect(all.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(all);
+    fireEvent.change(screen.getByLabelText(/^retries/), { target: { value: '5' } });
+    // The asked host list is shown once, as the form has it.
+    expect(screen.queryByLabelText(/^devices/)).toBeNull();
+    await pick('sw-edge-01');
+    fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(sent()).toMatchObject({ devices: 'sw-edge-01', retries: '5' }));
+  });
+
+  it('what an asked field shows is what runs: the form starts a host list empty', async () => {
+    routes = {
+      ...common(dana),
+      ...started,
+      'GET /launch-configs/c1/form?': () => ({
+        body: {
+          ...form,
+          launchForm: {
+            limited: false,
+            fields: [{ ...launchForm(false).fields[0], required: false }],
+          },
+        },
+      }),
+      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+    };
+    page();
+    await screen.findByLabelText('Search the hosts and groups for Switch');
+    fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
+    // Not the configuration's fw-edge-01, which the form does not show.
+    await waitFor(() => expect(sent()).toMatchObject({ devices: '' }));
+  });
+
+  it('who may not change the flow gets the form only, and is told why', async () => {
+    routes = {
+      ...common(omar),
+      ...started,
+      'GET /projects/p1/access': () => ({
+        body: { admin: false, workspace: 'ro', approve: false, flows: { [flow.file]: 'operator' } },
+      }),
+      'GET /launch-configs/c1/form?': () => ({ body: { ...form, launchForm: launchForm(true) } }),
+      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+    };
+    page(omar);
+    await screen.findByLabelText('Search the hosts and groups for Switch');
+    expect(document.querySelector('[data-launch-rest]')?.textContent).toMatch(
+      /^The other 2 inputs run with this configuration's values: changing them needs read and write/,
+    );
+    expect(screen.queryByRole('button', { name: /^All inputs/ })).toBeNull();
+    expect(screen.queryByLabelText(/^retries/)).toBeNull();
+    await pick('fw-edge-01');
+    fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(sent()).toEqual({ devices: 'fw-edge-01' }));
+  });
+
+  it('without a launch form a host list is picked from the inventory, or typed as a pattern', async () => {
+    routes = {
+      ...common(dana),
+      ...started,
+      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+    };
+    page();
+    // By its name: there is no form to give it other words.
+    await screen.findByLabelText('Search the hosts and groups for devices');
+    expect(document.querySelector('[data-picked="fw-edge-01"]')).toBeTruthy();
+    expect(screen.getByLabelText(/^retries/)).toBeTruthy();
+    await pick('edge: group of 2 hosts');
+    fireEvent.click(screen.getByRole('button', { name: 'Type a pattern for devices instead' }));
+    const typed = screen.getByLabelText(/^devices/) as HTMLInputElement;
+    expect(typed.value).toBe('fw-edge-01, edge');
+    fireEvent.change(typed, { target: { value: 'edge:!sw-edge-01' } });
+    // A pattern is not names to pick: the field stays typed.
+    expect(screen.queryByRole('button', { name: 'Pick devices from the inventory' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(sent()).toMatchObject({ devices: 'edge:!sw-edge-01' }));
+  });
+
+  it('names that cannot be read leave the host list typed, as before', async () => {
+    routes = common(dana);
+    page();
+    expect(await screen.findByLabelText(/^devices/)).toBeTruthy();
+    expect(screen.queryByLabelText(/^Search the hosts and groups/)).toBeNull();
+  });
+});

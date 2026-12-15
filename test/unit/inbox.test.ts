@@ -178,7 +178,7 @@ for (const [name, config] of databases) {
       await createGrant(db(), ids.lab as string, { user: 'nina', level: 'operator' }, 'dana');
       // aria runs the lab's change as an action, and has no other access.
       await db()
-        .insertInto('action_grant')
+        .insertInto('launch_grant')
         .values({
           id: 'g-aria',
           config_id: configs.lab as string,

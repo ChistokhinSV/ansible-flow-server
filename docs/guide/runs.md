@@ -113,6 +113,19 @@ Open a launch configuration's **Launch** tab (or click **Run** directly on a flo
     [approval gates](approvals.md) automatically. The pages say "shows what would change", never
     "changes nothing".
   - **Real** applies changes on target hosts and pauses at approval gates for human sign-off.
+- **The fields**: a configuration with a [launch form](actions.md) that is on shows what the form
+  asks first, with the form's labels, help, choices and host picker (hosts and groups searched by
+  name, the group and the number of hosts the form allows). An asked host list starts as the form
+  has it, not with the configuration's start value.
+  - With `rw` on the flow, **All inputs** opens the other inputs by their names, with the
+    configuration's start values.
+  - Without it (an operator), the other inputs run with the configuration's values, and the
+    server refuses a launch that changes one, picks a value outside the choices or a host outside
+    the form's group or count: through the API too.
+  - Without a launch form every input is shown. A host list is picked from the inventory's hosts
+    and groups; **Type a pattern for … instead** gives the text field back (`edge:!sw-edge-01`),
+    and it stays a text field when the inventory finds its hosts only as it runs or its names
+    cannot be read.
 - **What will run**: updates live beside the form as you type — showing the flow version and commit,
   expected step path, matched inventory hosts (with group quick-pick buttons and warnings for
   unknown hosts or empty limits), image, credentials, upcoming approvals and the last run. Under

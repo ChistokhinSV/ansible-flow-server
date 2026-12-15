@@ -115,6 +115,10 @@ function look() {
   // And what is in sight: a point inside each cell shows that cell, not something over it.
   for (const c of document.querySelectorAll('main td')) {
     if (covered.size > 5 || !vis(c)) continue;
+    // A cell inside a closed fold (a details not opened) is laid out but not shown: what is
+    // drawn where it would be is not over it. Seen once a page opened scrolled to a section
+    // (AFS-401), which brings such a fold into the window.
+    if (c.checkVisibility?.() === false) continue;
     const r = c.getBoundingClientRect();
     const x = r.left + Math.min(r.width / 2, 12);
     const y = r.top + r.height / 2;
