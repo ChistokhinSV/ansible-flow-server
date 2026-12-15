@@ -1,6 +1,7 @@
 // Launch configurations and what a launch would run. The project is a real repository in a
 // folder of this machine; the rules run on both databases the server supports (PostgreSQL when
 // AFS_TEST_POSTGRES_URL is set).
+
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +16,7 @@ import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { LaunchConfigs, LaunchError } from '../../src/server/launch/configs';
+import { FactsCache } from '../../src/server/launch/factsCache';
 import {
   approvalsOf,
   hostListTexts,
@@ -262,7 +264,7 @@ for (const [name, config] of databases) {
       );
       expect(await make({ inputs: { retries: 'many' } })).toMatch(/^invalid\/retries/);
       const secret = await make({ inputs: { api_password: 'hunter2-not-kept' } });
-      expect(secret).toMatch(/^invalid\/api_password: api_password looks like a secret/);
+      expect(secret).toMatch(/^invalid\/api_password: api_password is a secret input/);
       expect(secret).not.toContain('hunter2');
       // Credentials: of this workspace, of a kind a run takes, one way to sign in.
       expect(await make({ credentials: [token] })).toMatch(
@@ -668,6 +670,39 @@ for (const [name, config] of databases) {
         field: 'devices',
       });
       expect(asked[0]?.inputs).toEqual({});
+
+      // AFS-402: the same question again is answered from what was kept: no container. It says
+      // when the inventory said so.
+      asked.length = 0;
+      const same = { groups: true, inputs: { devices: 'fw-edge-01, fw-edge-99' } };
+      // (Asked once with these inputs: the opening question had one more, typed wrong.)
+      await post(same, { cookie: admin });
+      asked.length = 0;
+      const again = await post(same, { cookie: admin });
+      expect(asked).toHaveLength(0);
+      expect(again.json()).toMatchObject({
+        facts: { count: 1, hosts: ['fw-edge-01'] },
+        groups: ['edge'],
+        readAt: expect.stringMatching(/^\d{4}-/),
+      });
+      // Other targets: only those are read, the groups are the kept ones.
+      const other = await post(
+        { groups: true, inputs: { devices: 'fw-edge-01' } },
+        { cookie: admin },
+      );
+      expect(asked).toHaveLength(1);
+      expect(asked[0]?.groups).toBeUndefined();
+      asked.length = 0;
+      expect(other.json()).toMatchObject({ facts: { unknown: [] }, groups: ['edge'] });
+      expect(other.json().readAt).toBeUndefined();
+      // Read again: everything kept of this inventory is forgotten first.
+      asked.length = 0;
+      const fresh = await post({ ...same, fresh: true }, { cookie: admin });
+      expect(asked).toHaveLength(1);
+      expect(asked[0]?.groups).toBe(true);
+      expect(fresh.json().readAt).toBeUndefined();
+      await post({ groups: true, inputs: { devices: 'fw-edge-01' } }, { cookie: admin });
+      expect(asked).toHaveLength(2);
       await configs.delete(made.id);
     });
 
@@ -681,6 +716,52 @@ for (const [name, config] of databases) {
     });
   });
 }
+
+describe('what an inventory said is kept (AFS-402)', () => {
+  const place = ['c1', 'p1', 'a'.repeat(40), 'inventory/hosts.ini', 'ee:1'];
+  const facts = (hosts: string[]) => ({
+    facts: {
+      sources: ['inventory/hosts.ini'],
+      count: hosts.length,
+      hosts,
+      unknown: [],
+      uses: [],
+      prod: [],
+      vault: false,
+      environment: 'ee:1',
+    },
+    environment: 'ee:1',
+  });
+  it('for a while; a refusal is not kept; another commit is another place', () => {
+    let now = 1_000;
+    const cache = new FactsCache(60_000, () => now);
+    const ask = { place, typed: [{ devices: ['fw-01'] }, ''], groups: true };
+    expect(cache.get(ask)).toEqual({});
+    cache.put(ask, { ...facts(['fw-01']), groups: ['edge'], groupHosts: {} });
+    now += 30_000;
+    expect(cache.get(ask)).toMatchObject({ at: 1_000, answer: { groups: ['edge'] } });
+    // Other targets: the groups are there, the hosts are not.
+    const other = { ...ask, typed: [{ devices: ['sw-edge-01'] }, ''] };
+    expect(cache.get(other)).toEqual({ groups: { groups: ['edge'], groupHosts: {} } });
+    // The groups could not be read, the hosts could: the hosts are kept, the refusal is not.
+    cache.put(other, { ...facts(['sw-edge-01']), groups: [], groupsError: 'No credential' });
+    expect(cache.get({ ...other, groups: false })).toMatchObject({
+      answer: { facts: { hosts: ['sw-edge-01'] } },
+    });
+    expect(cache.get(other)).toMatchObject({ answer: { groups: ['edge'] } });
+    cache.put(
+      { ...ask, typed: ['x'] },
+      { factsError: 'The image did not answer', environment: '' },
+    );
+    expect(cache.get({ ...ask, typed: ['x'], groups: false })).not.toHaveProperty('answer');
+    expect(cache.get({ ...ask, place: [...place.slice(0, 2), 'b'.repeat(40)] })).toEqual({});
+    // Its time is up.
+    now += 31_000;
+    expect(cache.get(ask)).not.toHaveProperty('answer');
+    cache.forget(place);
+    expect(cache.get(other)).toEqual({});
+  });
+});
 
 describe('a host list typed as JSON (AFS-191)', () => {
   const fields: LaunchField[] = [

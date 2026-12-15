@@ -353,7 +353,10 @@ const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLen
 const ID = { type: 'object', properties: { id: text(64, 1) }, required: ['id'] };
 const PATH = { type: 'object', properties: { path: text(500, 1) }, required: ['path'] };
 const HOST = text(300, 1);
-const NAME_OR_INDEX = { anyOf: [text(1000), { type: 'integer', minimum: 0 }] };
+// AFS-391: one schema with both types, not anyOf with the text first. Request validation coerces,
+// and with anyOf a list index 0 became the text "0", which the engine takes for a dictionary key
+// ("no such variable: name/0"). A value that already has one of the listed types is left as sent.
+const NAME_OR_INDEX = { type: ['integer', 'string'], minimum: 0, maxLength: 1000 };
 /** AFS-179: the body of POST /runs/:id/inspect (ADR-0040 §2's ops). */
 const INSPECT_BODY = {
   type: 'object',

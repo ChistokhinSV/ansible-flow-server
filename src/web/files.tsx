@@ -219,6 +219,32 @@ export function pathProblem(path: string, shown: Shown[], from?: string): string
   return undefined;
 }
 
+/**
+ * AFS-389: Git keeps no empty folder, so an empty one is kept by this file (the usual name for
+ * it). The tree hides the file and shows its folder.
+ */
+export const KEEPER = '.gitkeep';
+const isKeeper = (path: string) => path === KEEPER || path.endsWith(`/${KEEPER}`);
+
+/**
+ * AFS-389: the keeper files a Save adds, so that a folder whose files were all deleted or moved
+ * away stays. Worked out at Save from the whole change set, not added change by change: a delete
+ * taken back needs no keeper taken back with it. A folder deleted or moved as a folder goes.
+ */
+export function keepersFor(listed: FileEntry[], changes: FileChange[]): string[] {
+  const live = applyChanges(listed, changes).filter((f) => f.state !== 'deleted');
+  const taken = changes.flatMap((c) =>
+    c.op === 'delete' ? [c.path] : c.op === 'move' ? [c.from] : [],
+  );
+  const dirs = new Set(taken.map((p) => p.split('/').slice(0, -1).join('/')));
+  return [...dirs]
+    .filter(
+      (dir) => dir && !live.some((f) => within(f.path, dir)) && !taken.some((p) => within(dir, p)),
+    )
+    .sort()
+    .map((dir) => `${dir}/${KEEPER}`);
+}
+
 const sizeWords = (n: number) =>
   n < 1024
     ? `${n} B`
@@ -241,7 +267,7 @@ interface Folder {
   folders: Map<string, Folder>;
   files: Shown[];
 }
-function treeOf(files: Shown[]): Folder {
+export function treeOf(files: Shown[]): Folder {
   const top: Folder = { name: '', path: '', folders: new Map(), files: [] };
   for (const f of files) {
     const parts = f.path.split('/');
@@ -255,7 +281,8 @@ function treeOf(files: Shown[]): Folder {
       }
       at = next;
     }
-    at.files.push(f);
+    // AFS-389: the file that keeps an empty folder makes the folder and is not listed itself.
+    if (!isKeeper(f.path)) at.files.push(f);
   }
   return top;
 }
@@ -656,7 +683,7 @@ export function FilesPage({
   // AFS-94: with no file asked for, the page opens the one read first (README, else the first
   // file of the top folder) instead of an empty half.
   const first = useMemo(() => {
-    const top = live.filter((f) => !f.path.includes('/'));
+    const top = live.filter((f) => !f.path.includes('/') && !isKeeper(f.path));
     return (top.find((f) => /^readme(\.|$)/i.test(f.path)) ?? top[0])?.path;
   }, [live]);
   const selected = params.get('path') ?? first;
@@ -724,7 +751,7 @@ export function FilesPage({
     [id, commit, original],
   );
 
-  const [asking, setAsking] = useState<'new' | 'move'>();
+  const [asking, setAsking] = useState<'new' | 'folder' | 'move'>();
   // AFS-140: the file just made with New file, whose editor takes the cursor.
   const [made, setMade] = useState<string>();
   const [message, setMessage] = useState('');
@@ -824,6 +851,11 @@ export function FilesPage({
       ...(files ? { files } : {}),
     });
   };
+  // AFS-389: the folders the change set empties, which a Save keeps.
+  const kept = useMemo(
+    () => keepersFor(listing.data?.files ?? [], set.changes),
+    [listing.data, set.changes],
+  );
   const save = async (replace = false) => {
     if (!id || !set.changes.length) return;
     setBusy(true);
@@ -838,11 +870,15 @@ export function FilesPage({
         ...(canFollow && repoint ? { repoint: true } : {}),
         // AFS-150: an archive replaces files that are there only once the person said it may.
         // The files an archive holds are the page's own words: the server reads the archive.
-        changes: set.changes.map((c) => {
-          if (c.op !== 'unpack') return c;
-          const { files: _, ...sent } = c;
-          return replace ? { ...sent, replace: true } : sent;
-        }),
+        changes: [
+          ...set.changes.map((c) => {
+            if (c.op !== 'unpack') return c;
+            const { files: _, ...sent } = c;
+            return replace ? { ...sent, replace: true } : sent;
+          }),
+          // AFS-389: a folder the changes leave empty is kept.
+          ...kept.map((path): FileChange => ({ op: 'write', path, text: '' })),
+        ],
       });
       const n = set.changes.length;
       // AFS-154: a file or folder this save deleted is no longer shown as picked.
@@ -1073,6 +1109,9 @@ export function FilesPage({
             <button type="button" onClick={() => setAsking('new')}>
               New file
             </button>{' '}
+            <button type="button" onClick={() => setAsking('folder')}>
+              New folder
+            </button>{' '}
             <button type="button" onClick={() => uploads.current?.click()}>
               Upload files
             </button>{' '}
@@ -1096,6 +1135,20 @@ export function FilesPage({
               aria-label="Archive to unpack"
             />
             <p className="muted small">In {here ? <code>{here}/</code> : <code>/</code>}</p>
+            {asking === 'folder' && (
+              <PathForm
+                label="New folder"
+                start={here ? `${here}/` : ''}
+                check={(path) => pathProblem(path, live)}
+                onDone={(path) => {
+                  setAsking(undefined);
+                  if (path) {
+                    change({ op: 'write', path: `${path}/${KEEPER}`, text: '' });
+                    select(path);
+                  }
+                }}
+              />
+            )}
             {asking === 'new' && (
               <PathForm
                 label="New file"
@@ -1161,6 +1214,9 @@ export function FilesPage({
               <h2 id="file">
                 <code>{selected}/</code>
               </h2>
+              {!folderGone && live.every((f) => !within(f.path, folder) || isKeeper(f.path)) && (
+                <p className="muted">The folder is empty.</p>
+              )}
               {folderGone ? (
                 <DeletedNote path={folder} branch={branch} onKeep={canEdit ? keep : undefined} />
               ) : (
@@ -1337,6 +1393,13 @@ export function FilesPage({
               </li>
             ))}
           </ul>
+          {kept.length > 0 && (
+            <p className="muted small" data-kept-folders>
+              {kept.length === 1 ? 'A folder left empty stays' : 'Folders left empty stay'}:{' '}
+              {kept.map((k) => `${k.slice(0, -KEEPER.length)}`).join(', ')}. Delete the folder
+              itself to remove it.
+            </p>
+          )}
           {canEdit && !!users?.length && (
             <FlowUsers users={users} repoint={repoint} setRepoint={setRepoint} />
           )}

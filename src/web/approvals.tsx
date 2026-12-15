@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { decidersWords } from '../server/approvals/types';
 import { ApiError, api, type Gate } from './api';
 import { Link, navigate, useSearch } from './router';
+import { SummaryText } from './summaryText';
 import {
   ago,
   Loading,
@@ -295,6 +296,8 @@ function GateCard({
       </p>
       {/* AFS-193: what the approvers decide: the approval's message, else its step's intent. */}
       {(gate.message || gate.intent) && <p data-gate-message>{gate.message || gate.intent}</p>}
+      {/* AFS-395: what the flow found for the approvers, computed by the run. */}
+      {gate.summary && <SummaryText text={gate.summary} of={gate.node.key} />}
       {/* AFS-133: what is being decided: the hosts that wait here. */}
       {gate.hosts && gate.hosts.length > 0 && (
         <p data-gate-hosts>

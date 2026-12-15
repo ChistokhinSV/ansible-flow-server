@@ -18,6 +18,7 @@ import { waitingHosts, wouldDecide } from '../approvals/gates';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
 import { type LostReport, lostWords, placeWords } from '../runs/contact';
+import { summaryPlain } from '../runs/summaries';
 import { STATE_WORDS } from '../runs/words';
 import type { CertificateInfo } from '../tls/certificates';
 import type { Channel, Message } from './channels';
@@ -434,8 +435,11 @@ export class Notifier {
         notify?: string[];
         message?: string;
         intent?: string;
+        summary?: string;
       };
       const { approvers, told, launcherLeftOut } = await this.asked(run, approval);
+      // AFS-395: what the flow found for the approvers, as text (a mail shows no HTML of it).
+      const found = approval.summary ? summaryPlain(approval.summary) : '';
       // AFS-193: what is decided: the approval's message (else its step's intent) and the hosts.
       const about = approval.message?.trim() || approval.intent?.trim();
       const hosts = waitingHosts(gate.carried_json, gate.node_key) ?? [];
@@ -453,6 +457,7 @@ export class Notifier {
       const lines = [
         `${this.where(run)} waits for a decision at "${gate.title}".`,
         ...(about ? ['', about, ''] : []),
+        ...(found ? [...(about ? [] : ['']), found, ''] : []),
         ...(hosts.length
           ? [`${hosts.length === 1 ? 'Host' : `Hosts (${hosts.length})`} waiting: ${shownHosts}`]
           : []),
@@ -473,6 +478,7 @@ export class Notifier {
             approvers: approval.approvers ?? [],
             ...(approval.message ? { message: approval.message } : {}),
             ...(approval.intent ? { intent: approval.intent } : {}),
+            ...(found ? { summary: found } : {}),
             ...(hosts.length ? { hosts } : {}),
             ...(gate.deadline ? { deadline: gate.deadline } : {}),
           },
@@ -619,15 +625,15 @@ export class Notifier {
    */
   private async replyToSystem(run: RunFacts): Promise<void> {
     const reply = await this.db
-      .selectFrom('action_reply')
-      .innerJoin('launch_action', 'launch_action.config_id', 'action_reply.config_id')
+      .selectFrom('launch_reply')
+      .innerJoin('launch_config', 'launch_config.id', 'launch_reply.config_id')
       .select([
-        'action_reply.system',
-        'action_reply.object',
-        'launch_action.title',
-        'launch_action.reply_json',
+        'launch_reply.system',
+        'launch_reply.object',
+        'launch_config.form_title as title',
+        'launch_config.form_reply_json as reply_json',
       ])
-      .where('action_reply.run_id', '=', run.id)
+      .where('launch_reply.run_id', '=', run.id)
       .executeTakeFirst();
     if (!reply?.reply_json) return;
     const settings = JSON.parse(reply.reply_json) as ActionReply;

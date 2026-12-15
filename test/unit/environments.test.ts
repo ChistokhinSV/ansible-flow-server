@@ -5,7 +5,7 @@
 // by its inputs and reads what it holds; a launch configuration in the environment gets the newest
 // good build's image; old images go; a registered image is pulled and read; a collection server
 // out of reach fails a build that needs it; the ansible-builder file; delete refused while in use.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -94,6 +94,8 @@ for (const [name, config] of databases) {
     let source: TestRepo;
     let configs: LaunchConfigs;
     let configId: string;
+    let docsFile: string;
+    const READ_IMAGE = 'registry.example.com/net/read:1';
     const tokens: Record<string, string> = {};
     const db = () => database.db;
     const call = (
@@ -170,7 +172,24 @@ for (const [name, config] of databases) {
         runs: new RunQueue(db(), database.kind, key),
         projects: { git, sync, allowLocal: true },
         environments,
+        // AFS-396: the module catalogs as the test has them: one image read, one being read.
+        catalog: {
+          get: (image) =>
+            image === READ_IMAGE
+              ? { state: 'ready', index: undefined as never, image }
+              : { state: 'loading', image: image ?? '' },
+          retry: () => undefined,
+          docs: (image) =>
+            image === READ_IMAGE
+              ? [{ name: 'cisco.ios', version: '11.7.0', path: docsFile }]
+              : undefined,
+        },
       });
+      docsFile = join(root, `cisco.ios-${name}.json`);
+      writeFileSync(
+        docsFile,
+        JSON.stringify({ format: 1, collection: 'cisco.ios', version: '11.7.0', plugins: [] }),
+      );
     });
     afterAll(async () => {
       await environments?.stop();
@@ -453,6 +472,62 @@ for (const [name, config] of databases) {
 
       expect((await put('ada', null)).json()).toEqual({ image: AFS_EE, configured: AFS_EE });
       expect((await call('rita', 'DELETE', `/environments/${awx.id}`)).statusCode).toBe(204);
+    });
+
+    it('AFS-396: says whether another machine can pull the image, and serves the docs read from it', async () => {
+      const make = async (body: object) =>
+        (await call('rita', 'POST', '/workspaces/net/environments', body)).json() as {
+          id: string;
+        };
+      // A registered image is pulled by its name; a build that is not pushed stays on the server.
+      const registered = await make({ name: 'read-ee', kind: 'image', image: READ_IMAGE });
+      const built = await make({
+        name: 'built-ee',
+        kind: 'spec',
+        spec: { collections: [{ name: 'cisco.ios', version: '11.7.0' }], python: ['netaddr'] },
+      });
+      const of = async (id: string) => (await call('omar', 'GET', `/environments/${id}`)).json();
+      expect((await of(registered.id)).pull).toEqual({ image: READ_IMAGE });
+      expect((await of(built.id)).pull.why).toMatch(/no successful build/);
+      await build(built.id);
+      const after = await of(built.id);
+      expect(after.pull.image).toBeUndefined();
+      expect(after.pull.why).toMatch(/not pushed to a registry/);
+
+      // Its docs: the collections, then each one's file as the designer's catalog reads it.
+      const catalog = await call('omar', 'GET', `/environments/${registered.id}/catalog`);
+      expect(catalog.json()).toEqual({
+        state: 'ready',
+        image: READ_IMAGE,
+        collections: [{ name: 'cisco.ios', version: '11.7.0' }],
+      });
+      const docs = await call(
+        'omar',
+        'GET',
+        `/environments/${registered.id}/catalog/collections/cisco.ios`,
+      );
+      expect(docs.statusCode).toBe(200);
+      expect(docs.json()).toMatchObject({ collection: 'cisco.ios', version: '11.7.0' });
+      expect(
+        (await call('omar', 'GET', `/environments/${registered.id}/catalog/collections/no.such`))
+          .statusCode,
+      ).toBe(404);
+      // Still being read: no docs yet. Someone outside the workspace sees none of it.
+      expect((await call('omar', 'GET', `/environments/${built.id}/catalog`)).json()).toMatchObject(
+        {
+          state: 'loading',
+        },
+      );
+      await createUser(db(), { login: 'eve', name: 'eve', password: 'x'.repeat(12) });
+      const eve = await db()
+        .selectFrom('user_account')
+        .select('id')
+        .where('login', '=', 'eve')
+        .executeTakeFirstOrThrow();
+      tokens.eve = (await createToken(db(), eve.id, { name: 't' })).token;
+      expect((await call('eve', 'GET', `/environments/${registered.id}/catalog`)).statusCode).toBe(
+        404,
+      );
     });
   });
 }

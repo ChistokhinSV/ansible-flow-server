@@ -26,6 +26,11 @@ export const FEATURES = [
   'workspace-tokens',
   'mcp',
   'dev-runs',
+  // AFS-396: an environment's image to pull and its module docs; a dev run names an environment
+  // and an inventory.
+  'environments',
+  // AFS-405: POST /api/v1/library/save, a subflow saved to a library by a client.
+  'library-save',
 ] as const;
 
 export interface ServerMeta {

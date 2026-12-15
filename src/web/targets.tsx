@@ -456,8 +456,11 @@ export function TargetsEditor({
   choices,
   workspace,
   problem,
+  serverOnly,
   onChange,
 }: {
+  /** AFS-399: the chosen environment's name when its image is only on the server. */
+  serverOnly?: string | undefined;
   drafts: TargetDraft[];
   noLastResort: boolean;
   choices?: WorkerTargets | undefined;
@@ -493,16 +496,187 @@ export function TargetsEditor({
       )
     : [];
   const resort = choices?.lastResort?.target;
+  // An existing chain shows; a new configuration starts folded.
+  const [folded, setFailover] = useState(drafts.length > 1 || noLastResort);
+  const failover = folded || drafts.length > 1 || noLastResort;
+  // AFS-399: an environment built on the server and pushed nowhere is on the server only.
+  const main = drafts[0];
+  const away =
+    !!serverOnly &&
+    !!main &&
+    (choices
+      ? membersOf(main, choices).some((w) => !w.builtIn)
+      : main.kind === 'worker'
+        ? !!main.worker.trim()
+        : main.tags.length > 0);
+  const rowOf = (d: TargetDraft, i: number) => {
+    const row = `${id}-${i}`;
+    const role = i === 0 ? 'Main' : `Fallback ${i}`;
+    const members = choices ? membersOf(d, choices) : undefined;
+    const named = d.kind === 'worker' ? !!d.worker.trim() : d.tags.length > 0;
+    return (
+      // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place in the order
+      <li key={i} className="tg-row" data-target={i}>
+        <span className="tg-n" aria-hidden="true">
+          {i + 1}
+        </span>
+        <div className="tg-where">
+          <span className="tg-role">{role}</span>
+          <div className="tg-pick">
+            <select
+              aria-label={`${role}: a worker or tags`}
+              value={d.kind}
+              onChange={(e) => set(i, { kind: e.target.value as TargetDraft['kind'] })}
+            >
+              <option value="worker">Worker</option>
+              <option value="tags">Tags</option>
+            </select>
+            {d.kind === 'worker' ? (
+              <input
+                aria-label={`${role}: the worker's name`}
+                aria-describedby={`${row}-who`}
+                value={d.worker}
+                placeholder="fw-01"
+                spellCheck={false}
+                autoComplete="off"
+                maxLength={64}
+                {...(choices?.workers.length ? { list: workerList } : {})}
+                onChange={(e) => set(i, { worker: e.target.value })}
+              />
+            ) : (
+              <TagsInput
+                id={`${row}-tags`}
+                label={`${role}: tags a worker must all have`}
+                tags={d.tags}
+                known={knownTags}
+                describedBy={`${row}-who`}
+                onChange={(tags) => set(i, { tags })}
+              />
+            )}
+          </div>
+          <small
+            id={`${row}-who`}
+            className={members?.length === 0 && named ? 'warn-text' : 'muted'}
+          >
+            {!named
+              ? d.kind === 'worker'
+                ? 'Name a worker.'
+                : 'Add a tag: Enter or a comma.'
+              : !members
+                ? ''
+                : members.length
+                  ? members.map((w) => w.name).join(', ')
+                  : d.kind === 'worker'
+                    ? `No registered worker ${d.worker.trim()} may run ${workspace}.`
+                    : `No worker that may run ${workspace} has ${d.tags.length === 1 ? 'this tag' : 'all these tags'} yet.`}
+          </small>
+        </div>
+        {i === 0 ? (
+          <span className="tg-first muted">First</span>
+        ) : (
+          <>
+            <fieldset className="tg-when">
+              <legend>When {beforeName(drafts[i - 1])} is</legend>
+              <span className="tg-chips">
+                {CONDITIONS.map((c) => (
+                  <label key={c} className={`chip tg-chip${d.when.includes(c) ? ' on' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={d.when.includes(c)}
+                      onChange={(e) =>
+                        set(i, {
+                          when: e.target.checked
+                            ? CONDITIONS.filter((x) => x === c || d.when.includes(x))
+                            : d.when.filter((x) => x !== c),
+                        })
+                      }
+                    />
+                    {d.when.includes(c) && (
+                      <span className="tg-tick" aria-hidden="true">
+                        ✓
+                      </span>
+                    )}
+                    {WORD[c]}
+                  </label>
+                ))}
+              </span>
+            </fieldset>
+            <label className="tg-wait">
+              <span>For</span>
+              <input
+                type="number"
+                min={0}
+                max={MAX_WAIT}
+                step={1}
+                value={d.wait}
+                aria-label={`${role}: minutes the condition holds first`}
+                onChange={(e) =>
+                  set(i, {
+                    wait: Math.max(0, Math.min(MAX_WAIT, Math.round(Number(e.target.value) || 0))),
+                  })
+                }
+              />
+              <span>min</span>
+            </label>
+          </>
+        )}
+        <span className="tg-tools">
+          {i > 0 && (
+            <button
+              type="button"
+              className="icon-button tg-up"
+              aria-label={`Move ${role.toLowerCase()} up`}
+              title={`Move ${role.toLowerCase()} up: it is tried before the one above`}
+              onClick={() => {
+                const next = drafts.map((x) => ({ ...x }));
+                const a = next[i - 1] as TargetDraft;
+                const b = next[i] as TargetDraft;
+                // The places swap; the conditions stay with their place in the order.
+                next[i - 1] = { ...b, when: a.when, wait: a.wait };
+                next[i] = { ...a, when: b.when, wait: b.wait };
+                onChange(next, noLastResort);
+              }}
+            >
+              ↑
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-button tg-x"
+            aria-label={`Remove ${role.toLowerCase()}`}
+            title={
+              i === 0 && drafts.length === 1
+                ? "Remove the main target: runs go to the server's default tags"
+                : `Remove ${role.toLowerCase()}`
+            }
+            onClick={() => {
+              onChange(
+                drafts.filter((_, j) => j !== i),
+                noLastResort,
+              );
+              land(
+                () =>
+                  inRow(Math.min(i, drafts.length - 2), '.tg-x') ??
+                  box.current?.querySelector<HTMLElement>('.tg-add button'),
+              );
+            }}
+          >
+            ×
+          </button>
+        </span>
+      </li>
+    );
+  };
   return (
     <fieldset
       ref={box}
       className={`tg-editor${problem ? ' invalid' : ''}`}
       aria-describedby={`${id}-help`}
     >
-      <legend>Where runs go</legend>
+      <legend>Runs on</legend>
       <small id={`${id}-help`} className="muted">
-        In order. A run moves to the next target when the one before it meets a condition for the
-        wait. Targets it reached may still take it.
+        The worker, or the tags of the workers, that take the runs. Worker failover adds targets to
+        move to, in order, when the one before meets a condition for the wait.
       </small>
       {choices?.workers.length ? (
         <datalist id={workerList}>
@@ -525,221 +699,95 @@ export function TargetsEditor({
           , the server's default tags.
         </p>
       )}
-      {drafts.length > 0 && (
-        <ol className="tg-rows">
-          {drafts.map((d, i) => {
-            const row = `${id}-${i}`;
-            const role = i === 0 ? 'Main' : `Fallback ${i}`;
-            const members = choices ? membersOf(d, choices) : undefined;
-            const named = d.kind === 'worker' ? !!d.worker.trim() : d.tags.length > 0;
-            return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place in the order
-              <li key={i} className="tg-row" data-target={i}>
-                <span className="tg-n" aria-hidden="true">
-                  {i + 1}
-                </span>
-                <div className="tg-where">
-                  <span className="tg-role">{role}</span>
-                  <div className="tg-pick">
-                    <select
-                      aria-label={`${role}: a worker or tags`}
-                      value={d.kind}
-                      onChange={(e) => set(i, { kind: e.target.value as TargetDraft['kind'] })}
-                    >
-                      <option value="worker">Worker</option>
-                      <option value="tags">Tags</option>
-                    </select>
-                    {d.kind === 'worker' ? (
-                      <input
-                        aria-label={`${role}: the worker's name`}
-                        aria-describedby={`${row}-who`}
-                        value={d.worker}
-                        placeholder="fw-01"
-                        spellCheck={false}
-                        autoComplete="off"
-                        maxLength={64}
-                        {...(choices?.workers.length ? { list: workerList } : {})}
-                        onChange={(e) => set(i, { worker: e.target.value })}
-                      />
-                    ) : (
-                      <TagsInput
-                        id={`${row}-tags`}
-                        label={`${role}: tags a worker must all have`}
-                        tags={d.tags}
-                        known={knownTags}
-                        describedBy={`${row}-who`}
-                        onChange={(tags) => set(i, { tags })}
-                      />
-                    )}
-                  </div>
-                  <small
-                    id={`${row}-who`}
-                    className={members?.length === 0 && named ? 'warn-text' : 'muted'}
-                  >
-                    {!named
-                      ? d.kind === 'worker'
-                        ? 'Name a worker.'
-                        : 'Add a tag: Enter or a comma.'
-                      : !members
-                        ? ''
-                        : members.length
-                          ? members.map((w) => w.name).join(', ')
-                          : d.kind === 'worker'
-                            ? `No registered worker ${d.worker.trim()} may run ${workspace}.`
-                            : `No worker that may run ${workspace} has ${d.tags.length === 1 ? 'this tag' : 'all these tags'} yet.`}
-                  </small>
-                </div>
-                {i === 0 ? (
-                  <span className="tg-first muted">First</span>
-                ) : (
-                  <>
-                    <fieldset className="tg-when">
-                      <legend>When {beforeName(drafts[i - 1])} is</legend>
-                      <span className="tg-chips">
-                        {CONDITIONS.map((c) => (
-                          <label
-                            key={c}
-                            className={`chip tg-chip${d.when.includes(c) ? ' on' : ''}`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={d.when.includes(c)}
-                              onChange={(e) =>
-                                set(i, {
-                                  when: e.target.checked
-                                    ? CONDITIONS.filter((x) => x === c || d.when.includes(x))
-                                    : d.when.filter((x) => x !== c),
-                                })
-                              }
-                            />
-                            {d.when.includes(c) && (
-                              <span className="tg-tick" aria-hidden="true">
-                                ✓
-                              </span>
-                            )}
-                            {WORD[c]}
-                          </label>
-                        ))}
-                      </span>
-                    </fieldset>
-                    <label className="tg-wait">
-                      <span>For</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={MAX_WAIT}
-                        step={1}
-                        value={d.wait}
-                        aria-label={`${role}: minutes the condition holds first`}
-                        onChange={(e) =>
-                          set(i, {
-                            wait: Math.max(
-                              0,
-                              Math.min(MAX_WAIT, Math.round(Number(e.target.value) || 0)),
-                            ),
-                          })
-                        }
-                      />
-                      <span>min</span>
-                    </label>
-                  </>
-                )}
-                <span className="tg-tools">
-                  {i > 0 && (
-                    <button
-                      type="button"
-                      className="icon-button tg-up"
-                      aria-label={`Move ${role.toLowerCase()} up`}
-                      title={`Move ${role.toLowerCase()} up: it is tried before the one above`}
-                      onClick={() => {
-                        const next = drafts.map((x) => ({ ...x }));
-                        const a = next[i - 1] as TargetDraft;
-                        const b = next[i] as TargetDraft;
-                        // The places swap; the conditions stay with their place in the order.
-                        next[i - 1] = { ...b, when: a.when, wait: a.wait };
-                        next[i] = { ...a, when: b.when, wait: b.wait };
-                        onChange(next, noLastResort);
-                      }}
-                    >
-                      ↑
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="icon-button tg-x"
-                    aria-label={`Remove ${role.toLowerCase()}`}
-                    title={
-                      i === 0 && drafts.length === 1
-                        ? "Remove the main target: runs go to the server's default tags"
-                        : `Remove ${role.toLowerCase()}`
-                    }
-                    onClick={() => {
-                      onChange(
-                        drafts.filter((_, j) => j !== i),
-                        noLastResort,
-                      );
-                      land(
-                        () =>
-                          inRow(Math.min(i, drafts.length - 2), '.tg-x') ??
-                          box.current?.querySelector<HTMLElement>('.tg-add button'),
-                      );
-                    }}
-                  >
-                    ×
-                  </button>
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      )}
-      <div className="tg-resort">
-        <span className="tg-n" aria-hidden="true">
-          ∞
-        </span>
-        <div className="tg-where">
-          <span className="tg-role">Last resort</span>
-          <span>
-            {noLastResort ? (
-              'None: runs that no target takes only wait, then fail.'
-            ) : resort ? (
-              <>
-                <TargetName target={resort} />{' '}
-                <span className="muted">
-                  when the one before is {conditionWords(resort)} (the server's settings)
-                </span>
-              </>
-            ) : (
-              <span className="muted">The server's last resort, from its settings.</span>
-            )}
-          </span>
+      {drafts.length > 0 && <ol className="tg-rows">{rowOf(drafts[0] as TargetDraft, 0)}</ol>}
+      {drafts.length === 0 ? (
+        <div className="tg-add">
+          <button
+            type="button"
+            disabled={drafts.length > MAX_FALLBACKS}
+            onClick={() => {
+              onChange([...drafts, blank(drafts.length === 0)], noLastResort);
+              land(() => inRow(drafts.length, 'select'));
+            }}
+          >
+            {drafts.length ? '+ Add fallback' : '+ Choose a main target'}
+          </button>
+          <small className="muted">
+            {drafts.length
+              ? `Up to ${MAX_FALLBACKS}. A new one: offline only, ${DEFAULT_WAIT} minutes.`
+              : "Without one, the server's default tags."}
+          </small>
         </div>
-        <label className="inline tg-no-resort">
-          <input
-            type="checkbox"
-            checked={noLastResort}
-            onChange={(e) => onChange(drafts, e.target.checked)}
-          />
-          No last resort
-        </label>
-      </div>
-      <div className="tg-add">
-        <button
-          type="button"
-          disabled={drafts.length > MAX_FALLBACKS}
-          onClick={() => {
-            onChange([...drafts, blank(drafts.length === 0)], noLastResort);
-            land(() => inRow(drafts.length, 'select'));
-          }}
+      ) : (
+        // AFS-399: most installs need one choice; the chain is there for who wants failover.
+        <details
+          className="tg-failover"
+          open={failover}
+          onToggle={(e) => setFailover(e.currentTarget.open)}
         >
-          {drafts.length ? '+ Add fallback' : '+ Choose a main target'}
-        </button>
-        <small className="muted">
-          {drafts.length
-            ? `Up to ${MAX_FALLBACKS}. A new one: offline only, ${DEFAULT_WAIT} minutes.`
-            : "Without one, the server's default tags."}
-        </small>
-      </div>
+          <summary>
+            Worker failover{' '}
+            <span className="muted">
+              {drafts.length > 1
+                ? `${drafts.length - 1} fallback${drafts.length > 2 ? 's' : ''}`
+                : 'no fallbacks'}
+              {noLastResort ? ', no last resort' : ", then the server's last resort"}
+            </span>
+          </summary>
+          {drafts.length > 1 && (
+            <ol className="tg-rows" start={2}>
+              {drafts.slice(1).map((d, j) => rowOf(d, j + 1))}
+            </ol>
+          )}
+          <div className="tg-resort">
+            <span className="tg-n" aria-hidden="true">
+              ∞
+            </span>
+            <div className="tg-where">
+              <span className="tg-role">Last resort</span>
+              <span>
+                {noLastResort ? (
+                  'None: runs that no target takes only wait, then fail.'
+                ) : resort ? (
+                  <>
+                    <TargetName target={resort} />{' '}
+                    <span className="muted">
+                      when the one before is {conditionWords(resort)} (the server's settings)
+                    </span>
+                  </>
+                ) : (
+                  <span className="muted">The server's last resort, from its settings.</span>
+                )}
+              </span>
+            </div>
+            <label className="inline tg-no-resort">
+              <input
+                type="checkbox"
+                checked={noLastResort}
+                onChange={(e) => onChange(drafts, e.target.checked)}
+              />
+              No last resort
+            </label>
+          </div>
+          <div className="tg-add">
+            <button
+              type="button"
+              disabled={drafts.length > MAX_FALLBACKS}
+              onClick={() => {
+                onChange([...drafts, blank(drafts.length === 0)], noLastResort);
+                land(() => inRow(drafts.length, 'select'));
+              }}
+            >
+              {drafts.length ? '+ Add fallback' : '+ Choose a main target'}
+            </button>
+            <small className="muted">
+              {drafts.length
+                ? `Up to ${MAX_FALLBACKS}. A new one: offline only, ${DEFAULT_WAIT} minutes.`
+                : "Without one, the server's default tags."}
+            </small>
+          </div>
+        </details>
+      )}
       {unmatched.length > 0 && (
         <p className="notice warn tg-warning" role="status">
           No registered worker matches{' '}
@@ -753,6 +801,13 @@ export function TargetsEditor({
           ))}
           . It can be saved: a worker may be registered later, but until then those targets take no
           run.
+        </p>
+      )}
+      {away && (
+        <p className="notice warn tg-warning" role="status" data-server-only>
+          <b>{serverOnly}</b> is built on the server and pushed to no registry, so another worker
+          cannot pull its image. Give the environment a registry to push to, or run on the server's
+          own worker.
         </p>
       )}
       {problem && <small className="bad-text">{problem}</small>}

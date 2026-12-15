@@ -15,6 +15,8 @@ import { indexInputs } from '@ansible-flow/core/inventory/varIndex';
 import { checkInputs } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
+import { heldToForm } from '../actions/form';
+import { actionFields, getAction } from '../actions/store';
 import { signedIn } from '../auth/guards';
 import { environmentImage } from '../environments/image';
 import { GitError } from '../projects/git';
@@ -32,6 +34,7 @@ import {
 } from '../runs/stepping';
 import { flowAt, type LaunchConfigInput, LaunchConfigs, LaunchError } from './configs';
 import type { FactsReply, InventoryAnswer, InventoryQuestion } from './facts';
+import { FactsCache } from './factsCache';
 
 /** Reads a launch's inventory; the image is this server's when the launch names none. */
 export type InventoryReader = (
@@ -55,6 +58,9 @@ const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLen
 const orNull = (max: number) => ({ type: ['string', 'null'], maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
 const NONE = { error: 'not_found', message: 'No such launch configuration' };
+
+/** AFS-400: secret inputs to store, by name; null or an empty text forgets one. */
+type StoredChanges = Record<string, string | null>;
 
 const CONFIG = {
   name: text(100, 1),
@@ -124,6 +130,9 @@ const REQUEST = {
     commit: text(40, 7),
     // AFS-26: a dev bundle's id: its commit runs, in check mode only.
     dev: text(64, 1),
+    // AFS-396: with `dev`: the environment (id) and the inventory (a path) the dev run uses.
+    environment: text(64, 1),
+    inventory: text(500, 1),
     limit: text(500),
     // AFS-177: run step by step: {every: true} pauses before each step, points at those steps.
     step: STEP_SCHEMA,
@@ -194,6 +203,8 @@ export function registerLaunch(
     vars?: VarIndexes;
     /** AFS-177: how long a step-by-step run's pause may wait at most (minutes). */
     stepTimeoutMinutes?: number;
+    /** AFS-402: how long what an inventory said is kept (tests shorten it). */
+    factsKeptMs?: number;
   },
 ): void {
   const dev = deps.dev ?? { maxBytes: 50 * 1024 * 1024, keepHours: 24 };
@@ -350,19 +361,54 @@ export function registerLaunch(
     };
   });
 
-  app.patch<WithId & { Body: Partial<LaunchConfigInput> }>(
+  app.patch<WithId & { Body: Partial<LaunchConfigInput> & { storedInputs?: StoredChanges } }>(
     '/api/v1/launch-configs/:id',
     {
       schema: {
         ...ID,
-        body: { type: 'object', additionalProperties: false, properties: CONFIG },
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ...CONFIG,
+            // AFS-400: secret inputs to store (write-only); null or "": forget the one stored.
+            storedInputs: {
+              type: 'object',
+              maxProperties: 50,
+              additionalProperties: { type: ['string', 'null'], maxLength: 20000 },
+            },
+          },
+        },
       },
     },
     answering(async (request, reply) => {
       // rw on its flow: checked before; pointed at another flow, rw on that one too.
       const me = signedIn(request, reply);
       if (!me) return reply;
+      const { storedInputs, ...body } = request.body;
+      request.body = body;
       const before = await configs.get(request.params.id);
+      // AFS-400: checked before anything changes: only a secret input of the flow is stored.
+      const stores = Object.entries(storedInputs ?? {});
+      if (before && stores.length) {
+        if (!deps.queue)
+          throw new LaunchError('invalid', 'This server does not run flows', 'storedInputs');
+        const form = (await prepareLaunch(deps, before, {}, false)).form;
+        if (!form) throw new LaunchError('invalid', 'The flow cannot be read', 'storedInputs');
+        for (const [name, value] of stores) {
+          const field = form.fields.find((f) => f.name === name);
+          // Forgetting is always allowed: the flow may have lost the input since.
+          if (value === null || value === '') continue;
+          if (!field)
+            throw new LaunchError('invalid', `The flow has no input ${name.slice(0, 60)}`, name);
+          if (!field.secret)
+            throw new LaunchError(
+              'invalid',
+              `${name} is not a secret input: keep it as a start value`,
+              name,
+            );
+        }
+      }
       if (
         before &&
         request.body.flowFile &&
@@ -382,9 +428,23 @@ export function registerLaunch(
             changed.inputs,
           ).sort()
         : [];
+      if (stores.length) await deps.queue?.keepStoredInputs(changed.id, storedInputs ?? {});
       request.auditDetail = {
         changed: changedKeys(request.body, before, changed),
         ...(inputs.length ? { inputs } : {}),
+        // The names only: which were stored and which forgotten. Never a value.
+        ...(stores.length
+          ? {
+              stored: stores
+                .filter(([, v]) => v)
+                .map(([n]) => n)
+                .sort(),
+              forgotten: stores
+                .filter(([, v]) => !v)
+                .map(([n]) => n)
+                .sort(),
+            }
+          : {}),
       };
       request.log.info(
         { by: me.login, config: changed.name, changed: Object.keys(request.body) },
@@ -434,7 +494,24 @@ export function registerLaunch(
         const access = await accessOf(deps.db, request);
         const repo = !!project && atLeast(access?.onWorkspace(project.workspace), 'ro');
         const origins = await inputOrigins(deps, config, prepared.form, repo);
-        return origins ? { ...prepared.form, origins } : prepared.form;
+        // AFS-401 (ADR-0042 §5): its launch form, for the fields the Launch tab shows first.
+        const action = await getAction(deps.db, config.id);
+        const full =
+          !!project &&
+          (access?.admin === true ||
+            atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
+        return {
+          ...prepared.form,
+          ...(origins ? { origins } : {}),
+          ...(action?.enabled
+            ? {
+                launchForm: {
+                  fields: actionFields(action, prepared.form.fields),
+                  limited: !full,
+                },
+              }
+            : {}),
+        };
       }
       // AFS-132: the first problem as the message (a deleted flow), not a bare status.
       const problems = prepared.ok ? [] : prepared.problems;
@@ -504,6 +581,14 @@ export function registerLaunch(
     given: LaunchRequest,
   ): Promise<LaunchRequest | Refusal> => {
     const asked = asTexts(given);
+    if (!asked.dev && (asked.environment || asked.inventory))
+      return {
+        status: 400,
+        error: 'invalid',
+        message:
+          "Only a dev run names an environment or an inventory: other runs take the configuration's",
+        field: asked.environment ? 'environment' : 'inventory',
+      };
     if (!asked.dev) return asked;
     const bundle = await getDevBundle(deps.db, asked.dev);
     if (!bundle || bundle.project !== projectId)
@@ -575,15 +660,22 @@ export function registerLaunch(
    * designer's dialog does: only an unreadable host list holds the count back.
    */
   const inventory = deps.inventory;
+  // AFS-402: what the inventory said, kept a while: the form opened again starts no container.
+  const kept = new FactsCache(deps.factsKeptMs);
   if (inventory)
-    app.post<WithId & { Body: LaunchRequest & { groups?: boolean } }>(
+    app.post<WithId & { Body: LaunchRequest & { groups?: boolean; fresh?: boolean } }>(
       '/api/v1/launch-configs/:id/facts',
       {
         schema: {
           ...ID,
           body: {
             ...REQUEST,
-            properties: { ...REQUEST.properties, groups: { type: 'boolean' } },
+            properties: {
+              ...REQUEST.properties,
+              groups: { type: 'boolean' },
+              // AFS-402: read the inventory again, whatever was kept of it.
+              fresh: { type: 'boolean' },
+            },
           },
         },
       },
@@ -591,7 +683,7 @@ export function registerLaunch(
         if (!signedIn(request, reply)) return reply;
         const config = await configs.get(request.params.id);
         if (!config) return reply.code(404).send(NONE);
-        const { groups, ...body } = request.body ?? {};
+        const { groups, fresh, ...body } = request.body ?? {};
         const asked = await devRequest(config.project, body);
         if ('status' in asked) {
           const { status, ...refusal } = asked;
@@ -615,24 +707,56 @@ export function registerLaunch(
         // AFS-191: a host list typed as JSON reads as its names; a broken one is said at its field.
         const lists = hostListTexts(form.fields, typed);
         const read = 'error' in lists ? lists : checkInputs(form.fields, lists.texts);
-        const answer = await inventory({
-          config: config.id,
-          secretInputs: form.fields.filter((f) => f.secret).map((f) => f.name),
-          project: config.project,
-          commit: form.commit,
-          doc: flow.doc,
-          inputs: 'inputs' in read ? read.inputs : {},
-          ...(form.inventory ? { inventory: form.inventory } : {}),
-          ...(form.eeImage ? { image: form.eeImage } : {}),
-          credentials: config.credentials,
-          ...(form.limit ? { limit: form.limit } : {}),
-          ...(groups ? { groups: true } : {}),
-        });
+        const inputs = 'inputs' in read ? read.inputs : {};
+        // Where it is read, and what was typed: an answer kept for both is the answer (AFS-402).
+        const ask = {
+          place: [
+            config.id,
+            config.project,
+            form.commit,
+            config.flowFile,
+            form.inventory ?? '',
+            form.eeImage ?? '',
+            [...config.credentials].sort(),
+            // Where its runs go is where it is read: other targets, another reader.
+            config.targets ?? null,
+            config.lastResort ?? null,
+          ],
+          typed: [inputs, form.limit ?? ''],
+          groups: !!groups,
+        };
+        if (fresh) kept.forget(ask.place);
+        const had = 'error' in read ? {} : kept.get(ask);
+        let answer: InventoryAnswer;
+        let readAt: number | undefined;
+        if ('answer' in had) {
+          answer = had.answer;
+          readAt = had.at;
+        } else {
+          // The groups are kept, the typed targets are new: only those are read.
+          const groupsKept = groups ? had.groups : undefined;
+          const read1 = await inventory({
+            config: config.id,
+            secretInputs: form.fields.filter((f) => f.secret).map((f) => f.name),
+            project: config.project,
+            commit: form.commit,
+            doc: flow.doc,
+            inputs,
+            ...(form.inventory ? { inventory: form.inventory } : {}),
+            ...(form.eeImage ? { image: form.eeImage } : {}),
+            credentials: config.credentials,
+            ...(form.limit ? { limit: form.limit } : {}),
+            ...(groups && !groupsKept ? { groups: true } : {}),
+          });
+          if (!('error' in read)) kept.put(ask, read1);
+          answer = { ...read1, ...groupsKept };
+        }
         const { facts: _facts, factsError: _why, ...rest } = answer;
         const replied: FactsReply = {
           ...('error' in read ? { ...rest, factsError: read.error, field: read.field } : answer),
           ...(form.inventory ? { inventory: form.inventory } : {}),
           commit: form.commit,
+          ...(readAt !== undefined ? { readAt: new Date(readAt).toISOString() } : {}),
         };
         return replied;
       },
@@ -684,6 +808,24 @@ export function registerLaunch(
       if ('status' in asked) {
         const { status, ...refusal } = asked;
         return reply.code(status).send(refusal);
+      }
+      // AFS-401 (ADR-0042 §6): who may not change the flow launches within its launch form.
+      const launchForm = await getAction(deps.db, config.id);
+      if (launchForm?.enabled) {
+        const project = await getProject(deps.db, config.project);
+        const access = await accessOf(deps.db, request);
+        const full =
+          !!project &&
+          (access?.admin === true ||
+            atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
+        const at = full
+          ? undefined
+          : await prepareLaunch(deps, config, { ...asked, inputs: {} }, false);
+        if (at?.form) {
+          const held = await heldToForm(deps, config, launchForm, at.form, asked.inputs);
+          if ('refused' in held) return reply.code(held.refused.status).send(held.refused.body);
+          asked.inputs = held.inputs;
+        }
       }
       const prepared = await prepareLaunch(deps, config, asked);
       if (!prepared.ok)

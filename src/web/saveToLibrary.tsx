@@ -25,6 +25,7 @@ export const saveToLibraryApi = {
       message?: string;
       replace?: boolean;
       link: boolean;
+      copy?: boolean;
     },
   ) =>
     apiCall<SavedToLibrary>('POST', `/drafts/${encodeURIComponent(draft)}/save-to-library`, body),
@@ -105,6 +106,8 @@ export function SaveToLibrary({
   const [message, setMessage] = useState('');
   const [typedMessage, setTypedMessage] = useState(false);
   const [link, setLink] = useState(true);
+  // AFS-394: the roles and files the steps run go with it, where the library lacks them.
+  const [copy, setCopy] = useState(false);
   const [preview, setPreview] = useState<Planned>();
   const [refused, setRefused] = useState<string>();
   const [taken, setTaken] = useState(false);
@@ -173,11 +176,16 @@ export function SaveToLibrary({
         ...(message.trim() ? { message: message.trim() } : {}),
         ...(replace ? { replace: true } : {}),
         link,
+        ...(copy && preview.copy ? { copy: true } : {}),
       });
       onDone(
         <>
           Saved {preview.name} to {done.library.project} as version {done.library.version} (commit{' '}
-          <code>{done.library.commit.slice(0, 12)}</code>).{' '}
+          <code>{done.library.commit.slice(0, 12)}</code>)
+          {done.library.copied
+            ? `, with ${done.library.copied} file${done.library.copied === 1 ? '' : 's'} its steps run`
+            : ''}
+          .{' '}
           {done.linked
             ? "The step here is now the library's copy: save the draft to keep it (Ctrl+Z takes it back)."
             : done.notLinked
@@ -309,9 +317,24 @@ export function SaveToLibrary({
                     {missing.map((n) => (
                       <p key={`${n.step}:${n.path}`}>
                         Needs: <strong>{n.title}</strong> runs <code>{n.path}</code>, which{' '}
-                        {libraryName} does not have. That step will be a draft there.
+                        {libraryName} does not have.{' '}
+                        {copy && n.files
+                          ? `Copied there (${n.files} file${n.files === 1 ? '' : 's'}).`
+                          : 'That step will be a draft there.'}
                       </p>
                     ))}
+                    {preview.copy ? (
+                      <label className="lib-check">
+                        <input
+                          type="checkbox"
+                          checked={copy}
+                          onChange={(e) => setCopy(e.target.checked)}
+                        />{' '}
+                        Copy what the steps run to {libraryName} ({preview.copy.files} file
+                        {preview.copy.files === 1 ? '' : 's'}, as of the commit this draft started
+                        from)
+                      </label>
+                    ) : null}
                   </div>
                 )}
                 {preview.reads.length > 0 && (

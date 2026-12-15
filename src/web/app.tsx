@@ -867,6 +867,9 @@ function Side({
     },
     { id: 'sign-out', label: 'Sign out', onSelect: onSignOut },
   ];
+  // AFS-397: with one workspace and no right to add another, there is nothing to switch to: the
+  // name stands as a heading. An administrator keeps the menu: it leads to All workspaces.
+  const oneWorkspace = list.length === 1 && !me.admin;
   const switcherWords = current
     ? {
         label: `Workspace: ${current.name}, change`,
@@ -913,7 +916,19 @@ function Side({
         </nav>
         {!actionOnly && (
           <nav aria-label="Build" className="rail-nav rail-group">
-            {current && switcherWords && (
+            {current && oneWorkspace && (
+              <span
+                className="rail-item rail-static"
+                role="img"
+                aria-label={`Workspace: ${current.name}`}
+                title={`Workspace: ${current.name}`}
+              >
+                <span className="menu-mark" aria-hidden="true">
+                  {initials(current.name)}
+                </span>
+              </span>
+            )}
+            {current && switcherWords && !oneWorkspace && (
               <PopMenu
                 place="beside"
                 className="rail-item"
@@ -1046,7 +1061,19 @@ function Side({
             <span className="side-label" aria-hidden="true">
               Build
             </span>
-            {current && switcherWords ? (
+            {current && oneWorkspace ? (
+              <div className="switcher switcher-static" title={`Workspace: ${current.name}`}>
+                <span className="menu-mark" aria-hidden="true">
+                  {initials(current.name)}
+                </span>
+                <span className="menu-words">
+                  <span className="menu-name">{current.name}</span>
+                  <span className="menu-sub">
+                    {current.projects} {current.projects === 1 ? 'project' : 'projects'}
+                  </span>
+                </span>
+              </div>
+            ) : current && switcherWords ? (
               <PopMenu
                 place="below"
                 className="switcher"

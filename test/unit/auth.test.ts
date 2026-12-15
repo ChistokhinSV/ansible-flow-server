@@ -41,6 +41,7 @@ import {
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { listWorkspaces } from '../../src/server/projects/store';
 import { emptyPeople } from './helpers/clean';
 
 const PASSWORD = 'correct horse battery staple';
@@ -322,8 +323,17 @@ for (const [name, config] of databases) {
       ).rejects.toThrow(/at least 12/);
       expect(await listUsers(db())).toEqual([]);
 
+      // AFS-397: a refused setup leaves no workspace behind. The shared PostgreSQL database may
+      // hold workspaces of other tests, so the list is compared with what it was.
+      const keys = async () => (await listWorkspaces(db())).map((w) => w.key).sort();
+      const before = await keys();
+      await expect(createFirstAdmin(db(), 'wrong-code', input)).rejects.toThrow(/setup code/);
+      expect(await keys()).toEqual(before);
       const admin = await createFirstAdmin(db(), code as string, input);
       expect(admin).toMatchObject({ login: 'dana', admin: true });
+      // AFS-397: the server starts with one workspace, so the first page is not an empty list.
+      // Nothing is added to a server that has one.
+      expect(await keys()).toEqual(before.length ? before : ['default']);
       // Once there is a user: no more setup, and no new code.
       expect(await setupNeeded(db())).toBe(false);
       expect(await setupCode(db())).toBeUndefined();

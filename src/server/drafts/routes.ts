@@ -16,6 +16,7 @@
 //                                                        that changes nothing, nobody else in it)
 //   POST /api/v1/drafts/:id/catalog                      the module catalog of the flow's image
 //   POST /api/v1/projects/:id/flows/catalog?path=        the same for a flow shown (AFS-118)
+
 import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import type { FlowCommand } from '@ansible-flow/core/flow/commands';
@@ -28,6 +29,7 @@ import type { SessionUser } from '../auth/sessions';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import { FlowError, snapshotOf } from '../projects/flows';
+import { GitError } from '../projects/git';
 import type { RepoRoles } from '../projects/roles';
 import { getProject } from '../projects/store';
 import type { CatalogState } from '../runs/catalogs';
@@ -583,6 +585,33 @@ export function registerDrafts(
             conflicts: e.conflicts ?? [],
             ...(e.revision !== undefined ? { revision: e.revision } : {}),
           };
+        return failed(reply, e);
+      }
+    },
+  );
+
+  /**
+   * AFS-403: the draft as a commit kept for a check run (a dev bundle the server made itself):
+   * the pages launch it as a dev run, so the flow is checked before it is saved. What the others
+   * are typing is taken first, as for a save. Nothing reaches the branch.
+   */
+  app.post<{ Params: { id: string }; Body?: { tab?: string } }>(
+    '/api/v1/drafts/:id/dev-bundle',
+    {
+      schema: {
+        ...ID,
+        body: { type: 'object', additionalProperties: false, properties: { tab: TAB } },
+      },
+    },
+    async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      await flushPages(request.params.id, me, request.body?.tab);
+      try {
+        return reply.code(201).send(await drafts.asCommit(request.params.id, editorOf(me)));
+      } catch (e) {
+        if (e instanceof GitError)
+          return reply.code(422).send({ error: 'refused', message: e.message });
         return failed(reply, e);
       }
     },

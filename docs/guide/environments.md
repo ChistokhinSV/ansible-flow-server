@@ -65,6 +65,12 @@ A launch configuration checks the collections required by its flow's steps (and 
   (version 3) download with its locked collection versions, Python packages and CAs for AWX or Red
   Hat Ansible Automation Platform.
 
+- **Use from VS Code**: Ansible Flow Designer, connected to the server, lists the workspace's
+  environments. Each says whether another machine can pull its image: a registered image by its
+  name, a built one only when it is pushed to a registry. The designer can also fill its module
+  pickers and checks from the plugin docs the server reads from the image, without pulling it;
+  the first reading of a large image takes a few minutes.
+
 Environments used by a launch configuration (or set as the server default) cannot be deleted until
 detached. The [API reference](/docs/api) lists every `/api/v1/environments`, `/default-environment`
 and `/galaxy/search` call and who may make it.

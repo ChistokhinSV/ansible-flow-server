@@ -79,8 +79,11 @@ export const ACTIONS: Record<string, Action> = {
   // AFS-217: a playbook to a flow, a launch configuration and a check run, in one press.
   'POST /api/v1/projects/:id/first-check': { action: 'project.first-check', id: at() },
   'POST /api/v1/drafts/:id/save': { action: 'draft.save', id: at() },
+  // AFS-403: the draft kept as a commit for a check run: nothing saved, but a commit is made.
+  'POST /api/v1/drafts/:id/dev-bundle': { action: 'draft.check', id: at() },
   // AFS-202: a preview changes nothing: the route records its own entry when it saves.
   'POST /api/v1/drafts/:id/save-to-library': { action: 'library.save', id: at(), self: true },
+  'POST /api/v1/library/save': { action: 'library.save', id: 'none', self: true },
   'DELETE /api/v1/drafts/:id': { action: 'draft.discard', id: at() },
   'POST /api/v1/projects/:id/drafts/restore': { action: 'draft.restore', id: 'reply' },
   'POST /api/v1/drafts/:id/start-from': { action: 'draft.start', id: at() },
@@ -247,6 +250,7 @@ export const READS = new Set([
   'POST /api/v1/drafts/:id/undo',
   'POST /api/v1/drafts/:id/redo',
   'POST /api/v1/drafts/:id/tidy',
+  'POST /api/v1/drafts/:id/expand-role',
   'POST /api/v1/drafts/:id/here',
   'POST /api/v1/drafts/:id/flushed',
   // AFS-186: leaving drops only a draft that changes nothing (no edit is lost).
@@ -364,9 +368,11 @@ async function nameOf(
       return (
         (await one(
           db
-            .selectFrom('launch_action')
-            .select('title as n')
-            .where('config_id', '=', id)
+            .selectFrom('launch_config')
+            .select('form_title as n')
+            .where('id', '=', id)
+            .where('form_title', 'is not', null)
+            .$narrowType<{ n: string }>()
             .executeTakeFirst(),
         )) ?? nameOf(db, 'launch-config', id)
       );
@@ -531,33 +537,35 @@ async function actionGrantsOf(
   of: { type: 'user' | 'group'; id: string } | { config: string },
 ): Promise<EndedActionGrant[]> {
   let query = db
-    .selectFrom('action_grant')
-    .innerJoin('launch_action', 'launch_action.config_id', 'action_grant.config_id')
+    .selectFrom('launch_grant')
+    .innerJoin('launch_config', 'launch_config.id', 'launch_grant.config_id')
     .leftJoin('user_account', (j) =>
       j
-        .onRef('user_account.id', '=', 'action_grant.principal_id')
-        .on('action_grant.principal_type', '=', 'user'),
+        .onRef('user_account.id', '=', 'launch_grant.principal_id')
+        .on('launch_grant.principal_type', '=', 'user'),
     )
     .leftJoin('user_group', (j) =>
       j
-        .onRef('user_group.id', '=', 'action_grant.principal_id')
-        .on('action_grant.principal_type', '=', 'group'),
+        .onRef('user_group.id', '=', 'launch_grant.principal_id')
+        .on('launch_grant.principal_type', '=', 'group'),
     )
     .select([
-      'action_grant.config_id',
-      'action_grant.principal_type',
-      'launch_action.title',
+      'launch_grant.config_id',
+      'launch_grant.principal_type',
+      'launch_config.form_title as title',
       'user_account.login',
       'user_account.name as person',
       'user_group.name as group_name',
     ])
-    .orderBy('action_grant.created_at');
+    .where('launch_config.form_title', 'is not', null)
+    .$narrowType<{ title: string }>()
+    .orderBy('launch_grant.created_at');
   query =
     'config' in of
-      ? query.where('action_grant.config_id', '=', of.config)
+      ? query.where('launch_grant.config_id', '=', of.config)
       : query
-          .where('action_grant.principal_type', '=', of.type)
-          .where('action_grant.principal_id', '=', of.id);
+          .where('launch_grant.principal_type', '=', of.type)
+          .where('launch_grant.principal_id', '=', of.id);
   const rows = await query.execute().catch(() => []);
   return rows.map((r) => ({
     config: r.config_id,
@@ -724,12 +732,12 @@ export function registerAudit(app: FastifyInstance, deps: AuditDeps): void {
     // AFS-206: a configuration that is an action ends the action and who may run it with it.
     if (spec.action === 'launch-config.delete' || spec.action === 'action.remove') {
       const action = await db
-        .selectFrom('launch_action')
-        .select('title')
-        .where('config_id', '=', id)
+        .selectFrom('launch_config')
+        .select('form_title as title')
+        .where('id', '=', id)
         .executeTakeFirst()
         .catch(() => undefined);
-      if (action) {
+      if (action?.title != null) {
         request.auditAction = { config: id, title: action.title };
         request.auditActionGrants = await actionGrantsOf(db, { config: id });
       }

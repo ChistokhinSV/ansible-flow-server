@@ -7,6 +7,8 @@
   view for who sees the flow's runs and who started the run, not every runner of the action)
 - Amended by AFS-206 (2026-11-23): who rw may give an action to; action grants in the access
   tables; ending grants in the audit log (see "Amendment" below)
+- Superseded in part by ADR-0042 (AFS-401): the action's settings are the launch form of its
+  launch configuration (no `launch_action` table, no settings page of its own)
 
 ## Context
 

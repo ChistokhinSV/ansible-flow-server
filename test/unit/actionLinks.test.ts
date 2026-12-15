@@ -377,7 +377,7 @@ describe('links to actions on SQLite', () => {
     run = ran.body.id as string;
     expect(
       await db()
-        .selectFrom('action_reply')
+        .selectFrom('launch_reply')
         .select(['system', 'object'])
         .where('run_id', '=', run)
         .execute(),

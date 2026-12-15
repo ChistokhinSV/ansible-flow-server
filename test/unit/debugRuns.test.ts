@@ -302,6 +302,25 @@ describe('the API', () => {
     expect((await post('wes', at, { op: 'scopes', host: 'localhost' })).statusCode).toBe(410);
   });
 
+  it('AFS-391: a list index in an inspect path reaches the engine as a number, a key as text', async () => {
+    await clear();
+    const run = await going('wes');
+    const answer: InspectAnswer = { host: 'fw-01', value: 1, type: 'int', ms: 1 };
+    driving.set(run.id, { paused: true, sent: [], answer, asked: [] });
+    const path = ['bond_cabling', 0, '0', 'tor'];
+    const r = await post('wes', `/api/v1/runs/${run.id}/inspect`, {
+      op: 'vars',
+      host: 'fw-01',
+      scope: 'host',
+      path,
+    });
+    expect(r.statusCode).toBe(200);
+    const asked = driving.get(run.id)?.asked[0] as { path?: unknown[] } | undefined;
+    expect(asked?.path).toStrictEqual(path);
+    driving.delete(run.id);
+    await queue.finish(run.id, run.token, 'succeeded');
+  });
+
   it('inspect refuses a run that is not a debug run', async () => {
     await clear();
     const plain = (await launch('wes', { step: { every: true } })).json();

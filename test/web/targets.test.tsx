@@ -210,6 +210,72 @@ const TARGETS: RunTarget[] = [
   { worker: 'server', name: 'server', lastResort: true, when: ['offline'], waitMinutes: 5 },
 ];
 
+// AFS-399: most installs need one choice, so the chain is folded until there is one.
+describe('worker failover', () => {
+  const fold = () => document.querySelector('details.tg-failover') as HTMLDetailsElement;
+
+  it('a new configuration shows one "Runs on" choice with the chain folded', () => {
+    render(<Editor first={[{ worker: 'w1', workerName: 'fw-01' }]} onSent={() => {}} />);
+    expect(screen.getByRole('group', { name: 'Runs on' })).toBeTruthy();
+    expect(fold().open).toBe(false);
+    expect(fold().querySelector('summary')?.textContent).toBe(
+      "Worker failover no fallbacks, then the server's last resort",
+    );
+    // The main target is outside the fold; Add fallback and the last resort are inside it.
+    expect(fold().querySelector('[data-target="0"]')).toBeNull();
+    expect(within(fold()).getByRole('button', { name: '+ Add fallback' })).toBeTruthy();
+    expect(within(fold()).getByText('Last resort')).toBeTruthy();
+  });
+
+  it('an existing chain, or no last resort, shows open', () => {
+    render(
+      <Editor
+        first={[
+          { worker: 'w1', workerName: 'fw-01' },
+          { tags: ['site-a'], when: ['offline'], waitMinutes: 5 },
+        ]}
+        onSent={() => {}}
+      />,
+    );
+    expect(fold().open).toBe(true);
+    expect(fold().querySelector('[data-target="1"]')).toBeTruthy();
+    expect(fold().querySelector('summary')?.textContent).toContain('1 fallback');
+  });
+
+  it('with no target there is no fold, only the choice of one', () => {
+    render(<Editor onSent={() => {}} />);
+    expect(fold()).toBeNull();
+    expect(screen.getByRole('button', { name: '+ Choose a main target' })).toBeTruthy();
+  });
+
+  it('warns when the environment is only on the server and another worker is to run it', () => {
+    const { rerender } = render(
+      <TargetsEditor
+        drafts={draftsOf([{ worker: 'w1', workerName: 'fw-01' }])}
+        noLastResort={false}
+        choices={CHOICES}
+        workspace="network"
+        serverOnly="network-ee"
+        onChange={() => {}}
+      />,
+    );
+    expect(document.querySelector('[data-server-only]')?.textContent).toContain(
+      'network-ee is built on the server and pushed to no registry',
+    );
+    // An environment a worker can pull says nothing.
+    rerender(
+      <TargetsEditor
+        drafts={draftsOf([{ worker: 'w1', workerName: 'fw-01' }])}
+        noLastResort={false}
+        choices={CHOICES}
+        workspace="network"
+        onChange={() => {}}
+      />,
+    );
+    expect(document.querySelector('[data-server-only]')).toBeNull();
+  });
+});
+
 describe('a run’s page', () => {
   it('says its targets with the one reached, its moves and the worker it ran on', () => {
     render(

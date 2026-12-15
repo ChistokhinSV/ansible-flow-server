@@ -412,7 +412,9 @@ function HostPicker({
   );
 }
 
-function ActionInput({
+/** One field of a launch form: its label and help, choices, or the host picker (AFS-401: the
+ * Launch tab's too). */
+export function ActionInput({
   field,
   value,
   onChange,
@@ -576,7 +578,7 @@ export function ActionPage({ id }: { id: string }) {
 }
 
 /** AFS-176: the host names a host list offers: its group's hosts when the action narrows it. */
-function picksFor(
+export function picksFor(
   field: ActionField,
   hosts: { loading?: boolean; data?: ActionHosts | undefined },
 ): Picks | 'reading' {
@@ -1055,9 +1057,12 @@ export function ConfigActionSection({
   workspace,
   onChange,
   values,
+  heading = 'Settings',
 }: {
   config: string;
   name: string;
+  /** AFS-401: what the section is called where it is one of several (a configuration's Settings). */
+  heading?: string;
   /** The flow's inputs (the launch form's fields). */
   inputs: FlowInput[];
   /** AFS-176: the workspace's key, for its NetBox and Zabbix credentials. */
@@ -1201,7 +1206,7 @@ export function ConfigActionSection({
     <>
       <section className="panel" aria-labelledby={`${id}-action`}>
         <div className="panel-head">
-          <h2 id={`${id}-action`}>Settings</h2>
+          <h2 id={`${id}-action`}>{heading}</h2>
           {manage && !editing && (
             <button type="button" onClick={() => start(action)}>
               {action ? 'Change the action' : 'Make it an action'}
@@ -1211,6 +1216,12 @@ export function ConfigActionSection({
         {saved && (
           <p className="notice ok" role="status">
             {saved}
+          </p>
+        )}
+        {!action && !editing && (
+          <p className="muted" data-no-launch-form>
+            Not an action. With a launch form it is one: the people you choose run it from a short
+            form with the values you pick, without seeing the flow.
           </p>
         )}
         {action && !editing && (
@@ -1813,8 +1824,8 @@ export function WorkspaceActions({ workspace }: { workspace: string }) {
     <>
       <h3>Actions</h3>
       <p className="muted small">
-        Grants are managed on each action's page; flow operators and administrators can run every
-        action.
+        Who may run an action is set in its launch configuration's Settings, under Launch form; flow
+        operators and administrators can run every action.
       </p>
       <Loading state={actions} />
       {actions.data?.length === 0 && <p className="muted">No action in this workspace yet.</p>}

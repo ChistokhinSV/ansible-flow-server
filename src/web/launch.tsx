@@ -6,12 +6,22 @@
 // address; the launch form comes first, and what is rarely typed is folded away.
 
 import { inputText, readFields, realRunLines } from '@ansible-flow/core/run/launch';
-import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { errorsLead, type FlowError } from '../server/flowErrors';
 import type { FactsReply } from '../server/launch/facts';
 import { type CredentialKind, KIND_NAME as KIND_LABEL } from '../server/secrets/kinds';
 import { atLeast, flowLevel, useProjectAccess } from './access';
-import { ConfigActionLine } from './actionEdit';
+import { LaunchFormSection } from './actionEdit';
+import { ActionInput, picksFor } from './actions';
 import {
   ApiError,
   api,
@@ -361,6 +371,10 @@ function Crumbs({
 
 /** One input of the flow, as text, the way its type is typed. */
 /** The names of a comma-separated list as typed; a JSON list is not split here. */
+/** AFS-402: a time of today as the person's clock shows it. */
+const clock = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
 export const listNames = (typed: string): string[] =>
   typed.trimStart().startsWith('[')
     ? []
@@ -422,6 +436,10 @@ function InputField({
   counts,
   warning,
   origin,
+  onForget,
+  onStore,
+  readAt,
+  onReread,
 }: {
   field: LaunchField;
   value: string;
@@ -440,6 +458,16 @@ function InputField({
   groups?: string[] | 'reading';
   /** AFS-261: why there are no groups to offer, when reading them failed. */
   groupsWhy?: string;
+  /**
+   * AFS-400: the person may change the configuration: a secret input says it can be stored, and
+   * one that is stored can be forgotten.
+   */
+  onForget?: () => void;
+  /** AFS-400: stores what is typed in this secret input with the configuration. */
+  onStore?: () => void;
+  /** AFS-402: when the inventory said this (an answer kept), and how to have it read again. */
+  readAt?: string;
+  onReread?: () => void;
 }) {
   const listId = useId();
   const known = field.targets && Array.isArray(groups) ? groups : [];
@@ -468,7 +496,13 @@ function InputField({
         ? 'Comma-separated, or a JSON list.'
         : 'The hosts or groups the flow starts on: comma-separated, or a JSON list.'
       : '',
-    field.secret ? 'Secret: typed hidden, never kept.' : '',
+    field.secret
+      ? field.stored
+        ? 'Secret: a value is stored with this launch configuration, so launches, schedules and actions need not give it. What you type here is for this run only.'
+        : onForget
+          ? 'Secret: typed hidden. Store this value keeps it with the launch configuration, never to be shown again.'
+          : 'Secret: typed hidden, never kept.'
+      : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -513,9 +547,33 @@ function InputField({
               spellCheck={false}
               value={value}
               onChange={(e) => onChange(e.target.value)}
-              required={field.required}
+              required={field.required && !field.stored}
+              {...(field.stored ? { placeholder: 'stored' } : {})}
               {...(suggest.length ? { list: listId } : {})}
             />
+            {field.secret && onStore && (
+              <span className="stored-input">
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={onStore}
+                  disabled={value === ''}
+                  data-store={field.name}
+                >
+                  {field.stored ? 'Replace the stored value' : 'Store this value'}
+                </button>
+                {field.stored && onForget && (
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={onForget}
+                    data-forget={field.name}
+                  >
+                    Forget the stored value
+                  </button>
+                )}
+              </span>
+            )}
             {suggest.length > 0 && <Suggestions id={listId} values={suggest} />}
             {/* AFS-138: the groups come a moment after the form: their row keeps its height from
                 the start, so Launch does not move under the pointer. */}
@@ -554,6 +612,15 @@ function InputField({
                   </small>
                 ) : (
                   <small className="muted">No groups to pick from the inventory.</small>
+                )}
+                {/* AFS-402: the names are kept a while: a host added since is read on request. */}
+                {groups !== 'reading' && onReread && (
+                  <small className="muted" data-inventory-read>
+                    {readAt ? `Read at ${clock(readAt)}. ` : ''}
+                    <button type="button" className="link" onClick={onReread}>
+                      Read the inventory again
+                    </button>
+                  </small>
                 )}
               </div>
             )}
@@ -1143,7 +1210,7 @@ export function LaunchConfigPage({
     async () => (project.data ? (await api.branches(project.data.id)).branches : []),
     [project.data?.id],
   );
-  const [mode, setMode] = useState<'check' | 'real' | undefined>();
+  const [modeChosen, setMode] = useState<'check' | 'real' | undefined>();
   const [ref, setRef] = useState('');
   const [commit, setCommit] = useState('');
   const [limit, setLimit] = useState<string | undefined>();
@@ -1170,8 +1237,19 @@ export function LaunchConfigPage({
         : [],
     [stepped, stepFlow?.[0], stepFlow?.[1]],
   );
+  // AFS-403: a flow's draft kept for a check run (the editor's Check…): the form is the draft's,
+  // the run its commit's, in check mode only. Nothing of it is on the branch.
+  const draftRun = useMemo(() => {
+    const q = new URLSearchParams(window.location.search);
+    const dev = q.get('draft') ?? '';
+    const commit = q.get('commit') ?? '';
+    return /^[A-Za-z0-9-]{1,64}$/.test(dev) && /^[0-9a-f]{7,40}$/.test(commit)
+      ? { dev, commit }
+      : undefined;
+  }, []);
+  const mode = draftRun ? ('check' as const) : modeChosen;
   /** The commit and branch the form was read at: what the inputs are of. */
-  const [at, setAt] = useState({ ref: '', commit: '' });
+  const [at, setAt] = useState({ ref: '', commit: draftRun?.commit ?? '' });
   // AFS-152: asked for once the configuration is there, so one not there is asked for once.
   const form = useLoad(
     async () =>
@@ -1185,6 +1263,16 @@ export function LaunchConfigPage({
     [id, mode, at.ref, at.commit, !!config.data],
   );
   const [texts, setTexts] = useState<Record<string, string>>({});
+  // AFS-401: every input shown beside the launch form's; host lists typed as a pattern.
+  const [allInputs, setAllInputs] = useState(false);
+  const [typedHosts, setTypedHosts] = useState<ReadonlySet<string>>(new Set());
+  // The inventory's names for the host pickers; none (the fields are typed) when they cannot be
+  // read, or for who may not launch.
+  const needsNames = !!form.data?.fields.some((f) => f.type === 'host_list');
+  const hostNames = useLoad(
+    async () => (needsNames ? api.configHosts(id).catch(() => undefined) : undefined),
+    [id, needsNames],
+  );
   /** AFS-150: the inputs typed into (not a text the form changed by itself, on a new mode). */
   const [typed, setTyped] = useState<ReadonlySet<string>>(new Set());
   // A newly read form starts from its own texts; what was typed into a field of the same name
@@ -1192,7 +1280,12 @@ export function LaunchConfigPage({
   useEffect(() => {
     const fields = form.data?.fields;
     if (!fields) return;
-    setTexts((typed) => Object.fromEntries(fields.map((f) => [f.name, typed[f.name] ?? f.text])));
+    // AFS-401: an input the launch form asks starts as the form has it (a host list empty, or
+    // with the form's own hosts), not with the configuration's value.
+    const asked = new Map((form.data?.launchForm?.fields ?? []).map((a) => [a.name, a.text]));
+    setTexts((typed) =>
+      Object.fromEntries(fields.map((f) => [f.name, typed[f.name] ?? asked.get(f.name) ?? f.text])),
+    );
   }, [form.data]);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [error, setError] = useState<string>();
@@ -1226,6 +1319,16 @@ export function LaunchConfigPage({
   const [groups, setGroups] = useState<string[] | 'reading'>();
   /** AFS-261: why the inventory's groups could not be read, said where they would be. */
   const [groupsWhy, setGroupsWhy] = useState<string>();
+  /** AFS-402: when the kept answer was read; Read again asks for a new one. */
+  const [inventoryReadAt, setInventoryReadAt] = useState<string>();
+  const rereading = useRef(false);
+  const rereadInventory = () => {
+    rereading.current = true;
+    setGroups(undefined);
+    setGroupsWhy(undefined);
+    setGroupCounts(undefined);
+    setLive(undefined);
+  };
   const [groupCounts, setGroupCounts] = useState<Record<string, { count: number }>>();
   /**
    * AFS-147: what the inventory says of the targets and the limit as typed now (read again a moment
@@ -1259,6 +1362,8 @@ export function LaunchConfigPage({
     )
       return;
     setGroups('reading');
+    const fresh = rereading.current;
+    rereading.current = false;
     const start = Object.fromEntries(
       formFields.filter((f) => !f.secret).map((f) => [f.name, f.text]),
     );
@@ -1267,9 +1372,11 @@ export function LaunchConfigPage({
         ...(mode ? { mode } : {}),
         inputs: start,
         groups: true,
+        ...(fresh ? { fresh: true } : {}),
       } as LaunchRequest)
       .then(
         (r) => {
+          setInventoryReadAt(r.readAt);
           setGroups(r.groups ?? []);
           setGroupsWhy(r.groupsError);
           if (r.groupHosts) setGroupCounts(r.groupHosts);
@@ -1396,14 +1503,34 @@ export function LaunchConfigPage({
   const mayManage = atLeast(level, 'rw');
   // AFS-179: a debug run shows the hosts' variables: rw, or operator where the workspace allows.
   const mayDebug = mayManage || (atLeast(level, 'operator') && !!access?.operatorsDebug);
+  // AFS-401 (ADR-0042 §5): the launch form's fields first; the rest behind "All inputs", for
+  // who may change the flow. Who may not is held to the form (the server checks it too).
+  const launchForm = form.data?.launchForm;
+  const asked = launchForm?.fields ?? [];
+  const rest = fields.filter((f) => !asked.some((a) => a.name === f.name));
   const request = () => ({
     ...(mode ? { mode } : {}),
-    ...(ref.trim() ? { ref: ref.trim() } : {}),
-    ...(commit.trim() ? { commit: commit.trim() } : {}),
+    // AFS-403: a draft's run names its kept commit by its id, and no branch or commit.
+    ...(draftRun
+      ? { dev: draftRun.dev }
+      : {
+          ...(ref.trim() ? { ref: ref.trim() } : {}),
+          ...(commit.trim() ? { commit: commit.trim() } : {}),
+        }),
     ...(limit !== undefined ? { limit: limit.trim() } : {}),
-    inputs: Object.fromEntries(
-      Object.entries(texts).filter(([name]) => fields.some((f) => f.name === name)),
-    ),
+    inputs: {
+      ...Object.fromEntries(
+        Object.entries(texts).filter(
+          ([name]) =>
+            fields.some((f) => f.name === name) &&
+            // A value kept from a run ("Change and run") of an input the form does not ask.
+            !(launchForm?.limited && !asked.some((a) => a.name === name)),
+        ),
+      ),
+      // What an asked field shows is what runs: a host list starts with the form's own value,
+      // not the configuration's.
+      ...Object.fromEntries(asked.map((a) => [a.name, texts[a.name] ?? a.text])),
+    },
   });
   const formErrors =
     form.failure instanceof ApiError
@@ -1426,11 +1553,22 @@ export function LaunchConfigPage({
   const isShown = (field: string) =>
     ['ref', 'commit', 'limit', 'mode'].includes(field) || fields.some((f) => f.name === field);
   const problemOf = (field: string) => problems.find((p) => p.field === field)?.message;
+  const known = hostNames.data
+    ? new Set([...hostNames.data.hosts, ...hostNames.data.groups])
+    : undefined;
+  const pickable = (value: string) =>
+    !!known?.size && !hostNames.data?.dynamic && listNames(value).every((n) => known.has(n));
   // AFS-140: a problem goes once the field it is about is changed.
   const settle = (field: string) =>
     setProblems((before) =>
       before.some((p) => p.field === field) ? before.filter((p) => p.field !== field) : before,
     );
+  /** A field's value changed: kept, marked as typed, and its problem is no longer said. */
+  const change = (name: string, text: string) => {
+    setTexts((t) => ({ ...t, [name]: text }));
+    setTyped((names) => (names.has(name) ? names : new Set([...names, name])));
+    settle(name);
+  };
   const start = (what: 'check' | 'launch' | 'debug' | 'save') => {
     setBusy(what);
     setProblems([]);
@@ -1596,8 +1734,46 @@ export function LaunchConfigPage({
         (names) => new Set([...names].filter((n) => fields.some((f) => f.name === n && f.secret))),
       );
       setSaved(
-        `Start values kept: ${Object.keys(changed.inputs).join(', ') || 'none'}. Secret inputs are never kept.`,
+        `Start values kept: ${Object.keys(changed.inputs).join(', ') || 'none'}. Secret inputs are stored one by one, with Store this value.`,
       );
+    } catch (e) {
+      refused(e);
+    } finally {
+      setBusy(undefined);
+    }
+  };
+  /** AFS-400: what is typed in a secret input is stored, write-only, with the configuration. */
+  const store = async (name: string) => {
+    const value = texts[name] ?? '';
+    if (!value) return;
+    start('save');
+    try {
+      await api.changeLaunchConfig(c.id, { storedInputs: { [name]: value } });
+      // What was stored is not kept on the page either.
+      setTexts((t) => Object.fromEntries(Object.entries(t).filter(([n]) => n !== name)));
+      setTyped((names) => new Set([...names].filter((n) => n !== name)));
+      form.reload();
+      setSaved(`${name} is stored, never to be shown again. Launches use it unless one is typed.`);
+    } catch (e) {
+      refused(e);
+    } finally {
+      setBusy(undefined);
+    }
+  };
+  /** AFS-400: the stored value of a secret input is forgotten: launches ask for it again. */
+  const forget = async (name: string) => {
+    if (
+      !(await ask(
+        `Forget the stored value of ${name}? Launches, schedules and actions will need it given.`,
+        { yes: 'Forget', danger: true },
+      ))
+    )
+      return;
+    start('save');
+    try {
+      await api.changeLaunchConfig(c.id, { storedInputs: { [name]: null } });
+      form.reload();
+      setSaved(`The stored value of ${name} is forgotten.`);
     } catch (e) {
       refused(e);
     } finally {
@@ -1719,8 +1895,8 @@ export function LaunchConfigPage({
                 }}
               />
             </section>
-            {/* AFS-201: the configuration as an action: its settings are on the action's page. */}
-            <ConfigActionLine config={c.id} />
+            {/* AFS-401: the configuration as an action: its launch form, with its other settings. */}
+            <LaunchFormSection config={c.id} />
             <DeleteConfig config={c} to={base(workspace, key)} />
           </>
         ) : (
@@ -1729,7 +1905,7 @@ export function LaunchConfigPage({
               <SettingsFacts config={c} project={project.data} workspace={workspace} />
               <p className="muted">Changing them needs read and write on this flow.</p>
             </section>
-            <ConfigActionLine config={c.id} />
+            <LaunchFormSection config={c.id} />
           </>
         )
       ) : (
@@ -1758,6 +1934,13 @@ export function LaunchConfigPage({
                 aria-describedby={error ? 'launch-error' : undefined}
               >
                 {/* AFS-214: Change and run: filled from a run, and what differs. */}
+                {draftRun && (
+                  <p className="notice" role="status" data-draft-run>
+                    This runs the flow's <strong>draft</strong> as it was when you pressed Check,
+                    not what is saved: in check mode only, and nothing reaches the branch. Save the
+                    draft to run it for real.
+                  </p>
+                )}
                 {filledFrom && (
                   <p className="notice" role="status" data-filled-from>
                     {filledFrom}
@@ -1776,32 +1959,122 @@ export function LaunchConfigPage({
                 {fields.length === 0 && form.data && (
                   <p className="muted">The flow takes no inputs.</p>
                 )}
-                {fields.map((f) => (
-                  <InputField
-                    key={f.name}
-                    field={f}
-                    value={texts[f.name] ?? f.text}
-                    problem={problemOf(f.name)}
-                    onChange={(text) => {
-                      setTexts((t) => ({ ...t, [f.name]: text }));
-                      setTyped((names) =>
-                        names.has(f.name) ? names : new Set([...names, f.name]),
-                      );
-                      settle(f.name);
-                    }}
-                    groups={groups}
-                    {...(groupsWhy ? { groupsWhy } : {})}
-                    {...(form.data?.origins?.[f.name] ? { origin: form.data.origins[f.name] } : {})}
-                    {...(groupCounts ? { counts: groupCounts } : {})}
-                    {...(f.targets &&
-                    liveNow &&
-                    !problemOf(f.name) &&
-                    // said once: under the groups already
-                    !(groupsWhy && liveNow.factsError === groupsWhy)
-                      ? { warning: <TargetsWarning reply={liveNow} name={f.name} /> }
-                      : {})}
+                {/* AFS-401 (ADR-0042 §5): what the launch form asks, in its words, first. */}
+                {asked.map((a) => (
+                  <ActionInput
+                    key={a.name}
+                    field={a}
+                    value={texts[a.name] ?? a.text}
+                    {...(problemOf(a.name) ? { problem: problemOf(a.name) as string } : {})}
+                    onChange={(text) => change(a.name, text)}
+                    {...(a.hosts ? { hosts: picksFor(a, hostNames) } : {})}
                   />
                 ))}
+                {launchForm && rest.length > 0 && (
+                  <p className="muted small" data-launch-rest>
+                    {launchForm.limited ? (
+                      <>
+                        The other {rest.length === 1 ? 'input runs' : `${rest.length} inputs run`}{' '}
+                        with this configuration's values: changing them needs read and write on this
+                        flow.
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="link"
+                        aria-expanded={allInputs}
+                        onClick={() => setAllInputs(!allInputs)}
+                      >
+                        {allInputs
+                          ? 'Only what the launch form asks'
+                          : `All inputs (${rest.length} more)`}
+                      </button>
+                    )}
+                  </p>
+                )}
+                {(launchForm ? (launchForm.limited || !allInputs ? [] : rest) : fields).map((f) => {
+                  const classic = (
+                    <InputField
+                      key={f.name}
+                      field={f}
+                      value={texts[f.name] ?? f.text}
+                      problem={problemOf(f.name)}
+                      onChange={(text) => change(f.name, text)}
+                      groups={groups}
+                      {...(mayManage && f.secret
+                        ? {
+                            onForget: () => void forget(f.name),
+                            onStore: () => void store(f.name),
+                          }
+                        : {})}
+                      {...(f.targets && mayLaunch ? { onReread: rereadInventory } : {})}
+                      {...(inventoryReadAt ? { readAt: inventoryReadAt } : {})}
+                      {...(groupsWhy ? { groupsWhy } : {})}
+                      {...(form.data?.origins?.[f.name]
+                        ? { origin: form.data.origins[f.name] }
+                        : {})}
+                      {...(groupCounts ? { counts: groupCounts } : {})}
+                      {...(f.targets &&
+                      liveNow &&
+                      !problemOf(f.name) &&
+                      // said once: under the groups already
+                      !(groupsWhy && liveNow.factsError === groupsWhy)
+                        ? { warning: <TargetsWarning reply={liveNow} name={f.name} /> }
+                        : {})}
+                    />
+                  );
+                  // A host list is picked from the inventory when its names can be read and the
+                  // value is names of it; a pattern (edge:!sw-edge-01) is typed, as before.
+                  if (f.type !== 'host_list' || !pickable(texts[f.name] ?? f.text)) return classic;
+                  if (typedHosts.has(f.name))
+                    return (
+                      <Fragment key={f.name}>
+                        {classic}
+                        <p className="small">
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={() =>
+                              setTypedHosts((n) => new Set([...n].filter((x) => x !== f.name)))
+                            }
+                          >
+                            Pick {f.name} from the inventory
+                          </button>
+                        </p>
+                      </Fragment>
+                    );
+                  return (
+                    <Fragment key={f.name}>
+                      <ActionInput
+                        field={{
+                          name: f.name,
+                          label: f.name,
+                          ...(f.description ? { help: f.description } : {}),
+                          type: 'host_list',
+                          required: f.required,
+                          hosts: true,
+                          text: f.text,
+                        }}
+                        value={texts[f.name] ?? f.text}
+                        {...(problemOf(f.name) ? { problem: problemOf(f.name) as string } : {})}
+                        onChange={(text) => change(f.name, text)}
+                        hosts={picksFor(
+                          { name: f.name, label: f.name, required: f.required, text: '' },
+                          hostNames,
+                        )}
+                      />
+                      <p className="small">
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={() => setTypedHosts((n) => new Set([...n, f.name]))}
+                        >
+                          Type a pattern for {f.name} instead
+                        </button>
+                      </p>
+                    </Fragment>
+                  );
+                })}
                 {/* Rarely typed, so folded; AFS-138: above Mode and the buttons, so a limit is seen before
                   Launch. */}
                 <Fold
@@ -1831,7 +2104,7 @@ export function LaunchConfigPage({
                             settle('ref');
                           }}
                           onBlur={reread}
-                          disabled={!mayManage}
+                          disabled={!mayManage || !!draftRun}
                           spellCheck={false}
                         />
                       )}
@@ -1855,7 +2128,7 @@ export function LaunchConfigPage({
                             settle('commit');
                           }}
                           onBlur={reread}
-                          disabled={!mayManage}
+                          disabled={!mayManage || !!draftRun}
                           pattern={COMMIT_PATTERN}
                           title={COMMIT_TITLE}
                           spellCheck={false}
@@ -1904,6 +2177,7 @@ export function LaunchConfigPage({
                             name="mode"
                             value={m}
                             checked={chosen === m}
+                            disabled={!!draftRun && m === 'real'}
                             onChange={() => setMode(m)}
                           />
                           <span className="mode-option-text">
@@ -2295,6 +2569,12 @@ function ConfigForm({
   }, [spaceRequires]);
   // AFS-94: the image is asked for only when "an image by name" is what runs get.
   const [byImage, setByImage] = useState(!existing?.environment && !!existing?.eeImage);
+  // AFS-399: a definition built here and pushed to no registry has its image on the server only.
+  const chosenEnvironment = environments.data?.find((e) => e.id === input.environment);
+  const serverOnlyName =
+    chosenEnvironment?.kind === 'spec' && !chosenEnvironment.registry
+      ? chosenEnvironment.name
+      : undefined;
   // AFS-217: the first configuration of a flow starts as the project's newest one (inventory,
   // credentials, image), said in a line with Start empty.
   const sameAs = useSameAs(pid, input.flowFile || undefined, !existing);
@@ -2671,6 +2951,7 @@ function ConfigForm({
         noLastResort={noResort}
         choices={choices.data}
         workspace={workspace}
+        serverOnly={serverOnlyName}
         problem={at('targets') ?? at('lastResort')}
         onChange={(drafts, none) => {
           setSaved(false);
@@ -2792,8 +3073,8 @@ const FIELD_WORDS: Record<string, string> = {
   limit: 'Limit, above,',
   credentials: 'Credentials the run gets, above,',
   notify: 'Recipients, above,',
-  targets: 'Where runs go, above,',
-  lastResort: 'Where runs go, above,',
+  targets: 'Runs on, above,',
+  lastResort: 'Worker failover, above,',
 };
 
 /**

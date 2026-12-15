@@ -12,6 +12,7 @@ import {
 } from '@ansible-flow/core/run/launch';
 import type { FailureFilters, PointSpec } from '@ansible-flow/core/run/step';
 import type { Kysely } from 'kysely';
+import type { ActionField } from '../actions/types';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import type { FlowError } from '../flowErrors';
@@ -34,6 +35,12 @@ export interface LaunchRequest {
   /** The inputs as typed: text per input, read as the input's type. */
   inputs?: Record<string, string>;
   limit?: string;
+  /**
+   * AFS-396: a dev run only: the environment (its id) and the inventory (a path in the commit) it
+   * runs in, in place of the configuration's.
+   */
+  environment?: string;
+  inventory?: string;
 }
 
 export interface Problem {
@@ -108,7 +115,11 @@ export interface StepAsked {
 }
 
 /** AFS-305: a field, with the flow's own default (what an emptied value runs with). */
-export type FormField = LaunchField & { flowDefault?: string };
+export type FormField = LaunchField & {
+  flowDefault?: string;
+  /** AFS-400: a secret input whose value the configuration has stored: a launch need not give it. */
+  stored?: true;
+};
 
 export interface LaunchForm {
   commit: string;
@@ -129,6 +140,12 @@ export interface LaunchForm {
   steps?: string[];
   /** AFS-272: the flow's approvals, by title, with the approvers each names (none: the default). */
   approvals?: { title: string; approvers: string[] }[];
+  /**
+   * AFS-401 (ADR-0042 §5): the configuration's launch form, when it has one that is on: the
+   * inputs it asks, in its words. `limited`: this person may not change the flow, so only those
+   * may differ from the start values. Only on the form route's answer.
+   */
+  launchForm?: { fields: ActionField[]; limited: boolean };
 }
 
 export type Prepared =
@@ -156,7 +173,7 @@ export interface PrepareDeps {
    * AFS-330: with the queue, a launch no target of whose configuration has a registered worker
    * that may run the workspace is refused (ADR-0041 §2, "No match at launch").
    */
-  queue?: Pick<RunQueue, 'targetProblem'>;
+  queue?: Pick<RunQueue, 'targetProblem'> & Partial<Pick<RunQueue, 'storedInputs'>>;
   /**
    * AFS-45: with it, a real run of a configuration that needs passing scenarios is refused
    * unless the flow's scenarios at the commit passed in Ansible (ADR-0041 §5).
@@ -260,11 +277,24 @@ export async function prepareLaunch(
 
   // AFS-32: the environment's image now; the configuration's own image when it names none.
   let eeImage = config.eeImage;
-  if (config.environment) {
-    const env = await environmentImage(deps.db, config.environment);
+  const environment = request.environment ?? config.environment;
+  if (environment) {
+    const env = await environmentImage(deps.db, environment);
+    // AFS-396: one named at launch is of the project's workspace, as a configuration's must be.
+    if (request.environment && env.workspace !== project.workspace)
+      return fail('No such environment in this workspace', 'environment');
     if (!env.image) return fail(env.why ?? 'The environment has no image', 'environment');
     eeImage = env.image;
   }
+  const inventory = request.inventory?.trim() || config.inventory;
+  if (
+    inventory &&
+    (inventory.length > 500 ||
+      /[\n\r\0]/.test(inventory) ||
+      /(^|\/)\.\.(\/|$)/.test(inventory) ||
+      inventory.startsWith('/'))
+  )
+    return fail('An inventory is a path inside the repository', 'inventory');
   const fields: FormField[] = launchFields(flow.doc, config.inputs, mode === 'check', false);
   markTargets(flow.doc, fields);
   for (const field of fields) {
@@ -279,7 +309,7 @@ export async function prepareLaunch(
     flow: flowOf(flow.doc, config.flowFile),
     mode,
     fields,
-    ...(config.inventory ? { inventory: config.inventory } : {}),
+    ...(inventory ? { inventory } : {}),
     ...(eeImage ? { eeImage } : {}),
     ...(limit ? { limit } : {}),
     ...(steps.length ? { steps } : {}),
@@ -291,8 +321,18 @@ export async function prepareLaunch(
   for (const name of Object.keys(request.inputs ?? {}))
     if (!known.has(name))
       problems.push({ field: name, message: `The flow has no input ${name.slice(0, 60)}` });
+  // AFS-400: a secret input the configuration has stored is the run's, unless the launch gives
+  // one of its own. An input that is not secret (any more) never takes a stored value.
+  const stored = (await deps.queue?.storedInputs?.(config.id)) ?? {};
+  for (const field of fields)
+    if (field.secret && stored[field.name] !== undefined) field.stored = true;
   const typed = Object.fromEntries(
-    fields.map((field) => [field.name, request.inputs?.[field.name] ?? field.text]),
+    fields.map((field) => [
+      field.name,
+      (field.stored ? request.inputs?.[field.name] || stored[field.name] : undefined) ??
+        request.inputs?.[field.name] ??
+        field.text,
+    ]),
   );
   const lists = hostListTexts(fields, typed);
   if ('error' in lists) problems.push({ field: lists.field, message: lists.error });
@@ -303,10 +343,10 @@ export async function prepareLaunch(
   const read = readFields(fields, texts);
   if ('error' in read && !problems.some((p) => p.field === read.field))
     problems.push({ field: read.field, message: read.error });
-  if (config.inventory && !(await deps.git.exists(project.id, commit, config.inventory)))
+  if (inventory && !(await deps.git.exists(project.id, commit, inventory)))
     problems.push({
       field: 'inventory',
-      message: `The repository has no ${config.inventory} at commit ${commit.slice(0, 12)}`,
+      message: `The repository has no ${inventory} at commit ${commit.slice(0, 12)}`,
     });
   if (config.credentials.length) {
     const have = await deps.db
@@ -356,7 +396,7 @@ export async function prepareLaunch(
       ...(form.ref ? { ref: form.ref } : {}),
       flow: form.flow,
       mode,
-      ...(config.inventory ? { inventory: config.inventory } : {}),
+      ...(inventory ? { inventory } : {}),
       ...(eeImage ? { eeImage } : {}),
       ...(limit ? { limit } : {}),
       inputs: read.inputs,

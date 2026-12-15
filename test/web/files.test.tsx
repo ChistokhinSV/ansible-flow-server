@@ -4,7 +4,15 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
-import { addChange, applyChanges, base64Size, takeBack, uploadedText } from '../../src/web/files';
+import {
+  addChange,
+  applyChanges,
+  base64Size,
+  keepersFor,
+  takeBack,
+  treeOf,
+  uploadedText,
+} from '../../src/web/files';
 import { zipOf } from '../fixtures/zipOf';
 
 const omar = { id: 'u2', login: 'omar', name: 'Omar Haddad', admin: false, groups: [] };
@@ -131,6 +139,8 @@ describe('the files page', () => {
       // the changes in the body.
       changes: [
         { op: 'move', from: 'templates/web.conf.j2', to: 'roles/web/templates/web.conf.j2' },
+        // AFS-389: the move takes the only file out of templates/, and the folder stays.
+        { op: 'write', path: 'templates/.gitkeep', text: '' },
       ],
     });
 
@@ -530,5 +540,65 @@ describe('AFS-210: moving a flow in Files', () => {
       await screen.findByText(/Hello nightly now runs flows\/hi\/hello.flow.yaml/),
     ).toBeTruthy();
     expect(sent('POST /projects/p1/files')[0]).toMatchObject({ repoint: true });
+  });
+});
+
+describe('AFS-389: folders', () => {
+  const live = [
+    { path: 'roles/web/tasks/main.yml', size: 40 },
+    { path: 'templates/web.conf.j2', size: 24 },
+    { path: 'templates/old/a.j2', size: 1 },
+    { path: 'README.md', size: 5 },
+  ];
+
+  it('a folder emptied by deletes or moves of its files is kept at Save; a folder deleted goes', () => {
+    const keeps = (changes: Parameters<typeof keepersFor>[1]) => keepersFor(live, changes);
+    expect(keeps([{ op: 'delete', path: 'templates/old/a.j2' }])).toEqual([
+      'templates/old/.gitkeep',
+    ]);
+    expect(keeps([{ op: 'move', from: 'templates/old/a.j2', to: 'a.j2' }])).toEqual([
+      'templates/old/.gitkeep',
+    ]);
+    // Other files stay in it, or a file is written back: nothing to keep.
+    expect(keeps([{ op: 'delete', path: 'templates/web.conf.j2' }])).toEqual([]);
+    expect(
+      keeps([
+        { op: 'delete', path: 'templates/old/a.j2' },
+        { op: 'write', path: 'templates/old/b.j2', text: 'x' },
+      ]),
+    ).toEqual([]);
+    // The folder itself deleted goes, also after its file was deleted first.
+    expect(keeps([{ op: 'delete', path: 'templates/old' }])).toEqual([]);
+    expect(
+      keeps([
+        { op: 'delete', path: 'templates/old/a.j2' },
+        { op: 'delete', path: 'templates/old' },
+      ]),
+    ).toEqual([]);
+    // A folder taken away empties the folder it was in; nothing is kept at the top.
+    expect(keeps([{ op: 'delete', path: 'roles/web/tasks' }])).toEqual(['roles/web/.gitkeep']);
+    expect(keeps([{ op: 'delete', path: 'README.md' }])).toEqual([]);
+  });
+
+  it('the tree shows an empty folder and not the file that keeps it', () => {
+    const tree = treeOf([
+      { path: 'group_vars/.gitkeep', size: 0 },
+      { path: 'site.yml', size: 3 },
+    ]);
+    expect([...tree.folders.keys()]).toEqual(['group_vars']);
+    expect(tree.folders.get('group_vars')?.files).toEqual([]);
+    expect(tree.files.map((f) => f.path)).toEqual(['site.yml']);
+  });
+
+  it('New folder adds an empty folder to the change set, said as a folder', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files?path=templates%2Fweb.conf.j2');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New folder' }));
+    const field = screen.getByLabelText('New folder');
+    fireEvent.change(field, { target: { value: 'group_vars/all' } });
+    fireEvent.submit(field.closest('form') as HTMLFormElement);
+    expect(await screen.findByText('The folder is empty.')).toBeTruthy();
+    expect(screen.getByText(/Keep the empty folder group_vars\/all/)).toBeTruthy();
+    expect(screen.queryByText('.gitkeep')).toBeNull();
   });
 });

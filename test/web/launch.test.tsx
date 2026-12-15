@@ -122,6 +122,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  // AFS-403: an address with a draft in it is that test's own.
+  window.history.replaceState(null, '', '/');
 });
 
 const common = (me: object) => ({
@@ -189,6 +191,44 @@ describe("a project's launch configurations", () => {
     expect(within(quiet).getByText('none yet')).toBeTruthy();
     expect(within(quiet).queryByRole('link', { name: /^Launch/ })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Add a launch configuration' })).toBeNull();
+  });
+});
+
+describe("a flow's draft checked before it is saved (AFS-403)", () => {
+  it("the form is the draft's, the run a check run of its kept commit, and no real run is offered", async () => {
+    const KEPT = 'b7d1c2a4e5f60718293a4b5c6d7e8f9012345678';
+    routes = {
+      ...common(dana),
+      [`GET /launch-configs/c1/form?mode=check&commit=${KEPT}`]: () => ({
+        body: { ...form, commit: KEPT },
+      }),
+      'POST /launch-configs/c1/launch': () => ({
+        status: 201,
+        body: { id: 'r9', number: 9, state: 'queued' },
+      }),
+      'GET /runs/r9': () => ({ status: 404, body: { error: 'not_found', message: 'gone' } }),
+    };
+    vi.stubGlobal('confirm', () => true);
+    window.history.replaceState(null, '', `/w/net/core/launch/c1?draft=b1&commit=${KEPT}`);
+    render(<App />);
+    const launch = await screen.findByRole('button', { name: LAUNCH });
+    expect(document.querySelector('[data-draft-run]')?.textContent).toMatch(
+      /This runs the flow's draft .* nothing reaches the branch/,
+    );
+    const modes = [...document.querySelectorAll<HTMLInputElement>('input[name="mode"]')];
+    expect(modes.map((m) => [m.value, m.checked, m.disabled])).toEqual([
+      ['check', true, false],
+      ['real', false, true],
+    ]);
+    expect(launch.textContent).toBe('Launch check run');
+    await screen.findByLabelText(/^devices/);
+    await waitFor(() => expect((launch as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(launch);
+    await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
+    const sent = asked.find((a) => a.key === 'POST /launch-configs/c1/launch')?.body;
+    expect(sent).toMatchObject({ dev: 'b1', mode: 'check' });
+    expect(sent).not.toHaveProperty('commit');
+    expect(sent).not.toHaveProperty('ref');
   });
 });
 
@@ -676,6 +716,44 @@ describe('the launch form', () => {
     expect(asked.filter((a) => a.key === 'POST /launch-configs/c1/facts')).toHaveLength(1);
   });
 
+  it('AFS-402: a kept answer says when it was read; Read again asks for a new one', async () => {
+    let reads = 0;
+    routes = {
+      ...common(dana),
+      'POST /launch-configs/c1/facts': (body) => {
+        reads += 1;
+        const fresh = (body as { fresh?: boolean }).fresh;
+        return {
+          body: {
+            groups: fresh ? ['edge', 'lab'] : ['edge'],
+            environment: 'ee:1 (docker)',
+            commit: COMMIT,
+            ...(fresh ? {} : { readAt: '2026-11-13T12:00:00.000Z' }),
+          },
+        };
+      },
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    await screen.findByRole('group', { name: 'Groups for devices' });
+    expect(document.querySelector('[data-inventory-read]')?.textContent).toMatch(/^Read at \S+/);
+    fireEvent.click(screen.getByRole('button', { name: 'Read the inventory again' }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('group', { name: 'Groups for devices' })).queryByRole('button', {
+          name: 'lab',
+        }),
+      ).toBeTruthy(),
+    );
+    const facts = asked.filter((a) => a.key === 'POST /launch-configs/c1/facts');
+    expect(facts.at(-1)?.body).toMatchObject({ groups: true, fresh: true });
+    expect(reads).toBe(2);
+    // A new answer is not said to be an old one.
+    expect(document.querySelector('[data-inventory-read]')?.textContent).toBe(
+      'Read the inventory again',
+    );
+  });
+
   it('AFS-261: groups that cannot be read say why, once, instead of "No groups to pick"', async () => {
     const why =
       'The hosts could not be read from the inventory: Cannot read the credential "NetBox token" (NETBOX_TOKEN): HashiCorp Vault "Lab Vault" refused the read (403)';
@@ -893,6 +971,73 @@ describe('the launch form', () => {
     expect(launched?.body).toMatchObject({
       inputs: { api_password: 's3cret-value', retries: '5' },
     });
+  });
+});
+
+// AFS-400: a secret input is stored with the configuration by a button of its own (write-only),
+// replaced or forgotten the same way; who may only launch sees no such button.
+describe('a stored secret input', () => {
+  const withStored = (stored: boolean) => ({
+    ...form,
+    fields: form.fields.map((f) =>
+      f.name === 'api_password' ? { ...f, ...(stored ? { stored: true } : {}) } : f,
+    ),
+  });
+
+  it('is stored by its own button, not shown again, and forgotten on request', async () => {
+    let stored = false;
+    routes = {
+      ...common(dana),
+      'GET /launch-configs/c1/form?': () => ({ body: withStored(stored) }),
+      'PATCH /launch-configs/c1': (body) => {
+        const value = (body as { storedInputs: Record<string, string | null> }).storedInputs
+          .api_password;
+        stored = !!value;
+        return { body: config };
+      },
+    };
+    vi.spyOn(window, 'confirm').mockImplementation(() => true);
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    const secret = (await screen.findByLabelText(/api_password/)) as HTMLInputElement;
+    const store = screen.getByRole('button', { name: 'Store this value' }) as HTMLButtonElement;
+    // Nothing typed: nothing to store.
+    expect(store.disabled).toBe(true);
+    expect(secret.required).toBe(true);
+    fireEvent.change(secret, { target: { value: 's3cret-value' } });
+    fireEvent.click(store);
+    await screen.findByText(/api_password is stored, never to be shown again/);
+    expect(asked.find((a) => a.key === 'PATCH /launch-configs/c1')?.body).toEqual({
+      storedInputs: { api_password: 's3cret-value' },
+    });
+    // The page forgets it too, and a launch need not give it any more.
+    await screen.findByRole('button', { name: 'Forget the stored value' });
+    const after = screen.getByLabelText(/api_password/) as HTMLInputElement;
+    expect(after.value).toBe('');
+    expect(after.required).toBe(false);
+    expect(after.placeholder).toBe('stored');
+    expect(document.body.textContent).not.toContain('s3cret-value');
+    expect(screen.getByRole('button', { name: 'Replace the stored value' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Forget the stored value' }));
+    await screen.findByText('The stored value of api_password is forgotten.');
+    expect(asked.filter((a) => a.key === 'PATCH /launch-configs/c1').at(-1)?.body).toEqual({
+      storedInputs: { api_password: null },
+    });
+    await screen.findByRole('button', { name: 'Store this value' });
+  });
+
+  it('who may only launch sees that it is stored, with no button to change it', async () => {
+    routes = {
+      ...common(omar),
+      'GET /launch-configs/c1/form?': () => ({ body: withStored(true) }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    const secret = (await screen.findByLabelText(/api_password/)) as HTMLInputElement;
+    expect(secret.required).toBe(false);
+    expect(screen.getByText(/a value is stored with this launch configuration/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /stored value|Store this value/ })).toBeNull();
   });
 });
 
@@ -1640,5 +1785,150 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
       path: flow.file,
       commit: COMMIT,
     });
+  });
+});
+
+// AFS-401 (ADR-0042 §5): the Launch tab shows what the configuration's launch form asks first, in
+// the form's words and with its host picker; the rest is behind All inputs for who may change the
+// flow, and not offered to who may not. Without a launch form a host list is picked too.
+describe('AFS-401: the Launch tab uses the launch form', () => {
+  const page = (me: object = dana) =>
+    render(
+      <LaunchConfigPage
+        me={me as unknown as User}
+        workspace="net"
+        project="core"
+        id="c1"
+        tab="launch"
+      />,
+    );
+  const launchForm = (limited: boolean) => ({
+    limited,
+    fields: [
+      {
+        name: 'devices',
+        label: 'Switch',
+        help: 'The switch to restart',
+        type: 'host_list',
+        required: true,
+        hosts: true,
+        max: 1,
+        text: '',
+      },
+    ],
+  });
+  const names = { hosts: ['fw-edge-01', 'sw-edge-01'], groups: ['edge'], sizes: { edge: 2 } };
+  const started = {
+    'POST /launch-configs/c1/launch': () => ({
+      status: 201,
+      body: { id: 'r9', number: 9, state: 'queued' },
+    }),
+  };
+  const sent = () =>
+    (asked.find((a) => a.key === 'POST /launch-configs/c1/launch')?.body as { inputs: object })
+      ?.inputs;
+  /** Picks a name of the list, once the names are read. */
+  const pick = async (name: string) =>
+    fireEvent.click(
+      await within(await screen.findByRole('list', { name: /^Hosts and groups for/ })).findByRole(
+        'button',
+        { name },
+      ),
+    );
+
+  it('shows what the form asks first, in its words; All inputs opens the rest', async () => {
+    routes = {
+      ...common(dana),
+      ...started,
+      'GET /launch-configs/c1/form?': () => ({ body: { ...form, launchForm: launchForm(false) } }),
+      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+    };
+    page();
+    expect(await screen.findByLabelText('Search the hosts and groups for Switch')).toBeTruthy();
+    expect(screen.getByText(/The switch to restart\. It takes one host\./)).toBeTruthy();
+    // The inputs it does not ask are not in the way.
+    expect(screen.queryByLabelText(/^retries/)).toBeNull();
+    const all = screen.getByRole('button', { name: 'All inputs (2 more)' });
+    expect(all.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(all);
+    fireEvent.change(screen.getByLabelText(/^retries/), { target: { value: '5' } });
+    // The asked host list is shown once, as the form has it.
+    expect(screen.queryByLabelText(/^devices/)).toBeNull();
+    await pick('sw-edge-01');
+    fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(sent()).toMatchObject({ devices: 'sw-edge-01', retries: '5' }));
+  });
+
+  it('what an asked field shows is what runs: the form starts a host list empty', async () => {
+    routes = {
+      ...common(dana),
+      ...started,
+      'GET /launch-configs/c1/form?': () => ({
+        body: {
+          ...form,
+          launchForm: {
+            limited: false,
+            fields: [{ ...launchForm(false).fields[0], required: false }],
+          },
+        },
+      }),
+      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+    };
+    page();
+    await screen.findByLabelText('Search the hosts and groups for Switch');
+    fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
+    // Not the configuration's fw-edge-01, which the form does not show.
+    await waitFor(() => expect(sent()).toMatchObject({ devices: '' }));
+  });
+
+  it('who may not change the flow gets the form only, and is told why', async () => {
+    routes = {
+      ...common(omar),
+      ...started,
+      'GET /projects/p1/access': () => ({
+        body: { admin: false, workspace: 'ro', approve: false, flows: { [flow.file]: 'operator' } },
+      }),
+      'GET /launch-configs/c1/form?': () => ({ body: { ...form, launchForm: launchForm(true) } }),
+      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+    };
+    page(omar);
+    await screen.findByLabelText('Search the hosts and groups for Switch');
+    expect(document.querySelector('[data-launch-rest]')?.textContent).toMatch(
+      /^The other 2 inputs run with this configuration's values: changing them needs read and write/,
+    );
+    expect(screen.queryByRole('button', { name: /^All inputs/ })).toBeNull();
+    expect(screen.queryByLabelText(/^retries/)).toBeNull();
+    await pick('fw-edge-01');
+    fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(sent()).toEqual({ devices: 'fw-edge-01' }));
+  });
+
+  it('without a launch form a host list is picked from the inventory, or typed as a pattern', async () => {
+    routes = {
+      ...common(dana),
+      ...started,
+      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+    };
+    page();
+    // By its name: there is no form to give it other words.
+    await screen.findByLabelText('Search the hosts and groups for devices');
+    expect(document.querySelector('[data-picked="fw-edge-01"]')).toBeTruthy();
+    expect(screen.getByLabelText(/^retries/)).toBeTruthy();
+    await pick('edge: group of 2 hosts');
+    fireEvent.click(screen.getByRole('button', { name: 'Type a pattern for devices instead' }));
+    const typed = screen.getByLabelText(/^devices/) as HTMLInputElement;
+    expect(typed.value).toBe('fw-edge-01, edge');
+    fireEvent.change(typed, { target: { value: 'edge:!sw-edge-01' } });
+    // A pattern is not names to pick: the field stays typed.
+    expect(screen.queryByRole('button', { name: 'Pick devices from the inventory' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
+    await waitFor(() => expect(sent()).toMatchObject({ devices: 'edge:!sw-edge-01' }));
+  });
+
+  it('names that cannot be read leave the host list typed, as before', async () => {
+    routes = common(dana);
+    page();
+    expect(await screen.findByLabelText(/^devices/)).toBeTruthy();
+    expect(screen.queryByLabelText(/^Search the hosts and groups/)).toBeNull();
   });
 });

@@ -2,10 +2,14 @@
 //   GET  /api/v1/drafts/:id/start-from           samples, the repository's playbooks, AWX credentials
 //   GET  /api/v1/drafts/:id/start-from/awx?credential=   that AWX's workflow and job templates
 //   POST /api/v1/drafts/:id/start-from           {sample} | {playbook} | {awx: {credential, kind, id}}
+// AFS-390: a role step made the subflow of the role's tasks (the canvas's Expand into Subflow).
+//   POST /api/v1/drafts/:id/expand-role          {node}
 
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { createIdFactory } from '@ansible-flow/core/flow/ids';
+import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { expandRoleSource } from '@ansible-flow/core/import/expandRole';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Kysely } from 'kysely';
 import { signedIn } from '../auth/guards';
@@ -216,6 +220,59 @@ export function registerStartFrom(
           'Draft started from',
         );
         return { revision: done.revision, steps, notes: notes.slice(0, 40) };
+      } catch (e) {
+        return fail(reply, e);
+      }
+    },
+  );
+
+  // AFS-390: the canvas asks for it without waiting for an answer, and only a host can read the
+  // role's files: the role as the draft's commit has it, put in the step's place as one edit
+  // (Ctrl+Z takes it back). On a subflow that was expanded before, the role is read again
+  // (Update Expanded Role), from the step it was.
+  app.post<{ Params: { id: string }; Body: { node: string } }>(
+    '/api/v1/drafts/:id/expand-role',
+    {
+      schema: {
+        ...ID,
+        body: {
+          type: 'object',
+          required: ['node'],
+          additionalProperties: false,
+          properties: { node: { type: 'string', minLength: 1, maxLength: 64 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      try {
+        const { draft, project } = await placeOf(request.params.id);
+        const current = await drafts.text(draft.id);
+        const doc = current ? (parseFlow(current.text).doc as FlowDocument | undefined) : undefined;
+        const node = doc ? modelOf(doc).nodes.get(request.body.node)?.node : undefined;
+        if (!node) throw new DraftError('not_found', 'That step is no longer in the flow');
+        const step = { key: node.key, impl: node.expanded_from?.step.impl ?? node.impl };
+        if (step.impl?.kind !== 'role')
+          throw new DraftError('refused', 'Only a step that runs a role expands into a subflow');
+        const read = await expandRoleSource(
+          repositoryIO(git, project.id, draft.baseCommit),
+          step,
+          newId,
+        );
+        if (!read.source || !read.expanded)
+          throw new DraftError('refused', read.error ?? 'The role could not be read');
+        const done = await drafts.apply(
+          draft.id,
+          { id: me.id, login: me.login, name: me.name },
+          {
+            kind: 'expandRole',
+            id: request.body.node,
+            source: read.source,
+            expanded: read.expanded,
+          },
+        );
+        return { revision: done.revision, notes: read.notes.slice(0, 40) };
       } catch (e) {
         return fail(reply, e);
       }

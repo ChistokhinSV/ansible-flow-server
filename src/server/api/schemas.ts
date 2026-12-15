@@ -177,6 +177,10 @@ const levelOnWorkspace = {
   ...nullable(level),
   description: 'The level on the workspace; null: none',
 };
+const MANAGE = {
+  ...bool,
+  description: 'AFS-397: may add, change and delete the projects and credentials',
+};
 const REACH = {
   approve: bool,
   flows: listOf(
@@ -198,7 +202,9 @@ const REACH = {
 const USER_REACH = {
   always: {
     admin: bool,
-    workspaces: listOf(obj({ workspace: WORKSPACE_NAME, level: levelOnWorkspace, ...REACH })),
+    workspaces: listOf(
+      obj({ workspace: WORKSPACE_NAME, level: levelOnWorkspace, ...REACH }, { manage: MANAGE }),
+    ),
   },
   maybe: { approves: bool },
 };
@@ -263,15 +269,18 @@ const LIBRARY_PLAN = obj(
     reads: listOf(open(obj({}))),
     message: str,
   },
-  { taken: open(obj({})) },
+  { taken: open(obj({})), copy: obj({ files: int, bytes: int }) },
   'What saving a subflow to a library would do (preview): nothing is saved',
 );
 const LIBRARY_SAVED = obj(
   {
-    library: obj({ project: str, file: str, commit: str, from: str, version: int }),
+    library: obj(
+      { project: str, file: str, commit: str, from: str, version: int },
+      { copied: int },
+    ),
     linked: bool,
   },
-  { notLinked: str },
+  { notLinked: str, adopt: obj({ design: str, source: open(obj({})) }) },
   'The subflow saved to the library',
 );
 const SAVED_FILES = {
@@ -495,6 +504,11 @@ export const SCHEMAS = {
       image: str,
       spec: open(obj({}, {}, 'What the image is built from')),
       current: str,
+      pull: obj(
+        {},
+        { image: str, why: str },
+        'AFS-396: the image as another machine pulls it, or why it cannot',
+      ),
       latest: ref('EnvironmentBuild'),
       catalog: obj({ ansibleCore: str, collections: textMap }),
       usedByConfigs: listOf(
@@ -525,6 +539,7 @@ export const SCHEMAS = {
         description: 'Read by its id: your own access level on it (admin: an administrator)',
         oneOf: [of('ro', 'operator', 'rw', 'admin'), { type: 'null' }],
       },
+      manage: MANAGE,
     },
     'A workspace: projects, credentials and access of one team',
   ),
@@ -583,6 +598,7 @@ export const SCHEMAS = {
       error: str,
       hosts: obj({ total: int, failed: int }, { unreachable: int }),
       dev: { const: true },
+      draft: { const: true },
       schedule: str,
       action: str,
       decidedAgainst: of('rejected', 'timed out'),
@@ -710,6 +726,7 @@ export const SCHEMAS = {
       deadline: time,
       message: str,
       intent: str,
+      summary: str,
       decidedBy: str,
       decidedAt: time,
       comment: str,
@@ -976,7 +993,7 @@ export const SCHEMAS = {
       fields: listOf(
         obj(
           { name: str, required: bool, secret: bool, text: str },
-          { type: str, targets: bool, description: str, flowDefault: str },
+          { type: str, targets: bool, description: str, flowDefault: str, stored: bool },
         ),
       ),
     },
@@ -988,6 +1005,15 @@ export const SCHEMAS = {
       origins: textMap,
       steps: strings,
       approvals: listOf(obj({ title: str, approvers: strings })),
+      launchForm: obj({
+        fields: listOf(
+          obj(
+            { name: str, label: str, required: bool, text: str },
+            { help: str, type: str, choices: strings, hosts: bool, group: str, max: int },
+          ),
+        ),
+        limited: bool,
+      }),
     },
     'What a launch would run, as a form: the inputs with the values they start with',
   ),
@@ -1256,7 +1282,7 @@ export const SCHEMAS = {
     {
       id: str,
       principal: obj({ type: of('user', 'group'), id: str, name: str }),
-      level: of('ro', 'operator', 'rw', 'approve'),
+      level: of('ro', 'operator', 'rw', 'approve', 'manage'),
       workspace: str,
       createdAt: time,
       createdBy: str,
@@ -1820,6 +1846,11 @@ export const ANSWERS = {
       inventory: str,
       field: str,
       groupsError: str,
+      readAt: {
+        ...time,
+        description:
+          'AFS-402: when the inventory said this, for an answer kept from an earlier ask',
+      },
       worker: { ...str, description: 'AFS-333: the remote worker that read it (none: the server)' },
     },
     'The hosts a launch would touch, read from its inventory',
@@ -2003,7 +2034,7 @@ export const ANSWERS = {
     obj(
       {
         id: str,
-        level: of('ro', 'operator', 'rw', 'approve'),
+        level: of('ro', 'operator', 'rw', 'approve', 'manage'),
         workspace: WORKSPACE_NAME,
         createdAt: time,
         createdBy: str,
@@ -2022,7 +2053,7 @@ export const ANSWERS = {
         workspace: levelOnWorkspace,
         ...REACH,
       },
-      {},
+      { manage: MANAGE },
       'Who can do what in the workspace: one person',
     ),
   ),
@@ -2046,7 +2077,7 @@ export const ANSWERS = {
       flowOnly: { ...bool, description: 'You have grants on some flows only: these are they' },
       operatorsDebug: bool,
     },
-    {},
+    { manage: MANAGE },
     'What you may do in this project',
   ),
   approvers: obj(
@@ -2282,6 +2313,11 @@ export const ANSWERS = {
     {},
     'The draft, started from a sample, a playbook or a template',
   ),
+  roleExpanded: obj(
+    { revision: int, notes: strings },
+    {},
+    "The draft, with the step made the subflow of its role's tasks",
+  ),
   secretProviderChoices: listOf(
     obj({ key: str, name: str, kind: str }, {}, 'A secret provider the workspace may use'),
   ),
@@ -2317,6 +2353,21 @@ export const ANSWERS = {
     {},
     'A dev bundle taken: work not pushed, for check runs',
   ),
+  draftCheck: obj(
+    {
+      id: str,
+      project: str,
+      commit: str,
+      size: int,
+      createdBy: str,
+      createdAt: time,
+      expiresAt: time,
+      file: str,
+      base: str,
+    },
+    {},
+    "AFS-403: a flow's draft kept as a commit for a check run: `id` is what a launch names as `dev`, `base` the commit the draft began from",
+  ),
   serverDefault: obj(
     { image: str, configured: str },
     {
@@ -2327,6 +2378,14 @@ export const ANSWERS = {
   ),
   collections: listOf(
     obj({ name: str, version: str }, { description: str, requiresAnsible: str }, 'A collection'),
+  ),
+  environmentCatalog: obj(
+    { state: of('ready', 'loading', 'error') },
+    { image: str, error: str, collections: listOf(obj({ name: str, version: str })) },
+    "The collections whose plugin docs were read from an environment's image",
+  ),
+  collectionDocs: open(
+    obj({}, {}, "A collection's plugin docs, as the designer's catalog reads them"),
   ),
   signInMethods: obj(
     { local: of('all', 'admins'), providers: listOf(obj({ key: str, name: str })) },

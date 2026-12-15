@@ -33,6 +33,29 @@ Before you decide, each gate shows what happens next:
   time limit and waits until someone decides.
 - **Evidence**: the latest completed **Check** run of the same launch configuration that had ended
   before this run was launched (how it went, when, and whether at the same commit).
+- **Summary**: when the approval step has a **Summary** in the flow, what the run computed for the
+  approvers when the hosts got there, under the step's message: for example which hosts will
+  change and from which version to which.
+
+### The summary a flow computes
+
+An approval step and an end of a flow can have a **Summary**: a Markdown template with values of
+the run, which the flow's playbook renders once when hosts reach the step (set it in the step's
+Details in the editor; see the designer's guide on approvals).
+
+- **Where it shows**: an approval's, on its card (on **Work › Approvals** and on the run's page),
+  in the email and webhook that say it waits, and in the MCP tools' `approval_list`; an end's, on
+  the run's page under **Summary**, above the hosts, and in `run_status` (`summaries`).
+- **What is shown**: Markdown and plain HTML (emphasis, lists, tables, headings, links to `http`,
+  `https` and `mailto`, opened in a new tab). Scripts, styles, forms, pictures, frames and every
+  other attribute are removed; the text inside them stays. Emails, webhooks and the MCP tools get
+  it as text, without the tags, at most 2,000 characters.
+- **Secrets**: the run's secret values are masked in it, as in the run's output. A value that is
+  secret but not known to the server as one (computed on a device, say) is not: do not put such
+  values in a summary.
+- A summary that could not be rendered is left out, and the run's output says why; the run goes
+  on. Each is kept up to 20,000 characters.
+- It needs a flow made with a designer that has summaries; older flows show none.
 
 Enter a **Comment** (optional when approving, **required** when rejecting) and confirm **Approve…**
 or **Reject…**. The keyboard's focus follows: to the confirm's button, back to **Approve…** or

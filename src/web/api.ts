@@ -340,6 +340,8 @@ export interface ProjectAccess {
   admin: boolean;
   workspace: Level | null;
   approve: boolean;
+  /** AFS-397: may change and delete the project, and the workspace's credentials. */
+  manage?: boolean;
   flows: Record<string, Level | null>;
   /**
    * AFS-206: their grants here are on some flows only (no level on the workspace): the pages show
@@ -358,6 +360,8 @@ export interface WhoCan {
   service: boolean;
   workspace: Level | null;
   approve: boolean;
+  /** AFS-397: manages the workspace's projects and credentials. */
+  manage?: boolean;
   flows: { project: string; projectId: string; file: string; level: Level | null }[];
   /** AFS-206: the actions an action grant lets them run. */
   actions: ReachedAction[];
@@ -421,7 +425,7 @@ export const api = {
   workspaces: () => call<Workspace[]>('GET', '/workspaces'),
   /** AFS-32: with the caller's own level on it. */
   workspace: (key: string) =>
-    call<Workspace & { level?: Level | 'admin' | null }>(
+    call<Workspace & { level?: Level | 'admin' | null; manage?: boolean }>(
       'GET',
       `/workspaces/${encodeURIComponent(key)}`,
     ),
@@ -603,6 +607,16 @@ export const api = {
    * AFS-149: `choices` keeps a side per clashing place; `answerConflicts` has clashes answered
    * (`conflicts`, nothing saved) rather than refused.
    */
+  /**
+   * AFS-403: the draft kept as a commit for a check run before it is saved: `id` is what a launch
+   * names as `dev`. Nothing reaches the branch.
+   */
+  draftCheck: (id: string, tab?: string) =>
+    call<{ id: string; commit: string; base: string; file: string; expiresAt: string }>(
+      'POST',
+      `/drafts/${encodeURIComponent(id)}/dev-bundle`,
+      tab ? { tab } : {},
+    ),
   saveDraft: (
     id: string,
     input: {
@@ -830,8 +844,11 @@ export const api = {
     call<LaunchConfig>('GET', `/launch-configs/${encodeURIComponent(id)}`),
   addLaunchConfig: (project: string, input: LaunchConfigInput) =>
     call<LaunchConfig>('POST', `/projects/${project}/launch-configs`, input),
-  changeLaunchConfig: (id: string, input: Partial<LaunchConfigInput>) =>
-    call<LaunchConfig>('PATCH', `/launch-configs/${encodeURIComponent(id)}`, input),
+  /** `storedInputs` (AFS-400): secret inputs to store, write-only; null forgets one. */
+  changeLaunchConfig: (
+    id: string,
+    input: Partial<LaunchConfigInput> & { storedInputs?: Record<string, string | null> },
+  ) => call<LaunchConfig>('PATCH', `/launch-configs/${encodeURIComponent(id)}`, input),
   deleteLaunchConfig: (id: string) =>
     call<void>('DELETE', `/launch-configs/${encodeURIComponent(id)}`),
   /** AFS-100: administrators delete a project (refused while its runs go) or an empty workspace. */
@@ -927,6 +944,9 @@ export const api = {
   actions: () => call<ActionCard[]>('GET', '/actions'),
   action: (id: string) => call<ActionForm>('GET', `/actions/${encodeURIComponent(id)}`),
   actionHosts: (id: string) => call<ActionHosts>('GET', `/actions/${encodeURIComponent(id)}/hosts`),
+  /** AFS-401: the same names for the host lists of a configuration's Launch tab. */
+  configHosts: (id: string) =>
+    call<ActionHosts>('GET', `/launch-configs/${encodeURIComponent(id)}/hosts`),
   runAction: (
     id: string,
     inputs: Record<string, string>,
