@@ -217,7 +217,7 @@ def main():
         workspace = client.need_workspace(p["workspace"])
         project = client.need_project(workspace["id"], p["project"])
         config = client.need_operation(project["id"], p["operation"],
-                                           " in %s/%s" % (p["workspace"], p["project"]))
+                                       " in %s/%s" % (p["workspace"], p["project"]))
         base = "/operations/%s/schedules" % seg(config["id"])
         current = None
         for s in client.get(base) or []:
