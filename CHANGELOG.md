@@ -62,6 +62,8 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- **Launch configuration › Runs on:** the form shows one choice, the worker or tags that take the runs. Fallbacks and the last resort are folded under **Worker failover**, which is open for a configuration that has them.
+- The launch configuration form warns when the chosen environment is built on the server and pushed to no registry while the runs go to another worker, which could not pull its image.
 - The menu's search finds every page of the menu by its name (Inbox, Runs, Queue, Actions, Workers and the others), the workspace's pages with the workspace named, and the API's search answers them too.
 - The Inbox's **Launch again** names the project beside the workspace; the section of runs going says **Queued now** when they only wait; the runners tile says **whole server** when the page shows one workspace.
 - Deleting a person asks with their name and their login.

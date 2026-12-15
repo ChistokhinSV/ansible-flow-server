@@ -8222,6 +8222,18 @@ fieldset.tg-when {
   font-size: 13px;
   white-space: nowrap;
 }
+/* AFS-399: the fallback chain, the last resort and Add, folded for who needs one target. */
+.tg-failover {
+  margin-top: 8px;
+}
+.tg-failover > summary {
+  cursor: pointer;
+  padding: 4px 0;
+  font-weight: 600;
+}
+.tg-failover > summary .muted {
+  font-weight: 400;
+}
 .tg-add {
   display: flex;
   flex-wrap: wrap;
