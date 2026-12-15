@@ -4,9 +4,13 @@
 //   operator  launch a flow as its launch configuration says, stop and run again
 //   rw        launch any branch or commit, manage launch configurations, push through the server
 //   approve   decide approval gates: a grant of its own, not above or below the others
+//   manage    AFS-397: add, change and delete the workspace's projects and credentials, without
+//             being an administrator of the server: a grant of its own, on a workspace only; who
+//             has it has rw there too
 // A flow grant replaces the workspace grant for that flow (it may give less, or more). Of the
 // grants a person has, as themself and through their groups, the highest counts. Administrators
-// may do everything; workspaces, projects, credentials and grants are theirs to change.
+// may do everything; workspaces and grants are theirs to change, and projects and credentials
+// theirs and the workspace's managers'.
 import { randomUUID } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
@@ -28,6 +32,8 @@ import {
 export { type Grant, type GrantLevel, LEVELS, type Level };
 
 const RANK: Record<Level, number> = { ro: 1, operator: 2, rw: 3 };
+/** The grants of their own: one of each beside a level, never a level to change. */
+const OWN: GrantLevel[] = ['approve', 'manage'];
 const levelOf = (rank: number): Level | undefined => LEVELS[rank - 1];
 
 type Db = Kysely<Schema>;
@@ -54,10 +60,16 @@ export class Access {
     private readonly flowPairs: [string, string][],
     private readonly approveWorkspaces: Set<string>,
     private readonly approveFlows: Set<string>,
+    private readonly manageWorkspaces: Set<string> = new Set(),
   ) {}
 
   static everything(): Access {
     return new Access(true, new Map(), new Map(), new Map(), [], new Set(), new Set());
+  }
+
+  /** AFS-397: may add, change and delete this workspace's projects and credentials. */
+  manages(workspace: string): boolean {
+    return this.admin || this.manageWorkspaces.has(workspace);
   }
 
   static async of(db: Db, user: { id: string; admin: boolean }): Promise<Access> {
@@ -94,8 +106,17 @@ export class Access {
     const pairs = new Map<string, [string, string]>();
     const approveWorkspaces = new Set<string>();
     const approveFlows = new Set<string>();
+    const manageWorkspaces = new Set<string>();
     for (const row of rows) {
       const onFlow = row.project_id && row.flow_file;
+      if (row.level === 'manage') {
+        // On a workspace only (createGrant refuses another): a row on a flow gives nothing.
+        if (onFlow) continue;
+        manageWorkspaces.add(row.workspace_id);
+        // Who manages a workspace edits in it too.
+        workspaces.set(row.workspace_id, Math.max(workspaces.get(row.workspace_id) ?? 0, RANK.rw));
+        continue;
+      }
       if (row.level === 'approve') {
         if (onFlow) {
           approveFlows.add(flowKey(row.project_id as string, row.flow_file as string));
@@ -126,6 +147,7 @@ export class Access {
       [...pairs.values()],
       approveWorkspaces,
       approveFlows,
+      manageWorkspaces,
     );
   }
 
@@ -312,10 +334,12 @@ export async function createGrant(
 ): Promise<Grant> {
   if (!!input.user === !!input.group)
     throw new GrantError('invalid', 'A grant is for a user or for a group: name one');
-  if (!['ro', 'operator', 'rw', 'approve'].includes(input.level))
-    throw new GrantError('invalid', 'The level is ro, operator, rw or approve');
+  if (!['ro', 'operator', 'rw', 'approve', 'manage'].includes(input.level))
+    throw new GrantError('invalid', 'The level is ro, operator, rw, approve or manage');
   if (!!input.project !== !!input.flow)
     throw new GrantError('invalid', 'A grant on one flow names its project and its flow file');
+  if (input.level === 'manage' && input.project)
+    throw new GrantError('invalid', 'Manage is given on a workspace, not on one flow');
   const principal = input.user
     ? await db
         .selectFrom('user_account')
@@ -354,7 +378,11 @@ export async function createGrant(
     .where('workspace_id', '=', workspace)
     .where('principal_type', '=', type)
     .where('principal_id', '=', principal.id)
-    .where('level', input.level === 'approve' ? '=' : '!=', 'approve');
+    .where(
+      'level',
+      OWN.includes(input.level) ? '=' : 'not in',
+      OWN.includes(input.level) ? input.level : OWN,
+    );
   same = input.project
     ? same.where('project_id', '=', input.project).where('flow_file', '=', input.flow as string)
     : same.where('project_id', 'is', null);
@@ -363,7 +391,9 @@ export async function createGrant(
       'taken',
       input.level === 'approve'
         ? 'They may already approve here'
-        : 'They already have a level here: change that one instead',
+        : input.level === 'manage'
+          ? 'They already manage this workspace'
+          : 'They already have a level here: change that one instead',
     );
   const id = randomUUID();
   await db
@@ -399,6 +429,8 @@ export async function changeGrant(db: Db, id: string, level: string): Promise<Gr
   if (!row) return undefined;
   if (row.level === 'approve')
     throw new GrantError('invalid', 'Approve is given and taken back on its own: it has no level');
+  if (row.level === 'manage')
+    throw new GrantError('invalid', 'Manage is given and taken back on its own: it has no level');
   await db.updateTable('access_grant').set({ level }).where('id', '=', id).execute();
   return (await listGrants(db, row.workspace_id)).find((g) => g.id === id);
 }
@@ -552,6 +584,7 @@ function reachIn(
   return {
     level: access.onWorkspace(workspace) ?? null,
     approve: access.approves(workspace),
+    ...(access.manages(workspace) ? { manage: true } : {}),
     flows,
     actions: reachedActions(actions),
     through: [

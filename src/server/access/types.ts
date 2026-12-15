@@ -1,7 +1,8 @@
 // The words of access levels, shared with the pages (which must not load the server's code).
 export const LEVELS = ['ro', 'operator', 'rw'] as const;
 export type Level = (typeof LEVELS)[number];
-export type GrantLevel = Level | 'approve';
+/** `approve` and `manage` are grants of their own, beside the levels (AFS-397: manage). */
+export type GrantLevel = Level | 'approve' | 'manage';
 
 /** AFS-152: a level as people say it, not its code (AFS-195: the audit log says it so too). */
 /**
@@ -13,6 +14,7 @@ export const LEVEL_NAME: Record<GrantLevel, string> = {
   operator: 'Operate',
   rw: 'Edit',
   approve: 'Approve',
+  manage: 'Manage',
 };
 
 export interface Grant {
@@ -41,6 +43,8 @@ export interface WorkspaceName {
 export interface Reach {
   level: Level | null;
   approve: boolean;
+  /** AFS-397: may add, change and delete the workspace's projects and credentials. */
+  manage?: boolean;
   /** `project` is the project's key; `projectId` its id (AFS-152: the pages read its flows' titles). */
   flows: { project: string; projectId: string; file: string; level: Level | null }[];
   /**

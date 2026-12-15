@@ -130,25 +130,28 @@ describe("a workspace's access", () => {
       'Operate',
       'Edit',
       'Approve',
+      'Manage',
       'Through',
       'More',
     ]);
     const [group, omar] = within(matrix).getAllByRole('row').slice(1) as HTMLElement[];
-    expect(rowWords(group as HTMLElement).slice(0, 6)).toEqual([
+    expect(rowWords(group as HTMLElement).slice(0, 7)).toEqual([
       'net-ops group · 1 person',
       'Read: comes with Edit',
       'Operate: comes with Edit',
       'Edit: given here',
       'Approve: no',
+      'Manage: no',
       'given here',
     ]);
     // Omar's Edit comes through the group; his grant on one flow is said where it comes from.
-    expect(rowWords(omar as HTMLElement).slice(0, 6)).toEqual([
+    expect(rowWords(omar as HTMLElement).slice(0, 7)).toEqual([
       'Omar Haddad omar',
       'Read: comes with Edit',
       'Operate: comes with Edit',
       'Edit: through net-ops',
       'Approve: no',
+      'Manage: no',
       'net-ops · Read on 1 flow',
     ]);
     // The marks are drawn: the words are for who does not see them, and on hover.
@@ -159,6 +162,58 @@ describe("a workspace's access", () => {
     expect(within(omar as HTMLElement).queryByRole('button')).toBeNull();
     // One main button: Give access, in the table's title bar.
     expect(within(panel).getByRole('button', { name: 'Give access' }).className).toBe('primary');
+  });
+
+  it('AFS-397: Manage is a column of its own, edits too, is offered on a workspace only, and says what goes when taken back', async () => {
+    const manage = {
+      ...grant,
+      id: 'g9',
+      principal: { type: 'user', id: 'u3', name: 'maya' },
+      level: 'manage',
+    };
+    grants = [grant, manage];
+    people = [
+      omarRow,
+      {
+        ...omarRow,
+        user: { id: 'u3', login: 'maya', name: 'Maya Lindqvist' },
+        workspace: 'rw',
+        manage: true,
+        flows: [],
+        through: ['user:maya'],
+      },
+    ];
+    const panel = await open();
+    const matrix = await within(panel).findByRole('table', { name: /^Who can do what/ });
+    const maya = within(matrix)
+      .getAllByRole('row')
+      .find((r) => r.textContent?.includes('Maya Lindqvist')) as HTMLElement;
+    // Her Edit is hers (it comes with Manage), not a group's.
+    expect(rowWords(maya).slice(1, 6)).toEqual([
+      'Read: comes with Edit',
+      'Operate: comes with Edit',
+      'Edit: given here',
+      'Approve: no',
+      'Manage: given here',
+    ]);
+    // Manage has no level to change: only to take back, which says what goes with it.
+    fireEvent.click(within(maya).getByRole('button', { name: /More/ }));
+    const items = screen.getAllByRole('menuitem').map((i) => i.textContent);
+    expect(items).toEqual(['Take back Manage…']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Take back Manage…' }));
+    expect(
+      await within(panel).findByText(
+        /They can no longer add or change projects and credentials here\. They keep no level here\./,
+      ),
+    ).toBeTruthy();
+
+    // Offered for the whole workspace, not for one flow.
+    fireEvent.click(within(panel).getByRole('button', { name: 'Give access' }));
+    expect(
+      within(panel).getByRole('radio', { name: /^Manage: adds, changes and deletes/ }),
+    ).toBeTruthy();
+    fireEvent.change(within(panel).getByLabelText('On'), { target: { value: 'p1' } });
+    await waitFor(() => expect(within(panel).queryByRole('radio', { name: /^Manage/ })).toBeNull());
   });
 
   it('gives a grant on a flow, and takes it back from its row, asked in the row', async () => {
@@ -262,6 +317,8 @@ describe("a workspace's access", () => {
       ['Operate', true],
       ['Edit', true],
       ['Approve', false],
+      // AFS-397: Manage is given beside a level, as Approve is.
+      ['Manage', false],
     ]);
     expect((within(panel).getByLabelText(/^Approve:/) as HTMLInputElement).checked).toBe(true);
     const note = panel.querySelector('[data-has-level]') as HTMLElement;
@@ -370,7 +427,8 @@ describe("a workspace's access", () => {
     // AFS-356 (R1E1-8): an administrator's marks are drawn as such, not as grants given here.
     const danaRow = within(matrix).getByText('Dana Whitfield').closest('tr') as HTMLElement;
     expect(danaRow.querySelector('[data-mark="given"]')).toBeNull();
-    expect(danaRow.querySelectorAll('[data-mark="admin"]')).toHaveLength(2);
+    // Edit, Approve and (AFS-397) Manage.
+    expect(danaRow.querySelectorAll('[data-mark="admin"]')).toHaveLength(3);
     const question = (name: string, item: string) => {
       fireEvent.click(within(matrix).getByRole('button', { name }));
       fireEvent.click(screen.getByRole('menuitem', { name: item }));

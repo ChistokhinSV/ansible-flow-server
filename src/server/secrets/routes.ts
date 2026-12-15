@@ -6,8 +6,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf } from '../access/grants';
+import { manager } from '../access/manager';
 import { changedKeys } from '../audit/changes';
-import { administrator, signedIn } from '../auth/guards';
+import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { getWorkspace } from '../projects/store';
 import {
@@ -75,6 +76,17 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
       }
     };
   type WithId = { Params: { id: string } };
+  /**
+   * AFS-397: a secret taken from a secret provider stays an administrator's to set: a reference
+   * reads whatever path it names with the provider's own sign-in, which reaches more than one
+   * workspace's secrets. A manager stores the secret itself, and may take references away.
+   */
+  const REFS_ADMIN = {
+    error: 'forbidden',
+    message: 'Only an administrator takes a secret from a secret provider: store it here instead',
+  };
+  const refsRefused = (me: { admin: boolean }, refs: unknown) =>
+    !me.admin && !!refs && Object.keys(refs).length > 0;
 
   app.get<WithId>('/api/v1/workspaces/:id/credentials', { schema: ID }, async (request, reply) => {
     const me = signedIn(request, reply);
@@ -85,8 +97,9 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
     // AFS-241: a reference's path is for the workspace's administrators, who fix a broken one.
     const paths = me.admin || (await accessOf(db, request))?.onWorkspace(workspace.id) === 'rw';
     const list = await shownRefs(db, await listCredentials(db, workspace.id), paths);
-    if (!me.admin) return list;
-    // AFS-150: an administrator (who may delete one) is told what uses each, by name.
+    // AFS-150: who may delete one (an administrator; AFS-397: a manager of the workspace) is told
+    // what uses each, by name.
+    if (!me.admin && !(await accessOf(db, request))?.manages(workspace.id)) return list;
     const uses = await credentialUses(db, workspace.id);
     return list.map((c) => (uses.has(c.id) ? { ...c, uses: uses.get(c.id) } : c));
   });
@@ -113,8 +126,9 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
       },
     },
     answering(async (request, reply) => {
-      const me = administrator(request, reply);
+      const me = await manager(db, request, reply, { workspace: request.params.id });
       if (!me) return reply;
+      if (refsRefused(me, request.body.refs)) return reply.code(403).send(REFS_ADMIN);
       const workspace = await getWorkspace(db, request.params.id);
       if (!workspace)
         return reply.code(404).send({ error: 'not_found', message: 'No such workspace' });
@@ -158,9 +172,17 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
       },
     },
     answering(async (request, reply) => {
-      const me = administrator(request, reply);
+      const me = await manager(db, request, reply, { credential: request.params.id });
       if (!me) return reply;
+      if (refsRefused(me, request.body.refs)) return reply.code(403).send(REFS_ADMIN);
       const before = await getCredential(db, request.params.id);
+      // AFS-397: one that reads from a secret provider is changed by an administrator only (a
+      // manager may delete it).
+      if (!me.admin && before?.refs && Object.keys(before.refs).length)
+        return reply.code(403).send({
+          error: 'forbidden',
+          message: 'It reads from a secret provider: an administrator changes it',
+        });
       const changed = (
         await shownRefs(
           db,
@@ -196,7 +218,7 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
     '/api/v1/credentials/:id',
     { schema: ID },
     answering(async (request, reply) => {
-      const me = administrator(request, reply);
+      const me = await manager(db, request, reply, { credential: request.params.id });
       if (!me) return reply;
       const credential = await getCredential(db, request.params.id);
       if (!credential) return reply.code(404).send(NONE);

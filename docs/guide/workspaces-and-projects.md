@@ -12,8 +12,9 @@ is a Git repository containing flows (`*.flow.yaml`), playbooks, roles and inven
 A new server has one workspace, **Default**, made with the first administrator. Rename it in its
 settings, or leave it: a team that needs one workspace never has to think about them.
 
-Administrators create workspaces (**All workspaces › Add workspace**) and projects (**Build ›
-Projects › Add project**):
+Administrators create workspaces (**All workspaces › Add workspace**). Projects (**Build ›
+Projects › Add project**) are created, changed and deleted by administrators and by people with
+[**Manage**](people-and-sign-in.md) on the workspace:
 
 - **Server-hosted repository** (no external URL): the server stores and serves the Git repository.
 - **Mirrored external repository** (`https://…`, `ssh://…` or `git@host:path`; URLs containing

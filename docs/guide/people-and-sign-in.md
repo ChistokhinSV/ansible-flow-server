@@ -17,17 +17,24 @@ exception on a single flow:
 | **Operate** (`operator`) | Everything in Read, plus launch configured runs, stop runs and **Run again**                                    |
 | **Edit** (`rw`)          | Everything in Operate, plus edit flows and files, `git push`, manage launch configurations and schedules, debug |
 | **Approve** (`approve`)  | Decide [approval gates](approvals.md) and view runs they govern (combines with any level without lowering it)   |
+| **Manage** (`manage`)    | Everything in Edit, plus add, change and delete the workspace's projects and credentials                        |
 
 - **Effective access**: a user gets the highest level across their personal and group grants. A
   grant on a single flow replaces the workspace level for _that_ flow only (single-flow grants do
   not expose repository files, commit history or `git clone`).
+- **Manage**: for the people who run a workspace day to day, so a new project or credential does
+  not wait for an administrator of the server. It is given on a whole workspace (never on one
+  flow), by administrators only, beside a level or alone; it has no level to change, only **Take
+  back Manage…**. Someone with Manage can point a mirrored project at any Git address the server
+  can reach, so give it to people you would trust with that. Workspaces, access grants, people,
+  secret providers and the server's settings stay with administrators.
 - **Action grants**: let someone run a specific [action](actions.md) without seeing anything else in
   the workspace.
 - **Managing grants**: open **Govern › Access** (`/w/<workspace>/-/access`) to view the **Who can do
   what** matrix, click **Give access**, or open any row's **⋯** menu to change or revoke a grant in
   place. Someone who already has a level there (on the workspace, or on the same flow) is not
   offered another one: those levels are greyed out and **Change the level…** asks in their row
-  instead. Approve can still be given beside a level. After **Give** the focus stays on what it
+  instead. Approve and Manage can still be given beside a level. After **Give** the focus stays on what it
   said. Check your own effective access under **Account › Profile › Your access**.
 
 ## Local users, groups and CLI recovery

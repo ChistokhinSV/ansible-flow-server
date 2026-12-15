@@ -398,11 +398,17 @@ function Variables({
 function CredentialForm({
   workspace,
   editing,
+  refsToo,
   onDone,
   onCancel,
 }: {
   workspace: string;
   editing?: Credential;
+  /**
+   * AFS-397: an administrator may take a secret from a secret provider; a workspace's manager
+   * stores it here (the providers are not read, and no reference is sent).
+   */
+  refsToo: boolean;
   onDone(): void;
   onCancel(): void;
 }) {
@@ -427,7 +433,10 @@ function CredentialForm({
   );
   // AFS-252: a reference set aside by Stored here, given back by From a secret provider.
   const [parked, setParked] = useState<Record<string, SecretRef>>({});
-  const providers = useLoad(() => api.workspaceSecretProviders(workspace), [workspace]);
+  const providers = useLoad(
+    async () => (refsToo ? await api.workspaceSecretProviders(workspace) : []),
+    [workspace, refsToo],
+  );
   const choices = providers.data ?? [];
   // A change keeps the secret unless asked to replace it.
   const [replace, setReplace] = useState(!editing);
@@ -517,7 +526,9 @@ function CredentialForm({
             ...(kind === 'env' ? {} : { fields: visible() }),
             ...(replace ? { secret: secretPart() } : {}),
             // AFS-241: the references go whole; an env credential's with its variables.
-            ...((kind !== 'env' || replace) && (Object.keys(refsGiven).length || editing.refs)
+            ...(refsToo &&
+            (kind !== 'env' || replace) &&
+            (Object.keys(refsGiven).length || editing.refs)
               ? { refs: Object.keys(refsGiven).length ? refsGiven : null }
               : {}),
           });
@@ -528,7 +539,7 @@ function CredentialForm({
             ...(description.trim() ? { description: description.trim() } : {}),
             ...(kind === 'env' ? {} : { fields: visible() }),
             secret: secretPart(),
-            ...(Object.keys(refsGiven).length ? { refs: refsGiven } : {}),
+            ...(refsToo && Object.keys(refsGiven).length ? { refs: refsGiven } : {}),
           });
         onDone();
       }}
@@ -705,8 +716,19 @@ function UsedBy({ credential: c, workspace }: { credential: Credential; workspac
   );
 }
 
-/** A workspace's credentials. Shown to whoever may see the workspace; changed by administrators. */
-export function WorkspaceCredentials({ workspace, admin }: { workspace: string; admin: boolean }) {
+/**
+ * A workspace's credentials. Shown to whoever may see the workspace; changed by administrators
+ * and (AFS-397) the workspace's managers: `admin` is either, `refsToo` an administrator only.
+ */
+export function WorkspaceCredentials({
+  workspace,
+  admin,
+  refsToo = admin,
+}: {
+  workspace: string;
+  admin: boolean;
+  refsToo?: boolean;
+}) {
   const list = useLoad(() => api.credentials(workspace), [workspace]);
   const [open, setOpen] = useState<'new' | string>();
   const [error, setError] = useState<string>();
@@ -727,7 +749,12 @@ export function WorkspaceCredentials({ workspace, admin }: { workspace: string; 
         )}
       </div>
       {open === 'new' && (
-        <CredentialForm workspace={workspace} onDone={done} onCancel={() => setOpen(undefined)} />
+        <CredentialForm
+          workspace={workspace}
+          refsToo={refsToo}
+          onDone={done}
+          onCancel={() => setOpen(undefined)}
+        />
       )}
       {error && (
         <p className="notice error" role="alert">
@@ -743,7 +770,7 @@ export function WorkspaceCredentials({ workspace, admin }: { workspace: string; 
             <>
               {' '}
               An administrator
-              <AdminNames /> adds the credentials of a workspace.
+              <AdminNames /> or someone with Manage on the workspace adds its credentials.
             </>
           )}
         </p>
@@ -782,6 +809,13 @@ export function WorkspaceCredentials({ workspace, admin }: { workspace: string; 
                         <button
                           type="button"
                           aria-label={`Change ${c.name}`}
+                          // AFS-397: one that reads from a secret provider is an administrator's.
+                          disabled={!refsToo && !!c.refs && Object.keys(c.refs).length > 0}
+                          title={
+                            !refsToo && c.refs && Object.keys(c.refs).length > 0
+                              ? 'It reads from a secret provider: an administrator changes it'
+                              : undefined
+                          }
                           onClick={() => setOpen(open === c.id ? undefined : c.id)}
                         >
                           Change
@@ -836,6 +870,7 @@ export function WorkspaceCredentials({ workspace, admin }: { workspace: string; 
                 <h3>Change {c.name}</h3>
                 <CredentialForm
                   workspace={workspace}
+                  refsToo={refsToo}
                   editing={c}
                   onDone={done}
                   onCancel={() => setOpen(undefined)}

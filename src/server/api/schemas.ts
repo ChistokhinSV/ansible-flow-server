@@ -177,6 +177,10 @@ const levelOnWorkspace = {
   ...nullable(level),
   description: 'The level on the workspace; null: none',
 };
+const MANAGE = {
+  ...bool,
+  description: 'AFS-397: may add, change and delete the projects and credentials',
+};
 const REACH = {
   approve: bool,
   flows: listOf(
@@ -198,7 +202,9 @@ const REACH = {
 const USER_REACH = {
   always: {
     admin: bool,
-    workspaces: listOf(obj({ workspace: WORKSPACE_NAME, level: levelOnWorkspace, ...REACH })),
+    workspaces: listOf(
+      obj({ workspace: WORKSPACE_NAME, level: levelOnWorkspace, ...REACH }, { manage: MANAGE }),
+    ),
   },
   maybe: { approves: bool },
 };
@@ -525,6 +531,7 @@ export const SCHEMAS = {
         description: 'Read by its id: your own access level on it (admin: an administrator)',
         oneOf: [of('ro', 'operator', 'rw', 'admin'), { type: 'null' }],
       },
+      manage: MANAGE,
     },
     'A workspace: projects, credentials and access of one team',
   ),
@@ -1256,7 +1263,7 @@ export const SCHEMAS = {
     {
       id: str,
       principal: obj({ type: of('user', 'group'), id: str, name: str }),
-      level: of('ro', 'operator', 'rw', 'approve'),
+      level: of('ro', 'operator', 'rw', 'approve', 'manage'),
       workspace: str,
       createdAt: time,
       createdBy: str,
@@ -2003,7 +2010,7 @@ export const ANSWERS = {
     obj(
       {
         id: str,
-        level: of('ro', 'operator', 'rw', 'approve'),
+        level: of('ro', 'operator', 'rw', 'approve', 'manage'),
         workspace: WORKSPACE_NAME,
         createdAt: time,
         createdBy: str,
@@ -2022,7 +2029,7 @@ export const ANSWERS = {
         workspace: levelOnWorkspace,
         ...REACH,
       },
-      {},
+      { manage: MANAGE },
       'Who can do what in the workspace: one person',
     ),
   ),
@@ -2046,7 +2053,7 @@ export const ANSWERS = {
       flowOnly: { ...bool, description: 'You have grants on some flows only: these are they' },
       operatorsDebug: bool,
     },
-    {},
+    { manage: MANAGE },
     'What you may do in this project',
   ),
   approvers: obj(
