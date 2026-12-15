@@ -636,6 +636,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     "Save the draft as one commit on the project's branch (merged first when the branch moved; `choices` keeps the draft's or the branch's side per conflict, `force` the draft's side of the rest)",
     json(ANSWERS.draftSaved),
   ),
+  'POST /api/v1/drafts/:id/dev-bundle': S(
+    'Editing',
+    'signed in',
+    D,
+  )(
+    "Keep the draft as a commit for a check run before it is saved (on top of the commit it began from, on no branch): launch it with `dev` and the answer's `id`",
+    json(ANSWERS.draftCheck, 201),
+  ),
   'DELETE /api/v1/drafts/:id': S(
     'Editing',
     'signed in',
@@ -2008,6 +2016,7 @@ const NEEDS: Record<string, Who> = {
   'POST /api/v1/drafts/:id/here': 'ro',
   'POST /api/v1/drafts/:id/flushed': 'ro',
   'POST /api/v1/drafts/:id/save': 'rw',
+  'POST /api/v1/drafts/:id/dev-bundle': 'rw',
   'POST /api/v1/drafts/:id/save-to-library': 'rw',
   'DELETE /api/v1/drafts/:id': 'rw',
   'POST /api/v1/projects/:id/drafts/restore': 'rw',

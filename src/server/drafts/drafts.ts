@@ -22,12 +22,16 @@ import { layoutLevel, shownLayout, shownPositions } from '@ansible-flow/node/aut
 import { mergeFlowTexts } from '@ansible-flow/node/flowMerge';
 import type { Kysely } from 'kysely';
 import type { FlowDraftEditTable, Schema } from '../db/schema';
+import { addDevCommit, type DevBundle } from '../launch/dev';
 import type { Logger } from '../log';
 import { FLOW_FILE } from '../projects/flows';
 import type { Git } from '../projects/git';
 import { getProject, type Project, recordPushes } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { type DraftFile, hasNoSteps, startedFrom } from './startFrom';
+
+/** AFS-403: how long a draft's commit is kept for its check run. */
+const DRAFT_CHECK_HOURS = 24;
 
 export interface Editor {
   id: string;
@@ -759,6 +763,52 @@ export class Drafts {
         steps: stepTitles(last.before_text, last.after_text),
         ...changesOf(last.after_text, last.before_text),
       };
+    });
+  }
+
+  /**
+   * AFS-403: the draft as a commit of its own, for a check run before it is saved: the flow as
+   * the draft has it (and the files a start from a sample brings) on top of the commit the draft
+   * began from. It moves no branch, publishes nothing and leaves the draft as it is; whoever asks
+   * keeps the commit under a ref of the server's own. Not merged with what the branch got since:
+   * the check runs what is being edited.
+   */
+  async asCommit(id: string, by: Editor): Promise<DevBundle & { file: string; base: string }> {
+    const row = await this.row(id);
+    if (!row) throw new DraftError('not_found', 'No such draft');
+    const { git } = this.deps;
+    return this.one(id, async () => {
+      const draft = await this.row(id);
+      if (!draft) throw new DraftError('not_found', 'No such draft');
+      const base = draft.base_commit;
+      const adds: DraftFile[] = [];
+      const there = new Map<string, Promise<boolean>>();
+      for (const f of await this.files(id)) {
+        const at = /^roles\/[^/]+/.exec(f.path)?.[0] ?? f.path;
+        if (!there.has(at)) there.set(at, git.exists(draft.project_id, base, at));
+        if (!(await there.get(at))) adds.push(f);
+      }
+      const commit = await git.commitChanges(draft.project_id, {
+        parent: base,
+        writes: [
+          { path: draft.file, mode: '100644', bytes: Buffer.from(draft.text, 'utf8') },
+          ...adds.map((f) => ({ path: f.path, mode: '100644', bytes: f.bytes })),
+        ],
+        removes: [],
+        author: { name: by.name, email: `${by.login}@users.ansible-flow-server` },
+        message: `Draft of ${draft.file}, for a check run (not saved)\n`,
+      });
+      const kept = await addDevCommit(this.deps.db, git, {
+        project: draft.project_id,
+        commit,
+        by,
+        keepHours: DRAFT_CHECK_HOURS,
+      });
+      this.deps.log.info(
+        { file: draft.file, commit: commit.slice(0, 12), by: by.login },
+        'Draft kept as a commit for a check run',
+      );
+      return { ...kept, file: draft.file, base };
     });
   }
 

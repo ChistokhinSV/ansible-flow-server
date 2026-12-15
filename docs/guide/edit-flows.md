@@ -71,7 +71,14 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   canvas, **Stop editing** and **Save** on **Edit**, and **Discard** on **Bring back**.
 - **Code mode** (design against code) needs the repository compiled in an Ansible environment,
   which VS Code does: in the pages, **Re-sync from Git** says to open the flow in VS Code.
-- **Runs use the branch, not the draft**: save your draft before launching a run.
+- **Check before saving**: **Check…** keeps the draft as it is at that moment and offers the
+  flow's launch configurations, each opening its launch form in a new tab. The form's inputs are
+  the draft's, the run is a **Check** run only, and its page marks it **draft, not saved**. Nothing
+  reaches the branch and the draft stays open, so you can fix the flow, check again and save once.
+  It needs a launch configuration of the flow (for its inventory and environment) and checks the
+  flow as edited, on the commit the draft began from: files and inventory changed elsewhere and
+  not yet committed are not part of it. A kept draft is dropped after 24 hours.
+- **Real runs use the branch, not the draft**: save your draft before launching a real run.
 - **Repository files**: a step bound to a script or a file (`copy`'s `src`, say) that is not in the
   repository gets a warning on the canvas while you edit, as in VS Code: check runs and scenarios
   skip scripts, so nothing else says it before a real run.

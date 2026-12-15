@@ -16,6 +16,7 @@ import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql } from 'kysely';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
+import { DRAFT_PREFIX } from '../launch/dev';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
 import { keepStoredInputs, openStoredInputs } from '../launch/storedInputs';
 import { serverMeta } from '../meta';
@@ -121,6 +122,8 @@ export interface Run {
   hosts?: { total: number; failed: number };
   /** AFS-26: a dev run: a check run of someone's unpushed work. */
   dev?: true;
+  /** AFS-403: the dev run is of a flow's draft, checked in the pages before it was saved. */
+  draft?: true;
   /** AFS-34: the schedule that launched it. */
   schedule?: string;
   /** AFS-175: started through an action: the action's title then. */
@@ -900,6 +903,7 @@ export class RunQueue {
         ? { hosts: { total: row.host_count, failed: row.failed_count ?? 0 } }
         : {}),
       ...(row.dev_bundle ? { dev: true } : {}),
+      ...(row.dev_bundle?.startsWith(DRAFT_PREFIX) ? { draft: true } : {}),
       ...(row.schedule_id ? { schedule: row.schedule_id } : {}),
       ...(row.action_title ? { action: row.action_title } : {}),
       ...(row.ee_default === 1 ? { serverDefault: true as const } : {}),

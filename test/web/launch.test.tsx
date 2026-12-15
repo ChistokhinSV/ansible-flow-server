@@ -122,6 +122,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  // AFS-403: an address with a draft in it is that test's own.
+  window.history.replaceState(null, '', '/');
 });
 
 const common = (me: object) => ({
@@ -189,6 +191,44 @@ describe("a project's launch configurations", () => {
     expect(within(quiet).getByText('none yet')).toBeTruthy();
     expect(within(quiet).queryByRole('link', { name: /^Launch/ })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Add a launch configuration' })).toBeNull();
+  });
+});
+
+describe("a flow's draft checked before it is saved (AFS-403)", () => {
+  it("the form is the draft's, the run a check run of its kept commit, and no real run is offered", async () => {
+    const KEPT = 'b7d1c2a4e5f60718293a4b5c6d7e8f9012345678';
+    routes = {
+      ...common(dana),
+      [`GET /launch-configs/c1/form?mode=check&commit=${KEPT}`]: () => ({
+        body: { ...form, commit: KEPT },
+      }),
+      'POST /launch-configs/c1/launch': () => ({
+        status: 201,
+        body: { id: 'r9', number: 9, state: 'queued' },
+      }),
+      'GET /runs/r9': () => ({ status: 404, body: { error: 'not_found', message: 'gone' } }),
+    };
+    vi.stubGlobal('confirm', () => true);
+    window.history.replaceState(null, '', `/w/net/core/launch/c1?draft=b1&commit=${KEPT}`);
+    render(<App />);
+    const launch = await screen.findByRole('button', { name: LAUNCH });
+    expect(document.querySelector('[data-draft-run]')?.textContent).toMatch(
+      /This runs the flow's draft .* nothing reaches the branch/,
+    );
+    const modes = [...document.querySelectorAll<HTMLInputElement>('input[name="mode"]')];
+    expect(modes.map((m) => [m.value, m.checked, m.disabled])).toEqual([
+      ['check', true, false],
+      ['real', false, true],
+    ]);
+    expect(launch.textContent).toBe('Launch check run');
+    await screen.findByLabelText(/^devices/);
+    await waitFor(() => expect((launch as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(launch);
+    await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
+    const sent = asked.find((a) => a.key === 'POST /launch-configs/c1/launch')?.body;
+    expect(sent).toMatchObject({ dev: 'b1', mode: 'check' });
+    expect(sent).not.toHaveProperty('commit');
+    expect(sent).not.toHaveProperty('ref');
   });
 });
 

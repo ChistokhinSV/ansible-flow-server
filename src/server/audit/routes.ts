@@ -79,6 +79,8 @@ export const ACTIONS: Record<string, Action> = {
   // AFS-217: a playbook to a flow, a launch configuration and a check run, in one press.
   'POST /api/v1/projects/:id/first-check': { action: 'project.first-check', id: at() },
   'POST /api/v1/drafts/:id/save': { action: 'draft.save', id: at() },
+  // AFS-403: the draft kept as a commit for a check run: nothing saved, but a commit is made.
+  'POST /api/v1/drafts/:id/dev-bundle': { action: 'draft.check', id: at() },
   // AFS-202: a preview changes nothing: the route records its own entry when it saves.
   'POST /api/v1/drafts/:id/save-to-library': { action: 'library.save', id: at(), self: true },
   'DELETE /api/v1/drafts/:id': { action: 'draft.discard', id: at() },
