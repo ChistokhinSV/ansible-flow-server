@@ -370,6 +370,18 @@ scenarios:
         JSON.stringify({
           approvers: [],
           message: 'Check the change ticket first',
+          // AFS-395: a summary with a table wider than a phone and a word that does not break:
+          // it scrolls inside its box, never the page.
+          summary: [
+            '**2 hosts** will change:',
+            '',
+            '| Host | Model | Now | Target | Window | Change ticket |',
+            '| --- | --- | --- | --- | --- | --- |',
+            `| ${hosts[1]} | edge-router-with-a-long-model-name | 17.6.5 | 17.9.4a | 02:00-04:00 | CHG-0001234567 |`,
+            '| localhost | lab | 17.6.5 | 17.9.4a | 02:00-04:00 | CHG-0001234568 |',
+            '',
+            `<p>${LONG}</p>`,
+          ].join('\n'),
           next: { approved: 'Say hello to the team', rejected: 'Not approved' },
           after: ['Say hello to the team', `${LONG}-step`.slice(0, 80), 'Done'],
         }),

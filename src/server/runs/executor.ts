@@ -75,6 +75,7 @@ import { type Job, type Outcome, pausedGone, type RunQueue, type StepRecord } fr
 import { pullWithSignIn } from './registry';
 import { repositoryConfig } from './repoConfig';
 import { failuresOf, type InspectAsk, refusalFor, type Stepper } from './stepping';
+import { maskSummaries, recordedSummaries } from './summaries';
 import {
   failedWhy,
   NO_HOSTS,
@@ -262,6 +263,19 @@ export async function findEngine(wanted: ExecutorOptions['engine']): Promise<Eng
 /** The files the run's container needs from the designer (the probe and the event callback). */
 const assetsProbe = () =>
   fileURLToPath(new URL('./probe', import.meta.resolve('@ansible-flow/assets/package.json')));
+
+/**
+ * AFS-395: what the approval tells the approvers, from the stats of the segment that ended at it,
+ * masked as the run's output is.
+ */
+function gateSummary(
+  carried: Record<string, unknown>,
+  gate: string,
+  secrets: readonly string[],
+): { summary?: string } {
+  const said = recordedSummaries(carried)[gate];
+  return said ? { summary: hide(said, secrets) } : {};
+}
 
 /** A line of output with every secret value replaced, as written and as JSON would write it. */
 export function hide(text: string, secrets: readonly string[]): string {
@@ -1013,7 +1027,12 @@ export class Executor implements Stepper {
         const by = await link.stoppedBy().catch(() => undefined);
         line(`Stopped${by ? ` by ${by}` : ' on request'}${step ? ` during ${step}` : ''}`);
       }
-      const done = await link.finish(outcome, error, ended, kept);
+      const done = await link.finish(
+        outcome,
+        error,
+        ended,
+        maskSummaries(kept, (t) => hide(t, hidden)),
+      );
       if (!done) say.warn('The lease ran out before the run could be recorded');
       say.info({ outcome, ...(error ? { why: error } : {}) }, 'Run ended');
     };
@@ -1272,7 +1291,7 @@ export class Executor implements Stepper {
           {
             report: (v) => {
               if (v.summary?.running) lastRunning = v.summary.running;
-              const view = shown(v);
+              const view = maskSummaries(shown(v), (t) => hide(t, hidden));
               link.view(view);
               if (stepRec) notePause(v.step?.paused, view);
             },
@@ -1514,6 +1533,7 @@ export class Executor implements Stepper {
               node: { id: current.gate, key: node?.key ?? current.gate, title },
               segment: current.name,
               carried: outcome.carried,
+              ...gateSummary(outcome.carried, current.gate, hidden),
               ...(deadline ? { deadline } : {}),
               ...(node?.approval ? { approval: node.approval } : {}),
               ...(node?.intent ? { intent: node.intent } : {}),

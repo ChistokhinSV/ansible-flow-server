@@ -18,6 +18,11 @@ export interface Gate {
    * read about what they decide.
    */
   intent?: string;
+  /**
+   * AFS-395: what the flow rendered for the approvers when the run got here (Markdown, HTML
+   * allowed; secrets masked). The pages sanitise it; whoever else shows it must too.
+   */
+  summary?: string;
   decidedBy?: string;
   decidedAt?: string;
   comment?: string;

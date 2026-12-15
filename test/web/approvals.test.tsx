@@ -170,8 +170,17 @@ describe('approvals', () => {
   });
 
   it('the inbox: yours to decide with a comment, and others with why not', async () => {
+    const first = waiting('r1', true);
     let list = [
-      waiting('r1', true),
+      // AFS-395: with what the flow found for the approvers, as the run rendered it.
+      {
+        ...first,
+        gate: {
+          ...first.gate,
+          summary:
+            '**2 hosts** will reboot:\n\n- fw-01\n- sw-edge-01\n\n<img src="https://example.com/t.png">',
+        },
+      },
       waiting('r2', false, 'Only change-board may decide this approval'),
     ];
     routes = {
@@ -188,6 +197,14 @@ describe('approvals', () => {
       'section',
     ) as HTMLElement;
     expect(within(yours).getByText('Check the change ticket first')).toBeTruthy();
+    const found = yours.querySelector('[data-summary="change-approval"]') as HTMLElement;
+    expect(found.querySelector('strong')?.textContent).toBe('2 hosts');
+    expect(
+      within(found)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['fw-01', 'sw-edge-01']);
+    expect(found.querySelector('img')).toBeNull();
     expect(within(yours).getByRole('link', { name: 'Firewall upgrade #7' })).toBeTruthy();
     const others = screen
       .getByRole('heading', { name: 'Waiting for others' })

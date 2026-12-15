@@ -717,6 +717,7 @@ export const SCHEMAS = {
       deadline: time,
       message: str,
       intent: str,
+      summary: str,
       decidedBy: str,
       decidedAt: time,
       comment: str,

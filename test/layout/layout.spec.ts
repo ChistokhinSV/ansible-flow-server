@@ -552,6 +552,32 @@ test('debugRun at 390 x 844: the status line is in the window, the side bar not 
 });
 
 // AFS-312: a run that goes (here a real run waiting at an approval) can be stopped on a phone: its
+// AFS-395: a summary is the flow's own Markdown or HTML: a table wider than a phone scrolls
+// inside the summary's box, on the Approvals page and on the run's page, and the page does not.
+for (const where of ['approvals', 'run'] as const) {
+  test(`an approval's summary at 390 x 844 (${where}): a wide table scrolls in its box`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(stack.base + (where === 'run' ? stack.pages?.approvalRun : '/approvals'));
+    // A phone's run page keeps the approvals under Details.
+    if (where === 'run')
+      await page.getByRole('tab', { name: 'Details' }).click({ timeout: 45_000 });
+    const box = page.locator('.summary-text').first();
+    await expect(box.locator('table')).toBeVisible({ timeout: 45_000 });
+    await expect(box.locator('strong').first()).toHaveText('2 hosts');
+    const m = await box.evaluate((e) => ({
+      inner: e.scrollWidth,
+      own: e.clientWidth,
+      right: e.getBoundingClientRect().right,
+      page: document.documentElement.scrollWidth,
+    }));
+    expect(m.inner, 'the table is wider than the box').toBeGreaterThan(m.own);
+    expect(m.right, 'the box ends inside the window').toBeLessThanOrEqual(390.5);
+    expect(m.page, 'the page does not scroll sideways').toBeLessThanOrEqual(390);
+  });
+}
+
 // Stop is shown, named, and in the window, not only in the wider layouts' toolbar.
 test('a going run at 390 x 844: Stop is on screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

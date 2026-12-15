@@ -26,6 +26,7 @@ import { ProjectFlows } from '../projects/flows';
 import type { Git } from '../projects/git';
 import { type RunCursor, runCursor } from '../runs/cursor';
 import { type HostOutcomeLine, outcomeWords } from '../runs/outcomes';
+import { summaryPlain } from '../runs/summaries';
 import { type RunTarget, targetsWords } from '../runs/targets';
 import { READ_TOOLS, ServerFlowIO } from './flowIO';
 import { MCP_CALL, MCP_HEADER } from './mark';
@@ -690,10 +691,12 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                 summary?: {
                   nodes?: Record<string, unknown>;
                   outputs?: Record<string, Record<string, unknown>>;
+                  summaries?: Record<string, unknown>;
                 };
               }
             | undefined
         )?.summary;
+        const said = summary?.summaries;
         // AFS-337 (ADR-0041 §6): where a queued run waits and why, in the queue's words; the
         // worker a run ran on by name.
         const runJson = r.json as {
@@ -743,6 +746,14 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           ...(summary?.nodes ? { steps: summary.nodes } : {}),
           // AFS-117: what the run gave back (its flow's outputs), per host.
           ...(summary?.outputs ? { outputs: summary.outputs } : {}),
+          // AFS-395: what the flow's approvals and ends said, by step id, as text.
+          ...(said && Object.keys(said).length
+            ? {
+                summaries: Object.fromEntries(
+                  Object.entries(said).map(([node, text]) => [node, summaryPlain(String(text))]),
+                ),
+              }
+            : {}),
         });
       },
       run_output: async ({ run, tail }) => {
@@ -822,6 +833,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
             const gate = a.gate as {
               node: { key: string; title: string };
               message?: string;
+              summary?: string;
               deadline?: string;
             };
             const run = a.run as { id: string; number: number; flow: { name: string } };
@@ -832,6 +844,8 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               node: gate.node.key,
               title: gate.node.title,
               ...(gate.message ? { message: gate.message } : {}),
+              // AFS-395: what the flow found for the approvers, as text.
+              ...(gate.summary ? { summary: summaryPlain(gate.summary) } : {}),
               ...(gate.deadline ? { deadline: gate.deadline } : {}),
               launchedBy: a.requestedBy,
               mayDecide: a.mayDecide,

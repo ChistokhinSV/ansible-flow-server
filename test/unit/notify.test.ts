@@ -453,12 +453,17 @@ for (const [name, config] of databases) {
         segment: 'start',
         carried: { afd_hostsets: { flow_change_approval_waiting: ['fw-edge-01', 'fw-edge-02'] } },
         intent: 'The engineer on duty confirms the maintenance window.',
+        // AFS-395: what the flow found, as the run rendered it.
+        summary: '<p><b>2 hosts</b> go from 17.6 to 17.9</p>',
       });
       notifier.approvalWaiting(run.id, g.id);
       await notifier.idle();
       expect(sentTo(mails)).toEqual(['omar@example.net']);
       const mail = readable(smtp.received.at(-1)?.data ?? '');
       expect(mail).toContain('The engineer on duty confirms the maintenance window.');
+      // As text: a mail shows none of its HTML.
+      expect(mail).toContain('2 hosts go from 17.6 to 17.9');
+      expect(mail).not.toContain('<b>');
       expect(mail).toContain('Hosts (2) waiting: fw-edge-01, fw-edge-02');
       // AFS-211: dana would not be asked anyway: nothing is said of her deciding.
       expect(mail).toMatch(/Launched by .+ \(a .+ run\)\.$/m);
