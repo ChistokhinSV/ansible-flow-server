@@ -41,6 +41,7 @@ import {
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { listWorkspaces } from '../../src/server/projects/store';
 import { emptyPeople } from './helpers/clean';
 
 const PASSWORD = 'correct horse battery staple';
@@ -322,8 +323,14 @@ for (const [name, config] of databases) {
       ).rejects.toThrow(/at least 12/);
       expect(await listUsers(db())).toEqual([]);
 
+      // AFS-397: a refused setup leaves no workspace behind.
+      expect(await listWorkspaces(db())).toEqual([]);
       const admin = await createFirstAdmin(db(), code as string, input);
       expect(admin).toMatchObject({ login: 'dana', admin: true });
+      // AFS-397: the server starts with one workspace, so the first page is not an empty list.
+      expect((await listWorkspaces(db())).map((w) => [w.key, w.name])).toEqual([
+        ['default', 'Default'],
+      ]);
       // Once there is a user: no more setup, and no new code.
       expect(await setupNeeded(db())).toBe(false);
       expect(await setupCode(db())).toBeUndefined();

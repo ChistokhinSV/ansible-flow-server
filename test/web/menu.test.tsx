@@ -152,6 +152,20 @@ describe('the side menu', () => {
     ).toBe('page');
   });
 
+  it('AFS-397: one workspace and no right to add another: its name is a heading, not a switcher', async () => {
+    routes = { ...as(omar), 'GET /workspaces': () => ({ body: [net] }) };
+    render(<App />);
+    const build = await screen.findByRole('navigation', { name: 'Build' });
+    await within(build).findByText('Network team');
+    expect(screen.queryByRole('button', { name: /^Workspace: / })).toBeNull();
+    expect(links('Build')[0]).toEqual(['Projects', '/w/net']);
+    // An administrator keeps the menu: All workspaces is where another is added.
+    cleanup();
+    routes = { ...as(dana), 'GET /workspaces': () => ({ body: [net] }) };
+    render(<App />);
+    await screen.findByRole('button', { name: 'Workspace: Network team, change' });
+  });
+
   it('who has no workspace yet is told so in Build; an administrator may add one', async () => {
     routes = { ...as(dana), 'GET /workspaces': () => ({ body: [] }) };
     render(<App />);

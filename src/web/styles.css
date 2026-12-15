@@ -6422,6 +6422,19 @@ button.switcher {
   background: var(--raised);
   border: 1px solid var(--border);
 }
+/* AFS-397: one workspace and nothing to switch to: the same place and size, but not a button. */
+.switcher-static {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 6px;
+  padding: 7px 10px;
+  min-width: 0;
+}
+.rail-static:hover {
+  background: transparent;
+  color: var(--fg2);
+}
 button.switcher:hover:not(:disabled),
 button.switcher[aria-expanded="true"] {
   background: var(--button);

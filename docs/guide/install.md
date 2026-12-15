@@ -82,9 +82,9 @@ sudo /usr/local/bin/ansible-flow-server user add dana --name "Dana Whitfield" --
    dist/server.js user add dana --name "Dana Whitfield" --admin` (Compose) /
    `sudo /usr/local/bin/ansible-flow-server user add dana --name "Dana Whitfield" --admin` (Linux
    service).
-2. **Create a workspace and sample project**: open **All workspaces › Add workspace** (`network`),
-   then **Add project** (`firewalls`), set **Start with** to **Firewall firmware upgrade**, and
-   click **Start**.
+2. **Create a sample project**: the server starts with one workspace, **Default**. Open **Build ›
+   Projects › Add project** (`firewalls`), set **Start with** to **Firewall firmware upgrade**, and
+   click **Start**. For a workspace per team, open **All workspaces › Add workspace**.
 3. **Run a check run**: open the sample launch configuration **Firewalls on localhost**, keep mode
    **Check**, and press **Launch check run** to watch the flow execute on the canvas.
 4. **Try a real approval**: grant a colleague `approve` under **Govern › Access**, launch again in
