@@ -34,6 +34,7 @@ import {
 } from '../runs/stepping';
 import { flowAt, type LaunchConfigInput, LaunchConfigs, LaunchError } from './configs';
 import type { FactsReply, InventoryAnswer, InventoryQuestion } from './facts';
+import { FactsCache } from './factsCache';
 
 /** Reads a launch's inventory; the image is this server's when the launch names none. */
 export type InventoryReader = (
@@ -202,6 +203,8 @@ export function registerLaunch(
     vars?: VarIndexes;
     /** AFS-177: how long a step-by-step run's pause may wait at most (minutes). */
     stepTimeoutMinutes?: number;
+    /** AFS-402: how long what an inventory said is kept (tests shorten it). */
+    factsKeptMs?: number;
   },
 ): void {
   const dev = deps.dev ?? { maxBytes: 50 * 1024 * 1024, keepHours: 24 };
@@ -657,15 +660,22 @@ export function registerLaunch(
    * designer's dialog does: only an unreadable host list holds the count back.
    */
   const inventory = deps.inventory;
+  // AFS-402: what the inventory said, kept a while: the form opened again starts no container.
+  const kept = new FactsCache(deps.factsKeptMs);
   if (inventory)
-    app.post<WithId & { Body: LaunchRequest & { groups?: boolean } }>(
+    app.post<WithId & { Body: LaunchRequest & { groups?: boolean; fresh?: boolean } }>(
       '/api/v1/launch-configs/:id/facts',
       {
         schema: {
           ...ID,
           body: {
             ...REQUEST,
-            properties: { ...REQUEST.properties, groups: { type: 'boolean' } },
+            properties: {
+              ...REQUEST.properties,
+              groups: { type: 'boolean' },
+              // AFS-402: read the inventory again, whatever was kept of it.
+              fresh: { type: 'boolean' },
+            },
           },
         },
       },
@@ -673,7 +683,7 @@ export function registerLaunch(
         if (!signedIn(request, reply)) return reply;
         const config = await configs.get(request.params.id);
         if (!config) return reply.code(404).send(NONE);
-        const { groups, ...body } = request.body ?? {};
+        const { groups, fresh, ...body } = request.body ?? {};
         const asked = await devRequest(config.project, body);
         if ('status' in asked) {
           const { status, ...refusal } = asked;
@@ -697,24 +707,56 @@ export function registerLaunch(
         // AFS-191: a host list typed as JSON reads as its names; a broken one is said at its field.
         const lists = hostListTexts(form.fields, typed);
         const read = 'error' in lists ? lists : checkInputs(form.fields, lists.texts);
-        const answer = await inventory({
-          config: config.id,
-          secretInputs: form.fields.filter((f) => f.secret).map((f) => f.name),
-          project: config.project,
-          commit: form.commit,
-          doc: flow.doc,
-          inputs: 'inputs' in read ? read.inputs : {},
-          ...(form.inventory ? { inventory: form.inventory } : {}),
-          ...(form.eeImage ? { image: form.eeImage } : {}),
-          credentials: config.credentials,
-          ...(form.limit ? { limit: form.limit } : {}),
-          ...(groups ? { groups: true } : {}),
-        });
+        const inputs = 'inputs' in read ? read.inputs : {};
+        // Where it is read, and what was typed: an answer kept for both is the answer (AFS-402).
+        const ask = {
+          place: [
+            config.id,
+            config.project,
+            form.commit,
+            config.flowFile,
+            form.inventory ?? '',
+            form.eeImage ?? '',
+            [...config.credentials].sort(),
+            // Where its runs go is where it is read: other targets, another reader.
+            config.targets ?? null,
+            config.lastResort ?? null,
+          ],
+          typed: [inputs, form.limit ?? ''],
+          groups: !!groups,
+        };
+        if (fresh) kept.forget(ask.place);
+        const had = 'error' in read ? {} : kept.get(ask);
+        let answer: InventoryAnswer;
+        let readAt: number | undefined;
+        if ('answer' in had) {
+          answer = had.answer;
+          readAt = had.at;
+        } else {
+          // The groups are kept, the typed targets are new: only those are read.
+          const groupsKept = groups ? had.groups : undefined;
+          const read1 = await inventory({
+            config: config.id,
+            secretInputs: form.fields.filter((f) => f.secret).map((f) => f.name),
+            project: config.project,
+            commit: form.commit,
+            doc: flow.doc,
+            inputs,
+            ...(form.inventory ? { inventory: form.inventory } : {}),
+            ...(form.eeImage ? { image: form.eeImage } : {}),
+            credentials: config.credentials,
+            ...(form.limit ? { limit: form.limit } : {}),
+            ...(groups && !groupsKept ? { groups: true } : {}),
+          });
+          if (!('error' in read)) kept.put(ask, read1);
+          answer = { ...read1, ...groupsKept };
+        }
         const { facts: _facts, factsError: _why, ...rest } = answer;
         const replied: FactsReply = {
           ...('error' in read ? { ...rest, factsError: read.error, field: read.field } : answer),
           ...(form.inventory ? { inventory: form.inventory } : {}),
           commit: form.commit,
+          ...(readAt !== undefined ? { readAt: new Date(readAt).toISOString() } : {}),
         };
         return replied;
       },

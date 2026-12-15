@@ -371,6 +371,10 @@ function Crumbs({
 
 /** One input of the flow, as text, the way its type is typed. */
 /** The names of a comma-separated list as typed; a JSON list is not split here. */
+/** AFS-402: a time of today as the person's clock shows it. */
+const clock = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
 export const listNames = (typed: string): string[] =>
   typed.trimStart().startsWith('[')
     ? []
@@ -434,6 +438,8 @@ function InputField({
   origin,
   onForget,
   onStore,
+  readAt,
+  onReread,
 }: {
   field: LaunchField;
   value: string;
@@ -459,6 +465,9 @@ function InputField({
   onForget?: () => void;
   /** AFS-400: stores what is typed in this secret input with the configuration. */
   onStore?: () => void;
+  /** AFS-402: when the inventory said this (an answer kept), and how to have it read again. */
+  readAt?: string;
+  onReread?: () => void;
 }) {
   const listId = useId();
   const known = field.targets && Array.isArray(groups) ? groups : [];
@@ -603,6 +612,15 @@ function InputField({
                   </small>
                 ) : (
                   <small className="muted">No groups to pick from the inventory.</small>
+                )}
+                {/* AFS-402: the names are kept a while: a host added since is read on request. */}
+                {groups !== 'reading' && onReread && (
+                  <small className="muted" data-inventory-read>
+                    {readAt ? `Read at ${clock(readAt)}. ` : ''}
+                    <button type="button" className="link" onClick={onReread}>
+                      Read the inventory again
+                    </button>
+                  </small>
                 )}
               </div>
             )}
@@ -1301,6 +1319,16 @@ export function LaunchConfigPage({
   const [groups, setGroups] = useState<string[] | 'reading'>();
   /** AFS-261: why the inventory's groups could not be read, said where they would be. */
   const [groupsWhy, setGroupsWhy] = useState<string>();
+  /** AFS-402: when the kept answer was read; Read again asks for a new one. */
+  const [inventoryReadAt, setInventoryReadAt] = useState<string>();
+  const rereading = useRef(false);
+  const rereadInventory = () => {
+    rereading.current = true;
+    setGroups(undefined);
+    setGroupsWhy(undefined);
+    setGroupCounts(undefined);
+    setLive(undefined);
+  };
   const [groupCounts, setGroupCounts] = useState<Record<string, { count: number }>>();
   /**
    * AFS-147: what the inventory says of the targets and the limit as typed now (read again a moment
@@ -1334,6 +1362,8 @@ export function LaunchConfigPage({
     )
       return;
     setGroups('reading');
+    const fresh = rereading.current;
+    rereading.current = false;
     const start = Object.fromEntries(
       formFields.filter((f) => !f.secret).map((f) => [f.name, f.text]),
     );
@@ -1342,9 +1372,11 @@ export function LaunchConfigPage({
         ...(mode ? { mode } : {}),
         inputs: start,
         groups: true,
+        ...(fresh ? { fresh: true } : {}),
       } as LaunchRequest)
       .then(
         (r) => {
+          setInventoryReadAt(r.readAt);
           setGroups(r.groups ?? []);
           setGroupsWhy(r.groupsError);
           if (r.groupHosts) setGroupCounts(r.groupHosts);
@@ -1975,6 +2007,8 @@ export function LaunchConfigPage({
                             onStore: () => void store(f.name),
                           }
                         : {})}
+                      {...(f.targets && mayLaunch ? { onReread: rereadInventory } : {})}
+                      {...(inventoryReadAt ? { readAt: inventoryReadAt } : {})}
                       {...(groupsWhy ? { groupsWhy } : {})}
                       {...(form.data?.origins?.[f.name]
                         ? { origin: form.data.origins[f.name] }

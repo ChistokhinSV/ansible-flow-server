@@ -716,6 +716,44 @@ describe('the launch form', () => {
     expect(asked.filter((a) => a.key === 'POST /launch-configs/c1/facts')).toHaveLength(1);
   });
 
+  it('AFS-402: a kept answer says when it was read; Read again asks for a new one', async () => {
+    let reads = 0;
+    routes = {
+      ...common(dana),
+      'POST /launch-configs/c1/facts': (body) => {
+        reads += 1;
+        const fresh = (body as { fresh?: boolean }).fresh;
+        return {
+          body: {
+            groups: fresh ? ['edge', 'lab'] : ['edge'],
+            environment: 'ee:1 (docker)',
+            commit: COMMIT,
+            ...(fresh ? {} : { readAt: '2026-11-13T12:00:00.000Z' }),
+          },
+        };
+      },
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    await screen.findByRole('group', { name: 'Groups for devices' });
+    expect(document.querySelector('[data-inventory-read]')?.textContent).toMatch(/^Read at \S+/);
+    fireEvent.click(screen.getByRole('button', { name: 'Read the inventory again' }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('group', { name: 'Groups for devices' })).queryByRole('button', {
+          name: 'lab',
+        }),
+      ).toBeTruthy(),
+    );
+    const facts = asked.filter((a) => a.key === 'POST /launch-configs/c1/facts');
+    expect(facts.at(-1)?.body).toMatchObject({ groups: true, fresh: true });
+    expect(reads).toBe(2);
+    // A new answer is not said to be an old one.
+    expect(document.querySelector('[data-inventory-read]')?.textContent).toBe(
+      'Read the inventory again',
+    );
+  });
+
   it('AFS-261: groups that cannot be read say why, once, instead of "No groups to pick"', async () => {
     const why =
       'The hosts could not be read from the inventory: Cannot read the credential "NetBox token" (NETBOX_TOKEN): HashiCorp Vault "Lab Vault" refused the read (403)';
