@@ -896,6 +896,73 @@ describe('the launch form', () => {
   });
 });
 
+// AFS-400: a secret input is stored with the configuration by a button of its own (write-only),
+// replaced or forgotten the same way; who may only launch sees no such button.
+describe('a stored secret input', () => {
+  const withStored = (stored: boolean) => ({
+    ...form,
+    fields: form.fields.map((f) =>
+      f.name === 'api_password' ? { ...f, ...(stored ? { stored: true } : {}) } : f,
+    ),
+  });
+
+  it('is stored by its own button, not shown again, and forgotten on request', async () => {
+    let stored = false;
+    routes = {
+      ...common(dana),
+      'GET /launch-configs/c1/form?': () => ({ body: withStored(stored) }),
+      'PATCH /launch-configs/c1': (body) => {
+        const value = (body as { storedInputs: Record<string, string | null> }).storedInputs
+          .api_password;
+        stored = !!value;
+        return { body: config };
+      },
+    };
+    vi.spyOn(window, 'confirm').mockImplementation(() => true);
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    const secret = (await screen.findByLabelText(/api_password/)) as HTMLInputElement;
+    const store = screen.getByRole('button', { name: 'Store this value' }) as HTMLButtonElement;
+    // Nothing typed: nothing to store.
+    expect(store.disabled).toBe(true);
+    expect(secret.required).toBe(true);
+    fireEvent.change(secret, { target: { value: 's3cret-value' } });
+    fireEvent.click(store);
+    await screen.findByText(/api_password is stored, never to be shown again/);
+    expect(asked.find((a) => a.key === 'PATCH /launch-configs/c1')?.body).toEqual({
+      storedInputs: { api_password: 's3cret-value' },
+    });
+    // The page forgets it too, and a launch need not give it any more.
+    await screen.findByRole('button', { name: 'Forget the stored value' });
+    const after = screen.getByLabelText(/api_password/) as HTMLInputElement;
+    expect(after.value).toBe('');
+    expect(after.required).toBe(false);
+    expect(after.placeholder).toBe('stored');
+    expect(document.body.textContent).not.toContain('s3cret-value');
+    expect(screen.getByRole('button', { name: 'Replace the stored value' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Forget the stored value' }));
+    await screen.findByText('The stored value of api_password is forgotten.');
+    expect(asked.filter((a) => a.key === 'PATCH /launch-configs/c1').at(-1)?.body).toEqual({
+      storedInputs: { api_password: null },
+    });
+    await screen.findByRole('button', { name: 'Store this value' });
+  });
+
+  it('who may only launch sees that it is stored, with no button to change it', async () => {
+    routes = {
+      ...common(omar),
+      'GET /launch-configs/c1/form?': () => ({ body: withStored(true) }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    const secret = (await screen.findByLabelText(/api_password/)) as HTMLInputElement;
+    expect(secret.required).toBe(false);
+    expect(screen.getByText(/a value is stored with this launch configuration/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /stored value|Store this value/ })).toBeNull();
+  });
+});
+
 // AFS-368 (R3E3-2): Launch is disabled while it asks; refused, the focus is on it again, not on
 // the page's body.
 describe('a refused launch', () => {

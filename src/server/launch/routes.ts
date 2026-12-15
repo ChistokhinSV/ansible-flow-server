@@ -56,6 +56,9 @@ const orNull = (max: number) => ({ type: ['string', 'null'], maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
 const NONE = { error: 'not_found', message: 'No such launch configuration' };
 
+/** AFS-400: secret inputs to store, by name; null or an empty text forgets one. */
+type StoredChanges = Record<string, string | null>;
+
 const CONFIG = {
   name: text(100, 1),
   description: text(1000),
@@ -350,19 +353,54 @@ export function registerLaunch(
     };
   });
 
-  app.patch<WithId & { Body: Partial<LaunchConfigInput> }>(
+  app.patch<WithId & { Body: Partial<LaunchConfigInput> & { storedInputs?: StoredChanges } }>(
     '/api/v1/launch-configs/:id',
     {
       schema: {
         ...ID,
-        body: { type: 'object', additionalProperties: false, properties: CONFIG },
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ...CONFIG,
+            // AFS-400: secret inputs to store (write-only); null or "": forget the one stored.
+            storedInputs: {
+              type: 'object',
+              maxProperties: 50,
+              additionalProperties: { type: ['string', 'null'], maxLength: 20000 },
+            },
+          },
+        },
       },
     },
     answering(async (request, reply) => {
       // rw on its flow: checked before; pointed at another flow, rw on that one too.
       const me = signedIn(request, reply);
       if (!me) return reply;
+      const { storedInputs, ...body } = request.body;
+      request.body = body;
       const before = await configs.get(request.params.id);
+      // AFS-400: checked before anything changes: only a secret input of the flow is stored.
+      const stores = Object.entries(storedInputs ?? {});
+      if (before && stores.length) {
+        if (!deps.queue)
+          throw new LaunchError('invalid', 'This server does not run flows', 'storedInputs');
+        const form = (await prepareLaunch(deps, before, {}, false)).form;
+        if (!form) throw new LaunchError('invalid', 'The flow cannot be read', 'storedInputs');
+        for (const [name, value] of stores) {
+          const field = form.fields.find((f) => f.name === name);
+          // Forgetting is always allowed: the flow may have lost the input since.
+          if (value === null || value === '') continue;
+          if (!field)
+            throw new LaunchError('invalid', `The flow has no input ${name.slice(0, 60)}`, name);
+          if (!field.secret)
+            throw new LaunchError(
+              'invalid',
+              `${name} is not a secret input: keep it as a start value`,
+              name,
+            );
+        }
+      }
       if (
         before &&
         request.body.flowFile &&
@@ -382,9 +420,23 @@ export function registerLaunch(
             changed.inputs,
           ).sort()
         : [];
+      if (stores.length) await deps.queue?.keepStoredInputs(changed.id, storedInputs ?? {});
       request.auditDetail = {
         changed: changedKeys(request.body, before, changed),
         ...(inputs.length ? { inputs } : {}),
+        // The names only: which were stored and which forgotten. Never a value.
+        ...(stores.length
+          ? {
+              stored: stores
+                .filter(([, v]) => v)
+                .map(([n]) => n)
+                .sort(),
+              forgotten: stores
+                .filter(([, v]) => !v)
+                .map(([n]) => n)
+                .sort(),
+            }
+          : {}),
       };
       request.log.info(
         { by: me.login, config: changed.name, changed: Object.keys(request.body) },

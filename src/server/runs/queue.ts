@@ -17,6 +17,7 @@ import { type Kysely, sql } from 'kysely';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
+import { keepStoredInputs, openStoredInputs } from '../launch/storedInputs';
 import { serverMeta } from '../meta';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
@@ -547,6 +548,16 @@ export class RunQueue {
     readonly limits: QueueLimits = { maxRuns: 4, perProject: 1 },
     readonly targeting: TargetingOptions = {},
   ) {}
+
+  /** AFS-400: a configuration's stored secret inputs, opened for a launch. Never log this. */
+  storedInputs(config: string): Promise<Record<string, string>> {
+    return openStoredInputs(this.db, this.key, config);
+  }
+
+  /** AFS-400: stores (or, with null, forgets) secret inputs of a configuration. */
+  keepStoredInputs(config: string, changes: Record<string, string | null>): Promise<void> {
+    return keepStoredInputs(this.db, this.key, config, changes);
+  }
 
   /** AFS-330: the targeting settings now, with their defaults. */
   private settings(): TargetSettings & { queueWaitMinutes: number } {

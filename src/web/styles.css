@@ -8726,3 +8726,11 @@ a.last-run-ago > .muted {
 .run-output-host select {
   max-width: 14rem;
 }
+
+/* AFS-400: Store and Forget under a secret input: on a line of their own, wrapping on a phone. */
+.stored-input {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}

@@ -276,8 +276,9 @@ export function ActionValues({
                   {i.name} <span className="badge">secret</span>
                 </span>
                 <small className="muted">
-                  Never kept in a launch configuration: a credential of {configName} gives it, or
-                  the flow runs without it.
+                  Never kept in a launch configuration as a start value: store it on the launch form
+                  of {configName}, or a credential of {configName} gives it, or the flow runs
+                  without it.
                 </small>
               </div>
             ) : (

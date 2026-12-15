@@ -422,6 +422,8 @@ function InputField({
   counts,
   warning,
   origin,
+  onForget,
+  onStore,
 }: {
   field: LaunchField;
   value: string;
@@ -440,6 +442,13 @@ function InputField({
   groups?: string[] | 'reading';
   /** AFS-261: why there are no groups to offer, when reading them failed. */
   groupsWhy?: string;
+  /**
+   * AFS-400: the person may change the configuration: a secret input says it can be stored, and
+   * one that is stored can be forgotten.
+   */
+  onForget?: () => void;
+  /** AFS-400: stores what is typed in this secret input with the configuration. */
+  onStore?: () => void;
 }) {
   const listId = useId();
   const known = field.targets && Array.isArray(groups) ? groups : [];
@@ -468,7 +477,13 @@ function InputField({
         ? 'Comma-separated, or a JSON list.'
         : 'The hosts or groups the flow starts on: comma-separated, or a JSON list.'
       : '',
-    field.secret ? 'Secret: typed hidden, never kept.' : '',
+    field.secret
+      ? field.stored
+        ? 'Secret: a value is stored with this launch configuration, so launches, schedules and actions need not give it. What you type here is for this run only.'
+        : onForget
+          ? 'Secret: typed hidden. Store this value keeps it with the launch configuration, never to be shown again.'
+          : 'Secret: typed hidden, never kept.'
+      : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -513,9 +528,33 @@ function InputField({
               spellCheck={false}
               value={value}
               onChange={(e) => onChange(e.target.value)}
-              required={field.required}
+              required={field.required && !field.stored}
+              {...(field.stored ? { placeholder: 'stored' } : {})}
               {...(suggest.length ? { list: listId } : {})}
             />
+            {field.secret && onStore && (
+              <span className="stored-input">
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={onStore}
+                  disabled={value === ''}
+                  data-store={field.name}
+                >
+                  {field.stored ? 'Replace the stored value' : 'Store this value'}
+                </button>
+                {field.stored && onForget && (
+                  <button
+                    type="button"
+                    className="quiet"
+                    onClick={onForget}
+                    data-forget={field.name}
+                  >
+                    Forget the stored value
+                  </button>
+                )}
+              </span>
+            )}
             {suggest.length > 0 && <Suggestions id={listId} values={suggest} />}
             {/* AFS-138: the groups come a moment after the form: their row keeps its height from
                 the start, so Launch does not move under the pointer. */}
@@ -1596,8 +1635,46 @@ export function LaunchConfigPage({
         (names) => new Set([...names].filter((n) => fields.some((f) => f.name === n && f.secret))),
       );
       setSaved(
-        `Start values kept: ${Object.keys(changed.inputs).join(', ') || 'none'}. Secret inputs are never kept.`,
+        `Start values kept: ${Object.keys(changed.inputs).join(', ') || 'none'}. Secret inputs are stored one by one, with Store this value.`,
       );
+    } catch (e) {
+      refused(e);
+    } finally {
+      setBusy(undefined);
+    }
+  };
+  /** AFS-400: what is typed in a secret input is stored, write-only, with the configuration. */
+  const store = async (name: string) => {
+    const value = texts[name] ?? '';
+    if (!value) return;
+    start('save');
+    try {
+      await api.changeLaunchConfig(c.id, { storedInputs: { [name]: value } });
+      // What was stored is not kept on the page either.
+      setTexts((t) => Object.fromEntries(Object.entries(t).filter(([n]) => n !== name)));
+      setTyped((names) => new Set([...names].filter((n) => n !== name)));
+      form.reload();
+      setSaved(`${name} is stored, never to be shown again. Launches use it unless one is typed.`);
+    } catch (e) {
+      refused(e);
+    } finally {
+      setBusy(undefined);
+    }
+  };
+  /** AFS-400: the stored value of a secret input is forgotten: launches ask for it again. */
+  const forget = async (name: string) => {
+    if (
+      !(await ask(
+        `Forget the stored value of ${name}? Launches, schedules and actions will need it given.`,
+        { yes: 'Forget', danger: true },
+      ))
+    )
+      return;
+    start('save');
+    try {
+      await api.changeLaunchConfig(c.id, { storedInputs: { [name]: null } });
+      form.reload();
+      setSaved(`The stored value of ${name} is forgotten.`);
     } catch (e) {
       refused(e);
     } finally {
@@ -1790,6 +1867,12 @@ export function LaunchConfigPage({
                       settle(f.name);
                     }}
                     groups={groups}
+                    {...(mayManage && f.secret
+                      ? {
+                          onForget: () => void forget(f.name),
+                          onStore: () => void store(f.name),
+                        }
+                      : {})}
                     {...(groupsWhy ? { groupsWhy } : {})}
                     {...(form.data?.origins?.[f.name] ? { origin: form.data.origins[f.name] } : {})}
                     {...(groupCounts ? { counts: groupCounts } : {})}

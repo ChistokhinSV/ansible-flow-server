@@ -108,7 +108,11 @@ export interface StepAsked {
 }
 
 /** AFS-305: a field, with the flow's own default (what an emptied value runs with). */
-export type FormField = LaunchField & { flowDefault?: string };
+export type FormField = LaunchField & {
+  flowDefault?: string;
+  /** AFS-400: a secret input whose value the configuration has stored: a launch need not give it. */
+  stored?: true;
+};
 
 export interface LaunchForm {
   commit: string;
@@ -156,7 +160,7 @@ export interface PrepareDeps {
    * AFS-330: with the queue, a launch no target of whose configuration has a registered worker
    * that may run the workspace is refused (ADR-0041 §2, "No match at launch").
    */
-  queue?: Pick<RunQueue, 'targetProblem'>;
+  queue?: Pick<RunQueue, 'targetProblem'> & Partial<Pick<RunQueue, 'storedInputs'>>;
   /**
    * AFS-45: with it, a real run of a configuration that needs passing scenarios is refused
    * unless the flow's scenarios at the commit passed in Ansible (ADR-0041 §5).
@@ -291,8 +295,18 @@ export async function prepareLaunch(
   for (const name of Object.keys(request.inputs ?? {}))
     if (!known.has(name))
       problems.push({ field: name, message: `The flow has no input ${name.slice(0, 60)}` });
+  // AFS-400: a secret input the configuration has stored is the run's, unless the launch gives
+  // one of its own. An input that is not secret (any more) never takes a stored value.
+  const stored = (await deps.queue?.storedInputs?.(config.id)) ?? {};
+  for (const field of fields)
+    if (field.secret && stored[field.name] !== undefined) field.stored = true;
   const typed = Object.fromEntries(
-    fields.map((field) => [field.name, request.inputs?.[field.name] ?? field.text]),
+    fields.map((field) => [
+      field.name,
+      (field.stored ? request.inputs?.[field.name] || stored[field.name] : undefined) ??
+        request.inputs?.[field.name] ??
+        field.text,
+    ]),
   );
   const lists = hostListTexts(fields, typed);
   if ('error' in lists) problems.push({ field: lists.field, message: lists.error });

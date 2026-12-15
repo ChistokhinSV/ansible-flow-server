@@ -65,6 +65,22 @@ const MIGRATIONS: Record<string, Migration> = {
         .execute();
     },
   },
+  // AFS-400: a launch configuration's stored secret inputs: one sealed value per input name,
+  // gone with the configuration.
+  '0052_launch_config_input': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('launch_config_input')
+        .addColumn('config_id', 'text', (c) =>
+          c.notNull().references('launch_config.id').onDelete('cascade'),
+        )
+        .addColumn('name', 'text', (c) => c.notNull())
+        .addColumn('sealed', 'text', (c) => c.notNull())
+        .addColumn('updated_at', 'text', (c) => c.notNull())
+        .addPrimaryKeyConstraint('launch_config_input_pk', ['config_id', 'name'])
+        .execute();
+    },
+  },
   // AFS-338 (ADR-0041 §1.7, mock-up `worker`): what a worker says of its spool (reports waiting
   // to be sent, and its room) and of its snapshot cache, with each heartbeat, as JSON.
   '0051_worker_health': {

@@ -74,7 +74,8 @@ are secrets, so the word `False` would be masked wherever it shows in the run's 
 
 ## The master key
 
-Stored secrets, sealed run inputs, TLS private keys, SMTP passwords and webhook signing keys are
+Stored secrets, sealed run inputs, the launch configurations' stored secret inputs, TLS private
+keys, SMTP passwords and webhook signing keys are
 encrypted with a 32-byte **master key** kept outside the database:
 
 - By default, first startup generates `<data>/master.key` and logs its key ID. **Back this key up

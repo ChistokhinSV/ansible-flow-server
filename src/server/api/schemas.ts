@@ -976,7 +976,7 @@ export const SCHEMAS = {
       fields: listOf(
         obj(
           { name: str, required: bool, secret: bool, text: str },
-          { type: str, targets: bool, description: str, flowDefault: str },
+          { type: str, targets: bool, description: str, flowDefault: str, stored: bool },
         ),
       ),
     },

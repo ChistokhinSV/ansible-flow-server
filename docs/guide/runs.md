@@ -123,6 +123,12 @@ Open a launch configuration's **Launch** tab (or click **Run** directly on a flo
   so a stray Enter does not start a real change. Use
   **Keep as start values** (`rw`) to save non-secret form edits back to the configuration. Launching
   another branch or commit than the configuration's requires `rw`.
+- **A secret input** (an API token, a licence key) is typed hidden and is never a start value.
+  With `rw`, **Store this value** under it keeps what you typed with the launch configuration:
+  encrypted with the server's key, never shown again, masked in the run's output. Launches,
+  [schedules](schedules.md) and [actions](actions.md) of the configuration then run without asking
+  for it; a value typed at launch is used for that run only. **Replace the stored value** and
+  **Forget the stored value** change it. The audit log names the input, never its value.
 
 ## Watching a run
 
