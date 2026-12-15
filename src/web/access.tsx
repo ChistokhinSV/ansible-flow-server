@@ -67,7 +67,7 @@ export { LEVEL_NAME };
 const LEVEL_DOES: Record<GrantLevel, string> = {
   ro: 'sees flows and runs, clones',
   operator: 'launches as configured, stops runs',
-  rw: 'any branch, configurations, pushes',
+  rw: 'any branch, operations, pushes',
   approve: 'decides approval gates',
   manage: 'adds, changes and deletes projects and credentials; edits too',
 };
@@ -78,7 +78,7 @@ const LEVEL_DOES: Record<GrantLevel, string> = {
 const FLOW_DOES: Record<GrantLevel, string> = {
   ro: 'sees the flow and its runs',
   operator: 'launches it as configured, stops its runs',
-  rw: 'launches any branch, manages its configurations',
+  rw: 'launches any branch, manages its operations',
   approve: 'decides its approval gates',
   // Never given on one flow: the words are for the type only.
   manage: 'adds, changes and deletes projects and credentials',
@@ -1065,7 +1065,7 @@ export function WorkspaceAccess({
               e.target.checked,
               setRequiring,
               (on) => api.setRequireScenarios(workspace, on),
-              'new configurations need passing scenarios',
+              'new operations need passing scenarios',
             )
           }
         />

@@ -586,7 +586,7 @@ export function registerLaunch(
         status: 400,
         error: 'invalid',
         message:
-          "Only a dev run names an environment or an inventory: other runs take the configuration's",
+          "Only a dev run names an environment or an inventory: other runs take the operation's",
         field: asked.environment ? 'environment' : 'inventory',
       };
     if (!asked.dev) return asked;

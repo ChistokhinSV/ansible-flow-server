@@ -14,7 +14,7 @@ unfolds it; on phones it collapses into **Menu**):
   - **Inbox** (`/`): your daily triage home, badged with how many items need you and you have not
     marked read.
   - **Runs** (`/runs`): all runs across workspaces, filterable by workspace, state, project, launch
-    configuration and **Mine**.
+    operation and **Mine**.
   - **Approvals** (`/approvals`): gates waiting for a decision, badged with your pending count.
   - **Operations** (`/operations`): [published operations](actions.md) you can run (people who
     may only run published operations see **Operations** as their entire menu).
@@ -55,7 +55,7 @@ top right to narrow to one workspace via `?workspace=<key>`):
 - **Needs you**:
   - **Approvals** you may decide (**Review**).
   - **Paused runs** you started (**Continue**, **Step**, **Open**).
-  - **Failed runs** of yours from the last 7 days until that configuration or flow runs again
+  - **Failed runs** of yours from the last 7 days until that operation or flow runs again
     (**Open**, **Run again**). A run lost with its worker stays until read, also after a later
     run, with its worker and the hosts that were part-way through a step.
   - **Runs out of contact** you launched, or of flows you operate, while their worker is silent.

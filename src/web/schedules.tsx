@@ -297,7 +297,7 @@ function ScheduleForm({
       <div className="field">
         <label htmlFor={ids.mode}>Mode</label>
         <select id={ids.mode} value={input.mode} onChange={set('mode')}>
-          <option value="">as the configuration says</option>
+          <option value="">as the operation says</option>
           <option value="check">check (shows what would change)</option>
           <option value="real">real</option>
         </select>
@@ -310,7 +310,7 @@ function ScheduleForm({
         pattern={COMMIT_PATTERN}
         title={COMMIT_TITLE}
         spellCheck={false}
-        hint={`As shown here (12 digits) or in full. Empty: ${takes.pinned ? `the configuration's pinned commit (${takes.pinned.slice(0, 12)})` : `the newest commit of ${takes.branch} when it fires`}.`}
+        hint={`As shown here (12 digits) or in full. Empty: ${takes.pinned ? `the operation's pinned commit (${takes.pinned.slice(0, 12)})` : `the newest commit of ${takes.branch} when it fires`}.`}
       />
       {fields.length > 0 && (
         <fieldset>
@@ -319,7 +319,7 @@ function ScheduleForm({
             const hint = [
               f.description,
               f.text
-                ? "Empty: the configuration's start value."
+                ? "Empty: the operation's start value."
                 : f.required
                   ? 'Needed: there is no start value.'
                   : '',
@@ -540,8 +540,8 @@ export function SchedulesSection({
           {!s.enabled && s.offWhy && (
             <p className="notice warn" data-off-why>
               Turned off by the server: {s.offWhy.charAt(0).toLowerCase() + s.offWhy.slice(1)}.
-              Resume it once this configuration runs a flow that is there (its Settings name the
-              flow file).
+              Resume it once this operation runs a flow that is there (its Settings name the flow
+              file).
             </p>
           )}
           <dl className="facts">
@@ -583,7 +583,7 @@ export function SchedulesSection({
               ) : takes.pinned ? (
                 // AFS-150: the schedule follows the configuration's pin.
                 <>
-                  , the configuration's pinned commit <code>{takes.pinned.slice(0, 12)}</code>
+                  , the operation's pinned commit <code>{takes.pinned.slice(0, 12)}</code>
                 </>
               ) : (
                 <>

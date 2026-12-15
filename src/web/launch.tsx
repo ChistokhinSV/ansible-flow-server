@@ -160,8 +160,8 @@ export function fillFrom(
   if (secret.length)
     notes.push(`Secret inputs are not filled in (${secret.join(', ')}): type them again.`);
   const head = differs.length
-    ? `Filled in from run #${run.number}: unlike the configuration, ${differs.join('; ')}.`
-    : `Filled in from run #${run.number}: the same as the configuration.`;
+    ? `Filled in from run #${run.number}: unlike the operation, ${differs.join('; ')}.`
+    : `Filled in from run #${run.number}: the same as the operation.`;
   return {
     texts,
     ...(mode ? { mode } : {}),
@@ -1106,7 +1106,7 @@ function ConfigRuns({ config, me }: { config: LaunchConfig; me: User }) {
   return (
     <section className="panel" aria-label="Runs">
       {(!fresh || list.error) && <Loading state={list} />}
-      {fresh && rows?.length === 0 && <p className="empty">No run of this configuration yet.</p>}
+      {fresh && rows?.length === 0 && <p className="empty">No run of this operation yet.</p>}
       {fresh && !!rows?.length && <RunList runs={rows} me={me} showConfig={false} />}
       <OlderRuns pages={pages} />
     </section>
@@ -1633,8 +1633,8 @@ export function LaunchConfigPage({
         .catch(() => undefined);
       const none = !!read && !read.hasScenarios;
       const why = none
-        ? `${form.data?.flow.name ?? 'The flow'} has no scenarios${commit ? ` at ${commit.slice(0, 7)}` : ''}, and real runs of this configuration need passing scenarios: add scenarios to the flow (in VS Code, or ask an agent), or launch a check run.`
-        : 'Real runs of this configuration need passing scenarios: run the scenarios first, or launch a check run.';
+        ? `${form.data?.flow.name ?? 'The flow'} has no scenarios${commit ? ` at ${commit.slice(0, 7)}` : ''}, and real runs of this operation need passing scenarios: add scenarios to the flow (in VS Code, or ask an agent), or launch a check run.`
+        : 'Real runs of this operation need passing scenarios: run the scenarios first, or launch a check run.';
       setNoScenarios(none);
       setScenariosSaid(undefined);
       setProblems([{ field: 'scenarios', message: why }]);
@@ -1849,8 +1849,8 @@ export function LaunchConfigPage({
       )}
       {c.flowGone && (
         <p className="notice warn" role="status">
-          {c.flowGone}: it cannot be launched until the flow is back, or the configuration is
-          pointed at another flow.
+          {c.flowGone}: it cannot be launched until the flow is back, or the operation is pointed at
+          another flow.
         </p>
       )}
       <Tabs
@@ -1975,7 +1975,7 @@ export function LaunchConfigPage({
                     {launchForm.limited ? (
                       <>
                         The other {rest.length === 1 ? 'input runs' : `${rest.length} inputs run`}{' '}
-                        with this configuration's values: changing them needs read and write on this
+                        with this operation's values: changing them needs read and write on this
                         flow.
                       </>
                     ) : (
@@ -2138,8 +2138,8 @@ export function LaunchConfigPage({
                   </div>
                   {mayLaunch && !mayManage && (
                     <p className="muted">
-                      You launch what the configuration names: another branch or commit needs read
-                      and write access.
+                      You launch what the operation names: another branch or commit needs read and
+                      write access.
                     </p>
                   )}
                   <Labelled

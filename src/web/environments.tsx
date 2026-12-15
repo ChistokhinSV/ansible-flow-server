@@ -1351,7 +1351,7 @@ export function EnvironmentCheck({
                 required
                 // AFS-194: a name made from this flow's file, not another project's.
                 placeholder={`${(c.flow.file.split('/').at(-1) ?? 'flow').replace(/\.flow\.ya?ml$/, '').toLowerCase()}-ee`}
-                hint="Its spec is what the flow needs; it is built right away. Then choose it in the configuration."
+                hint="Its spec is what the flow needs; it is built right away. Then choose it in the operation."
               />
               {error && (
                 <p className="notice error" role="alert">

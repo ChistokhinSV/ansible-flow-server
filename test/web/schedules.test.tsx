@@ -272,12 +272,12 @@ describe('schedules of an operation', () => {
     const box = await section();
     // A schedule with no commit of its own runs the configuration's pinned one, and says so.
     const one = await within(box).findByRole('article', { name: 'Weekdays at three' });
-    expect(one.textContent).toContain("the configuration's pinned commit 9f2c1e7ab3d4");
+    expect(one.textContent).toContain("the operation's pinned commit 9f2c1e7ab3d4");
     expect(one.textContent).not.toContain('newest commit');
 
     fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
     expect(
-      within(box).getByText(/Empty: the configuration's pinned commit \(9f2c1e7ab3d4\)/),
+      within(box).getByText(/Empty: the operation's pinned commit \(9f2c1e7ab3d4\)/),
     ).toBeTruthy();
     fireEvent.change(within(box).getByLabelText('Name'), { target: { value: 'Bad' } });
     fireEvent.change(within(box).getByLabelText('Time zone'), { target: { value: 'Mars/Base' } });

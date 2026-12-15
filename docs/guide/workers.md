@@ -26,10 +26,10 @@ Operations name the workers and tags their runs go to (see
 - A target is a worker by name or a set of tags. A worker that may not run the workspace, is
   draining or needs an update takes no job of it.
 - The **last resort** (`AFS_LAST_RESORT`: `worker:<name>`, `tags:<a,b>` or `none`; default
-  `worker:server`) ends every configuration's targets unless the configuration says no last resort. It is
+  `worker:server`) ends every operation's targets unless the operation says no last resort. It is
   used when the target before it is as `AFS_LAST_RESORT_WHEN` says for
   `AFS_LAST_RESORT_WAIT_MINUTES`.
-- **Default worker tags** (`AFS_DEFAULT_WORKER_TAGS`, `server`) are offered to new configurations.
+- **Default worker tags** (`AFS_DEFAULT_WORKER_TAGS`, `server`) are offered to new operations.
 - An environment built on the server and not pushed to a registry can run only on the built-in
   worker: a remote worker is never given such a job, and the queue says why the run waits.
 
@@ -241,7 +241,7 @@ that cannot reach the server.
   the secrets it sent; scopes and watches are kept with the run on the server.
 - A pause nobody answers stops by itself after `AFS_RUN_STEP_TIMEOUT_MINUTES`, also while the worker
   cannot reach the server.
-- The launch dialog's hosts (what a launch would touch) are read where the configuration's runs
+- The launch dialog's hosts (what a launch would touch) are read where the operation's runs
   would go: on a worker of its first target that has one online, the server itself when that is the
   built-in worker. The worker gets the commit's files and only what the inventory needs of the
   credentials (a registry sign-in, a dynamic source's variables), once per question; secret inputs

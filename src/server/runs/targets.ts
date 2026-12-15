@@ -418,7 +418,7 @@ export function noWorkerProblem(
     return `no worker that may run this workspace has the tags ${labelOf(t)}`;
   });
   const resort = targets.some((t) => t.lastResort);
-  return `No worker can run this: ${why.join(', ')}${resort ? '' : noLastResort ? ', and the configuration has no last resort' : ', and there is no last resort'}`;
+  return `No worker can run this: ${why.join(', ')}${resort ? '' : noLastResort ? ', and the operation has no last resort' : ', and there is no last resort'}`;
 }
 
 /**

@@ -188,7 +188,7 @@ const DEFS: Def[] = [
     name: 'AFS_LAST_RESORT',
     label: 'Last resort',
     group: 'Workers and queue',
-    help: 'Where a run goes after every target of its configuration: worker:<name>, tags:<a,b> or none.',
+    help: 'Where a run goes after every target of its operation: worker:<name>, tags:<a,b> or none.',
     kind: 'now',
     type: 'text',
     default: 'worker:server',

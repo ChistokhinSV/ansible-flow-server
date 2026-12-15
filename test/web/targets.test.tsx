@@ -490,7 +490,7 @@ describe('the words of a wait, a refusal and a fallback (AFS-347, AFS-358)', () 
           targets: [{ tags: ['nomatch'] }],
           states: [{ workers: 0, online: 0, slots: 0, free: 0 }],
           refused:
-            'No worker can run this: no worker that may run this workspace has the tags `nomatch`, and the configuration has no last resort',
+            'No worker can run this: no worker that may run this workspace has the tags `nomatch`, and the operation has no last resort',
         }}
       />,
     );

@@ -443,7 +443,7 @@ describe("an operation's tabs (AFS-85)", () => {
   it('Runs: says when there is none', async () => {
     routes = { ...common(dana), [RUNS]: () => ({ body: [] }) };
     page('runs');
-    expect(await screen.findByText('No run of this configuration yet.')).toBeTruthy();
+    expect(await screen.findByText('No run of this operation yet.')).toBeTruthy();
   });
 
   it('Runs: older runs are a page further, from where the last one ended', async () => {
@@ -1716,11 +1716,11 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
     };
     window.history.replaceState(null, '', '/w/net/core/launch/c1');
     render(<App />);
-    await screen.findByText(/real runs of this configuration are refused/);
+    await screen.findByText(/real runs of this operation are refused/);
     fireEvent.click(screen.getByRole('radio', { name: /^real run/i }));
     fireEvent.click(await screen.findByRole('button', { name: LAUNCH }));
     const said = await screen.findByText(
-      /^Firewall upgrade has no scenarios at 9f2c1e7, and real runs of this configuration need passing scenarios: add scenarios to the flow/,
+      /^Firewall upgrade has no scenarios at 9f2c1e7, and real runs of this operation need passing scenarios: add scenarios to the flow/,
     );
     const refusal = said.closest('[data-scenarios-refused]') as HTMLElement;
     expect(within(refusal).queryByRole('button', { name: 'Run scenarios' })).toBeNull();
@@ -1747,12 +1747,12 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
         body: {
           error: 'scenarios_not_passed',
           message:
-            'Scenarios of Firewall upgrade at 9f2c1e7: not checked yet. Run scenarios first: real runs of this configuration need passing scenarios',
+            'Scenarios of Firewall upgrade at 9f2c1e7: not checked yet. Run scenarios first: real runs of this operation need passing scenarios',
           problems: [
             {
               field: 'scenarios',
               message:
-                'Scenarios of Firewall upgrade at 9f2c1e7: not checked yet. Run scenarios first: real runs of this configuration need passing scenarios',
+                'Scenarios of Firewall upgrade at 9f2c1e7: not checked yet. Run scenarios first: real runs of this operation need passing scenarios',
             },
           ],
         },
@@ -1893,7 +1893,7 @@ describe('AFS-401: the Launch tab uses the launch form', () => {
     page(omar);
     await screen.findByLabelText('Search the hosts and groups for Switch');
     expect(document.querySelector('[data-launch-rest]')?.textContent).toMatch(
-      /^The other 2 inputs run with this configuration's values: changing them needs read and write/,
+      /^The other 2 inputs run with this operation's values: changing them needs read and write/,
     );
     expect(screen.queryByRole('button', { name: /^All inputs/ })).toBeNull();
     expect(screen.queryByLabelText(/^retries/)).toBeNull();

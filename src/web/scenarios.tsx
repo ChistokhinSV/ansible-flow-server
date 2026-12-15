@@ -534,7 +534,7 @@ export function LaunchScenarios({
       <Fact>
         <span data-launch-scenarios="none">
           none at <code>{commit.slice(0, 7)}</code>
-          <span className="bad-text">: real runs of this configuration are refused</span>
+          <span className="bad-text">: real runs of this operation are refused</span>
         </span>
       </Fact>
     ) : null;

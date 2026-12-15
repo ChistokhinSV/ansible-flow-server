@@ -1187,7 +1187,7 @@ export function QueuePage() {
             <thead>
               <tr>
                 <th scope="col">Run</th>
-                <th scope="col">Flow and configuration</th>
+                <th scope="col">Flow and operation</th>
                 <th scope="col">Where it may go</th>
                 <th scope="col">Waits</th>
                 <th scope="col">Why it waits</th>
@@ -1252,7 +1252,7 @@ export function QueuePage() {
       )}
       <p className="muted qu-foot">
         Oldest first. A run nobody can take does not hold back the ones behind it. The marked target
-        is the one reached; a run moves on only as its configuration says
+        is the one reached; a run moves on only as its operation says
         {queue.data?.workers ? (
           <>
             {' '}

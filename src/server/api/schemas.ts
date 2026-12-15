@@ -1853,7 +1853,7 @@ export const ANSWERS = {
     },
     'The hosts a launch would touch, read from its inventory',
   ),
-  environmentCheck: open(obj({}, {}, "Whether the configuration's image has what the flow needs")),
+  environmentCheck: open(obj({}, {}, "Whether the operation's image has what the flow needs")),
   scheduleTimes: obj(
     { times: listOf(time) },
     { problems: listOf(obj({ message: str }, { field: str })) },

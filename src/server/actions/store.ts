@@ -277,10 +277,7 @@ export function checkSettings(
     let max: number | undefined;
     if (a.start?.trim()) {
       if (field.type !== 'host_list')
-        throw invalid(
-          `${label} is not a host list: it starts with the configuration's value`,
-          'asked',
-        );
+        throw invalid(`${label} is not a host list: it starts with the operation's value`, 'asked');
       const picked = names(text(a.start, `The start value of ${label}`, 2000));
       const outside = choices && picked.find((n) => !choices?.includes(n));
       if (outside)

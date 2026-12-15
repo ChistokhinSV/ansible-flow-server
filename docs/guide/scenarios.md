@@ -55,7 +55,7 @@ simulation's (**simulated only**), else **not checked**.
 - **The project's History** marks each commit with the verdict of each flow checked there:
   "Hello, Ansible: passed 2 of 2".
 - **The launch form** says the verdict of the commit it will run in **What will run**: "Scenarios at
-  a1b2c3d: passed 5 of 5", a link to the flow's Scenarios panel. A configuration that needs passing
+  a1b2c3d: passed 5 of 5", a link to the flow's Scenarios panel. An operation that needs passing
   scenarios says when real runs are refused, with **Run scenarios** for who may launch; once pressed
   it says what came of it there, and the verdict when the check in Ansible ends. A refused launch
   says why, with **Run scenarios** and **The flow's scenarios**.
@@ -88,7 +88,7 @@ They need no inventory, no credential and no access to devices: a small worker i
 them all.
 
 The image a flow's scenarios run in is the one of the flow's newest operation, else the
-workspace's only [environment](environments.md) (also when that configuration names no image), else
+workspace's only [environment](environments.md) (also when that operation names no image), else
 the server's default image.
 
 Check jobs are not runs: they have no run number and are left out of Runs, a flow's last run, the
@@ -97,7 +97,7 @@ project's first run is #1, also after checks.
 
 ## Real runs need passing scenarios
 
-A [operation](launch-configurations.md) can say **Real runs need passing scenarios**
+An [operation](launch-configurations.md) can say **Real runs need passing scenarios**
 (`requireScenarios: true`). A real run of it is then refused unless the flow's scenarios at the
 commit that would run passed in Ansible. A flow with no scenarios file does not pass. Check runs are
 never held back.
@@ -113,7 +113,7 @@ never held back.
 The option is off by default. It is in an operation's **Settings**, under the mode. A
 workspace can make it the default of its new operations: an administrator ticks **New
 operations start with "Real runs need passing scenarios"** on the workspace's **Access**
-tab (`requireScenarios` on `PATCH /api/v1/workspaces/{id}`). Configurations already there keep their
+tab (`requireScenarios` on `PATCH /api/v1/workspaces/{id}`). Operations already there keep their
 own choice.
 
 ## API and MCP

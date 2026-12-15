@@ -536,7 +536,7 @@ describe('the launch form', () => {
     expect(screen.getByTestId('facts').textContent).toBe('');
     cleanup();
     form(true);
-    expect(await screen.findByText(/real runs of this configuration are refused/)).toBeTruthy();
+    expect(await screen.findByText(/real runs of this operation are refused/)).toBeTruthy();
   });
 });
 

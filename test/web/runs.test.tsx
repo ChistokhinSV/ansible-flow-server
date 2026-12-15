@@ -240,7 +240,7 @@ describe('the runs list', () => {
         'Network operations',
       ),
     );
-    expect(list.querySelector('.runs-head')?.textContent).toContain('WorkspaceConfiguration');
+    expect(list.querySelector('.runs-head')?.textContent).toContain('WorkspaceOperation');
     // Choosing a workspace drops a project of another one, and asks the server for its runs.
     fireEvent.change(await screen.findByRole('combobox', { name: 'Workspace' }), {
       target: { value: 'lab' },

@@ -250,7 +250,7 @@ export function RunList({
           <span>State</span>
           <span>Run</span>
           {workspaceOf && <span>Workspace</span>}
-          {showConfig && <span>Configuration</span>}
+          {showConfig && <span>Operation</span>}
           <span>Mode</span>
           {worker && <span>Worker</span>}
           <span>By</span>
@@ -696,7 +696,7 @@ export function RunsPage({ me }: { me: User }) {
             type="search"
             className="run-find"
             value={typed}
-            placeholder="flow, configuration, login or #number"
+            placeholder="flow, operation, login or #number"
             onChange={(e) => setTyped(e.target.value)}
             spellCheck={false}
           />
@@ -773,7 +773,7 @@ export function RunsPage({ me }: { me: User }) {
               value={knownConfig ? config : ''}
               onChange={(e) => choose({ config: e.target.value })}
             >
-              <option value="">all configurations</option>
+              <option value="">all operations</option>
               {configs.data?.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}

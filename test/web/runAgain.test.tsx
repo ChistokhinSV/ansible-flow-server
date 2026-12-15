@@ -267,7 +267,7 @@ describe('Run again ▾', () => {
       step: { every: true, debug: true, pauseOnFailure: true },
     });
     expect(onlyQuestion({ ...run, mode: 'check' } as Run, { ...offer, risks: [] })).toBe(
-      'Run #41 again as a check run on 3 hosts: edge-02.lab.example, edge-07.lab.example, lb-02.lab.example (commit 3f9c2a1d0b4e, the same inputs, the credentials of its configuration)? Approvals are asked again.',
+      'Run #41 again as a check run on 3 hosts: edge-02.lab.example, edge-07.lab.example, lb-02.lab.example (commit 3f9c2a1d0b4e, the same inputs, the credentials of its operation)? Approvals are asked again.',
     );
     // AFS-251: a step-by-step run again says so, as Launch does.
     const stepped = { ...run, mode: 'check', step: { every: true, points: [], timeoutS: 3600 } };
@@ -322,7 +322,7 @@ describe('Change and run', () => {
       mode: 'real',
       limit: '',
       commit: 'b'.repeat(40),
-      line: 'Filled in from run #41: unlike the configuration, a real run; no limit; commit bbbbbbbbbbbb; the input devices. Secret inputs are not filled in (api_password): type them again.',
+      line: 'Filled in from run #41: unlike the operation, a real run; no limit; commit bbbbbbbbbbbb; the input devices. Secret inputs are not filled in (api_password): type them again.',
     });
     // AFS-251: a step-by-step run fills Step by step; a run again of some hosts says so.
     expect(
@@ -342,12 +342,12 @@ describe('Change and run', () => {
     ).toEqual({
       texts: {},
       stepped: true,
-      line: 'Filled in from run #41: unlike the configuration, step by step. Run #41 ran on only edge-02: this launch runs on every host its limit takes.',
+      line: 'Filled in from run #41: unlike the operation, step by step. Run #41 ran on only edge-02: this launch runs on every host its limit takes.',
     });
     // Who may not pick a commit runs the configuration's, and is told.
     expect(fillFrom({ ...from, mode: 'check', limit: 'edge', inputs: {} }, form, false)).toEqual({
       texts: {},
-      line: 'Filled in from run #41: the same as the configuration. It runs commit aaaaaaaaaaaa; run #41 ran bbbbbbbbbbbb.',
+      line: 'Filled in from run #41: the same as the operation. It runs commit aaaaaaaaaaaa; run #41 ran bbbbbbbbbbbb.',
     });
   });
 });

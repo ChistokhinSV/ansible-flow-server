@@ -15,29 +15,29 @@ settings.
 With `rw` on the workspace (or as an administrator), open an operation's **Settings**
 and, under **Operation's form**, click **Publish it** (the published operation's ID is its
 operation's ID; the address `/operations/<id>/edit` opens that section). The same fields are what
-the configuration's **Launch** tab shows first: see [Launching a run](runs.md#launching-a-run).
+the operation's **Launch** tab shows first: see [Launching a run](runs.md#launching-a-run).
 
 - **Title** and **What it does**: plain words shown to runners (_Restart the edge switch_). Whoever
   saves the form last becomes its **owner**, named to runners when something goes wrong.
 - **What it asks**: tick only the inputs the runner should choose, giving each a friendly label and
-  help text. Unticked inputs stay locked to the configuration's values (secrets are never asked —
+  help text. Unticked inputs stay locked to the operation's values (secrets are never asked —
   supply them via [credentials](credentials.md)).
   - Constrain inputs with comma-separated **Choices**, or restrict a host list to **Only hosts of
     group** (choices and a group cannot be combined) and cap **How many hosts** (_one host_, _up to
     N_, or _any number_). Asked host lists start empty unless you set **Starts with**: the launch
-    configuration's start value never fills them in.
+    operation's start value never fills them in.
 - **Values** (under Operation's form, once it is published): every input of the flow in one list.
   What the form asks is shown as runners see it (label, help, choices, group, how many hosts). What
   it does not ask runs with the operation's start values, and you change them right here,
   with the same fields as the form, then **Save values** (or **Discard**). They are the
-  configuration's start values: a launch from its Launch tab starts with them too. An asked
-  input shows its choices on a line of their own and the configuration's start value the form
+  operation's start values: a launch from its Launch tab starts with them too. An asked
+  input shows its choices on a line of their own and the operation's start value the form
   starts with; a start value that is not one of the choices is said in a warning (the form then
   starts with none picked). An asked host list says what its form starts with: the hosts of
-  **Starts with**, or no host picked (the configuration's start value is not used for it, so one
+  **Starts with**, or no host picked (the operation's start value is not used for it, so one
   press of Run never reaches a whole group by itself). Changing them
   needs `rw` on the flow; otherwise the list is read-only. A secret input is never a start
-  value: the list says so. Store it on the configuration's launch form
+  value: the list says so. Store it on the operation's launch form
   ([Store this value](runs.md#operations)) or give it with a [credential](credentials.md). The audit log names
   the inputs changed, never their values.
 - **Mode and confirmation**: fix whether the published operation runs as **Check** or **Real**, and
@@ -48,7 +48,7 @@ the configuration's **Launch** tab shows first: see [Launching a run](runs.md#la
   editors can grant to users/groups who already have access in the workspace; administrators can
   grant to anyone). **May run** exposes _only_ that operation and the runner's own runs of it —
   nothing else in the workspace. Operators, `rw` editors of the flow and administrators can already run it. On the
-  configuration's **Launch** tab an operator is held to the operation's form too: see
+  operation's **Launch** tab an operator is held to the operation's form too: see
   [Launching a run](runs.md#launching-a-run).
 
 ## Running a published operation and watching progress

@@ -518,7 +518,7 @@ describe("the launch dialog's inventory", () => {
       .where('id', '=', config)
       .execute();
     const none = await onB('POST', `/api/v1/operations/${config}/facts`, {});
-    expect(none.json().factsError).toContain('No worker of this configuration');
+    expect(none.json().factsError).toContain('No worker of this operation');
     expect(local.length).toBe(2);
     await database.db
       .updateTable('launch_config')

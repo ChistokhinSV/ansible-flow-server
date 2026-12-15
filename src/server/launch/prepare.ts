@@ -357,7 +357,7 @@ export async function prepareLaunch(
     if (have.length !== config.credentials.length)
       problems.push({
         field: 'credentials',
-        message: 'A credential of this configuration is gone',
+        message: 'A credential of this operation is gone',
       });
   }
   const nowhere = await deps.queue?.targetProblem(config.id, project.workspace);

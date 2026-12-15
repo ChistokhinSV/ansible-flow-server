@@ -484,10 +484,10 @@ for (const [name, config] of databases) {
       await addConfig('resort', [{ tags: ['site-b'] }]);
       const q = queue();
       expect(await q.targetProblem('typo', workspace)).toBe(
-        'No worker can run this: no worker that may run this workspace has the tags `site-b`, and the configuration has no last resort',
+        'No worker can run this: no worker that may run this workspace has the tags `site-b`, and the operation has no last resort',
       );
       expect(await q.targetProblem('elsewhere', workspace)).toBe(
-        'No worker can run this: dc-east-1 may not run this workspace, and the configuration has no last resort',
+        'No worker can run this: dc-east-1 may not run this workspace, and the operation has no last resort',
       );
       // The last resort, the built-in worker, may run it.
       expect(await q.targetProblem('resort', workspace)).toBeUndefined();
@@ -765,7 +765,7 @@ describe.skipIf(!databases[0]?.[1])('targets over HTTP', () => {
     expect(refused.json().problems).toContainEqual({
       field: 'targets',
       message:
-        'No worker can run this: no worker that may run this workspace has the tags `site-b`, and the configuration has no last resort',
+        'No worker can run this: no worker that may run this workspace has the tags `site-b`, and the operation has no last resort',
     });
     await call('PATCH', `/api/v1/operations/${id}`, admin, { targets: [{ tags: ['site-a'] }] });
     const launched = await call('POST', `/api/v1/operations/${id}/launch`, member, {});

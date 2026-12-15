@@ -94,7 +94,7 @@ export const GUIDE_PAGES: { title: string; page: string; about: string }[][] = [
     {
       title: 'Schedules',
       page: 'schedules.md',
-      about: 'Launch a configuration on a cron or at a set time',
+      about: 'Launch an operation on a cron or at a set time',
     },
     {
       title: 'Inbox and navigation',

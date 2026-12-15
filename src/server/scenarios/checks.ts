@@ -691,8 +691,8 @@ export class ScenarioChecks {
         verdict: 'not-checked',
         commit,
         message: has
-          ? `Scenarios of ${flow.name} at ${short}: not checked yet. Run scenarios first: real runs of this configuration need passing scenarios.`
-          : `${flow.name} has no scenarios at ${short}: real runs of this configuration need passing scenarios.`,
+          ? `Scenarios of ${flow.name} at ${short}: not checked yet. Run scenarios first: real runs of this operation need passing scenarios.`
+          : `${flow.name} has no scenarios at ${short}: real runs of this operation need passing scenarios.`,
       };
     }
     const words =
@@ -704,7 +704,7 @@ export class ScenarioChecks {
     return {
       verdict: c.verdict,
       commit,
-      message: `Scenarios of ${flow.name} at ${short}: ${words}. Real runs of this configuration need passing scenarios.`,
+      message: `Scenarios of ${flow.name} at ${short}: ${words}. Real runs of this operation need passing scenarios.`,
     };
   }
 }

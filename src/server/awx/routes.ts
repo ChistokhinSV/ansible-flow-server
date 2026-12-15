@@ -544,7 +544,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
             if (repoInv.paths.length)
               throw new StartFromError(
                 'refused',
-                `Pick an inventory for ${item.name} (${awx ? `AWX "${awx}"` : 'it has none in AWX'}): the repository has no ansible.cfg that names one, so its configuration would run with none`,
+                `Pick an inventory for ${item.name} (${awx ? `AWX "${awx}"` : 'it has none in AWX'}): the repository has no ansible.cfg that names one, so its operation would run with none`,
               );
             noInventory.add(item);
           }
@@ -602,7 +602,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
             : item.config.name;
           if (noInventory.has(item))
             left.push(
-              `${item.name}: its operation has no inventory, as the repository has none: add one to the repository and set it on the configuration`,
+              `${item.name}: its operation has no inventory, as the repository has none: add one to the repository and set it on the operation`,
             );
           const inventory =
             body.inventories?.[item.inventory?.awx ?? ''] ?? item.inventory?.suggested ?? '';
@@ -695,7 +695,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
         }
         if (schedulesMade.length)
           left.push(
-            `Schedules are off. Turn them on after ${branch} is merged and their configurations point at ${project.gitRef}.`,
+            `Schedules are off. Turn them on after ${branch} is merged and their operations point at ${project.gitRef}.`,
           );
         const marked = await markImported(db, preview.id, { branch, commit, items: done });
         if (!marked)

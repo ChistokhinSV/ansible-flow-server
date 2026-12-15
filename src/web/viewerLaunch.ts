@@ -424,7 +424,7 @@ export function askName(suggested: string): Promise<string | undefined> {
     const help = document.createElement('p');
     help.className = 'muted';
     help.textContent =
-      'Like the configuration this dialog runs, with this mode and these inputs. Secret inputs are never kept.';
+      'Like the operation this dialog runs, with this mode and these inputs. Secret inputs are never kept.';
     const actions = document.createElement('div');
     actions.className = 'afd-modal-actions';
     const cancel = document.createElement('button');

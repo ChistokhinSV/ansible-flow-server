@@ -1458,7 +1458,7 @@ export function ConfigActionSection({
                           {i.type === 'host_list' && (
                             <Labelled
                               label="Starts with"
-                              hint="Empty (best): the runner picks. Never the configuration's value."
+                              hint="Empty (best): the runner picks. Never the operation's value."
                             >
                               {(props) => (
                                 <input

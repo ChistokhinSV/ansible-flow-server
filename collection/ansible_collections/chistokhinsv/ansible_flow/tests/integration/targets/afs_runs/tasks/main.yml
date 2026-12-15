@@ -63,7 +63,7 @@
           config='Hello localhost', state='succeeded', limit=5) }}"
       no_log: true
 
-    - name: Launch by the configuration's id without waiting
+    - name: Launch by the operation's id without waiting
       chistokhinsv.ansible_flow.run:
         operation: "{{ run.operation.id }}"
         inputs:

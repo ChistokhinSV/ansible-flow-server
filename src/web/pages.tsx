@@ -2039,7 +2039,7 @@ export function ProjectPage({
               what="project"
               name={project.name}
               keyword={project.key}
-              goes=" with its configurations, schedules and run history (an external source stays)"
+              goes=" with its operations, schedules and run history (an external source stays)"
               remove={() => api.deleteProject(project.id)}
               to={`/w/${workspace}`}
             />

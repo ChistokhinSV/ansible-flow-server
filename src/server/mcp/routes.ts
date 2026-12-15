@@ -71,7 +71,7 @@ const LAUNCH = {
   },
   ref: str('Another branch to run the newest commit of (needs rw on the flow)'),
   commit: str('A commit to run, its id: 7 to 40 hex digits (needs rw on the flow)'),
-  limit: str("Ansible's --limit, in place of the configuration's; empty: no limit"),
+  limit: str("Ansible's --limit, in place of the operation's; empty: no limit"),
   inputs: {
     type: 'object',
     description: 'The flow\'s inputs as text, by name: "fw-edge-01, fw-edge-02" is a host list',
@@ -120,7 +120,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_launch',
     title: 'Launch a run',
     description:
-      "Queues a run of an operation (operator on the flow). The run waits in the queue for a worker of the configuration's targets (its main target, then its fallbacks and the server's last resort, each after its condition held for its wait); the answer says where it may go, and run_status why it waits. A launch no worker of any target could ever take is refused. A real run changes devices: say what will run and get the user's go-ahead first (run_check)",
+      "Queues a run of an operation (operator on the flow). The run waits in the queue for a worker of the operation's targets (its main target, then its fallbacks and the server's last resort, each after its condition held for its wait); the answer says where it may go, and run_status why it waits. A launch no worker of any target could ever take is refused. A real run changes devices: say what will run and get the user's go-ahead first (run_check)",
     readOnly: false,
     inputSchema: object(LAUNCH, ['operation']),
   },
@@ -128,7 +128,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_relaunch',
     title: 'Run a run again',
     description:
-      "Runs a run again as a new run (operator on the flow), through the launch's checks: the same commit (or the newest), inputs and credentials of its configuration; approvals are asked again. hosts: all, or only the hosts that did not go well (not-ok: failed, unreachable, stopped), or a set, or names; a lost run: not-finished (the hosts that did not finish), with avoidWorker to keep it off the worker it was lost with. A real run changes devices: say what will run and get the user's go-ahead first",
+      "Runs a run again as a new run (operator on the flow), through the launch's checks: the same commit (or the newest), inputs and credentials of its operation; approvals are asked again. hosts: all, or only the hosts that did not go well (not-ok: failed, unreachable, stopped), or a set, or names; a lost run: not-finished (the hosts that did not finish), with avoidWorker to keep it off the worker it was lost with. A real run changes devices: say what will run and get the user's go-ahead first",
     readOnly: false,
     inputSchema: object(
       {

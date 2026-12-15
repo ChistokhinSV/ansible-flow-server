@@ -250,7 +250,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       return none(
         config
           ? `The operation ${config.name} runs ${config.flowFile} now: launch it from there`
-          : `The operation of run #${run.number} is gone: launch the flow from one of its configurations`,
+          : `The operation of run #${run.number} is gone: launch the flow from one of its operations`,
       );
     const row = await deps.db
       .selectFrom('run')
@@ -289,7 +289,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     if (!config)
       return refuse(
         422,
-        `The operation of run #${old.number} is gone: launch the flow from one of its configurations`,
+        `The operation of run #${old.number} is gone: launch the flow from one of its operations`,
       );
     if (config.flowFile !== old.flow.file)
       return refuse(

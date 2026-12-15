@@ -99,17 +99,17 @@ four steps:
      is not looked for. A parallel or a join counts as implemented, as in the file. An AWX project
      sync, inventory sync or system job is a draft too, said apart: it misses no playbook, a flow
      just does not run it.
-   - **Operation**: the template's name, in Check mode, as it will be made: a name a
-     configuration of the project has already gets `2`, `3` and on ("Demo Job Template 3").
+   - **Operation**: the template's name, in Check mode, as it will be made: a name an
+     operation of the project has already gets `2`, `3` and on ("Demo Job Template 3").
    - **Inventory**: AWX's inventory mapped to a file of the repository: matched by name when one
      fits, else the one `ansible.cfg` names (listed once, marked "ansible.cfg's"), else the only
      one, else the one the project's operations use, else you pick. A template with no
      inventory in AWX gets the same choice, shown as "none in AWX". Every inventory of
      the repository counts, also an INI or YAML one at its top such as `lab.ini`. The launch
-     configuration names the inventory picked. With no `ansible.cfg` that names an inventory, a
-     configuration without one would run with none: the card says **Pick one** in red and
+     operation names the inventory picked. With no `ansible.cfg` that names an inventory, an
+     operation without one would run with none: the card says **Pick one** in red and
      **Import** waits until each is picked (the server refuses it too). A repository with no
-     inventory at all is imported, and the card and **Left to do** say its configurations have none.
+     inventory at all is imported, and the card and **Left to do** say its operations have none.
      When the page cannot read the repository's inventories, it says so with **Try again**, and
      **Import** waits until they are read.
    - **Credentials**: each AWX credential mapped to a workspace credential of its kind, or **Add
@@ -129,13 +129,13 @@ four steps:
 4. **Result**: the branch and its one commit (you are its author; the message lists each template
    with its AWX id and flow file), the flows, the operations (pointing at the branch) and
    the schedules, what is left to do (credentials to add, steps that are drafts, schedules turned
-   off), and **Check run** on each configuration.
+   off), and **Check run** on each operation.
 
 AWX is read once, for the preview, which is kept for a day: **Import** makes exactly what the
 preview showed, with your mapping. Merge the branch where your team merges; then point the
-configurations at the project's branch and turn the schedules on. The audit log records each read
+operations at the project's branch and turn the schedules on. The audit log records each read
 of AWX (`project.awx-read`, with AWX's host) and the import (`project.awx-import`, with the branch,
-the commit and the counts); each configuration and schedule made also has its own entry. The token
+the commit and the counts); each operation and schedule made also has its own entry. The token
 is used only to read AWX and never leaves the server.
 
 ### Start one flow from a template
@@ -160,7 +160,7 @@ To explore how flows, roles, inventories and approvals fit together before impor
 - **Whole sample project**: when creating a hosted project (or on an empty hosted project's
   **Overview**), choose **Start with › A sample project** (_Hello, Ansible_, _Edge baseline_, or
   _Firewall firmware upgrade_). Each creates an `inventory.ini`, roles and a ready-to-run launch
-  configuration.
+  operation.
 - **Sample inside a project**: on an empty flow's start card, click **Open Sample Flow…**. Saving
   the draft commits both the flow and any sample `roles/<name>` the project does not already have.
 

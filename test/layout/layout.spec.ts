@@ -1396,7 +1396,7 @@ for (const [width, height] of SIZES)
           schedules: [{ id: 's1', name: 'Saturday window', config: 'c1' }],
           left: [
             `${AWX_LONG}: 1 step is a draft (playbooks/notify.yml not in the repository)`,
-            'Schedules are off. Turn them on after awx-import-2026-11-29 is merged and their configurations point at main.',
+            'Schedules are off. Turn them on after awx-import-2026-11-29 is merged and their operations point at main.',
           ],
         },
       }),
