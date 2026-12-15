@@ -2,7 +2,7 @@
 // the Files tab, and an empty project's Overview, offer Make a flow and check it; a sheet asks only
 // what it cannot guess (the flow's name, the inventory, credentials, the image), then one press
 // commits the flow, makes "<name> (check)" and starts a check run, and the page goes to the run.
-// Also: a new launch configuration of a flow that has none starts as the project's newest one.
+// Also: a new operation of a flow that has none starts as the project's newest one.
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { freeConfigName } from '../server/firstCheck/names';
@@ -20,15 +20,15 @@ export interface FirstCheckOffer {
   environments: { id: string; name: string }[];
   defaultImage: string;
   flows: string[];
-  /** The project's launch configuration names (AFS-308): the sheet says the free name. */
-  configs?: string[];
+  /** The project's operation names (AFS-308): the sheet says the free name. */
+  operations?: string[];
 }
 
 export interface FirstCheckDone {
   flow: { file: string; key: string; name: string; steps: number; notes: string[] };
   commit: string;
   branch: string;
-  config?: { id: string; name: string };
+  operation?: { id: string; name: string };
   run?: { id: string; number: number };
   left?: string[];
   noCredential?: true;
@@ -164,7 +164,10 @@ export function FirstCheckSheet({
   const [problem, setProblem] = useState<string>();
   const [done, setDone] = useState<FirstCheckDone>();
   const file = freeFlowFile(name.trim() || nameOfPlaybook(playbook), offer.flows);
-  const configName = freeConfigName(name.trim() || nameOfPlaybook(playbook), offer.configs ?? []);
+  const configName = freeConfigName(
+    name.trim() || nameOfPlaybook(playbook),
+    offer.operations ?? [],
+  );
   const base = `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(project.key)}`;
   const needsPick = !offer.cfgInventory && offer.inventories.length > 1 && !inventory;
 
@@ -189,8 +192,8 @@ export function FirstCheckSheet({
       );
       if (made.run && !made.left?.length) navigate(`/runs/${encodeURIComponent(made.run.id)}`);
       // AFS-383: a flow that asks for inputs: its launch form is where they are given.
-      else if (flow && made.config && !made.run)
-        navigate(`${base}/launch/${encodeURIComponent(made.config.id)}`);
+      else if (flow && made.operation && !made.run)
+        navigate(`${base}/launch/${encodeURIComponent(made.operation.id)}`);
       else setDone(made);
     } catch (e) {
       setProblem(messageOf(e));
@@ -226,12 +229,12 @@ export function FirstCheckSheet({
                   <code>{done.commit.slice(0, 12)}</code> on {done.branch}
                 </>
               )}
-              {done.config && (
+              {done.operation && (
                 <>
                   {' '}
-                  {flow ? '' : 'and '}the launch configuration{' '}
-                  <Link to={`${base}/launch/${encodeURIComponent(done.config.id)}`}>
-                    {done.config.name}
+                  {flow ? '' : 'and '}the operation{' '}
+                  <Link to={`${base}/launch/${encodeURIComponent(done.operation.id)}`}>
+                    {done.operation.name}
                   </Link>
                 </>
               )}
@@ -247,12 +250,12 @@ export function FirstCheckSheet({
               <button type="button" onClick={onClose}>
                 Close
               </button>
-              {done.config ? (
+              {done.operation ? (
                 <Link
                   className="button primary"
-                  to={`${base}/launch/${encodeURIComponent(done.config.id)}`}
+                  to={`${base}/launch/${encodeURIComponent(done.operation.id)}`}
                 >
-                  Open the launch configuration
+                  Open the operation
                 </Link>
               ) : (
                 <Link className="button primary" to={flowPage(done.flow.file)}>
@@ -359,14 +362,14 @@ export function FirstCheckSheet({
             </div>
             {flow ? (
               <p className="fc-note">
-                Makes the launch configuration <strong>{configName}</strong> and starts a{' '}
+                Makes the operation <strong>{configName}</strong> and starts a{' '}
                 <strong>check run</strong>; when the flow asks for inputs, its launch form opens
                 first. Nothing on the hosts changes, except tasks marked{' '}
                 <code>check_mode: false</code>.
               </p>
             ) : (
               <p className="fc-note">
-                Makes one commit on <strong>{offer.branch}</strong>, the launch configuration{' '}
+                Makes one commit on <strong>{offer.branch}</strong>, the operation{' '}
                 <strong>{configName}</strong>, and starts a <strong>check run</strong>. Nothing on
                 the hosts changes, except tasks marked <code>check_mode: false</code>.
               </p>
@@ -456,7 +459,7 @@ export function FirstCheckButton({
 }
 
 /**
- * AFS-383: Check it, on the page of a flow that has no launch configuration: the sheet asks the
+ * AFS-383: Check it, on the page of a flow that has no operation: the sheet asks the
  * inventory, credentials and image, makes the configuration and starts the check run. Nothing
  * when the person may not (the offer is for rw on the workspace).
  */
@@ -478,7 +481,7 @@ export function CheckFlowButton({
       <button
         type="button"
         className="primary"
-        title="A check run with the project's inventory: makes the flow's first launch configuration"
+        title="A check run with the project's inventory: makes the flow's first operation"
         onClick={() => setOpen(true)}
         data-check-flow
       >

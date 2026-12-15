@@ -1,9 +1,9 @@
-// Schedules over HTTP (AFS-34), under the launch configuration they run:
-//   GET    /api/v1/launch-configs/:id/schedules              ro on the flow
-//   POST   /api/v1/launch-configs/:id/schedules              rw on the flow; the caller owns it
-//   PATCH  /api/v1/launch-configs/:id/schedules/:schedule    rw; a new owner: administrators only,
+// Schedules over HTTP (AFS-34), under the operation they run:
+//   GET    /api/v1/operations/:id/schedules              ro on the flow
+//   POST   /api/v1/operations/:id/schedules              rw on the flow; the caller owns it
+//   PATCH  /api/v1/operations/:id/schedules/:schedule    rw; a new owner: administrators only,
 //                                                            and only a service account (or themself)
-//   DELETE /api/v1/launch-configs/:id/schedules/:schedule    rw
+//   DELETE /api/v1/operations/:id/schedules/:schedule    rw
 //   GET    /api/v1/schedule-times?cron=&timezone=[&check=1]  the next times a cron fires
 // The level on the flow is checked by the catalog (api/catalog.ts) before a handler runs.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -58,11 +58,11 @@ export function registerSchedules(
       }
     };
   type P = { Params: { id: string; schedule?: string } };
-  const NO_CONFIG = { error: 'not_found', message: 'No such launch configuration' };
+  const NO_CONFIG = { error: 'not_found', message: 'No such operation' };
   const NO_SCHEDULE = { error: 'not_found', message: 'No such schedule' };
 
   app.get<P>(
-    '/api/v1/launch-configs/:id/schedules',
+    '/api/v1/operations/:id/schedules',
     { schema: { params: PARAMS } },
     async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
@@ -72,7 +72,7 @@ export function registerSchedules(
   );
 
   app.post<P & { Body: ScheduleInput }>(
-    '/api/v1/launch-configs/:id/schedules',
+    '/api/v1/operations/:id/schedules',
     {
       schema: {
         params: PARAMS,
@@ -91,7 +91,7 @@ export function registerSchedules(
       if (!config) return reply.code(404).send(NO_CONFIG);
       const made = await schedules.create(config, request.body, { id: me.id, login: me.login });
       request.log.info(
-        { by: me.login, schedule: made.name, config: config.name },
+        { by: me.login, schedule: made.name, operation: config.name },
         'Schedule added',
       );
       return reply.code(201).send(made);
@@ -103,13 +103,13 @@ export function registerSchedules(
     const found = request.params.schedule
       ? await schedules.get(request.params.schedule)
       : undefined;
-    if (found && found.config === request.params.id) return found;
+    if (found && found.operation === request.params.id) return found;
     reply.code(404).send(NO_SCHEDULE);
     return undefined;
   };
 
   app.patch<P & { Body: Partial<ScheduleInput> & { owner?: string } }>(
-    '/api/v1/launch-configs/:id/schedules/:schedule',
+    '/api/v1/operations/:id/schedules/:schedule',
     {
       schema: {
         params: PARAMS,
@@ -146,7 +146,7 @@ export function registerSchedules(
   );
 
   app.delete<P>(
-    '/api/v1/launch-configs/:id/schedules/:schedule',
+    '/api/v1/operations/:id/schedules/:schedule',
     { schema: { params: PARAMS } },
     answering(async (request, reply) => {
       const me = signedIn(request, reply);

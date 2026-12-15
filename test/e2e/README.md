@@ -4,7 +4,7 @@ Two suites run the server as a user would: built into its image, started with do
 running flows against real hosts.
 
 - **Lab suite** (`lab.test.ts`, Vitest). Each run starts the stack fresh, then sets up people, a
-  workspace, a project and launch configurations, and checks:
+  workspace, a project and operations, and checks:
   - **Routing:** each host goes its own way through a flow. Web hosts take one path, the others
     another, and a host that does not answer takes a third.
   - **Approvals:** a run waits for a group. Its webhook is called, and only its members may

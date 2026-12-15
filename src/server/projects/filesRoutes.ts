@@ -171,7 +171,7 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
             branch: text(200, 1),
             base: COMMIT,
             message: text(2000),
-            // AFS-210: launch configurations of a moved flow run it from its new file.
+            // AFS-210: operations of a moved flow run it from its new file.
             repoint: { type: 'boolean' },
             changes: {
               type: 'array',
@@ -202,8 +202,8 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
           });
           if (gone.repointed.length)
             request.log.info(
-              { by: me.login, project: project.key, configs: gone.repointed.map((c) => c.name) },
-              'Launch configurations follow their moved flow',
+              { by: me.login, project: project.key, operations: gone.repointed.map((c) => c.name) },
+              'Operations follow their moved flow',
             );
           if (gone.off.length)
             request.log.info(

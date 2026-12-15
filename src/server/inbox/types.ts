@@ -32,8 +32,8 @@ export interface InboxRun {
   number: number;
   flow: { file: string; name: string };
   mode: 'check' | 'real';
-  /** The launch configuration's name, as it was then. */
-  config?: string;
+  /** The operation's name, as it was then. */
+  operation?: string;
   /** A debug run (its pauses are a debugger's). */
   debug?: true;
   /** The asker reaches it only as a runner of an action: it opens as the action's progress. */

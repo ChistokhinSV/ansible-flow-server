@@ -20,8 +20,8 @@
         name: Hello
         sample: hello
 
-    - name: A launch configuration
-      chistokhinsv.ansible_flow.launch_config:
+    - name: An operation
+      chistokhinsv.ansible_flow.operation:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
         name: Hello localhost
@@ -32,7 +32,7 @@
       chistokhinsv.ansible_flow.run:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
-        launch_config: Hello localhost
+        operation: Hello localhost
         inputs:
           devices: [localhost]
       check_mode: true
@@ -42,7 +42,7 @@
       chistokhinsv.ansible_flow.run:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
-        launch_config: Hello localhost
+        operation: Hello localhost
         inputs:
           devices: [localhost]
         wait: true
@@ -60,12 +60,12 @@
       ansible.builtin.set_fact:
         listed: "{{ query('chistokhinsv.ansible_flow.runs', url=afs_url, token=afs_token,
           validate_certs=afs_validate_certs, workspace=afs_ws, project=afs_project,
-          config='Hello localhost', state='succeeded', limit=5) }}"
+          operation='Hello localhost', state='succeeded', limit=5) }}"
       no_log: true
 
-    - name: Launch by the configuration's id without waiting
+    - name: Launch by the operation's id without waiting
       chistokhinsv.ansible_flow.run:
-        launch_config: "{{ run.launch_config.id }}"
+        operation: "{{ run.operation.id }}"
         inputs:
           devices: localhost
       register: run_nowait
@@ -94,7 +94,7 @@
 
     - name: Launch one more to stop it
       chistokhinsv.ansible_flow.run:
-        launch_config: "{{ run.launch_config.id }}"
+        operation: "{{ run.operation.id }}"
         inputs:
           devices: localhost
       register: to_stop
@@ -152,8 +152,8 @@
           when: to_stop.id is defined
           ignore_errors: true
 
-        - name: Remove the launch configuration
-          chistokhinsv.ansible_flow.launch_config:
+        - name: Remove the operation
+          chistokhinsv.ansible_flow.operation:
             workspace: "{{ afs_ws }}"
             project: "{{ afs_project }}"
             name: Hello localhost

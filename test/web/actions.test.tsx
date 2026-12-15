@@ -35,10 +35,10 @@ const form = {
     'It runs for real: it changes the machines it runs on.',
     'It goes through 2 steps: Restart, Check it answers.',
   ],
-  ask: ['Wanda Rossi (who set up this action)', 'the administrator Dana Whitfield'],
+  ask: ['Wanda Rossi (who published this operation)', 'the administrator Dana Whitfield'],
 };
 const progress = (extra: object = {}) => ({
-  action: { id: 'c1', title: card.title },
+  published: { id: 'c1', title: card.title },
   run: {
     id: 'r1',
     number: 12,
@@ -92,7 +92,7 @@ afterEach(() => {
 const actionOnly = () => ({
   'GET /session': () => ({ body: mia }),
   'GET /workspaces': () => ({ body: [] }),
-  'GET /actions': () => ({
+  'GET /operations/published': () => ({
     body: [
       {
         ...card,
@@ -114,9 +114,9 @@ describe('actions', () => {
     routes = actionOnly();
     window.history.replaceState(null, '', '/');
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'Actions' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Operations' })).toBeTruthy();
     const link = await screen.findByRole('link', { name: /Restart the edge switch/ });
-    expect(link.getAttribute('href')).toBe('/actions/c1');
+    expect(link.getAttribute('href')).toBe('/operations/c1');
     expect(link.textContent).toMatch(/You ran it just now: went well/);
     // AFS-274: their Work group is Actions, and there is no Build or Govern.
     const menu = screen.getByRole('navigation', { name: 'Work' });
@@ -124,7 +124,7 @@ describe('actions', () => {
       within(menu)
         .getAllByRole('link')
         .map((l) => l.textContent),
-    ).toEqual(['Actions']);
+    ).toEqual(['Operations']);
     expect(screen.queryByRole('navigation', { name: 'Build' })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Govern' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Runs' })).toBeNull();
@@ -171,7 +171,7 @@ describe('actions', () => {
     ) as HTMLElement;
     const link = within(mine).getByRole('link');
     // Opened as the action's progress: the run's own page needs access they do not have.
-    expect(link.getAttribute('href')).toBe('/actions/runs/r12');
+    expect(link.getAttribute('href')).toBe('/operations/runs/r12');
     expect(link.textContent).toContain('Your run Restart the edge switch #12 failed');
     expect(link.textContent).toContain('Network team · sw-edge-01 did not answer');
   });
@@ -179,7 +179,7 @@ describe('actions', () => {
   it('AFS-274: each action names its workspace, and narrows to one, from the actions themselves', async () => {
     routes = {
       ...actionOnly(),
-      'GET /actions': () => ({
+      'GET /operations/published': () => ({
         body: [
           card,
           {
@@ -192,7 +192,7 @@ describe('actions', () => {
         ],
       }),
     };
-    window.history.replaceState(null, '', '/actions');
+    window.history.replaceState(null, '', '/operations');
     render(<App />);
     const restart = await screen.findByRole('link', { name: /Restart the edge switch/ });
     expect(restart.textContent).toMatch(/Network · Not run yet/);
@@ -207,7 +207,7 @@ describe('actions', () => {
       'Lab',
     ]);
     fireEvent.change(filter, { target: { value: 'lab' } });
-    expect(window.location.pathname + window.location.search).toBe('/actions?workspace=lab');
+    expect(window.location.pathname + window.location.search).toBe('/operations?workspace=lab');
     await waitFor(() =>
       expect(screen.queryByRole('link', { name: /Restart the edge switch/ })).toBeNull(),
     );
@@ -217,7 +217,7 @@ describe('actions', () => {
   it("AFS-260: a switched-off action stays on its runner's Actions, said to be off", async () => {
     routes = {
       ...actionOnly(),
-      'GET /actions': () => ({
+      'GET /operations/published': () => ({
         body: [
           {
             ...card,
@@ -235,7 +235,7 @@ describe('actions', () => {
       within(menu)
         .getAllByRole('link')
         .map((l) => l.textContent),
-    ).toEqual(['Actions']);
+    ).toEqual(['Operations']);
   });
 
   it('who has more sees Home, with Actions in the menu', async () => {
@@ -253,7 +253,7 @@ describe('actions', () => {
         within(menu)
           .getAllByRole('link')
           .map((l) => l.textContent),
-      ).toContain('Actions'),
+      ).toContain('Operations'),
     );
     expect(
       within(menu)
@@ -267,14 +267,14 @@ describe('actions', () => {
     vi.stubGlobal('confirm', confirm);
     routes = {
       ...actionOnly(),
-      'GET /actions/c1': () => ({ body: form }),
-      'POST /actions/c1/run': () => ({
+      'GET /operations/published/c1': () => ({ body: form }),
+      'POST /operations/published/c1/run': () => ({
         status: 201,
-        body: { id: 'r1', number: 12, state: 'queued', progress: '/actions/runs/r1' },
+        body: { id: 'r1', number: 12, state: 'queued', progress: '/operations/runs/r1' },
       }),
-      'GET /actions/runs/r1': () => ({ body: progress() }),
+      'GET /operations/published/runs/r1': () => ({ body: progress() }),
     };
-    window.history.replaceState(null, '', '/actions/c1');
+    window.history.replaceState(null, '', '/operations/c1');
     render(<App />);
     expect(await screen.findByRole('heading', { name: card.title })).toBeTruthy();
     expect(screen.getByText('It goes through 2 steps: Restart, Check it answers.')).toBeTruthy();
@@ -283,7 +283,7 @@ describe('actions', () => {
     // Empty and required: said at the field, nothing sent.
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     expect(await screen.findByText('Switch is needed')).toBeTruthy();
-    expect(asked.some((a) => a.key === 'POST /actions/c1/run')).toBe(false);
+    expect(asked.some((a) => a.key === 'POST /operations/published/c1/run')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'sw-edge-02' }));
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));
     await waitFor(() => expect(confirm).toHaveBeenCalled());
@@ -291,12 +291,12 @@ describe('actions', () => {
       /Run "Restart the edge switch" for real now\? Switch on 1 host: sw-edge-02/,
     );
     await waitFor(() =>
-      expect(asked.find((a) => a.key === 'POST /actions/c1/run')?.body).toEqual({
+      expect(asked.find((a) => a.key === 'POST /operations/published/c1/run')?.body).toEqual({
         inputs: { devices: 'sw-edge-02' },
       }),
     );
     expect(await screen.findByText('Running step 2 of 2: Check it answers.')).toBeTruthy();
-    expect(window.location.pathname).toBe('/actions/runs/r1');
+    expect(window.location.pathname).toBe('/operations/runs/r1');
   });
 
   // AFS-215 (ADR-0040 §5): the host picker.
@@ -322,15 +322,15 @@ describe('actions', () => {
     const one = pickerForm({ max: 1 });
     routes = {
       ...actionOnly(),
-      'GET /actions/c1': () => ({ body: one }),
-      'GET /actions/c1/hosts': () => ({
+      'GET /operations/published/c1': () => ({ body: one }),
+      'GET /operations/published/c1/hosts': () => ({
         body: {
           hosts: ['sw-edge-01', 'sw-edge-02', 'sw-core-01'],
           groups: ['edge'],
           sizes: { edge: 2 },
         },
       }),
-      'GET /actions/c1/link?devices=sw-edge-02': () => ({
+      'GET /operations/published/c1/link?devices=sw-edge-02': () => ({
         body: {
           form: one,
           values: { devices: 'sw-edge-02' },
@@ -341,13 +341,13 @@ describe('actions', () => {
           counts: { devices: 1 },
         },
       }),
-      'POST /actions/c1/run': () => ({
+      'POST /operations/published/c1/run': () => ({
         status: 201,
-        body: { id: 'r1', number: 12, state: 'queued', progress: '/actions/runs/r1' },
+        body: { id: 'r1', number: 12, state: 'queued', progress: '/operations/runs/r1' },
       }),
-      'GET /actions/runs/r1': () => ({ body: progress() }),
+      'GET /operations/published/runs/r1': () => ({ body: progress() }),
     };
-    window.history.replaceState(null, '', '/actions/c1');
+    window.history.replaceState(null, '', '/operations/c1');
     render(<App />);
     expect(await screen.findByText(/It takes one host\./)).toBeTruthy();
     // It starts empty: nothing picked, and no free text to type a list into.
@@ -378,7 +378,7 @@ describe('actions', () => {
     await waitFor(() => expect(confirm).toHaveBeenCalled());
     expect(confirm.mock.calls[0]?.[0]).toContain('Switch on 1 host: sw-edge-02.');
     await waitFor(() =>
-      expect(asked.find((a) => a.key === 'POST /actions/c1/run')?.body).toEqual({
+      expect(asked.find((a) => a.key === 'POST /operations/published/c1/run')?.body).toEqual({
         inputs: { devices: 'sw-edge-02' },
       }),
     );
@@ -389,8 +389,8 @@ describe('actions', () => {
     let dynamic = false;
     routes = {
       ...actionOnly(),
-      'GET /actions/c1': () => ({ body: many }),
-      'GET /actions/c1/hosts': () => ({
+      'GET /operations/published/c1': () => ({ body: many }),
+      'GET /operations/published/c1/hosts': () => ({
         body: {
           hosts: ['sw-edge-01', 'sw-edge-02'],
           groups: ['edge'],
@@ -399,7 +399,7 @@ describe('actions', () => {
         },
       }),
     };
-    window.history.replaceState(null, '', '/actions/c1');
+    window.history.replaceState(null, '', '/operations/c1');
     const { unmount } = render(<App />);
     const group = (await within(await screen.findByRole('group', { name: 'Switch' })).findByRole(
       'button',
@@ -430,11 +430,11 @@ describe('actions', () => {
     const one = pickerForm({ max: 1 });
     routes = {
       ...actionOnly(),
-      'GET /actions/c1': () => ({ body: one }),
-      'GET /actions/c1/hosts': () => ({
+      'GET /operations/published/c1': () => ({ body: one }),
+      'GET /operations/published/c1/hosts': () => ({
         body: { hosts: ['sw-edge-01', 'sw-edge-02'], groups: ['edge'], sizes: { edge: 2 } },
       }),
-      'GET /actions/c1/link?devices=edge': () => ({
+      'GET /operations/published/c1/link?devices=edge': () => ({
         body: {
           form: one,
           values: { devices: 'edge' },
@@ -456,35 +456,35 @@ describe('actions', () => {
     vi.stubGlobal('confirm', () => false);
     routes = {
       ...actionOnly(),
-      'GET /actions/c1': () => ({
+      'GET /operations/published/c1': () => ({
         body: { ...form, confirm: false, fields: [{ ...form.fields[0], text: 'sw-edge-01' }] },
       }),
-      'POST /actions/c1/run': () => ({
+      'POST /operations/published/c1/run': () => ({
         status: 409,
         body: {
           error: 'duplicate',
           message: 'You started "Restart the edge switch" with the same values 5 s ago (run #12)',
-          run: { id: 'r1', number: 12, progress: '/actions/runs/r1' },
+          run: { id: 'r1', number: 12, progress: '/operations/runs/r1' },
         },
       }),
-      'GET /actions/runs/r1': () => ({ body: progress() }),
+      'GET /operations/published/runs/r1': () => ({ body: progress() }),
     };
-    window.history.replaceState(null, '', '/actions/c1');
+    window.history.replaceState(null, '', '/operations/c1');
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Run' }));
     expect(await screen.findByText('Running step 2 of 2: Check it answers.')).toBeTruthy();
-    expect(window.location.pathname).toBe('/actions/runs/r1');
-    expect(asked.filter((a) => a.key === 'POST /actions/c1/run')).toHaveLength(1);
+    expect(window.location.pathname).toBe('/operations/runs/r1');
+    expect(asked.filter((a) => a.key === 'POST /operations/published/c1/run')).toHaveLength(1);
   });
 
   it('a refusal about a field is said at it', async () => {
     vi.stubGlobal('confirm', () => true);
     routes = {
       ...actionOnly(),
-      'GET /actions/c1': () => ({
+      'GET /operations/published/c1': () => ({
         body: { ...form, confirm: false, fields: [{ ...form.fields[0], text: 'sw-edge-01' }] },
       }),
-      'POST /actions/c1/run': () => ({
+      'POST /operations/published/c1/run': () => ({
         status: 400,
         body: {
           error: 'invalid',
@@ -493,7 +493,7 @@ describe('actions', () => {
         },
       }),
     };
-    window.history.replaceState(null, '', '/actions/c1');
+    window.history.replaceState(null, '', '/operations/c1');
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Run' }));
     expect(await screen.findByText('Switch: sw-core-01 is not one of the choices')).toBeTruthy();
@@ -501,8 +501,8 @@ describe('actions', () => {
 
   it('the progress view: steps in words, waiting for whom, failed and whom to ask', async () => {
     let now = progress();
-    routes = { ...actionOnly(), 'GET /actions/runs/r1': () => ({ body: now }) };
-    window.history.replaceState(null, '', '/actions/runs/r1');
+    routes = { ...actionOnly(), 'GET /operations/published/runs/r1': () => ({ body: now }) };
+    window.history.replaceState(null, '', '/operations/runs/r1');
     const { unmount } = render(<App />);
     expect(await screen.findByText('Running step 2 of 2: Check it answers.')).toBeTruthy();
     expect(screen.getByText('1 of 2 steps done')).toBeTruthy();
@@ -516,16 +516,16 @@ describe('actions', () => {
       run: { ...progress().run, state: 'failed', words: 'failed' },
       headline: 'Failed: 1 of 1 host failed at Check it answers.',
       failed: '1 of 1 host failed at Check it answers',
-      again: '/actions/c1',
+      again: '/operations/c1',
       runPage: '/runs/r1',
     });
     render(<App />);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(
-      /failed at Check it answers\..*Ask Wanda Rossi \(who set up this action\) or the administrator Dana Whitfield/,
+      /failed at Check it answers\..*Ask Wanda Rossi \(who published this operation\) or the administrator Dana Whitfield/,
     );
     expect(screen.getByRole('link', { name: 'Run it again' }).getAttribute('href')).toBe(
-      '/actions/c1',
+      '/operations/c1',
     );
     expect(screen.getByRole('link', { name: 'The full run page' }).getAttribute('href')).toBe(
       '/runs/r1',

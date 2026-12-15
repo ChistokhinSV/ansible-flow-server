@@ -615,7 +615,7 @@ function Reach({ load }: { load: ReturnType<typeof useLoad<UserReach | undefined
                 <th scope="col">Workspace</th>
                 <th scope="col">Level</th>
                 <th scope="col">Flows of their own</th>
-                <th scope="col">Actions</th>
+                <th scope="col">Published operations</th>
                 <th scope="col">Approves</th>
                 <th scope="col">Through</th>
               </tr>
@@ -649,12 +649,12 @@ function Reach({ load }: { load: ReturnType<typeof useLoad<UserReach | undefined
                     {/* AFS-206: the actions an action grant lets them run. AFS-232: operators and
                         rw of the workspace may run every one of it. */}
                     {who.level === 'operator' || who.level === 'rw' ? (
-                      'every action of the workspace'
+                      'every published operation of the workspace'
                     ) : (
                       <>
-                        {who.actions?.map((a) => (
-                          <div key={a.config}>
-                            <Link to={actionEditAddress(a.config)}>{a.title}</Link>
+                        {who.published?.map((a) => (
+                          <div key={a.operation}>
+                            <Link to={actionEditAddress(a.operation)}>{a.title}</Link>
                           </div>
                         ))}
                         {who.flows.some((f) => f.level === 'operator' || f.level === 'rw') && (
@@ -903,17 +903,17 @@ function NamedIn({ group }: { group: Group }) {
       {load.data && rows.length === 0 && (
         <p className="muted">
           No workspace gives this group a level
-          {actions.length ? '; it may run the actions below' : ''}.
+          {actions.length ? '; it may run the published operations below' : ''}.
         </p>
       )}
       {actions.length > 0 && (
         <>
-          <h3>Actions its members may run</h3>
+          <h3>Published operations its members may run</h3>
           <ul className="list plain">
             {actions.map((g) => (
               <li key={g.id}>
-                <Link to={actionEditAddress(g.action.config)}>{g.action.title}</Link>{' '}
-                <span className="muted">in {g.action.workspaceKey}</span>
+                <Link to={actionEditAddress(g.published.operation)}>{g.published.title}</Link>{' '}
+                <span className="muted">in {g.published.workspaceKey}</span>
               </li>
             ))}
           </ul>

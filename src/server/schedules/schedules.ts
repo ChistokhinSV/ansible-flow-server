@@ -1,4 +1,4 @@
-// Schedules (AFS-34): a launch configuration run on a cron, in a time zone, or once at a set time.
+// Schedules (AFS-34): an operation run on a cron, in a time zone, or once at a set time.
 // Kept in the database with the time each fires next; the scheduler looks every half minute for
 // the ones due, and wakes at the next one's time when that comes sooner (AFS-139: a fire on time,
 // not up to half a minute late), takes each by moving its next time on (so two servers never fire
@@ -142,7 +142,7 @@ function of(row: Row, now = new Date()): Schedule {
         : [];
   return {
     id: row.id,
-    config: row.config_id,
+    operation: row.config_id,
     name: row.name,
     kind: row.kind as ScheduleKind,
     ...(row.cron ? { cron: row.cron } : {}),
@@ -281,8 +281,8 @@ export async function turnOffGoneFlows(
       await recordAudit(db, {
         actor: by,
         source: 'server',
-        action: 'launch-config.change',
-        object: { type: 'launch-config', id: config.id, name: config.name },
+        action: 'operation.change',
+        object: { type: 'operation', id: config.id, name: config.name },
         result: 'ok',
         detail: { changed: ['flowFile'], why: `Its flow ${config.flow_file} was moved to ${to}` },
       });
@@ -447,7 +447,7 @@ export class Schedules {
     const named = Object.keys(s.inputs).find((k) => secret.includes(k));
     if (named)
       throw invalid(
-        `${named} is a secret input: a schedule keeps none (store it on the launch configuration, or give it through a credential)`,
+        `${named} is a secret input: a schedule keeps none (store it on the operation, or give it through a credential)`,
         `inputs.${named}`,
       );
   }
@@ -503,8 +503,7 @@ export class Schedules {
     const before = await this.row(id);
     if (!before) throw new ScheduleError('not_found', 'No such schedule');
     const config = await this.configs.get(before.config_id);
-    if (!config)
-      throw new ScheduleError('not_found', 'The schedule’s launch configuration is gone');
+    if (!config) throw new ScheduleError('not_found', 'The schedule’s operation is gone');
     const kind = change.kind ?? (before.kind as ScheduleKind);
     const s = settled(
       {
@@ -686,7 +685,7 @@ export class Schedules {
 
   private async fire(row: Row, now: Date): Promise<void> {
     const config = await this.configs.get(row.config_id);
-    if (!config) return this.settle(row, now, 'failed', 'The launch configuration is gone');
+    if (!config) return this.settle(row, now, 'failed', 'The operation is gone');
     const project = await getProject(this.db, config.project);
     if (!project) return this.settle(row, now, 'failed', 'The project is gone');
     // Its owner's grants as they are now.

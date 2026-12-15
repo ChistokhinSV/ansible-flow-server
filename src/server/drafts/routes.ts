@@ -618,7 +618,7 @@ export function registerDrafts(
   );
 
   /**
-   * The image a flow's runs use: a launch configuration of the flow names its environment or
+   * The image a flow's runs use: an operation of the flow names its environment or
    * image; without one, the server's default.
    */
   const imageOf = async (project: string, file: string): Promise<string | undefined> => {

@@ -85,8 +85,8 @@ export interface Run {
   /** Counts the project's runs: 1, 2, 3… */
   number: number;
   project: string;
-  /** The launch configuration it came from, as it was named then. */
-  config?: { id: string; name: string };
+  /** The operation it came from, as it was named then. */
+  operation?: { id: string; name: string };
   commit: string;
   /** The branch the commit was the newest of, when that is how it was found. */
   ref?: string;
@@ -126,8 +126,8 @@ export interface Run {
   draft?: true;
   /** AFS-34: the schedule that launched it. */
   schedule?: string;
-  /** AFS-175: started through an action: the action's title then. */
-  action?: string;
+  /** AFS-175: started through a published operation: its title then. */
+  published?: string;
   /**
    * AFS-146: a failed run that failed because its approval was rejected (or nobody decided in
    * time): the pages say so, not "failed". Added by the API (runs/routes.ts).
@@ -143,7 +143,7 @@ export interface Run {
   skippedTargets?: string[];
   /**
    * AFS-163, AFS-170: the run's image was the server's default as it started (recorded then). Runs
-   * from before that was recorded are judged by their launch configuration as it is now
+   * from before that was recorded are judged by their operation as it is now
    * (runs/routes.ts).
    */
   serverDefault?: true;
@@ -311,8 +311,8 @@ export interface RunFilter {
    * run queued or running and not paused (Home's "still go").
    */
   state?: RunState | 'rejected' | 'paused' | 'going' | 'out-of-contact';
-  /** Runs of this launch configuration (its id). */
-  config?: string;
+  /** Runs of this operation (its id). */
+  operation?: string;
   /** Runs this person asked for (their login). */
   by?: string;
   /**
@@ -392,7 +392,7 @@ export interface QueuedRun {
   waitingSince: string;
 }
 
-/** AFS-330: a worker a launch configuration of a workspace may name, as its form shows it. */
+/** AFS-330: a worker an operation of a workspace may name, as its form shows it. */
 export interface TargetWorker {
   id: string;
   name: string;
@@ -811,7 +811,7 @@ export class RunQueue {
   }
 
   /**
-   * AFS-338 (ADR-0041 §2): the launch configurations that name a worker among their targets, and
+   * AFS-338 (ADR-0041 §2): the operations that name a worker among their targets, and
    * whether it is their only place (no other target, the last resort included): revoking or
    * draining it leaves their runs nowhere to go, which its page says first.
    */
@@ -872,7 +872,7 @@ export class RunQueue {
       id: row.id,
       number: row.number,
       project: row.project_id,
-      ...(row.config_id ? { config: { id: row.config_id, name: row.config_name ?? '' } } : {}),
+      ...(row.config_id ? { operation: { id: row.config_id, name: row.config_name ?? '' } } : {}),
       commit: row.commit_id,
       ...(row.git_ref ? { ref: row.git_ref } : {}),
       flow: {
@@ -905,7 +905,7 @@ export class RunQueue {
       ...(row.dev_bundle ? { dev: true } : {}),
       ...(row.dev_bundle?.startsWith(DRAFT_PREFIX) ? { draft: true } : {}),
       ...(row.schedule_id ? { schedule: row.schedule_id } : {}),
-      ...(row.action_title ? { action: row.action_title } : {}),
+      ...(row.action_title ? { published: row.action_title } : {}),
       ...(row.ee_default === 1 ? { serverDefault: true as const } : {}),
       ...(row.step_json ? { step: stepAsked(row.step_json) } : {}),
       ...(row.step_paused
@@ -980,12 +980,12 @@ export class RunQueue {
         .executeTakeFirst();
       const id = randomUUID();
       const at = iso(now);
-      const targets = await this.targetsFor(trx, launch.config);
+      const targets = await this.targetsFor(trx, launch.operation);
       const row: Row = {
         id,
         number: Number(last?.n ?? 0) + 1,
         project_id: launch.project,
-        config_id: launch.config,
+        config_id: launch.operation,
         config_name: configName ?? null,
         commit_id: launch.commit,
         git_ref: launch.ref ?? null,
@@ -1024,7 +1024,7 @@ export class RunQueue {
         segments_json: null,
         dev_bundle: launch.dev ?? null,
         schedule_id: launch.schedule ?? null,
-        action_title: launch.action ?? null,
+        action_title: launch.published ?? null,
         step_json: launch.step ? JSON.stringify(launch.step) : null,
         step_paused: null,
         step_paused_after: null,
@@ -1215,7 +1215,7 @@ export class RunQueue {
     else if (filter.state === 'out-of-contact')
       query = query.where('state', '=', 'running').where('contact_lost_at', 'is not', null);
     else if (filter.state) query = query.where('state', '=', filter.state);
-    if (filter.config) query = query.where('config_id', '=', filter.config);
+    if (filter.operation) query = query.where('config_id', '=', filter.operation);
     if (filter.by) query = query.where('requested_login', '=', filter.by);
     if (filter.since) query = query.where('created_at', '>=', new Date(filter.since).toISOString());
     const worker = filter.worker?.trim().toLowerCase();
@@ -2501,7 +2501,7 @@ export class RunQueue {
 
   /**
    * AFS-330: the workers that may run a workspace's jobs and the tags they have, with the server's
-   * default tags and last resort: what a launch configuration's targets are chosen from.
+   * default tags and last resort: what an operation's targets are chosen from.
    */
   async workerTargets(workspace: string, now = new Date()): Promise<WorkerTargets> {
     const workers = (await this.workersNow(this.db, now)).filter(
@@ -2729,7 +2729,7 @@ export class RunQueue {
 }
 
 /**
- * The newest run of each launch configuration of a project (`by: 'config'`, keyed by the
+ * The newest run of each operation of a project (`by: 'config'`, keyed by the
  * configuration's id) or of each of its flows (`by: 'flow'`, keyed by the flow's file), among
  * the runs of flows `maySee` allows. One question for the whole project, not one per row.
  */
@@ -2738,7 +2738,7 @@ export async function lastRuns(
   project: string,
   by: 'config' | 'flow',
   maySee: (flowFile: string) => boolean,
-  /** Only this launch configuration (with `by: 'config'`). */
+  /** Only this operation (with `by: 'config'`). */
   config?: string,
 ): Promise<Map<string, LastRun>> {
   // A project's runs are numbered as they are made: the highest number is the newest. A

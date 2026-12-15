@@ -200,7 +200,7 @@ export function FlowFileActions({
   file: string;
   name: string;
   commit: string;
-  /** Names of the launch configurations that run it. */
+  /** Names of the operations that run it. */
   usedBy: string[];
   /** AFS-147: their ids, to name the schedules that would fire it. */
   configIds?: string[];
@@ -310,8 +310,8 @@ export function FlowFileActions({
           </p>
           {usedBy.length > 0 && (
             <p className="notice warn">
-              Launch configurations run it: {usedBy.join(', ')}. They cannot launch once it is gone:
-              delete or change them too.
+              Operations run it: {usedBy.join(', ')}. They cannot launch once it is gone: delete or
+              change them too.
             </p>
           )}
           {!!schedules?.length && (

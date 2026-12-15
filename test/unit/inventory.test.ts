@@ -472,7 +472,7 @@ describe("the MCP tool's answer", () => {
 });
 
 describe('inventories not named like one (AFS-308)', () => {
-  it('lists root INI and YAML inventories and those launch configurations use, not playbooks', async () => {
+  it('lists root INI and YAML inventories and those operations use, not playbooks', async () => {
     const head = (await read(lina)).json().commit;
     const written = await call(dana, 'POST', `/api/v1/projects/${project.id}/files`, {
       base: head,

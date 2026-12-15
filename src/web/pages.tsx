@@ -954,12 +954,12 @@ async function startedWords(project: Project): Promise<string> {
     (f) => /\.ya?ml$/.test(f) && !f.endsWith('.flow.yaml') && /(^|\/)playbooks?\/|^[^/]+$/.test(f),
   ).length;
   const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  // AFS-192: a sample brings launch configurations: named, so they are found under the note.
+  // AFS-192: a sample brings operations: named, so they are found under the note.
   const configs = (await api.launchConfigs(project.id).catch(() => [])).map((c) => c.name);
   return [
     `The project has started: ${counted(files.length, 'file')}, ${counted(flows, 'flow')}${
       configs.length
-        ? `, and the launch configuration${configs.length === 1 ? '' : 's'} ${configs.join(', ')}`
+        ? `, and the operation${configs.length === 1 ? '' : 's'} ${configs.join(', ')}`
         : ''
     }.`,
     playbooks && !flows
@@ -1266,7 +1266,7 @@ function BranchesPanel({
     setSaid(undefined);
     if (
       !(await ask(
-        `Make ${b.name} the project's branch? Launch configurations and schedules that follow the project's branch run its commits from now on.`,
+        `Make ${b.name} the project's branch? Operations and schedules that follow the project's branch run its commits from now on.`,
         { yes: 'Make it the branch' },
       ))
     )
@@ -1327,9 +1327,7 @@ function BranchesPanel({
                         <span className="badge ok">runs</span>
                       </>
                     )}
-                    {b.configurations && (
-                      <div className="muted">used by {b.configurations.join(', ')}</div>
-                    )}
+                    {b.operations && <div className="muted">used by {b.operations.join(', ')}</div>}
                   </td>
                   <td>
                     <code>{b.commit.slice(0, 8)}</code> {b.subject}
@@ -1347,7 +1345,7 @@ function BranchesPanel({
                             Make it the project's branch
                           </button>
                         )}
-                        {mayChange && !b.project && !b.configurations && (
+                        {mayChange && !b.project && !b.operations && (
                           <button
                             type="button"
                             className="danger"
@@ -1886,8 +1884,8 @@ export function ProjectPage({
               {/* AFS-289: and where those are, a link. */}
               {launchesInProject(access) ? (
                 <>
-                  No run yet. Runs start from a{' '}
-                  <Link to={`/w/${workspace}/${key}`}>launch configuration</Link> on the Overview.
+                  No run yet. Runs start from a <Link to={`/w/${workspace}/${key}`}>operation</Link>{' '}
+                  on the Overview.
                 </>
               ) : (
                 'No run yet.'
@@ -2039,7 +2037,7 @@ export function ProjectPage({
               what="project"
               name={project.name}
               keyword={project.key}
-              goes=" with its configurations, schedules and run history (an external source stays)"
+              goes=" with its operations, schedules and run history (an external source stays)"
               remove={() => api.deleteProject(project.id)}
               to={`/w/${workspace}`}
             />

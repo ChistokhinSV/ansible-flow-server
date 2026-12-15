@@ -127,7 +127,7 @@ describe("a workspace's credentials", () => {
       { name: 'edge-ssh-2026', description: null, fields: { username: 'netops' } },
     ]);
 
-    // AFS-134: launch configurations use it: Delete is not offered, and says why.
+    // AFS-134: operations use it: Delete is not offered, and says why.
     const del = within(section).getByRole('button', { name: 'Delete edge-ssh-2026' });
     expect((del as HTMLButtonElement).disabled).toBe(true);
     expect(del.getAttribute('title')).toMatch(/In use \(see Used by\)/);

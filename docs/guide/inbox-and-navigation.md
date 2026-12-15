@@ -14,14 +14,14 @@ unfolds it; on phones it collapses into **Menu**):
   - **Inbox** (`/`): your daily triage home, badged with how many items need you and you have not
     marked read.
   - **Runs** (`/runs`): all runs across workspaces, filterable by workspace, state, project, launch
-    configuration and **Mine**.
+    operation and **Mine**.
   - **Approvals** (`/approvals`): gates waiting for a decision, badged with your pending count.
-  - **Actions** (`/actions`): self-service [actions](actions.md) you can run (people with action-only
-    access see **Actions** as their entire menu).
+  - **Operations** (`/operations`): [published operations](actions.md) you can run (people who
+    may only run published operations see **Operations** as their entire menu).
 - **Build** (scoped to the **workspace switcher** at the top of the group): **Projects**,
   **Library** (shared subflows across all readable workspaces), **Environments** and
-  **Credentials**. The switcher shows the workspace of the page you are on (a run's page and an
-  action's settings count as their workspace's), else the one you picked last. Switching workspaces
+  **Credentials**. The switcher shows the workspace of the page you are on (a run's page and a
+  published operation's settings count as their workspace's), else the one you picked last. Switching workspaces
   keeps you on the same tab in the newly selected workspace. With one workspace and no right to add
   another, its name is a heading and there is nothing to switch.
 - **Govern** (administrators): **Access** (for the selected workspace), **Audit log**, **People**
@@ -55,7 +55,7 @@ top right to narrow to one workspace via `?workspace=<key>`):
 - **Needs you**:
   - **Approvals** you may decide (**Review**).
   - **Paused runs** you started (**Continue**, **Step**, **Open**).
-  - **Failed runs** of yours from the last 7 days until that configuration or flow runs again
+  - **Failed runs** of yours from the last 7 days until that operation or flow runs again
     (**Open**, **Run again**). A run lost with its worker stays until read, also after a later
     run, with its worker and the hosts that were part-way through a step.
   - **Runs out of contact** you launched, or of flows you operate, while their worker is silent.
@@ -88,7 +88,7 @@ items leave **Needs you** and the menu's count at once, on every device you sign
   **Menu** button, where the dot shows.
 - Approvals for you and your paused runs have no checkbox: they leave when they are decided or
   continued.
-- A new failure of the same launch configuration is a new item. A draft comes back when someone
+- A new failure of the same operation is a new item. A draft comes back when someone
   changes it again. The certificate notice comes back when fewer days are left than when you read
   it: read at 30 days, it is back at 7 and at 1.
 
@@ -97,10 +97,10 @@ items leave **Needs you** and the menu's count at once, on every device you sign
 ## Search, help and shortcuts
 
 - **Quick search** (`/` or `Ctrl+K`, works even when the flow canvas is focused): jump to
-  workspaces, projects, flows, launch configurations, runs (`#12` or `run 12` lists only the runs
+  workspaces, projects, flows, operations, runs (`#12` or `run 12` lists only the runs
   with that number, newest first),
-  environments, actions, settings pages, every page of the menu by its name (**Inbox**, **Runs**,
-  **Queue**, **Actions**, **Workers** and the others; a workspace's pages with the workspace
+  environments, published operations, settings pages, every page of the menu by its name (**Inbox**, **Runs**,
+  **Queue**, **Operations**, **Workers** and the others; a workspace's pages with the workspace
   named, such as **Credentials · Network team**), **Help**, the **User guide**, **Access tokens**,
   and (for administrators) people and groups. Results whose name starts with or contains what you typed come
   first, before those that match only by other words.
@@ -114,7 +114,7 @@ items leave **Needs you** and the menu's count at once, on every device you sign
   it works hands the focus to what comes next, so the next `Tab` does not start again at the top
   of the page. A form opened by **Add** or an item's **Change** (schedules, sign-in providers and
   directories, secret providers, event streams) gives it back to that button when it closes; after
-  **Remove** it goes to the section's **Add**. **Not now** on an action's Run confirm gives it back
+  **Remove** it goes to the section's **Add**. **Not now** on a published operation's Run confirm gives it back
   to **Run**; **What would run** to its answer; **Save values** to the line that says saved; a host
   chip's **×** to the next chip, or to the search.
 

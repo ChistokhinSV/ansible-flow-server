@@ -53,7 +53,7 @@ describe('the guide the server serves', () => {
     expect(resolveGuide('flow-editor.md')).toEqual({ page: 'edit-flows.md' });
     expect(resolveGuide('launch-configurations.md')).toEqual({
       page: 'runs.md',
-      part: 'launch-configurations',
+      part: 'operations',
     });
     expect(resolveGuide('web-pages.md', 'files-of-a-project')).toEqual({
       page: 'workspaces-and-projects.md',

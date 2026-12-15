@@ -9,11 +9,11 @@ place. It runs on the same debug engine as
 
 ## Start a debug run
 
-- Click **Debug** beside **Launch** on a launch configuration's **Launch** tab. The **Pause before
+- Click **Debug** beside **Launch** on an operation's **Launch** tab. The **Pause before
   the first step** tick beside **Debug** also pauses before step 1 (ticked at first). Without pause
   points a debug run always pauses before step 1, so the tick stays on and says why.
 - Choose **Run ▾ › Debug…** on a flow's canvas (debugs right in place on the flow page; with
-  several launch configurations it asks which to debug with). **Edit** while that run is paused
+  several operations it asks which to debug with). **Edit** while that run is paused
   asks first: the run keeps waiting, the canvas shows the draft with a line over it saying the run
   still waits and when it stops by itself, and after **Stop editing** it shows the run again.
 - Choose **Run again ▾ › Debug this failure…** on a failed run's page to step into the failing step

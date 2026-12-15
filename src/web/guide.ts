@@ -23,7 +23,7 @@ export const GUIDE_GROUPS = [
 
 /**
  * The guide's pages, as the Help page lists them: those of the guide's README (AFS-360). Getting
- * started and Launch configurations are only notes where their text moved, so they are left out.
+ * started and Operations are only notes where their text moved, so they are left out.
  */
 export const GUIDE_PAGES: { title: string; page: string; about: string }[][] = [
   [
@@ -43,7 +43,7 @@ export const GUIDE_PAGES: { title: string; page: string; about: string }[][] = [
       title: 'Run playbooks',
       page: 'runs.md',
       about:
-        'Set up a launch configuration (Check or Real), watch hosts and output on the canvas, stop and re-run failed hosts',
+        'Set up an operation (Check or Real), watch hosts and output on the canvas, stop and re-run failed hosts',
     },
     {
       title: 'Debug a run',
@@ -87,14 +87,14 @@ export const GUIDE_PAGES: { title: string; page: string; about: string }[][] = [
       about: 'Approval gates that pause real runs until someone allowed decides',
     },
     {
-      title: 'Actions',
+      title: 'Published operations',
       page: 'actions.md',
       about: 'Short self-service forms and NetBox or Zabbix links for running approved tasks',
     },
     {
       title: 'Schedules',
       page: 'schedules.md',
-      about: 'Launch a configuration on a cron or at a set time',
+      about: 'Launch an operation on a cron or at a set time',
     },
     {
       title: 'Inbox and navigation',

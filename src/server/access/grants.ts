@@ -1,8 +1,8 @@
 // Access levels. A grant gives a user or a group a level on a whole workspace or on one flow
 // (a project's flow file). The levels, each with what the one below may do:
-//   ro        see the workspace, its projects, flows, launch configurations and runs; clone
-//   operator  launch a flow as its launch configuration says, stop and run again
-//   rw        launch any branch or commit, manage launch configurations, push through the server
+//   ro        see the workspace, its projects, flows, operations and runs; clone
+//   operator  launch a flow as its operation says, stop and run again
+//   rw        launch any branch or commit, manage operations, push through the server
 //   approve   decide approval gates: a grant of its own, not above or below the others
 //   manage    AFS-397: add, change and delete the workspace's projects and credentials, without
 //             being an administrator of the server: a grant of its own, on a workspace only; who
@@ -213,7 +213,7 @@ declare module 'fastify' {
 /** The signed-in person's access, read once per request; nobody signed in has none. */
 export async function accessOf(db: Db, request: FastifyRequest): Promise<Access | undefined> {
   // Typed here, not through auth/routes.ts's declaration: the pages' build reaches this file
-  // (through the launch configurations) without the server's routes (AFS-145).
+  // (through the operations) without the server's routes (AFS-145).
   const user = (request as { user?: SessionUser }).user;
   if (!user) return undefined;
   request.access ??= await Access.of(db, user);
@@ -519,7 +519,7 @@ const reachedActions = (rows: ActionGrantRow[]): ReachedAction[] => [
   ...new Map(
     rows.map((r) => [
       r.config,
-      { config: r.config, title: r.title, projectKey: r.projectKey, through: r.through },
+      { operation: r.config, title: r.title, projectKey: r.projectKey, through: r.through },
     ]),
   ).values(),
 ];
@@ -587,7 +587,7 @@ function reachIn(
     approve: access.approves(workspace),
     ...(access.manages(workspace) ? { manage: true } : {}),
     flows,
-    actions: reachedActions(actions),
+    published: reachedActions(actions),
     through: [
       ...new Set([
         ...mine.map((g) => `${g.principal.type}:${g.principal.name}`),

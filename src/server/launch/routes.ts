@@ -1,13 +1,13 @@
-// Launch configurations over HTTP (AFS-27): ro on a flow sees its configurations and asks what a
+// Operations over HTTP (AFS-27): ro on a flow sees its configurations and asks what a
 // launch would run; operator launches as the configuration says; rw makes and changes them and
 // launches another branch or commit. Most of it is checked before (api/catalog.ts); what depends
 // on the body (the flow of a new configuration, another branch at launch) is checked here.
-//   /api/v1/projects/:id/launch-configs
-//   /api/v1/launch-configs/:id
-//   /api/v1/launch-configs/:id/form     the flow's inputs as a form, with the start values
-//   /api/v1/launch-configs/:id/check    what a launch would run, or what stands in its way
-//   /api/v1/launch-configs/:id/facts    AFS-67: the hosts it would touch, from the inventory
-//   /api/v1/launch-configs/:id/launch   the same, and the run goes in the queue
+//   /api/v1/projects/:id/operations
+//   /api/v1/operations/:id
+//   /api/v1/operations/:id/form     the flow's inputs as a form, with the start values
+//   /api/v1/operations/:id/check    what a launch would run, or what stands in its way
+//   /api/v1/operations/:id/facts    AFS-67: the hosts it would touch, from the inventory
+//   /api/v1/operations/:id/launch   the same, and the run goes in the queue
 //   /api/v1/projects/:id/dev-bundles    AFS-26: unpushed work as a git bundle, for a dev run
 import { modelOf } from '@ansible-flow/core/flow/model';
 import { flowInputUses } from '@ansible-flow/core/flow/origin';
@@ -57,7 +57,7 @@ const STATUS: Record<LaunchError['code'], number> = { invalid: 400, not_found: 4
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const orNull = (max: number) => ({ type: ['string', 'null'], maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
-const NONE = { error: 'not_found', message: 'No such launch configuration' };
+const NONE = { error: 'not_found', message: 'No such operation' };
 
 /** AFS-400: secret inputs to store, by name; null or an empty text forgets one. */
 type StoredChanges = Record<string, string | null>;
@@ -251,7 +251,7 @@ export function registerLaunch(
     return false;
   };
 
-  app.get<WithId>('/api/v1/projects/:id/launch-configs', { schema: ID }, async (request, reply) => {
+  app.get<WithId>('/api/v1/projects/:id/operations', { schema: ID }, async (request, reply) => {
     if (!signedIn(request, reply)) return reply;
     const project = await getProject(deps.db, request.params.id);
     if (!project) return reply.code(404).send({ error: 'not_found', message: 'No such project' });
@@ -277,7 +277,7 @@ export function registerLaunch(
   });
 
   app.post<WithId & { Body: LaunchConfigInput }>(
-    '/api/v1/projects/:id/launch-configs',
+    '/api/v1/projects/:id/operations',
     {
       schema: {
         ...ID,
@@ -296,14 +296,14 @@ export function registerLaunch(
         return reply;
       const made = await configs.create(request.params.id, request.body);
       request.log.info(
-        { by: me.login, config: made.name, flow: made.flowFile, mode: made.mode },
-        'Launch configuration added',
+        { by: me.login, operation: made.name, flow: made.flowFile, mode: made.mode },
+        'Operation added',
       );
       return reply.code(201).send(made);
     }),
   );
 
-  app.get<WithId>('/api/v1/launch-configs/:id', { schema: ID }, async (request, reply) => {
+  app.get<WithId>('/api/v1/operations/:id', { schema: ID }, async (request, reply) => {
     if (!signedIn(request, reply)) return reply;
     const config = await configs.get(request.params.id);
     if (!config) return reply.code(404).send(NONE);
@@ -362,7 +362,7 @@ export function registerLaunch(
   });
 
   app.patch<WithId & { Body: Partial<LaunchConfigInput> & { storedInputs?: StoredChanges } }>(
-    '/api/v1/launch-configs/:id',
+    '/api/v1/operations/:id',
     {
       schema: {
         ...ID,
@@ -447,15 +447,15 @@ export function registerLaunch(
           : {}),
       };
       request.log.info(
-        { by: me.login, config: changed.name, changed: Object.keys(request.body) },
-        'Launch configuration changed',
+        { by: me.login, operation: changed.name, changed: Object.keys(request.body) },
+        'Operation changed',
       );
       return changed;
     }),
   );
 
   app.delete<WithId>(
-    '/api/v1/launch-configs/:id',
+    '/api/v1/operations/:id',
     { schema: ID },
     answering(async (request, reply) => {
       const me = signedIn(request, reply);
@@ -463,14 +463,14 @@ export function registerLaunch(
       const config = await configs.get(request.params.id);
       if (!config) return reply.code(404).send(NONE);
       await configs.delete(config.id);
-      request.log.info({ by: me.login, config: config.name }, 'Launch configuration deleted');
+      request.log.info({ by: me.login, operation: config.name }, 'Operation deleted');
       return reply.code(204).send();
     }),
   );
 
   /** The form of a launch: reads only, and does not ask the source (a page opens fast). */
   app.get<WithId & { Querystring: { mode?: 'check' | 'real'; ref?: string; commit?: string } }>(
-    '/api/v1/launch-configs/:id/form',
+    '/api/v1/operations/:id/form',
     {
       schema: {
         ...ID,
@@ -586,7 +586,7 @@ export function registerLaunch(
         status: 400,
         error: 'invalid',
         message:
-          "Only a dev run names an environment or an inventory: other runs take the configuration's",
+          "Only a dev run names an environment or an inventory: other runs take the operation's",
         field: asked.environment ? 'environment' : 'inventory',
       };
     if (!asked.dev) return asked;
@@ -623,7 +623,7 @@ export function registerLaunch(
    * It is a POST because typed inputs can be secret: they do not belong in an address.
    */
   app.post<WithId & { Body: LaunchRequest }>(
-    '/api/v1/launch-configs/:id/check',
+    '/api/v1/operations/:id/check',
     { schema: { ...ID, body: REQUEST } },
     async (request, reply) => {
       // Asking changes nothing, so a read-only token may ask.
@@ -664,7 +664,7 @@ export function registerLaunch(
   const kept = new FactsCache(deps.factsKeptMs);
   if (inventory)
     app.post<WithId & { Body: LaunchRequest & { groups?: boolean; fresh?: boolean } }>(
-      '/api/v1/launch-configs/:id/facts',
+      '/api/v1/operations/:id/facts',
       {
         schema: {
           ...ID,
@@ -766,7 +766,7 @@ export function registerLaunch(
   if (!queue) return;
   /** Settles a launch as `check` does, and puts the run in the queue. */
   app.post<WithId & { Body: LaunchRequest & { step?: StepRequest } }>(
-    '/api/v1/launch-configs/:id/launch',
+    '/api/v1/operations/:id/launch',
     { schema: { ...ID, body: REQUEST } },
     async (request, reply) => {
       // operator on its flow: checked before. Another branch or commit than the configuration

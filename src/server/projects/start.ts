@@ -51,7 +51,7 @@ export interface Sample {
   description: string;
 }
 
-/** AFS-124: a launch configuration a sample project comes with (samples/projects.json). */
+/** AFS-124: an operation a sample project comes with (samples/projects.json). */
 export interface SampleLaunch {
   name: string;
   description?: string;
@@ -101,7 +101,7 @@ export function sampleFiles(key: string): StartFiles {
 }
 
 /**
- * AFS-124: the launch configurations of a sample, made for a project just started from it, so its
+ * AFS-124: the operations of a sample, made for a project just started from it, so its
  * flow runs at once. One that the server refuses (a name taken, a flow it cannot read) is skipped
  * and named in `skipped` with the reason: the project itself is there either way.
  */

@@ -36,7 +36,7 @@ const run = {
   id: 'r1',
   number: 7,
   project: 'p1',
-  config: { id: 'c1', name: 'Nightly check' },
+  operation: { id: 'c1', name: 'Nightly check' },
   commit: '9f2c1e7ab3d45c60e8a1f2b3c4d5e6f708192a3b',
   ref: 'main',
   flow: { file: 'flows/hello.flow.yaml', key: 'hello', name: 'Hello, Ansible', version: 3 },
@@ -208,7 +208,7 @@ describe('the runs list', () => {
 
   it('AFS-274: names each run’s workspace, and narrows to one, kept in the address', async () => {
     const asked: string[] = [];
-    const labRun = { ...run, id: 'r9', number: 2, project: 'p2', config: undefined };
+    const labRun = { ...run, id: 'r9', number: 2, project: 'p2', operation: undefined };
     routes = {
       'GET /session': () => ({ body: omar }),
       'GET /workspaces': () => ({
@@ -240,7 +240,7 @@ describe('the runs list', () => {
         'Network operations',
       ),
     );
-    expect(list.querySelector('.runs-head')?.textContent).toContain('WorkspaceConfiguration');
+    expect(list.querySelector('.runs-head')?.textContent).toContain('WorkspaceOperation');
     // Choosing a workspace drops a project of another one, and asks the server for its runs.
     fireEvent.change(await screen.findByRole('combobox', { name: 'Workspace' }), {
       target: { value: 'lab' },
@@ -341,8 +341,8 @@ describe('the runs list', () => {
     expect((screen.getByRole('checkbox', { name: 'Mine' }) as HTMLInputElement).checked).toBe(true);
   });
 
-  it("a project's launch configurations narrow its runs to one", async () => {
-    const other = { ...run, id: 'r9', number: 2, config: { id: 'c2', name: 'Weekly real' } };
+  it("a project's operations narrow its runs to one", async () => {
+    const other = { ...run, id: 'r9', number: 2, operation: { id: 'c2', name: 'Weekly real' } };
     const configs = [
       { id: 'c1', name: 'Nightly check' },
       { id: 'c2', name: 'Weekly real' },
@@ -352,23 +352,23 @@ describe('the runs list', () => {
       ...places,
       'GET /runs?limit=100': () => ({ body: [run, other] }),
       'GET /runs?project=p1&limit=100': () => ({ body: [run, other] }),
-      'GET /runs?project=p1&config=c2&limit=100': () => ({ body: [other] }),
-      'GET /projects/p1/launch-configs': () => ({ body: configs }),
+      'GET /runs?project=p1&operation=c2&limit=100': () => ({ body: [other] }),
+      'GET /projects/p1/operations': () => ({ body: configs }),
     };
     window.history.replaceState(null, '', '/runs');
     render(<App />);
     await screen.findByRole('link', { name: /#7/ });
     // Configurations are a project's: no project chosen, no choice of one.
-    expect(screen.queryByLabelText('Launch configuration')).toBeNull();
+    expect(screen.queryByLabelText('Operation')).toBeNull();
     await screen.findByRole('option', { name: 'Edge firewalls' });
     fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'p1' } });
-    const choice = (await screen.findByLabelText('Launch configuration')) as HTMLSelectElement;
+    const choice = (await screen.findByLabelText('Operation')) as HTMLSelectElement;
     await within(choice).findByRole('option', { name: 'Weekly real' });
     expect(within(choice).getAllByRole('option')).toHaveLength(3);
     fireEvent.change(choice, { target: { value: 'c2' } });
     await waitFor(() => expect(screen.queryByRole('link', { name: /#7/ })).toBeNull());
     expect(screen.getByRole('link', { name: /#2/ })).toBeTruthy();
-    expect(window.location.search).toBe('?project=p1&config=c2');
+    expect(window.location.search).toBe('?project=p1&operation=c2');
 
     // Opened again at that address, both choices are made from the start.
     cleanup();
@@ -376,24 +376,43 @@ describe('the runs list', () => {
     await screen.findByRole('link', { name: /#2/ });
     expect(screen.queryByRole('link', { name: /#7/ })).toBeNull();
     await waitFor(() =>
-      expect((screen.getByLabelText('Launch configuration') as HTMLSelectElement).value).toBe('c2'),
+      expect((screen.getByLabelText('Operation') as HTMLSelectElement).value).toBe('c2'),
     );
     // Another project has other configurations: the choice goes with the project.
     fireEvent.change(screen.getByLabelText('Project'), { target: { value: '' } });
     await screen.findByRole('link', { name: /#7/ });
-    expect(screen.queryByLabelText('Launch configuration')).toBeNull();
+    expect(screen.queryByLabelText('Operation')).toBeNull();
     expect(window.location.search).toBe('');
+  });
+
+  it('AFS-408: a bookmark from before 1.4 (?config=) still narrows, and the address says operation', async () => {
+    const other = { ...run, id: 'r9', number: 2, operation: { id: 'c2', name: 'Weekly real' } };
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      ...places,
+      'GET /runs?project=p1&operation=c2&limit=100': () => ({ body: [other] }),
+      'GET /projects/p1/operations': () => ({
+        body: [
+          { id: 'c1', name: 'Nightly check' },
+          { id: 'c2', name: 'Weekly real' },
+        ],
+      }),
+    };
+    window.history.replaceState(null, '', '/runs?project=p1&config=c2');
+    render(<App />);
+    await screen.findByRole('link', { name: /#2/ });
+    expect(window.location.search).toBe('?project=p1&operation=c2');
   });
 
   it('a configuration in the address that the project does not have is not a choice', async () => {
     routes = {
       'GET /session': () => ({ body: omar }),
       ...places,
-      'GET /runs?project=p1&config=gone&limit=100': () => ({ body: [] }),
+      'GET /runs?project=p1&operation=gone&limit=100': () => ({ body: [] }),
       'GET /runs?project=p1&limit=100': () => ({ body: [run] }),
-      'GET /projects/p1/launch-configs': () => ({ body: [{ id: 'c1', name: 'Nightly check' }] }),
+      'GET /projects/p1/operations': () => ({ body: [{ id: 'c1', name: 'Nightly check' }] }),
     };
-    window.history.replaceState(null, '', '/runs?project=p1&config=gone');
+    window.history.replaceState(null, '', '/runs?project=p1&operation=gone');
     render(<App />);
     await screen.findByRole('link', { name: /#7/ });
     expect(window.location.search).toBe('?project=p1');
@@ -990,7 +1009,7 @@ describe('a run', () => {
       'GET /projects/p1/flows': () => ({
         body: { flows: [{ file: 'flows/hello.flow.yaml', name: 'Hello, Ansible', ok: true }] },
       }),
-      'GET /projects/p1/launch-configs': () => ({ body: [{ id: 'c1', name: 'Nightly check' }] }),
+      'GET /projects/p1/operations': () => ({ body: [{ id: 'c1', name: 'Nightly check' }] }),
     };
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);
@@ -1058,7 +1077,7 @@ describe('a run', () => {
         ],
       }),
       'GET /workspaces/lab/projects': () => ({ body: [] }),
-      'GET /projects/p1/launch-configs': () => ({ body: [] }),
+      'GET /projects/p1/operations': () => ({ body: [] }),
     };
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);
@@ -1079,7 +1098,7 @@ describe('a run', () => {
       'GET /session': () => ({ body: omar }),
       'GET /runs/r1': () => ({ body: run }),
       ...places,
-      'GET /projects/p1/launch-configs': () => ({ body: [] }),
+      'GET /projects/p1/operations': () => ({ body: [] }),
     };
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);

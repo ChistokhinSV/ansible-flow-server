@@ -28,7 +28,7 @@ const ALIASES: Record<string, { page: string; part?: string; parts?: Record<stri
   'flow-editor.md': { page: 'edit-flows.md' },
   'first-project.md': { page: 'install.md', part: 'first-project' },
   'getting-started.md': { page: 'install.md' },
-  'launch-configurations.md': { page: 'runs.md', part: 'launch-configurations' },
+  'launch-configurations.md': { page: 'runs.md', part: 'operations' },
   'web-pages.md': {
     page: 'inbox-and-navigation.md',
     parts: {

@@ -434,7 +434,7 @@ function DeletedNote({
   );
 }
 
-/** AFS-210: a launch configuration that runs a flow the change set moves or deletes. */
+/** AFS-210: an operation that runs a flow the change set moves or deletes. */
 interface FlowUser {
   config: { id: string; name: string; flowFile: string };
   /** Where the flow is once saved; null: deleted. */
@@ -469,10 +469,8 @@ function FlowUsers({
       {moved.length > 0 && (
         <>
           <p>
-            {moved.length === 1
-              ? 'A launch configuration runs a flow'
-              : 'Launch configurations run flows'}{' '}
-            these changes move:
+            {moved.length === 1 ? 'An operation runs a flow' : 'Operations run flows'} these changes
+            move:
           </p>
           <ul>
             {moved.map((u) => (
@@ -507,11 +505,8 @@ function FlowUsers({
       {gone.length > 0 && (
         <>
           <p>
-            {gone.length === 1
-              ? 'A launch configuration runs a flow'
-              : 'Launch configurations run flows'}{' '}
-            these changes take away: {gone.length === 1 ? 'it cannot' : 'they cannot'} launch once
-            saved.
+            {gone.length === 1 ? 'An operation runs a flow' : 'Operations run flows'} these changes
+            take away: {gone.length === 1 ? 'it cannot' : 'they cannot'} launch once saved.
           </p>
           <ul>
             {gone.map((u) => (
@@ -763,7 +758,7 @@ export function FilesPage({
     /** AFS-150: `files` are what an archive would replace, asked about before it does. */
     replaces?: boolean;
   }>();
-  // AFS-210: the launch configurations that run a flow the change set moves or deletes (those that
+  // AFS-210: the operations that run a flow the change set moves or deletes (those that
   // follow this branch, not pinned to a commit), with their schedules that are on, named before
   // Save; those of a moved flow may follow it to its new file in the same save.
   const takes = set.changes.filter((c) => c.op === 'move' || c.op === 'delete');

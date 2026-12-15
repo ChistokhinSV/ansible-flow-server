@@ -1,6 +1,6 @@
 // The world the end-to-end suites share (AFS-38): the compose stack of test/e2e/stack started fresh,
 // the first administrator, people and a group, a workspace with a hosted project holding
-// test/e2e/repo, the lab's SSH key as a credential, SMTP to Mailpit and launch configurations.
+// test/e2e/repo, the lab's SSH key as a credential, SMTP to Mailpit and operations.
 // What it made is kept in a file under the temporary folder, so the browser suite can use the
 // same world the lab suite made (or make one itself).
 import { execFileSync } from 'node:child_process';
@@ -156,15 +156,15 @@ export async function freshWorld(): Promise<World> {
     notify: { when: 'ended', to: ['olga'] },
   });
   const routing = await admin.post(
-    `/api/v1/projects/${project.id}/launch-configs`,
+    `/api/v1/projects/${project.id}/operations`,
     configBody('Route by role', 'flows/lab-routing.flow.yaml'),
   );
-  const approval = await admin.post(`/api/v1/projects/${project.id}/launch-configs`, {
+  const approval = await admin.post(`/api/v1/projects/${project.id}/operations`, {
     ...configBody('Change after approval', 'flows/lab-approval.flow.yaml'),
     inputs: { devices: ['web'] },
   });
   // The web hosts only: every host reachable, so the run goes well (and quickly).
-  const quick = await admin.post(`/api/v1/projects/${project.id}/launch-configs`, {
+  const quick = await admin.post(`/api/v1/projects/${project.id}/operations`, {
     ...configBody('Web hosts only', 'flows/lab-routing.flow.yaml'),
     inputs: { devices: ['web'] },
     notify: null,

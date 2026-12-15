@@ -130,7 +130,7 @@ export function heldWords(held: number, all: number): string {
     : `${held} of them hold secret values: until Save those are ${goes}`;
 }
 
-/** AFS-308: the launch configurations that run with an inventory, for its line in the picker. */
+/** AFS-308: the operations that run with an inventory, for its line in the picker. */
 export function usedByWords(configs: readonly string[]): string {
   const shown = configs.slice(0, 2).join(', ');
   return configs.length > 2

@@ -536,9 +536,9 @@ describe('signed in', () => {
     window.history.replaceState(null, '', '/w/network/edge');
     render(<App />);
     const note = await screen.findByText('No files or flows yet.');
-    // AFS-192: no flow to launch yet: no Add a launch configuration either.
-    await screen.findByRole('heading', { name: 'Launch configurations' });
-    expect(screen.queryByRole('link', { name: 'Add a launch configuration' })).toBeNull();
+    // AFS-192: no flow to launch yet: no Add an operation either.
+    await screen.findByRole('heading', { name: 'Operations' });
+    expect(screen.queryByRole('link', { name: 'Add an operation' })).toBeNull();
     expect(note.closest('p')?.textContent).toContain(
       'If the repository is empty, push a first commit to main with git; the server looks again by itself, or use Look at the source now. The Files tab and New flow come with the first commit.',
     );
@@ -1096,8 +1096,8 @@ describe('signed in', () => {
           ? { branches: ['main'], details: [{ name: 'main', commit: 'a'.repeat(40) }] }
           : { branches: [], details: [] },
       }),
-      // AFS-192: the sample brings a launch configuration: the note names it, the list shows it.
-      'GET /projects/p2/launch-configs': () => ({
+      // AFS-192: the sample brings an operation: the note names it, the list shows it.
+      'GET /projects/p2/operations': () => ({
         body: started
           ? [
               {
@@ -1156,7 +1156,7 @@ describe('signed in', () => {
     expect(sent).toEqual([{ sample: 'edge-baseline' }]);
     expect(
       await screen.findByText(
-        'The project has started: 2 files, 1 flow, and the launch configuration Edge switches (simulated).',
+        'The project has started: 2 files, 1 flow, and the operation Edge switches (simulated).',
       ),
     ).toBeTruthy();
     expect(await screen.findByRole('link', { name: 'Edge switches (simulated)' })).toBeTruthy();

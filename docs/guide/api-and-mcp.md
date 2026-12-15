@@ -26,8 +26,15 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   "https://flows.example.com:8443/api/v1/runs?workspace=network&state=failed&limit=20"
 ```
 
+- **Names**: fields are named as the pages name things. An operation is `operation` everywhere: a
+  run's `operation` (`{"id", "name"}`), a schedule's `operation` (its id) and the run filter
+  `GET /api/v1/runs?operation=<id>`. A run started through a published operation has its title in
+  `published`, and `GET /api/v1/operations/<id>/publication` answers `publication` (`null` when
+  the operation is not published). Search results have the kinds `operation` and
+  `published-operation`. The names from before 1.4 (`config`, `action`) are gone: a run list asked
+  with `?config=` is refused (400) with the new name.
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.
-- **Live streams**: follow runs (`GET /api/v1/runs/<id>/events`), action progress and collaborative
+- **Live streams**: follow runs (`GET /api/v1/runs/<id>/events`), the progress of a published operation and collaborative
   drafts over Server-Sent Events (`text/event-stream`).
 - **Inbox**: `GET /api/v1/inbox` returns everything needing attention across visible workspaces,
   without the items you marked read (`?read=1` lists them too, marked `read`). Each item has a
@@ -45,7 +52,7 @@ calls enforce the token owner's permissions (and optional workspace scope) and l
 | MCP tools                                                                       | Purpose                                                                                  |
 | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `project_list`, `flow_list`, `flow_describe`, `flow_validate`, `flow_reference` | Inspect workspaces, projects and flows (read-only; edit flows via Git or the web editor) |
-| `launch_config_list`, `run_check`, `run_launch`, `run_relaunch`                 | Check what would run, launch a run, or re-run failed hosts                               |
+| `operation_list`, `run_check`, `run_launch`, `run_relaunch`                     | Check what would run, launch a run, or re-run failed hosts                               |
 | `run_list`, `run_status`, `run_output`, `run_stop`                              | Monitor runs (how each host went), read masked output, or cancel                         |
 | `approval_list`, `approval_decide`                                              | List waiting gates; deciding requires a token minted with `mcpApprovals`                 |
 | `run_step`, `run_inspect`                                                       | Drive step/debug runs and inspect paused variables; requires `mcpRunControl`             |

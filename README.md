@@ -18,7 +18,7 @@ own code, with who may run what, who must approve, and a record of every run.
 - **Projects** from your git repository (HTTPS or SSH), or hosted by the server as a git address
   you clone and push to. Flows are shown on the designer's canvas and can be edited in the pages.
 - **Runs** in execution environment containers (docker or podman), live on the canvas: which hosts
-  took which wire, each host's output, stop, run again. Launch configurations hold a flow's
+  took which wire, each host's output, stop, run again. Operations hold a flow's
   inputs, inventory, credentials and image; schedules launch them at set times.
 - **Access levels** per workspace or per flow: read, operate, edit, approve. **Approval steps**
   stop a run until someone allowed decides, by default not the person who launched it.

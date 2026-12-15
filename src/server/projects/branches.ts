@@ -16,15 +16,15 @@ import type { ProjectSync } from './sync';
 export interface Branch extends BranchInfo {
   /** The project's branch: the one that runs. */
   project?: boolean;
-  /** The launch configurations that run this branch's newest commit. */
-  configurations?: string[];
+  /** The operations that run this branch's newest commit. */
+  operations?: string[];
 }
 
 export class BranchRefused extends Error {
   constructor(
     readonly code: 'project_branch' | 'in_use' | 'unmerged' | 'exists' | 'not_found',
     message: string,
-    readonly details: { configurations?: string[]; ahead?: number } = {},
+    readonly details: { operations?: string[]; ahead?: number } = {},
   ) {
     super(message);
     this.name = 'BranchRefused';
@@ -37,7 +37,7 @@ export interface BranchDeps {
   sync: ProjectSync;
 }
 
-/** Launch configurations of the project that name a branch, by branch. */
+/** Operations of the project that name a branch, by branch. */
 async function configurationsByBranch(
   db: Kysely<Schema>,
   projectId: string,
@@ -69,7 +69,7 @@ export async function listBranches(deps: BranchDeps, project: Project): Promise<
   return branches.map((b) => ({
     ...b,
     ...(b.name === project.gitRef ? { project: true } : {}),
-    ...(configs.get(b.name) ? { configurations: configs.get(b.name) } : {}),
+    ...(configs.get(b.name) ? { operations: configs.get(b.name) } : {}),
   }));
 }
 
@@ -132,8 +132,8 @@ export async function deleteBranch(
     if (configurations)
       throw new BranchRefused(
         'in_use',
-        `Launch configurations run ${name}: ${configurations.join(', ')}. Change them first`,
-        { configurations },
+        `Operations run ${name}: ${configurations.join(', ')}. Change them first`,
+        { operations: configurations },
       );
     if (branch.ahead > 0 && !options.force)
       throw new BranchRefused(

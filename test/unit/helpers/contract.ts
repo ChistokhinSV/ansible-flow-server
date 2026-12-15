@@ -58,6 +58,12 @@ export function mismatches(
       if (!Array.isArray(actual)) return [`${at}: not a list`];
       return actual.flatMap((a, i) => mismatches(p.$items, a, captured, `${at}[${i}]`));
     }
+    if ('$includes' in p) {
+      if (!Array.isArray(actual)) return [`${at}: not a list`];
+      return actual.some((a) => mismatches(p.$includes, a, captured, at).length === 0)
+        ? []
+        : [`${at}: no element matches ${JSON.stringify(p.$includes)}`];
+    }
     if ('$contains' in p)
       return typeof actual === 'string' && actual.includes(String(p.$contains))
         ? []

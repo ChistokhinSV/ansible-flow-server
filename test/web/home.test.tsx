@@ -570,7 +570,7 @@ describe('home, the inbox', () => {
   it('offers to launch again what this person launched, newest first (AFS-85)', async () => {
     const of = (n: number, id: string, more: object = {}) => ({
       ...run(n, 'succeeded'),
-      config: { id, name: `Configuration ${id}` },
+      operation: { id, name: `Configuration ${id}` },
       ...more,
     });
     routes = {
@@ -595,7 +595,7 @@ describe('home, the inbox', () => {
       'GET /workspaces/network/projects': () => ({
         body: [{ id: 'p1', workspace: 'w1', key: 'core', name: 'Core' }],
       }),
-      'GET /projects/p1/launch-configs': () => ({
+      'GET /projects/p1/operations': () => ({
         body: [
           { id: 'c1', project: 'p1', name: 'Nightly check' },
           { id: 'c3', project: 'p1', name: 'Weekly real' },

@@ -538,10 +538,10 @@ describe('the files of a project', () => {
       flow: 'flows/motd-x/motd.flow.yaml',
       schedule: { enabled: 1, off_why: null },
     });
-    const changed = await listAudit(database.db, { action: 'launch-config.change' });
+    const changed = await listAudit(database.db, { action: 'operation.change' });
     expect(changed.entries[0]).toMatchObject({
       actor: { login: 'omar' },
-      object: { type: 'launch-config', name: 'motd nightly' },
+      object: { type: 'operation', name: 'motd nightly' },
       detail: { changed: ['flowFile'] },
     });
 

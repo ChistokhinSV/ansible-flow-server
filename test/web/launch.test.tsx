@@ -77,7 +77,7 @@ const run = (n: number, state: string, of?: string, at = '2026-11-13T12:00:00.00
     id: `r${n}`,
     number: n,
     project: 'p1',
-    ...(of ? { config: { id: of, name: of === 'c1' ? 'Nightly check' : 'Another' } } : {}),
+    ...(of ? { operation: { id: of, name: of === 'c1' ? 'Nightly check' : 'Another' } } : {}),
     commit: COMMIT,
     flow,
     mode: 'check',
@@ -130,27 +130,27 @@ const common = (me: object) => ({
   'GET /session': () => ({ body: me }),
   'GET /workspaces/net/projects': () => ({ body: [project] }),
   'GET /projects/p1/branches': () => ({ body: { branches: ['main', 'try/idea'] } }),
-  'GET /launch-configs/c1': () => ({ body: config }),
-  'GET /launch-configs/c1/form?': () => ({ body: form }),
-  'GET /launch-configs/c1/form?mode=real': () => ({ body: { ...form, mode: 'real' } }),
+  'GET /operations/c1': () => ({ body: config }),
+  'GET /operations/c1/form?': () => ({ body: form }),
+  'GET /operations/c1/form?mode=real': () => ({ body: { ...form, mode: 'real' } }),
 });
 
-describe("a project's launch configurations", () => {
+describe("a project's operations", () => {
   it('are listed on the project page, and an administrator can add one', async () => {
     routes = {
       ...common(dana),
       'GET /projects/p1/flows': () => ({ body: { flows: [] } }),
       'GET /projects/p1/pushes?limit=20': () => ({ body: [] }),
       'GET /runs?project=p1&limit=10': () => ({ body: [] }),
-      'GET /projects/p1/launch-configs': () => ({ body: [config] }),
+      'GET /projects/p1/operations': () => ({ body: [config] }),
     };
     window.history.replaceState(null, '', '/w/net/core');
     render(<App />);
     const link = await screen.findByRole('link', { name: 'Nightly check' });
     expect(link.getAttribute('href')).toBe('/w/net/core/launch/c1');
-    expect(
-      screen.getByRole('link', { name: 'Add a launch configuration' }).getAttribute('href'),
-    ).toBe('/w/net/core/launch/new');
+    expect(screen.getByRole('link', { name: 'Add an operation' }).getAttribute('href')).toBe(
+      '/w/net/core/launch/new',
+    );
     // AFS-85: launching is one step from the project's page.
     const launch = screen.getByRole('link', { name: 'Launch Nightly check' });
     expect(launch.getAttribute('href')).toBe('/w/net/core/launch/c1');
@@ -168,7 +168,7 @@ describe("a project's launch configurations", () => {
       endedAt: '2026-11-13T12:02:00.000Z',
     };
     routes = {
-      'GET /projects/p1/launch-configs': () => ({ body: [{ ...config, lastRun }, other] }),
+      'GET /projects/p1/operations': () => ({ body: [{ ...config, lastRun }, other] }),
       'GET /projects/p1/access': () => ({
         body: { admin: false, workspace: 'ro', approve: false, flows: { [flow.file]: 'operator' } },
       }),
@@ -190,7 +190,7 @@ describe("a project's launch configurations", () => {
     const quiet = screen.getByRole('link', { name: 'Weekly real' }).closest('tr') as HTMLElement;
     expect(within(quiet).getByText('none yet')).toBeTruthy();
     expect(within(quiet).queryByRole('link', { name: /^Launch/ })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Add a launch configuration' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Add an operation' })).toBeNull();
   });
 });
 
@@ -199,10 +199,10 @@ describe("a flow's draft checked before it is saved (AFS-403)", () => {
     const KEPT = 'b7d1c2a4e5f60718293a4b5c6d7e8f9012345678';
     routes = {
       ...common(dana),
-      [`GET /launch-configs/c1/form?mode=check&commit=${KEPT}`]: () => ({
+      [`GET /operations/c1/form?mode=check&commit=${KEPT}`]: () => ({
         body: { ...form, commit: KEPT },
       }),
-      'POST /launch-configs/c1/launch': () => ({
+      'POST /operations/c1/launch': () => ({
         status: 201,
         body: { id: 'r9', number: 9, state: 'queued' },
       }),
@@ -225,14 +225,14 @@ describe("a flow's draft checked before it is saved (AFS-403)", () => {
     await waitFor(() => expect((launch as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(launch);
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
-    const sent = asked.find((a) => a.key === 'POST /launch-configs/c1/launch')?.body;
+    const sent = asked.find((a) => a.key === 'POST /operations/c1/launch')?.body;
     expect(sent).toMatchObject({ dev: 'b1', mode: 'check' });
     expect(sent).not.toHaveProperty('commit');
     expect(sent).not.toHaveProperty('ref');
   });
 });
 
-describe("a launch configuration's tabs (AFS-85)", () => {
+describe("an operation's tabs (AFS-85)", () => {
   const page = (tab: LaunchTab, me = dana) =>
     render(
       <LaunchConfigPage
@@ -243,7 +243,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
         tab={tab}
       />,
     );
-  const RUNS = 'GET /runs?config=c1&limit=100';
+  const RUNS = 'GET /runs?operation=c1&limit=100';
 
   it('Launch: the form first, the rare fields folded, the settings in one line', async () => {
     routes = common(dana);
@@ -278,7 +278,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     // AFS-169: whom its runs tell too.
     expect(aside.textContent).toContain('ops, when a run fails');
     // The tabs are addresses; Change is one of them now.
-    const tabs = screen.getByRole('navigation', { name: 'Launch configuration' });
+    const tabs = screen.getByRole('navigation', { name: 'Operation' });
     expect(
       within(tabs)
         .getAllByRole('link')
@@ -301,7 +301,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
       'Read by Upgrade (as target); wins over group_vars of edge (inventory/group_vars/edge.yml:3).';
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1/form?': () => ({ body: { ...form, origins: { retries: said } } }),
+      'GET /operations/c1/form?': () => ({ body: { ...form, origins: { retries: said } } }),
     };
     page('launch');
     const retries = await screen.findByLabelText(/^retries/);
@@ -314,7 +314,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
   it('Launch: the host list says what it is once, also as the designer words it (AFS-253)', async () => {
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1/form?': () => ({
+      'GET /operations/c1/form?': () => ({
         body: {
           ...form,
           origins: { devices: 'The hosts the run starts on.' },
@@ -336,7 +336,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     ];
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1/form?': () => ({
+      'GET /operations/c1/form?': () => ({
         status: 422,
         body: {
           error: 'not_ready',
@@ -371,8 +371,8 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     const gone = "There is no flow flows/upgrade.flow.yaml on the project's branch";
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1': () => ({ body: { ...config, flowGone: gone } }),
-      'GET /launch-configs/c1/form?': () => ({
+      'GET /operations/c1': () => ({ body: { ...config, flowGone: gone } }),
+      'GET /operations/c1/form?': () => ({
         status: 422,
         body: {
           error: 'not_ready',
@@ -389,7 +389,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     page('launch');
     await screen.findByText(/it cannot be launched until the flow is back/);
     await waitFor(() =>
-      expect(asked.some((x) => x.key.startsWith('GET /launch-configs/c1/form'))).toBe(true),
+      expect(asked.some((x) => x.key.startsWith('GET /operations/c1/form'))).toBe(true),
     );
     expect(screen.queryAllByText(/There is no flow/)).toHaveLength(1);
     expect(screen.queryByRole('heading', { name: 'What the flow needs' })).toBeNull();
@@ -398,7 +398,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
   it('Launch: a configuration with a limit shows it, the fold open', async () => {
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1/form?': () => ({ body: { ...form, limit: 'edge' } }),
+      'GET /operations/c1/form?': () => ({ body: { ...form, limit: 'edge' } }),
     };
     page('launch');
     const limit = (await screen.findByDisplayValue('edge')) as HTMLInputElement;
@@ -431,7 +431,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     expect(within(list).queryByText(/Looks among/)).toBeNull();
     expect(within(list).queryByRole('button', { name: 'Older runs' })).toBeNull();
     expect(
-      within(screen.getByRole('navigation', { name: 'Launch configuration' }))
+      within(screen.getByRole('navigation', { name: 'Operation' }))
         .getByRole('link', { name: 'Runs' })
         .getAttribute('aria-current'),
     ).toBe('page');
@@ -443,7 +443,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
   it('Runs: says when there is none', async () => {
     routes = { ...common(dana), [RUNS]: () => ({ body: [] }) };
     page('runs');
-    expect(await screen.findByText('No run of this configuration yet.')).toBeTruthy();
+    expect(await screen.findByText('No run of this operation yet.')).toBeTruthy();
   });
 
   it('Runs: older runs are a page further, from where the last one ended', async () => {
@@ -455,7 +455,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     routes = {
       ...common(dana),
       [RUNS]: () => ({ body: newest }),
-      [`GET /runs?config=c1&limit=100&before=${cursor}`]: () => ({
+      [`GET /runs?operation=c1&limit=100&before=${cursor}`]: () => ({
         body: [run(42, 'failed', 'c1', '2026-11-12T08:00:00.000Z')],
       }),
     };
@@ -468,7 +468,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
   });
 
   it('Schedules: the schedules, and nothing of the other tabs', async () => {
-    routes = { ...common(dana), 'GET /launch-configs/c1/schedules': () => ({ body: [] }) };
+    routes = { ...common(dana), 'GET /operations/c1/schedules': () => ({ body: [] }) };
     page('schedules');
     await screen.findByRole('heading', { name: 'Schedules' });
     expect(await screen.findByText('No schedule.')).toBeTruthy();
@@ -479,17 +479,17 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     let now = config;
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1': () => ({ body: now }),
+      'GET /operations/c1': () => ({ body: now }),
       'GET /projects/p1/flows': () => ({ body: { flows: [{ ...flow, problems: [] }] } }),
       'GET /workspaces/net/credentials': () => ({
         body: [{ id: 'k1', name: 'lab key', kind: 'ssh_key' }],
       }),
       'GET /workspaces/net/environments': () => ({ body: [] }),
-      'PATCH /launch-configs/c1': (body) => {
+      'PATCH /operations/c1': (body) => {
         now = { ...config, ...(body as object), inventory: 'inventory/lab.yaml' };
         return { body: now };
       },
-      'DELETE /launch-configs/c1': () => ({ status: 204 }),
+      'DELETE /operations/c1': () => ({ status: 204 }),
     };
     vi.stubGlobal('confirm', () => true);
     window.history.replaceState(null, '', '/w/net/core/launch/c1/settings');
@@ -507,7 +507,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     fireEvent.click(needs);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findByRole('status')).textContent).toBe('Saved.');
-    expect(asked.find((a) => a.key === 'PATCH /launch-configs/c1')?.body).toMatchObject({
+    expect(asked.find((a) => a.key === 'PATCH /operations/c1')?.body).toMatchObject({
       name: 'Nightly check',
       flowFile: 'flows/upgrade.flow.yaml',
       inventory: 'inventory/lab.yaml',
@@ -518,7 +518,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     expect(window.location.pathname).toBe('/w/net/core/launch/c1/settings');
     expect(document.querySelector('.statusline')).toBeNull();
     await waitFor(() =>
-      expect(asked.filter((a) => a.key === 'GET /launch-configs/c1').length).toBeGreaterThan(1),
+      expect(asked.filter((a) => a.key === 'GET /operations/c1').length).toBeGreaterThan(1),
     );
     expect((screen.getByLabelText(/^Inventory/) as HTMLInputElement).value).toBe(
       'inventory/lab.yaml',
@@ -550,9 +550,9 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     );
     await screen.findByLabelText('Name');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete this launch configuration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete this operation' }));
     await waitFor(() => expect(window.location.pathname).toBe('/w/net/core'));
-    expect(asked.some((a) => a.key === 'DELETE /launch-configs/c1')).toBe(true);
+    expect(asked.some((a) => a.key === 'DELETE /operations/c1')).toBe(true);
   });
 
   it('Settings: who may not change them reads them', async () => {
@@ -571,7 +571,7 @@ describe('the launch form', () => {
     let refuse = true;
     routes = {
       ...common(omar),
-      'POST /launch-configs/c1/check': () =>
+      'POST /operations/c1/check': () =>
         refuse
           ? {
               status: 422,
@@ -584,7 +584,7 @@ describe('the launch form', () => {
           : {
               body: {
                 launch: {
-                  config: 'c1',
+                  operation: 'c1',
                   project: 'p1',
                   commit: COMMIT,
                   ref: 'main',
@@ -620,22 +620,22 @@ describe('the launch form', () => {
     await screen.findByRole('heading', { name: 'What would run' });
     expect(secret.getAttribute('aria-invalid')).toBeNull();
     expect(screen.getByText('***')).toBeTruthy();
-    const sent = asked.filter((a) => a.key === 'POST /launch-configs/c1/check').at(-1);
+    const sent = asked.filter((a) => a.key === 'POST /operations/c1/check').at(-1);
     expect(sent?.body).toEqual({
       inputs: { devices: 'fw-edge-01', api_password: 's3cret-value', retries: '3' },
     });
     // AFS-67: reading the hosts starts a container: ro does not ask.
     expect(screen.queryByRole('heading', { name: 'Hosts in the inventory' })).toBeNull();
-    expect(asked.some((a) => a.key === 'POST /launch-configs/c1/facts')).toBe(false);
+    expect(asked.some((a) => a.key === 'POST /operations/c1/facts')).toBe(false);
   });
 
   it('who may launch sees the hosts the inventory resolves the targets to (AFS-67)', async () => {
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/check': () => ({
+      'POST /operations/c1/check': () => ({
         body: {
           launch: {
-            config: 'c1',
+            operation: 'c1',
             project: 'p1',
             commit: COMMIT,
             flow,
@@ -647,7 +647,7 @@ describe('the launch form', () => {
           form,
         },
       }),
-      'POST /launch-configs/c1/facts': () => ({
+      'POST /operations/c1/facts': () => ({
         body: {
           facts: {
             sources: ['inventory/prod/hosts.yaml'],
@@ -673,10 +673,10 @@ describe('the launch form', () => {
     expect(screen.getByText('Not in the inventory: fw-lab-09')).toBeTruthy();
     expect(screen.getByText('Production-looking: prod')).toBeTruthy();
     // The same request as the check.
-    const check = asked.find((a) => a.key === 'POST /launch-configs/c1/check');
+    const check = asked.find((a) => a.key === 'POST /operations/c1/check');
     // The one for the check (the groups were asked for when the tab opened, AFS-99).
     const facts = asked.find(
-      (a) => a.key === 'POST /launch-configs/c1/facts' && !(a.body as { groups?: boolean }).groups,
+      (a) => a.key === 'POST /operations/c1/facts' && !(a.body as { groups?: boolean }).groups,
     );
     expect(facts?.body).toEqual(check?.body);
   });
@@ -684,7 +684,7 @@ describe('the launch form', () => {
   it('a host list offers the inventory groups as buttons and while typing, read once (AFS-97, AFS-99)', async () => {
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/facts': () => ({
+      'POST /operations/c1/facts': () => ({
         body: { groups: ['edge', 'lab', 'prod'], environment: 'ee:1 (docker)', commit: COMMIT },
       }),
     };
@@ -693,7 +693,7 @@ describe('the launch form', () => {
     const devices = (await screen.findByLabelText(/devices/)) as HTMLInputElement;
     // Read when the tab opens, as the canvas's dialog reads them when it opens.
     const groups = await screen.findByRole('group', { name: 'Groups for devices' });
-    expect(asked.find((a) => a.key === 'POST /launch-configs/c1/facts')?.body).toMatchObject({
+    expect(asked.find((a) => a.key === 'POST /operations/c1/facts')?.body).toMatchObject({
       groups: true,
     });
     // A button adds its group to what is there, and takes it out again.
@@ -713,14 +713,14 @@ describe('the launch form', () => {
     expect(options()).toEqual(['fw-edge-01, edge', 'fw-edge-01, lab', 'fw-edge-01, prod']);
     fireEvent.change(devices, { target: { value: 'edge, l' } });
     expect(options()).toEqual(['edge, lab']);
-    expect(asked.filter((a) => a.key === 'POST /launch-configs/c1/facts')).toHaveLength(1);
+    expect(asked.filter((a) => a.key === 'POST /operations/c1/facts')).toHaveLength(1);
   });
 
   it('AFS-402: a kept answer says when it was read; Read again asks for a new one', async () => {
     let reads = 0;
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/facts': (body) => {
+      'POST /operations/c1/facts': (body) => {
         reads += 1;
         const fresh = (body as { fresh?: boolean }).fresh;
         return {
@@ -745,7 +745,7 @@ describe('the launch form', () => {
         }),
       ).toBeTruthy(),
     );
-    const facts = asked.filter((a) => a.key === 'POST /launch-configs/c1/facts');
+    const facts = asked.filter((a) => a.key === 'POST /operations/c1/facts');
     expect(facts.at(-1)?.body).toMatchObject({ groups: true, fresh: true });
     expect(reads).toBe(2);
     // A new answer is not said to be an old one.
@@ -759,7 +759,7 @@ describe('the launch form', () => {
       'The hosts could not be read from the inventory: Cannot read the credential "NetBox token" (NETBOX_TOKEN): HashiCorp Vault "Lab Vault" refused the read (403)';
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/facts': () => ({
+      'POST /operations/c1/facts': () => ({
         body: {
           groups: [],
           groupHosts: {},
@@ -780,7 +780,7 @@ describe('the launch form', () => {
   it('targets the inventory lacks and a limit that leaves none are said at the field (AFS-147)', async () => {
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/facts': (body) => {
+      'POST /operations/c1/facts': (body) => {
         const typed = (body as { inputs?: { devices?: string }; limit?: string }) ?? {};
         const unknown = /nosuchhost/.test(typed.inputs?.devices ?? '') ? ['nosuchhost'] : [];
         return {
@@ -829,8 +829,8 @@ describe('the launch form', () => {
   it('a limit emptied runs without one; a launch where no host would run asks; Enter launches (AFS-191)', async () => {
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1/form?': () => ({ body: { ...form, limit: 'nosuchhost' } }),
-      'POST /launch-configs/c1/facts': (body) => {
+      'GET /operations/c1/form?': () => ({ body: { ...form, limit: 'nosuchhost' } }),
+      'POST /operations/c1/facts': (body) => {
         const typed = (body as { limit?: string }) ?? {};
         const limit = typed.limit ?? 'nosuchhost';
         return {
@@ -852,7 +852,7 @@ describe('the launch form', () => {
           },
         };
       },
-      'POST /launch-configs/c1/launch': () => ({
+      'POST /operations/c1/launch': () => ({
         status: 201,
         body: { id: 'r9', number: 9, state: 'queued' },
       }),
@@ -875,7 +875,7 @@ describe('the launch form', () => {
     expect(questions[0]).toMatch(
       /^Launch the check run\? No host would run: the limit nosuchhost leaves none/,
     );
-    expect(asked.some((a) => a.key === 'POST /launch-configs/c1/launch')).toBe(false);
+    expect(asked.some((a) => a.key === 'POST /operations/c1/launch')).toBe(false);
     // Emptied: no limit, said at the field, and the run is asked for without one.
     fireEvent.change(limit, { target: { value: '' } });
     await waitFor(
@@ -888,7 +888,7 @@ describe('the launch form', () => {
     fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
     expect(questions).toHaveLength(1);
-    const launched = asked.find((a) => a.key === 'POST /launch-configs/c1/launch');
+    const launched = asked.find((a) => a.key === 'POST /operations/c1/launch');
     expect(launched?.body).toMatchObject({ limit: '' });
   });
 
@@ -897,7 +897,7 @@ describe('the launch form', () => {
     routes = {
       ...common(dana),
       // The answer's body comes when the test says.
-      'POST /launch-configs/c1/facts': () => ({
+      'POST /operations/c1/facts': () => ({
         body: new Promise((r) => {
           answer = r;
         }),
@@ -944,11 +944,11 @@ describe('the launch form', () => {
   it('an administrator launches (and goes to the run), and keeps start values without secrets', async () => {
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/launch': () => ({
+      'POST /operations/c1/launch': () => ({
         status: 201,
         body: { id: 'r9', number: 9, state: 'queued' },
       }),
-      'PATCH /launch-configs/c1': (body) => ({
+      'PATCH /operations/c1': (body) => ({
         body: { ...config, inputs: (body as { inputs: object }).inputs },
       }),
       'GET /runs/r9': () => ({ status: 404, body: { error: 'not_found', message: 'gone' } }),
@@ -962,12 +962,12 @@ describe('the launch form', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep as start values' }));
     await screen.findByText(/Start values kept: devices, retries/);
-    const patch = asked.find((a) => a.key === 'PATCH /launch-configs/c1');
+    const patch = asked.find((a) => a.key === 'PATCH /operations/c1');
     expect(patch?.body).toEqual({ inputs: { devices: ['fw-edge-01'], retries: 5 } });
 
     fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
-    const launched = asked.find((a) => a.key === 'POST /launch-configs/c1/launch');
+    const launched = asked.find((a) => a.key === 'POST /operations/c1/launch');
     expect(launched?.body).toMatchObject({
       inputs: { api_password: 's3cret-value', retries: '5' },
     });
@@ -988,8 +988,8 @@ describe('a stored secret input', () => {
     let stored = false;
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1/form?': () => ({ body: withStored(stored) }),
-      'PATCH /launch-configs/c1': (body) => {
+      'GET /operations/c1/form?': () => ({ body: withStored(stored) }),
+      'PATCH /operations/c1': (body) => {
         const value = (body as { storedInputs: Record<string, string | null> }).storedInputs
           .api_password;
         stored = !!value;
@@ -1007,7 +1007,7 @@ describe('a stored secret input', () => {
     fireEvent.change(secret, { target: { value: 's3cret-value' } });
     fireEvent.click(store);
     await screen.findByText(/api_password is stored, never to be shown again/);
-    expect(asked.find((a) => a.key === 'PATCH /launch-configs/c1')?.body).toEqual({
+    expect(asked.find((a) => a.key === 'PATCH /operations/c1')?.body).toEqual({
       storedInputs: { api_password: 's3cret-value' },
     });
     // The page forgets it too, and a launch need not give it any more.
@@ -1021,7 +1021,7 @@ describe('a stored secret input', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Forget the stored value' }));
     await screen.findByText('The stored value of api_password is forgotten.');
-    expect(asked.filter((a) => a.key === 'PATCH /launch-configs/c1').at(-1)?.body).toEqual({
+    expect(asked.filter((a) => a.key === 'PATCH /operations/c1').at(-1)?.body).toEqual({
       storedInputs: { api_password: null },
     });
     await screen.findByRole('button', { name: 'Store this value' });
@@ -1030,13 +1030,13 @@ describe('a stored secret input', () => {
   it('who may only launch sees that it is stored, with no button to change it', async () => {
     routes = {
       ...common(omar),
-      'GET /launch-configs/c1/form?': () => ({ body: withStored(true) }),
+      'GET /operations/c1/form?': () => ({ body: withStored(true) }),
     };
     window.history.replaceState(null, '', '/w/net/core/launch/c1');
     render(<App />);
     const secret = (await screen.findByLabelText(/api_password/)) as HTMLInputElement;
     expect(secret.required).toBe(false);
-    expect(screen.getByText(/a value is stored with this launch configuration/)).toBeTruthy();
+    expect(screen.getByText(/a value is stored with this operation/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /stored value|Store this value/ })).toBeNull();
   });
 });
@@ -1047,7 +1047,7 @@ describe('a refused launch', () => {
   it('leaves the focus on Launch, the refusal said', async () => {
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/launch': () => ({
+      'POST /operations/c1/launch': () => ({
         status: 409,
         body: { error: 'busy', message: 'The runner is full: try again in a minute' },
       }),
@@ -1082,7 +1082,7 @@ describe('a step-by-step launch', () => {
       'GET /projects/p1/pause-points?path=flows%2Fupgrade.flow.yaml': () => ({
         body: { points: ['01M6GPM99KC9TX091MCH61REQV'] },
       }),
-      'POST /launch-configs/c1/launch': () => ({
+      'POST /operations/c1/launch': () => ({
         status: 201,
         body: { id: 'r9', number: 9, state: 'queued' },
       }),
@@ -1098,7 +1098,7 @@ describe('a step-by-step launch', () => {
     fireEvent.click(tick);
     fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
-    const launched = asked.find((a) => a.key === 'POST /launch-configs/c1/launch');
+    const launched = asked.find((a) => a.key === 'POST /operations/c1/launch');
     expect(launched?.body).toMatchObject({
       step: { every: true, points: ['01M6GPM99KC9TX091MCH61REQV'] },
     });
@@ -1107,7 +1107,7 @@ describe('a step-by-step launch', () => {
   it('a launch without the tick asks for no step', async () => {
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/launch': () => ({
+      'POST /operations/c1/launch': () => ({
         status: 201,
         body: { id: 'r9', number: 9, state: 'queued' },
       }),
@@ -1120,7 +1120,7 @@ describe('a step-by-step launch', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
-    const launched = asked.find((a) => a.key === 'POST /launch-configs/c1/launch');
+    const launched = asked.find((a) => a.key === 'POST /operations/c1/launch');
     expect((launched?.body as { step?: unknown } | undefined)?.step).toBeUndefined();
     expect(asked.some((a) => a.key.includes('pause-points'))).toBe(false);
   });
@@ -1136,7 +1136,7 @@ describe('a debug launch', () => {
       'GET /projects/p1/pause-points?path=flows%2Fupgrade.flow.yaml': () => ({
         body: { points: [POINT] },
       }),
-      'POST /launch-configs/c1/launch': () => ({
+      'POST /operations/c1/launch': () => ({
         status: 201,
         body: { id: 'r9', number: 9, state: 'queued' },
       }),
@@ -1152,7 +1152,7 @@ describe('a debug launch', () => {
     if (untick) fireEvent.click(tick);
     fireEvent.click(screen.getByRole('button', { name: 'Debug' }));
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
-    return asked.find((a) => a.key === 'POST /launch-configs/c1/launch')?.body;
+    return asked.find((a) => a.key === 'POST /operations/c1/launch')?.body;
   };
 
   it('ticked (as it starts): pauses before the first step and at the pause points', async () => {
@@ -1185,7 +1185,7 @@ describe('a debug launch', () => {
   it('a plain Launch is not changed by the tick', async () => {
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/launch': () => ({
+      'POST /operations/c1/launch': () => ({
         status: 201,
         body: { id: 'r9', number: 9, state: 'queued' },
       }),
@@ -1201,7 +1201,7 @@ describe('a debug launch', () => {
     ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
-    const launched = asked.find((a) => a.key === 'POST /launch-configs/c1/launch');
+    const launched = asked.find((a) => a.key === 'POST /operations/c1/launch');
     expect((launched?.body as { step?: unknown } | undefined)?.step).toBeUndefined();
   });
 });
@@ -1232,7 +1232,7 @@ describe('what a level shows', () => {
 describe('AFS-150: leaving with typing not saved', () => {
   const LEAVE = 'Leave this page? What you typed is not saved.';
   const tab = (name: string) =>
-    within(screen.getByRole('navigation', { name: 'Launch configuration' })).getByRole('link', {
+    within(screen.getByRole('navigation', { name: 'Operation' })).getByRole('link', {
       name,
     });
   const settingsRoutes = () => ({
@@ -1272,7 +1272,7 @@ describe('AFS-150: leaving with typing not saved', () => {
   it('the launch page asks when the configuration is left, not on its own tabs', async () => {
     routes = {
       ...settingsRoutes(),
-      'GET /runs?config=c1&limit=100': () => ({ body: [] }),
+      'GET /runs?operation=c1&limit=100': () => ({ body: [] }),
     };
     const questions: string[] = [];
     vi.stubGlobal('confirm', (text: string) => {
@@ -1323,7 +1323,7 @@ describe('AFS-150: leaving with typing not saved', () => {
   });
 });
 
-describe('adding a launch configuration', () => {
+describe('adding an operation', () => {
   it('offers the flows, branches and run credentials, and shows a refusal at its field', async () => {
     routes = {
       ...common(dana),
@@ -1336,7 +1336,7 @@ describe('adding a launch configuration', () => {
           { id: 'k2', name: 'github', kind: 'git_token' },
         ],
       }),
-      'POST /projects/p1/launch-configs': () => ({
+      'POST /projects/p1/operations': () => ({
         status: 400,
         body: { error: 'invalid', message: 'No inventory/prod at main', field: 'inventory' },
       }),
@@ -1357,7 +1357,7 @@ describe('adding a launch configuration', () => {
     await waitFor(() =>
       expect(screen.getByLabelText(/^Inventory/).getAttribute('aria-invalid')).toBe('true'),
     );
-    expect(asked.find((a) => a.key === 'POST /projects/p1/launch-configs')?.body).toMatchObject({
+    expect(asked.find((a) => a.key === 'POST /projects/p1/operations')?.body).toMatchObject({
       name: 'Upgrade',
       flowFile: 'flows/upgrade.flow.yaml',
       inventory: 'inventory/prod',
@@ -1368,7 +1368,7 @@ describe('adding a launch configuration', () => {
   });
 });
 
-describe('AFS-140: a launch configuration of a project without flows', () => {
+describe('AFS-140: an operation of a project without flows', () => {
   it('says there is no flow to run instead of an empty list', async () => {
     routes = {
       ...common(dana),
@@ -1421,11 +1421,11 @@ describe('AFS-208: launching says what it is about', () => {
   it('What would run of a check goes when Real is ticked; the real question says how many hosts', async () => {
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/facts': () => facts(2),
-      'POST /launch-configs/c1/check': () => ({
+      'POST /operations/c1/facts': () => facts(2),
+      'POST /operations/c1/check': () => ({
         body: {
           launch: {
-            config: 'c1',
+            operation: 'c1',
             project: 'p1',
             commit: COMMIT,
             ref: 'main',
@@ -1460,14 +1460,14 @@ describe('AFS-208: launching says what it is about', () => {
     let now = config;
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1': () => ({ body: now }),
+      'GET /operations/c1': () => ({ body: now }),
       'GET /projects/p1/flows': () => ({ body: { flows: [{ ...flow, problems: [] }] } }),
       'GET /workspaces/net/credentials': () => ({
         body: [{ id: 'k1', name: 'lab key', kind: 'ssh_key' }],
       }),
       'GET /workspaces/net/environments': () => ({ body: [] }),
-      'POST /launch-configs/c1/facts': () => facts(now.inventory === 'inventory.ini' ? 3 : 1),
-      'PATCH /launch-configs/c1': (body) => {
+      'POST /operations/c1/facts': () => facts(now.inventory === 'inventory.ini' ? 3 : 1),
+      'PATCH /operations/c1': (body) => {
         now = { ...config, ...(body as object), updatedAt: '2026-11-13T11:00:00.000Z' };
         return { body: now };
       },
@@ -1559,7 +1559,7 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
   it('says the flow, its steps, the hosts, the approvals ahead and the last run, as the mode is', async () => {
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1': () => ({
+      'GET /operations/c1': () => ({
         body: {
           ...config,
           credentialNames: ['fw-ssh'],
@@ -1572,11 +1572,11 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
           },
         },
       }),
-      'GET /launch-configs/c1/form?': () => ({ body: { ...form, steps, approvals } }),
-      'GET /launch-configs/c1/form?mode=real': () => ({
+      'GET /operations/c1/form?': () => ({ body: { ...form, steps, approvals } }),
+      'GET /operations/c1/form?mode=real': () => ({
         body: { ...form, mode: 'real', steps, approvals },
       }),
-      'POST /launch-configs/c1/facts': () => ({ body: facts }),
+      'POST /operations/c1/facts': () => ({ body: facts }),
     };
     window.history.replaceState(null, '', '/w/net/core/launch/c1');
     render(<App />);
@@ -1621,7 +1621,7 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
   it('a warning about the targets is said once, at the field, not again beside it', async () => {
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/facts': () => ({
+      'POST /operations/c1/facts': () => ({
         body: { ...facts, facts: { ...facts.facts, count: 0, hosts: [] } },
       }),
     };
@@ -1638,7 +1638,7 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
   it('Ctrl+Enter launches from any field', async () => {
     routes = {
       ...common(dana),
-      'POST /launch-configs/c1/launch': () => ({
+      'POST /operations/c1/launch': () => ({
         status: 201,
         body: { id: 'r9', number: 9, state: 'queued' },
       }),
@@ -1649,10 +1649,10 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     const retries = await screen.findByLabelText(/^retries/);
     fireEvent.change(retries, { target: { value: '4' } });
     fireEvent.keyDown(retries, { key: 'Enter' });
-    expect(asked.some((a) => a.key === 'POST /launch-configs/c1/launch')).toBe(false);
+    expect(asked.some((a) => a.key === 'POST /operations/c1/launch')).toBe(false);
     fireEvent.keyDown(retries, { key: 'Enter', ctrlKey: true });
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
-    expect(asked.find((a) => a.key === 'POST /launch-configs/c1/launch')?.body).toMatchObject({
+    expect(asked.find((a) => a.key === 'POST /operations/c1/launch')?.body).toMatchObject({
       inputs: { retries: '4' },
     });
   });
@@ -1661,7 +1661,7 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     routes = {
       ...common(dana),
       // The hosts are known before the keys: nothing is read between a key and its question.
-      'POST /launch-configs/c1/facts': () => ({
+      'POST /operations/c1/facts': () => ({
         body: {
           facts: {
             sources: ['inventory/prod/hosts.yaml'],
@@ -1675,7 +1675,7 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
           commit: COMMIT,
         },
       }),
-      'POST /launch-configs/c1/launch': () => ({
+      'POST /operations/c1/launch': () => ({
         status: 201,
         body: { id: 'r9', number: 9, state: 'queued' },
       }),
@@ -1700,7 +1700,7 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
     expect(questions).toHaveLength(1);
     expect(questions[0]).toMatch(/for real/);
-    expect(asked.filter((a) => a.key === 'POST /launch-configs/c1/launch')).toHaveLength(1);
+    expect(asked.filter((a) => a.key === 'POST /operations/c1/launch')).toHaveLength(1);
   });
 });
 
@@ -1709,29 +1709,29 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
     const SCEN = `/projects/p1/scenarios?path=${encodeURIComponent(flow.file)}&commit=${COMMIT}`;
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1': () => ({ body: { ...config, requireScenarios: true } }),
+      'GET /operations/c1': () => ({ body: { ...config, requireScenarios: true } }),
       [`GET ${SCEN}`]: () => ({
         body: { flow: flow.file, commit: COMMIT, hasScenarios: false, names: [] },
       }),
     };
     window.history.replaceState(null, '', '/w/net/core/launch/c1');
     render(<App />);
-    await screen.findByText(/real runs of this configuration are refused/);
+    await screen.findByText(/real runs of this operation are refused/);
     fireEvent.click(screen.getByRole('radio', { name: /^real run/i }));
     fireEvent.click(await screen.findByRole('button', { name: LAUNCH }));
     const said = await screen.findByText(
-      /^Firewall upgrade has no scenarios at 9f2c1e7, and real runs of this configuration need passing scenarios: add scenarios to the flow/,
+      /^Firewall upgrade has no scenarios at 9f2c1e7, and real runs of this operation need passing scenarios: add scenarios to the flow/,
     );
     const refusal = said.closest('[data-scenarios-refused]') as HTMLElement;
     expect(within(refusal).queryByRole('button', { name: 'Run scenarios' })).toBeNull();
-    expect(asked.some((a) => a.key === 'POST /launch-configs/c1/launch')).toBe(false);
+    expect(asked.some((a) => a.key === 'POST /operations/c1/launch')).toBe(false);
   });
 
   it('says why, and Run scenarios checks the commit it would run', async () => {
     const SCEN = `/projects/p1/scenarios?path=${encodeURIComponent(flow.file)}&commit=${COMMIT}`;
     routes = {
       ...common(dana),
-      'GET /launch-configs/c1': () => ({ body: { ...config, requireScenarios: true } }),
+      'GET /operations/c1': () => ({ body: { ...config, requireScenarios: true } }),
       [`GET ${SCEN}`]: () => ({
         body: {
           flow: flow.file,
@@ -1742,17 +1742,17 @@ describe('the launch form refused for its scenarios (AFS-45)', () => {
           names: ['Every host says hello'],
         },
       }),
-      'POST /launch-configs/c1/check': () => ({
+      'POST /operations/c1/check': () => ({
         status: 409,
         body: {
           error: 'scenarios_not_passed',
           message:
-            'Scenarios of Firewall upgrade at 9f2c1e7: not checked yet. Run scenarios first: real runs of this configuration need passing scenarios',
+            'Scenarios of Firewall upgrade at 9f2c1e7: not checked yet. Run scenarios first: real runs of this operation need passing scenarios',
           problems: [
             {
               field: 'scenarios',
               message:
-                'Scenarios of Firewall upgrade at 9f2c1e7: not checked yet. Run scenarios first: real runs of this configuration need passing scenarios',
+                'Scenarios of Firewall upgrade at 9f2c1e7: not checked yet. Run scenarios first: real runs of this operation need passing scenarios',
             },
           ],
         },
@@ -1819,14 +1819,13 @@ describe('AFS-401: the Launch tab uses the launch form', () => {
   });
   const names = { hosts: ['fw-edge-01', 'sw-edge-01'], groups: ['edge'], sizes: { edge: 2 } };
   const started = {
-    'POST /launch-configs/c1/launch': () => ({
+    'POST /operations/c1/launch': () => ({
       status: 201,
       body: { id: 'r9', number: 9, state: 'queued' },
     }),
   };
   const sent = () =>
-    (asked.find((a) => a.key === 'POST /launch-configs/c1/launch')?.body as { inputs: object })
-      ?.inputs;
+    (asked.find((a) => a.key === 'POST /operations/c1/launch')?.body as { inputs: object })?.inputs;
   /** Picks a name of the list, once the names are read. */
   const pick = async (name: string) =>
     fireEvent.click(
@@ -1840,8 +1839,8 @@ describe('AFS-401: the Launch tab uses the launch form', () => {
     routes = {
       ...common(dana),
       ...started,
-      'GET /launch-configs/c1/form?': () => ({ body: { ...form, launchForm: launchForm(false) } }),
-      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+      'GET /operations/c1/form?': () => ({ body: { ...form, launchForm: launchForm(false) } }),
+      'GET /operations/c1/hosts': () => ({ body: names }),
     };
     page();
     expect(await screen.findByLabelText('Search the hosts and groups for Switch')).toBeTruthy();
@@ -1863,7 +1862,7 @@ describe('AFS-401: the Launch tab uses the launch form', () => {
     routes = {
       ...common(dana),
       ...started,
-      'GET /launch-configs/c1/form?': () => ({
+      'GET /operations/c1/form?': () => ({
         body: {
           ...form,
           launchForm: {
@@ -1872,7 +1871,7 @@ describe('AFS-401: the Launch tab uses the launch form', () => {
           },
         },
       }),
-      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+      'GET /operations/c1/hosts': () => ({ body: names }),
     };
     page();
     await screen.findByLabelText('Search the hosts and groups for Switch');
@@ -1888,13 +1887,13 @@ describe('AFS-401: the Launch tab uses the launch form', () => {
       'GET /projects/p1/access': () => ({
         body: { admin: false, workspace: 'ro', approve: false, flows: { [flow.file]: 'operator' } },
       }),
-      'GET /launch-configs/c1/form?': () => ({ body: { ...form, launchForm: launchForm(true) } }),
-      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+      'GET /operations/c1/form?': () => ({ body: { ...form, launchForm: launchForm(true) } }),
+      'GET /operations/c1/hosts': () => ({ body: names }),
     };
     page(omar);
     await screen.findByLabelText('Search the hosts and groups for Switch');
     expect(document.querySelector('[data-launch-rest]')?.textContent).toMatch(
-      /^The other 2 inputs run with this configuration's values: changing them needs read and write/,
+      /^The other 2 inputs run with this operation's values: changing them needs read and write/,
     );
     expect(screen.queryByRole('button', { name: /^All inputs/ })).toBeNull();
     expect(screen.queryByLabelText(/^retries/)).toBeNull();
@@ -1907,7 +1906,7 @@ describe('AFS-401: the Launch tab uses the launch form', () => {
     routes = {
       ...common(dana),
       ...started,
-      'GET /launch-configs/c1/hosts': () => ({ body: names }),
+      'GET /operations/c1/hosts': () => ({ body: names }),
     };
     page();
     // By its name: there is no form to give it other words.

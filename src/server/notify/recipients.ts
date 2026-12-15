@@ -1,5 +1,5 @@
 // Who a notification goes to, and where (AFS-29). Names are logins and group names, as a flow's
-// approval and a launch configuration name them. A person is told at their email address and their
+// approval and an operation name them. A person is told at their email address and their
 // webhook; a group at its own, or, when it has neither, through each of its members. Disabled
 // accounts are told nothing; an address reached two ways is told once.
 import type { Kysely } from 'kysely';

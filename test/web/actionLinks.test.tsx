@@ -20,7 +20,7 @@ const form = {
     { name: 'ip', label: 'Address', type: 'string', required: true, text: '' },
   ],
   happens: ['It runs as a check: it shows what would change.'],
-  ask: ['Wanda Rossi (who set up this action)'],
+  ask: ['Wanda Rossi (who published this operation)'],
   replies: 'netbox',
 };
 const link = (extra: object = {}) => ({
@@ -34,7 +34,7 @@ const link = (extra: object = {}) => ({
   ...extra,
 });
 const progress = {
-  action: { id: 'c1', title: form.title },
+  published: { id: 'c1', title: form.title },
   run: {
     id: 'r1',
     number: 3,
@@ -85,19 +85,19 @@ const QUERY = '?device=bigip-edge-01&ip=192.0.2.10&_reply=dcim.device:1';
 const base = () => ({
   'GET /session': () => ({ body: mia }),
   'GET /workspaces': () => ({ body: [] }),
-  'GET /actions': () => ({ body: [] }),
+  'GET /operations/published': () => ({ body: [] }),
   'GET /approvals': () => ({ body: [] }),
-  'POST /actions/c1/run': () => ({
+  'POST /operations/published/c1/run': () => ({
     status: 201,
-    body: { id: 'r1', number: 3, state: 'queued', progress: '/actions/runs/r1' },
+    body: { id: 'r1', number: 3, state: 'queued', progress: '/operations/runs/r1' },
   }),
-  'GET /actions/runs/r1': () => ({ body: progress }),
+  'GET /operations/published/runs/r1': () => ({ body: progress }),
 });
-const runs = () => asked.filter((a) => a.key === 'POST /actions/c1/run');
+const runs = () => asked.filter((a) => a.key === 'POST /operations/published/c1/run');
 
 describe('a link to an action', () => {
   it('with every value: a confirm page; opening it runs nothing; Run posts with the reply', async () => {
-    routes = { ...base(), [`GET /actions/c1/link${QUERY}`]: () => ({ body: link() }) };
+    routes = { ...base(), [`GET /operations/published/c1/link${QUERY}`]: () => ({ body: link() }) };
     window.history.replaceState(null, '', `/a/c1${QUERY}`);
     render(<App />);
     expect(await screen.findByText(/The link gives everything it needs/)).toBeTruthy();
@@ -113,14 +113,14 @@ describe('a link to an action', () => {
         reply: 'dcim.device:1',
       }),
     );
-    await waitFor(() => expect(window.location.pathname).toBe('/actions/runs/r1'));
+    await waitFor(() => expect(window.location.pathname).toBe('/operations/runs/r1'));
     expect(screen.queryByText(/The link started/)).toBeNull();
   });
 
   it('AFS-254: a link with no values says it gives none', async () => {
     routes = {
       ...base(),
-      'GET /actions/c1/link': () => ({
+      'GET /operations/published/c1/link': () => ({
         body: link({
           values: {},
           given: [],
@@ -141,7 +141,7 @@ describe('a link to an action', () => {
     vi.stubGlobal('confirm', () => true);
     routes = {
       ...base(),
-      'GET /actions/c1/link?device=bigip-edge-01': () => ({
+      'GET /operations/published/c1/link?device=bigip-edge-01': () => ({
         body: link({
           values: { device: 'bigip-edge-01', ip: '' },
           given: ['device'],
@@ -171,7 +171,7 @@ describe('a link to an action', () => {
   it('a name the action does not ask: said in words, nothing to run', async () => {
     routes = {
       ...base(),
-      'GET /actions/c1/link?retries=9': () => ({
+      'GET /operations/published/c1/link?retries=9': () => ({
         body: link({
           ready: false,
           refused:
@@ -188,7 +188,7 @@ describe('a link to an action', () => {
   it('a refused link opened by its owner: no "ask" line with nobody in it (AFS-309)', async () => {
     routes = {
       ...base(),
-      'GET /actions/c1/link?retries=9': () => ({
+      'GET /operations/published/c1/link?retries=9': () => ({
         body: link({
           form: { ...form, ask: [] },
           ready: false,
@@ -205,25 +205,25 @@ describe('a link to an action', () => {
   it('an action that runs on open: the page starts it once and the progress says so', async () => {
     routes = {
       ...base(),
-      [`GET /actions/c1/link${QUERY}`]: () => ({
+      [`GET /operations/published/c1/link${QUERY}`]: () => ({
         body: link({ form: { ...form, runOnOpen: true } }),
       }),
     };
     window.history.replaceState(null, '', `/a/c1${QUERY}`);
     render(<App />);
     expect(await screen.findByText(/The link started Provision the load balancer/)).toBeTruthy();
-    expect(window.location.pathname).toBe('/actions/runs/r1');
+    expect(window.location.pathname).toBe('/operations/runs/r1');
     expect(runs()).toHaveLength(1);
   });
 
   it('AFS-207: run on open takes the link page out of the history; opened again, it opens that run', async () => {
     routes = {
       ...base(),
-      [`GET /actions/c1/link${QUERY}`]: () => ({
+      [`GET /operations/published/c1/link${QUERY}`]: () => ({
         body: link({ form: { ...form, runOnOpen: true } }),
       }),
     };
-    window.history.replaceState(null, '', '/actions');
+    window.history.replaceState(null, '', '/operations');
     window.history.pushState(null, '', `/a/c1${QUERY}`);
     const length = window.history.length;
     render(<App />);
@@ -235,26 +235,26 @@ describe('a link to an action', () => {
     // Opened again (Back in another tab, the history): the server names the run of a moment ago.
     routes = {
       ...routes,
-      'POST /actions/c1/run': () => ({
+      'POST /operations/published/c1/run': () => ({
         status: 409,
         body: {
           error: 'duplicate',
           message:
             'You started "Provision the load balancer" with the same values 4 s ago (run #3)',
-          run: { id: 'r1', number: 3, progress: '/actions/runs/r1' },
+          run: { id: 'r1', number: 3, progress: '/operations/runs/r1' },
         },
       }),
     };
     window.history.replaceState(null, '', `/a/c1${QUERY}`);
     render(<App />);
     expect(await screen.findByText(/it did not start another run/)).toBeTruthy();
-    expect(window.location.pathname).toBe('/actions/runs/r1');
+    expect(window.location.pathname).toBe('/operations/runs/r1');
   });
 
   it("AFS-207: an action that is off or not one's own says so, with the way back", async () => {
     routes = {
       ...base(),
-      [`GET /actions/c1/link${QUERY}`]: () => ({
+      [`GET /operations/published/c1/link${QUERY}`]: () => ({
         status: 404,
         body: {
           error: 'not_found',
@@ -264,10 +264,12 @@ describe('a link to an action', () => {
     };
     window.history.replaceState(null, '', `/a/c1${QUERY}`);
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'This action cannot be run' })).toBeTruthy();
+    expect(
+      await screen.findByRole('heading', { name: 'This operation cannot be run' }),
+    ).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toMatch(/switched off.*Wanda Rossi/);
-    expect(screen.getByRole('link', { name: 'Back to actions' }).getAttribute('href')).toBe(
-      '/actions',
+    expect(screen.getByRole('link', { name: 'Back to operations' }).getAttribute('href')).toBe(
+      '/operations',
     );
   });
 
@@ -356,18 +358,18 @@ describe('Copy link for NetBox and Zabbix', () => {
       { id: 't0', name: 'old webhook', hint: 'abcd', createdAt: '', createdBy: 'wanda' },
     ];
     routes = {
-      'GET /launch-configs/c1/action': () => ({
-        body: { action, grants: [], tokens, mayManage: true },
+      'GET /operations/c1/publication': () => ({
+        body: { publication: action, grants: [], tokens, mayManage: true },
       }),
       'GET /workspaces/net/credentials': () => ({ body: [] }),
-      'POST /launch-configs/c1/action/tokens': () => {
+      'POST /operations/c1/publication/tokens': () => {
         tokens = [
           ...tokens,
           { id: 't1', name: 'Zabbix action', hint: 'wxyz', createdAt: '', createdBy: 'wanda' },
         ];
         return { status: 201, body: { ...tokens[1], token: `afsl_${'x'.repeat(39)}wxyz` } };
       },
-      'DELETE /launch-configs/c1/action/tokens/t0': () => ({ status: 204 }),
+      'DELETE /operations/c1/publication/tokens/t0': () => ({ status: 204 }),
     };
     render(<ConfigActionSection config="c1" name="Provision" inputs={[]} workspace="net" />);
     const netboxSummary = await screen.findByText('Links from NetBox and Zabbix');
@@ -386,17 +388,17 @@ describe('Copy link for NetBox and Zabbix', () => {
     expect(document.body.textContent).toContain('Authorization: Bearer afsl_');
     fireEvent.click(screen.getByRole('button', { name: 'Revoke the signed link old webhook' }));
     await waitFor(() =>
-      expect(asked.some((a) => a.key === 'DELETE /launch-configs/c1/action/tokens/t0')).toBe(true),
+      expect(asked.some((a) => a.key === 'DELETE /operations/c1/publication/tokens/t0')).toBe(true),
     );
   });
 
   it("AFS-232: Only hosts of group offers every group of the configuration's inventory, before the action is saved", async () => {
     routes = {
-      'GET /launch-configs/c1/action': () => ({
-        body: { action: null, grants: [], tokens: [], mayManage: true },
+      'GET /operations/c1/publication': () => ({
+        body: { publication: null, grants: [], tokens: [], mayManage: true },
       }),
       'GET /workspaces/net/credentials': () => ({ body: [] }),
-      'POST /launch-configs/c1/facts': () => ({
+      'POST /operations/c1/facts': () => ({
         body: {
           commit: 'a'.repeat(40),
           environment: 'ee',
@@ -417,7 +419,7 @@ describe('Copy link for NetBox and Zabbix', () => {
         workspace="net"
       />,
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Make it an action' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish it' }));
     const ask = screen.getByRole('checkbox', { name: /Ask for/ }) as HTMLInputElement;
     if (!ask.checked) fireEvent.click(ask);
     const field = await screen.findByRole('combobox', { name: /Only hosts of group/ });
@@ -431,7 +433,7 @@ describe('Copy link for NetBox and Zabbix', () => {
       ]),
     );
     // Asked for the groups with no values typed; not the saved action's (narrowed) hosts.
-    expect(asked.filter((a) => a.key === 'POST /launch-configs/c1/facts')[0]?.body).toEqual({
+    expect(asked.filter((a) => a.key === 'POST /operations/c1/facts')[0]?.body).toEqual({
       inputs: {},
       groups: true,
     });

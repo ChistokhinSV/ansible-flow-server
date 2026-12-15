@@ -179,7 +179,7 @@ const WENT: Record<string, string> = {
 /**
  * AFS-271 (ADR-0039 §8): what a decision lets happen, said before anyone decides: the steps the
  * hosts go through once approved, where a rejection and the timeout send them, and the last check
- * run of the same launch configuration. Worded for whoever reads it, decider or not.
+ * run of the same operation. Worded for whoever reads it, decider or not.
  */
 function Consequences({ gate }: { gate: Gate }) {
   const after = gate.after?.length ? gate.after : gate.next?.approved ? [gate.next.approved] : [];

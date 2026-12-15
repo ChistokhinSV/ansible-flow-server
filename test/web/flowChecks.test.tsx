@@ -97,11 +97,11 @@ describe('what a flow needs', () => {
       'GET /session': () => ({ body: rita }),
       'GET /workspaces/net/projects': () => ({ body: [project] }),
       'GET /projects/p1/branches': () => ({ body: { branches: ['main'] } }),
-      'GET /launch-configs/c1': () => ({ body: config }),
-      'GET /launch-configs/c1/form?': () => ({ body: form }),
-      'GET /launch-configs/c1/schedules': () => ({ body: [] }),
-      'GET /launch-configs/c1/environment-check': () => ({ body: check }),
-      'POST /launch-configs/c1/environment': (body) => ({
+      'GET /operations/c1': () => ({ body: config }),
+      'GET /operations/c1/form?': () => ({ body: form }),
+      'GET /operations/c1/schedules': () => ({ body: [] }),
+      'GET /operations/c1/environment-check': () => ({ body: check }),
+      'POST /operations/c1/environment': (body) => ({
         status: 201,
         body: { id: 'e9', ...(body as object) },
       }),
@@ -136,7 +136,7 @@ describe('what a flow needs', () => {
     });
     fireEvent.click(within(needs).getByRole('button', { name: 'Make and build it' }));
     await waitFor(() => expect(window.location.pathname).toBe('/w/net/environments/e9'));
-    expect(sent('POST /launch-configs/c1/environment')).toEqual([{ name: 'upgrade-ee' }]);
+    expect(sent('POST /operations/c1/environment')).toEqual([{ name: 'upgrade-ee' }]);
   });
 
   it('the spec form finds a collection and adds it; out of reach, it says so', async () => {
@@ -198,10 +198,10 @@ describe('what a flow needs', () => {
       'GET /session': () => ({ body: rita }),
       'GET /workspaces/net/projects': () => ({ body: [project] }),
       'GET /projects/p1/branches': () => ({ body: { branches: ['main'] } }),
-      'GET /launch-configs/c1': () => ({ body: noEnvConfig }),
-      'GET /launch-configs/c1/form?': () => ({ body: form }),
-      'GET /launch-configs/c1/schedules': () => ({ body: [] }),
-      'GET /launch-configs/c1/environment-check': () => ({
+      'GET /operations/c1': () => ({ body: noEnvConfig }),
+      'GET /operations/c1/form?': () => ({ body: form }),
+      'GET /operations/c1/schedules': () => ({ body: [] }),
+      'GET /operations/c1/environment-check': () => ({
         body: {
           flow: check.flow,
           commit: COMMIT,

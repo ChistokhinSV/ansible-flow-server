@@ -2,7 +2,7 @@
 //   approval.waiting       a run waits at an approval: its approvers (as the approval names them,
 //                          else who holds the approve grant), and whom the approval's notify names
 //   approval.decided       approved, rejected or timed out: who launched the run, and the notify list
-//   run.ended              as a launch configuration says: when its runs fail, or whenever they end
+//   run.ended              as an operation says: when its runs fail, or whenever they end
 //   certificate.expiring   the server certificate nears its end: the administrators, once per step
 //   stream.failing         an event stream sent nothing for 15 minutes: the administrators, once per spell
 //   worker.offline         a worker sent no heartbeat for 10 minutes: the administrators, once per outage
@@ -302,7 +302,7 @@ export class Notifier {
       flow: { file: run.flowFile, name: run.flowName },
       project: run.project,
       workspace: run.workspace,
-      ...(run.configName ? { config: run.configName } : {}),
+      ...(run.configName ? { operation: run.configName } : {}),
       requestedBy: run.requestedLogin,
       // AFS-232: a run ended by a rejection says so beside its state.
       ...(run.against ? { decidedAgainst: run.against } : {}),
@@ -567,7 +567,7 @@ export class Notifier {
     });
   }
 
-  /** A run ended: told as its launch configuration says. */
+  /** A run ended: told as its operation says. */
   runEnded(runId: string): void {
     this.track('run.ended', async () => {
       const run = await this.runFacts(runId);
@@ -589,7 +589,7 @@ export class Notifier {
         run.state === 'lost' ? await this.lostReport?.(run.id).catch(() => undefined) : undefined;
       const lines = [
         `${this.where(run)} ${endedWords(run)}.`,
-        ...(run.configName ? [`Launch configuration: ${run.configName}.`] : []),
+        ...(run.configName ? [`Operation: ${run.configName}.`] : []),
         `Launched by ${run.requestedName}.`,
         ...(run.error && run.state !== 'succeeded' ? [`Why: ${run.error}`] : []),
         ...lostLines(lost),
@@ -640,7 +640,7 @@ export class Notifier {
     if (settings.system !== reply.system) return;
     if (settings.when === 'failed' && run.state === 'succeeded') return;
     const system = settings.system === 'netbox' ? 'NetBox' : 'Zabbix';
-    const link = this.link(`/actions/runs/${run.id}`);
+    const link = this.link(`/operations/runs/${run.id}`);
     const how =
       run.state === 'succeeded'
         ? 'went well'

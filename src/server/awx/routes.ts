@@ -544,7 +544,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
             if (repoInv.paths.length)
               throw new StartFromError(
                 'refused',
-                `Pick an inventory for ${item.name} (${awx ? `AWX "${awx}"` : 'it has none in AWX'}): the repository has no ansible.cfg that names one, so its configuration would run with none`,
+                `Pick an inventory for ${item.name} (${awx ? `AWX "${awx}"` : 'it has none in AWX'}): the repository has no ansible.cfg that names one, so its operation would run with none`,
               );
             noInventory.add(item);
           }
@@ -581,7 +581,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
         const left: string[] = [];
         const done: KeptItem[] = [];
         const configsMade: { id: string; name: string; flow: string }[] = [];
-        const schedulesMade: { id: string; name: string; config: string }[] = [];
+        const schedulesMade: { id: string; name: string; operation: string }[] = [];
         const names = new Set((await configs.list(project.id)).map((c) => c.name));
         for (const item of items) {
           const out: KeptItem = { ...item };
@@ -597,12 +597,12 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
               `${item.name}: extra variables that are not inputs of the flow were left out: ${unused.join(', ')}`,
             );
           // The preview named a free name; one taken since gets the next free name after AWX's.
-          const name = names.has(item.config.name)
+          const name = names.has(item.operation.name)
             ? nextConfigName(item.name, names)
-            : item.config.name;
+            : item.operation.name;
           if (noInventory.has(item))
             left.push(
-              `${item.name}: its launch configuration has no inventory, as the repository has none: add one to the repository and set it on the configuration`,
+              `${item.name}: its operation has no inventory, as the repository has none: add one to the repository and set it on the operation`,
             );
           const inventory =
             body.inventories?.[item.inventory?.awx ?? ''] ?? item.inventory?.suggested ?? '';
@@ -631,13 +631,13 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
               credentials: [...new Set(creds)],
             });
             names.add(config.name);
-            out.configId = config.id;
+            out.operationId = config.id;
             configsMade.push({ id: config.id, name: config.name, flow: item.flow.file });
             await recordAudit(db, {
               actor: { id: me.id, login: me.login },
               source: me.token ? 'api' : 'ui',
-              action: 'launch-config.create',
-              object: { type: 'launch-config', id: config.id, name: config.name },
+              action: 'operation.create',
+              object: { type: 'operation', id: config.id, name: config.name },
               result: 'ok',
               request: request.id,
               detail: { project: project.id, from: 'AWX import', import: preview.id },
@@ -673,7 +673,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
                   { id: me.id, login: me.login },
                 );
                 out.scheduleIds.push(made.id);
-                schedulesMade.push({ id: made.id, name: made.name, config: config.id });
+                schedulesMade.push({ id: made.id, name: made.name, operation: config.id });
                 await recordAudit(db, {
                   actor: { id: me.id, login: me.login },
                   source: me.token ? 'api' : 'ui',
@@ -681,7 +681,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
                   object: { type: 'schedule', id: made.id, name: made.name },
                   result: 'ok',
                   request: request.id,
-                  detail: { 'launch-config': config.id, from: 'AWX import', enabled: false },
+                  detail: { operation: config.id, from: 'AWX import', enabled: false },
                 });
               } catch (e) {
                 if (!(e instanceof ScheduleError)) throw e;
@@ -690,12 +690,12 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
             }
           } catch (e) {
             if (!(e instanceof LaunchError)) throw e;
-            left.push(`${item.name}: its launch configuration is not made: ${e.message}`);
+            left.push(`${item.name}: its operation is not made: ${e.message}`);
           }
         }
         if (schedulesMade.length)
           left.push(
-            `Schedules are off. Turn them on after ${branch} is merged and their configurations point at ${project.gitRef}.`,
+            `Schedules are off. Turn them on after ${branch} is merged and their operations point at ${project.gitRef}.`,
           );
         const marked = await markImported(db, preview.id, { branch, commit, items: done });
         if (!marked)
@@ -730,7 +730,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
           branch: made.name,
           commit,
           flows: items.map((i) => ({ name: i.name, file: i.flow.file, key: i.flow.key })),
-          configs: configsMade,
+          operations: configsMade,
           schedules: schedulesMade,
           // AFS-303: one line once, however many templates or steps say it.
           left: [...new Set(left)],

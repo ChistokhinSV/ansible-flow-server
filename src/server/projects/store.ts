@@ -17,7 +17,7 @@ export interface Workspace {
   selfApprove: boolean;
   /** AFS-179: operators of a flow may start debug runs of it (else rw). */
   operatorsDebug: boolean;
-  /** AFS-45: new launch configurations refuse real runs without passing scenarios. */
+  /** AFS-45: new operations refuse real runs without passing scenarios. */
   requireScenarios: boolean;
 }
 

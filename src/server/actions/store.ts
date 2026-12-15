@@ -1,4 +1,4 @@
-// AFS-175: actions (ADR-0036). A launch configuration marked as an action, the people and groups
+// AFS-175: actions (ADR-0036). An operation marked as an action, the people and groups
 // who may run it, and what a value given for it means (the fill seam AFS-176's links use).
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { LaunchField } from '@ansible-flow/core/run/launch';
@@ -22,7 +22,7 @@ import { ACTION_SYSTEMS } from './types';
 type Db = Kysely<Schema>;
 
 /**
- * AFS-401 (ADR-0042): an action is its launch configuration's launch form: the `form_*` columns
+ * AFS-401 (ADR-0042): an action is its operation's launch form: the `form_*` columns
  * of `launch_config`, read here by the names its own row had. `form_title` null: it has none.
  */
 const FORM = [
@@ -236,9 +236,9 @@ export function checkSettings(
   const title = text(input.title, 'title', 100);
   const summary = text(input.summary, 'summary', 300);
   if (input.mode !== 'check' && input.mode !== 'real')
-    throw invalid('An action runs in check or real mode', 'mode');
+    throw invalid('A published operation runs in check or real mode', 'mode');
   if (!Array.isArray(input.asked) || input.asked.length > 20)
-    throw invalid('An action asks at most 20 inputs', 'asked');
+    throw invalid('A published operation asks at most 20 inputs', 'asked');
   const byName = new Map(fields.map((f) => [f.name, f]));
   const seen = new Set<string>();
   const asked: ActionInput[] = input.asked.map((a) => {
@@ -246,7 +246,7 @@ export function checkSettings(
     if (!field) throw invalid(`The flow has no input ${String(a.name).slice(0, 60)}`, 'asked');
     if (field.secret)
       throw invalid(
-        `${a.name} looks like a secret: an action does not ask for it. Use a credential`,
+        `${a.name} looks like a secret: a published operation does not ask for it. Use a credential`,
         'asked',
       );
     if (seen.has(a.name)) throw invalid(`${a.name} is asked twice`, 'asked');
@@ -277,10 +277,7 @@ export function checkSettings(
     let max: number | undefined;
     if (a.start?.trim()) {
       if (field.type !== 'host_list')
-        throw invalid(
-          `${label} is not a host list: it starts with the configuration's value`,
-          'asked',
-        );
+        throw invalid(`${label} is not a host list: it starts with the operation's value`, 'asked');
       const picked = names(text(a.start, `The start value of ${label}`, 2000));
       const outside = choices && picked.find((n) => !choices?.includes(n));
       if (outside)
@@ -424,7 +421,7 @@ async function grantRows(db: Db, where: { config?: string; configs?: string[] })
 
 const grantOf = (r: Awaited<ReturnType<typeof grantRows>>[number]): ActionGrant => ({
   id: r.id,
-  config: r.config_id,
+  operation: r.config_id,
   principal: {
     type: r.principal_type as 'user' | 'group',
     id: r.principal_id,
@@ -463,9 +460,9 @@ export async function workspaceActionGrants(
       ? [
           {
             ...grantOf(r),
-            action: {
+            published: {
               title: a.title,
-              config: a.config_id,
+              operation: a.config_id,
               project: a.project_id,
               projectKey: a.project_key,
             },
@@ -562,15 +559,15 @@ export async function workspaceActions(db: Db, workspace: string): Promise<Works
     .execute();
   const grants = (await grantRows(db, { configs: actions.map((a) => a.config_id) })).map(grantOf);
   return actions.map((a) => ({
-    config: a.config_id,
+    operation: a.config_id,
     title: a.title,
     enabled: a.enabled === 1,
-    configName: a.config_name,
+    operationName: a.config_name,
     file: a.flow_file,
     project: a.project_id,
     projectKey: a.project_key,
     projectName: a.project_name,
-    grants: grants.filter((g) => g.config === a.config_id),
+    grants: grants.filter((g) => g.operation === a.config_id),
   }));
 }
 
@@ -605,9 +602,9 @@ export async function groupActionGrants(db: Db, group: string): Promise<Workspac
       ? [
           {
             ...grantOf(r),
-            action: {
+            published: {
               title: a.title,
-              config: a.config_id,
+              operation: a.config_id,
               project: a.project_id,
               projectKey: a.project_key,
               workspaceKey: a.workspace_key,
@@ -675,7 +672,7 @@ export async function grantAction(
     .where('principal_type', '=', type)
     .where('principal_id', '=', principal.id)
     .executeTakeFirst();
-  if (same) throw new ActionError('taken', 'They may run this action already');
+  if (same) throw new ActionError('taken', 'They may run this operation already');
   const id = randomUUID();
   await db
     .insertInto('launch_grant')
@@ -813,7 +810,7 @@ export function fillAction(
     if (!byName.has(name))
       return {
         field: name,
-        error: `This action does not ask for ${name.slice(0, 60)}: it runs with its own value`,
+        error: `This operation does not ask for ${name.slice(0, 60)}: it runs with its own value`,
       };
   const texts: Record<string, string> = {};
   const missing: string[] = [];
@@ -934,7 +931,7 @@ export function hostProblem(
   const listed = names(text).length === count;
   const shown = listed ? '' : all.slice(0, 4).join(', ') + (all.length > 4 ? ', …' : '');
   return at(
-    `${text.trim().slice(0, 60)} is ${hostWords(count)}${shown ? ` (${shown})` : ''}: this action takes ${field.max === 1 ? 'one host. Pick one.' : `at most ${field.max} hosts.`}`,
+    `${text.trim().slice(0, 60)} is ${hostWords(count)}${shown ? ` (${shown})` : ''}: this operation takes ${field.max === 1 ? 'one host. Pick one.' : `at most ${field.max} hosts.`}`,
   );
 }
 
@@ -1010,7 +1007,9 @@ export async function createActionToken(
     .where('config_id', '=', config)
     .executeTakeFirstOrThrow();
   if (Number(count.n) >= ACTION_TOKEN_LIMIT)
-    throw invalid(`An action has at most ${ACTION_TOKEN_LIMIT} signed links: revoke one first`);
+    throw invalid(
+      `A published operation has at most ${ACTION_TOKEN_LIMIT} signed links: revoke one first`,
+    );
   const token = `${ACTION_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
   const row: TokenRow = {
     id: randomUUID(),

@@ -4,16 +4,16 @@
 
 The server sends notifications by **email** and **webhook** whenever action or attention is needed:
 
-| Event                                                  | Recipients                                                                                                        |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| Run waiting at an [approval](approvals.md)             | Named approvers (or `approve` holders on the flow/workspace) + `notify` list                                      |
-| Approval decided or timed out                          | Run launcher + the approval's `notify` list                                                                       |
-| Run ended                                              | Configured `notify` recipients on the [launch configuration](runs.md#launch-configurations) (`failed` or `ended`) |
-| TLS certificate expiring (30/14/7/3/1 d)               | Administrators                                                                                                    |
-| [Event stream](event-streaming.md) stalled 15 min      | Administrators                                                                                                    |
-| [Worker](workers.md) offline 10 min                    | Administrators, once per outage                                                                                   |
-| Run out of contact with its worker                     | Run launcher + the flow's operators, once per run                                                                 |
-| Schedule refused: [scenarios](scenarios.md) not passed | The schedule's owner, once per commit                                                                             |
+| Event                                                  | Recipients                                                                                  |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| Run waiting at an [approval](approvals.md)             | Named approvers (or `approve` holders on the flow/workspace) + `notify` list                |
+| Approval decided or timed out                          | Run launcher + the approval's `notify` list                                                 |
+| Run ended                                              | Configured `notify` recipients on the [operation](runs.md#operations) (`failed` or `ended`) |
+| TLS certificate expiring (30/14/7/3/1 d)               | Administrators                                                                              |
+| [Event stream](event-streaming.md) stalled 15 min      | Administrators                                                                              |
+| [Worker](workers.md) offline 10 min                    | Administrators, once per outage                                                             |
+| Run out of contact with its worker                     | Run launcher + the flow's operators, once per run                                           |
+| Schedule refused: [scenarios](scenarios.md) not passed | The schedule's owner, once per commit                                                       |
 
 ## Email, webhooks and signing
 
@@ -21,8 +21,9 @@ The server sends notifications by **email** and **webhook** whenever action or a
   relay) under **Govern › Settings › Notifications** (`/admin/notifications/settings`, requires an
   administrator password session). Set `AFS_PUBLIC_URL` so links in messages resolve.
 - **Webhooks and headers**: payloads are JSON with a Slack / Mattermost / Rocket.Chat compatible
-  `text` line plus `event`, `at`, `server`, `run` and `approval` (for a waiting approval with its
-  `message` or `intent`, its `hosts`, and the [summary](approvals.md#the-summary-a-flow-computes)
+  `text` line plus `event`, `at`, `server`, `run` (with its `operation`, by name, when it came from
+  one) and `approval` (for a waiting approval with its `message` or `intent`, its `hosts`, and the
+  [summary](approvals.md#the-summary-a-flow-computes)
   the flow computed, as text). Every delivery sends:
   - `X-AFS-Event` (event type, e.g. `approval.waiting`),
   - `X-AFS-Delivery` (unique delivery ID),

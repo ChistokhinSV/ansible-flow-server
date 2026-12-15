@@ -135,7 +135,7 @@ for (const [name, config] of databases) {
 
       const launched = await app.inject({
         method: 'POST',
-        url: `/api/v1/launch-configs/${c1}/launch`,
+        url: `/api/v1/operations/${c1}/launch`,
         headers: { authorization: `Bearer ${token.dana}` },
         payload: {},
       });
@@ -253,49 +253,49 @@ for (const [name, config] of databases) {
       [
         'GET',
         'config A',
-        () => `/api/v1/launch-configs/${c1}`,
+        () => `/api/v1/operations/${c1}`,
         undefined,
         { dana: OK, rita: OK, otto: OK, wanda: OK, gary: OK, fiona: OK, april: OK, nina: 404 },
       ],
       [
         'POST',
         'check A',
-        () => `/api/v1/launch-configs/${c1}/check`,
+        () => `/api/v1/operations/${c1}/check`,
         {},
         { dana: OK, rita: OK, otto: OK, wanda: OK, gary: OK, fiona: OK, april: OK, nina: 404 },
       ],
       [
         'POST',
         'launch A',
-        () => `/api/v1/launch-configs/${c1}/launch`,
+        () => `/api/v1/operations/${c1}/launch`,
         {},
         { dana: OK, rita: 403, otto: OK, wanda: OK, gary: OK, fiona: OK, april: 403, nina: 404 },
       ],
       [
         'POST',
         'launch A on another branch',
-        () => `/api/v1/launch-configs/${c1}/launch`,
+        () => `/api/v1/operations/${c1}/launch`,
         { ref: 'main-again' },
         { dana: OK, rita: 403, otto: 403, wanda: OK, gary: OK, fiona: 403, april: 403, nina: 404 },
       ],
       [
         'POST',
         'launch B',
-        () => `/api/v1/launch-configs/${c2}/launch`,
+        () => `/api/v1/operations/${c2}/launch`,
         {},
         { dana: OK, rita: 403, otto: OK, wanda: OK, gary: 403, fiona: 403, april: 403, nina: 404 },
       ],
       [
         'PATCH',
         'change config A',
-        () => `/api/v1/launch-configs/${c1}`,
+        () => `/api/v1/operations/${c1}`,
         { description: 'x' },
         { dana: OK, rita: 403, otto: 403, wanda: OK, gary: OK, fiona: 403, april: 403, nina: 404 },
       ],
       [
         'POST',
         'add a config for B',
-        () => `/api/v1/projects/${core.id}/launch-configs`,
+        () => `/api/v1/projects/${core.id}/operations`,
         {
           name: 'B2',
           flowFile: B,
@@ -384,9 +384,7 @@ for (const [name, config] of databases) {
       expect(files(await list('fiona', `/api/v1/projects/${core.id}/flows`))).toEqual([A]);
       expect(files(await list('rita', `/api/v1/projects/${core.id}/flows`))).toEqual([A, B]);
       const names = (r: { name: string }[]) => r.map((c) => c.name).sort();
-      expect(names(await list('fiona', `/api/v1/projects/${core.id}/launch-configs`))).toEqual([
-        'A',
-      ]);
+      expect(names(await list('fiona', `/api/v1/projects/${core.id}/operations`))).toEqual(['A']);
       expect((await list('nina', '/api/v1/runs')).length).toBe(0);
       expect((await list('fiona', '/api/v1/runs')).length).toBeGreaterThan(0);
       // AFS-103: approve counts as ro in lists too: an approver of the workspace sees its runs.
@@ -565,7 +563,7 @@ for (const [name, config] of databases) {
       expect(await status('nina', 'GET', '/api/v1/workspaces/net')).toBe(404);
     });
 
-    it('whom a launch configuration can tell: names for rw on the workspace, no addresses (AFS-97)', async () => {
+    it('whom an operation can tell: names for rw on the workspace, no addresses (AFS-97)', async () => {
       const got = await app.inject({
         method: 'GET',
         url: '/api/v1/workspaces/net/recipients',
@@ -616,7 +614,7 @@ for (const [name, config] of databases) {
       ): Promise<{ id: string; number: number; createdAt: string }> =>
         queue.enqueue(
           {
-            config,
+            operation: config,
             project,
             commit: 'a'.repeat(40),
             flow: { file, key: 'k', name: 'K', version: 1 },
@@ -647,25 +645,30 @@ for (const [name, config] of databases) {
 
       it('runs are filtered by configuration and by who asked, within what the person sees', async () => {
         const idsOf = (r: { body: { id: string }[] }) => r.body.map((x) => x.id);
-        expect(idsOf(await get('dana', `/api/v1/runs?config=${c1}`))).toEqual([run]);
-        expect(idsOf(await get('dana', `/api/v1/runs?config=${c2}`))).toEqual([ofB.id]);
+        expect(idsOf(await get('dana', `/api/v1/runs?operation=${c1}`))).toEqual([run]);
+        expect(idsOf(await get('dana', `/api/v1/runs?operation=${c2}`))).toEqual([ofB.id]);
         expect(idsOf(await get('dana', '/api/v1/runs?by=otto')).sort()).toEqual(
           [ofB.id, inLab.id].sort(),
         );
         expect(idsOf(await get('dana', `/api/v1/runs?by=otto&project=${core.id}`))).toEqual([
           ofB.id,
         ]);
-        expect(idsOf(await get('dana', `/api/v1/runs?by=dana&config=${c2}`))).toEqual([]);
+        expect(idsOf(await get('dana', `/api/v1/runs?by=dana&operation=${c2}`))).toEqual([]);
         // rita reads net: otto's run there, not the lab's, however she asks.
         expect(idsOf(await get('rita', '/api/v1/runs?by=otto'))).toEqual([ofB.id]);
-        expect(idsOf(await get('rita', '/api/v1/runs?config=c-lab'))).toEqual([]);
+        expect(idsOf(await get('rita', '/api/v1/runs?operation=c-lab'))).toEqual([]);
         // fiona has flow A only: flow B's configuration shows her nothing.
-        expect(idsOf(await get('fiona', `/api/v1/runs?config=${c2}`))).toEqual([]);
+        expect(idsOf(await get('fiona', `/api/v1/runs?operation=${c2}`))).toEqual([]);
         expect(idsOf(await get('fiona', '/api/v1/runs?by=otto'))).toEqual([]);
-        expect(idsOf(await get('fiona', `/api/v1/runs?config=${c1}`))).toEqual([run]);
+        expect(idsOf(await get('fiona', `/api/v1/runs?operation=${c1}`))).toEqual([run]);
         // nina has no grant at all.
         expect(idsOf(await get('nina', '/api/v1/runs?by=otto'))).toEqual([]);
         expect((await get('dana', '/api/v1/runs?before=a,b')).status).toBe(400);
+        // AFS-408: the filter's name before 1.4 is refused in words, never taken for no filter.
+        const old = await get('dana', `/api/v1/runs?config=${c2}`);
+        expect(old.status).toBe(400);
+        expect(old.body).toMatchObject({ error: 'invalid', field: 'config' });
+        expect(old.body.message).toContain('?operation=');
         // AFS-274: by workspace, still within what each sees; one they may not see is not there.
         expect(idsOf(await get('dana', '/api/v1/runs?by=otto&workspace=net'))).toEqual([ofB.id]);
         expect(idsOf(await get('dana', '/api/v1/runs?by=otto&workspace=lab'))).toEqual([inLab.id]);
@@ -679,25 +682,29 @@ for (const [name, config] of databases) {
         const net = (
           await createToken(db(), ids.dana as string, { name: 'net', workspace: core.workspace })
         ).token;
-        const mine = await get(net, `/api/v1/runs?config=${c2}`);
+        const mine = await get(net, `/api/v1/runs?operation=${c2}`);
         expect(mine.status).toBe(200);
         expect(mine.body.map((r: { id: string }) => r.id)).toEqual([ofB.id]);
         // The project named decides what it reaches: another workspace's is refused.
-        expect((await get(net, `/api/v1/runs?config=${c2}&project=${toys.id}`)).status).toBe(403);
+        expect((await get(net, `/api/v1/runs?operation=${c2}&project=${toys.id}`)).status).toBe(
+          403,
+        );
         // A configuration that is not there reaches nothing, and who asked reaches every workspace.
-        expect((await get(net, '/api/v1/runs?config=c-lab')).status).toBe(403);
+        expect((await get(net, '/api/v1/runs?operation=c-lab')).status).toBe(403);
+        // AFS-408: the old name of the filter is told so, not taken for a list of every workspace.
+        expect((await get(net, `/api/v1/runs?config=${c2}`)).status).toBe(400);
         expect((await get(net, '/api/v1/runs?by=otto')).status).toBe(403);
         expect((await get(net, `/api/v1/runs?by=otto&project=${core.id}`)).status).toBe(200);
         // What spans workspaces is not for it.
         expect((await get(net, `/api/v1/users/${ids.gary}/access`)).status).toBe(403);
         expect((await get(net, `/api/v1/groups/${ids.dana}/grants`)).status).toBe(403);
-        expect((await get(net, `/api/v1/projects/${toys.id}/launch-configs`)).status).toBe(403);
+        expect((await get(net, `/api/v1/projects/${toys.id}/operations`)).status).toBe(403);
       });
 
-      it('launch configurations and flows say their newest run, as far as the person may see it', async () => {
+      it('operations and flows say their newest run, as far as the person may see it', async () => {
         const configs = async (who: Person) =>
           Object.fromEntries(
-            (await get(who, `/api/v1/projects/${core.id}/launch-configs`)).body.map(
+            (await get(who, `/api/v1/projects/${core.id}/operations`)).body.map(
               (c: { name: string; lastRun?: object }) => [c.name, c.lastRun],
             ),
           );
@@ -706,7 +713,7 @@ for (const [name, config] of databases) {
         expect(Object.keys(all.A).sort()).toEqual(['createdAt', 'id', 'number', 'state']);
         expect(all.B).toMatchObject({ id: ofB.id, number: ofB.number });
         expect((await configs('rita')).B).toMatchObject({ id: ofB.id });
-        expect((await get('rita', `/api/v1/launch-configs/${c2}`)).body.lastRun).toMatchObject({
+        expect((await get('rita', `/api/v1/operations/${c2}`)).body.lastRun).toMatchObject({
           id: ofB.id,
         });
         const flows = async (who: Person) =>
@@ -725,7 +732,7 @@ for (const [name, config] of databases) {
         const moved = await queued(core.id, B, c1, 'otto', new Date(T.getTime() + 1000));
         expect((await configs('dana')).A).toMatchObject({ id: moved.id });
         expect((await configs('fiona')).A).toMatchObject({ id: run });
-        expect((await get('fiona', `/api/v1/launch-configs/${c1}`)).body.lastRun).toMatchObject({
+        expect((await get('fiona', `/api/v1/operations/${c1}`)).body.lastRun).toMatchObject({
           id: run,
         });
         expect((await flows('dana'))[B]).toMatchObject({ id: moved.id });
@@ -746,9 +753,7 @@ for (const [name, config] of databases) {
           mode: 'check',
           inputs: { devices: ['fw-edge-01'] },
         });
-        expect('lastRun' in (await get('dana', `/api/v1/launch-configs/${never.id}`)).body).toBe(
-          false,
-        );
+        expect('lastRun' in (await get('dana', `/api/v1/operations/${never.id}`)).body).toBe(false);
         expect((await configs('dana')).Never).toBeUndefined();
         await db().deleteFrom('launch_config').where('id', '=', never.id).execute();
       });
@@ -765,7 +770,7 @@ for (const [name, config] of databases) {
               level: 'rw',
               approve: false,
               flows: [{ project: 'core', projectId: core.id, file: B, level: 'ro' }],
-              actions: [],
+              published: [],
               through: expect.arrayContaining(['group:net-ops', 'user:gary']),
             },
           ],

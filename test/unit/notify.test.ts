@@ -239,7 +239,7 @@ const databases: [string, Config['database'] | undefined][] = [
 ];
 
 const launchOf = (project: string, inputs: Record<string, unknown> = {}): PreparedLaunch => ({
-  config: 'c-notify',
+  operation: 'c-notify',
   project,
   commit: 'a'.repeat(40),
   ref: 'main',
@@ -536,7 +536,7 @@ for (const [name, config] of databases) {
       expect(mail).toContain('Approval no longer waits');
     });
 
-    it("a launch configuration's runs tell as it says: only failures, or every end", async () => {
+    it("an operation's runs tell as it says: only failures, or every end", async () => {
       await db().deleteFrom('launch_config').where('id', '=', 'c-notify').execute();
       const now = new Date().toISOString();
       await db()

@@ -163,11 +163,7 @@ for (const [name, config] of databases) {
 
     it("reads the flow's needs at its commit; before a build nothing is known to be there", async () => {
       const check = (
-        await call(
-          'omar',
-          'GET',
-          `/launch-configs/${configId}/environment-check?environment=${envId}`,
-        )
+        await call('omar', 'GET', `/operations/${configId}/environment-check?environment=${envId}`)
       ).json();
       expect(check).toMatchObject({
         flow: { file: 'flows/hello.flow.yaml' },
@@ -196,11 +192,7 @@ for (const [name, config] of databases) {
       await environments.queue(envId, { id: 'x', login: 'rita' });
       await environments.idle();
       const check = (
-        await call(
-          'omar',
-          'GET',
-          `/launch-configs/${configId}/environment-check?environment=${envId}`,
-        )
+        await call('omar', 'GET', `/operations/${configId}/environment-check?environment=${envId}`)
       ).json();
       expect(check.environment).toMatchObject({ name: 'ios', ansibleCore: '2.19.4' });
       expect(check.lines).toEqual([
@@ -208,21 +200,19 @@ for (const [name, config] of databases) {
         expect.objectContaining({ name: 'cisco.ios', ok: true, has: '11.7.0' }),
       ]);
       // Without an environment of its own and none asked for, only the needs.
-      const bare = (
-        await call('omar', 'GET', `/launch-configs/${configId}/environment-check`)
-      ).json();
+      const bare = (await call('omar', 'GET', `/operations/${configId}/environment-check`)).json();
       expect(bare.environment).toBeUndefined();
     });
 
     it('makes an environment for the flow from its needs, and builds it (rw on the workspace)', async () => {
       expect(
         (
-          await call('omar', 'POST', `/launch-configs/${configId}/environment`, {
+          await call('omar', 'POST', `/operations/${configId}/environment`, {
             name: 'hello-ee',
           })
         ).statusCode,
       ).toBe(403);
-      const made = await call('rita', 'POST', `/launch-configs/${configId}/environment`, {
+      const made = await call('rita', 'POST', `/operations/${configId}/environment`, {
         name: 'hello-ee',
       });
       expect(made.statusCode).toBe(201);

@@ -45,7 +45,7 @@ export interface Delivery {
   sentAt?: string;
 }
 
-/** When a launch configuration's runs tell, and whom. */
+/** When an operation's runs tell, and whom. */
 export interface RunNotify {
   /** failed: when a run did not succeed (failed, lost); ended: every run that ends. */
   when: 'failed' | 'ended';

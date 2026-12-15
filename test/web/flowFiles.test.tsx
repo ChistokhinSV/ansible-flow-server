@@ -194,17 +194,17 @@ describe('flows in the pages', () => {
       const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
       asked.push({ key, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
       const body =
-        key === 'GET /launch-configs/c1'
+        key === 'GET /operations/c1'
           ? { id: 'c1', name: 'Nightly patch', flowFile: 'flows/patch-web.flow.yaml' }
-          : key === 'GET /launch-configs/c2'
+          : key === 'GET /operations/c2'
             ? { id: 'c2', name: 'Pinned', commit: 'c'.repeat(40) }
-            : key === 'GET /launch-configs/c1/schedules'
+            : key === 'GET /operations/c1/schedules'
               ? [
-                  { id: 's1', config: 'c1', name: 'Every night', enabled: true },
-                  { id: 's2', config: 'c1', name: 'Paused one', enabled: false },
+                  { id: 's1', operation: 'c1', name: 'Every night', enabled: true },
+                  { id: 's2', operation: 'c1', name: 'Paused one', enabled: false },
                 ]
-              : key === 'GET /launch-configs/c2/schedules'
-                ? [{ id: 's3', config: 'c2', name: 'On the pin', enabled: true }]
+              : key === 'GET /operations/c2/schedules'
+                ? [{ id: 's3', operation: 'c2', name: 'On the pin', enabled: true }]
                 : { branch: 'main', commit: 'b'.repeat(40), files: [] };
       return { ok: true, status: 200, json: async () => body } as Response;
     });

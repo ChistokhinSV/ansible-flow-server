@@ -1,6 +1,6 @@
 // AFS-59: a project's branches from the server: listed with their newest commit and what is not
 // on the project's branch, made from a branch or a commit, deleted under the rules (never the
-// project's branch, not one a launch configuration runs, unmerged work only when asked again); for
+// project's branch, not one an operation runs, unmerged work only when asked again); for
 // a project with a source the change is made at the source first.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -149,14 +149,14 @@ describe('branches of a hosted project', () => {
       author: 'Dana Reyes',
       subject: 'Change notes.md',
     });
-    expect(by.release).toMatchObject({ ahead: 0, configurations: ['Release check'] });
+    expect(by.release).toMatchObject({ ahead: 0, operations: ['Release check'] });
 
     const del = (name: string, force = false) =>
       call(omar, 'DELETE', `${url}?name=${encodeURIComponent(name)}${force ? '&force=true' : ''}`);
     expect((await del('main')).json()).toMatchObject({ error: 'project_branch' });
     expect((await del('release')).json()).toMatchObject({
       error: 'in_use',
-      configurations: ['Release check'],
+      operations: ['Release check'],
     });
     const unmerged = await del('try/idea');
     expect(unmerged.statusCode).toBe(409);

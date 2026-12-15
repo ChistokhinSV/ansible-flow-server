@@ -16,7 +16,7 @@
 // verdicts at the commit shown; its Run goes to the page as afs-run-scenarios.
 // The flow comes from the server once, as a snapshot; this page answers the designer's
 // messages itself. The flow's past runs are in the designer's run list; picking one shows it.
-// Run opens the designer's launch dialog over a launch configuration (AFS-67, viewerLaunch.ts).
+// Run opens the designer's launch dialog over an operation (AFS-67, viewerLaunch.ts).
 // When someone changes the flow on the branch, a bar says so (AFS-75, viewerChanges.ts).
 import '@ansible-flow/designer/index.css';
 import type { HostMessage, WebviewMessage } from '@ansible-flow/core/protocol';
@@ -180,7 +180,7 @@ interface ProjectAccess {
 }
 const RANK: Partial<Record<string, number>> = { ro: 1, operator: 2, rw: 3 };
 const OPERATOR = 2;
-/** AFS-135: rw on the flow: may add and change its launch configurations. */
+/** AFS-135: rw on the flow: may add and change its operations. */
 const mayManage = (access: ProjectAccess | undefined, file: string): boolean =>
   !!access && (access.admin || (RANK[access.flows[file] ?? access.workspace ?? ''] ?? 0) >= 3);
 const mayOperate = (access: ProjectAccess | undefined, file: string): boolean =>
@@ -377,7 +377,7 @@ async function start(): Promise<void> {
       for (const listener of listeners) listener(message);
     }, 0);
   // AFS-183: the repository's variables at the commit shown, for where a value comes from. A
-  // run's page uses the run's inventory; elsewhere the flow's launch configurations'.
+  // run's page uses the run's inventory; elsewhere the flow's operations'.
   const vars = repoVars({
     project,
     commit: flow.data.commit,
@@ -388,7 +388,7 @@ async function start(): Promise<void> {
         const run = await get(`/api/v1/runs/${encodeURIComponent(runId)}`);
         return run.ok ? String(run.data?.inventory ?? '') : '';
       }
-      const configs = await get(`/api/v1/projects/${encodeURIComponent(project)}/launch-configs`);
+      const configs = await get(`/api/v1/projects/${encodeURIComponent(project)}/operations`);
       return configs.ok ? flowInventory(configs.data ?? [], path) : '';
     },
     send: tell,
@@ -994,7 +994,7 @@ async function start(): Promise<void> {
     transport: {
       hostName: 'Ansible Flow Server',
       post(message: WebviewMessage) {
-        // AFS-97: Save as Launch Configuration (designer AFD-300; typed loosely, so this builds
+        // AFS-97: Save as Operation (designer AFD-300; typed loosely, so this builds
         // against a designer that does not have it yet).
         const saving = message as {
           type: string;
@@ -1018,7 +1018,7 @@ async function start(): Promise<void> {
             void driverAsked.then(() => ready());
             return;
           case 'run':
-            // AFS-67: the designer's launch dialog, backed by a launch configuration of the flow.
+            // AFS-67: the designer's launch dialog, backed by an operation of the flow.
             if (commit) {
               send({
                 type: 'notify',

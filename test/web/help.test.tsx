@@ -133,7 +133,7 @@ describe('help', () => {
     expect(asked).toBe(1);
   });
 
-  it('a run, a flow or a launch configuration not there says what, with a way back', async () => {
+  it('a run, a flow or an operation not there says what, with a way back', async () => {
     routes = {
       'GET /session': () => ({ body: lena }),
       'GET /workspaces': () => ({ body: [network] }),
@@ -169,7 +169,7 @@ describe('help', () => {
     const second = render(<App />);
     await screen.findByRole('heading', { name: 'Not found' });
     expect(document.querySelector('main')?.textContent).toContain(
-      'The launch configuration 00000000-0000 in Lab is not here, or is not shared with you.',
+      'The operation 00000000-0000 in Lab is not here, or is not shared with you.',
     );
     expect(screen.getByRole('link', { name: 'Back to Lab' }).getAttribute('href')).toBe(
       '/w/network/lab',

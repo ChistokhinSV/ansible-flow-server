@@ -707,7 +707,7 @@ function UsedBy({ credential: c, workspace }: { credential: Credential; workspac
             {u.kind === 'environment'
               ? 'environment: pushes its images with it'
               : u.kind === 'launch'
-                ? `launch configuration in ${u.project}`
+                ? `operation in ${u.project}`
                 : 'its repository'}
           </span>
         </li>

@@ -73,7 +73,7 @@ for (const [name, config] of databases) {
         },
         ...(body ? { payload: JSON.stringify(body) } : {}),
       });
-    const at = (url = '') => `/launch-configs/${configId}/schedules${url}`;
+    const at = (url = '') => `/operations/${configId}/schedules${url}`;
     /** Makes a schedule due as if `minutes` ago. */
     const due = (id: string, minutes = 0) =>
       db()
@@ -463,7 +463,7 @@ for (const [name, config] of databases) {
       expect(refusals[0]?.detail?.changed).toEqual(['commit']);
 
       // The configuration's other settings save; its flow cannot change to one that cannot run.
-      const lc = `/launch-configs/${configId}`;
+      const lc = `/operations/${configId}`;
       const described = await call('rita', 'PATCH', lc, { description: 'Nightly hello' });
       expect(described.statusCode, described.body).toBe(200);
       expect(described.json().description).toBe('Nightly hello');
@@ -473,7 +473,7 @@ for (const [name, config] of databases) {
         flowFile: 'flows/nope.flow.yaml',
       });
       expect(moved.statusCode).toBe(400);
-      const lcRefused = (await listAudit(db(), { action: 'launch-config.change' })).entries.find(
+      const lcRefused = (await listAudit(db(), { action: 'operation.change' })).entries.find(
         (e) => e.result === 'refused',
       );
       expect(lcRefused?.detail?.changed).toEqual(['description', 'flowFile']);
@@ -489,8 +489,8 @@ for (const [name, config] of databases) {
       expect((await call('rita', 'DELETE', at(`/${s.id}`))).statusCode).toBe(204);
     });
 
-    it('goes with its launch configuration', async () => {
-      expect((await call('rita', 'DELETE', `/launch-configs/${configId}`)).statusCode).toBe(204);
+    it('goes with its operation', async () => {
+      expect((await call('rita', 'DELETE', `/operations/${configId}`)).statusCode).toBe(204);
       expect(await db().selectFrom('schedule').selectAll().execute()).toEqual([]);
     });
   });

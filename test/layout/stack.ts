@@ -191,7 +191,7 @@ async function seed(
   const hello = (Array.isArray(projects) ? projects : projects.projects).find(
     (p: { key: string }) => p.key === 'hello',
   );
-  const configs = await call('GET', `/projects/${hello.id}/launch-configs`);
+  const configs = await call('GET', `/projects/${hello.id}/operations`);
   const config = (Array.isArray(configs) ? configs : configs.configs)[0];
   const flow = config.flowFile ?? config.flow;
   // AFS-123: a few commits after the first, for the History tab and a flow at a commit.
@@ -254,10 +254,10 @@ scenarios:
   await save('Tune the inventory', [
     { op: 'write', path: 'inventory.ini', text: '[all]\nlocalhost ansible_connection=local\n' },
   ]);
-  const run = await call('POST', `/launch-configs/${config.id}/launch`, {});
+  const run = await call('POST', `/operations/${config.id}/launch`, {});
   // AFS-177: a step-by-step run paused before its second step. Nothing runs flows here, so the
   // record is put as a worker leaves it while the run waits (its lease far ahead: never lost).
-  const stepped = await call('POST', `/launch-configs/${config.id}/launch`, {
+  const stepped = await call('POST', `/operations/${config.id}/launch`, {
     step: { every: true },
   });
   const now = new Date().toISOString();
@@ -292,7 +292,7 @@ scenarios:
   };
   // AFS-250: a debug run paused where a host failed, with its Debugger panel (tabs on a phone, a
   // drawer beside the canvas at 1024, a column at 1440).
-  const debugged = await call('POST', `/launch-configs/${config.id}/launch`, {
+  const debugged = await call('POST', `/operations/${config.id}/launch`, {
     step: { debug: true, points: [facts] },
   });
   const debugView = {
@@ -320,7 +320,7 @@ scenarios:
     },
   };
   // AFS-292: a debug run that ended (its status line says how), for the workbench's height.
-  const debugEnded = await call('POST', `/launch-configs/${config.id}/launch`, {
+  const debugEnded = await call('POST', `/operations/${config.id}/launch`, {
     step: { debug: true, points: [facts] },
   });
   const { paused: _paused, ...endedStep } = debugView.step;
@@ -332,12 +332,12 @@ scenarios:
   };
   // AFS-271: a real run waiting at an approval the person signed in may decide, saying what each
   // answer lets happen, with a check run of the same configuration before it as evidence.
-  const checked = await call('POST', `/launch-configs/${config.id}/launch`, {});
-  const gated = await call('POST', `/launch-configs/${config.id}/launch`, { mode: 'real' });
+  const checked = await call('POST', `/operations/${config.id}/launch`, {});
+  const gated = await call('POST', `/operations/${config.id}/launch`, { mode: 'real' });
   // AFS-332: a run whose remote worker fell silent, and a run lost with its worker that reported
   // late after its run again, the hosts both changed said on it.
-  const silent = await call('POST', `/launch-configs/${config.id}/launch`, { mode: 'real' });
-  const lostRun = await call('POST', `/launch-configs/${config.id}/launch`, { mode: 'real' });
+  const silent = await call('POST', `/operations/${config.id}/launch`, { mode: 'real' });
+  const lostRun = await call('POST', `/operations/${config.id}/launch`, { mode: 'real' });
   const sqlite = new DatabaseSync(join(data, 'afs.db'));
   try {
     sqlite
@@ -468,9 +468,9 @@ scenarios:
   const edge = (Array.isArray(projects) ? projects : projects.projects).find(
     (p: { key: string }) => p.key === 'edge',
   );
-  const edgeConfigs = await call('GET', `/projects/${edge.id}/launch-configs`);
+  const edgeConfigs = await call('GET', `/projects/${edge.id}/operations`);
   const edgeConfig = (Array.isArray(edgeConfigs) ? edgeConfigs : edgeConfigs.configs)[0];
-  await call('PUT', `/launch-configs/${edgeConfig.id}/action`, {
+  await call('PUT', `/operations/${edgeConfig.id}/publication`, {
     title: 'Restart the edge switch',
     summary:
       'Puts the NTP and AAA baseline back on one edge switch, with a backup first and a rollback if it does not validate.',
@@ -490,7 +490,7 @@ scenarios:
     mode: 'check',
     confirm: true,
   });
-  await call('POST', `/launch-configs/${edgeConfig.id}/action/grants`, { user: 'mia' });
+  await call('POST', `/operations/${edgeConfig.id}/publication/grants`, { user: 'mia' });
   // AFS-225: an inventory with groups, a range, variables beside it, a secret-looking name and a
   // dynamic source, for the Inventory tab. Long names find the rows that grow sideways.
   const edgeNow = await call('GET', `/projects/${edge.id}/files`);
@@ -606,7 +606,7 @@ scenarios:
   // AFS-337: where runs go: the hello configuration names fw-01, then a pool tagged site-b when
   // it is offline or busy for 10 minutes, then a long tag no worker has yet (a warning on its
   // Settings); a run of it waits in the queue, saying why.
-  const placed = await call('PATCH', `/launch-configs/${config.id}`, {
+  const placed = await call('PATCH', `/operations/${config.id}`, {
     targets: [
       { worker: 'fw-01' },
       { tags: ['site-b', 'zone-edge-east'], when: ['offline', 'busy'], waitMinutes: 10 },
@@ -614,8 +614,8 @@ scenarios:
     ],
   });
   if (!placed.targets) throw new Error('The configuration kept no targets');
-  const targeted = await call('POST', `/launch-configs/${config.id}/launch`, {});
-  const actionRun = await call('POST', `/actions/${edgeConfig.id}/run`, {
+  const targeted = await call('POST', `/operations/${config.id}/launch`, {});
+  const actionRun = await call('POST', `/operations/published/${edgeConfig.id}/run`, {
     inputs: { devices: 'sw-edge-01', site: 'Berlin' },
   });
   return {
@@ -675,13 +675,13 @@ scenarios:
     // AFS-169: an environment, with its Save and Build bar.
     environment: `/w/network/environments/${environment.id}`,
     // AFS-175: actions, an action's form, and the progress of a run of one.
-    actions: '/actions',
-    action: `/actions/${edgeConfig.id}`,
-    actionRun: `/actions/runs/${actionRun.id}`,
+    actions: '/operations',
+    action: `/operations/${edgeConfig.id}`,
+    actionRun: `/operations/runs/${actionRun.id}`,
     edgeLaunchSettings: `/w/network/edge/launch/${edgeConfig.id}/settings`,
     // AFS-401: the address an action's settings had: it opens its configuration's Settings at the
     // Launch form (its settings, links with values, and grants).
-    actionEdit: `/actions/${edgeConfig.id}/edit`,
+    actionEdit: `/operations/${edgeConfig.id}/edit`,
     // AFS-176: a link to the action: every value given (a confirm page), and one left out (a form).
     actionConfirm: `/a/${edgeConfig.id}?devices=sw-edge-01&site=Berlin`,
     actionLink: `/a/${edgeConfig.id}?site=Berlin`,

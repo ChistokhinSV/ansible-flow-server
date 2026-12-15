@@ -75,7 +75,7 @@ options:
   state:
     description:
       - V(present) makes the credential as described; V(absent) deletes it.
-      - The server refuses to delete a credential a project or launch configuration uses.
+      - The server refuses to delete a credential a project or operation uses.
     type: str
     choices: [present, absent]
     default: present

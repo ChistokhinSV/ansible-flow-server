@@ -6,7 +6,7 @@ authors:
   - Sergei Chistokhin (@ChistokhinSV)
 description: >-
   Drive Ansible Flow Server from playbooks: launch runs and gate on them, decide approvals,
-  and keep workspaces, projects, launch configurations, credentials, schedules and grants as code.
+  and keep workspaces, projects, operations, credentials, schedules and grants as code.
 license:
   - MIT
 tags:

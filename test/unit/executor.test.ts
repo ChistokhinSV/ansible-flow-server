@@ -791,7 +791,7 @@ describe('a run', () => {
     // Queued from a launch settled earlier: the flow changed after it.
     const run = await queue.enqueue(
       {
-        config,
+        operation: config,
         project: project.id,
         commit: broken,
         ref: 'main',
@@ -845,7 +845,7 @@ describe('a run', () => {
     const enqueue = (credential: string) =>
       queue.enqueue(
         {
-          config,
+          operation: config,
           project: project.id,
           commit,
           ref: 'main',

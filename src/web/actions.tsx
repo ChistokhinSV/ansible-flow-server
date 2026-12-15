@@ -1,7 +1,7 @@
 // AFS-175: actions (ADR-0036): approved launches for people who do not read flows. The Actions
 // page (cards), an action's short form (only what it asks, what will happen in words, Run), and
 // the plain progress view of a run of it. No canvas, no YAML, no Ansible words. And the action's
-// settings, links and grants (AFS-201: on its own page, /actions/<id>/edit).
+// settings, links and grants (AFS-201: on its own page, /operations/<id>/edit).
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { actionEditAddress } from '../server/actions/types';
 import { ActionLinks, ValueLink } from './actionLinks';
@@ -36,7 +36,7 @@ import {
 } from './ui';
 
 /** Where an action's form and a run's progress are. */
-export const actionAddress = (id: string) => `/actions/${encodeURIComponent(id)}`;
+export const actionAddress = (id: string) => `/operations/${encodeURIComponent(id)}`;
 export { actionEditAddress };
 
 /**
@@ -51,7 +51,7 @@ export function linkWithValues(origin: string, id: string, values: Record<string
   ).toString();
   return `${origin}/a/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
 }
-export const progressAddress = (run: string) => `/actions/runs/${encodeURIComponent(run)}`;
+export const progressAddress = (run: string) => `/operations/runs/${encodeURIComponent(run)}`;
 
 const names = (text: string) =>
   text
@@ -166,14 +166,14 @@ export function ActionsPage({ home }: { home?: boolean }) {
   const shown = actions.data?.filter((a) => !chosen || a.workspace.key === chosen);
   return (
     <>
-      <PageHead title="Actions" help="actions.md">
+      <PageHead title="Operations" help="actions.md">
         <WorkspaceFilter workspaces={workspaces} chosen={chosen} />
       </PageHead>
       {home && <YourRuns />}
       <Loading state={actions} />
-      {actions.data?.length === 0 && <p className="empty">No actions for you yet.</p>}
+      {actions.data?.length === 0 && <p className="empty">No operations for you yet.</p>}
       {!!actions.data?.length && shown?.length === 0 && (
-        <p className="empty">No action of yours in this workspace.</p>
+        <p className="empty">No operation of yours in this workspace.</p>
       )}
       {!!shown?.length && (
         <ul className="cards action-cards">
@@ -534,19 +534,19 @@ export function ActionInput({
  * "No such action" left someone from a NetBox link stuck.
  */
 export function ActionRefused({ message }: { message: string }) {
-  const bare = /^No such action\.?$/.test(message);
+  const bare = /^No such published operation\.?$/.test(message);
   return (
     <>
-      <PageHead title="This action cannot be run" help="actions.md" />
+      <PageHead title="This operation cannot be run" help="actions.md" />
       <section className="panel action-form" aria-label="Why">
         <p className="notice warn" role="alert">
           {bare
-            ? 'There is no such action for you: it was removed, or it is not yours to run. Whoever sent you here, or an administrator, can tell you which.'
+            ? 'There is no such operation for you: it was removed, or it is not yours to run. Whoever sent you here, or an administrator, can tell you which.'
             : message}
         </p>
         <div className="actions">
-          <Link to="/actions" className="button">
-            Back to actions
+          <Link to="/operations" className="button">
+            Back to operations
           </Link>
         </div>
       </section>
@@ -739,7 +739,7 @@ export function ActionFormView({
   };
 
   return (
-    <section className="panel action-form" aria-label="Run this action">
+    <section className="panel action-form" aria-label="Run this operation">
       {f.blocked ? (
         <p className="notice warn" role="status">
           {f.blocked}.{f.ask.length ? ` Ask ${f.ask.join(' or ')}.` : ''}
@@ -800,7 +800,7 @@ export function ActionFormView({
                   setByHand(undefined);
                   try {
                     await navigator.clipboard.writeText(link);
-                    setCopied('Copied: the link opens this action with these values.');
+                    setCopied('Copied: the link opens this operation with these values.');
                   } catch {
                     setCopied('The link could not be copied here: copy it from below.');
                     setByHand(link);
@@ -810,7 +810,7 @@ export function ActionFormView({
                 Copy a link with these values
               </button>
             )}
-            <Link to="/actions">Back to actions</Link>
+            <Link to="/operations">Back to operations</Link>
           </div>
           {copied && (
             <p className="muted small" role="status">
@@ -822,16 +822,16 @@ export function ActionFormView({
       )}
       <p className="muted small">
         {f.ask.length ? `Questions about it: ask ${f.ask.join(' or ')}.` : ''}
-        {f.configPage && (
+        {f.operationPage && (
           <>
             {' '}
-            <Link to={f.configPage}>Its launch configuration</Link>
+            <Link to={f.operationPage}>Its operation</Link>
           </>
         )}
         {f.editPage && (
           <>
             {' '}
-            <Link to={f.editPage}>Change this action</Link>
+            <Link to={f.editPage}>Change this operation</Link>
           </>
         )}
       </p>
@@ -856,7 +856,9 @@ function useProgress(run: string) {
   useEffect(() => {
     setLive(undefined);
     if (typeof EventSource === 'undefined') return;
-    const events = new EventSource(`/api/v1/actions/runs/${encodeURIComponent(run)}/events`);
+    const events = new EventSource(
+      `/api/v1/operations/published/runs/${encodeURIComponent(run)}/events`,
+    );
     events.addEventListener('progress', (e) => {
       try {
         setLive(JSON.parse((e as MessageEvent).data) as ActionProgress);
@@ -891,7 +893,7 @@ export function ActionRunPage({ run }: { run: string }) {
   return (
     <>
       <PageHead
-        title={p.action.title}
+        title={p.published.title}
         lead={`Run #${p.run.number}, started by ${p.run.startedBy} ${ago(p.run.createdAt)}`}
         help="actions.md"
       />
@@ -899,7 +901,7 @@ export function ActionRunPage({ run }: { run: string }) {
         {/* AFS-176: an action that runs as its link opens says what the link started. */}
         {new URLSearchParams(window.location.search).get('started') === 'link' && (
           <p className="notice ok">
-            The link started {p.action.title} (run #{p.run.number}).
+            The link started {p.published.title} (run #{p.run.number}).
           </p>
         )}
         {/* AFS-207: the link opened again a moment later (Back, a second tab) started nothing. */}
@@ -982,7 +984,7 @@ export function ActionRunPage({ run }: { run: string }) {
               Run it again
             </Link>
           )}
-          <Link to="/actions">All actions</Link>
+          <Link to="/operations">All operations</Link>
           {p.runPage && <Link to={p.runPage}>The full run page</Link>}
         </div>
         {!p.failed && p.ask.length > 0 && (
@@ -993,7 +995,7 @@ export function ActionRunPage({ run }: { run: string }) {
   );
 }
 
-// --- on the action's own page (AFS-201; it was on its launch configuration's Settings tab)
+// --- on the action's own page (AFS-201; it was on its operation's Settings tab)
 
 interface FlowInput {
   name: string;
@@ -1081,7 +1083,7 @@ export function ConfigActionSection({
     setEditing(false);
   };
   const state = useLoad(() => api.configAction(config), [config]);
-  const action = state.data?.action ?? undefined;
+  const action = state.data?.publication ?? undefined;
   const manage = !!state.data?.mayManage;
   const [editing, setEditing] = useState(false);
   // AFS-232: every group of the configuration's inventory with its number of hosts, for "Only
@@ -1185,7 +1187,7 @@ export function ConfigActionSection({
           ...(hostList(n) && Number(r.max) > 0 ? { max: Number(r.max) } : {}),
         }));
       await api.setConfigAction(config, { ...settings, asked });
-      setSaved(action ? 'The action is changed.' : 'It is an action now.');
+      setSaved(action ? 'The published operation is changed.' : 'It is published now.');
       close();
       state.reload();
       onChange?.();
@@ -1209,7 +1211,7 @@ export function ConfigActionSection({
           <h2 id={`${id}-action`}>{heading}</h2>
           {manage && !editing && (
             <button type="button" onClick={() => start(action)}>
-              {action ? 'Change the action' : 'Make it an action'}
+              {action ? 'Change the form' : 'Publish it'}
             </button>
           )}
         </div>
@@ -1220,8 +1222,8 @@ export function ConfigActionSection({
         )}
         {!action && !editing && (
           <p className="muted" data-no-launch-form>
-            Not an action. With a launch form it is one: the people you choose run it from a short
-            form with the values you pick, without seeing the flow.
+            Not published. Publish it and the people you choose run it from a short form with the
+            values you pick, without seeing the flow.
           </p>
         )}
         {action && !editing && (
@@ -1328,8 +1330,7 @@ export function ConfigActionSection({
             <fieldset className="choices">
               <legend>What it asks</legend>
               <p className="muted small">
-                Unchecked inputs keep the launch configuration's values; secret inputs are never
-                asked.
+                Unchecked inputs keep the operation's values; secret inputs are never asked.
               </p>
               {inputs.filter((i) => !i.secret).length === 0 && (
                 <p className="muted">The flow takes no inputs.</p>
@@ -1457,7 +1458,7 @@ export function ConfigActionSection({
                           {i.type === 'host_list' && (
                             <Labelled
                               label="Starts with"
-                              hint="Empty (best): the runner picks. Never the configuration's value."
+                              hint="Empty (best): the runner picks. Never the operation's value."
                             >
                               {(props) => (
                                 <input
@@ -1527,7 +1528,7 @@ export function ConfigActionSection({
             )}
             <div className="actions">
               <button type="submit" className="primary" disabled={busy}>
-                {busy ? 'Saving…' : action ? 'Save the action' : 'Make it an action'}
+                {busy ? 'Saving…' : action ? 'Save the form' : 'Publish it'}
               </button>
               <button type="button" onClick={close} disabled={busy}>
                 Cancel
@@ -1540,14 +1541,14 @@ export function ConfigActionSection({
                   onClick={async () => {
                     if (
                       !(await ask(
-                        `Stop "${action.title}" being an action? Its runners lose it, and who may run it is forgotten. The launch configuration stays.`,
-                        { yes: 'Stop being an action', danger: true },
+                        `Unpublish "${action.title}"? Its runners lose it, and who may run it is forgotten. The operation stays.`,
+                        { yes: 'Unpublish', danger: true },
                       ))
                     )
                       return;
                     try {
                       await api.removeConfigAction(config);
-                      setSaved('It is not an action any more.');
+                      setSaved('It is not published any more.');
                       close();
                       state.reload();
                       onChange?.();
@@ -1556,7 +1557,7 @@ export function ConfigActionSection({
                     }
                   }}
                 >
-                  Stop being an action
+                  Unpublish
                 </button>
               )}
             </div>
@@ -1723,8 +1724,8 @@ function ActionGrants({
     <>
       <h2 id={headId}>Who may run it</h2>
       <p className="muted small">
-        Grants access to this action and the runs they start; flow operators and administrators can
-        already run it.
+        Grants access to this operation and the runs they start; flow operators and administrators
+        can already run it.
       </p>
       {grants.length === 0 ? (
         <p className="muted">No extra grants yet.</p>
@@ -1822,32 +1823,34 @@ export function WorkspaceActions({ workspace }: { workspace: string }) {
   const actions = useLoad(() => api.workspaceActions(workspace), [workspace]);
   return (
     <>
-      <h3>Actions</h3>
+      <h3>Published operations</h3>
       <p className="muted small">
-        Who may run an action is set in its launch configuration's Settings, under Launch form; flow
-        operators and administrators can run every action.
+        Who may run a published operation is set in its Settings, under Operation's form; flow
+        operators and administrators can run every one.
       </p>
       <Loading state={actions} />
-      {actions.data?.length === 0 && <p className="muted">No action in this workspace yet.</p>}
+      {actions.data?.length === 0 && (
+        <p className="muted">No published operation in this workspace yet.</p>
+      )}
       {!!actions.data?.length && (
         <Scroll>
           <table>
             <thead>
               <tr>
-                <th scope="col">Action</th>
+                <th scope="col">Operation</th>
                 <th scope="col">Runs the flow</th>
                 <th scope="col">Who may run it</th>
               </tr>
             </thead>
             <tbody>
               {actions.data.map((a) => (
-                <tr key={a.config}>
+                <tr key={a.operation}>
                   <td>
-                    <Link to={actionEditAddress(a.config)}>{a.title}</Link>
+                    <Link to={actionEditAddress(a.operation)}>{a.title}</Link>
                     {!a.enabled && <span className="muted"> · off</span>}
                   </td>
                   <td>
-                    {a.configName} <span className="muted">in {a.projectName}</span>
+                    {a.operationName} <span className="muted">in {a.projectName}</span>
                   </td>
                   <td>
                     {a.grants.map((g) => (

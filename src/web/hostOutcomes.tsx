@@ -234,7 +234,7 @@ export function AfterCheck({
           )}
           {action && (
             <Link to={action} className="button">
-              {isAction ? 'Open the action' : 'Make it an action'}
+              {isAction ? 'Open the published operation' : 'Publish it'}
             </Link>
           )}
         </div>

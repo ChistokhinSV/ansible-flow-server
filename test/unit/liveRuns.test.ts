@@ -40,7 +40,7 @@ const launchOf = (
   flow = 'flows/hello.flow.yaml',
   inputs: Record<string, unknown> = {},
 ): PreparedLaunch => ({
-  config: 'c-1',
+  operation: 'c-1',
   project,
   commit: 'a'.repeat(40),
   ref: 'main',

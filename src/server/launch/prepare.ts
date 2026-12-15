@@ -1,4 +1,4 @@
-// From a launch configuration and what a person adds at launch, to exactly what would run: the
+// From an operation and what a person adds at launch, to exactly what would run: the
 // commit, the flow, the inputs read as the flow's types, the hosts it targets. Nothing runs
 // here; the answer is what a run is made from, or everything that stands in its way.
 
@@ -55,9 +55,9 @@ export interface Problem {
 export interface PreparedLaunch {
   /** AFS-34: launched by this schedule. */
   schedule?: string;
-  /** AFS-175: started through an action: its title. */
-  action?: string;
-  config: string;
+  /** AFS-175: started through a published operation: its title. */
+  published?: string;
+  operation: string;
   project: string;
   /** The commit that runs, and the branch it was the newest of when that is how it was found. */
   commit: string;
@@ -357,7 +357,7 @@ export async function prepareLaunch(
     if (have.length !== config.credentials.length)
       problems.push({
         field: 'credentials',
-        message: 'A credential of this configuration is gone',
+        message: 'A credential of this operation is gone',
       });
   }
   const nowhere = await deps.queue?.targetProblem(config.id, project.workspace);
@@ -390,7 +390,7 @@ export async function prepareLaunch(
     ok: true,
     form,
     launch: {
-      config: config.id,
+      operation: config.id,
       project: project.id,
       commit,
       ...(form.ref ? { ref: form.ref } : {}),

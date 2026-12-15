@@ -177,7 +177,7 @@ function MyAccessPanel() {
                   {w.level || w.flows.length || w.approve ? (
                     <Link to={`/w/${w.workspace.key}`}>{w.workspace.name}</Link>
                   ) : (
-                    <Link to="/actions">{w.workspace.name}</Link>
+                    <Link to="/operations">{w.workspace.name}</Link>
                   )}
                   :{' '}
                   {accessWords({
@@ -188,7 +188,7 @@ function MyAccessPanel() {
                     })),
                     approve: w.approve,
                     ...(w.manage ? { manage: true } : {}),
-                    actions: (w.actions ?? []).map((a) => a.title),
+                    actions: (w.published ?? []).map((a) => a.title),
                   })}
                 </p>
                 <p className="muted">

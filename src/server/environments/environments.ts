@@ -338,7 +338,7 @@ export class Environments {
       .orderBy('launch_config.name')
       .limit(USED_BY_NAMED)
       .execute();
-    return { ...env, usedByConfigs: named };
+    return { ...env, usedByOperations: named };
   }
 
   /** The image a launch in this environment gets now; undefined: none yet (with why). */
@@ -499,14 +499,14 @@ export class Environments {
     return (await this.get(id)) as Environment;
   }
 
-  /** Deletes an environment no launch configuration uses, its builds and their images. */
+  /** Deletes an environment no operation uses, its builds and their images. */
   async remove(id: string): Promise<void> {
     const env = await this.get(id);
     if (!env) throw new EnvironmentError('not_found', 'No such environment');
     if (env.usedBy)
       throw new EnvironmentError(
         'in_use',
-        `${env.usedBy} launch configuration${env.usedBy === 1 ? ' runs' : 's run'} in it: give ${env.usedBy === 1 ? 'it' : 'them'} another first`,
+        `${env.usedBy} operation${env.usedBy === 1 ? ' runs' : 's run'} in it: give ${env.usedBy === 1 ? 'it' : 'them'} another first`,
       );
     if (await isServerDefault(this.db, id))
       throw new EnvironmentError(

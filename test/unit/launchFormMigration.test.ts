@@ -1,5 +1,5 @@
 // AFS-401 (ADR-0042): a database with actions becomes one with launch forms. The action's
-// settings move into its launch configuration; who may run it, its signed links and the results
+// settings move into its operation; who may run it, its signed links and the results
 // it sends back keep their ids (and a link its token's hash), so nothing a person or another
 // system holds stops working.
 import { mkdtempSync, rmSync } from 'node:fs';

@@ -391,7 +391,7 @@ export function inventoryReader(
     if (on && !on.builtIn)
       return remote.probe(on, { ...q, image: q.image ?? (await defaultImage()) });
     if (!on && q.config) {
-      const why = "No worker of this configuration's targets is online to read its inventory";
+      const why = "No worker of this operation's targets is online to read its inventory";
       return {
         factsError: why,
         ...(q.groups ? { groups: [], groupHosts: {}, groupsError: why } : {}),
