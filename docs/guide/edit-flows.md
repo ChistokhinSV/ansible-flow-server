@@ -152,6 +152,10 @@ subflow at once. The audit log records "saved a subflow to a library" with the f
 library project, the file, the version, the commit, how many files were copied with it and whether
 the copy is used here.
 
+A subflow can also be saved to a library from the VS Code extension connected to this server
+(**Save to Library…** on a subflow there): the same single commit, version and audit entry, with
+the roles and files its steps run sent from the working copy when asked.
+
 ## Shortcuts
 
 | Keys                     | Action                                           |

@@ -8,6 +8,10 @@
 // stay where they are (product owner, 2026-11-29). AFS-394: unless the person asks to copy them:
 // the roles and files the library lacks then go into the same commit, and the steps that run them
 // keep their status there.
+// AFS-405: a client that edits the flow outside the server (VS Code) sends the flow and, when it
+// copies, the files of what the steps run: the same plan, the same commit and audit entry. There
+// is no draft to change, so the answer carries what the client needs to make its own step the
+// library's copy.
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { SLUG } from '@ansible-flow/core/flow/ids';
 import {
@@ -108,6 +112,27 @@ export interface DraftAt {
   baseCommit: string;
 }
 
+/** AFS-405: a file a client sends with its flow: a path in its repository and the bytes. */
+export interface SentFile {
+  path: string;
+  base64: string;
+  executable?: boolean;
+}
+
+/** AFS-405: the flow a client sends, and the files its steps run. */
+export interface SentAt {
+  text: string;
+  /** What the client calls where it comes from (its repository's folder). */
+  where: string;
+  file: string;
+  sent: SentFile[];
+}
+
+const isSent = (at: DraftAt | SentAt): at is SentAt => 'sent' in at;
+
+/** A sent path names a file inside a repository, as git writes it. */
+const SAFE_PATH = /^(?!\/)(?!.*(^|\/)\.{1,2}(\/|$))[^\\\0]+$/;
+
 export interface SaveDeps extends FilesDeps {
   drafts: Drafts;
 }
@@ -156,7 +181,7 @@ function subflowIn(doc: FlowDocument, node: string): { path: string; node: FlowN
 /** What a save would write, or why not: the library flow, its contract, needs and the key. */
 export async function planLibrarySave(
   deps: SaveDeps,
-  draft: DraftAt,
+  draft: DraftAt | SentAt,
   place: LibraryPlace,
   ask: SaveAsk,
   by: Editor,
@@ -170,7 +195,11 @@ export async function planLibrarySave(
   }
 > {
   const doc = parseFlow(draft.text).doc;
-  if (!doc) throw new LibrarySaveRefused('invalid', 'The draft cannot be read');
+  if (!doc)
+    throw new LibrarySaveRefused(
+      'invalid',
+      isSent(draft) ? 'The flow sent does not read as a flow' : 'The draft cannot be read',
+    );
   const sub = subflowIn(doc, ask.node);
   const refusal = saveToLibraryRefusal(
     buildModel(doc),
@@ -215,8 +244,25 @@ export async function planLibrarySave(
   const has = (path: string) =>
     tree.has(path) || [...tree].some((p) => p.startsWith(`${path.replace(/\/+$/, '')}/`));
   // AFS-394: what this project has of each missing need, at the commit the draft started from.
-  const here = made.needs.length > 0 ? await deps.git.tree(draft.project.id, draft.baseCommit) : [];
+  // AFS-405: of a flow a client sends, what it sent with it.
   const plain = (path: string) => path.replace(/^\.\//, '').replace(/\/+$/, '');
+  const sent = new Map<string, Buffer>();
+  if (isSent(draft))
+    for (const f of draft.sent) {
+      const path = plain(f.path);
+      if (!SAFE_PATH.test(path) || path.length > 500)
+        throw new LibrarySaveRefused('invalid', `${f.path} is not a path in a repository`);
+      sent.set(path, Buffer.from(f.base64, 'base64'));
+    }
+  const here = isSent(draft)
+    ? draft.sent.map((f) => ({
+        path: plain(f.path),
+        size: sent.get(plain(f.path))?.length ?? 0,
+        mode: f.executable ? '100755' : '100644',
+      }))
+    : made.needs.length > 0
+      ? await deps.git.tree(draft.project.id, draft.baseCommit)
+      : [];
   const filesOf = (n: LibraryNeed) => {
     const at = n.kind === 'role' ? `roles/${plain(n.path)}` : plain(n.path);
     // Links are not followed out of the folder: they stay behind.
@@ -245,7 +291,9 @@ export async function planLibrarySave(
         `What the steps need is ${copy.files} files, ${Math.ceil(copy.bytes / 1024 / 1024)} MB: more than a save copies (${COPY_MAX_FILES} files, ${COPY_MAX_BYTES / 1024 / 1024} MB). Push them to ${place.name} with git, then save again`,
       );
     for (const [path, f] of copied) {
-      const bytes = await deps.git.read(draft.project.id, draft.baseCommit, path);
+      const bytes = isSent(draft)
+        ? sent.get(path)
+        : await deps.git.read(draft.project.id, draft.baseCommit, path);
       if (!bytes) continue;
       changes.push({
         op: 'write',
@@ -322,12 +370,17 @@ export interface SavedToLibrary {
   linked: boolean;
   /** Why the draft's step is not the library's copy, when it was asked and could not be. */
   notLinked?: string;
+  /**
+   * AFS-405: for a flow a client sent: what makes its own step the library's copy (the designer's
+   * `adoptReference` with `library.from`, `version` and `commit`).
+   */
+  adopt?: { design: string; source: FlowNode };
 }
 
 /** The save: one commit in the library project, then the draft's step made the library's copy. */
 export async function saveToLibrary(
   deps: SaveDeps,
-  draft: DraftAt,
+  draft: DraftAt | SentAt,
   place: LibraryPlace,
   ask: SaveAsk,
   by: Editor,
@@ -340,7 +393,9 @@ export async function saveToLibrary(
       planned.taken,
     );
   const subject = ask.message?.trim() || planned.message;
-  const body = `From ${draft.file} at ${draft.baseCommit.slice(0, 12)} in ${draft.where}.`;
+  const body = isSent(draft)
+    ? `From ${draft.file} in ${draft.where}, as its editor sent it.`
+    : `From ${draft.file} at ${draft.baseCommit.slice(0, 12)} in ${draft.where}.`;
   const saved = await saveFiles(
     deps,
     place.project,
@@ -355,7 +410,7 @@ export async function saveToLibrary(
   const from = `${LIBRARY_SCHEME}${place.workspaceKey}/${place.project.key}/${planned.file}#${planned.source.key}`;
   let linked = false;
   let notLinked: string | undefined;
-  if (ask.link !== false) {
+  if (ask.link !== false && !isSent(draft)) {
     try {
       await deps.drafts.apply(draft.id, by, {
         kind: 'adoptReference',
@@ -382,6 +437,7 @@ export async function saveToLibrary(
     },
     linked,
     ...(notLinked ? { notLinked } : {}),
+    ...(isSent(draft) ? { adopt: { design: planned.design, source: planned.source } } : {}),
     planned: shown,
   };
 }
