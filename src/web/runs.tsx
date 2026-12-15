@@ -417,7 +417,7 @@ interface Choices {
   /** AFS-274: a workspace's key: its runs only. */
   workspace: string;
   project: string;
-  /** A launch configuration of the project chosen. */
+  /** An operation of the project chosen. */
   config: string;
   /** Only the runs the person asked for themself. */
   mine: boolean;
@@ -767,7 +767,7 @@ export function RunsPage({ me }: { me: User }) {
         )}
         {known && project && (
           <label>
-            Launch configuration
+            Operation
             <select
               className="run-project"
               value={knownConfig ? config : ''}
@@ -805,8 +805,7 @@ export function RunsPage({ me }: { me: User }) {
           ) : launchesAny(myAccess.data) ? (
             // AFS-289: the projects, a link.
             <>
-              No run yet. Runs start from a launch configuration of a{' '}
-              <Link to="/workspaces">project</Link>.
+              No run yet. Runs start from an operation of a <Link to="/workspaces">project</Link>.
             </>
           ) : (
             'No run yet.'
@@ -1358,7 +1357,7 @@ interface Belongs {
   projectName?: string;
   /** The flow's page, when the project has the flow now. */
   flow?: string;
-  /** The launch configuration's page, when it is still there. */
+  /** The operation's page, when it is still there. */
   config?: string;
 }
 
@@ -1366,7 +1365,7 @@ const part = encodeURIComponent;
 
 /**
  * Finds a run's workspace and project (a run names its project by id; pages are addressed by
- * keys), and whether its flow and launch configuration can be linked to. What is not found is
+ * keys), and whether its flow and operation can be linked to. What is not found is
  * left out: a dev run's flow may not be in the project, a configuration may be gone.
  */
 async function belongs(project: string, file: string, config?: string): Promise<Belongs | null> {
@@ -2210,7 +2209,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
                 {' · '}
                 <span
                   className="badge"
-                  title="Launched by a schedule of its launch configuration, as its owner"
+                  title="Launched by a schedule of its operation, as its owner"
                 >
                   scheduled
                 </span>

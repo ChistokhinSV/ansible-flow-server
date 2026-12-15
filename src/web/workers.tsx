@@ -416,8 +416,7 @@ function TagField({ tags, onChange }: { tags: string[]; onChange(tags: string[])
       </div>
       <small id={`${id}-hint`} className="muted">
         Short lower-case words (letters, digits, dots, colons, dashes or underscores; no spaces), at
-        most {MAX_TAGS}. Enter adds one. Launch configurations will name a worker or the tags it
-        must have.
+        most {MAX_TAGS}. Enter adds one. Operations will name a worker or the tags it must have.
       </small>
       {problem && (
         <small id={`${id}-problem`} className="bad-text">

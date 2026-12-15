@@ -2,7 +2,7 @@
 // must not load the server's code).
 
 /**
- * The newest run of a launch configuration or of a flow, among those the person asking may see:
+ * The newest run of an operation or of a flow, among those the person asking may see:
  * enough to say how it went and to open it.
  */
 export interface LastRun {

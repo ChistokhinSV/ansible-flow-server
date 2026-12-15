@@ -18,7 +18,7 @@ export async function environmentImage(
   const known = { name: env.name, workspace: env.workspace_id };
   if (env.kind === 'image') {
     // AFS-132: an image whose pulls all failed is not one a run can start in: refused at the
-    // launch configuration and the launch, rather than a run that fails at once.
+    // operation and the launch, rather than a run that fails at once.
     const pulls = await db
       .selectFrom('environment_build')
       .select('state')

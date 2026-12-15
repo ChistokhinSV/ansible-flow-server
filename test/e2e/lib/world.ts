@@ -1,6 +1,6 @@
 // The world the end-to-end suites share (AFS-38): the compose stack of test/e2e/stack started fresh,
 // the first administrator, people and a group, a workspace with a hosted project holding
-// test/e2e/repo, the lab's SSH key as a credential, SMTP to Mailpit and launch configurations.
+// test/e2e/repo, the lab's SSH key as a credential, SMTP to Mailpit and operations.
 // What it made is kept in a file under the temporary folder, so the browser suite can use the
 // same world the lab suite made (or make one itself).
 import { execFileSync } from 'node:child_process';

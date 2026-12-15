@@ -2,7 +2,7 @@
 // configuration of the flow: its inputs start as the configuration's, the hosts are read from the
 // inventory in the configuration's image, and Run launches it. With several configurations the
 // person picks one first; the picker also offers a new one (AFS-97), as it does when there is none.
-// Save as Launch Configuration in the dialog keeps its inputs as a new configuration like the one
+// Save as Operation in the dialog keeps its inputs as a new configuration like the one
 // chosen (AFS-97, designer AFD-300).
 import type { HostMessage } from '@ansible-flow/core/protocol';
 import { inputText, type LaunchField, type LaunchPlan } from '@ansible-flow/core/run/launch';
@@ -45,7 +45,7 @@ export interface LauncherDeps {
   go(to: string): void;
   /** AFS-191: asks a yes-or-no question (tests answer it); default the designer-styled dialog. */
   askYes?: (question: string, yes: string) => Promise<boolean>;
-  /** AFS-135: the person may add launch configurations (rw on the flow); default true. */
+  /** AFS-135: the person may add operations (rw on the flow); default true. */
   mayAddConfig?: boolean;
   /**
    * AFS-177: the dialog offers Step by step (designer AFD-346); its runs pause at these points
@@ -121,7 +121,7 @@ export function launcher(deps: LauncherDeps) {
     const list = await call(
       `/api/v1/projects/${encodeURIComponent(deps.project)}/operations`,
     ).catch(() => undefined);
-    if (!list?.ok) return notify('error', 'The launch configurations could not be read');
+    if (!list?.ok) return notify('error', 'The operations could not be read');
     const mine = (list.data as (ConfigChoice & { flowFile: string })[]).filter(
       (c) => c.flowFile === deps.path,
     );
@@ -164,7 +164,7 @@ export function launcher(deps: LauncherDeps) {
       vault: false,
       environment: answer.environment || eeImage || 'the server’s image',
       ...((answer.inventory ?? inventory) ? { inventory: answer.inventory ?? inventory } : {}),
-      // AFS-97: Save as Launch Configuration (a designer without it leaves it out).
+      // AFS-97: Save as Operation (a designer without it leaves it out).
       canSave: deps.mayAddConfig !== false,
       ...(origins ? { origins } : {}),
       // AFS-177: the tick, ticked when Run Step by Step opened the dialog.
@@ -262,7 +262,7 @@ export function launcher(deps: LauncherDeps) {
   }
 
   /**
-   * Save as Launch Configuration in the dialog: a new configuration like the one the dialog was
+   * Save as Operation in the dialog: a new configuration like the one the dialog was
    * opened with (inventory, image, credentials, branch, whom it tells), with the dialog's mode and
    * its inputs as typed (the designer leaves secrets out). The dialog stays open.
    */
@@ -272,7 +272,7 @@ export function launcher(deps: LauncherDeps) {
     const read = await call(`/api/v1/operations/${encodeURIComponent(dialog.config)}`).catch(
       () => undefined,
     );
-    if (!read?.ok) return notify('error', 'The launch configuration could not be read');
+    if (!read?.ok) return notify('error', 'The operation could not be read');
     const from = read.data as {
       name: string;
       project: string;
@@ -304,13 +304,13 @@ export function launcher(deps: LauncherDeps) {
       mode: dialog.plan.mode,
       inputs,
     }).catch(() => undefined);
-    if (reply?.ok) return notify('info', `Saved as the launch configuration "${name}".`);
+    if (reply?.ok) return notify('info', `Saved as the operation "${name}".`);
     notify(
       'error',
       reply?.status === 403
-        ? 'You may not add launch configurations: that needs rw on this flow'
+        ? 'You may not add operations: that needs rw on this flow'
         : reply
-          ? why(reply, 'The launch configuration was not saved')
+          ? why(reply, 'The operation was not saved')
           : 'The server does not answer',
     );
   }
@@ -345,10 +345,10 @@ export function chooseConfig(
     // AFS-304: Run > Debug… asks which configuration to debug with, not which to launch.
     title.textContent =
       purpose === 'debug'
-        ? 'Debug with which launch configuration?'
+        ? 'Debug with which operation?'
         : purpose === 'step'
-          ? 'Run step by step with which launch configuration?'
-          : 'Which launch configuration?';
+          ? 'Run step by step with which operation?'
+          : 'Which operation?';
     const list = document.createElement('div');
     list.className = 'afs-choose';
     const done = (picked: ConfigChoice | 'new' | undefined) => {
@@ -368,14 +368,14 @@ export function chooseConfig(
     if (configs.length === 0) {
       const none = document.createElement('p');
       none.className = 'muted';
-      none.textContent = 'This flow has no launch configuration yet.';
+      none.textContent = 'This flow has no operation yet.';
       list.append(none);
     }
     const fresh = document.createElement('button');
     fresh.type = 'button';
     fresh.className = 'secondary afs-choose-new';
     fresh.textContent = 'New configuration…';
-    fresh.title = 'Add a launch configuration for this flow';
+    fresh.title = 'Add an operation for this flow';
     fresh.addEventListener('click', () => done('new'));
     list.append(fresh);
     const actions = document.createElement('div');
@@ -411,7 +411,7 @@ export function askName(suggested: string): Promise<string | undefined> {
     box.setAttribute('aria-labelledby', 'afs-ask-title');
     const title = document.createElement('h2');
     title.id = 'afs-ask-title';
-    title.textContent = 'Save as launch configuration';
+    title.textContent = 'Save as operation';
     const label = document.createElement('label');
     label.htmlFor = 'afs-ask-name';
     label.textContent = 'Name';

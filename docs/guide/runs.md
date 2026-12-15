@@ -6,15 +6,15 @@ Flows run in execution environment containers (Docker or Podman) using the same 
 [Ansible Flow Designer](https://github.com/ChistokhinSV/ansible-flow-designer), with fresh Ansible
 playbooks generated from the flow at the run's Git commit.
 
-## Launch configurations
+## Operations
 
-![A launch configuration with inputs, Check/Real choice and live What will run summary](images/launch.png)
+![An operation with inputs, Check/Real choice and live What will run summary](images/launch.png)
 
-A **launch configuration** binds a flow to everything needed to run it repeatedly under a clear
+A **operation** binds a flow to everything needed to run it repeatedly under a clear
 name. Operators (`operator` or higher) launch it; editors (`rw` on the flow) create and change it on
-the project's **Overview** (**Add a launch configuration**).
+the project's **Overview** (**Add an operation**).
 
-**A flow with no launch configuration yet** offers **Check it…** on its page, to people with `rw` on
+**A flow with no operation yet** offers **Check it…** on its page, to people with `rw` on
 the workspace. It asks for the inventory, credentials and image, makes the configuration
 "<flow name> (check)" in Check mode and starts a check run. When the flow asks for inputs, its
 launch form opens first. Change the configuration later to run for real.
@@ -105,7 +105,7 @@ Through the API, `targets` when creating or changing a configuration:
 
 ### Launching a run
 
-Open a launch configuration's **Launch** tab (or click **Run** directly on a flow's canvas):
+Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas):
 
 - **Check vs Real**:
   - **Check** runs Ansible's `--check` mode (tasks report what they would change; tasks marked
@@ -142,7 +142,7 @@ Open a launch configuration's **Launch** tab (or click **Run** directly on a flo
   **Keep as start values** (`rw`) to save non-secret form edits back to the configuration. Launching
   another branch or commit than the configuration's requires `rw`.
 - **A secret input** (an API token, a licence key) is typed hidden and is never a start value.
-  With `rw`, **Store this value** under it keeps what you typed with the launch configuration:
+  With `rw`, **Store this value** under it keeps what you typed with the operation:
   encrypted with the server's key, never shown again, masked in the run's output. Launches,
   [schedules](schedules.md) and [actions](actions.md) of the configuration then run without asking
   for it; a value typed at launch is used for that run only. **Replace the stored value** and
@@ -218,7 +218,7 @@ were shown. The MCP tool `run_status` says why a queued run waits
   plain words (see [How each host went](#how-each-host-went)).
 - **After a check run that went well**: Details says what Check mode did not test, and offers
   **Launch for real**, **Schedule** and **Make it an action** to who may do each (**Open the
-  action** when its launch configuration is an action already). **Launch for real** says approvals
+  action** when its operation is an action already). **Launch for real** says approvals
   are asked again only when the flow has one.
 - **Who launched it**: a run started from another one (**Run again ▾**, **Launch for real**) is the
   launch of whoever pressed it, even when the first run came from a schedule: only runs a schedule
@@ -298,8 +298,8 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   [debugger](debugging.md), pausing before the step where they failed. Defaults to **Check** mode,
   or choose **Real run** (which asks to confirm, names the hosts, and asks approvals again).
 
-**Rules**: every **Run again** validates against the launch configuration **as it stands now**
-(current credentials and environment). **A run whose launch configuration was deleted cannot run
+**Rules**: every **Run again** validates against the operation **as it stands now**
+(current credentials and environment). **A run whose operation was deleted cannot run
 again** — launch from an active configuration instead. Re-running a run of another branch or commit
 than the configuration names, or a dev run, requires `rw` on the flow.
 

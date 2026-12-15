@@ -59,7 +59,7 @@ function BuildBadge({ build, pull = false }: { build?: EnvironmentBuild; pull?: 
 const PULL_LABEL: Record<string, string> = { done: 'pulled', building: 'pulling' };
 
 /**
- * AFS-163: the server's default image: what runs get when their launch configuration names no
+ * AFS-163: the server's default image: what runs get when their operation names no
  * environment or image. An administrator picks an environment for it on that environment's page.
  */
 function DefaultImage({ now, admin }: { now: ServerDefault; admin: boolean }) {
@@ -215,9 +215,7 @@ export function WorkspaceEnvironments({
                   </td>
                   {/* AFS-153: one way of saying it in every row. */}
                   <td>
-                    {e.usedBy
-                      ? `${e.usedBy} launch configuration${e.usedBy === 1 ? '' : 's'}`
-                      : 'nothing'}
+                    {e.usedBy ? `${e.usedBy} operation${e.usedBy === 1 ? '' : 's'}` : 'nothing'}
                   </td>
                 </tr>
               ))}
@@ -916,9 +914,7 @@ export function EnvironmentPage({
             <dd>{env.catalog?.ansibleCore ?? <span className="muted">not read yet</span>}</dd>
             <dt>Used by</dt>
             <dd data-used-by>
-              {env.usedBy
-                ? `${env.usedBy} launch configuration${env.usedBy === 1 ? '' : 's'}`
-                : 'nothing'}
+              {env.usedBy ? `${env.usedBy} operation${env.usedBy === 1 ? '' : 's'}` : 'nothing'}
               {/* AFS-305: named, so they can be given another environment before Delete. */}
               {!!env.usedByConfigs?.length && (
                 <>
@@ -943,7 +939,7 @@ export function EnvironmentPage({
                 <dd data-server-default>
                   {serverImage.data.environment?.id === env.id ? (
                     <>
-                      yes: launch configurations without an environment run in it
+                      yes: operations without an environment run in it
                       {serverImage.data.why
                         ? ` once it has an image (${serverImage.data.why})`
                         : ''}
@@ -1073,7 +1069,7 @@ export function EnvironmentPage({
           <p className="muted">
             Its builds and their images go with it.
             {env.usedBy
-              ? ` ${env.usedBy} launch configuration${env.usedBy === 1 ? ' uses' : 's use'} it (named under Used by): give ${env.usedBy === 1 ? 'it' : 'them'} another environment on ${env.usedBy === 1 ? 'its' : 'their'} Settings first.`
+              ? ` ${env.usedBy} operation${env.usedBy === 1 ? ' uses' : 's use'} it (named under Used by): give ${env.usedBy === 1 ? 'it' : 'them'} another environment on ${env.usedBy === 1 ? 'its' : 'their'} Settings first.`
               : ''}
           </p>
           <button
@@ -1214,7 +1210,7 @@ function CollectionSearch({
 }
 
 /**
- * What a launch configuration's flow needs, against its environment (AFS-33): each collection with
+ * What an operation's flow needs, against its environment (AFS-33): each collection with
  * where the need comes from, what the image has, and why not; and an environment made for the flow.
  */
 export function EnvironmentCheck({

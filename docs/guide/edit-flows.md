@@ -18,7 +18,7 @@ You need **Edit** (`rw`) access on the workspace or on the flow (administrators 
   screen** (`Esc` returns), **Open on its own page**, **?** (this page) and **⋯**: **History**, and
   with Edit access **Copy the flow…** and **Delete the flow…**.
 - **The line under the name**: the branch and commit shown (read only), a **Launch: …** link for each
-  of the flow's launch configurations, and the flow's latest runs with how each went.
+  of the flow's operations, and the flow's latest runs with how each went.
 - **The canvas** is the designer's: the palette on the left, **Details** on the right, and on its top
   bar the flow's key and version. While you edit, the top bar also has **Design**, **Code** and
   **Run**, **Lens** and **⋯** (no **Generate Code**: the server keeps no generated code; VS Code
@@ -72,10 +72,10 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
 - **Code mode** (design against code) needs the repository compiled in an Ansible environment,
   which VS Code does: in the pages, **Re-sync from Git** says to open the flow in VS Code.
 - **Check before saving**: **Check…** keeps the draft as it is at that moment and offers the
-  flow's launch configurations, each opening its launch form in a new tab. The form's inputs are
+  flow's operations, each opening its launch form in a new tab. The form's inputs are
   the draft's, the run is a **Check** run only, and its page marks it **draft, not saved**. Nothing
   reaches the branch and the draft stays open, so you can fix the flow, check again and save once.
-  It needs a launch configuration of the flow (for its inventory and environment) and checks the
+  It needs an operation of the flow (for its inventory and environment) and checks the
   flow as edited, on the commit the draft began from: files and inventory changed elsewhere and
   not yet committed are not part of it. A kept draft is dropped after 24 hours.
 - **Real runs use the branch, not the draft**: save your draft before launching a real run.

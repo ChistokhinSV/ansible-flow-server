@@ -5,7 +5,7 @@
 // Tools:
 //   - the designer's flow tools that read (flow_list, flow_describe, flow_validate,
 //     flow_reference) on the server's projects (flowIO.ts);
-//   - the server's: projects, launch configurations, check and launch, runs (status, output, stop,
+//   - the server's: projects, operations, check and launch, runs (status, output, stop,
 //     list, run again: all hosts or the ones that did not go well, AFS-240), approvals (list; decide only with a token that allows it), step-by-step runs
 //     (run_launch's step; run_step only with a token that allows run control, AFS-177), and the
 //     inbox: what needs the token's owner now (AFS-276), and a flow's scenario checks (AFS-45:
@@ -36,7 +36,7 @@ const MAX_TEXT = 40_000;
 
 const INSTRUCTIONS = `Tools of an Ansible Flow Server: the flows of its projects (read-only) and their runs.
 Flows are named <workspace>/<project>/<file> (flow_list); read one with flow_describe. Flows change in git, not here.
-A run is launched from a launch configuration (launch_config_list): run_check says what a launch would run (commit, inputs, hosts) or what is in the way; run_launch queues it. Follow it with run_status and run_output; run_stop stops it.
+A run is launched from an operation (operation_list): run_check says what a launch would run (commit, inputs, hosts) or what is in the way; run_launch queues it. Follow it with run_status and run_output; run_stop stops it.
 run_relaunch runs a run again: the same commit, inputs and credentials, all its hosts or only those that did not go well (hosts: "not-ok"), in check mode if asked; its approvals are asked again. run_status says how each host went.
 A run launched with step: true pauses before each step until someone says Step, Continue or Stop on its page; run_step says it for an agent, and run_inspect reads a paused debug run's variables and evaluates expressions there, only with a token made to allow run control and when the user has told you to.
 A run of a flow with approvals waits at each until a person decides (approval_list). Approvals stay with people: approval_decide works only with a token made to allow it, and only for someone allowed to decide.
@@ -61,9 +61,7 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
   additionalProperties: false,
 });
 const LAUNCH = {
-  config: str(
-    'The launch configuration: its id, or <workspace>/<project>/<name> as launch_config_list shows it',
-  ),
+  config: str('The operation: its id, or <workspace>/<project>/<name> as operation_list shows it'),
   mode: {
     type: 'string',
     enum: ['check', 'real'],
@@ -101,10 +99,10 @@ export const SERVER_TOOLS: ServerTool[] = [
     inputSchema: object({ workspace: str('The workspace: its key or id') }, ['workspace']),
   },
   {
-    name: 'launch_config_list',
-    title: 'List launch configurations',
+    name: 'operation_list',
+    title: 'List operations',
     description:
-      "A project's launch configurations: what each runs (flow, mode, inventory) and how its last run went",
+      "A project's operations: what each runs (flow, mode, inventory) and how its last run went",
     readOnly: true,
     inputSchema: object({ project: str('<workspace>/<project>, or the project id') }, ['project']),
   },
@@ -120,7 +118,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_launch',
     title: 'Launch a run',
     description:
-      "Queues a run of a launch configuration (operator on the flow). The run waits in the queue for a worker of the configuration's targets (its main target, then its fallbacks and the server's last resort, each after its condition held for its wait); the answer says where it may go, and run_status why it waits. A launch no worker of any target could ever take is refused. A real run changes devices: say what will run and get the user's go-ahead first (run_check)",
+      "Queues a run of an operation (operator on the flow). The run waits in the queue for a worker of the configuration's targets (its main target, then its fallbacks and the server's last resort, each after its condition held for its wait); the answer says where it may go, and run_status why it waits. A launch no worker of any target could ever take is refused. A real run changes devices: say what will run and get the user's go-ahead first (run_check)",
     readOnly: false,
     inputSchema: object(LAUNCH, ['config']),
   },
@@ -259,7 +257,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     inputSchema: object({
       project: str('<workspace>/<project>, or the project id'),
       config: str(
-        'Only runs of this launch configuration: its id, or <workspace>/<project>/<name> as launch_config_list shows it',
+        'Only runs of this operation: its id, or <workspace>/<project>/<name> as operation_list shows it',
       ),
       by: str('Only runs this person asked for: their login'),
       mine: { type: 'boolean', description: 'Only runs you asked for' },
@@ -531,7 +529,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
       return (r.json as { id: string; key: string }[] | undefined)?.find?.((p) => p.key === key)
         ?.id;
     };
-    /** A launch configuration named <workspace>/<project>/<name>, or its id. */
+    /** An operation named <workspace>/<project>/<name>, or its id. */
     const configId = async (name: string): Promise<string | undefined> => {
       const parts = name.split('/');
       if (parts.length < 3) return name;
@@ -606,7 +604,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           }),
         );
       },
-      launch_config_list: async ({ project }) => {
+      operation_list: async ({ project }) => {
         const id = await projectId(String(project));
         if (!id) return { text: `No project ${project}`, isError: true };
         const r = await get(`/api/v1/projects/${id}/operations`);
@@ -628,7 +626,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
       },
       run_check: async (input) => {
         const id = await configId(String(input.config));
-        if (!id) return { text: `No launch configuration ${input.config}`, isError: true };
+        if (!id) return { text: `No operation ${input.config}`, isError: true };
         const r = await api(
           authorization,
           'POST',
@@ -640,7 +638,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
       },
       run_launch: async (input) => {
         const id = await configId(String(input.config));
-        if (!id) return { text: `No launch configuration ${input.config}`, isError: true };
+        if (!id) return { text: `No operation ${input.config}`, isError: true };
         const r = await api(
           authorization,
           'POST',
@@ -824,7 +822,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         }
         if (config) {
           const id = await configId(String(config));
-          if (!id) return { text: `No launch configuration ${config}`, isError: true };
+          if (!id) return { text: `No operation ${config}`, isError: true };
           query.set('config', id);
         }
         // "mine" is the token's owner; with a login beside it, the login is asked for.

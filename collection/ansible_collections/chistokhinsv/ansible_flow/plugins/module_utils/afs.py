@@ -251,7 +251,7 @@ class AFSClient(object):
     def need_launch_config(self, project_id, name_or_id, where=""):
         found = self.launch_config(project_id, name_or_id)
         if not found:
-            raise AFSError("There is no launch configuration %s%s" % (name_or_id, where), status=404,
+            raise AFSError("There is no operation %s%s" % (name_or_id, where), status=404,
                            error="not_found")
         return found
 
@@ -276,15 +276,15 @@ class AFSClient(object):
                        error="not_found")
 
     def resolve_config(self, launch_config, workspace=None, project=None):
-        """A launch configuration by id, or by name in a project of a workspace."""
+        """An operation by id, or by name in a project of a workspace."""
         if workspace and project:
             proj = self.need_project(workspace, project)
             return self.need_launch_config(proj["id"], launch_config, " in %s/%s" % (workspace, project))
         if workspace or project:
-            raise AFSError("Name both workspace and project to find a launch configuration by name")
+            raise AFSError("Name both workspace and project to find an operation by name")
         found = self.get("/operations/%s" % seg(launch_config), missing_ok=True)
         if not found:
-            raise AFSError("There is no launch configuration with id %s: to find one by name, give workspace "
+            raise AFSError("There is no operation with id %s: to find one by name, give workspace "
                            "and project too" % launch_config, status=404, error="not_found")
         return found
 

@@ -6,7 +6,7 @@
 //                                    the risks of a host limit, the flow's approvals
 //   POST /api/v1/runs/:id/relaunch   {hosts?, includeHandled?, mode?, step?, commit?}: the new run
 //
-// A run again goes through the launch's checks: its launch configuration as it is now (the
+// A run again goes through the launch's checks: its operation as it is now (the
 // credentials it gives its operators now, its flow, its environment), rw for another branch or
 // commit than the configuration names or for a dev run, and its inputs read again as the flow's
 // types. Approvals are asked again: a run's approvals are its own. `{}` is 1.1's Run again.
@@ -249,8 +249,8 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     if (!config || config.flowFile !== run.flow.file)
       return none(
         config
-          ? `The launch configuration ${config.name} runs ${config.flowFile} now: launch it from there`
-          : `The launch configuration of run #${run.number} is gone: launch the flow from one of its configurations`,
+          ? `The operation ${config.name} runs ${config.flowFile} now: launch it from there`
+          : `The operation of run #${run.number} is gone: launch the flow from one of its configurations`,
       );
     const row = await deps.db
       .selectFrom('run')
@@ -268,7 +268,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const again = runs && !(run.step?.debug && debugWhy);
     const debug = runs && !debugWhy;
     const why = !runs
-      ? `Run #${run.number} ran ${dev ? 'unpushed work (a dev run)' : 'another branch or commit than its launch configuration names'}: people who may change this flow run it again`
+      ? `Run #${run.number} ran ${dev ? 'unpushed work (a dev run)' : 'another branch or commit than its operation names'}: people who may change this flow run it again`
       : !again
         ? `Run #${run.number} is a debug run: running it again debugs it again, which needs rw on ${run.flow.file} (or operator, where the workspace lets operators debug)`
         : undefined;
@@ -289,12 +289,12 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     if (!config)
       return refuse(
         422,
-        `The launch configuration of run #${old.number} is gone: launch the flow from one of its configurations`,
+        `The operation of run #${old.number} is gone: launch the flow from one of its configurations`,
       );
     if (config.flowFile !== old.flow.file)
       return refuse(
         422,
-        `The launch configuration ${config.name} runs ${config.flowFile} now: launch it from there`,
+        `The operation ${config.name} runs ${config.flowFile} now: launch it from there`,
       );
     const project = await getProject(deps.db, old.project);
     if (!project) return refuse(422, 'The project is gone');
@@ -335,7 +335,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     if (needsRw && !rw)
       return refuse(
         403,
-        `Run #${old.number} ran ${dev ? 'unpushed work (a dev run)' : 'another branch or commit than its launch configuration names'}: running it again needs rw on ${old.flow.file}`,
+        `Run #${old.number} ran ${dev ? 'unpushed work (a dev run)' : 'another branch or commit than its operation names'}: running it again needs rw on ${old.flow.file}`,
       );
 
     // AFS-214: the step-by-step part: as the run was asked (absent), none (null), or new.

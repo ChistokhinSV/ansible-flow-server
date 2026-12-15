@@ -527,8 +527,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     // operator on its flow: checked before.
     if (!signedIn(request, reply)) return reply;
     const config = await configs.get(request.params.id);
-    if (!config)
-      return reply.code(404).send({ error: 'not_found', message: 'No such launch configuration' });
+    if (!config) return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
     const [action, place, access] = await Promise.all([
       getAction(db, config.id),
       placeOf(db, config.id),
@@ -972,12 +971,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     );
   }
 
-  // --- an action's settings and grants, on its launch configuration
+  // --- an action's settings and grants, on its operation
 
   const configPlace = async (reply: FastifyReply, id: string) => {
     const place = await placeOf(db, id);
-    if (!place)
-      reply.code(404).send({ error: 'not_found', message: 'No such launch configuration' });
+    if (!place) reply.code(404).send({ error: 'not_found', message: 'No such operation' });
     return place;
   };
 
@@ -1020,9 +1018,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       if (!me) return reply;
       const config = await configs.get(request.params.id);
       if (!config)
-        return reply
-          .code(404)
-          .send({ error: 'not_found', message: 'No such launch configuration' });
+        return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
       const prepared = await prepareLaunch(deps, { ...config, mode: request.body.mode }, {}, false);
       if (!prepared.form)
         throw new ActionError(

@@ -1,5 +1,5 @@
 // AFS-46 (ADR-0040 §3): import AWX or AAP job and workflow templates into a project: flows on a
-// new branch (one commit), a launch configuration per template (Check mode, on that branch) and
+// new branch (one commit), an operation per template (Check mode, on that branch) and
 // its schedules, turned off. AWX is read once, for the preview; the import uses the kept preview
 // with the person's mapping of AWX's inventories and credentials. No secret is copied: AWX gives
 // none, secret-looking extra variables are left out and named, and credentials are mapped to the
@@ -299,7 +299,7 @@ const words = (s: string) =>
 /**
  * AWX's inventory to a file of the repository: one whose name or folder matches AWX's name
  * ("Lab firewalls" and inventories/lab-firewalls.yml), else ansible.cfg's, else the only one,
- * else the one the project's launch configurations all use, else none to pick. AFS-308: `paths`
+ * else the one the project's operations all use, else none to pick. AFS-308: `paths`
  * holds every inventory the repository has (also lab.ini at the root), so "the only inventory"
  * is said only when it is.
  */
@@ -323,7 +323,7 @@ export function inventoryFor(
   if (paths.length === 1) return { suggested: paths[0] as string, why: 'the only inventory' };
   const usedHere = [...new Set(used)].filter((u) => paths.includes(u));
   if (usedHere.length === 1)
-    return { suggested: usedHere[0] as string, why: 'the launch configurations use it' };
+    return { suggested: usedHere[0] as string, why: 'the operations use it' };
   return { why: paths.length ? 'pick one' : 'the repository has no inventory' };
 }
 
@@ -419,13 +419,13 @@ export interface PreviewInput {
   earlier: Map<string, string>;
   /** When the preview must answer by (ms since the epoch): the rest are "not read". */
   until: number;
-  /** AFS-308: the inventories the project's launch configurations run with. */
+  /** AFS-308: the inventories the project's operations run with. */
   used?: readonly string[];
-  /** AFS-313: the project's launch configuration names, so the preview names what Import makes. */
+  /** AFS-313: the project's operation names, so the preview names what Import makes. */
   configNames?: readonly string[];
 }
 
-/** `base`, or `base 2`, `base 3` … : the first launch configuration name that is free. */
+/** `base`, or `base 2`, `base 3` … : the first operation name that is free. */
 export function nextConfigName(base: string, taken: ReadonlySet<string>): string {
   let name = base;
   for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;

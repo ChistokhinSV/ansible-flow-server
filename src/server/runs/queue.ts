@@ -85,7 +85,7 @@ export interface Run {
   /** Counts the project's runs: 1, 2, 3… */
   number: number;
   project: string;
-  /** The launch configuration it came from, as it was named then. */
+  /** The operation it came from, as it was named then. */
   config?: { id: string; name: string };
   commit: string;
   /** The branch the commit was the newest of, when that is how it was found. */
@@ -143,7 +143,7 @@ export interface Run {
   skippedTargets?: string[];
   /**
    * AFS-163, AFS-170: the run's image was the server's default as it started (recorded then). Runs
-   * from before that was recorded are judged by their launch configuration as it is now
+   * from before that was recorded are judged by their operation as it is now
    * (runs/routes.ts).
    */
   serverDefault?: true;
@@ -311,7 +311,7 @@ export interface RunFilter {
    * run queued or running and not paused (Home's "still go").
    */
   state?: RunState | 'rejected' | 'paused' | 'going' | 'out-of-contact';
-  /** Runs of this launch configuration (its id). */
+  /** Runs of this operation (its id). */
   config?: string;
   /** Runs this person asked for (their login). */
   by?: string;
@@ -392,7 +392,7 @@ export interface QueuedRun {
   waitingSince: string;
 }
 
-/** AFS-330: a worker a launch configuration of a workspace may name, as its form shows it. */
+/** AFS-330: a worker an operation of a workspace may name, as its form shows it. */
 export interface TargetWorker {
   id: string;
   name: string;
@@ -811,7 +811,7 @@ export class RunQueue {
   }
 
   /**
-   * AFS-338 (ADR-0041 §2): the launch configurations that name a worker among their targets, and
+   * AFS-338 (ADR-0041 §2): the operations that name a worker among their targets, and
    * whether it is their only place (no other target, the last resort included): revoking or
    * draining it leaves their runs nowhere to go, which its page says first.
    */
@@ -2501,7 +2501,7 @@ export class RunQueue {
 
   /**
    * AFS-330: the workers that may run a workspace's jobs and the tags they have, with the server's
-   * default tags and last resort: what a launch configuration's targets are chosen from.
+   * default tags and last resort: what an operation's targets are chosen from.
    */
   async workerTargets(workspace: string, now = new Date()): Promise<WorkerTargets> {
     const workers = (await this.workersNow(this.db, now)).filter(
@@ -2729,7 +2729,7 @@ export class RunQueue {
 }
 
 /**
- * The newest run of each launch configuration of a project (`by: 'config'`, keyed by the
+ * The newest run of each operation of a project (`by: 'config'`, keyed by the
  * configuration's id) or of each of its flows (`by: 'flow'`, keyed by the flow's file), among
  * the runs of flows `maySee` allows. One question for the whole project, not one per row.
  */
@@ -2738,7 +2738,7 @@ export async function lastRuns(
   project: string,
   by: 'config' | 'flow',
   maySee: (flowFile: string) => boolean,
-  /** Only this launch configuration (with `by: 'config'`). */
+  /** Only this operation (with `by: 'config'`). */
   config?: string,
 ): Promise<Map<string, LastRun>> {
   // A project's runs are numbered as they are made: the highest number is the newest. A

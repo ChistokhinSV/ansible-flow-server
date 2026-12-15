@@ -1,5 +1,5 @@
 // A flow's page (AFS-85) with the server played by the test: over the canvas, one line that leads
-// to the flow's launch configurations and its newest runs; who has rw and no configuration yet is
+// to the flow's operations and its newest runs; who has rw and no configuration yet is
 // offered to add one for this flow.
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -81,7 +81,7 @@ const show = () =>
 const line = () => document.querySelector('.flow-line') as HTMLElement;
 
 describe("a flow's page", () => {
-  it('leads to the launch configurations of this flow and to its newest runs', async () => {
+  it('leads to the operations of this flow and to its newest runs', async () => {
     routes = {
       ...common('ro'),
       'GET /projects/p1/operations': () => ({
@@ -100,7 +100,7 @@ describe("a flow's page", () => {
       '/w/net/core/launch/c3',
     );
     expect(screen.queryByRole('link', { name: /Other flow/ })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Add a launch configuration' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Add an operation' })).toBeNull();
     await screen.findByRole('link', { name: '#12 running' });
     expect(
       within(line())
@@ -143,7 +143,7 @@ describe("a flow's page", () => {
       [RUNS]: () => ({ body: [] }),
     };
     show();
-    const add = await screen.findByRole('link', { name: 'Add a launch configuration' });
+    const add = await screen.findByRole('link', { name: 'Add an operation' });
     expect(add.getAttribute('href')).toBe('/w/net/core/launch/new?flow=flows%2Fupgrade.flow.yaml');
     expect(line().textContent).not.toContain('Latest runs');
   });
@@ -155,8 +155,8 @@ describe("a flow's page", () => {
       [RUNS]: () => ({ body: [] }),
     };
     show();
-    expect(await screen.findByText('No launch configuration')).toBeTruthy();
-    expect(screen.queryByRole('link', { name: 'Add a launch configuration' })).toBeNull();
+    expect(await screen.findByText('No operation')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Add an operation' })).toBeNull();
   });
 
   it('opens a flow just made for editing, even when its list comes after the access (AFS-160)', async () => {

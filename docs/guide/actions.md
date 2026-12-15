@@ -2,17 +2,17 @@
 
 [The guide](README.md)
 
-An **action** is a launch configuration with a **launch form**: a simple self-service form for
+An **action** is an operation with a **launch form**: a simple self-service form for
 people who need to run an approved task without reading flows, Git commits or inventories — such
 as a service desk resetting a port or an on-call manager restarting an edge switch. A launch is
-set up in one place: the launch configuration, with the launch form as one section of its
+set up in one place: the operation, with the launch form as one section of its
 settings.
 
 ![An action form on a phone](images/action-form.png)
 
-## Turn a launch configuration into an action
+## Turn an operation into an action
 
-With `rw` on the workspace (or as an administrator), open a launch configuration's **Settings**
+With `rw` on the workspace (or as an administrator), open an operation's **Settings**
 and, under **Launch form**, click **Make it an action** (the action's ID is its launch
 configuration's ID; the address `/operations/<id>/edit` opens that section). The same fields are what
 the configuration's **Launch** tab shows first: see [Launching a run](runs.md#launching-a-run).
@@ -28,7 +28,7 @@ the configuration's **Launch** tab shows first: see [Launching a run](runs.md#la
     configuration's start value never fills them in.
 - **Values** (under Launch form, once it is an action): every input of the flow in one list. What the
   action asks is shown as runners see it (label, help, choices, group, how many hosts). What it
-  does not ask runs with the launch configuration's start values, and you change them right here,
+  does not ask runs with the operation's start values, and you change them right here,
   with the same fields as the launch form, then **Save values** (or **Discard**). They are the
   configuration's start values: a launch from its Launch tab starts with them too. An asked
   input shows its choices on a line of their own and the configuration's start value the form
@@ -38,7 +38,7 @@ the configuration's **Launch** tab shows first: see [Launching a run](runs.md#la
   press of Run never reaches a whole group by itself). Changing them
   needs `rw` on the flow; otherwise the list is read-only. A secret input is never a start
   value: the list says so. Store it on the configuration's launch form
-  ([Store this value](runs.md#launch-configurations)) or give it with a [credential](credentials.md). The audit log names
+  ([Store this value](runs.md#operations)) or give it with a [credential](credentials.md). The audit log names
   the inputs changed, never their values.
 - **Mode and confirmation**: fix whether the action runs as **Check** or **Real**, and whether
   **Run** asks to confirm first. Actions never run step by step. In a real run,

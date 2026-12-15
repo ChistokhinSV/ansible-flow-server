@@ -375,7 +375,7 @@ export interface RunsFilter {
   workspace?: string;
   project?: string;
   flow?: string;
-  /** A launch configuration's id: its runs. */
+  /** An operation's id: its runs. */
   config?: string;
   /** A login: the runs that person asked for. */
   by?: string;
@@ -551,7 +551,7 @@ export const api = {
       base?: string;
       message?: string;
       changes: FileChange[];
-      /** AFS-210: launch configurations of a moved flow run it from its new file. */
+      /** AFS-210: operations of a moved flow run it from its new file. */
       repoint?: boolean;
     },
   ) =>
@@ -796,7 +796,7 @@ export const api = {
 
   credentials: (workspace: string) =>
     call<Credential[]>('GET', `/workspaces/${encodeURIComponent(workspace)}/credentials`),
-  /** AFS-97: whom a launch configuration can tell (rw on the workspace). */
+  /** AFS-97: whom an operation can tell (rw on the workspace). */
   recipients: (workspace: string) =>
     call<{ name: string; kind: 'user' | 'group'; label?: string }[]>(
       'GET',
@@ -910,7 +910,7 @@ export const api = {
       name,
     }),
 
-  // Schedules of a launch configuration (AFS-34).
+  // Schedules of an operation (AFS-34).
   schedules: (config: string) =>
     call<Schedule[]>('GET', `/operations/${encodeURIComponent(config)}/schedules`),
   addSchedule: (config: string, input: ScheduleInput) =>
@@ -1069,7 +1069,7 @@ export const api = {
   /** AFS-179: operators of the workspace may start debug runs. */
   setOperatorsDebug: (workspace: string, operatorsDebug: boolean) =>
     call<Workspace>('PATCH', `/workspaces/${encodeURIComponent(workspace)}`, { operatorsDebug }),
-  /** AFS-45: new launch configurations start with "Real runs need passing scenarios". */
+  /** AFS-45: new operations start with "Real runs need passing scenarios". */
   setRequireScenarios: (workspace: string, requireScenarios: boolean) =>
     call<Workspace>('PATCH', `/workspaces/${encodeURIComponent(workspace)}`, { requireScenarios }),
   projectAccess: (id: string) => call<ProjectAccess>('GET', `/projects/${id}/access`),

@@ -76,7 +76,7 @@ export const ACTIONS: Record<string, Action> = {
 
   // AFS-46: an AWX import: the route records it (the project, the branch, the commit, the counts).
   'POST /api/v1/awx-imports/:id/import': { action: 'project.awx-import', id: 'none', self: true },
-  // AFS-217: a playbook to a flow, a launch configuration and a check run, in one press.
+  // AFS-217: a playbook to a flow, an operation and a check run, in one press.
   'POST /api/v1/projects/:id/first-check': { action: 'project.first-check', id: at() },
   'POST /api/v1/drafts/:id/save': { action: 'draft.save', id: at() },
   // AFS-403: the draft kept as a commit for a check run: nothing saved, but a commit is made.
@@ -521,7 +521,7 @@ async function grantsOf(
 
 /** AFS-206: an action grant that ends with what it was given on or to, in words. */
 interface EndedActionGrant {
-  /** The action's id: its launch configuration's. */
+  /** The action's id: its operation's. */
   config: string;
   title: string;
   /** Who could run it: a person by their name, a group as "group x". */
@@ -581,7 +581,7 @@ async function actionGrantsOf(
 const ENDED_WHY: Record<string, string> = {
   'user.delete': 'the person was deleted',
   'group.delete': 'the group was deleted',
-  'launch-config.delete': 'the launch configuration was deleted',
+  'launch-config.delete': 'the operation was deleted',
   'action.remove': 'the action was removed',
 };
 
@@ -642,7 +642,7 @@ declare module 'fastify' {
     auditGrants?: { id: string; name: string; workspace: string }[];
     /** AFS-206: the action grants that end with a person, a group or an action. */
     auditActionGrants?: EndedActionGrant[];
-    /** AFS-206: the action a deleted launch configuration was (its title). */
+    /** AFS-206: the action a deleted operation was (its title). */
     auditAction?: { config: string; title: string };
   }
 }

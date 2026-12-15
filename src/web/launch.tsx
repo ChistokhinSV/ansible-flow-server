@@ -1,4 +1,4 @@
-// Launch configurations on the pages: a project's list of them, one with its launch form, and
+// Operations on the pages: a project's list of them, one with its launch form, and
 // the form that adds or changes one. A launch is asked about first ("what would run": the
 // commit, the inputs as the flow reads them, the hosts), then started; what stands in the way is
 // shown at the field it is about.
@@ -176,7 +176,7 @@ export function fillFrom(
 const IMAGE_BY_NAME = ':image';
 
 /**
- * A project's launch configurations, on its page. Each row says how the configuration's newest
+ * A project's operations, on its page. Each row says how the configuration's newest
  * run went: the server says which that is (`lastRun`), among the runs this person may see.
  */
 export function LaunchConfigsSection({
@@ -200,11 +200,11 @@ export function LaunchConfigsSection({
   return (
     <section className="panel" aria-labelledby="launch-configs">
       <div className="panel-head">
-        <h2 id="launch-configs">Launch configurations</h2>
+        <h2 id="launch-configs">Operations</h2>
         {/* AFS-192: a project with no commit has no flow to launch yet. */}
         {mayAdd && project.commit && (
           <Link to={`${base(workspace, project.key)}/launch/new`} className="button">
-            Add a launch configuration
+            Add an operation
           </Link>
         )}
       </div>
@@ -283,7 +283,7 @@ export function LaunchConfigsSection({
 }
 
 /**
- * AFS-152: a launch configuration not there, or not shared (the server answers both the same
+ * AFS-152: an operation not there, or not shared (the server answers both the same
  * way), in a project the person can open.
  */
 function MissingConfig({
@@ -297,15 +297,15 @@ function MissingConfig({
 }) {
   return (
     <>
-      <Crumbs workspace={workspace} project={project.key} last="Launch configuration" />
+      <Crumbs workspace={workspace} project={project.key} last="Operation" />
       <Missing
         what={
           <>
-            The launch configuration <code>{id}</code> in {project.name}
+            The operation <code>{id}</code> in {project.name}
           </>
         }
         back={{ to: base(workspace, project.key), label: `Back to ${project.name}` }}
-        help="runs.md#launch-configurations"
+        help="runs.md#operations"
       />
     </>
   );
@@ -498,9 +498,9 @@ function InputField({
       : '',
     field.secret
       ? field.stored
-        ? 'Secret: a value is stored with this launch configuration, so launches, schedules and actions need not give it. What you type here is for this run only.'
+        ? 'Secret: a value is stored with this operation, so launches, schedules and actions need not give it. What you type here is for this run only.'
         : onForget
-          ? 'Secret: typed hidden. Store this value keeps it with the launch configuration, never to be shown again.'
+          ? 'Secret: typed hidden. Store this value keeps it with the operation, never to be shown again.'
           : 'Secret: typed hidden, never kept.'
       : '',
   ]
@@ -1122,7 +1122,7 @@ async function deleteQuestion(config: LaunchConfig): Promise<string> {
     api.configAction(config.id).catch(() => undefined),
     api.runs({ config: config.id, limit: 20 }).catch(() => []),
   ]);
-  const parts = [`Delete the launch configuration "${config.name}"?`];
+  const parts = [`Delete the operation "${config.name}"?`];
   if (info?.action) {
     const who = (info.grants ?? []).map((g) =>
       g.principal.type === 'group' ? `group ${g.principal.name}` : g.principal.name,
@@ -1169,7 +1169,7 @@ function DeleteConfig({ config, to }: { config: LaunchConfig; to: string }) {
   };
   return (
     <section className="panel danger-zone" aria-labelledby="delete-config">
-      <h2 id="delete-config">Delete the launch configuration</h2>
+      <h2 id="delete-config">Delete the operation</h2>
       <p className="muted">Its runs stay.</p>
       {error && (
         <p className="notice error" role="alert">
@@ -1178,7 +1178,7 @@ function DeleteConfig({ config, to }: { config: LaunchConfig; to: string }) {
       )}
       <div className="actions">
         <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>
-          Delete this launch configuration
+          Delete this operation
         </button>
       </div>
     </section>
@@ -1186,7 +1186,7 @@ function DeleteConfig({ config, to }: { config: LaunchConfig; to: string }) {
 }
 
 /**
- * One launch configuration, in tabs: the form that launches it, its runs, its schedules and its
+ * One operation, in tabs: the form that launches it, its runs, its schedules and its
  * settings. What is typed into the launch form stays while the other tabs are looked at.
  */
 export function LaunchConfigPage({
@@ -1491,8 +1491,8 @@ export function LaunchConfigPage({
   if (!c || !project.data)
     return (
       <>
-        <Crumbs workspace={workspace} project={key} last="Launch configuration" />
-        <PageHead title="Launch configuration" />
+        <Crumbs workspace={workspace} project={key} last="Operation" />
+        <PageHead title="Operation" />
         <Loading state={config.error ? config : project} />
       </>
     );
@@ -1804,7 +1804,7 @@ export function LaunchConfigPage({
   return (
     <>
       <Crumbs workspace={workspace} project={key} last={c.name} />
-      <PageHead help="runs.md#launch-configurations" title={c.name} lead={c.description} />
+      <PageHead help="runs.md#operations" title={c.name} lead={c.description} />
       {/* Shown on Runs/Schedules (or before WillRun is ready), where neither WillRun nor Settings is open. */}
       {(tab === 'runs' || tab === 'schedules' || (!tab && !form.data)) && (
         <p className="statusline">
@@ -1854,7 +1854,7 @@ export function LaunchConfigPage({
         </p>
       )}
       <Tabs
-        label="Launch configuration"
+        label="Operation"
         base={here}
         tabs={[
           { key: '', label: 'Launch' },
@@ -2459,7 +2459,7 @@ export function inventoryGuess(
 }
 
 /**
- * The fields of a launch configuration: adding one to a project, or changing `existing`. Who shows
+ * The fields of an operation: adding one to a project, or changing `existing`. Who shows
  * it says where to go once it is saved.
  */
 function ConfigForm({
@@ -2704,7 +2704,7 @@ function ConfigForm({
           {project.sync.state === 'error'
             ? `The project's source cannot be read, so there is no flow to choose: ${project.sync.error ?? ''}`
             : project.commit
-              ? 'The project has no flow yet: a launch configuration runs a flow (a file named *.flow.yaml).'
+              ? 'The project has no flow yet: an operation runs a flow (a file named *.flow.yaml).'
               : 'The project has no commit yet, so no flow to run.'}
         </p>
         <p>
@@ -3078,7 +3078,7 @@ const FIELD_WORDS: Record<string, string> = {
 };
 
 /**
- * Adds a launch configuration to a project, on a page of its own. With an `id` it changes that
+ * Adds an operation to a project, on a page of its own. With an `id` it changes that
  * one: the same form as the Settings tab of the configuration's page.
  */
 export function LaunchConfigEdit({
@@ -3094,9 +3094,7 @@ export function LaunchConfigEdit({
   const existing = useLoad(async () => (id ? api.launchConfig(id) : undefined), [id]);
   const access = useProjectAccess(project.data?.id);
   const fromCanvas = canvasFlow();
-  const title = id
-    ? `Change ${existing.data?.name ?? 'launch configuration'}`
-    : 'Add a launch configuration';
+  const title = id ? `Change ${existing.data?.name ?? 'operation'}` : 'Add an operation';
 
   if (!project.loading && !project.data)
     return <MissingProject workspace={workspace} project={key} error={project.error} />;
@@ -3126,16 +3124,16 @@ export function LaunchConfigEdit({
     return (
       <>
         <Crumbs workspace={workspace} project={key} last={title} />
-        <PageHead help="runs.md#launch-configurations" title={title} />
+        <PageHead help="runs.md#operations" title={title} />
         <section className="panel">
           <p className="notice" role="status">
             {existing.data
-              ? 'Changing this launch configuration needs read and write on its flow.'
-              : "Adding a launch configuration needs read and write on the flow it runs, and you have read and write on none of this project's flows."}
+              ? 'Changing this operation needs read and write on its flow.'
+              : "Adding an operation needs read and write on the flow it runs, and you have read and write on none of this project's flows."}
           </p>
           <p>
             <Link to={id ? launchAddress(workspace, key, id) : base(workspace, key)}>
-              {id ? 'Back to the launch configuration' : 'Back to the project'}
+              {id ? 'Back to the operation' : 'Back to the project'}
             </Link>
           </p>
         </section>
@@ -3147,10 +3145,10 @@ export function LaunchConfigEdit({
       <Crumbs
         workspace={workspace}
         project={key}
-        last={id ? 'Change' : 'Add a launch configuration'}
+        last={id ? 'Change' : 'Add an operation'}
         {...(id && existing.data ? { config: { id, name: existing.data.name } } : {})}
       />
-      <PageHead help="runs.md#launch-configurations" title={title} />
+      <PageHead help="runs.md#operations" title={title} />
       <section className="panel">
         <ConfigForm
           key={id ?? 'new'}

@@ -825,7 +825,7 @@ export function ActionFormView({
         {f.configPage && (
           <>
             {' '}
-            <Link to={f.configPage}>Its launch configuration</Link>
+            <Link to={f.configPage}>Its operation</Link>
           </>
         )}
         {f.editPage && (
@@ -995,7 +995,7 @@ export function ActionRunPage({ run }: { run: string }) {
   );
 }
 
-// --- on the action's own page (AFS-201; it was on its launch configuration's Settings tab)
+// --- on the action's own page (AFS-201; it was on its operation's Settings tab)
 
 interface FlowInput {
   name: string;
@@ -1330,8 +1330,7 @@ export function ConfigActionSection({
             <fieldset className="choices">
               <legend>What it asks</legend>
               <p className="muted small">
-                Unchecked inputs keep the launch configuration's values; secret inputs are never
-                asked.
+                Unchecked inputs keep the operation's values; secret inputs are never asked.
               </p>
               {inputs.filter((i) => !i.secret).length === 0 && (
                 <p className="muted">The flow takes no inputs.</p>
@@ -1542,7 +1541,7 @@ export function ConfigActionSection({
                   onClick={async () => {
                     if (
                       !(await ask(
-                        `Stop "${action.title}" being an action? Its runners lose it, and who may run it is forgotten. The launch configuration stays.`,
+                        `Stop "${action.title}" being an action? Its runners lose it, and who may run it is forgotten. The operation stays.`,
                         { yes: 'Stop being an action', danger: true },
                       ))
                     )
@@ -1826,8 +1825,8 @@ export function WorkspaceActions({ workspace }: { workspace: string }) {
     <>
       <h3>Actions</h3>
       <p className="muted small">
-        Who may run an action is set in its launch configuration's Settings, under Launch form; flow
-        operators and administrators can run every action.
+        Who may run an action is set in its operation's Settings, under Launch form; flow operators
+        and administrators can run every action.
       </p>
       <Loading state={actions} />
       {actions.data?.length === 0 && <p className="muted">No action in this workspace yet.</p>}

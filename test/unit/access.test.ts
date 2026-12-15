@@ -563,7 +563,7 @@ for (const [name, config] of databases) {
       expect(await status('nina', 'GET', '/api/v1/workspaces/net')).toBe(404);
     });
 
-    it('whom a launch configuration can tell: names for rw on the workspace, no addresses (AFS-97)', async () => {
+    it('whom an operation can tell: names for rw on the workspace, no addresses (AFS-97)', async () => {
       const got = await app.inject({
         method: 'GET',
         url: '/api/v1/workspaces/net/recipients',
@@ -692,7 +692,7 @@ for (const [name, config] of databases) {
         expect((await get(net, `/api/v1/projects/${toys.id}/operations`)).status).toBe(403);
       });
 
-      it('launch configurations and flows say their newest run, as far as the person may see it', async () => {
+      it('operations and flows say their newest run, as far as the person may see it', async () => {
         const configs = async (who: Person) =>
           Object.fromEntries(
             (await get(who, `/api/v1/projects/${core.id}/operations`)).body.map(

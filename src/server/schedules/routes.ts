@@ -1,4 +1,4 @@
-// Schedules over HTTP (AFS-34), under the launch configuration they run:
+// Schedules over HTTP (AFS-34), under the operation they run:
 //   GET    /api/v1/operations/:id/schedules              ro on the flow
 //   POST   /api/v1/operations/:id/schedules              rw on the flow; the caller owns it
 //   PATCH  /api/v1/operations/:id/schedules/:schedule    rw; a new owner: administrators only,
@@ -58,7 +58,7 @@ export function registerSchedules(
       }
     };
   type P = { Params: { id: string; schedule?: string } };
-  const NO_CONFIG = { error: 'not_found', message: 'No such launch configuration' };
+  const NO_CONFIG = { error: 'not_found', message: 'No such operation' };
   const NO_SCHEDULE = { error: 'not_found', message: 'No such schedule' };
 
   app.get<P>(

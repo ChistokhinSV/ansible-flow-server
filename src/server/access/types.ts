@@ -57,7 +57,7 @@ export interface Reach {
 
 /** AFS-206: an action a person may run through an action grant, by its title. */
 export interface ReachedAction {
-  /** The action's id: its launch configuration's. */
+  /** The action's id: its operation's. */
   config: string;
   title: string;
   /** The project's key, for the address of the configuration's Settings. */

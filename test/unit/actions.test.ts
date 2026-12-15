@@ -1,4 +1,4 @@
-// AFS-175: actions (ADR-0036). A launch configuration marked as an action, a person whose only
+// AFS-175: actions (ADR-0036). An operation marked as an action, a person whose only
 // access is that action, an operator, a group's grant, approvals that still apply, inputs that are
 // not asked, and the audit log. On both databases (PostgreSQL when AFS_TEST_POSTGRES_URL is set).
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -942,11 +942,11 @@ for (const [name, config] of databases) {
         object_name: 'Gated change',
       });
       expect(detail('action.remove')).toMatchObject({
-        why: 'the launch configuration was deleted',
+        why: 'the operation was deleted',
       });
       expect(detail('action.grant-remove')).toEqual({
         who: 'mia',
-        why: 'the launch configuration was deleted',
+        why: 'the operation was deleted',
       });
     });
 

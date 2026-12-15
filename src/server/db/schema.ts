@@ -218,7 +218,7 @@ export interface WorkspaceTable {
   self_approve: Flag;
   /** AFS-179: operators may start debug runs (else rw on the flow). Default no. */
   operators_debug: Flag;
-  /** AFS-45: new launch configurations refuse real runs without passing scenarios. Default no. */
+  /** AFS-45: new operations refuse real runs without passing scenarios. Default no. */
   require_scenarios: Generated<Flag>;
   created_at: IsoTime;
   updated_at: IsoTime;
@@ -382,7 +382,7 @@ export interface LaunchConfigTable {
   form_updated_at: IsoTime | null;
 }
 
-/** A credential a launch configuration's runs get. */
+/** A credential an operation's runs get. */
 export interface LaunchConfigCredentialTable {
   config_id: string;
   credential_id: string;
@@ -390,7 +390,7 @@ export interface LaunchConfigCredentialTable {
   position: number;
 }
 
-/** AFS-400: a secret input a launch configuration's runs get: sealed, never read back. */
+/** AFS-400: a secret input an operation's runs get: sealed, never read back. */
 export interface LaunchConfigInputTable {
   config_id: string;
   /** The flow input's name. */
@@ -406,7 +406,7 @@ export interface RunTable {
   /** Counts the project's runs. */
   number: number;
   project_id: string;
-  /** The launch configuration it came from; kept as text, the configuration may go. */
+  /** The operation it came from; kept as text, the configuration may go. */
   config_id: string | null;
   config_name: string | null;
   commit_id: string;
@@ -683,7 +683,7 @@ export interface EnvironmentBuildTable {
   ended_at: string | null;
 }
 
-/** AFS-34: a launch configuration run on a cron, or once at a set time. */
+/** AFS-34: an operation run on a cron, or once at a set time. */
 export interface ScheduleTable {
   id: string;
   config_id: string;

@@ -87,7 +87,7 @@ Checks in Ansible go to the workers with all the tags of `AFS_SCENARIO_WORKER_TA
 They need no inventory, no credential and no access to devices: a small worker in a lab can take
 them all.
 
-The image a flow's scenarios run in is the one of the flow's newest launch configuration, else the
+The image a flow's scenarios run in is the one of the flow's newest operation, else the
 workspace's only [environment](environments.md) (also when that configuration names no image), else
 the server's default image.
 
@@ -97,7 +97,7 @@ project's first run is #1, also after checks.
 
 ## Real runs need passing scenarios
 
-A [launch configuration](launch-configurations.md) can say **Real runs need passing scenarios**
+A [operation](launch-configurations.md) can say **Real runs need passing scenarios**
 (`requireScenarios: true`). A real run of it is then refused unless the flow's scenarios at the
 commit that would run passed in Ansible. A flow with no scenarios file does not pass. Check runs are
 never held back.
@@ -110,9 +110,9 @@ never held back.
 - A schedule's fire is refused and recorded on the schedule, and its owner is told (the
   `schedule.refused` [notification](notifications.md)).
 
-The option is off by default. It is in a launch configuration's **Settings**, under the mode. A
-workspace can make it the default of its new launch configurations: an administrator ticks **New
-launch configurations start with "Real runs need passing scenarios"** on the workspace's **Access**
+The option is off by default. It is in an operation's **Settings**, under the mode. A
+workspace can make it the default of its new operations: an administrator ticks **New
+operations start with "Real runs need passing scenarios"** on the workspace's **Access**
 tab (`requireScenarios` on `PATCH /api/v1/workspaces/{id}`). Configurations already there keep their
 own choice.
 

@@ -1,4 +1,4 @@
-// AFS-337 (ADR-0041 §2): where runs go, in the pages. A launch configuration's targets editor (a
+// AFS-337 (ADR-0041 §2): where runs go, in the pages. An operation's targets editor (a
 // main target and up to four fallbacks, each a worker or a set of tags, a fallback's condition
 // and wait, No last resort), the words that say where its runs go, Runs › Queue (the queued runs
 // with their targets and why each waits; the workers' free slots for administrators), and the
@@ -445,7 +445,7 @@ const beforeName = (d: TargetDraft | undefined) =>
         : 'the tags before';
 
 /**
- * The targets of a launch configuration, as rows: the main one, the fallbacks (each with when it
+ * The targets of an operation, as rows: the main one, the fallbacks (each with when it
  * is used and for how long), and the server's last resort or none. The workers and tags offered
  * are those that may run the workspace (`choices`); without them (no rw on the workspace) a
  * worker is typed by name.

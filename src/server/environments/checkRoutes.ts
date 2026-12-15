@@ -102,9 +102,7 @@ export function registerFlowChecks(
       if (!signedIn(request, reply)) return reply;
       const config = await configs.get(request.params.id);
       if (!config)
-        return reply
-          .code(404)
-          .send({ error: 'not_found', message: 'No such launch configuration' });
+        return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
       const read = await needsOf(config, reply);
       if (!read) return reply;
       const envId = request.query.environment ?? config.environment;
@@ -158,9 +156,7 @@ export function registerFlowChecks(
       if (!me) return reply;
       const config = await configs.get(request.params.id);
       if (!config)
-        return reply
-          .code(404)
-          .send({ error: 'not_found', message: 'No such launch configuration' });
+        return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
       const read = await needsOf(config, reply);
       if (!read) return reply;
       // Environments are the workspace's: making one is rw on it, not only on the flow.

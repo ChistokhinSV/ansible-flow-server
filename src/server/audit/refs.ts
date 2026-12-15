@@ -1,7 +1,7 @@
 // AFS-106: what the ids of a page of the audit log name now: workspaces, projects, launch
 // configurations and runs that still exist, with their names and the page that shows them. An
 // entry keeps the name it had when it was written; this adds the link, and a name where the entry
-// has only an id (a launch configuration or project in its detail).
+// has only an id (an operation or project in its detail).
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import type { AuditEntry } from './store';

@@ -1,4 +1,4 @@
-// AFS-308: the name of a first check's launch configuration, worked out the same on the sheet and
+// AFS-308: the name of a first check's operation, worked out the same on the sheet and
 // on the server: the sheet said "Rollback (check)" while the server made "Rollback (check 2)".
 
 /** "<name> (check)", or "(check 2)", "(check 3)" … when that name is taken in the project. */

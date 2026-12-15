@@ -512,7 +512,7 @@ export const SCHEMAS = {
       latest: ref('EnvironmentBuild'),
       catalog: obj({ ansibleCore: str, collections: textMap }),
       usedByConfigs: listOf(
-        obj({ id: str, name: str, projectKey: str }, {}, 'A launch configuration that runs in it'),
+        obj({ id: str, name: str, projectKey: str }, {}, 'An operation that runs in it'),
       ),
       registry: {
         ...str,
@@ -531,8 +531,7 @@ export const SCHEMAS = {
       operatorsDebug: { ...bool, description: 'AFS-179: operators may start debug runs' },
       requireScenarios: {
         ...bool,
-        description:
-          'AFS-45: new launch configurations start with "Real runs need passing scenarios" on',
+        description: 'AFS-45: new operations start with "Real runs need passing scenarios" on',
       },
       description: str,
       level: {
@@ -983,7 +982,7 @@ export const SCHEMAS = {
           "AFS-45: a real launch is refused (409) unless the commit's scenarios passed in Ansible",
       },
     },
-    'A launch configuration: a flow of a project with what its runs start with',
+    'An operation: a flow of a project with what its runs start with',
   ),
   LaunchForm: obj(
     {
@@ -1052,7 +1051,7 @@ export const SCHEMAS = {
         },
       ),
     },
-    'A schedule of a launch configuration',
+    'A schedule of an operation',
   ),
   Action: obj(
     {
@@ -1080,7 +1079,7 @@ export const SCHEMAS = {
       },
       owner: obj({ login: str, name: str }),
     },
-    'An action: a launch configuration offered in plain words to the people who may run it',
+    'An action: an operation offered in plain words to the people who may run it',
   ),
   ActionCard: obj(
     {
@@ -1610,8 +1609,7 @@ export const ANSWERS = {
     {
       configs: {
         ...listOf(obj({ id: str, name: str, project: str, only: bool })),
-        description:
-          'Launch configurations that name it; `only`: it is their one place, last resort included',
+        description: 'Operations that name it; `only`: it is their one place, last resort included',
       },
     },
     'The runs a worker holds now, and the last ones it ended',
@@ -1920,7 +1918,7 @@ export const ANSWERS = {
         flowFile: str,
       }),
     },
-    "A launch configuration's action: none (null) or its settings, and for who may change it, who may run it",
+    "An operation's action: none (null) or its settings, and for who may change it, who may run it",
   ),
   workspaceAction: obj({
     config: str,
@@ -2061,7 +2059,7 @@ export const ANSWERS = {
     obj(
       { name: str, kind: of('group', 'user') },
       { label: str },
-      'Someone a launch configuration may tell: a login or a group name',
+      'Someone an operation may tell: a login or a group name',
     ),
   ),
   projectAccess: obj(

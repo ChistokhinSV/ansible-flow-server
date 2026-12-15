@@ -2,7 +2,7 @@
 // AFS_TEST_POSTGRES_URL is set), with the container engine and the collection server played by
 // the test: who may set one up; what a spec may hold (nothing that becomes a command); a build
 // settles `latest` and ranges into a lock, writes a Dockerfile shaped like afd-ee, tags the image
-// by its inputs and reads what it holds; a launch configuration in the environment gets the newest
+// by its inputs and reads what it holds; an operation in the environment gets the newest
 // good build's image; old images go; a registered image is pulled and read; a collection server
 // out of reach fails a build that needs it; the ansible-builder file; delete refused while in use.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -249,7 +249,7 @@ for (const [name, config] of databases) {
       expect((await call('omar', 'GET', '/workspaces/net/environments')).json()).toHaveLength(1);
     });
 
-    it('a launch configuration in it waits for a build, then gets the newest good image', async () => {
+    it('an operation in it waits for a build, then gets the newest good image', async () => {
       const env = (await call('omar', 'GET', '/workspaces/net/environments')).json()[0];
       // AFS-170: not picked while it has no image and no build going: refused at the field.
       const unbuilt = await call('rita', 'PATCH', `/operations/${configId}`, {
@@ -407,7 +407,7 @@ for (const [name, config] of databases) {
 
       const refused = await call('rita', 'DELETE', `/environments/${env.id}`);
       expect(refused.statusCode).toBe(409);
-      expect(refused.json().message).toMatch(/launch configuration runs in it/);
+      expect(refused.json().message).toMatch(/operation runs in it/);
       await configs.update(configId, { environment: null });
       const image = env.current;
       expect((await call('rita', 'DELETE', `/environments/${env.id}`)).statusCode).toBe(204);

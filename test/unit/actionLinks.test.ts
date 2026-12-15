@@ -432,7 +432,7 @@ describe('links to actions on SQLite', () => {
     });
     expect(String(netbox.got[0]?.body.comments)).toMatch(
       new RegExp(
-        `"Provision the load balancer" went well[\\s\\S]*https://afs.example.net/actions/runs/${run}`,
+        `"Provision the load balancer" went well[\\s\\S]*https://afs.example.net/operations/runs/${run}`,
       ),
     );
     // Told once, even if the end is told again.

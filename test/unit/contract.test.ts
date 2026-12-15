@@ -72,7 +72,7 @@ const databases: [string, Config['database'] | undefined][] = [
 
 describe('the contract', () => {
   it('is one this test reads, and meta says what it promises', () => {
-    // Version 2 (AFS-408): operations in place of launch configurations, and `$includes`.
+    // Version 2 (AFS-408): operations in place of operations, and `$includes`.
     expect(contract.version).toBe(2);
     const meta = serverMeta();
     expect(meta.designer.formats).toContain(meta.designer.format);

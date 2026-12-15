@@ -1,6 +1,6 @@
 // AFS-59: a project's branches from the server: listed with their newest commit and what is not
 // on the project's branch, made from a branch or a commit, deleted under the rules (never the
-// project's branch, not one a launch configuration runs, unmerged work only when asked again); for
+// project's branch, not one an operation runs, unmerged work only when asked again); for
 // a project with a source the change is made at the source first.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

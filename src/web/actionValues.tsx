@@ -1,8 +1,8 @@
 // AFS-201 (ADR-0040 §5): an action's Values on its own page: every flow input in one list. What
 // the action asks is said as its runners see it (label, help, choices, group); what it does not ask
-// runs with the launch configuration's start values, changed here in place with the launch form's
+// runs with the operation's start values, changed here in place with the launch form's
 // widgets and saved to the configuration (one set of values, two places to change it). A secret is
-// never kept in a launch configuration: it is said where it comes from instead.
+// never kept in an operation: it is said where it comes from instead.
 import { inputText } from '@ansible-flow/core/run/launch';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { atLeast, useProjectAccess } from './access';
@@ -32,7 +32,7 @@ function askedBadges(a: Action['asked'][number], type: string | undefined): stri
 }
 
 /**
- * AFS-309: an asked input's start value in the launch configuration, which the form starts with.
+ * AFS-309: an asked input's start value in the operation, which the form starts with.
  * One outside the choices is said, not hidden: the form starts with none picked. AFS-312: a host
  * list is the exception (AFS-207): its form starts with the action's own start hosts, else with
  * none, never with the configuration's value (often a whole group, run on with one press of Run).
@@ -53,7 +53,7 @@ function startLine(
           ? `The form starts with ${own.join(', ')} picked (the action's own start hosts, set under Settings).`
           : `The form starts with no host picked: who runs it picks.${
               a.name in startValues && inputText(startValues[a.name]).trim()
-                ? ` The launch configuration's start value (${inputText(startValues[a.name]).trim()}) is not used for a host list.`
+                ? ` The operation's start value (${inputText(startValues[a.name]).trim()}) is not used for a host list.`
                 : ''
             } To start with hosts picked, give them under Launch form.`}
       </div>
@@ -66,8 +66,8 @@ function startLine(
   return (
     <div className={outside ? 'warn-text' : 'muted'} data-start-value={a.name}>
       {outside
-        ? `The launch configuration's start value ${text} is not one of the choices: the form starts with none picked.`
-        : `The form starts with the launch configuration's start value: ${text}.`}
+        ? `The operation's start value ${text} is not one of the choices: the form starts with none picked.`
+        : `The form starts with the operation's start value: ${text}.`}
     </div>
   );
 }
@@ -138,7 +138,7 @@ export function ActionValues({
       await api.changeLaunchConfig(config, { inputs: next });
       setTyped({});
       holdUnsaved(self, false);
-      setSaved('Saved: the action and its launch configuration run with these values.');
+      setSaved('Saved: the action and its operation run with these values.');
       stored.reload();
       land(() => said.current);
     } catch (e) {
@@ -208,9 +208,8 @@ export function ActionValues({
     <section className="panel action-values" aria-labelledby={`${id}-values`}>
       <h2 id={`${id}-values`}>Values</h2>
       <p className="muted small">
-        These are the start values of the launch configuration{' '}
-        <Link to={configPage}>{configName}</Link>: a launch from its Launch tab starts with them
-        too.
+        These are the start values of the operation <Link to={configPage}>{configName}</Link>: a
+        launch from its Launch tab starts with them too.
       </p>
       {asked.length > 0 && (
         <>
@@ -249,7 +248,7 @@ export function ActionValues({
                 <dt>{i.name}</dt>
                 <dd>
                   {i.secret ? (
-                    <span className="muted">secret: never kept in a launch configuration</span>
+                    <span className="muted">secret: never kept in an operation</span>
                   ) : textOf(i) ? (
                     <code>{textOf(i)}</code>
                   ) : (
@@ -277,9 +276,9 @@ export function ActionValues({
                   {i.name} <span className="badge">secret</span>
                 </span>
                 <small className="muted">
-                  Never kept in a launch configuration as a start value: store it on the launch form
-                  of {configName}, or a credential of {configName} gives it, or the flow runs
-                  without it.
+                  Never kept in an operation as a start value: store it on the launch form of{' '}
+                  {configName}, or a credential of {configName} gives it, or the flow runs without
+                  it.
                 </small>
               </div>
             ) : (

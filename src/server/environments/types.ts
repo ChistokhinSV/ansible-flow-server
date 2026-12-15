@@ -85,7 +85,7 @@ export interface Environment {
   latest?: EnvironmentBuild;
   /** What the image a launch gets holds (from its build, or read from a registered image). */
   catalog?: ImageCatalog;
-  /** Launch configurations that run in it. */
+  /** Operations that run in it. */
   usedBy: number;
   /** AFS-305: read by its id: those configurations by name (the first USED_BY_NAMED). */
   usedByConfigs?: { id: string; name: string; projectKey: string }[];

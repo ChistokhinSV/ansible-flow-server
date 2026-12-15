@@ -151,7 +151,7 @@ export function registerRuns(
           .executeTakeFirst()))
       : undefined;
     // AFS-170: whether the image was the server's default is recorded when the run starts; runs
-    // from before that read their launch configuration as it is now.
+    // from before that read their operation as it is now.
     const recorded = await db
       .selectFrom('run')
       .select('ee_default')
@@ -469,7 +469,7 @@ export function registerRuns(
               type: 'string',
               enum: [...STATES, 'rejected', 'paused', 'going', 'out-of-contact'],
             },
-            // A launch configuration's id: its runs.
+            // An operation's id: its runs.
             config: text(64, 1),
             // A login: the runs that person asked for.
             by: text(200, 1),

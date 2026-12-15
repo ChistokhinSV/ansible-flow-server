@@ -1,4 +1,4 @@
-// Launch configurations and what a launch would run. The project is a real repository in a
+// Operations and what a launch would run. The project is a real repository in a
 // folder of this machine; the rules run on both databases the server supports (PostgreSQL when
 // AFS_TEST_POSTGRES_URL is set).
 
@@ -64,7 +64,7 @@ const databases: [string, Config['database'] | undefined][] = [
 ];
 
 for (const [name, config] of databases) {
-  describe.skipIf(!config)(`launch configurations on ${name}`, () => {
+  describe.skipIf(!config)(`operations on ${name}`, () => {
     let database: Database;
     let app: FastifyInstance;
     let git: Git;
@@ -220,7 +220,7 @@ for (const [name, config] of databases) {
       expect((await getCredential(db(), ssh))?.usedBy).toBe(1);
       await expect(deleteCredential(db(), ssh)).rejects.toMatchObject({
         code: 'in_use',
-        message: expect.stringMatching(/launch configuration "Nightly check"/),
+        message: expect.stringMatching(/operation "Nightly check"/),
       });
     });
 

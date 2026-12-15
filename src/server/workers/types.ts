@@ -90,7 +90,7 @@ export interface WorkerJobRow {
   number: number;
   /**
    * AFS-343 (R1E5-8): a scenario check's job, not a run: named a scenario check, without its
-   * number, and with no launch configuration.
+   * number, and with no operation.
    */
   kind?: 'scenarios';
   flow: string;
@@ -120,7 +120,7 @@ export interface WorkerJobs {
   running: WorkerJobRow[];
   recent: WorkerJobRow[];
   /**
-   * The launch configurations that name it as a target; `only`: it is their one place (no other
+   * The operations that name it as a target; `only`: it is their one place (no other
    * target, no last resort), so revoking or draining it leaves their runs waiting.
    */
   configs?: { id: string; name: string; project: string; only: boolean }[];

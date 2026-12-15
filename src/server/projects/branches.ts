@@ -16,7 +16,7 @@ import type { ProjectSync } from './sync';
 export interface Branch extends BranchInfo {
   /** The project's branch: the one that runs. */
   project?: boolean;
-  /** The launch configurations that run this branch's newest commit. */
+  /** The operations that run this branch's newest commit. */
   configurations?: string[];
 }
 
@@ -37,7 +37,7 @@ export interface BranchDeps {
   sync: ProjectSync;
 }
 
-/** Launch configurations of the project that name a branch, by branch. */
+/** Operations of the project that name a branch, by branch. */
 async function configurationsByBranch(
   db: Kysely<Schema>,
   projectId: string,
@@ -132,7 +132,7 @@ export async function deleteBranch(
     if (configurations)
       throw new BranchRefused(
         'in_use',
-        `Launch configurations run ${name}: ${configurations.join(', ')}. Change them first`,
+        `Operations run ${name}: ${configurations.join(', ')}. Change them first`,
         { configurations },
       );
     if (branch.ahead > 0 && !options.force)

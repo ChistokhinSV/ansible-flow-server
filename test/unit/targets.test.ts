@@ -1,4 +1,4 @@
-// Where runs go (AFS-330, ADR-0041 §2): a launch configuration's targets, their conditions and
+// Where runs go (AFS-330, ADR-0041 §2): an operation's targets, their conditions and
 // waits on a fake clock, the last resort, claims by the reached targets, the queue wait, images
 // built on the server only, the 422 at launch, and the queue view and worker targets over HTTP.
 // On both databases (PostgreSQL when AFS_TEST_POSTGRES_URL is set). Fictional data only.

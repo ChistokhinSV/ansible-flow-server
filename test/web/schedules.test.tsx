@@ -1,4 +1,4 @@
-// Schedules on a launch configuration's page (AFS-34), with the server played by the test: a
+// Schedules on an operation's page (AFS-34), with the server played by the test: a
 // schedule with its next times and last fire; adding one (the cron's next times shown as it is
 // typed, secret inputs not offered, empty inputs left out), a refusal at its field, pausing; an
 // administrator hands one to a service account; an operator only reads them.
@@ -115,7 +115,7 @@ const show = (me: object) =>
 const section = async () =>
   (await screen.findByRole('heading', { name: 'Schedules' })).closest('section') as HTMLElement;
 
-describe('schedules of a launch configuration', () => {
+describe('schedules of an operation', () => {
   it('shows one, adds one with its next times, refuses at a field, pauses, hands over', async () => {
     let list: Record<string, unknown>[] = [weekdays];
     let tries = 0;

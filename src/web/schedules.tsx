@@ -1,4 +1,4 @@
-// Schedules on a launch configuration's page (AFS-34): when it runs by itself, with the next times
+// Schedules on an operation's page (AFS-34): when it runs by itself, with the next times
 // and how the last fire went; rw on the flow adds, changes, pauses and deletes them; an
 // administrator hands one to a service account. The cron's next times are shown as it is typed.
 // AFS-139: a schedule's rule is in its own time zone (a cron, a one-time At); every time the page

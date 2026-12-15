@@ -1,4 +1,4 @@
-// AFS-330 (ADR-0041 §2): where a run goes. A launch configuration names an ordered list of
+// AFS-330 (ADR-0041 §2): where a run goes. An operation names an ordered list of
 // targets: a main one, then up to four fallbacks, each a named worker or a set of tags (every
 // worker with all of them). A fallback is used when the target before it has met one of its
 // conditions (offline, busy, draining, update-needed) for its wait without a break. After the last
@@ -24,7 +24,7 @@ export const ONLINE_MS = 45_000;
 export const TAG = /^[a-z0-9][a-z0-9._:-]{0,39}$/;
 export const MAX_TAGS = 16;
 
-/** A target as a launch configuration keeps it: a worker (its id) or tags; a fallback's rule. */
+/** A target as an operation keeps it: a worker (its id) or tags; a fallback's rule. */
 export interface TargetSpec {
   worker?: string;
   tags?: string[];

@@ -489,7 +489,7 @@ for (const [name, config] of databases) {
       expect((await call('rita', 'DELETE', at(`/${s.id}`))).statusCode).toBe(204);
     });
 
-    it('goes with its launch configuration', async () => {
+    it('goes with its operation', async () => {
       expect((await call('rita', 'DELETE', `/operations/${configId}`)).statusCode).toBe(204);
       expect(await db().selectFrom('schedule').selectAll().execute()).toEqual([]);
     });

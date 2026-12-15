@@ -1,4 +1,4 @@
-// Launch configurations over HTTP (AFS-27): ro on a flow sees its configurations and asks what a
+// Operations over HTTP (AFS-27): ro on a flow sees its configurations and asks what a
 // launch would run; operator launches as the configuration says; rw makes and changes them and
 // launches another branch or commit. Most of it is checked before (api/catalog.ts); what depends
 // on the body (the flow of a new configuration, another branch at launch) is checked here.
@@ -57,7 +57,7 @@ const STATUS: Record<LaunchError['code'], number> = { invalid: 400, not_found: 4
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const orNull = (max: number) => ({ type: ['string', 'null'], maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
-const NONE = { error: 'not_found', message: 'No such launch configuration' };
+const NONE = { error: 'not_found', message: 'No such operation' };
 
 /** AFS-400: secret inputs to store, by name; null or an empty text forgets one. */
 type StoredChanges = Record<string, string | null>;
@@ -297,7 +297,7 @@ export function registerLaunch(
       const made = await configs.create(request.params.id, request.body);
       request.log.info(
         { by: me.login, config: made.name, flow: made.flowFile, mode: made.mode },
-        'Launch configuration added',
+        'Operation added',
       );
       return reply.code(201).send(made);
     }),
@@ -448,7 +448,7 @@ export function registerLaunch(
       };
       request.log.info(
         { by: me.login, config: changed.name, changed: Object.keys(request.body) },
-        'Launch configuration changed',
+        'Operation changed',
       );
       return changed;
     }),
@@ -463,7 +463,7 @@ export function registerLaunch(
       const config = await configs.get(request.params.id);
       if (!config) return reply.code(404).send(NONE);
       await configs.delete(config.id);
-      request.log.info({ by: me.login, config: config.name }, 'Launch configuration deleted');
+      request.log.info({ by: me.login, config: config.name }, 'Operation deleted');
       return reply.code(204).send();
     }),
   );

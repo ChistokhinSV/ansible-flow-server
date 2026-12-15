@@ -109,7 +109,7 @@ export interface AppDeps {
   /** The address people use for the server (AFS_PUBLIC_URL), for links in messages. */
   /** AFS-32: execution environments and their builds. */
   environments?: Environments;
-  /** AFS-34: schedules of launch configurations. */
+  /** AFS-34: schedules of operations. */
   schedules?: Schedules;
   /** The server certificate's store, for the certificate page and API (AFS-54). */
   certificate?: CertificateDeps;

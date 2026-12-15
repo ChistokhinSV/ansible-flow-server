@@ -181,7 +181,7 @@ describe('the audit log', () => {
     };
     window.history.replaceState(null, '', '/admin/audit');
     render(<App />);
-    await screen.findByText('added a launch configuration');
+    await screen.findByText('added an operation');
     expect(screen.getByRole('link', { name: 'Back up edge' }).getAttribute('href')).toBe(
       `/w/net/edge/launch/${LC}`,
     );
@@ -193,7 +193,7 @@ describe('the audit log', () => {
     ).toBe(true);
     expect(screen.queryByText(PROJECT)).toBeNull();
     expect(screen.getByText('main: 37e668ed → 71595cb5')).toBeTruthy();
-    // A launch configuration deleted since: its id, short, said to be deleted.
+    // An operation deleted since: its id, short, said to be deleted.
     expect(screen.getByText('af88a302… (deleted)')).toBeTruthy();
     // All of an entry's detail, on demand.
     expect(screen.getAllByText('All of it').length).toBe(3);

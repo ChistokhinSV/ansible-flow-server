@@ -32,7 +32,7 @@ export interface InboxRun {
   number: number;
   flow: { file: string; name: string };
   mode: 'check' | 'real';
-  /** The launch configuration's name, as it was then. */
+  /** The operation's name, as it was then. */
   config?: string;
   /** A debug run (its pauses are a debugger's). */
   debug?: true;

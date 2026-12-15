@@ -263,7 +263,7 @@ describe('starting a hosted project over the API', () => {
     expect((await listPushes(database.db, project.id)).map((p) => [p.login, p.ref, p.to])).toEqual([
       ['dana', 'main', project.commit],
     ]);
-    // AFS-124: the sample's launch configurations come with it, so the flow runs at once.
+    // AFS-124: the sample's operations come with it, so the flow runs at once.
     const wanted = sampleLaunches('hello');
     const configs = (await call(dana, 'GET', `/api/v1/projects/${project.id}/operations`)).json();
     expect(
@@ -348,7 +348,7 @@ describe('starting a hosted project over the API', () => {
   });
 });
 
-/** The launch configurations samples/projects.json gives a sample (none in older designers). */
+/** The operations samples/projects.json gives a sample (none in older designers). */
 function sampleLaunches(key: string): SampleLaunch[] {
   const read = JSON.parse(readFileSync(join(samplesDir, 'projects.json'), 'utf8')) as {
     projects?: { key: string; launchConfigs?: SampleLaunch[] }[];

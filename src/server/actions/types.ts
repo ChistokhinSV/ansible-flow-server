@@ -1,5 +1,5 @@
 // AFS-175: the words of actions, shared with the pages (which must not load the server's code).
-// An action is a launch configuration marked as one: a plain title, a sentence, the inputs it
+// An action is an operation marked as one: a plain title, a sentence, the inputs it
 // asks in its runners' words, and who may run it. ADR-0036.
 
 export type ActionMode = 'check' | 'real';
@@ -90,7 +90,7 @@ export interface ActionSettings {
 
 /** An action's settings as read: with its owner (who set it last) and when. */
 export interface Action extends ActionSettings {
-  /** The launch configuration's id: one configuration, one action. */
+  /** The operation's id: one configuration, one action. */
   id: string;
   owner?: { login: string; name: string };
   updatedAt: string;
@@ -119,7 +119,7 @@ export interface WorkspaceActionGrant extends ActionGrant {
 
 /** AFS-206: an action of a workspace as its Access tab lists it: with who may run it. */
 export interface WorkspaceAction {
-  /** The action's id: its launch configuration's. */
+  /** The action's id: its operation's. */
   config: string;
   title: string;
   enabled: boolean;

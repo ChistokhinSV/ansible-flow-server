@@ -341,7 +341,7 @@ describe('the runs list', () => {
     expect((screen.getByRole('checkbox', { name: 'Mine' }) as HTMLInputElement).checked).toBe(true);
   });
 
-  it("a project's launch configurations narrow its runs to one", async () => {
+  it("a project's operations narrow its runs to one", async () => {
     const other = { ...run, id: 'r9', number: 2, config: { id: 'c2', name: 'Weekly real' } };
     const configs = [
       { id: 'c1', name: 'Nightly check' },
@@ -359,10 +359,10 @@ describe('the runs list', () => {
     render(<App />);
     await screen.findByRole('link', { name: /#7/ });
     // Configurations are a project's: no project chosen, no choice of one.
-    expect(screen.queryByLabelText('Launch configuration')).toBeNull();
+    expect(screen.queryByLabelText('Operation')).toBeNull();
     await screen.findByRole('option', { name: 'Edge firewalls' });
     fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'p1' } });
-    const choice = (await screen.findByLabelText('Launch configuration')) as HTMLSelectElement;
+    const choice = (await screen.findByLabelText('Operation')) as HTMLSelectElement;
     await within(choice).findByRole('option', { name: 'Weekly real' });
     expect(within(choice).getAllByRole('option')).toHaveLength(3);
     fireEvent.change(choice, { target: { value: 'c2' } });
@@ -376,12 +376,12 @@ describe('the runs list', () => {
     await screen.findByRole('link', { name: /#2/ });
     expect(screen.queryByRole('link', { name: /#7/ })).toBeNull();
     await waitFor(() =>
-      expect((screen.getByLabelText('Launch configuration') as HTMLSelectElement).value).toBe('c2'),
+      expect((screen.getByLabelText('Operation') as HTMLSelectElement).value).toBe('c2'),
     );
     // Another project has other configurations: the choice goes with the project.
     fireEvent.change(screen.getByLabelText('Project'), { target: { value: '' } });
     await screen.findByRole('link', { name: /#7/ });
-    expect(screen.queryByLabelText('Launch configuration')).toBeNull();
+    expect(screen.queryByLabelText('Operation')).toBeNull();
     expect(window.location.search).toBe('');
   });
 

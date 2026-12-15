@@ -385,7 +385,7 @@ for (const [name, config] of databases) {
       expect(await q.activeCount(a)).toBe(2);
     });
 
-    it('filters by launch configuration and by who asked', async () => {
+    it('filters by operation and by who asked', async () => {
       const q = queue();
       const omar = { id: 'u-omar', login: 'omar' };
       const one = await q.enqueue(launchOf(a), {}, DANA, 'Nightly', at(0));

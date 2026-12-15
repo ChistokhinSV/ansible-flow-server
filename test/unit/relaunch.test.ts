@@ -476,7 +476,7 @@ describe('run again', () => {
       again: false,
       change: true,
       debug: false,
-      why: `Run #${other.number} ran another branch or commit than its launch configuration names: people who may change this flow run it again`,
+      why: `Run #${other.number} ran another branch or commit than its operation names: people who may change this flow run it again`,
     });
     expect(await mayOf(other.id, tokens.rita)).toEqual({ again: true, change: true, debug: true });
     expect(await mayOf((await ended()).id)).toEqual({ again: true, change: true, debug: false });

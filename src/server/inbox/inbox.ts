@@ -52,7 +52,7 @@ export interface Asker {
   login: string;
   admin: boolean;
   access: Access;
-  /** Launch configurations the asker may run as actions (ADR-0036). */
+  /** Operations the asker may run as actions (ADR-0036). */
   granted: ReadonlySet<string>;
   /** The workspaces the inbox is of: a token's one, or the one asked for; undefined: all. */
   only?: string;
@@ -366,7 +366,7 @@ function isDebug(json: string | null): boolean {
 
 /**
  * The asker's runs that failed (or were lost) in the last days and were not decided against, and
- * that nothing ran after: a run of the same launch configuration (or, without one, of the same
+ * that nothing ran after: a run of the same operation (or, without one, of the same
  * flow) made later, a check run too, means it is being dealt with. Every one is counted; the list
  * shows the first few.
  */

@@ -1,4 +1,4 @@
-// AFS-401 (ADR-0042): an action is changed in its launch configuration's Settings, in the section
+// AFS-401 (ADR-0042): an action is changed in its operation's Settings, in the section
 // Launch form: its settings, the full link with values (checked by the link's own question, which
 // runs nothing), and who may run it. The address these settings had (/operations/<id>/edit, AFS-201)
 // goes on to that section; a runner copies a link with the values they filled in.
@@ -140,7 +140,7 @@ describe("an action's launch form", () => {
       'section',
     ) as HTMLElement;
     expect(values.textContent).toContain(
-      'These are the start values of the launch configuration Edge restart',
+      'These are the start values of the operation Edge restart',
     );
     expect(values.textContent).toContain('Switch (devices)');
     expect(values.textContent).toContain('A ticket number is enough.');
@@ -148,7 +148,7 @@ describe("an action's launch form", () => {
     expect(values.textContent).toContain('Choices: sw-edge-01, sw-edge-02');
     // AFS-312: a host list starts with the action's own start hosts, never the configuration's.
     expect(values.querySelector('[data-start-value="devices"]')?.textContent).toBe(
-      "The form starts with no host picked: who runs it picks. The launch configuration's start value (sw-core-09) is not used for a host list. To start with hosts picked, give them under Launch form.",
+      "The form starts with no host picked: who runs it picks. The operation's start value (sw-core-09) is not used for a host list. To start with hosts picked, give them under Launch form.",
     );
     expect(values.querySelector('[data-start-value="reason"]')).toBeNull();
     expect(
@@ -156,7 +156,7 @@ describe("an action's launch form", () => {
     ).toBe('30');
     // A secret is never kept in a configuration: said, never asked for here.
     expect(values.querySelector('[data-secret="api_token"]')?.textContent).toContain(
-      'Never kept in a launch configuration',
+      'Never kept in an operation',
     );
     expect(document.body.textContent).not.toContain('Runs with');
     expect(screen.getByRole('heading', { name: 'Who may run it' })).toBeTruthy();
@@ -204,7 +204,7 @@ describe("an action's launch form", () => {
     await vi.waitFor(() =>
       expect(patched).toEqual([{ inputs: { wait_s: '45', devices: 'sw-core-09' } }]),
     );
-    expect(await screen.findByText(/Saved: the action and its launch configuration/)).toBeTruthy();
+    expect(await screen.findByText(/Saved: the action and its operation/)).toBeTruthy();
     // A value refused is said at its field.
     routes['PATCH /operations/c1'] = () => ({
       status: 400,
@@ -351,7 +351,7 @@ describe("an action's launch form", () => {
   });
 });
 
-describe("a launch configuration's Settings", () => {
+describe("an operation's Settings", () => {
   it('offer to make it an action, for who may', async () => {
     routes = {
       ...pageRoutes(true),

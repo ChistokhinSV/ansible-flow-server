@@ -602,7 +602,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
             : item.config.name;
           if (noInventory.has(item))
             left.push(
-              `${item.name}: its launch configuration has no inventory, as the repository has none: add one to the repository and set it on the configuration`,
+              `${item.name}: its operation has no inventory, as the repository has none: add one to the repository and set it on the configuration`,
             );
           const inventory =
             body.inventories?.[item.inventory?.awx ?? ''] ?? item.inventory?.suggested ?? '';
@@ -690,7 +690,7 @@ export function registerAwxImport(app: FastifyInstance, deps: AwxDeps): void {
             }
           } catch (e) {
             if (!(e instanceof LaunchError)) throw e;
-            left.push(`${item.name}: its launch configuration is not made: ${e.message}`);
+            left.push(`${item.name}: its operation is not made: ${e.message}`);
           }
         }
         if (schedulesMade.length)

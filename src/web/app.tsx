@@ -178,7 +178,7 @@ function Page({
         tab="launch"
       />
     );
-  // AFS-85: a launch configuration's tabs; `edit` is the old address of its settings.
+  // AFS-85: an operation's tabs; `edit` is the old address of its settings.
   const part = match('/w/:workspace/:project/launch/:id/:tab', path);
   if (part?.workspace && part.project && part.id && part.tab) {
     const tab = part.tab === 'edit' ? 'settings' : part.tab;

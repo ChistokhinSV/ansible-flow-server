@@ -7,9 +7,9 @@ from __future__ import annotations
 
 DOCUMENTATION = r"""
 module: run
-short_description: Launch a run of an Ansible Flow Server launch configuration
+short_description: Launch a run of an Ansible Flow Server operation
 description:
-  - Launches a launch configuration of Ansible Flow Server, as its Launch button does, and puts the run
+  - Launches an operation of Ansible Flow Server, as its Launch button does, and puts the run
     in the server's queue.
   - Optionally waits for the run to end and fails when it did not succeed, so a pipeline can gate on it.
   - A run of a flow with approvals stops in state V(waiting) until someone decides; the module returns
@@ -23,7 +23,7 @@ attributes:
   check_mode:
     support: full
     details:
-      - In check mode the launch configuration is looked up but nothing is launched; the result is changed.
+      - In check mode the operation is looked up but nothing is launched; the result is changed.
   diff_mode:
     support: none
   platform:
@@ -31,7 +31,7 @@ attributes:
 options:
   launch_config:
     description:
-      - The launch configuration to launch.
+      - The operation to launch.
       - Its name when O(workspace) and O(project) are given, else its id.
     type: str
     required: true
@@ -42,11 +42,11 @@ options:
     type: str
   project:
     description:
-      - The key (or id) of the project of the launch configuration.
+      - The key (or id) of the project of the operation.
     type: str
   inputs:
     description:
-      - Values of the flow's inputs for this run, over the start values of the launch configuration.
+      - Values of the flow's inputs for this run, over the start values of the operation.
       - Each value is sent as text, as the launch form takes it; lists and dicts are sent as JSON.
     type: dict
     default: {}
@@ -59,7 +59,7 @@ options:
   mode:
     description:
       - V(check) for a check run (Ansible check mode), V(real) for a run that changes the hosts.
-      - If not set, the launch configuration's mode is used; a new configuration is V(check) unless set otherwise.
+      - If not set, the operation's mode is used; a new configuration is V(check) unless set otherwise.
     type: str
     choices: [check, real]
   ref:
@@ -216,7 +216,7 @@ run:
   returned: success, not in check mode
   type: dict
 launch_config:
-  description: The launch configuration that was (or, in check mode, would be) launched.
+  description: The operation that was (or, in check mode, would be) launched.
   returned: success
   type: dict
   sample: {id: 4d1c2a8e-5b7f-4e0a-9c3d-2f6b8a1e7c90, name: Patch edge, flowFile: flows/patch/patch.flow.yaml, mode: check}

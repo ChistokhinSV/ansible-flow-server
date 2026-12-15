@@ -768,7 +768,7 @@ export function AwxImportPage({
               {item.before ? ` · imported before as ${item.before}` : ''}
             </p>
             <dl className="awx-facts">
-              <dt>Launch configuration</dt>
+              <dt>Operation</dt>
               <dd>
                 {item.config.name} <span className="badge awx-check">Check</span>
               </dd>
@@ -1011,7 +1011,7 @@ export function AwxImportPage({
             <thead>
               <tr>
                 <th>Flow</th>
-                <th>Launch configuration</th>
+                <th>Operation</th>
                 <th>Schedules</th>
               </tr>
             </thead>

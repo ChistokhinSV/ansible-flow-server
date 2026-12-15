@@ -5,7 +5,7 @@
 // reuses that verdict: a commit that changed only a README costs nothing.
 //
 // The verdict of a flow at a commit is Ansible's where it ran, else the simulation's ("simulated
-// only"). A launch configuration may refuse real runs unless that verdict is "passed" in Ansible.
+// only"). An operation may refuse real runs unless that verdict is "passed" in Ansible.
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
@@ -295,7 +295,7 @@ export class ScenarioChecks {
 
   /**
    * The image a flow's scenarios run in (ADR-0041 open question 17): the one the flow's newest
-   * launch configuration uses, else the workspace's only environment, else the server's default.
+   * operation uses, else the workspace's only environment, else the server's default.
    */
   async imageFor(project: string, flow: string): Promise<string> {
     const { db } = this.deps;

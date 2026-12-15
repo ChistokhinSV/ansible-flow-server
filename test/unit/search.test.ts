@@ -1,6 +1,6 @@
 // Search as you type (AFS-69), on both databases the server supports: what a question names,
 // narrowed to what the person may see. rita has rw on one workspace and sees its projects, flows,
-// launch configurations, runs and environments, never the other workspace's; omar has a grant on
+// operations, runs and environments, never the other workspace's; omar has a grant on
 // one flow only and finds that flow and its runs, not the flow beside it; people and groups are
 // for administrators; a run is found by its number; a token made for one workspace searches there.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';

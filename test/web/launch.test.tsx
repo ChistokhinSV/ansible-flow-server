@@ -135,7 +135,7 @@ const common = (me: object) => ({
   'GET /operations/c1/form?mode=real': () => ({ body: { ...form, mode: 'real' } }),
 });
 
-describe("a project's launch configurations", () => {
+describe("a project's operations", () => {
   it('are listed on the project page, and an administrator can add one', async () => {
     routes = {
       ...common(dana),
@@ -148,9 +148,9 @@ describe("a project's launch configurations", () => {
     render(<App />);
     const link = await screen.findByRole('link', { name: 'Nightly check' });
     expect(link.getAttribute('href')).toBe('/w/net/core/launch/c1');
-    expect(
-      screen.getByRole('link', { name: 'Add a launch configuration' }).getAttribute('href'),
-    ).toBe('/w/net/core/launch/new');
+    expect(screen.getByRole('link', { name: 'Add an operation' }).getAttribute('href')).toBe(
+      '/w/net/core/launch/new',
+    );
     // AFS-85: launching is one step from the project's page.
     const launch = screen.getByRole('link', { name: 'Launch Nightly check' });
     expect(launch.getAttribute('href')).toBe('/w/net/core/launch/c1');
@@ -190,7 +190,7 @@ describe("a project's launch configurations", () => {
     const quiet = screen.getByRole('link', { name: 'Weekly real' }).closest('tr') as HTMLElement;
     expect(within(quiet).getByText('none yet')).toBeTruthy();
     expect(within(quiet).queryByRole('link', { name: /^Launch/ })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Add a launch configuration' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Add an operation' })).toBeNull();
   });
 });
 
@@ -232,7 +232,7 @@ describe("a flow's draft checked before it is saved (AFS-403)", () => {
   });
 });
 
-describe("a launch configuration's tabs (AFS-85)", () => {
+describe("an operation's tabs (AFS-85)", () => {
   const page = (tab: LaunchTab, me = dana) =>
     render(
       <LaunchConfigPage
@@ -278,7 +278,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     // AFS-169: whom its runs tell too.
     expect(aside.textContent).toContain('ops, when a run fails');
     // The tabs are addresses; Change is one of them now.
-    const tabs = screen.getByRole('navigation', { name: 'Launch configuration' });
+    const tabs = screen.getByRole('navigation', { name: 'Operation' });
     expect(
       within(tabs)
         .getAllByRole('link')
@@ -431,7 +431,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     expect(within(list).queryByText(/Looks among/)).toBeNull();
     expect(within(list).queryByRole('button', { name: 'Older runs' })).toBeNull();
     expect(
-      within(screen.getByRole('navigation', { name: 'Launch configuration' }))
+      within(screen.getByRole('navigation', { name: 'Operation' }))
         .getByRole('link', { name: 'Runs' })
         .getAttribute('aria-current'),
     ).toBe('page');
@@ -550,7 +550,7 @@ describe("a launch configuration's tabs (AFS-85)", () => {
     );
     await screen.findByLabelText('Name');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete this launch configuration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete this operation' }));
     await waitFor(() => expect(window.location.pathname).toBe('/w/net/core'));
     expect(asked.some((a) => a.key === 'DELETE /operations/c1')).toBe(true);
   });
@@ -1036,7 +1036,7 @@ describe('a stored secret input', () => {
     render(<App />);
     const secret = (await screen.findByLabelText(/api_password/)) as HTMLInputElement;
     expect(secret.required).toBe(false);
-    expect(screen.getByText(/a value is stored with this launch configuration/)).toBeTruthy();
+    expect(screen.getByText(/a value is stored with this operation/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /stored value|Store this value/ })).toBeNull();
   });
 });
@@ -1232,7 +1232,7 @@ describe('what a level shows', () => {
 describe('AFS-150: leaving with typing not saved', () => {
   const LEAVE = 'Leave this page? What you typed is not saved.';
   const tab = (name: string) =>
-    within(screen.getByRole('navigation', { name: 'Launch configuration' })).getByRole('link', {
+    within(screen.getByRole('navigation', { name: 'Operation' })).getByRole('link', {
       name,
     });
   const settingsRoutes = () => ({
@@ -1323,7 +1323,7 @@ describe('AFS-150: leaving with typing not saved', () => {
   });
 });
 
-describe('adding a launch configuration', () => {
+describe('adding an operation', () => {
   it('offers the flows, branches and run credentials, and shows a refusal at its field', async () => {
     routes = {
       ...common(dana),
@@ -1368,7 +1368,7 @@ describe('adding a launch configuration', () => {
   });
 });
 
-describe('AFS-140: a launch configuration of a project without flows', () => {
+describe('AFS-140: an operation of a project without flows', () => {
   it('says there is no flow to run instead of an empty list', async () => {
     routes = {
       ...common(dana),

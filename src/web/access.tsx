@@ -292,7 +292,7 @@ export function WorkspaceAccess({
   selfApprove?: boolean;
   /** AFS-179: operators may start debug runs. */
   operatorsDebug?: boolean;
-  /** AFS-45: new launch configurations start with "Real runs need passing scenarios". */
+  /** AFS-45: new operations start with "Real runs need passing scenarios". */
   requireScenarios?: boolean;
 }) {
   const grants = useLoad(() => api.grants(workspace), [workspace]);
@@ -1069,8 +1069,8 @@ export function WorkspaceAccess({
             )
           }
         />
-        New launch configurations start with "Real runs need passing scenarios" (the ones there are
-        keep their own choice)
+        New operations start with "Real runs need passing scenarios" (the ones there are keep their
+        own choice)
       </label>
       <p
         className={switched ? `notice${switched.ok ? ' ok' : ' error'}` : 'sr-only'}

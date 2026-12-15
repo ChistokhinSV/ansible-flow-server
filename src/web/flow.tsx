@@ -1,5 +1,5 @@
 // One flow on the designer's canvas, and editing its draft together (AFS-76). AFS-85: a slim line
-// over the canvas leads to the flow's launch configurations and its latest runs. AFS-265: a debug
+// over the canvas leads to the flow's operations and its latest runs. AFS-265: a debug
 // run started from the canvas is debugged in place: the debug workbench opens around the canvas.
 import { Fragment, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -128,7 +128,7 @@ export function FlowPage({
     [project?.id, project?.commit],
   );
   const waiting = drafts.data?.find((d) => d.file === file);
-  // AFS-85: from the flow to launching it: its launch configurations and its newest runs.
+  // AFS-85: from the flow to launching it: its operations and its newest runs.
   const configs = useLoad(
     async () =>
       project
@@ -893,7 +893,7 @@ export function FlowPage({
             {/* AFS-147: a flow that is gone offers no launch: its configurations cannot run. */}
             {gone && !!configs.data?.length && (
               <span className="warn-text">
-                Its launch configurations cannot launch:{' '}
+                Its operations cannot launch:{' '}
                 {configs.data.map((c, i) => (
                   <span key={c.id}>
                     {i > 0 && ', '}
@@ -920,10 +920,10 @@ export function FlowPage({
             {configs.data?.length === 0 &&
               (mayAdd ? (
                 <Link to={`${here}/launch/new?flow=${encodeURIComponent(file)}`}>
-                  Add a launch configuration
+                  Add an operation
                 </Link>
               ) : (
-                <span className="muted">No launch configuration</span>
+                <span className="muted">No operation</span>
               ))}
             {!!runs.data?.length && (
               <span>
@@ -1549,7 +1549,7 @@ function DraftBar({
   checks,
 }: {
   draft: Draft;
-  /** AFS-403: the flow's launch configurations, each with its launch form's address. */
+  /** AFS-403: the flow's operations, each with its launch form's address. */
   checks: { id: string; name: string; to: string }[];
   me: string;
   /** AFS-209: this person's name, for their chip. */
@@ -1781,7 +1781,7 @@ function DraftBar({
     if (busy) return;
     if (checks.length === 0) {
       setHint(
-        'A check run needs a launch configuration of this flow (its inventory and environment): add one first.',
+        'A check run needs an operation of this flow (its inventory and environment): add one first.',
       );
       return;
     }

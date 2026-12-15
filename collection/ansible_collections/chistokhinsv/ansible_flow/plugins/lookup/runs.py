@@ -8,7 +8,7 @@ DOCUMENTATION = r"""
 name: runs
 short_description: List runs of Ansible Flow Server
 description:
-  - Lists runs of Ansible Flow Server, the newest first, narrowed by project, launch configuration, flow,
+  - Lists runs of Ansible Flow Server, the newest first, narrowed by project, operation, flow,
     state or who launched them.
   - Only the runs the token's owner may see are listed.
   - Takes no terms. Use it with C(query()) or O(ansible.builtin.lookup#lookup:wantlist=true) to get a list.
@@ -27,7 +27,7 @@ options:
     type: str
   config:
     description:
-      - The launch configuration whose runs to list - its name with O(workspace) and O(project), else its id.
+      - The operation whose runs to list - its name with O(workspace) and O(project), else its id.
     type: str
   flow:
     description:

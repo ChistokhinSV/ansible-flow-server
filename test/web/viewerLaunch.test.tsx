@@ -188,7 +188,7 @@ describe('Run on the canvas', () => {
     expect(went).toEqual(['/w/netops/edge/launch/new?flow=flows%2Fhello.flow.yaml&back=flow']);
   });
 
-  it('Save as Launch Configuration: a copy of the chosen one with the mode and inputs (AFS-97)', async () => {
+  it('Save as Operation: a copy of the chosen one with the mode and inputs (AFS-97)', async () => {
     const askName = vi.fn(async (_s: string) => 'Edge, core only' as string | undefined);
     const { l, sent } = setUp([config('c1', 'Edge')], vi.fn(), askName);
     routes['GET /operations/c1'] = () => ({
@@ -236,7 +236,7 @@ describe('Run on the canvas', () => {
     // Refused (a name taken): said, and the dialog stays as it is.
     routes['POST /projects/p1/operations'] = () => ({
       status: 409,
-      body: { message: 'A launch configuration named Edge, core only is there already' },
+      body: { message: 'An operation named Edge, core only is there already' },
     });
     await l.save(plan?.token as string, { devices: ['core'] });
     expect(sent.at(-1)).toMatchObject({ level: 'error', text: expect.stringMatching(/already/) });
@@ -370,9 +370,7 @@ describe('Run on the canvas', () => {
     expect(await picker).toBeUndefined();
     expect(document.querySelector('[role=dialog]')).toBeNull();
     const fresh = chooseConfig([]);
-    expect(document.querySelector('[role=dialog]')?.textContent).toMatch(
-      /no launch configuration yet/,
-    );
+    expect(document.querySelector('[role=dialog]')?.textContent).toMatch(/no operation yet/);
     (document.querySelector('.afs-choose-new') as HTMLButtonElement).click();
     expect(await fresh).toBe('new');
   });
@@ -386,7 +384,7 @@ describe('Run on the canvas', () => {
     expect(choose.mock.calls[0]?.[1]).toBe('debug');
     const picker = chooseConfig([config('c0', 'Lab') as ConfigChoice], 'debug');
     expect(document.querySelector('#afs-choose-title')?.textContent).toBe(
-      'Debug with which launch configuration?',
+      'Debug with which operation?',
     );
     (document.querySelector('.afd-modal-actions button') as HTMLButtonElement).click();
     expect(await picker).toBeUndefined();

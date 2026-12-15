@@ -185,7 +185,7 @@ describe('names an import or a first check offers (AFS-308)', () => {
     ).toBe('awx-import-2026-11-30-3');
   });
 
-  it('a launch configuration name that is free', () => {
+  it('an operation name that is free', () => {
     expect(freeConfigName('Rollback', ['Rollback (check)'])).toBe('Rollback (check 2)');
     expect(freeConfigName('Rollback', [])).toBe('Rollback (check)');
   });

@@ -1,4 +1,4 @@
-// AFS-401 (ADR-0042): a launch configuration's launch form, a section of its Settings: the title
+// AFS-401 (ADR-0042): an operation's launch form, a section of its Settings: the title
 // and sentence its runners see, what it asks, the links (the full link with values too), where a
 // result goes back and who may run it. A configuration with one is an action. Changed by rw on
 // its workspace; who may see its flow reads it. /operations/<id>/edit (AFS-201: the page these

@@ -5,9 +5,9 @@
 An Ansible collection that drives [Ansible Flow Server](https://github.com/ChistokhinSV/ansible-flow-server)
 through its REST API:
 
-- launch runs of launch configurations and gate a pipeline on how they end;
+- launch runs of operations and gate a pipeline on how they end;
 - read runs, and decide the approvals they wait at;
-- keep workspaces, projects, credentials, launch configurations, schedules and grants as code, idempotently,
+- keep workspaces, projects, credentials, operations, schedules and grants as code, idempotently,
   with check mode and diff.
 
 The modules need nothing but ansible-core 2.17 or newer: they use Python's standard library to talk to the
@@ -220,7 +220,7 @@ and says who decided it.
         poll_seconds: 300
         sync: true
 
-    - name: Launch configuration
+    - name: Operation
       chistokhinsv.ansible_flow.launch_config:
         workspace: network
         project: edge
@@ -266,20 +266,20 @@ secret is sent when the credential is made (`update_secret: on_create`, the defa
 
 ## Modules and plugins
 
-| Name                                      | What                                                                  |
-| ----------------------------------------- | --------------------------------------------------------------------- |
-| `chistokhinsv.ansible_flow.run`           | Launch a launch configuration, optionally wait and gate on the result |
-| `chistokhinsv.ansible_flow.run_info`      | Read a run: state, hosts, approvals, output tail                      |
-| `chistokhinsv.ansible_flow.run_cancel`    | Stop a run, optionally wait until it has stopped                      |
-| `chistokhinsv.ansible_flow.run_relaunch`  | Run a run again: all hosts, or those that did not go well; wait       |
-| `chistokhinsv.ansible_flow.approval`      | Approve or reject an approval a run waits at                          |
-| `chistokhinsv.ansible_flow.workspace`     | Workspaces                                                            |
-| `chistokhinsv.ansible_flow.project`       | Projects: mirrors of a repository, or hosted (from a sample); sync    |
-| `chistokhinsv.ansible_flow.credential`    | Credentials of a workspace (secrets are write-only)                   |
-| `chistokhinsv.ansible_flow.launch_config` | Launch configurations of a project                                    |
-| `chistokhinsv.ansible_flow.schedule`      | Schedules of a launch configuration                                   |
-| `chistokhinsv.ansible_flow.grant`         | Access levels of users and groups in a workspace or on a flow         |
-| `chistokhinsv.ansible_flow.runs` (lookup) | List runs by project, configuration, flow, state, who launched        |
+| Name                                      | What                                                               |
+| ----------------------------------------- | ------------------------------------------------------------------ |
+| `chistokhinsv.ansible_flow.run`           | Launch an operation, optionally wait and gate on the result        |
+| `chistokhinsv.ansible_flow.run_info`      | Read a run: state, hosts, approvals, output tail                   |
+| `chistokhinsv.ansible_flow.run_cancel`    | Stop a run, optionally wait until it has stopped                   |
+| `chistokhinsv.ansible_flow.run_relaunch`  | Run a run again: all hosts, or those that did not go well; wait    |
+| `chistokhinsv.ansible_flow.approval`      | Approve or reject an approval a run waits at                       |
+| `chistokhinsv.ansible_flow.workspace`     | Workspaces                                                         |
+| `chistokhinsv.ansible_flow.project`       | Projects: mirrors of a repository, or hosted (from a sample); sync |
+| `chistokhinsv.ansible_flow.credential`    | Credentials of a workspace (secrets are write-only)                |
+| `chistokhinsv.ansible_flow.launch_config` | Operations of a project                                            |
+| `chistokhinsv.ansible_flow.schedule`      | Schedules of an operation                                          |
+| `chistokhinsv.ansible_flow.grant`         | Access levels of users and groups in a workspace or on a flow      |
+| `chistokhinsv.ansible_flow.runs` (lookup) | List runs by project, configuration, flow, state, who launched     |
 
 `ansible-doc chistokhinsv.ansible_flow.<name>` shows every option and return value.
 
@@ -310,7 +310,7 @@ docker run --rm -v "$PWD/collection:/work" -w /work/ansible_collections/chistokh
 
 Integration tests talk to a real server, so they run only when asked (`--allow-unsupported`) and need an
 administrator's token. They make a workspace with a unique name, a hosted project from the server's `hello`
-sample, a credential, a launch configuration, a schedule and a grant, launch a check run on `localhost` and
+sample, a credential, an operation, a schedule and a grant, launch a check run on `localhost` and
 wait for it, then remove all of it.
 
 Give the server in `tests/integration/integration_config.yml` (git ignores it):

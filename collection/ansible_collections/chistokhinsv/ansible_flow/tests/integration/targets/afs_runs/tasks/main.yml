@@ -20,7 +20,7 @@
         name: Hello
         sample: hello
 
-    - name: A launch configuration
+    - name: An operation
       chistokhinsv.ansible_flow.launch_config:
         workspace: "{{ afs_ws }}"
         project: "{{ afs_project }}"
@@ -152,7 +152,7 @@
           when: to_stop.id is defined
           ignore_errors: true
 
-        - name: Remove the launch configuration
+        - name: Remove the operation
           chistokhinsv.ansible_flow.launch_config:
             workspace: "{{ afs_ws }}"
             project: "{{ afs_project }}"

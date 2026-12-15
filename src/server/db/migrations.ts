@@ -9,7 +9,7 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
-  // AFS-401 (ADR-0042): one launch template. An action was a launch configuration with a row of
+  // AFS-401 (ADR-0042): one launch template. An action was an operation with a row of
   // its own; its settings are the configuration's launch form now, in `form_*` columns
   // (`form_title` null: it has no form). Who may run it, its signed links and the results it
   // sends back keep their rows, ids and token hashes: only the tables are named after the
@@ -63,7 +63,7 @@ const MIGRATIONS: Record<string, Migration> = {
   },
   // AFS-45 (ADR-0041 §5): scenario checks of a flow at a commit: the simulation's results, the
   // Ansible job's (a run of kind `scenarios`) as each scenario ends, the scenario key a later
-  // commit reuses the verdict by, the image, and why it ran. A launch configuration may refuse
+  // commit reuses the verdict by, the image, and why it ran. An operation may refuse
   // real runs whose commit's scenarios did not pass in Ansible; a workspace may make that the
   // default for new configurations. Numbered before 0050 and 0051, which were merged first: the
   // migrator applies a change a database lacks even when later ones ran (`allowUnorderedMigrations`).
@@ -117,7 +117,7 @@ const MIGRATIONS: Record<string, Migration> = {
         .execute();
     },
   },
-  // AFS-400: a launch configuration's stored secret inputs: one sealed value per input name,
+  // AFS-400: an operation's stored secret inputs: one sealed value per input name,
   // gone with the configuration.
   '0053_launch_config_input': {
     async up(db: Kysely<unknown>) {
@@ -143,7 +143,7 @@ const MIGRATIONS: Record<string, Migration> = {
   // AFS-330 (ADR-0041 §2, migrations): where runs go. A run keeps the worker targets it was
   // launched with (`worker_targets_json`: `targets_json` holds the hosts it starts on since 0008),
   // how far along them it is and since when, its moves, and the worker that took it (its name
-  // too: a removed worker's runs keep it). A launch configuration keeps its targets and whether
+  // too: a removed worker's runs keep it). An operation keeps its targets and whether
   // it has a last resort. The columns of the job protocol (kind, events, contact, the lost and
   // late reports) come here too, as the ADR numbers them, for the tickets that use them.
   '0048_run_worker': {
@@ -283,7 +283,7 @@ const MIGRATIONS: Record<string, Migration> = {
   },
   // AFS-46 (ADR-0040 §3): AWX imports, one row each: a kept preview (what AWX was read as, and
   // the mappings to choose), then what the import made (the branch, its commit, the flows, the
-  // launch configurations and schedules). No secret is kept: AWX gives none, and the token stays
+  // operations and schedules). No secret is kept: AWX gives none, and the token stays
   // in its credential. Previews older than a day are removed by the retention job.
   '0044_awx_import': {
     async up(db: Kysely<unknown>) {
@@ -327,7 +327,7 @@ const MIGRATIONS: Record<string, Migration> = {
       await db.schema.createIndex('inbox_read_at').on('inbox_read').columns(['read_at']).execute();
     },
   },
-  // AFS-271: an approval that waits names the last check run of its run's launch configuration
+  // AFS-271: an approval that waits names the last check run of its run's operation
   // (approvals/gates.ts evidenceOf), on every read of the approvals: by configuration, mode and
   // when it was launched, not a scan of every run.
   '0042_run_config_mode': {
@@ -565,7 +565,7 @@ const MIGRATIONS: Record<string, Migration> = {
     },
   },
   // AFS-173: the repository files a start from a sample brings (its roles), saved with the flow.
-  // AFS-175: actions: a launch configuration marked as one, who may run it, and the runs it started.
+  // AFS-175: actions: an operation marked as one, who may run it, and the runs it started.
   '0031_actions': {
     async up(db: Kysely<unknown>) {
       await db.schema
@@ -1011,7 +1011,7 @@ const MIGRATIONS: Record<string, Migration> = {
         .execute();
     },
   },
-  // AFS-18: launch configurations.
+  // AFS-18: operations.
   '0007_launch_configs': {
     async up(db: Kysely<unknown>) {
       await db.schema
@@ -1149,7 +1149,7 @@ const MIGRATIONS: Record<string, Migration> = {
       await db.schema.alterTable('launch_config').addColumn('environment_id', 'text').execute();
     },
   },
-  // AFS-34: schedules: a launch configuration run on a cron or once.
+  // AFS-34: schedules: an operation run on a cron or once.
   '0018_schedules': {
     async up(db: Kysely<unknown>) {
       await db.schema
@@ -1222,7 +1222,7 @@ const MIGRATIONS: Record<string, Migration> = {
         .execute();
     },
   },
-  // AFS-29: notifications, and who a launch configuration's runs tell.
+  // AFS-29: notifications, and who an operation's runs tell.
   '0015_notifications': {
     async up(db: Kysely<unknown>) {
       await db.schema

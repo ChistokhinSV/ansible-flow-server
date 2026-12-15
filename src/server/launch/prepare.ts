@@ -1,4 +1,4 @@
-// From a launch configuration and what a person adds at launch, to exactly what would run: the
+// From an operation and what a person adds at launch, to exactly what would run: the
 // commit, the flow, the inputs read as the flow's types, the hosts it targets. Nothing runs
 // here; the answer is what a run is made from, or everything that stands in its way.
 

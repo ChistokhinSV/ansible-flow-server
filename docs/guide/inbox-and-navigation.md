@@ -88,7 +88,7 @@ items leave **Needs you** and the menu's count at once, on every device you sign
   **Menu** button, where the dot shows.
 - Approvals for you and your paused runs have no checkbox: they leave when they are decided or
   continued.
-- A new failure of the same launch configuration is a new item. A draft comes back when someone
+- A new failure of the same operation is a new item. A draft comes back when someone
   changes it again. The certificate notice comes back when fewer days are left than when you read
   it: read at 30 days, it is back at 7 and at 1.
 
@@ -97,7 +97,7 @@ items leave **Needs you** and the menu's count at once, on every device you sign
 ## Search, help and shortcuts
 
 - **Quick search** (`/` or `Ctrl+K`, works even when the flow canvas is focused): jump to
-  workspaces, projects, flows, launch configurations, runs (`#12` or `run 12` lists only the runs
+  workspaces, projects, flows, operations, runs (`#12` or `run 12` lists only the runs
   with that number, newest first),
   environments, actions, settings pages, every page of the menu by its name (**Inbox**, **Runs**,
   **Queue**, **Actions**, **Workers** and the others; a workspace's pages with the workspace

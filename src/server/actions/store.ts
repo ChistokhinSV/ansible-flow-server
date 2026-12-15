@@ -1,4 +1,4 @@
-// AFS-175: actions (ADR-0036). A launch configuration marked as an action, the people and groups
+// AFS-175: actions (ADR-0036). An operation marked as an action, the people and groups
 // who may run it, and what a value given for it means (the fill seam AFS-176's links use).
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { LaunchField } from '@ansible-flow/core/run/launch';
@@ -22,7 +22,7 @@ import { ACTION_SYSTEMS } from './types';
 type Db = Kysely<Schema>;
 
 /**
- * AFS-401 (ADR-0042): an action is its launch configuration's launch form: the `form_*` columns
+ * AFS-401 (ADR-0042): an action is its operation's launch form: the `form_*` columns
  * of `launch_config`, read here by the names its own row had. `form_title` null: it has none.
  */
 const FORM = [

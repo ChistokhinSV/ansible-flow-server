@@ -38,7 +38,7 @@ A sheet asks only what it cannot guess:
 - **Flow name**: from the playbook (`site.yml` is _Site_). The file is
   `flows/<key>/<key>.flow.yaml`; a key that is taken gets `-2`.
 - **Inventory**: the one `ansible.cfg` names, else the repository's only inventory, preselected;
-  with several, you pick one. The inventories the project's launch configurations use and INI or
+  with several, you pick one. The inventories the project's operations use and INI or
   YAML inventories at the top of the repository (such as `lab.ini`) are offered too. With none, the sheet links to **Inventory › New inventory** and stops
   there.
 - **Credentials**: the workspace's SSH key and login credentials, or **None**. None is allowed:
@@ -46,7 +46,7 @@ A sheet asks only what it cannot guess:
 - **Image**: the workspace's environment when it has exactly one, else the server's default, named.
 
 **Make it and check** then does it all in one press: it imports the playbook as the importer below
-does, commits the flow (one commit, you its author), makes the launch configuration
+does, commits the flow (one commit, you its author), makes the operation
 _Site (check)_ in Check mode (_Site (check 2)_ when that name is taken; the sheet says which), starts a check run, and opens the run. If something after the commit
 cannot be done (an input the flow needs a value for, say), the sheet says what was made and what is
 left, with a link to finish it. Check mode changes nothing on the hosts, except tasks marked
@@ -55,7 +55,7 @@ left, with a link to finish it. Check mode changes nothing on the hosts, except 
 Runs search the repository's top-level `roles/` and `collections/` folders, so a standard layout
 needs no `ansible.cfg` for them; an `ansible.cfg` that names its own paths still wins.
 
-**The first launch configuration of a flow** (its **Add a launch configuration**) starts as the
+**The first operation of a flow** (its **Add an operation**) starts as the
 project's newest one, and says so: "Same as Site (check): inventory, credentials, image". **Start
 empty** clears those fields.
 
@@ -80,7 +80,7 @@ file.
 ### Import many templates at once
 
 On a project's **Overview**, **Import from AWX…** (rw on the workspace) turns AWX or Ansible
-Automation Platform job and workflow templates into flows, launch configurations and schedules, in
+Automation Platform job and workflow templates into flows, operations and schedules, in
 four steps:
 
 1. **Connect**: an AWX credential of the workspace (kind **AWX token**: the address and a token; a
@@ -99,11 +99,11 @@ four steps:
      is not looked for. A parallel or a join counts as implemented, as in the file. An AWX project
      sync, inventory sync or system job is a draft too, said apart: it misses no playbook, a flow
      just does not run it.
-   - **Launch configuration**: the template's name, in Check mode, as it will be made: a name a
+   - **Operation**: the template's name, in Check mode, as it will be made: a name a
      configuration of the project has already gets `2`, `3` and on ("Demo Job Template 3").
    - **Inventory**: AWX's inventory mapped to a file of the repository: matched by name when one
      fits, else the one `ansible.cfg` names (listed once, marked "ansible.cfg's"), else the only
-     one, else the one the project's launch configurations use, else you pick. A template with no
+     one, else the one the project's operations use, else you pick. A template with no
      inventory in AWX gets the same choice, shown as "none in AWX". Every inventory of
      the repository counts, also an INI or YAML one at its top such as `lab.ini`. The launch
      configuration names the inventory picked. With no `ansible.cfg` that names an inventory, a
@@ -127,7 +127,7 @@ four steps:
      (one playbook missing from the repository) is said once, naming the steps; notes about the
      template itself (a secret imported by name) come first.
 4. **Result**: the branch and its one commit (you are its author; the message lists each template
-   with its AWX id and flow file), the flows, the launch configurations (pointing at the branch) and
+   with its AWX id and flow file), the flows, the operations (pointing at the branch) and
    the schedules, what is left to do (credentials to add, steps that are drafts, schedules turned
    off), and **Check run** on each configuration.
 

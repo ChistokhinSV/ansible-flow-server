@@ -51,7 +51,7 @@ describe("AWX import's inventory suggestion", () => {
     expect(inventoryFor('Edge', ['inventory.ini', 'lab.ini'])).toEqual({ why: 'pick one' });
     expect(inventoryFor('Edge', ['inventory.ini', 'lab.ini'], undefined, ['lab.ini'])).toEqual({
       suggested: 'lab.ini',
-      why: 'the launch configurations use it',
+      why: 'the operations use it',
     });
   });
 });

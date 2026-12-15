@@ -1,4 +1,4 @@
-// AFS-408: launch configurations and actions became operations in 1.4, and their routes went with
+// AFS-408: operations and actions became operations in 1.4, and their routes went with
 // the old words (the owner's decision: no aliases). A client made for the old routes, such as an
 // older VS Code extension or a script that starts an action with a token, would read "Nothing at
 // ..." and learn nothing. This says where each old address went. Only the link pasted into other
@@ -24,7 +24,7 @@ export function movedTo(path: string): string | undefined {
 export function movedReply(path: string, now: string) {
   return {
     error: 'gone',
-    message: `Launch configurations and actions are operations since Ansible Flow Server 1.4: ${path} is now ${now}. A client made for the old address (an older VS Code extension, a script) needs its newer version or the new address`,
+    message: `Operations and actions are operations since Ansible Flow Server 1.4: ${path} is now ${now}. A client made for the old address (an older VS Code extension, a script) needs its newer version or the new address`,
     movedTo: now,
   };
 }

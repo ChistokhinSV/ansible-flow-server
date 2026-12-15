@@ -5,7 +5,7 @@
 //        credentials and environments, the image a run gets without one, the flow files there are
 //   POST /api/v1/projects/:id/first-check   {playbook, name?, inventory?, credentials?,
 //        environment?, branch?}: imports the playbook, commits flows/<key>/<key>.flow.yaml (one
-//        commit, the person its author), makes the launch configuration "<name> (check)" in Check
+//        commit, the person its author), makes the operation "<name> (check)" in Check
 //        mode and queues a check run: {flow, commit, config, run}. What fails after the commit is
 //        said in `left`, with what was made.
 //        AFS-383: {flow, ...} in place of `playbook`: a flow of the branch that is there already.
@@ -74,7 +74,7 @@ export interface FirstCheckOffer {
   environments: { id: string; name: string }[];
   defaultImage: string;
   flows: string[];
-  /** AFS-308: the names of the project's launch configurations, so the sheet says the free one. */
+  /** AFS-308: the names of the project's operations, so the sheet says the free one. */
   configs?: string[];
 }
 
@@ -274,9 +274,7 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
         const left: string[] = [];
         const config = await makeConfig(project, ref, file, name, body).catch((e: unknown) => {
           if (!(e instanceof LaunchError)) throw e;
-          left.push(
-            `The launch configuration was not made: ${e.message}. Add one on the flow's page.`,
-          );
+          left.push(`The operation was not made: ${e.message}. Add one on the flow's page.`);
           return undefined;
         });
         if (config) {
@@ -358,7 +356,7 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
     const prepared = await prepareLaunch(deps, config, { mode: 'check' });
     if (!prepared.ok)
       return {
-        problem: `${prepared.problems[0]?.message ?? 'the launch is not ready'}. Open the launch configuration ${config.name} to finish it`,
+        problem: `${prepared.problems[0]?.message ?? 'the launch is not ready'}. Open the operation ${config.name} to finish it`,
       };
     const shown = withoutSecrets(prepared.launch, prepared.form.fields).inputs;
     const run = await deps.queue.enqueue(prepared.launch, shown, me, config.name);

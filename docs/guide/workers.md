@@ -17,7 +17,7 @@ aimed at it wait in the queue (it says the worker "is turned off") or move to th
 worker. **Turn off** and **Turn on** on its page set the same setting as
 [Settings](configuration.md); when the environment sets it, the page says so and changes nothing.
 
-Launch configurations name the workers and tags their runs go to (see
+Operations name the workers and tags their runs go to (see
 [Where runs go](runs.md#where-runs-go)). Step-by-step and debug runs go there too (see
 [Debug runs and the launch dialog on a worker](#debug-runs-and-the-launch-dialog-on-a-worker)).
 
@@ -68,7 +68,7 @@ docker run -d --name afs-worker --restart unless-stopped   -v /var/run/docker.so
 
 **A worker's page** (click its name) shows its state, its details (tags, workspaces, slots in use,
 version, engine, the address it calls from, last heartbeat, when it was registered and by whom,
-when its token was made, free disk, its unsent reports and spool, and the launch configurations
+when its token was made, free disk, its unsent reports and spool, and the operations
 that name it) and the images it holds, with its snapshot cache. It also lists:
 
 - **Running now:** the runs it holds, each with where it is (preparing, its hosts, paused at a
@@ -92,7 +92,7 @@ Its buttons:
 | Revoke…       | started                     | Asks first: the runs it started become lost, those it had not started go back to the queue; its token stops at once |
 | Remove        | waiting, drained or revoked | Takes it off the list (asks first); its runs keep its name                                                          |
 
-**Drain** and **Revoke…** first name the launch configurations whose only place is this worker
+**Drain** and **Revoke…** first name the operations whose only place is this worker
 (no other target and no last resort): their runs would wait until it is back.
 
 The built-in worker's page says what it is, with **Turn off** or **Turn on**: its slots are
@@ -111,7 +111,7 @@ curl -X POST https://flows.example.com:8443/api/v1/admin/workers \
 | Field        | What                                                                                   |
 | ------------ | -------------------------------------------------------------------------------------- |
 | `name`       | Unique, lower case: letters, digits, `.`, `-`, `_` (`server` is the built-in worker's) |
-| `tags`       | At most 16; what launch configurations will target                                     |
+| `tags`       | At most 16; what operations will target                                                |
 | `workspaces` | `all` (the default), or the workspaces (keys or ids) whose jobs it may run             |
 | `slots`      | Jobs at once, 1 to 32 (default 2)                                                      |
 

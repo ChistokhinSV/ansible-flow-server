@@ -7,9 +7,9 @@ from __future__ import annotations
 
 DOCUMENTATION = r"""
 module: schedule
-short_description: Manage schedules of Ansible Flow Server launch configurations
+short_description: Manage schedules of Ansible Flow Server operations
 description:
-  - Creates, changes and deletes a schedule of an Ansible Flow Server launch configuration - when the server
+  - Creates, changes and deletes a schedule of an Ansible Flow Server operation - when the server
     launches it by itself, on a cron or once.
   - Idempotent - only the options given are compared, and only what differs is changed.
   - A new schedule belongs to the token's owner; its runs are launched as that person.
@@ -38,7 +38,7 @@ options:
     required: true
   launch_config:
     description:
-      - The launch configuration (its name or id) the schedule launches.
+      - The operation (its name or id) the schedule launches.
     type: str
     required: true
   name:
@@ -69,12 +69,12 @@ options:
     type: bool
   mode:
     description:
-      - V(check) or V(real) runs; V("") for the launch configuration's mode.
+      - V(check) or V(real) runs; V("") for the operation's mode.
     type: str
     choices: ["", check, real]
   inputs:
     description:
-      - Input values over the launch configuration's start values. Each is sent as text; lists and dicts as JSON.
+      - Input values over the operation's start values. Each is sent as text; lists and dicts as JSON.
       - Never a secret - the server refuses secret-looking inputs here.
     type: dict
   commit:
@@ -98,7 +98,7 @@ options:
     choices: [present, absent]
     default: present
 notes:
-  - Making and changing a schedule needs rw on the launch configuration's flow.
+  - Making and changing a schedule needs rw on the operation's flow.
   - Handing a schedule to a service account is done on the server's pages; this module does not change the owner.
 """
 

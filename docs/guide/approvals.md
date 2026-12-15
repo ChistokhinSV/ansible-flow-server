@@ -31,7 +31,7 @@ Before you decide, each gate shows what happens next:
   and nobody decides in time, the gate times out and sends waiting hosts through its **`timeout`
   port, or through `rejected` when `timeout` is not wired**. A gate with no timeout says it has no
   time limit and waits until someone decides.
-- **Evidence**: the latest completed **Check** run of the same launch configuration that had ended
+- **Evidence**: the latest completed **Check** run of the same operation that had ended
   before this run was launched (how it went, when, and whether at the same commit).
 - **Summary**: when the approval step has a **Summary** in the flow, what the run computed for the
   approvers when the hosts got there, under the step's message: for example which hosts will

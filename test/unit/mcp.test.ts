@@ -221,7 +221,7 @@ for (const [name, config] of databases) {
       expect(await json(omar, 'project_list')).toEqual([
         expect.objectContaining({ project: 'net/edge', branch: 'main' }),
       ]);
-      expect(await json(omar, 'launch_config_list', { project: 'net/edge' })).toEqual([
+      expect(await json(omar, 'operation_list', { project: 'net/edge' })).toEqual([
         expect.objectContaining({ name: 'Change', flow: 'flows/change.flow.yaml' }),
       ]);
       const check = await json(omar, 'run_check', { config: 'net/edge/Change', mode: 'check' });
@@ -254,7 +254,7 @@ for (const [name, config] of databases) {
       expect(listed.runs[0]).toMatchObject({ id: launched.run, by: 'omar', config: 'Change' });
       expect(listed.next).toBeUndefined();
       // The configuration's list says how its last run stands.
-      expect(await json(omar, 'launch_config_list', { project: 'net/edge' })).toEqual([
+      expect(await json(omar, 'operation_list', { project: 'net/edge' })).toEqual([
         expect.objectContaining({
           name: 'Change',
           lastRun: expect.objectContaining({ id: launched.run, state: 'queued' }),

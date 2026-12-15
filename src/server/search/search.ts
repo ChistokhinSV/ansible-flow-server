@@ -4,7 +4,7 @@
 // the pages themselves.
 //   Workspaces and projects: by key and name.
 //   Flows: by name, key and file, at each visible project's commit (the cached flow list).
-//   Launch configurations: by name and flow file.
+//   Operations: by name and flow file.
 //   Actions (AFS-207): by title and sentence, those the person may run (a grant is enough).
 //   Runs: by number (`12`, `#12`, `run 12`), and the newest runs by flow and configuration name.
 //   Execution environments: by name.

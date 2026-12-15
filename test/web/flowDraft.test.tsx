@@ -706,13 +706,11 @@ describe('checking a draft before saving it (AFS-403)', () => {
     expect(screen.getByRole('button', { name: 'Stop editing' })).toBeTruthy();
   });
 
-  it('a flow with no launch configuration says what a check run needs, and keeps nothing', async () => {
+  it('a flow with no operation says what a check run needs, and keeps nothing', async () => {
     routes = base();
     await editing();
     fireEvent.click(screen.getByRole('button', { name: 'Check…' }));
-    expect(
-      await screen.findByText(/A check run needs a launch configuration of this flow/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/A check run needs an operation of this flow/)).toBeTruthy();
     expect(bodies['POST /drafts/d1/dev-bundle']).toBeUndefined();
   });
 });

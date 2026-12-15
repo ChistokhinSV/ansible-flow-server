@@ -248,7 +248,7 @@ describe('Run again ▾', () => {
     expect(posted).toEqual([]);
     first.unmount();
     const why =
-      'Run #41 ran another branch or commit than its launch configuration names: people who may change this flow run it again';
+      'Run #41 ran another branch or commit than its operation names: people who may change this flow run it again';
     routes['GET /runs/r1/relaunch'] = () => ({
       body: { ...offer, may: { again: false, change: false, debug: false, why } },
     });

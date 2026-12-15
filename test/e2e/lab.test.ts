@@ -88,7 +88,7 @@ describe.skipIf(!on)('the lab', () => {
     // Each host's own output.
     const host = await olga.get(`/api/v1/runs/${launched.id}/hosts/${id('mark-web')}/web-01`);
     expect(JSON.stringify(host.entries)).toMatch(/changed|ok/);
-    // The launch configuration tells olga when a run ends, by email.
+    // The operation tells olga when a run ends, by email.
     const told = await until('the run-ended email', async () =>
       (await mails('olga@example.net')).find((m) => m.Subject.includes(`run ${run.number}`)),
     );

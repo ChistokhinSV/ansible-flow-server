@@ -1,4 +1,4 @@
-// Launch configurations: a flow of a project with what a run of it needs, saved under a name,
+// Operations: a flow of a project with what a run of it needs, saved under a name,
 // so launching is one choice instead of a form filled in again each time. A configuration
 // names; it holds no secret (those are credentials) and no copy of the flow (that is git's).
 import { randomUUID } from 'node:crypto';
@@ -337,7 +337,7 @@ export class LaunchConfigs {
   ) {
     const name = input.name.trim();
     if (name.length < 1 || name.length > 100)
-      throw invalid('A launch configuration has a name of 1 to 100 characters', 'name');
+      throw invalid('An operation has a name of 1 to 100 characters', 'name');
     const gitRef = input.gitRef?.trim() || undefined;
     const commit = input.commit?.trim() || undefined;
     const at = await this.commitFor(project, gitRef, commit);
@@ -593,7 +593,7 @@ export class LaunchConfigs {
       if (!done.numInsertedOrUpdatedRows)
         throw new LaunchError(
           'taken',
-          `The project has a launch configuration "${columns.name}" already`,
+          `The project has an operation "${columns.name}" already`,
           'name',
         );
       await this.write(id, credentials, trx);
@@ -604,7 +604,7 @@ export class LaunchConfigs {
   /** Changes a configuration: what is given replaces what was; the whole is checked again. */
   async update(id: string, change: Partial<LaunchConfigInput>): Promise<LaunchConfig> {
     const current = await this.get(id);
-    if (!current) throw new LaunchError('not_found', 'No such launch configuration');
+    if (!current) throw new LaunchError('not_found', 'No such operation');
     const project = await getProject(this.db, current.project);
     if (!project) throw new LaunchError('not_found', 'No such project');
     const merged: LaunchConfigInput = {
@@ -647,7 +647,7 @@ export class LaunchConfigs {
       if (/unique|duplicate/i.test(String((e as Error).message)))
         throw new LaunchError(
           'taken',
-          `The project has a launch configuration "${columns.name}" already`,
+          `The project has an operation "${columns.name}" already`,
           'name',
         );
       throw e;
@@ -665,7 +665,7 @@ export class LaunchConfigs {
       // AFS-176: and its signed links' tokens.
       await trx.deleteFrom('launch_token').where('config_id', '=', id).execute();
       const done = await trx.deleteFrom('launch_config').where('id', '=', id).executeTakeFirst();
-      if (!done.numDeletedRows) throw new LaunchError('not_found', 'No such launch configuration');
+      if (!done.numDeletedRows) throw new LaunchError('not_found', 'No such operation');
     });
   }
 }

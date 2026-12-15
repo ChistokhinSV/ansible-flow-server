@@ -68,7 +68,7 @@ export async function rootInventories(
   return out;
 }
 
-/** The inventories the project's launch configurations run with, by configuration name. */
+/** The inventories the project's operations run with, by configuration name. */
 export async function usedInventories(
   db: Kysely<Schema>,
   projectId: string,

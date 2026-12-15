@@ -12,11 +12,11 @@ workspace). Everyone else changes the inventory in git, as before.
 ## Which inventory
 
 The **Inventory** list at the top offers what `ansible.cfg` names first ("named by ansible.cfg"),
-then the inventories the project's launch configurations run with ("used by Edge lab hosts"), then
+then the inventories the project's operations run with ("used by Edge lab hosts"), then
 the files that look like inventories: `hosts`, `inventory.*` at the top of the repository, the files
 and folders under `inventory/` or `inventories/`, and any other INI or YAML file at the top of the
 repository that reads as an inventory, such as `lab.ini` (a playbook, a `tox.ini` or a variables
-file does not). The tab starts at the one `ansible.cfg` names, else one a launch configuration uses,
+file does not). The tab starts at the one `ansible.cfg` names, else one an operation uses,
 else the first.
 
 A folder is read as Ansible reads a directory inventory: every file in it, with `host_vars/` and
@@ -78,7 +78,7 @@ To vault a value instead:
    `ansible-vault encrypt_string --vault-id network@prompt --name api_token`.
 2. Put the result in a vaulted file of the group or host, such as `group_vars/edge/vault.yml`, with
    **Files** (or a commit of your own). The Inventory tab lists its variables by name.
-3. Give the launch configuration a `vault` [credential](credentials.md) with the same vault id and
+3. Give the operation a `vault` [credential](credentials.md) with the same vault id and
    password, so runs can decrypt it.
 
 Masking goes by name, so a secret under another name (`snmp_community`) shows. Vault such values.

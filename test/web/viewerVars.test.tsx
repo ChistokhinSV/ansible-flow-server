@@ -61,7 +61,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the inventory of the flow’s runs', () => {
-  it('the one its launch configurations name when they agree; else ansible.cfg’s', () => {
+  it('the one its operations name when they agree; else ansible.cfg’s', () => {
     const c = (flowFile: string, inventory?: string | null) => ({ flowFile, inventory });
     expect(
       flowInventory([c('a.flow.yaml', 'inv/prod.yml'), c('b.flow.yaml', 'x')], 'a.flow.yaml'),

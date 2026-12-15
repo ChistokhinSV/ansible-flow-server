@@ -223,7 +223,7 @@ const DEFS: Def[] = [
     name: 'AFS_DEFAULT_WORKER_TAGS',
     label: 'Default worker tags',
     group: 'Workers and queue',
-    help: 'Where runs of a launch configuration that names no targets go: workers with all these tags.',
+    help: 'Where runs of an operation that names no targets go: workers with all these tags.',
     kind: 'now',
     type: 'list',
     default: 'server',

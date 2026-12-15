@@ -74,7 +74,7 @@ interface Again {
 }
 
 /**
- * The launch configurations of these runs, with their addresses. A configuration that is gone
+ * The operations of these runs, with their addresses. A configuration that is gone
  * since, or whose project this person no longer sees, is left out.
  */
 async function launchAgain(runs: Run[], projects: ProjectAt[]): Promise<Again[]> {
@@ -849,8 +849,7 @@ export function Home({ me }: { me: User }) {
             {/* AFS-152: where runs start, only to who may start one. */}
             {launchesAny(myAccess.data) ? (
               <>
-                No run yet. Runs start from a launch configuration of a{' '}
-                <Link to="/workspaces">project</Link>.
+                No run yet. Runs start from an operation of a <Link to="/workspaces">project</Link>.
               </>
             ) : (
               'No run yet.'

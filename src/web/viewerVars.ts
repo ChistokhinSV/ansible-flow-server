@@ -15,14 +15,14 @@ import type { HostMessage, Snapshot } from '@ansible-flow/core/protocol';
 /** AFS-246: the designer's repository findings (its repoFindings), which the server adds too. */
 export const REPO_CODES = ['input-hides-inventory', 'binding-connection-local'];
 
-/** A launch configuration as far as the inventory of its runs goes. */
+/** An operation as far as the inventory of its runs goes. */
 export interface ConfigInventory {
   flowFile: string;
   inventory?: string | null;
 }
 
 /**
- * The inventory the runs of the flow at `path` use, as its launch configurations name it: theirs
+ * The inventory the runs of the flow at `path` use, as its operations name it: theirs
  * when they all name the same one; otherwise (none, or several that differ) what the
  * repository's ansible.cfg names, as a run without one gets.
  */

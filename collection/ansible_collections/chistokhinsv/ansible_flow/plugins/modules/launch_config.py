@@ -7,9 +7,9 @@ from __future__ import annotations
 
 DOCUMENTATION = r"""
 module: launch_config
-short_description: Manage launch configurations of Ansible Flow Server
+short_description: Manage operations of Ansible Flow Server
 description:
-  - Creates, changes and deletes a launch configuration of an Ansible Flow Server project - a flow of the
+  - Creates, changes and deletes an operation of an Ansible Flow Server project - a flow of the
     project with what its runs get - branch or commit, inventory, execution environment, mode, limit, start
     values of its inputs, credentials, and whom its runs tell.
   - Idempotent - only the options given are compared, and only what differs is changed.
@@ -112,7 +112,7 @@ options:
     choices: [present, absent]
     default: present
 notes:
-  - Making and changing a launch configuration needs rw on its flow.
+  - Making and changing an operation needs rw on its flow.
 """
 
 EXAMPLES = r"""
@@ -212,7 +212,7 @@ def main():
             module.exit_json(changed=changed, diff=diff, launch_config=None)
 
         if current is None and not p["flow_file"]:
-            module.fail_json(msg="Launch configuration %s does not exist: give its flow_file to create it" % p["name"])
+            module.fail_json(msg="Operation %s does not exist: give its flow_file to create it" % p["name"])
 
         environment = p["environment"]
         if environment:

@@ -225,7 +225,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
           selfApprove: { type: 'boolean' },
           // AFS-179: operators may start debug runs (off: rw on the flow).
           operatorsDebug: { type: 'boolean' },
-          // AFS-45: new launch configurations start with "real runs need passing scenarios".
+          // AFS-45: new operations start with "real runs need passing scenarios".
           requireScenarios: { type: 'boolean' },
         }),
       },
@@ -310,7 +310,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       const project = await createProject(db, workspace.id, asked, deps.allowLocal);
       if (start && sample) {
         const started = await startProject(deps, project, start, me, `the ${sample} sample`);
-        // AFS-124: and the sample's launch configurations, so it runs at once.
+        // AFS-124: and the sample's operations, so it runs at once.
         const launch = await addSampleLaunchConfigs(deps, started.project, sample);
         request.log.info(
           {
@@ -496,7 +496,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
             'Send {"sample": "<key>"}, or a zip (application/zip) or tar.gz (application/gzip) as the body',
         });
       const started = await startProject(deps, project, files, me, what);
-      // AFS-124: a sample brings its launch configurations.
+      // AFS-124: a sample brings its operations.
       const launch =
         !Buffer.isBuffer(body) && typeof body?.sample === 'string'
           ? await addSampleLaunchConfigs(deps, started.project, body.sample)
@@ -718,7 +718,7 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       try {
         const seen = await flows.view(project.id, commit, request.query.path);
         // AFS-246: the findings that need the repository (its inventory, roles and files), with
-        // the inventory the flow's launch configurations name (as the canvas reads it).
+        // the inventory the flow's operations name (as the canvas reads it).
         const view = deps.vars
           ? {
               ...seen,

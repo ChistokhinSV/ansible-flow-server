@@ -55,11 +55,11 @@ export interface Credential {
    * the workspace's administrators; others see which provider.
    */
   refs?: Record<string, RefShown>;
-  /** How many projects (for their repository) and launch configurations use it. */
+  /** How many projects (for their repository) and operations use it. */
   usedBy: number;
   /**
    * AFS-150: what uses it, by name (given to administrators, who may delete it): a project's
-   * repository, or a launch configuration (with its project's key, for a link).
+   * repository, or an operation (with its project's key, for a link).
    */
   uses?: CredentialUse[];
   createdAt: string;
@@ -91,9 +91,9 @@ export class CredentialError extends Error {
 export interface CredentialUse {
   /** AFS-360 (R1E5-1): `environment`, an environment that pushes its images with it. */
   kind: 'project' | 'launch' | 'environment';
-  /** The project's key; for a launch configuration, the key of its project; empty for an environment. */
+  /** The project's key; for an operation, the key of its project; empty for an environment. */
   project: string;
-  /** The launch configuration's or the environment's id. */
+  /** The operation's or the environment's id. */
   id?: string;
   name: string;
 }
@@ -492,7 +492,7 @@ export async function deleteCredential(db: Db, id: string): Promise<void> {
     if (launch)
       throw new CredentialError(
         'in_use',
-        `The launch configuration "${launch.name}" gives it to its runs: take it out there first`,
+        `The operation "${launch.name}" gives it to its runs: take it out there first`,
       );
     // AFS-71: an environment's pushes sign in with it.
     const environment = await trx
@@ -688,7 +688,7 @@ export async function rotate(db: Db, from: MasterKey, to: MasterKey): Promise<nu
     const streams = await resealSinks(trx, again);
     // AFS-200: secret settings saved in the Settings page (the metrics token).
     const serverSettings = await resealSettings(trx, again);
-    // AFS-400: the launch configurations' stored secret inputs.
+    // AFS-400: the operations' stored secret inputs.
     const storedInputs = await resealStoredInputs(trx, again);
     await trx.deleteFrom('setting').where('name', '=', CHECK).execute();
     await trx

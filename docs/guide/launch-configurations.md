@@ -1,5 +1,5 @@
-# Launch configurations
+# Operations
 
 [The guide](README.md)
 
-Moved to [Run playbooks › Launch configurations](runs.md#launch-configurations).
+Moved to [Run playbooks › Operations](runs.md#operations).
