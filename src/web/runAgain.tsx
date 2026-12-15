@@ -243,6 +243,7 @@ export function RunAgainMenu({
   mayDebug,
   busy,
   openAtStart = false,
+  upFront = false,
   onAgain,
   onChange,
 }: {
@@ -254,6 +255,8 @@ export function RunAgainMenu({
   busy: boolean;
   /** AFS-212: open when shown (Run again in Home's inbox comes here for its choices). */
   openAtStart?: boolean;
+  /** AFS-398: the report of a run offers its failed hosts as a button of its own, beside the menu. */
+  upFront?: boolean;
   onAgain(body?: RelaunchBody): void;
   onChange(to: string): void;
 }) {
@@ -339,6 +342,18 @@ export function RunAgainMenu({
     : again.confirm;
   return (
     <div className="more-menu run-again" ref={box}>
+      {upFront && showOnly && (
+        <button
+          type="button"
+          className="primary"
+          disabled={busy}
+          title={`Only ${notOkNames}: the same commit and inputs`}
+          data-run-failed-again
+          onClick={() => pick('only')}
+        >
+          Run failed hosts again
+        </button>
+      )}
       <button
         ref={button}
         type="button"

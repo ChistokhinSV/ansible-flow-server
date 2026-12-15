@@ -66,6 +66,7 @@ All notable changes to Ansible Flow Server.
 - The launch configuration form warns when the chosen environment is built on the server and pushed to no registry while the runs go to another worker, which could not pull its image.
 - A new server starts with one workspace, **Default**, made with the first administrator, so the first page is no longer an empty list of workspaces. A server that has a workspace is not changed.
 - With one workspace, people who cannot add another see its name as a heading in the menu, not a switcher.
+- A run's page opens as a report for people who may not edit the flow: where the run stands, its problems, how each host went, what ran and the output, on one page with no panels to open. **Host** above the output narrows it to one host, and **Run failed hosts again** stands beside **Run again ▾**. **Diagram** shows the workbench and **Report** comes back; the choice is remembered. People who may edit the flow still get the workbench first, and a debug run always does.
 - The menu's search finds every page of the menu by its name (Inbox, Runs, Queue, Actions, Workers and the others), the workspace's pages with the workspace named, and the API's search answers them too.
 - The Inbox's **Launch again** names the project beside the workspace; the section of runs going says **Queued now** when they only wait; the runners tile says **whole server** when the page shows one workspace.
 - Deleting a person asks with their name and their login.
