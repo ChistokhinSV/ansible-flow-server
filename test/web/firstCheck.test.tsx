@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  CheckFlowButton,
   type FirstCheckOffer,
   FirstCheckSheet,
   freeFlowFile,
@@ -126,6 +127,76 @@ describe('the first-check sheet', () => {
       environment: 'e1',
     });
     expect(screen.getByRole('link', { name: 'Open the launch configuration' })).toBeTruthy();
+  });
+
+  it('AFS-383: for a flow that is there: no name to ask, Check it, and its launch form when it asks inputs', async () => {
+    const fetch = vi.fn(async () =>
+      Response.json(
+        {
+          flow: {
+            file: 'flows/site/site.flow.yaml',
+            key: 'site',
+            name: 'Site',
+            steps: 2,
+            notes: [],
+          },
+          commit: 'a'.repeat(40),
+          branch: 'main',
+          config: { id: 'c9', name: 'Site (check)' },
+          left: ['The check run did not start: devices is required.'],
+        },
+        { status: 201 },
+      ),
+    );
+    vi.stubGlobal('fetch', fetch);
+    window.history.replaceState(null, '', '/w/network/edge/flow/flows/site/site.flow.yaml');
+    render(
+      <CheckFlowButton
+        workspace="network"
+        project={PROJECT}
+        flow={{ file: 'flows/site/site.flow.yaml', name: 'Site' }}
+        offer={OFFER}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Check it…' }));
+    expect(screen.getByRole('heading', { name: 'Check Site' })).toBeTruthy();
+    // The flow has its name and its file: neither is asked, and nothing is committed.
+    expect((screen.getByLabelText('Flow name').closest('.field') as HTMLElement).hidden).toBe(true);
+    expect(screen.getByText(/Makes the launch configuration/).textContent).not.toMatch(/commit/);
+    fireEvent.click(screen.getByRole('button', { name: 'Check it' }));
+    // It asks for inputs: the made configuration's launch form is where they are given.
+    await waitFor(() => expect(window.location.pathname).toBe('/w/network/edge/launch/c9'));
+    const sent = JSON.parse(
+      (fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
+    );
+    expect(sent).toEqual({
+      flow: 'flows/site/site.flow.yaml',
+      inventory: 'inventories/lab.yml',
+      credentials: ['k1'],
+      environment: 'e1',
+    });
+  });
+
+  it('AFS-383: no Check it for a flow the offer does not hold, or with no offer', () => {
+    const { container } = render(
+      <CheckFlowButton
+        workspace="network"
+        project={PROJECT}
+        flow={{ file: 'flows/other/other.flow.yaml', name: 'Other' }}
+        offer={OFFER}
+      />,
+    );
+    expect(container.textContent).toBe('');
+    cleanup();
+    const none = render(
+      <CheckFlowButton
+        workspace="network"
+        project={PROJECT}
+        flow={{ file: 'flows/site/site.flow.yaml', name: 'Site' }}
+        offer={undefined}
+      />,
+    );
+    expect(none.container.textContent).toBe('');
   });
 
   it('words names, files and inventories as the server does', () => {

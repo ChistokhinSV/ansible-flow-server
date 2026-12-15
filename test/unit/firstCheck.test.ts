@@ -197,6 +197,44 @@ describe('the first check run of a playbook (AFS-217)', () => {
     expect(ro.statusCode).toBe(403);
   });
 
+  it('AFS-383: checks a flow that is there: no commit, a configuration of its own, a queued check run', async () => {
+    const offer = (await call(omar, 'GET', `/api/v1/projects/${project.id}/first-check`)).json();
+    const post = (who: string, body: unknown) =>
+      call(who, 'POST', `/api/v1/projects/${project.id}/first-check`, body);
+    // A flow that asks nothing (the one the first test made of site.yml) starts at once.
+    const flow = 'flows/site-2/site-2.flow.yaml';
+    expect(offer.flows).toContain(flow);
+    const r = await post(omar, { flow, inventory: 'inventory.ini' });
+    expect(r.statusCode, r.body).toBe(201);
+    const done = r.json();
+    // Nothing was committed: the branch is where it was.
+    expect(done.commit).toBe(offer.commit);
+    expect(done.flow).toMatchObject({ file: flow, name: 'Site' });
+    expect(done.config.name).toBe('Site (check 3)');
+    expect(done.left, JSON.stringify(done.left)).toBeUndefined();
+    const run = (await call(omar, 'GET', `/api/v1/runs/${done.run.id}`)).json();
+    expect(run).toMatchObject({ mode: 'check', state: 'queued', commit: offer.commit });
+    const config = (await call(omar, 'GET', `/api/v1/launch-configs/${done.config.id}`)).json();
+    expect(config).toMatchObject({ flowFile: flow, mode: 'check', inventory: 'inventory.ini' });
+    const audit = await listAudit(database.db, { action: 'project.first-check' });
+    expect(audit.entries[0]?.detail).toMatchObject({ flow, run: done.run.id });
+    expect(audit.entries[0]?.detail).not.toHaveProperty('playbook');
+
+    // A flow that needs an input gets its configuration; the run waits for the launch form.
+    const hello = (offer.flows as string[]).find((f) => f.includes('hello')) as string;
+    const asks = (await post(omar, { flow: hello })).json();
+    expect(asks.config.name).toBe(`${asks.flow.name} (check)`);
+    expect(asks.run).toBeUndefined();
+    expect(asks.left?.[0]).toMatch(/did not start: devices is required/);
+
+    // A file that is not a flow, both a playbook and a flow, neither, and ro.
+    expect((await post(omar, { flow: 'site.yml' })).statusCode).toBe(404);
+    expect((await post(omar, { flow: 'flows/none/none.flow.yaml' })).statusCode).toBe(404);
+    expect((await post(omar, { flow, playbook: 'site.yml' })).statusCode).toBe(422);
+    expect((await post(omar, {})).statusCode).toBe(422);
+    expect((await post(lina, { flow })).statusCode).toBe(403);
+  });
+
   it('reads ansible.cfg, keys and names as the pages show them', () => {
     expect(cfgInventory('[defaults]\ninventory = inventories/lab.yml # the lab\n')).toBe(
       'inventories/lab.yml',

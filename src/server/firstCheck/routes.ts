@@ -8,6 +8,8 @@
 //        commit, the person its author), makes the launch configuration "<name> (check)" in Check
 //        mode and queues a check run: {flow, commit, config, run}. What fails after the commit is
 //        said in `left`, with what was made.
+//        AFS-383: {flow, ...} in place of `playbook`: a flow of the branch that is there already.
+//        Nothing is committed: the configuration is made and the check run queued.
 //
 // rw on the workspace (api/catalog.ts). No credential is allowed: the answer says hosts that need
 // one will be unreachable. The configuration and the run get their usual audit entries, marked as
@@ -18,6 +20,7 @@ import { recordAudit } from '../audit/store';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { playbooksIn, StartFromError } from '../drafts/startFrom';
+import { summarizeFlow } from '../flows';
 import { usedInventories } from '../inventory/found';
 import { type LaunchConfig, LaunchConfigs, LaunchError } from '../launch/configs';
 import { prepareLaunch, withoutSecrets } from '../launch/prepare';
@@ -48,7 +51,10 @@ export interface FirstCheckDeps {
 }
 
 export interface FirstCheckBody {
-  playbook: string;
+  /** A playbook of the branch to make a flow of; or `flow`. */
+  playbook?: string;
+  /** AFS-383: a flow file of the branch to check as it is; or `playbook`. */
+  flow?: string;
   name?: string;
   inventory?: string;
   credentials?: string[];
@@ -190,10 +196,10 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
         ...ID,
         body: {
           type: 'object',
-          required: ['playbook'],
           additionalProperties: false,
           properties: {
             playbook: text(1024, 1),
+            flow: text(1024, 1),
             name: text(120),
             inventory: text(1024),
             credentials: { type: 'array', maxItems: 10, items: text(64, 1) },
@@ -208,29 +214,63 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
       if (!me) return reply;
       const body = request.body;
       try {
+        if (!body.playbook === !body.flow)
+          throw new StartFromError('refused', 'Name a playbook or a flow, one of them');
         const { project, ref, commit } = await placeOf(request.params.id, body.branch);
-        const playbook = body.playbook.replace(/^\.?\/+/, '');
-        if (!(await playbooksIn(git, project.id, commit)).includes(playbook))
-          throw new StartFromError('not_found', `${playbook} is not a playbook of ${ref}`);
-        const name = body.name?.trim() || nameOfPlaybook(playbook);
-        const files = new Set(await git.files(project.id, commit));
-        const { key, file } = freeFlow(name, files);
-        const made = await flowOfPlaybook(git, project.id, commit, playbook, name, key, file);
-        const saved = await commitNew(
-          deps,
-          project,
-          ref,
-          [{ path: file, text: made.text }],
-          `Make a flow of ${playbook} for its first check run`,
-          me,
-        );
-        request.auditDetail = { playbook, flow: file, commit: saved.commit };
-        const done: FirstCheckDone = {
-          flow: { file, key, name, steps: made.steps, notes: made.notes.slice(0, 20) },
-          commit: saved.commit,
-          branch: saved.branch,
-          ...(body.credentials?.length ? {} : { noCredential: true }),
-        };
+        let done: FirstCheckDone;
+        let file: string;
+        let name: string;
+        if (body.flow) {
+          // AFS-383: a flow that is there: nothing to commit, only its first configuration.
+          file = body.flow.replace(/^\.?\/+/, '');
+          const text = file.endsWith('.flow.yaml')
+            ? (await git.read(project.id, commit, file).catch(() => undefined))?.toString('utf8')
+            : undefined;
+          if (text === undefined)
+            throw new StartFromError('not_found', `${file} is not a flow of ${ref}`);
+          const flow = summarizeFlow(file, text);
+          name =
+            body.name?.trim() || flow.name || nameOfPlaybook(file.replace(/\.flow\.yaml$/, ''));
+          request.auditDetail = { flow: file, commit };
+          done = {
+            flow: { file, key: flow.key ?? '', name, steps: flow.steps ?? 0, notes: [] },
+            commit,
+            branch: ref,
+            ...(body.credentials?.length ? {} : { noCredential: true }),
+          };
+        } else {
+          const playbook = (body.playbook as string).replace(/^\.?\/+/, '');
+          if (!(await playbooksIn(git, project.id, commit)).includes(playbook))
+            throw new StartFromError('not_found', `${playbook} is not a playbook of ${ref}`);
+          name = body.name?.trim() || nameOfPlaybook(playbook);
+          const files = new Set(await git.files(project.id, commit));
+          const free = freeFlow(name, files);
+          file = free.file;
+          const made = await flowOfPlaybook(
+            git,
+            project.id,
+            commit,
+            playbook,
+            name,
+            free.key,
+            file,
+          );
+          const saved = await commitNew(
+            deps,
+            project,
+            ref,
+            [{ path: file, text: made.text }],
+            `Make a flow of ${playbook} for its first check run`,
+            me,
+          );
+          request.auditDetail = { playbook, flow: file, commit: saved.commit };
+          done = {
+            flow: { file, key: free.key, name, steps: made.steps, notes: made.notes.slice(0, 20) },
+            commit: saved.commit,
+            branch: saved.branch,
+            ...(body.credentials?.length ? {} : { noCredential: true }),
+          };
+        }
         const left: string[] = [];
         const config = await makeConfig(project, ref, file, name, body).catch((e: unknown) => {
           if (!(e instanceof LaunchError)) throw e;
@@ -270,7 +310,13 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
         }
         if (left.length) done.left = left;
         request.log.info(
-          { by: me.login, project: project.key, playbook, flow: file, run: done.run?.id },
+          {
+            by: me.login,
+            project: project.key,
+            ...(body.playbook ? { playbook: body.playbook } : {}),
+            flow: file,
+            run: done.run?.id,
+          },
           'First check',
         );
         return reply.code(201).send(done);
