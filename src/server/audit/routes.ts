@@ -83,6 +83,7 @@ export const ACTIONS: Record<string, Action> = {
   'POST /api/v1/drafts/:id/dev-bundle': { action: 'draft.check', id: at() },
   // AFS-202: a preview changes nothing: the route records its own entry when it saves.
   'POST /api/v1/drafts/:id/save-to-library': { action: 'library.save', id: at(), self: true },
+  'POST /api/v1/library/save': { action: 'library.save', id: 'none', self: true },
   'DELETE /api/v1/drafts/:id': { action: 'draft.discard', id: at() },
   'POST /api/v1/projects/:id/drafts/restore': { action: 'draft.restore', id: 'reply' },
   'POST /api/v1/drafts/:id/start-from': { action: 'draft.start', id: at() },

@@ -175,4 +175,36 @@ describe('Save to Library', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onDone).toHaveBeenCalledWith();
   });
+
+  it('AFS-394: offers to copy what the steps run, and sends it with the save', async () => {
+    const plain = routes['POST /drafts/d1/save-to-library'];
+    routes['POST /drafts/d1/save-to-library'] = (body) => {
+      const answer = plain?.(body) ?? {};
+      if (!body?.preview) return answer;
+      const p = answer.body as ReturnType<typeof preview>;
+      return {
+        body: {
+          ...p,
+          taken: undefined,
+          needs: p.needs.map((n) => ({ ...n, files: 1 })),
+          copy: { files: 1, bytes: 120 },
+        },
+      };
+    };
+    render(<SaveToLibrary draft={draft} node="n4" onDone={() => undefined} />);
+    const tick = (await screen.findByLabelText(
+      /Copy what the steps run to net-library \(1 file,/,
+    )) as HTMLInputElement;
+    expect(tick.checked).toBe(false);
+    expect(screen.getByText(/That step will be a draft there/)).toBeTruthy();
+    fireEvent.click(tick);
+    expect(screen.getByText(/Copied there \(1 file\)/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Key'), { target: { value: 'edge-backup' } });
+    await waitFor(() =>
+      expect(asked.at(-1)?.body).toMatchObject({ preview: true, key: 'edge-backup' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save to library' }));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(saves()[0]?.body).toMatchObject({ copy: true, key: 'edge-backup' });
+  });
 });

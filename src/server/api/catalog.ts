@@ -560,6 +560,15 @@ export const ROUTES: Record<string, RouteDoc> = {
     "Save a subflow of the draft (`node`: its id) to a library project (`library`: `<workspace>/<project>`, rw on its workspace) as the flow `flows/<key>/<key>.flow.yaml`: its inputs and outputs become the flow's, and steps that run this repository's playbooks or roles are drafts there. One commit by you in the library project; with `link` (the default), the draft's subflow becomes the library's copy, pinned to that version and commit (an edit of the draft, taken back with undo). With `preview`: the file, version, contract, needs and whether the key is taken; nothing is written. 409 when the key is taken and `replace` is not set (a replace makes the next version); 403 without rw on the library's workspace",
     { ...json(ANSWERS.librarySaved, 201), also: 200 },
   ),
+  // AFS-405: the same save from a client that edits the flow outside the server.
+  'POST /api/v1/library/save': S(
+    'Library',
+    'signed in',
+    'server',
+  )(
+    "Save a subflow of a flow you send (`flow`: its text, `file`: its path, `node`: the subflow's id) to a library project (`library`, rw on its workspace), as the draft route does: one commit by you, `flows/<key>/<key>.flow.yaml`. With `copy`, the roles and files the steps run that the library lacks are taken from `files` (`path` in your repository, `base64`), in the same commit; files no step needs are left out. With `preview`: the plan, with `needs[].missing` saying what to send; nothing is written. Nothing of yours is changed: `adopt` (`design`, `source`) with `library.from`, `version` and `commit` is what makes your step the library's copy. 409 when the key is taken and `replace` is not set",
+    { ...json(ANSWERS.librarySaved, 201), also: 200 },
+  ),
   'GET /api/v1/projects/:id/drafts': S(
     'Editing',
     'signed in',
