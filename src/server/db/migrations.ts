@@ -119,7 +119,7 @@ const MIGRATIONS: Record<string, Migration> = {
   },
   // AFS-400: a launch configuration's stored secret inputs: one sealed value per input name,
   // gone with the configuration.
-  '0052_launch_config_input': {
+  '0053_launch_config_input': {
     async up(db: Kysely<unknown>) {
       await db.schema
         .createTable('launch_config_input')
