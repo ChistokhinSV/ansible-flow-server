@@ -494,14 +494,14 @@ describe('AFS-210: moving a flow in Files', () => {
         changes: [{ op: 'move', from: 'flows/hello', to: 'flows/hi' }],
       }),
     );
-    routes['GET /projects/p1/launch-configs'] = () => ({
+    routes['GET /projects/p1/operations'] = () => ({
       body: [
         { id: 'c1', name: 'Hello nightly', flowFile: 'flows/hello/hello.flow.yaml' },
         // Pinned to a commit: the flow stays there, nothing to say.
         { id: 'c2', name: 'Hello pinned', flowFile: 'flows/hello/hello.flow.yaml', commit: COMMIT },
       ],
     });
-    routes['GET /launch-configs/c1/schedules'] = () => ({
+    routes['GET /operations/c1/schedules'] = () => ({
       body: [{ id: 's1', name: 'At three', enabled: true }],
     });
     routes['POST /projects/p1/files'] = () => ({

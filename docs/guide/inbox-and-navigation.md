@@ -16,7 +16,7 @@ unfolds it; on phones it collapses into **Menu**):
   - **Runs** (`/runs`): all runs across workspaces, filterable by workspace, state, project, launch
     configuration and **Mine**.
   - **Approvals** (`/approvals`): gates waiting for a decision, badged with your pending count.
-  - **Actions** (`/actions`): self-service [actions](actions.md) you can run (people with action-only
+  - **Actions** (`/operations`): self-service [actions](actions.md) you can run (people with action-only
     access see **Actions** as their entire menu).
 - **Build** (scoped to the **workspace switcher** at the top of the group): **Projects**,
   **Library** (shared subflows across all readable workspaces), **Environments** and

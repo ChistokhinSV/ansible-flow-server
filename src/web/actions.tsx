@@ -1,7 +1,7 @@
 // AFS-175: actions (ADR-0036): approved launches for people who do not read flows. The Actions
 // page (cards), an action's short form (only what it asks, what will happen in words, Run), and
 // the plain progress view of a run of it. No canvas, no YAML, no Ansible words. And the action's
-// settings, links and grants (AFS-201: on its own page, /actions/<id>/edit).
+// settings, links and grants (AFS-201: on its own page, /operations/<id>/edit).
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { actionEditAddress } from '../server/actions/types';
 import { ActionLinks, ValueLink } from './actionLinks';
@@ -36,7 +36,7 @@ import {
 } from './ui';
 
 /** Where an action's form and a run's progress are. */
-export const actionAddress = (id: string) => `/actions/${encodeURIComponent(id)}`;
+export const actionAddress = (id: string) => `/operations/${encodeURIComponent(id)}`;
 export { actionEditAddress };
 
 /**
@@ -51,7 +51,7 @@ export function linkWithValues(origin: string, id: string, values: Record<string
   ).toString();
   return `${origin}/a/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
 }
-export const progressAddress = (run: string) => `/actions/runs/${encodeURIComponent(run)}`;
+export const progressAddress = (run: string) => `/operations/runs/${encodeURIComponent(run)}`;
 
 const names = (text: string) =>
   text
@@ -545,7 +545,7 @@ export function ActionRefused({ message }: { message: string }) {
             : message}
         </p>
         <div className="actions">
-          <Link to="/actions" className="button">
+          <Link to="/operations" className="button">
             Back to actions
           </Link>
         </div>
@@ -810,7 +810,7 @@ export function ActionFormView({
                 Copy a link with these values
               </button>
             )}
-            <Link to="/actions">Back to actions</Link>
+            <Link to="/operations">Back to actions</Link>
           </div>
           {copied && (
             <p className="muted small" role="status">
@@ -856,7 +856,9 @@ function useProgress(run: string) {
   useEffect(() => {
     setLive(undefined);
     if (typeof EventSource === 'undefined') return;
-    const events = new EventSource(`/api/v1/actions/runs/${encodeURIComponent(run)}/events`);
+    const events = new EventSource(
+      `/api/v1/operations/published/runs/${encodeURIComponent(run)}/events`,
+    );
     events.addEventListener('progress', (e) => {
       try {
         setLive(JSON.parse((e as MessageEvent).data) as ActionProgress);
@@ -982,7 +984,7 @@ export function ActionRunPage({ run }: { run: string }) {
               Run it again
             </Link>
           )}
-          <Link to="/actions">All actions</Link>
+          <Link to="/operations">All actions</Link>
           {p.runPage && <Link to={p.runPage}>The full run page</Link>}
         </div>
         {!p.failed && p.ask.length > 0 && (

@@ -89,7 +89,7 @@ Through the API, `targets` when creating or changing a configuration:
   after the last target, unless the configuration sets `"lastResort": "none"`.
 - A configuration without targets runs on the server's built-in worker, as before workers.
 - A launch is refused (`422`) when no target, the last resort included, has a registered worker
-  that may run the workspace. The configuration's `where` (in `GET /api/v1/launch-configs/<id>`)
+  that may run the workspace. The configuration's `where` (in `GET /api/v1/operations/<id>`)
   says so before Launch, in `refused`, with the same reason.
 - A queued run (a step-by-step or debug run too) says that it waits and why: `waits` in
   `GET /api/v1/runs/<id>`, with the queue's reason and since when. Its page and the debugger's

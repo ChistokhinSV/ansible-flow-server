@@ -265,9 +265,7 @@ describe('starting a hosted project over the API', () => {
     ]);
     // AFS-124: the sample's launch configurations come with it, so the flow runs at once.
     const wanted = sampleLaunches('hello');
-    const configs = (
-      await call(dana, 'GET', `/api/v1/projects/${project.id}/launch-configs`)
-    ).json();
+    const configs = (await call(dana, 'GET', `/api/v1/projects/${project.id}/operations`)).json();
     expect(
       configs.map((c: { name: string; flowFile: string; inputs: unknown; mode: string }) => [
         c.name,

@@ -466,7 +466,7 @@ describe("the launch dialog's inventory", () => {
     );
     await agent.start();
     // The built-in worker's configuration: read on the server, as before.
-    const atServer = await onB('POST', `/api/v1/launch-configs/${config}/facts`, {});
+    const atServer = await onB('POST', `/api/v1/operations/${config}/facts`, {});
     expect(atServer.statusCode, atServer.body).toBe(200);
     expect(atServer.json().environment).toBe('the server');
     expect(local.length).toBe(1);
@@ -478,7 +478,7 @@ describe("the launch dialog's inventory", () => {
       .where('id', '=', config)
       .execute();
     await until(async () => (await registry.get(w.id))?.state === 'online');
-    const facts = await onB('POST', `/api/v1/launch-configs/${config}/facts`, {});
+    const facts = await onB('POST', `/api/v1/operations/${config}/facts`, {});
     expect(facts.statusCode, facts.body).toBe(200);
     expect(facts.json()).toMatchObject({
       worker: 'dc-west-1',
@@ -507,9 +507,9 @@ describe("the launch dialog's inventory", () => {
       .where('id', '=', w.id)
       .execute();
     // AFS-402: asked to read again: what the worker said a moment ago is kept otherwise.
-    const kept = await onB('POST', `/api/v1/launch-configs/${config}/facts`, {});
+    const kept = await onB('POST', `/api/v1/operations/${config}/facts`, {});
     expect(kept.json()).toMatchObject({ worker: 'dc-west-1', readAt: expect.any(String) });
-    const resort = await onB('POST', `/api/v1/launch-configs/${config}/facts`, { fresh: true });
+    const resort = await onB('POST', `/api/v1/operations/${config}/facts`, { fresh: true });
     expect(resort.json().environment).toBe('the server');
     expect(local.length).toBe(2);
     await database.db
@@ -517,7 +517,7 @@ describe("the launch dialog's inventory", () => {
       .set({ last_resort: 'none' })
       .where('id', '=', config)
       .execute();
-    const none = await onB('POST', `/api/v1/launch-configs/${config}/facts`, {});
+    const none = await onB('POST', `/api/v1/operations/${config}/facts`, {});
     expect(none.json().factsError).toContain('No worker of this configuration');
     expect(local.length).toBe(2);
     await database.db

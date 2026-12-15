@@ -99,30 +99,30 @@ export const ACTIONS: Record<string, Action> = {
   },
   'PATCH /api/v1/credentials/:id': { action: 'credential.change', id: at() },
   'DELETE /api/v1/credentials/:id': { action: 'credential.delete', id: at() },
-  'POST /api/v1/projects/:id/launch-configs': {
+  'POST /api/v1/projects/:id/operations': {
     action: 'launch-config.create',
     id: 'reply',
     parent: 'project',
   },
-  'PATCH /api/v1/launch-configs/:id': { action: 'launch-config.change', id: at() },
-  'DELETE /api/v1/launch-configs/:id': { action: 'launch-config.delete', id: at() },
-  'POST /api/v1/launch-configs/:id/launch': {
+  'PATCH /api/v1/operations/:id': { action: 'launch-config.change', id: at() },
+  'DELETE /api/v1/operations/:id': { action: 'launch-config.delete', id: at() },
+  'POST /api/v1/operations/:id/launch': {
     action: 'run.launch',
     id: 'reply',
     parent: 'launch-config',
   },
   // AFS-175: actions, who may run them, and their runs.
-  'PUT /api/v1/launch-configs/:id/action': { action: 'action.set', id: at() },
-  'DELETE /api/v1/launch-configs/:id/action': { action: 'action.remove', id: at() },
-  'POST /api/v1/launch-configs/:id/action/grants': { action: 'action.grant', id: at() },
-  'DELETE /api/v1/launch-configs/:id/action/grants/:grant': {
+  'PUT /api/v1/operations/:id/publication': { action: 'action.set', id: at() },
+  'DELETE /api/v1/operations/:id/publication': { action: 'action.remove', id: at() },
+  'POST /api/v1/operations/:id/publication/grants': { action: 'action.grant', id: at() },
+  'DELETE /api/v1/operations/:id/publication/grants/:grant': {
     action: 'action.grant-remove',
     id: at(),
   },
-  'POST /api/v1/actions/:id/run': { action: 'action.run', id: at() },
+  'POST /api/v1/operations/published/:id/run': { action: 'action.run', id: at() },
   // AFS-176: signed links for systems with no person.
-  'POST /api/v1/launch-configs/:id/action/tokens': { action: 'action.link-create', id: at() },
-  'DELETE /api/v1/launch-configs/:id/action/tokens/:token': {
+  'POST /api/v1/operations/:id/publication/tokens': { action: 'action.link-create', id: at() },
+  'DELETE /api/v1/operations/:id/publication/tokens/:token': {
     action: 'action.link-revoke',
     id: at(),
   },
@@ -164,7 +164,7 @@ export const ACTIONS: Record<string, Action> = {
   'PATCH /api/v1/admin/streams/:id': { action: 'stream.change', id: at() },
   'DELETE /api/v1/admin/streams/:id': { action: 'stream.delete', id: at() },
   'POST /api/v1/admin/streams/:id/test': { action: 'stream.test', id: at() },
-  'POST /api/v1/launch-configs/:id/environment': {
+  'POST /api/v1/operations/:id/environment': {
     action: 'environment.create',
     id: 'reply',
     parent: 'launch-config',
@@ -178,16 +178,16 @@ export const ACTIONS: Record<string, Action> = {
   'DELETE /api/v1/environments/:id': { action: 'environment.delete', id: at() },
   'POST /api/v1/environments/:id/builds': { action: 'environment.build', id: at() },
   'PUT /api/v1/default-environment': { action: 'environment.server-default', id: 'none' },
-  'POST /api/v1/launch-configs/:id/schedules': {
+  'POST /api/v1/operations/:id/schedules': {
     action: 'schedule.create',
     id: 'reply',
     parent: 'launch-config',
   },
-  'PATCH /api/v1/launch-configs/:id/schedules/:schedule': {
+  'PATCH /api/v1/operations/:id/schedules/:schedule': {
     action: 'schedule.change',
     id: at('schedule'),
   },
-  'DELETE /api/v1/launch-configs/:id/schedules/:schedule': {
+  'DELETE /api/v1/operations/:id/schedules/:schedule': {
     action: 'schedule.delete',
     id: at('schedule'),
   },
@@ -237,8 +237,8 @@ export const ACTIONS: Record<string, Action> = {
 
 /** Routes that are POSTs but change nothing. */
 export const READS = new Set([
-  'POST /api/v1/launch-configs/:id/check',
-  'POST /api/v1/launch-configs/:id/facts',
+  'POST /api/v1/operations/:id/check',
+  'POST /api/v1/operations/:id/facts',
   'POST /api/v1/admin/oidc-providers/:id/test',
   'POST /api/v1/admin/ldap-directories/:id/test',
   // AFS-171: a source's address read before a project is added: nothing is kept.

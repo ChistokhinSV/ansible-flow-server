@@ -252,7 +252,7 @@ for (const [name, config] of databases) {
     it('a launch configuration in it waits for a build, then gets the newest good image', async () => {
       const env = (await call('omar', 'GET', '/workspaces/net/environments')).json()[0];
       // AFS-170: not picked while it has no image and no build going: refused at the field.
-      const unbuilt = await call('rita', 'PATCH', `/launch-configs/${configId}`, {
+      const unbuilt = await call('rita', 'PATCH', `/operations/${configId}`, {
         environment: env.id,
       });
       expect(unbuilt.statusCode).toBe(400);
@@ -269,7 +269,7 @@ for (const [name, config] of databases) {
       // Kept as it is, it does not stop another change.
       expect((await configs.update(configId, { limit: 'fw-edge-01' })).environment).toBe(env.id);
       await configs.update(configId, { limit: null });
-      const before = await call('rita', 'POST', `/launch-configs/${configId}/check`, {});
+      const before = await call('rita', 'POST', `/operations/${configId}/check`, {});
       expect(before.statusCode).toBe(422);
       expect(before.json().problems[0]).toMatchObject({
         field: 'environment',
@@ -279,7 +279,7 @@ for (const [name, config] of databases) {
       // AFS-170: while a build of it is going it may be picked: it will have an image.
       await configs.update(configId, { environment: null });
       expect((await call('rita', 'POST', `/environments/${env.id}/builds`)).statusCode).toBe(201);
-      const picked = await call('rita', 'PATCH', `/launch-configs/${configId}`, {
+      const picked = await call('rita', 'PATCH', `/operations/${configId}`, {
         environment: env.id,
       });
       expect(picked.statusCode).toBe(200);
@@ -299,7 +299,7 @@ for (const [name, config] of databases) {
       const log = (await call('omar', 'GET', `/environments/${env.id}/builds/${b.id}/log`)).body;
       expect(log).toMatch(/cisco\.ios latest -> 11\.7\.0/);
 
-      const check = await call('rita', 'POST', `/launch-configs/${configId}/check`, {});
+      const check = await call('rita', 'POST', `/operations/${configId}/check`, {});
       expect(check.json().launch.eeImage).toBe(b.image);
       expect((await call('omar', 'GET', `/environments/${env.id}`)).json()).toMatchObject({
         current: b.image,
@@ -321,7 +321,7 @@ for (const [name, config] of databases) {
       const all = (await call('omar', 'GET', `/environments/${env.id}/builds`)).json();
       expect(all[1]).toMatchObject({ pruned: true });
       expect(
-        (await call('rita', 'POST', `/launch-configs/${configId}/check`, {})).json().launch.eeImage,
+        (await call('rita', 'POST', `/operations/${configId}/check`, {})).json().launch.eeImage,
       ).toBe(b.image);
     });
 

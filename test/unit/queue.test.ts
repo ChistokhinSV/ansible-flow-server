@@ -582,7 +582,7 @@ describe('launching over HTTP', () => {
     });
 
   it('administrators launch; the run is queued, its secret inputs are kept and not shown', async () => {
-    const url = `/api/v1/launch-configs/${configId}/launch`;
+    const url = `/api/v1/operations/${configId}/launch`;
     const body = { inputs: { api_password: 'S3CR3T-at-launch' } };
     expect((await call('POST', url, { body })).statusCode).toBe(401);
     expect((await call('POST', url, { cookie: member, body })).statusCode).toBe(403);

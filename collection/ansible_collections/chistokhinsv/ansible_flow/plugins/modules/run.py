@@ -279,7 +279,7 @@ def main():
         for option in ("mode", "ref", "commit", "limit"):
             if p[option] is not None:
                 body[option] = p[option]
-        run = client.post("/launch-configs/%s/launch" % seg(config["id"]), body)
+        run = client.post("/operations/%s/launch" % seg(config["id"]), body)
 
         timed_out = None
         # The server says the run waits for the place the run calling this module holds: waiting

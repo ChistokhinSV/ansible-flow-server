@@ -156,15 +156,15 @@ export async function freshWorld(): Promise<World> {
     notify: { when: 'ended', to: ['olga'] },
   });
   const routing = await admin.post(
-    `/api/v1/projects/${project.id}/launch-configs`,
+    `/api/v1/projects/${project.id}/operations`,
     configBody('Route by role', 'flows/lab-routing.flow.yaml'),
   );
-  const approval = await admin.post(`/api/v1/projects/${project.id}/launch-configs`, {
+  const approval = await admin.post(`/api/v1/projects/${project.id}/operations`, {
     ...configBody('Change after approval', 'flows/lab-approval.flow.yaml'),
     inputs: { devices: ['web'] },
   });
   // The web hosts only: every host reachable, so the run goes well (and quickly).
-  const quick = await admin.post(`/api/v1/projects/${project.id}/launch-configs`, {
+  const quick = await admin.post(`/api/v1/projects/${project.id}/operations`, {
     ...configBody('Web hosts only', 'flows/lab-routing.flow.yaml'),
     inputs: { devices: ['web'] },
     notify: null,

@@ -709,7 +709,7 @@ describe.skipIf(!databases[0]?.[1])('targets over HTTP', () => {
   });
 
   it('keeps a configuration’s targets by worker id, and refuses what is not a target', async () => {
-    const made = await call('POST', `/api/v1/projects/${project.id}/launch-configs`, admin, {
+    const made = await call('POST', `/api/v1/projects/${project.id}/operations`, admin, {
       name: 'Edge baseline',
       flowFile: 'ping.flow.yaml',
       targets: [
@@ -729,12 +729,12 @@ describe.skipIf(!databases[0]?.[1])('targets over HTTP', () => {
       [[{ worker: 'dc-east-1', tags: ['site-a'] }], 'one worker or a set of tags'],
       [[{ tags: ['a'] }, { tags: ['a'] }], 'already a target'],
     ] as const) {
-      const refused = await call('PATCH', `/api/v1/launch-configs/${id}`, admin, { targets });
+      const refused = await call('PATCH', `/api/v1/operations/${id}`, admin, { targets });
       expect(refused.statusCode, JSON.stringify(targets)).toBe(400);
       expect(refused.json().message).toContain(why);
     }
     // Other changes keep the targets; null goes back to the default tags.
-    const renamed = await call('PATCH', `/api/v1/launch-configs/${id}`, admin, {
+    const renamed = await call('PATCH', `/api/v1/operations/${id}`, admin, {
       name: 'Edge baseline (check)',
       lastResort: 'none',
     });
@@ -742,7 +742,7 @@ describe.skipIf(!databases[0]?.[1])('targets over HTTP', () => {
       targets: [{ workerName: 'dc-east-1' }, {}],
       lastResort: 'none',
     });
-    const back = await call('PATCH', `/api/v1/launch-configs/${id}`, admin, {
+    const back = await call('PATCH', `/api/v1/operations/${id}`, admin, {
       targets: null,
       lastResort: null,
     });
@@ -751,7 +751,7 @@ describe.skipIf(!databases[0]?.[1])('targets over HTTP', () => {
   });
 
   it('refuses a launch no target can run (422), and queues one that can, saying why it waits', async () => {
-    const made = await call('POST', `/api/v1/projects/${project.id}/launch-configs`, admin, {
+    const made = await call('POST', `/api/v1/projects/${project.id}/operations`, admin, {
       name: 'Typo',
       flowFile: 'ping.flow.yaml',
       inputs: { devices: ['fw-01'] },
@@ -760,15 +760,15 @@ describe.skipIf(!databases[0]?.[1])('targets over HTTP', () => {
     });
     expect(made.statusCode, made.body).toBe(201);
     const id = made.json().id as string;
-    const refused = await call('POST', `/api/v1/launch-configs/${id}/launch`, member, {});
+    const refused = await call('POST', `/api/v1/operations/${id}/launch`, member, {});
     expect(refused.statusCode, refused.body).toBe(422);
     expect(refused.json().problems).toContainEqual({
       field: 'targets',
       message:
         'No worker can run this: no worker that may run this workspace has the tags `site-b`, and the configuration has no last resort',
     });
-    await call('PATCH', `/api/v1/launch-configs/${id}`, admin, { targets: [{ tags: ['site-a'] }] });
-    const launched = await call('POST', `/api/v1/launch-configs/${id}/launch`, member, {});
+    await call('PATCH', `/api/v1/operations/${id}`, admin, { targets: [{ tags: ['site-a'] }] });
+    const launched = await call('POST', `/api/v1/operations/${id}/launch`, member, {});
     expect(launched.statusCode, launched.body).toBe(201);
     const queue = await call('GET', '/api/v1/queue', member);
     expect(queue.statusCode, queue.body).toBe(200);
@@ -788,19 +788,14 @@ describe.skipIf(!databases[0]?.[1])('targets over HTTP', () => {
   // AFS-337: Stop is offered on the queue page to who may stop a run; the launch's audit entry
   // says where the run may go.
   it('says who may stop a queued run, and audits a launch with its targets', async () => {
-    const made = await call('POST', `/api/v1/projects/${project.id}/launch-configs`, admin, {
+    const made = await call('POST', `/api/v1/projects/${project.id}/operations`, admin, {
       name: 'Audited',
       flowFile: 'ping.flow.yaml',
       inputs: { devices: ['fw-01'] },
       targets: [{ worker: 'dc-east-1' }, { tags: ['site-a'], when: ['busy'], waitMinutes: 10 }],
     });
     expect(made.statusCode, made.body).toBe(201);
-    const launched = await call(
-      'POST',
-      `/api/v1/launch-configs/${made.json().id}/launch`,
-      admin,
-      {},
-    );
+    const launched = await call('POST', `/api/v1/operations/${made.json().id}/launch`, admin, {});
     expect(launched.statusCode, launched.body).toBe(201);
     const entry = (await listAudit(db(), { action: 'run.launch' })).entries.find(
       (e) => e.object?.id === launched.json().id,

@@ -68,6 +68,33 @@ describe('the HTTP server', () => {
     expect(reply.json()).toEqual({ error: 'not_found', message: 'Nothing at /nothing/here' });
   });
 
+  it('AFS-408: an address of before 1.4 is gone, and says where it went', async () => {
+    const gone = async (url: string, method: 'GET' | 'POST' = 'GET') => {
+      const reply = await app.inject({ method, url });
+      expect(reply.statusCode, url).toBe(410);
+      expect(reply.json().error).toBe('gone');
+      return reply.json().movedTo as string;
+    };
+    expect(await gone('/api/v1/projects/p1/launch-configs')).toBe('/api/v1/projects/p1/operations');
+    expect(await gone('/api/v1/launch-configs/c1/launch?x=1', 'POST')).toBe(
+      '/api/v1/operations/c1/launch',
+    );
+    expect(await gone('/api/v1/launch-configs/c1/action/tokens')).toBe(
+      '/api/v1/operations/c1/publication/tokens',
+    );
+    expect(await gone('/api/v1/actions/c1/run', 'POST')).toBe(
+      '/api/v1/operations/published/c1/run',
+    );
+    expect(await gone('/api/v1/workspaces/w1/actions')).toBe(
+      '/api/v1/workspaces/w1/published-operations',
+    );
+    expect(await gone('/api/v1/groups/g1/action-grants')).toBe(
+      '/api/v1/groups/g1/operation-grants',
+    );
+    const message = (await app.inject({ method: 'GET', url: '/api/v1/actions' })).json().message;
+    expect(message).toContain('/api/v1/actions is now /api/v1/operations/published');
+  });
+
   it('a failure inside is a 500 that says nothing of what failed', async () => {
     app.get('/boom', async () => {
       throw new Error('secret detail: /var/lib/flows/afs.db is locked');

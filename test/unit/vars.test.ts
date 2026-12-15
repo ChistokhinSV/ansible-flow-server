@@ -209,7 +209,7 @@ describe('the repository’s variables for the canvas', () => {
 describe('the launch form says where each input goes', () => {
   let config: string;
   beforeAll(async () => {
-    const made = await call(dana, 'POST', `/api/v1/projects/${project.id}/launch-configs`, {
+    const made = await call(dana, 'POST', `/api/v1/projects/${project.id}/operations`, {
       name: 'NTP',
       flowFile: 'flows/ntp.flow.yaml',
     });
@@ -218,7 +218,7 @@ describe('the launch form says where each input goes', () => {
   });
 
   it('the steps that read it, its default and the repository’s definitions it wins over', async () => {
-    const form = (await call(lina, 'GET', `/api/v1/launch-configs/${config}/form`)).json();
+    const form = (await call(lina, 'GET', `/api/v1/operations/${config}/form`)).json();
     expect(form.origins.ntp_server).toBe(
       'Read by Say hello (as server); default 192.0.2.1; wins over group_vars of edge (inventory/group_vars/edge.yml:1), group_vars of all (inventory/group_vars/all.yml:1).',
     );
@@ -226,7 +226,7 @@ describe('the launch form says where each input goes', () => {
   });
 
   it('without the project’s files, only what the flow says', async () => {
-    const form = (await call(finn, 'GET', `/api/v1/launch-configs/${config}/form`)).json();
+    const form = (await call(finn, 'GET', `/api/v1/operations/${config}/form`)).json();
     expect(form.origins.ntp_server).toBe('Read by Say hello (as server); default 192.0.2.1.');
   });
 });

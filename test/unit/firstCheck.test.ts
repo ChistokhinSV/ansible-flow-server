@@ -146,7 +146,7 @@ describe('the first check run of a playbook (AFS-217)', () => {
     expect(run.mode).toBe('check');
     expect(run.state).toBe('queued');
     expect(run.config.id).toBe(done.config.id);
-    const config = (await call(omar, 'GET', `/api/v1/launch-configs/${done.config.id}`)).json();
+    const config = (await call(omar, 'GET', `/api/v1/operations/${done.config.id}`)).json();
     expect(config).toMatchObject({
       flowFile: 'flows/site-2/site-2.flow.yaml',
       mode: 'check',
@@ -214,7 +214,7 @@ describe('the first check run of a playbook (AFS-217)', () => {
     expect(done.left, JSON.stringify(done.left)).toBeUndefined();
     const run = (await call(omar, 'GET', `/api/v1/runs/${done.run.id}`)).json();
     expect(run).toMatchObject({ mode: 'check', state: 'queued', commit: offer.commit });
-    const config = (await call(omar, 'GET', `/api/v1/launch-configs/${done.config.id}`)).json();
+    const config = (await call(omar, 'GET', `/api/v1/operations/${done.config.id}`)).json();
     expect(config).toMatchObject({ flowFile: flow, mode: 'check', inventory: 'inventory.ini' });
     const audit = await listAudit(database.db, { action: 'project.first-check' });
     expect(audit.entries[0]?.detail).toMatchObject({ flow, run: done.run.id });

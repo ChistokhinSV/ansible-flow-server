@@ -37,7 +37,7 @@ interface Contract {
     workspace: { key: string; name: string };
     grants: { user: string; level: GrantLevel }[];
     project: { key: string; name: string; branch: string; files: string; library?: boolean };
-    launchConfigs: { name: string; flowFile: string; inventory?: string; inputs?: object }[];
+    operations: { name: string; flowFile: string; inventory?: string; inputs?: object }[];
   };
   exchanges: {
     name: string;
@@ -72,7 +72,8 @@ const databases: [string, Config['database'] | undefined][] = [
 
 describe('the contract', () => {
   it('is one this test reads, and meta says what it promises', () => {
-    expect(contract.version).toBe(1);
+    // Version 2 (AFS-408): operations in place of launch configurations, and `$includes`.
+    expect(contract.version).toBe(2);
     const meta = serverMeta();
     expect(meta.designer.formats).toContain(meta.designer.format);
     expect(meta.features).toEqual([...FEATURES]);
@@ -128,7 +129,7 @@ for (const [name, config] of databases) {
       if (world.project.library) await updateProject(db(), project.id, { library: true }, true);
       await sync.sync(project.id);
       const configs = new LaunchConfigs(db(), reposGit);
-      for (const c of world.launchConfigs)
+      for (const c of world.operations)
         await configs.create(project.id, c as Parameters<LaunchConfigs['create']>[1]);
       app = buildApp({
         log,

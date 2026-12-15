@@ -680,7 +680,7 @@ describe("the flow's page", () => {
       body: { flows: [{ file: FLOW, key: 'hello', name: 'Hello, Ansible', version: 1 }] },
     }),
     'GET /projects/p1/drafts': () => ({ body: [] }),
-    'GET /projects/p1/launch-configs': () => ({ body: [] }),
+    'GET /projects/p1/operations': () => ({ body: [] }),
     'GET /projects/p1/access': () => ({
       body: { admin: false, workspace: level, approve: false, flows: {} },
     }),

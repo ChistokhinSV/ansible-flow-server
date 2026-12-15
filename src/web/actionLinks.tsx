@@ -94,7 +94,7 @@ export function ActionLinkPage({ id }: { id: string }) {
             <Link to={actionAddress(id)} className="button">
               Open the action's form
             </Link>
-            <Link to="/actions">All actions</Link>
+            <Link to="/operations">All actions</Link>
           </div>
           {/* AFS-309: nobody else to ask (its owner opened it): no line with an empty name. */}
           {f.ask.length > 0 && (
@@ -197,7 +197,7 @@ export function ActionLinkPage({ id }: { id: string }) {
               Change the values
             </button>
           )}
-          <Link to="/actions">Not now</Link>
+          <Link to="/operations">Not now</Link>
         </div>
         {f.ask.length > 0 && (
           <p className="muted small">Questions about it: ask {f.ask.join(' or ')}.</p>
@@ -642,7 +642,7 @@ function SignedLinks({
   const inputs = Object.fromEntries(action.asked.map((a) => [a.name, `<${a.label}>`]));
   const example = (token: string) =>
     [
-      `curl -X POST ${window.location.origin}/api/v1/actions/${action.id}/run \\`,
+      `curl -X POST ${window.location.origin}/api/v1/operations/published/${action.id}/run \\`,
       `  -H 'Authorization: Bearer ${token}' \\`,
       `  -H 'Content-Type: application/json' \\`,
       `  -d '${JSON.stringify({ inputs, ...(action.reply?.system === 'zabbix' ? { reply: 'event:{EVENT.ID}' } : {}) })}'`,

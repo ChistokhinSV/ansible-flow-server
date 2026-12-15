@@ -1097,7 +1097,7 @@ describe('signed in', () => {
           : { branches: [], details: [] },
       }),
       // AFS-192: the sample brings a launch configuration: the note names it, the list shows it.
-      'GET /projects/p2/launch-configs': () => ({
+      'GET /projects/p2/operations': () => ({
         body: started
           ? [
               {

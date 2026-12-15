@@ -45,4 +45,4 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
 
 Every fire (launched, skipped, refused or failed) is recorded on the schedule and in the
 [audit log](audit.md) (`schedule.fire`). The [API reference](/docs/api) lists every
-`/api/v1/launch-configs/:id/schedules` and `/schedule-times` call and who may make it.
+`/api/v1/operations/:id/schedules` and `/schedule-times` call and who may make it.

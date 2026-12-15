@@ -14,7 +14,7 @@ settings.
 
 With `rw` on the workspace (or as an administrator), open a launch configuration's **Settings**
 and, under **Launch form**, click **Make it an action** (the action's ID is its launch
-configuration's ID; the address `/actions/<id>/edit` opens that section). The same fields are what
+configuration's ID; the address `/operations/<id>/edit` opens that section). The same fields are what
 the configuration's **Launch** tab shows first: see [Launching a run](runs.md#launching-a-run).
 
 - **Title** and **What it does**: plain words shown to runners (_Restart the edge switch_). Whoever
@@ -72,7 +72,7 @@ becomes a chip with **×** to take it out, and a counter says how many it takes 
 
 ![Step-by-step progress of an action run](images/action-progress.png)
 
-Progress updates live in plain words (`/actions/runs/<run>`): current step count, approval status,
+Progress updates live in plain words (`/operations/runs/<run>`): current step count, approval status,
 and clear error guidance naming the action's owner if a step fails, without Ansible's exit codes.
 Once the run ended, it leads with one line per host ("sw-edge-04: failed at Apply config, put back
 as it was", see [How each host went](runs.md#how-each-host-went)), and the steps fold under
@@ -80,7 +80,7 @@ as it was", see [How each host went](runs.md#how-each-host-went)), and the steps
 
 ## Links from NetBox and Zabbix
 
-Under **Links** on `/actions/<id>/edit`, you can generate pre-filled URLs
+Under **Links** on `/operations/<id>/edit`, you can generate pre-filled URLs
 (`https://flows.example.com/a/<action id>?<input>=<value>&…`):
 
 - **A link with values**: pre-fill some or all asked inputs to share in tickets, chat or runbooks
@@ -113,11 +113,11 @@ For Zabbix trigger actions or NetBox webhooks with no person to sign in, open **
 links**, enter a name and click **Make a signed link**:
 
 - The `afsl_…` token is **shown once** — store it in the calling system.
-- It is accepted **only in the `Authorization: Bearer` header** of `POST /api/v1/actions/<action
+- It is accepted **only in the `Authorization: Bearer` header** of `POST /api/v1/operations/published/<action
   id>/run` — **never in a URL**, and no other endpoint accepts it:
 
 ```sh
-curl -X POST https://flows.example.com:8443/api/v1/actions/<action id>/run \
+curl -X POST https://flows.example.com:8443/api/v1/operations/published/<action id>/run \
   -H 'Authorization: Bearer afsl_…' -H 'Content-Type: application/json' \
   -d '{"inputs": {"devices": "{HOST.HOST}"}, "reply": "event:{EVENT.ID}"}'
 ```
@@ -127,5 +127,5 @@ curl -X POST https://flows.example.com:8443/api/v1/actions/<action id>/run \
 - **Revoke** stops the signed link immediately; disabling/removing the action or disabling/deleting
   your account stops it too.
 
-The [API reference](/docs/api) lists every `/api/v1/actions` and `/launch-configs/:id/action` call
+The [API reference](/docs/api) lists every `/api/v1/operations/published` and `/operations/:id/publication` call
 and who may make it.

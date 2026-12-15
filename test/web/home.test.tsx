@@ -595,7 +595,7 @@ describe('home, the inbox', () => {
       'GET /workspaces/network/projects': () => ({
         body: [{ id: 'p1', workspace: 'w1', key: 'core', name: 'Core' }],
       }),
-      'GET /projects/p1/launch-configs': () => ({
+      'GET /projects/p1/operations': () => ({
         body: [
           { id: 'c1', project: 'p1', name: 'Nightly check' },
           { id: 'c3', project: 'p1', name: 'Weekly real' },

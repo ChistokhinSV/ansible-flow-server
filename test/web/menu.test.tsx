@@ -41,7 +41,7 @@ const as = (user: typeof dana) => ({
   'GET /session': () => ({ body: user }),
   'GET /workspaces': () => ({ body: [net, lab] }),
   'GET /approvals': () => ({ body: [] }),
-  'GET /actions': () => ({ body: [] }),
+  'GET /operations/published': () => ({ body: [] }),
   'GET /library/subflows': () => ({ body: [] }),
 });
 const links = (nav: string) =>

@@ -135,7 +135,7 @@ for (const [name, config] of databases) {
 
       const launched = await app.inject({
         method: 'POST',
-        url: `/api/v1/launch-configs/${c1}/launch`,
+        url: `/api/v1/operations/${c1}/launch`,
         headers: { authorization: `Bearer ${token.dana}` },
         payload: {},
       });
@@ -253,49 +253,49 @@ for (const [name, config] of databases) {
       [
         'GET',
         'config A',
-        () => `/api/v1/launch-configs/${c1}`,
+        () => `/api/v1/operations/${c1}`,
         undefined,
         { dana: OK, rita: OK, otto: OK, wanda: OK, gary: OK, fiona: OK, april: OK, nina: 404 },
       ],
       [
         'POST',
         'check A',
-        () => `/api/v1/launch-configs/${c1}/check`,
+        () => `/api/v1/operations/${c1}/check`,
         {},
         { dana: OK, rita: OK, otto: OK, wanda: OK, gary: OK, fiona: OK, april: OK, nina: 404 },
       ],
       [
         'POST',
         'launch A',
-        () => `/api/v1/launch-configs/${c1}/launch`,
+        () => `/api/v1/operations/${c1}/launch`,
         {},
         { dana: OK, rita: 403, otto: OK, wanda: OK, gary: OK, fiona: OK, april: 403, nina: 404 },
       ],
       [
         'POST',
         'launch A on another branch',
-        () => `/api/v1/launch-configs/${c1}/launch`,
+        () => `/api/v1/operations/${c1}/launch`,
         { ref: 'main-again' },
         { dana: OK, rita: 403, otto: 403, wanda: OK, gary: OK, fiona: 403, april: 403, nina: 404 },
       ],
       [
         'POST',
         'launch B',
-        () => `/api/v1/launch-configs/${c2}/launch`,
+        () => `/api/v1/operations/${c2}/launch`,
         {},
         { dana: OK, rita: 403, otto: OK, wanda: OK, gary: 403, fiona: 403, april: 403, nina: 404 },
       ],
       [
         'PATCH',
         'change config A',
-        () => `/api/v1/launch-configs/${c1}`,
+        () => `/api/v1/operations/${c1}`,
         { description: 'x' },
         { dana: OK, rita: 403, otto: 403, wanda: OK, gary: OK, fiona: 403, april: 403, nina: 404 },
       ],
       [
         'POST',
         'add a config for B',
-        () => `/api/v1/projects/${core.id}/launch-configs`,
+        () => `/api/v1/projects/${core.id}/operations`,
         {
           name: 'B2',
           flowFile: B,
@@ -384,9 +384,7 @@ for (const [name, config] of databases) {
       expect(files(await list('fiona', `/api/v1/projects/${core.id}/flows`))).toEqual([A]);
       expect(files(await list('rita', `/api/v1/projects/${core.id}/flows`))).toEqual([A, B]);
       const names = (r: { name: string }[]) => r.map((c) => c.name).sort();
-      expect(names(await list('fiona', `/api/v1/projects/${core.id}/launch-configs`))).toEqual([
-        'A',
-      ]);
+      expect(names(await list('fiona', `/api/v1/projects/${core.id}/operations`))).toEqual(['A']);
       expect((await list('nina', '/api/v1/runs')).length).toBe(0);
       expect((await list('fiona', '/api/v1/runs')).length).toBeGreaterThan(0);
       // AFS-103: approve counts as ro in lists too: an approver of the workspace sees its runs.
@@ -691,13 +689,13 @@ for (const [name, config] of databases) {
         // What spans workspaces is not for it.
         expect((await get(net, `/api/v1/users/${ids.gary}/access`)).status).toBe(403);
         expect((await get(net, `/api/v1/groups/${ids.dana}/grants`)).status).toBe(403);
-        expect((await get(net, `/api/v1/projects/${toys.id}/launch-configs`)).status).toBe(403);
+        expect((await get(net, `/api/v1/projects/${toys.id}/operations`)).status).toBe(403);
       });
 
       it('launch configurations and flows say their newest run, as far as the person may see it', async () => {
         const configs = async (who: Person) =>
           Object.fromEntries(
-            (await get(who, `/api/v1/projects/${core.id}/launch-configs`)).body.map(
+            (await get(who, `/api/v1/projects/${core.id}/operations`)).body.map(
               (c: { name: string; lastRun?: object }) => [c.name, c.lastRun],
             ),
           );
@@ -706,7 +704,7 @@ for (const [name, config] of databases) {
         expect(Object.keys(all.A).sort()).toEqual(['createdAt', 'id', 'number', 'state']);
         expect(all.B).toMatchObject({ id: ofB.id, number: ofB.number });
         expect((await configs('rita')).B).toMatchObject({ id: ofB.id });
-        expect((await get('rita', `/api/v1/launch-configs/${c2}`)).body.lastRun).toMatchObject({
+        expect((await get('rita', `/api/v1/operations/${c2}`)).body.lastRun).toMatchObject({
           id: ofB.id,
         });
         const flows = async (who: Person) =>
@@ -725,7 +723,7 @@ for (const [name, config] of databases) {
         const moved = await queued(core.id, B, c1, 'otto', new Date(T.getTime() + 1000));
         expect((await configs('dana')).A).toMatchObject({ id: moved.id });
         expect((await configs('fiona')).A).toMatchObject({ id: run });
-        expect((await get('fiona', `/api/v1/launch-configs/${c1}`)).body.lastRun).toMatchObject({
+        expect((await get('fiona', `/api/v1/operations/${c1}`)).body.lastRun).toMatchObject({
           id: run,
         });
         expect((await flows('dana'))[B]).toMatchObject({ id: moved.id });
@@ -746,9 +744,7 @@ for (const [name, config] of databases) {
           mode: 'check',
           inputs: { devices: ['fw-edge-01'] },
         });
-        expect('lastRun' in (await get('dana', `/api/v1/launch-configs/${never.id}`)).body).toBe(
-          false,
-        );
+        expect('lastRun' in (await get('dana', `/api/v1/operations/${never.id}`)).body).toBe(false);
         expect((await configs('dana')).Never).toBeUndefined();
         await db().deleteFrom('launch_config').where('id', '=', never.id).execute();
       });

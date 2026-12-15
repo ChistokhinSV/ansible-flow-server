@@ -208,7 +208,7 @@ def main():
         current = client.launch_config(project["id"], p["name"])
         if p["state"] == "absent":
             changed, diff = ensure_absent(module.check_mode, current,
-                                          lambda: client.delete("/launch-configs/%s" % seg(current["id"])))
+                                          lambda: client.delete("/operations/%s" % seg(current["id"])))
             module.exit_json(changed=changed, diff=diff, launch_config=None)
 
         if current is None and not p["flow_file"]:
@@ -242,12 +242,12 @@ def main():
             body = dict((k, v) for k, v in wanted.items() if v is not None and v != "")
             if notify:
                 body["notify"] = notify
-            return client.post("/projects/%s/launch-configs" % seg(project["id"]), body)
+            return client.post("/projects/%s/operations" % seg(project["id"]), body)
 
         def update(changes):
             if changes.get("notify") == {}:
                 changes["notify"] = None
-            return client.patch("/launch-configs/%s" % seg(current["id"]), changes)
+            return client.patch("/operations/%s" % seg(current["id"]), changes)
 
         changed, config, diff = ensure_present(
             module.check_mode, current_view, wanted, create, update,

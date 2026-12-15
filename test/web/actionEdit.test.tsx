@@ -1,6 +1,6 @@
 // AFS-401 (ADR-0042): an action is changed in its launch configuration's Settings, in the section
 // Launch form: its settings, the full link with values (checked by the link's own question, which
-// runs nothing), and who may run it. The address these settings had (/actions/<id>/edit, AFS-201)
+// runs nothing), and who may run it. The address these settings had (/operations/<id>/edit, AFS-201)
 // goes on to that section; a runner copies a link with the values they filled in.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -86,7 +86,7 @@ const linkAnswer = (query: string) => {
 
 const pageRoutes = (mayManage: boolean, level = mayManage ? 'rw' : 'ro') => ({
   // AFS-201: the configuration's start values, and whether this person may change them.
-  'GET /launch-configs/c1': () => ({
+  'GET /operations/c1': () => ({
     body: {
       id: 'c1',
       project: 'p1',
@@ -100,9 +100,9 @@ const pageRoutes = (mayManage: boolean, level = mayManage ? 'rw' : 'ro') => ({
   'GET /session': () => ({ body: wanda }),
   'GET /workspaces': () => ({ body: [{ key: 'net', name: 'Network' }] }),
   'GET /workspaces/net/projects': () => ({ body: [{ key: 'core', name: 'Core network' }] }),
-  'GET /actions': () => ({ body: [] }),
+  'GET /operations/published': () => ({ body: [] }),
   'GET /approvals': () => ({ body: [] }),
-  'GET /launch-configs/c1/action': () => ({
+  'GET /operations/c1/publication': () => ({
     body: {
       action,
       place,
@@ -110,7 +110,7 @@ const pageRoutes = (mayManage: boolean, level = mayManage ? 'rw' : 'ro') => ({
       ...(mayManage ? { grants: [], tokens: [], people: { users: [], groups: [] } } : {}),
     },
   }),
-  'GET /launch-configs/c1/form?': () => ({ body: launchForm }),
+  'GET /operations/c1/form?': () => ({ body: launchForm }),
   'GET /workspaces/net/credentials': () => ({ body: [] }),
 });
 
@@ -125,14 +125,14 @@ describe("an action's launch form", () => {
   it('shows its settings, the values it runs with, the links and who may run it', async () => {
     routes = {
       ...pageRoutes(true),
-      'GET /actions/c1/link': () => ({ body: linkAnswer('') }),
+      'GET /operations/published/c1/link': () => ({ body: linkAnswer('') }),
     };
     for (const q of [
       'devices=sw-edge-02',
       'devices=sw-edge-02&reason=CHG-1042',
       'devices=sw-core-01&reason=CHG-1042',
     ])
-      routes[`GET /actions/c1/link?${q}`] = () => ({ body: linkAnswer(q) });
+      routes[`GET /operations/published/c1/link?${q}`] = () => ({ body: linkAnswer(q) });
     section();
     expect(await screen.findByRole('heading', { name: 'Launch form' })).toBeTruthy();
     // AFS-201: Values, every input: what it asks, then what it runs with, changed in place.
@@ -177,15 +177,15 @@ describe("an action's launch form", () => {
       `${window.location.origin}/a/c1?devices=sw-edge-02&reason=CHG-1042`,
     );
     // Nothing ran: only the link's own question was asked.
-    expect(asked.some((a) => a.key.startsWith('POST /actions'))).toBe(false);
+    expect(asked.some((a) => a.key.startsWith('POST /operations/published'))).toBe(false);
   });
 
   it("AFS-201: changes the values it does not ask, saved as the configuration's start values", async () => {
     const patched: unknown[] = [];
     routes = {
       ...pageRoutes(true),
-      'GET /actions/c1/link': () => ({ body: linkAnswer('') }),
-      'PATCH /launch-configs/c1': (body) => {
+      'GET /operations/published/c1/link': () => ({ body: linkAnswer('') }),
+      'PATCH /operations/c1': (body) => {
         patched.push(body);
         return { body: { id: 'c1', project: 'p1', flowFile: 'restart.flow.yaml', inputs: body } };
       },
@@ -206,7 +206,7 @@ describe("an action's launch form", () => {
     );
     expect(await screen.findByText(/Saved: the action and its launch configuration/)).toBeTruthy();
     // A value refused is said at its field.
-    routes['PATCH /launch-configs/c1'] = () => ({
+    routes['PATCH /operations/c1'] = () => ({
       status: 400,
       body: { error: 'invalid', message: 'wait_s: a whole number', field: 'wait_s' },
     });
@@ -228,7 +228,7 @@ describe("an action's launch form", () => {
 
   it('the address its settings had goes on to the section', async () => {
     routes = pageRoutes(true);
-    window.history.replaceState(null, '', '/actions/c1/edit');
+    window.history.replaceState(null, '', '/operations/c1/edit');
     render(<ActionEditPage id="c1" />);
     await waitFor(() => expect(window.location.pathname).toBe(SETTINGS));
     expect(window.location.hash).toBe('#launch-form');
@@ -237,8 +237,8 @@ describe("an action's launch form", () => {
   it('says a wrong value at its field, as the form would', async () => {
     routes = {
       ...pageRoutes(true),
-      'GET /actions/c1/link': () => ({ body: linkAnswer('') }),
-      'GET /actions/c1/link?reason=x': () => ({
+      'GET /operations/published/c1/link': () => ({ body: linkAnswer('') }),
+      'GET /operations/published/c1/link?reason=x': () => ({
         body: {
           ...linkAnswer('reason=x'),
           problems: [{ field: 'reason', message: 'Why: at most 80 characters' }],
@@ -270,9 +270,9 @@ describe("an action's launch form", () => {
   it('refused for who may not see where it is', async () => {
     routes = {
       ...pageRoutes(false),
-      'GET /launch-configs/c1/action': () => ({ body: { action, mayManage: false } }),
+      'GET /operations/c1/publication': () => ({ body: { action, mayManage: false } }),
     };
-    window.history.replaceState(null, '', '/actions/c1/edit');
+    window.history.replaceState(null, '', '/operations/c1/edit');
     render(<App />);
     expect(await screen.findByText(/No such action, or it is not yours to see/)).toBeTruthy();
   });
@@ -286,7 +286,7 @@ describe("an action's launch form", () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save the action' }));
     expect(await screen.findByText(/What it does is needed/)).toBeTruthy();
-    expect(asked.some((a) => a.key === 'PUT /launch-configs/c1/action')).toBe(false);
+    expect(asked.some((a) => a.key === 'PUT /operations/c1/publication')).toBe(false);
   });
 
   it('AFS-254: asks before an unsaved change is left; a save shows the new title at once', async () => {
@@ -298,10 +298,10 @@ describe("an action's launch form", () => {
     let saved = action;
     routes = {
       ...pageRoutes(true),
-      'GET /launch-configs/c1/action': () => ({
+      'GET /operations/c1/publication': () => ({
         body: { action: saved, place, mayManage: true, grants: [], tokens: [] },
       }),
-      'PUT /launch-configs/c1/action': (body) => {
+      'PUT /operations/c1/publication': (body) => {
         saved = { ...action, ...(body as object) };
         return { body: saved };
       },
@@ -309,7 +309,7 @@ describe("an action's launch form", () => {
     window.history.replaceState(null, '', SETTINGS);
     render(
       <>
-        <Link to="/actions">Elsewhere</Link>
+        <Link to="/operations">Elsewhere</Link>
         <LaunchFormSection config="c1" />
       </>,
     );
@@ -347,7 +347,7 @@ describe("an action's launch form", () => {
     expect(
       await screen.findByText(/Switch: give Choices or Only hosts of group, not both/),
     ).toBeTruthy();
-    expect(asked.some((a) => a.key === 'PUT /launch-configs/c1/action')).toBe(false);
+    expect(asked.some((a) => a.key === 'PUT /operations/c1/publication')).toBe(false);
   });
 });
 
@@ -355,7 +355,7 @@ describe("a launch configuration's Settings", () => {
   it('offer to make it an action, for who may', async () => {
     routes = {
       ...pageRoutes(true),
-      'GET /launch-configs/c1/action': () => ({ body: { action: null, place, mayManage: true } }),
+      'GET /operations/c1/publication': () => ({ body: { action: null, place, mayManage: true } }),
     };
     section();
     expect(await screen.findByRole('button', { name: 'Make it an action' })).toBeTruthy();
@@ -365,11 +365,11 @@ describe("a launch configuration's Settings", () => {
   it('say nothing of a launch form to who may not make one', async () => {
     routes = {
       ...pageRoutes(false),
-      'GET /launch-configs/c1/action': () => ({ body: { action: null, place, mayManage: false } }),
+      'GET /operations/c1/publication': () => ({ body: { action: null, place, mayManage: false } }),
     };
     const { container } = section();
     await waitFor(() =>
-      expect(asked.some((a) => a.key === 'GET /launch-configs/c1/action')).toBe(true),
+      expect(asked.some((a) => a.key === 'GET /operations/c1/publication')).toBe(true),
     );
     await Promise.resolve();
     expect(container.textContent).toBe('');
@@ -386,9 +386,9 @@ describe('a runner', () => {
     routes = {
       'GET /session': () => ({ body: wanda }),
       'GET /workspaces': () => ({ body: [] }),
-      'GET /actions': () => ({ body: [] }),
+      'GET /operations/published': () => ({ body: [] }),
       'GET /approvals': () => ({ body: [] }),
-      'GET /actions/c1': () => ({
+      'GET /operations/published/c1': () => ({
         body: {
           id: 'c1',
           title: action.title,
@@ -401,11 +401,11 @@ describe('a runner', () => {
           ],
           happens: [],
           ask: [],
-          editPage: '/actions/c1/edit',
+          editPage: '/operations/c1/edit',
         },
       }),
     };
-    window.history.replaceState(null, '', '/actions/c1');
+    window.history.replaceState(null, '', '/operations/c1');
     render(<App />);
     fireEvent.change(await screen.findByRole('textbox', { name: /Why/ }), {
       target: { value: 'CHG 1042 & more' },
@@ -415,7 +415,7 @@ describe('a runner', () => {
     expect(copied).toEqual([`${window.location.origin}/a/c1?reason=CHG+1042+%26+more`]);
     // Who may change it finds its page from the form.
     expect(screen.getByRole('link', { name: 'Change this action' }).getAttribute('href')).toBe(
-      '/actions/c1/edit',
+      '/operations/c1/edit',
     );
   });
 

@@ -103,7 +103,7 @@ beforeAll(async () => {
     changes: [{ op: 'write', path: FILE, text: FLOW }],
   });
   expect(saved.statusCode, saved.body).toBe(201);
-  const made = await call(omar, 'POST', `/api/v1/projects/${project.id}/launch-configs`, {
+  const made = await call(omar, 'POST', `/api/v1/projects/${project.id}/operations`, {
     name: 'Token',
     flowFile: FILE,
     mode: 'check',
@@ -118,7 +118,7 @@ afterAll(async () => {
   await database.close();
 });
 
-const at = () => `/api/v1/launch-configs/${config}`;
+const at = () => `/api/v1/operations/${config}`;
 const field = async (name: string) =>
   ((await call(omar, 'GET', `${at()}/form`)).json().fields as { name: string }[]).find(
     (f) => f.name === name,
@@ -150,7 +150,7 @@ describe('stored secret inputs of a launch configuration (AFS-400)', () => {
       kept.body,
       (await call(omar, 'GET', at())).body,
       (await call(omar, 'GET', `${at()}/form`)).body,
-      (await call(omar, 'GET', `/api/v1/projects/${project.id}/launch-configs`)).body,
+      (await call(omar, 'GET', `/api/v1/projects/${project.id}/operations`)).body,
     ])
       expect(text).not.toContain(VALUE);
     expect(await field('api_token')).toMatchObject({ secret: true, stored: true, text: '' });

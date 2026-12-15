@@ -323,20 +323,20 @@ for (const [name, config] of databases) {
 
     it('rw on the workspace makes an action; an operator may not; inputs are the flow’s, never a secret', async () => {
       expect(
-        (await call('otto', 'PUT', `/api/v1/launch-configs/${edge}/action`, SETTINGS)).status,
+        (await call('otto', 'PUT', `/api/v1/operations/${edge}/publication`, SETTINGS)).status,
       ).toBe(403);
-      const secret = await call('wanda', 'PUT', `/api/v1/launch-configs/${edge}/action`, {
+      const secret = await call('wanda', 'PUT', `/api/v1/operations/${edge}/publication`, {
         ...SETTINGS,
         asked: [{ name: 'api_password', label: 'Password' }],
       });
       expect(secret.status).toBe(400);
       expect(secret.body.message).toMatch(/secret/);
-      const unknown = await call('wanda', 'PUT', `/api/v1/launch-configs/${edge}/action`, {
+      const unknown = await call('wanda', 'PUT', `/api/v1/operations/${edge}/publication`, {
         ...SETTINGS,
         asked: [{ name: 'nope', label: 'Nope' }],
       });
       expect(unknown.status).toBe(400);
-      const set = await call('wanda', 'PUT', `/api/v1/launch-configs/${edge}/action`, SETTINGS);
+      const set = await call('wanda', 'PUT', `/api/v1/operations/${edge}/publication`, SETTINGS);
       expect(set.status).toBe(200);
       expect(set.body).toMatchObject({
         id: edge,
@@ -346,7 +346,7 @@ for (const [name, config] of databases) {
       });
       expect(
         (
-          await call('wanda', 'PUT', `/api/v1/launch-configs/${gated}/action`, {
+          await call('wanda', 'PUT', `/api/v1/operations/${gated}/publication`, {
             title: 'Gated change',
             summary: 'A change that waits for approval.',
             asked: [],
@@ -356,7 +356,7 @@ for (const [name, config] of databases) {
       ).toBe(200);
       expect(
         (
-          await call('otto', 'POST', `/api/v1/launch-configs/${edge}/action/grants`, {
+          await call('otto', 'POST', `/api/v1/operations/${edge}/publication/grants`, {
             user: 'mia',
           })
         ).status,
@@ -373,7 +373,7 @@ for (const [name, config] of databases) {
         const refused = await call(
           'wanda',
           'POST',
-          `/api/v1/launch-configs/${edge}/action/grants`,
+          `/api/v1/operations/${edge}/publication/grants`,
           body,
         );
         expect(refused.status, JSON.stringify(body)).toBe(404);
@@ -390,36 +390,36 @@ for (const [name, config] of databases) {
         [edge, { group: 'managers' }],
       ] as const)
         expect(
-          (await call('dana', 'POST', `/api/v1/launch-configs/${cfg}/action/grants`, body)).status,
+          (await call('dana', 'POST', `/api/v1/operations/${cfg}/publication/grants`, body)).status,
         ).toBe(201);
       expect(
         (
-          await call('wanda', 'POST', `/api/v1/launch-configs/${gated}/action/grants`, {
+          await call('wanda', 'POST', `/api/v1/operations/${gated}/publication/grants`, {
             user: 'mia',
           })
         ).status,
       ).toBe(201);
       // Whom rw may give it to: the workspace's people and groups, offered on the form.
-      const offered = (await call('wanda', 'GET', `/api/v1/launch-configs/${edge}/action`)).body
+      const offered = (await call('wanda', 'GET', `/api/v1/operations/${edge}/publication`)).body
         .people as { users: { login: string }[]; groups: { name: string }[] };
       expect(offered.users.map((u) => u.login)).toContain('mia');
       expect(offered.users.map((u) => u.login)).not.toContain('nobody');
       expect(offered.groups.map((g) => g.name)).toEqual(['managers']);
       // AFS-201: where it is, for its own page, and who may change it finds that page.
       expect(
-        (await call('wanda', 'GET', `/api/v1/launch-configs/${edge}/action`)).body.place,
+        (await call('wanda', 'GET', `/api/v1/operations/${edge}/publication`)).body.place,
       ).toEqual(expect.objectContaining({ workspaceKey: 'net', projectKey: core.key }));
-      expect((await call('wanda', 'GET', `/api/v1/actions/${edge}`)).body.editPage).toBe(
-        `/actions/${edge}/edit`,
-      );
+      expect(
+        (await call('wanda', 'GET', `/api/v1/operations/published/${edge}`)).body.editPage,
+      ).toBe(`/operations/${edge}/edit`);
       expect(
         (
-          await call('wanda', 'POST', `/api/v1/launch-configs/${edge}/action/grants`, {
+          await call('wanda', 'POST', `/api/v1/operations/${edge}/publication/grants`, {
             user: 'mia',
           })
         ).status,
       ).toBe(409);
-      const grants = await call('wanda', 'GET', '/api/v1/workspaces/net/action-grants');
+      const grants = await call('wanda', 'GET', '/api/v1/workspaces/net/operation-grants');
       expect(
         (grants.body as unknown as { principal: { name: string } }[])
           .map((g) => g.principal.name)
@@ -428,12 +428,12 @@ for (const [name, config] of databases) {
     });
 
     it('an action-only person sees their actions and the asked inputs only', async () => {
-      const list = await call('mia', 'GET', '/api/v1/actions');
+      const list = await call('mia', 'GET', '/api/v1/operations/published');
       expect((list.body as unknown as { title: string }[]).map((a) => a.title)).toEqual([
         'Gated change',
         'Restart the edge switch',
       ]);
-      const form = await call('mia', 'GET', `/api/v1/actions/${edge}`);
+      const form = await call('mia', 'GET', `/api/v1/operations/published/${edge}`);
       expect(form.status).toBe(200);
       expect(form.body.fields).toEqual([
         expect.objectContaining({
@@ -452,20 +452,22 @@ for (const [name, config] of databases) {
       expect(form.body.editPage).toBeUndefined();
       // AFS-305: a check action's approval passes by itself: it does not say it waits.
       const gatedSays = (
-        (await call('mia', 'GET', `/api/v1/actions/${gated}`)).body.happens as string[]
+        (await call('mia', 'GET', `/api/v1/operations/published/${gated}`)).body.happens as string[]
       ).join(' ');
       expect(gatedSays).toMatch(/passes by itself: a check run waits for nobody/);
       expect(gatedSays).not.toMatch(/It waits at/);
       // AFS-207: a refusal says whom to ask.
-      const refused = await call('rita', 'GET', `/api/v1/actions/${edge}`);
+      const refused = await call('rita', 'GET', `/api/v1/operations/published/${edge}`);
       expect(refused.status).toBe(403);
       expect(refused.body.message).toMatch(/^You may not run "Restart the edge switch": ask wanda/);
-      expect((await call('nobody', 'GET', `/api/v1/actions/${edge}`)).status).toBe(404);
-      expect((await call('nobody', 'GET', '/api/v1/actions')).body).toEqual([]);
+      expect((await call('nobody', 'GET', `/api/v1/operations/published/${edge}`)).status).toBe(
+        404,
+      );
+      expect((await call('nobody', 'GET', '/api/v1/operations/published')).body).toEqual([]);
       // The group's grant, and operator on the flow.
-      expect((await call('gail', 'GET', `/api/v1/actions/${edge}`)).status).toBe(200);
-      expect((await call('otto', 'GET', `/api/v1/actions/${edge}`)).status).toBe(200);
-      expect((await call('mia', 'GET', `/api/v1/actions/${other}`)).status).toBe(404);
+      expect((await call('gail', 'GET', `/api/v1/operations/published/${edge}`)).status).toBe(200);
+      expect((await call('otto', 'GET', `/api/v1/operations/published/${edge}`)).status).toBe(200);
+      expect((await call('mia', 'GET', `/api/v1/operations/published/${other}`)).status).toBe(404);
       // AFS-207: search finds the actions one may run, and only those.
       const found = (q: string, who: Person) =>
         call(who, 'GET', `/api/v1/search?q=${q}`).then((r) =>
@@ -474,11 +476,11 @@ for (const [name, config] of databases) {
           ),
         );
       expect(await found('restart edge', 'mia')).toEqual([
-        expect.objectContaining({ title: 'Restart the edge switch', to: `/actions/${edge}` }),
+        expect.objectContaining({ title: 'Restart the edge switch', to: `/operations/${edge}` }),
       ]);
       expect(await found('restart edge', 'rita')).toEqual([]);
       expect(await found('restart edge', 'nobody')).toEqual([]);
-      const hosts = await call('mia', 'GET', `/api/v1/actions/${edge}/hosts`);
+      const hosts = await call('mia', 'GET', `/api/v1/operations/published/${edge}/hosts`);
       expect(hosts.body).toMatchObject({
         hosts: ['sw-core-01', 'sw-edge-01', 'sw-edge-02'],
         groups: ['core', 'edge'],
@@ -487,12 +489,12 @@ for (const [name, config] of databases) {
 
     it('an action-only person reaches nothing else of the workspace', async () => {
       for (const [method, url] of [
-        ['GET', `/api/v1/launch-configs/${edge}`],
-        ['GET', `/api/v1/launch-configs/${edge}/form`],
-        ['POST', `/api/v1/launch-configs/${edge}/launch`],
-        ['GET', `/api/v1/launch-configs/${edge}/action`],
+        ['GET', `/api/v1/operations/${edge}`],
+        ['GET', `/api/v1/operations/${edge}/form`],
+        ['POST', `/api/v1/operations/${edge}/launch`],
+        ['GET', `/api/v1/operations/${edge}/publication`],
         ['GET', `/api/v1/projects/${core.id}`],
-        ['GET', `/api/v1/projects/${core.id}/launch-configs`],
+        ['GET', `/api/v1/projects/${core.id}/operations`],
         ['GET', `/api/v1/projects/${core.id}/files`],
         ['GET', '/api/v1/workspaces/net'],
       ] as const)
@@ -505,21 +507,21 @@ for (const [name, config] of databases) {
 
     let run: string;
     it('runs with the asked values only; fixed values stay; the run is the action’s', async () => {
-      const notAsked = await call('mia', 'POST', `/api/v1/actions/${edge}/run`, {
+      const notAsked = await call('mia', 'POST', `/api/v1/operations/published/${edge}/run`, {
         inputs: { devices: 'sw-edge-01', retries: '9' },
       });
       expect(notAsked.status).toBe(400);
       expect(notAsked.body.field).toBe('retries');
-      const outside = await call('mia', 'POST', `/api/v1/actions/${edge}/run`, {
+      const outside = await call('mia', 'POST', `/api/v1/operations/published/${edge}/run`, {
         inputs: { devices: 'sw-core-01' },
       });
       expect(outside.status).toBe(400);
-      const ran = await call('mia', 'POST', `/api/v1/actions/${edge}/run`, {
+      const ran = await call('mia', 'POST', `/api/v1/operations/published/${edge}/run`, {
         inputs: { devices: 'sw-edge-02' },
       });
       expect(ran.status).toBe(201);
       run = ran.body.id as string;
-      expect(ran.body.progress).toBe(`/actions/runs/${run}`);
+      expect(ran.body.progress).toBe(`/operations/runs/${run}`);
       const record = await db()
         .selectFrom('run')
         .selectAll()
@@ -536,7 +538,7 @@ for (const [name, config] of databases) {
       expect((await call('mia', 'GET', `/api/v1/runs/${run}`)).status).toBe(404);
       expect((await call('mia', 'GET', `/api/v1/runs/${run}/events`)).status).toBe(404);
       expect((await call('mia', 'GET', '/api/v1/runs')).body).toEqual([]);
-      const list = await call('mia', 'GET', '/api/v1/actions');
+      const list = await call('mia', 'GET', '/api/v1/operations/published');
       expect(
         (list.body as unknown as { id: string; lastRun?: { id: string } }[]).find(
           (a) => a.id === edge,
@@ -546,19 +548,19 @@ for (const [name, config] of databases) {
 
     it('AFS-401: the Launch tab uses the launch form; an operator is held to it, rw is not', async () => {
       // The form's answer says what the launch form asks, and whether this person is held to it.
-      const forOtto = await call('otto', 'GET', `/api/v1/launch-configs/${edge}/form`);
+      const forOtto = await call('otto', 'GET', `/api/v1/operations/${edge}/form`);
       expect(forOtto.body.launchForm).toMatchObject({
         limited: true,
         fields: [{ name: 'devices', label: 'Switch', choices: ['sw-edge-01', 'sw-edge-02'] }],
       });
-      const forWanda = await call('wanda', 'GET', `/api/v1/launch-configs/${edge}/form`);
+      const forWanda = await call('wanda', 'GET', `/api/v1/operations/${edge}/form`);
       expect(forWanda.body.launchForm).toMatchObject({ limited: false });
       // A configuration without a launch form has none to show.
-      const plain = await call('otto', 'GET', `/api/v1/launch-configs/${other}/form`);
+      const plain = await call('otto', 'GET', `/api/v1/operations/${other}/form`);
       expect(plain.status).toBe(200);
       expect(plain.body.launchForm).toBeUndefined();
 
-      const launch = `/api/v1/launch-configs/${edge}/launch`;
+      const launch = `/api/v1/operations/${edge}/launch`;
       const notAsked = await call('otto', 'POST', launch, {
         mode: 'check',
         inputs: { devices: 'sw-edge-02', retries: '9' },
@@ -598,24 +600,24 @@ for (const [name, config] of databases) {
 
       // The picker's names, for who may launch: of any configuration.
       for (const config of [edge, other]) {
-        const names = await call('otto', 'GET', `/api/v1/launch-configs/${config}/hosts`);
+        const names = await call('otto', 'GET', `/api/v1/operations/${config}/hosts`);
         expect(names.status).toBe(200);
         expect(names.body.hosts).toEqual(['sw-core-01', 'sw-edge-01', 'sw-edge-02']);
         expect(names.body.groups).toEqual(['core', 'edge']);
       }
-      expect((await call('rita', 'GET', `/api/v1/launch-configs/${edge}/hosts`)).status).toBe(403);
-      expect((await call('mia', 'GET', `/api/v1/launch-configs/${edge}/hosts`)).status).toBe(404);
+      expect((await call('rita', 'GET', `/api/v1/operations/${edge}/hosts`)).status).toBe(403);
+      expect((await call('mia', 'GET', `/api/v1/operations/${edge}/hosts`)).status).toBe(404);
     });
 
     it('the progress view: for who may run the action or see the run', async () => {
-      const mine = await call('mia', 'GET', `/api/v1/actions/runs/${run}`);
+      const mine = await call('mia', 'GET', `/api/v1/operations/published/runs/${run}`);
       expect(mine.status).toBe(200);
       expect(mine.body).toMatchObject({
         action: { id: edge, title: SETTINGS.title },
         headline: expect.stringMatching(/^Waiting to start/),
         inputs: [{ label: 'Switch', value: 'sw-edge-02' }],
         // AFS-207: again with the same values.
-        again: `/actions/${edge}?devices=sw-edge-02`,
+        again: `/operations/${edge}?devices=sw-edge-02`,
       });
       expect(mine.body.runPage).toBeUndefined();
       expect((mine.body.steps as { title: string }[]).map((s) => s.title)).toEqual([
@@ -626,16 +628,24 @@ for (const [name, config] of databases) {
       expect((mine.body.ask as string[])[0]).toMatch(/wanda \(who set up this action\)/);
       // AFS-176: not shared with another who may only run it; the full run page for who may
       // see the run.
-      expect((await call('gail', 'GET', `/api/v1/actions/runs/${run}`)).status).toBe(404);
-      expect((await call('otto', 'GET', `/api/v1/actions/runs/${run}`)).status).toBe(200);
-      expect((await call('rita', 'GET', `/api/v1/actions/runs/${run}`)).body.runPage).toBe(
-        `/runs/${run}`,
+      expect((await call('gail', 'GET', `/api/v1/operations/published/runs/${run}`)).status).toBe(
+        404,
       );
-      expect((await call('nobody', 'GET', `/api/v1/actions/runs/${run}`)).status).toBe(404);
+      expect((await call('otto', 'GET', `/api/v1/operations/published/runs/${run}`)).status).toBe(
+        200,
+      );
+      expect(
+        (await call('rita', 'GET', `/api/v1/operations/published/runs/${run}`)).body.runPage,
+      ).toBe(`/runs/${run}`);
+      expect((await call('nobody', 'GET', `/api/v1/operations/published/runs/${run}`)).status).toBe(
+        404,
+      );
     });
 
     it('approvals still apply: the progress says who decides; the runner does not', async () => {
-      const ran = await call('mia', 'POST', `/api/v1/actions/${gated}/run`, { inputs: {} });
+      const ran = await call('mia', 'POST', `/api/v1/operations/published/${gated}/run`, {
+        inputs: {},
+      });
       expect(ran.status).toBe(201);
       const id = ran.body.id as string;
       await openGate(db(), {
@@ -646,7 +656,7 @@ for (const [name, config] of databases) {
         approval: { approvers: ['change-board'] },
       });
       await db().updateTable('run').set({ state: 'waiting' }).where('id', '=', id).execute();
-      const waiting = await call('mia', 'GET', `/api/v1/actions/runs/${id}`);
+      const waiting = await call('mia', 'GET', `/api/v1/operations/published/runs/${id}`);
       expect(waiting.body.headline).toMatch(
         /Waiting for approval at Approve the change by change-board/,
       );
@@ -672,11 +682,11 @@ for (const [name, config] of databases) {
         mode: 'real',
         confirm: true,
       };
-      const typo = await call('wanda', 'PUT', `/api/v1/launch-configs/${other}/action`, ONE);
+      const typo = await call('wanda', 'PUT', `/api/v1/operations/${other}/publication`, ONE);
       expect(typo.status).toBe(400);
       expect(typo.body.message).toMatch(/^The inventory has no group edgex: its groups are/);
       // AFS-254: a choice the inventory does not have is refused, by the field's label.
-      const choice = await call('wanda', 'PUT', `/api/v1/launch-configs/${other}/action`, {
+      const choice = await call('wanda', 'PUT', `/api/v1/operations/${other}/publication`, {
         ...ONE,
         asked: [{ name: 'devices', label: 'Switch', choices: ['sw-edge-01', 'c5-other'] }],
       });
@@ -684,7 +694,7 @@ for (const [name, config] of databases) {
       expect(choice.body.message).toBe(
         'A choice of Switch: c5-other is not a host or group of the inventory',
       );
-      const both = await call('wanda', 'PUT', `/api/v1/launch-configs/${other}/action`, {
+      const both = await call('wanda', 'PUT', `/api/v1/operations/${other}/publication`, {
         ...ONE,
         asked: [{ name: 'devices', label: 'Switch', group: 'edge', choices: ['sw-edge-01'] }],
       });
@@ -693,7 +703,7 @@ for (const [name, config] of databases) {
       );
       expect(
         (
-          await call('wanda', 'PUT', `/api/v1/launch-configs/${other}/action`, {
+          await call('wanda', 'PUT', `/api/v1/operations/${other}/publication`, {
             ...ONE,
             asked: [{ name: 'devices', label: 'Switch', group: 'edge', max: 1 }],
           })
@@ -701,13 +711,13 @@ for (const [name, config] of databases) {
       ).toBe(200);
       expect(
         (
-          await call('dana', 'POST', `/api/v1/launch-configs/${other}/action/grants`, {
+          await call('dana', 'POST', `/api/v1/operations/${other}/publication/grants`, {
             user: 'mia',
           })
         ).status,
       ).toBe(201);
       // The configuration's value (sw-edge-01) is not where the form starts.
-      const form = await call('mia', 'GET', `/api/v1/actions/${other}`);
+      const form = await call('mia', 'GET', `/api/v1/operations/published/${other}`);
       expect(form.body.fields).toEqual([
         expect.objectContaining({
           name: 'devices',
@@ -717,34 +727,42 @@ for (const [name, config] of databases) {
           required: true,
         }),
       ]);
-      const hosts = await call('mia', 'GET', `/api/v1/actions/${other}/hosts`);
+      const hosts = await call('mia', 'GET', `/api/v1/operations/published/${other}/hosts`);
       expect(hosts.body).toMatchObject({
         hosts: [],
         groups: [],
         inGroup: { edge: ['sw-edge-01', 'sw-edge-02'] },
         sizes: { edge: 2 },
       });
-      const group = await call('mia', 'GET', `/api/v1/actions/${other}/link?devices=edge`);
+      const group = await call(
+        'mia',
+        'GET',
+        `/api/v1/operations/published/${other}/link?devices=edge`,
+      );
       expect(group.body.ready).toBe(false);
       // AFS-215: "not right" in the link's words: a one-host input given a group.
       expect((group.body.problems as { message: string }[])[0]?.message).toBe(
         'Switch takes one host; edge is a group of 2',
       );
-      const right = await call('mia', 'GET', `/api/v1/actions/${other}/link?devices=sw-edge-01`);
+      const right = await call(
+        'mia',
+        'GET',
+        `/api/v1/operations/published/${other}/link?devices=sw-edge-01`,
+      );
       expect(right.body).toMatchObject({ ready: true, counts: { devices: 1 } });
-      const all = await call('mia', 'POST', `/api/v1/actions/${other}/run`, {
+      const all = await call('mia', 'POST', `/api/v1/operations/published/${other}/run`, {
         inputs: { devices: 'edge' },
       });
       expect(all.status).toBe(400);
       expect(all.body.field).toBe('devices');
       // Once; the same values again a moment later (Back to a link that runs as it opens) start
       // nothing and name that run; said to run again, it does.
-      const first = await call('mia', 'POST', `/api/v1/actions/${other}/run`, {
+      const first = await call('mia', 'POST', `/api/v1/operations/published/${other}/run`, {
         inputs: { devices: 'sw-edge-01' },
         link: true,
       });
       expect(first.status).toBe(201);
-      const twice = await call('mia', 'POST', `/api/v1/actions/${other}/run`, {
+      const twice = await call('mia', 'POST', `/api/v1/operations/published/${other}/run`, {
         inputs: { devices: 'sw-edge-01' },
         link: true,
       });
@@ -752,14 +770,14 @@ for (const [name, config] of databases) {
       expect(twice.body).toMatchObject({ error: 'duplicate', run: { id: first.body.id } });
       expect(
         (
-          await call('mia', 'POST', `/api/v1/actions/${other}/run`, {
+          await call('mia', 'POST', `/api/v1/operations/published/${other}/run`, {
             inputs: { devices: 'sw-edge-02' },
           })
         ).status,
       ).toBe(201);
       expect(
         (
-          await call('mia', 'POST', `/api/v1/actions/${other}/run`, {
+          await call('mia', 'POST', `/api/v1/operations/published/${other}/run`, {
             inputs: { devices: 'sw-edge-01' },
             again: true,
           })
@@ -768,7 +786,7 @@ for (const [name, config] of databases) {
       // What really changed, for the audit log.
       expect(
         (
-          await call('wanda', 'PUT', `/api/v1/launch-configs/${other}/action`, {
+          await call('wanda', 'PUT', `/api/v1/operations/${other}/publication`, {
             ...ONE,
             asked: [{ name: 'devices', label: 'Switch', group: 'edge', max: 1 }],
             runOnOpen: true,
@@ -783,57 +801,63 @@ for (const [name, config] of databases) {
         .orderBy('at', 'desc')
         .executeTakeFirst();
       expect(JSON.parse(set?.detail_json ?? '{}').changed).toEqual(['runOnOpen']);
-      await call('wanda', 'DELETE', `/api/v1/launch-configs/${other}/action`);
+      await call('wanda', 'DELETE', `/api/v1/operations/${other}/publication`);
     });
 
     it('turned off, the action cannot run, its runners see it off; its grants stay', async () => {
       expect(
         (
-          await call('wanda', 'PUT', `/api/v1/launch-configs/${edge}/action`, {
+          await call('wanda', 'PUT', `/api/v1/operations/${edge}/publication`, {
             ...SETTINGS,
             enabled: false,
           })
         ).status,
       ).toBe(200);
       // AFS-207: who may run it is told it is off, and whom to ask; nobody else learns of it.
-      const off = await call('mia', 'GET', `/api/v1/actions/${edge}`);
+      const off = await call('mia', 'GET', `/api/v1/operations/published/${edge}`);
       expect(off.status).toBe(404);
       expect(off.body.message).toMatch(/is switched off for now.*ask wanda/);
-      expect((await call('nobody', 'GET', `/api/v1/actions/${edge}`)).body.message).toBe(
-        'No such action',
-      );
+      expect(
+        (await call('nobody', 'GET', `/api/v1/operations/published/${edge}`)).body.message,
+      ).toBe('No such action');
       // AFS-260: it stays on its runner's Actions, said to be off, with whom to ask.
-      const cards = (await call('mia', 'GET', '/api/v1/actions')).body as unknown as {
+      const cards = (await call('mia', 'GET', '/api/v1/operations/published')).body as unknown as {
         id: string;
         off?: string;
       }[];
       expect(cards.find((c) => c.id === edge)?.off).toMatch(/Switched off for now.*ask wanda/);
-      const others = (await call('nobody', 'GET', '/api/v1/actions')).body as unknown as {
+      const others = (await call('nobody', 'GET', '/api/v1/operations/published'))
+        .body as unknown as {
         id: string;
       }[];
       expect(others.some((c) => c.id === edge)).toBe(false);
       expect(
         (
-          await call('mia', 'POST', `/api/v1/actions/${edge}/run`, {
+          await call('mia', 'POST', `/api/v1/operations/published/${edge}/run`, {
             inputs: { devices: 'sw-edge-01' },
           })
         ).status,
       ).toBe(404);
-      const read = await call('wanda', 'GET', `/api/v1/launch-configs/${edge}/action`);
+      const read = await call('wanda', 'GET', `/api/v1/operations/${edge}/publication`);
       expect((read.body.grants as unknown[]).length).toBe(2);
       expect(
-        (await call('wanda', 'PUT', `/api/v1/launch-configs/${edge}/action`, SETTINGS)).status,
+        (await call('wanda', 'PUT', `/api/v1/operations/${edge}/publication`, SETTINGS)).status,
       ).toBe(200);
       const grant = (read.body.grants as { id: string; principal: { name: string } }[]).find(
         (g) => g.principal.name === 'mia',
       );
       expect(
-        (await call('wanda', 'DELETE', `/api/v1/launch-configs/${edge}/action/grants/${grant?.id}`))
-          .status,
+        (
+          await call(
+            'wanda',
+            'DELETE',
+            `/api/v1/operations/${edge}/publication/grants/${grant?.id}`,
+          )
+        ).status,
       ).toBe(204);
-      expect((await call('mia', 'GET', `/api/v1/actions/${edge}`)).status).toBe(404);
+      expect((await call('mia', 'GET', `/api/v1/operations/published/${edge}`)).status).toBe(404);
       // AFS-207: the runs she started stay hers to read; no Run it again.
-      const own = await call('mia', 'GET', `/api/v1/actions/runs/${run}`);
+      const own = await call('mia', 'GET', `/api/v1/operations/published/runs/${run}`);
       expect(own.status).toBe(200);
       expect(own.body.again).toBeUndefined();
     });
@@ -881,17 +905,19 @@ for (const [name, config] of databases) {
       expect(who.find((w) => w.user.login === 'mia')?.actions.map((a) => a.title)).toEqual([
         'Gated change',
       ]);
-      const all = (await call('wanda', 'GET', '/api/v1/workspaces/net/actions'))
+      const all = (await call('wanda', 'GET', '/api/v1/workspaces/net/published-operations'))
         .body as unknown as {
         title: string;
         grants: unknown[];
       }[];
       expect(all.map((a) => a.title)).toEqual(expect.arrayContaining(['Gated change']));
-      expect((await call('rita', 'GET', '/api/v1/workspaces/net/actions')).status).toBe(403);
+      expect(
+        (await call('rita', 'GET', '/api/v1/workspaces/net/published-operations')).status,
+      ).toBe(403);
     });
 
     it('a deleted configuration takes its action and grants with it', async () => {
-      expect((await call('wanda', 'DELETE', `/api/v1/launch-configs/${gated}`)).status).toBe(204);
+      expect((await call('wanda', 'DELETE', `/api/v1/operations/${gated}`)).status).toBe(204);
       expect(
         await db().selectFrom('launch_config').select('id').where('id', '=', gated).execute(),
       ).toEqual([]);
@@ -932,7 +958,7 @@ for (const [name, config] of databases) {
       });
       expect(
         (
-          await call('dana', 'POST', `/api/v1/launch-configs/${edge}/action/grants`, {
+          await call('dana', 'POST', `/api/v1/operations/${edge}/publication/grants`, {
             user: 'temp',
           })
         ).status,

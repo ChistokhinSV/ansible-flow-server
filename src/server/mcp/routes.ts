@@ -415,7 +415,7 @@ function itemPath(item: InboxItem): string {
     return `/w/${encodeURIComponent(item.workspace.key)}/${encodeURIComponent(item.project.key)}/flow/${item.draft.file}?edit=1`;
   if (item.run)
     return item.run.asRunner
-      ? `/actions/runs/${encodeURIComponent(item.run.id)}`
+      ? `/operations/runs/${encodeURIComponent(item.run.id)}`
       : `/runs/${encodeURIComponent(item.run.id)}`;
   return '/';
 }
@@ -537,7 +537,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
       if (parts.length < 3) return name;
       const project = await projectId(`${parts[0]}/${parts[1]}`);
       if (!project) return undefined;
-      const r = await get(`/api/v1/projects/${project}/launch-configs`);
+      const r = await get(`/api/v1/projects/${project}/operations`);
       const wanted = parts.slice(2).join('/');
       return (r.json as { id: string; name: string }[] | undefined)?.find?.(
         (c) => c.name === wanted,
@@ -609,7 +609,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
       launch_config_list: async ({ project }) => {
         const id = await projectId(String(project));
         if (!id) return { text: `No project ${project}`, isError: true };
-        const r = await get(`/api/v1/projects/${id}/launch-configs`);
+        const r = await get(`/api/v1/projects/${id}/operations`);
         if (r.status !== 200) return refused(r);
         return json(
           (r.json as Record<string, unknown>[]).map((c) => ({
@@ -632,7 +632,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         const r = await api(
           authorization,
           'POST',
-          `/api/v1/launch-configs/${id}/check`,
+          `/api/v1/operations/${id}/check`,
           launchBody(input),
         );
         if (r.status !== 200) return refused(r);
@@ -644,7 +644,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         const r = await api(
           authorization,
           'POST',
-          `/api/v1/launch-configs/${id}/launch`,
+          `/api/v1/operations/${id}/launch`,
           launchBody(input),
         );
         if (r.status !== 201) return refused(r);

@@ -118,7 +118,7 @@ const until = (at: string) => {
 /** Where an item's run opens: its page, or an action's progress for who only runs the action. */
 export const runAddress = (run: NonNullable<InboxItem['run']>) =>
   run.asRunner
-    ? `/actions/runs/${encodeURIComponent(run.id)}`
+    ? `/operations/runs/${encodeURIComponent(run.id)}`
     : `/runs/${encodeURIComponent(run.id)}`;
 
 const draftAddress = (item: InboxItem) =>

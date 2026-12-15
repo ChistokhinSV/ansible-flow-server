@@ -287,7 +287,7 @@ export function editDraft(options: {
         inventory: async () => {
           const r = await json(
             'GET',
-            `/api/v1/projects/${encodeURIComponent(d.project)}/launch-configs`,
+            `/api/v1/projects/${encodeURIComponent(d.project)}/operations`,
           );
           return r.ok && Array.isArray(r.data) ? flowInventory(r.data, d.file) : '';
         },

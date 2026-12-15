@@ -143,7 +143,7 @@ const as = (who: string) => ({ authorization: `Bearer ${tokens[who]}` });
 const launch = (who: string, body: Record<string, unknown> = {}) =>
   app.inject({
     method: 'POST',
-    url: `/api/v1/launch-configs/${config}/launch`,
+    url: `/api/v1/operations/${config}/launch`,
     headers: as(who),
     payload: { mode: 'check', ...body },
   });

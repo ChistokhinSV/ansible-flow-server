@@ -678,9 +678,9 @@ export function RunsPage({ me }: { me: User }) {
       {!nowhere && <RunsTabs current="" />}
       {nowhere && actionRuns && (
         <p className="empty">
-          The runs you started of an action are on <Link to="/actions">Actions</Link>: each action's
-          card opens your last run of it. This page lists the runs of projects shared with you, and
-          none is yet.
+          The runs you started of an action are on <Link to="/operations">Actions</Link>: each
+          action's card opens your last run of it. This page lists the runs of projects shared with
+          you, and none is yet.
         </p>
       )}
       {nowhere && !actionRuns && (

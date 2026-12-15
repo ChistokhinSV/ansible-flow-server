@@ -381,7 +381,7 @@ describe('People and groups', () => {
         ],
       }),
       // AFS-207: the actions it lets its members run.
-      'GET /groups/g1/action-grants': () => ({
+      'GET /groups/g1/operation-grants': () => ({
         body: [
           {
             id: 'ag1',
@@ -447,7 +447,7 @@ describe('People and groups', () => {
       (await within(named).findByRole('link', { name: 'Restart an edge switch' })).getAttribute(
         'href',
       ),
-    ).toBe('/actions/c1/edit');
+    ).toBe('/operations/c1/edit');
 
     fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'net-ops' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));

@@ -305,9 +305,7 @@ for (const [dbName, config] of databases)
       expect(done.left.join('\n')).toMatch(/Lab vault/);
       expect(done.left.join('\n')).toMatch(/Second Tuesday" is not imported/);
       expect(done.left.join('\n')).toMatch(/Schedules are off/);
-      const config = (
-        await call(omar, 'GET', `/api/v1/launch-configs/${done.configs[0].id}`)
-      ).json();
+      const config = (await call(omar, 'GET', `/api/v1/operations/${done.configs[0].id}`)).json();
       expect(config).toMatchObject({
         name: 'Firewall baseline',
         gitRef: 'awx-import-2026-11-29',
@@ -318,7 +316,7 @@ for (const [dbName, config] of databases)
         credentials: [sshCred],
       });
       const schedules = (
-        await call(omar, 'GET', `/api/v1/launch-configs/${done.configs[0].id}/schedules`)
+        await call(omar, 'GET', `/api/v1/operations/${done.configs[0].id}/schedules`)
       ).json();
       const list = Array.isArray(schedules) ? schedules : schedules.schedules;
       expect(list[0]).toMatchObject({ name: 'Nightly', enabled: false, cron: '0 2 * * *' });
@@ -452,7 +450,7 @@ for (const [dbName, config] of databases)
       });
       expect(picked.statusCode, picked.body).toBe(201);
       const config = (
-        await call(omar, 'GET', `/api/v1/launch-configs/${picked.json().configs[0].id}`)
+        await call(omar, 'GET', `/api/v1/operations/${picked.json().configs[0].id}`)
       ).json();
       expect(config.inventory).toBe('inventories/lab-firewalls.yml');
     });

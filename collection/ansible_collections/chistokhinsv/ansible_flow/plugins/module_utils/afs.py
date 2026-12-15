@@ -243,7 +243,7 @@ class AFSClient(object):
         return found
 
     def launch_config(self, project_id, name_or_id):
-        for c in self.get("/projects/%s/launch-configs" % seg(project_id)) or []:
+        for c in self.get("/projects/%s/operations" % seg(project_id)) or []:
             if name_or_id in (c.get("name"), c.get("id")):
                 return c
         return None
@@ -282,7 +282,7 @@ class AFSClient(object):
             return self.need_launch_config(proj["id"], launch_config, " in %s/%s" % (workspace, project))
         if workspace or project:
             raise AFSError("Name both workspace and project to find a launch configuration by name")
-        found = self.get("/launch-configs/%s" % seg(launch_config), missing_ok=True)
+        found = self.get("/operations/%s" % seg(launch_config), missing_ok=True)
         if not found:
             raise AFSError("There is no launch configuration with id %s: to find one by name, give workspace "
                            "and project too" % launch_config, status=404, error="not_found")

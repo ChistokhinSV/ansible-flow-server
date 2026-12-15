@@ -388,7 +388,7 @@ async function start(): Promise<void> {
         const run = await get(`/api/v1/runs/${encodeURIComponent(runId)}`);
         return run.ok ? String(run.data?.inventory ?? '') : '';
       }
-      const configs = await get(`/api/v1/projects/${encodeURIComponent(project)}/launch-configs`);
+      const configs = await get(`/api/v1/projects/${encodeURIComponent(project)}/operations`);
       return configs.ok ? flowInventory(configs.data ?? [], path) : '';
     },
     send: tell,

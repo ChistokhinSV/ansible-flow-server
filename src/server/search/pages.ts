@@ -19,7 +19,7 @@ export const PAGES: readonly MenuPage[] = [
   { title: 'Runs', words: 'runs history', to: '/runs' },
   { title: 'Runs › Queue', words: 'queue queued waiting runs workers', to: '/runs/queue' },
   { title: 'Approvals', words: 'approvals waiting decide', to: '/approvals' },
-  { title: 'Actions', words: 'actions forms self-service run', to: '/actions', actions: true },
+  { title: 'Actions', words: 'actions forms self-service run', to: '/operations', actions: true },
   // AFS-356 (R1E1-5): a workspace's Access, Environments and Credentials are its tabs.
   {
     title: 'Workspaces',

@@ -84,7 +84,7 @@ describe("a flow's page", () => {
   it('leads to the launch configurations of this flow and to its newest runs', async () => {
     routes = {
       ...common('ro'),
-      'GET /projects/p1/launch-configs': () => ({
+      'GET /projects/p1/operations': () => ({
         body: [
           config('c1', 'Nightly check'),
           config('c2', 'Other flow', 'flows/other.flow.yaml'),
@@ -121,7 +121,7 @@ describe("a flow's page", () => {
     let list = [run(1, 'succeeded')];
     routes = {
       ...common('ro'),
-      'GET /projects/p1/launch-configs': () => ({ body: [config('c1', 'Nightly check')] }),
+      'GET /projects/p1/operations': () => ({ body: [config('c1', 'Nightly check')] }),
       [RUNS]: () => ({ body: list }),
     };
     show();
@@ -139,7 +139,7 @@ describe("a flow's page", () => {
   it('offers who has rw to add a configuration for this flow when there is none', async () => {
     routes = {
       ...common('rw'),
-      'GET /projects/p1/launch-configs': () => ({ body: [] }),
+      'GET /projects/p1/operations': () => ({ body: [] }),
       [RUNS]: () => ({ body: [] }),
     };
     show();
@@ -151,7 +151,7 @@ describe("a flow's page", () => {
   it('says there is none to who may not add one', async () => {
     routes = {
       ...common('operator'),
-      'GET /projects/p1/launch-configs': () => ({ body: [] }),
+      'GET /projects/p1/operations': () => ({ body: [] }),
       [RUNS]: () => ({ body: [] }),
     };
     show();
@@ -171,7 +171,7 @@ describe("a flow's page", () => {
       'GET /projects/p1/access': () => ({
         body: { admin: false, workspace: 'rw', approve: false, flows: { [FILE]: 'rw' } },
       }),
-      'GET /projects/p1/launch-configs': () => ({ body: [] }),
+      'GET /projects/p1/operations': () => ({ body: [] }),
       [RUNS]: () => ({ body: [] }),
       'POST /projects/p1/drafts?path=flows%2Fupgrade.flow.yaml': () => ({
         status: 201,
@@ -202,7 +202,7 @@ describe("a flow's page", () => {
       'GET /projects/p1/access': () => ({
         body: { admin: false, workspace: 'rw', approve: false, flows: { [FILE]: 'rw' } },
       }),
-      'GET /projects/p1/launch-configs': () => ({ body: [] }),
+      'GET /projects/p1/operations': () => ({ body: [] }),
       [RUNS]: () => ({ body: [] }),
     };
     show();

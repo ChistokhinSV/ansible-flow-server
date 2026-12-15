@@ -1,11 +1,13 @@
 // The HTTP server: what it answers before any feature exists. Whether the process is up
 // (/healthz), whether it can do its work (/readyz: the database answers), and what it is
 // (/api/v1/meta, which clients read before they talk to it).
+
 import fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { registerAccess } from './access/routes';
 import { registerActions } from './actions/routes';
 import { registerCatalog } from './api/catalog';
 import { plainInvalid } from './api/invalid';
+import { movedReply, movedTo } from './api/moved';
 import { registerApprovals } from './approvals/routes';
 import { registerAudit } from './audit/routes';
 import type { Connect } from './auth/ldap/client';
@@ -497,13 +499,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const web = deps.webDir ? webHandler(deps.webDir) : undefined;
   if (deps.webDir && !web)
     app.log.warn({ folder: deps.webDir }, 'No built web application: the server has no pages');
-  app.setNotFoundHandler(
-    (request, reply) =>
+  app.setNotFoundHandler((request, reply) => {
+    const path = request.url.split('?')[0] ?? '';
+    // AFS-408: an address of before 1.4 says where it went, before the pages get a say.
+    const now = movedTo(path);
+    if (now) return reply.code(410).send(movedReply(path, now));
+    return (
       web?.(request, reply) ??
-      reply
-        .code(404)
-        .send({ error: 'not_found', message: `Nothing at ${request.url.split('?')[0]}` }),
-  );
+      reply.code(404).send({ error: 'not_found', message: `Nothing at ${path}` })
+    );
+  });
 
   app.setErrorHandler((error: FastifyError, request, reply) => {
     const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;

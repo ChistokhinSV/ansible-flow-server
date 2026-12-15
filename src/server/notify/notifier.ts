@@ -640,7 +640,7 @@ export class Notifier {
     if (settings.system !== reply.system) return;
     if (settings.when === 'failed' && run.state === 'succeeded') return;
     const system = settings.system === 'netbox' ? 'NetBox' : 'Zabbix';
-    const link = this.link(`/actions/runs/${run.id}`);
+    const link = this.link(`/operations/runs/${run.id}`);
     const how =
       run.state === 'succeeded'
         ? 'went well'

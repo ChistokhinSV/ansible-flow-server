@@ -353,7 +353,7 @@ describe('the runs list', () => {
       'GET /runs?limit=100': () => ({ body: [run, other] }),
       'GET /runs?project=p1&limit=100': () => ({ body: [run, other] }),
       'GET /runs?project=p1&config=c2&limit=100': () => ({ body: [other] }),
-      'GET /projects/p1/launch-configs': () => ({ body: configs }),
+      'GET /projects/p1/operations': () => ({ body: configs }),
     };
     window.history.replaceState(null, '', '/runs');
     render(<App />);
@@ -391,7 +391,7 @@ describe('the runs list', () => {
       ...places,
       'GET /runs?project=p1&config=gone&limit=100': () => ({ body: [] }),
       'GET /runs?project=p1&limit=100': () => ({ body: [run] }),
-      'GET /projects/p1/launch-configs': () => ({ body: [{ id: 'c1', name: 'Nightly check' }] }),
+      'GET /projects/p1/operations': () => ({ body: [{ id: 'c1', name: 'Nightly check' }] }),
     };
     window.history.replaceState(null, '', '/runs?project=p1&config=gone');
     render(<App />);
@@ -990,7 +990,7 @@ describe('a run', () => {
       'GET /projects/p1/flows': () => ({
         body: { flows: [{ file: 'flows/hello.flow.yaml', name: 'Hello, Ansible', ok: true }] },
       }),
-      'GET /projects/p1/launch-configs': () => ({ body: [{ id: 'c1', name: 'Nightly check' }] }),
+      'GET /projects/p1/operations': () => ({ body: [{ id: 'c1', name: 'Nightly check' }] }),
     };
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);
@@ -1058,7 +1058,7 @@ describe('a run', () => {
         ],
       }),
       'GET /workspaces/lab/projects': () => ({ body: [] }),
-      'GET /projects/p1/launch-configs': () => ({ body: [] }),
+      'GET /projects/p1/operations': () => ({ body: [] }),
     };
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);
@@ -1079,7 +1079,7 @@ describe('a run', () => {
       'GET /session': () => ({ body: omar }),
       'GET /runs/r1': () => ({ body: run }),
       ...places,
-      'GET /projects/p1/launch-configs': () => ({ body: [] }),
+      'GET /projects/p1/operations': () => ({ body: [] }),
     };
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);

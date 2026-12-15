@@ -483,7 +483,7 @@ for (const [name, config] of databases) {
           },
           ...(options.body !== undefined ? { payload: JSON.stringify(options.body) } : {}),
         });
-      const list = `/api/v1/projects/${project.id}/launch-configs`;
+      const list = `/api/v1/projects/${project.id}/operations`;
       const body = { name: 'From the API', flowFile: 'ping.flow.yaml', inputs: { retries: 2 } };
       expect((await call('GET', list)).statusCode).toBe(401);
       expect((await call('POST', list, { cookie: member, body })).statusCode).toBe(403);
@@ -516,12 +516,11 @@ for (const [name, config] of databases) {
           .statusCode,
       ).toBe(400);
       expect(
-        (await call('GET', '/api/v1/projects/nothing/launch-configs', { cookie: admin }))
-          .statusCode,
+        (await call('GET', '/api/v1/projects/nothing/operations', { cookie: admin })).statusCode,
       ).toBe(404);
 
       // The form: the flow's inputs with the start values; nothing is refused for being empty.
-      const form = await call('GET', `/api/v1/launch-configs/${id}/form?mode=real`, {
+      const form = await call('GET', `/api/v1/operations/${id}/form?mode=real`, {
         cookie: member,
       });
       expect(form.statusCode).toBe(200);
@@ -544,7 +543,7 @@ for (const [name, config] of databases) {
       });
 
       // Asking what would run: with a read-only token too, since nothing changes.
-      const check = `/api/v1/launch-configs/${id}/check`;
+      const check = `/api/v1/operations/${id}/check`;
       const notReady = await call('POST', check, { cookie: member, body: {} });
       expect(notReady.statusCode).toBe(422);
       expect(notReady.json()).toMatchObject({
@@ -577,20 +576,20 @@ for (const [name, config] of databases) {
 
       expect(
         (
-          await call('PATCH', `/api/v1/launch-configs/${id}`, {
+          await call('PATCH', `/api/v1/operations/${id}`, {
             cookie: member,
             body: { mode: 'real' },
           })
         ).statusCode,
       ).toBe(403);
-      const changed = await call('PATCH', `/api/v1/launch-configs/${id}`, {
+      const changed = await call('PATCH', `/api/v1/operations/${id}`, {
         cookie: admin,
         body: { mode: 'real' },
       });
       expect(changed.json()).toMatchObject({ mode: 'real', inputs: { retries: 2 } });
       // AFS-201: start values changed (an action's Values save here): the audit names the inputs
       // changed, never their values.
-      const values = await call('PATCH', `/api/v1/launch-configs/${id}`, {
+      const values = await call('PATCH', `/api/v1/operations/${id}`, {
         cookie: admin,
         body: { inputs: { retries: '7', devices: 'fw-edge-01' } },
       });
@@ -599,16 +598,16 @@ for (const [name, config] of databases) {
       expect(entry?.detail).toEqual({ changed: ['inputs'], inputs: ['devices', 'retries'] });
       expect(JSON.stringify(entry)).not.toContain('fw-edge-01');
       expect(
-        (await call('DELETE', `/api/v1/launch-configs/${id}`, { cookie: member })).statusCode,
+        (await call('DELETE', `/api/v1/operations/${id}`, { cookie: member })).statusCode,
       ).toBe(403);
+      expect((await call('DELETE', `/api/v1/operations/${id}`, { cookie: admin })).statusCode).toBe(
+        204,
+      );
+      expect((await call('GET', `/api/v1/operations/${id}`, { cookie: admin })).statusCode).toBe(
+        404,
+      );
       expect(
-        (await call('DELETE', `/api/v1/launch-configs/${id}`, { cookie: admin })).statusCode,
-      ).toBe(204);
-      expect(
-        (await call('GET', `/api/v1/launch-configs/${id}`, { cookie: admin })).statusCode,
-      ).toBe(404);
-      expect(
-        (await call('GET', `/api/v1/launch-configs/${id}/form`, { cookie: admin })).statusCode,
+        (await call('GET', `/api/v1/operations/${id}/form`, { cookie: admin })).statusCode,
       ).toBe(404);
     });
 
@@ -620,7 +619,7 @@ for (const [name, config] of databases) {
         eeImage: 'registry.example.net/ee/net:1',
         credentials: [vault],
       });
-      const facts = `/api/v1/launch-configs/${made.id}/facts`;
+      const facts = `/api/v1/operations/${made.id}/facts`;
       const post = (body: unknown, headers: Record<string, string>) =>
         app.inject({
           method: 'POST',

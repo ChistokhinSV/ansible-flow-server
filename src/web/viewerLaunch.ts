@@ -114,12 +114,12 @@ export function launcher(deps: LauncherDeps) {
   const notify = (level: 'info' | 'error', text: string) =>
     deps.send({ type: 'notify', level, text });
   const facts = (config: string, body: Record<string, unknown>) =>
-    call(`/api/v1/launch-configs/${encodeURIComponent(config)}/facts`, body);
+    call(`/api/v1/operations/${encodeURIComponent(config)}/facts`, body);
 
   /** Run on the canvas: the configuration, then the dialog with its fields and the hosts. */
   async function run(mode: 'check' | 'real', step?: boolean, debug?: boolean): Promise<void> {
     const list = await call(
-      `/api/v1/projects/${encodeURIComponent(deps.project)}/launch-configs`,
+      `/api/v1/projects/${encodeURIComponent(deps.project)}/operations`,
     ).catch(() => undefined);
     if (!list?.ok) return notify('error', 'The launch configurations could not be read');
     const mine = (list.data as (ConfigChoice & { flowFile: string })[]).filter(
@@ -134,9 +134,7 @@ export function launcher(deps: LauncherDeps) {
     if (!config) return;
     if (config === 'new') return newConfig();
     const id = encodeURIComponent(config.id);
-    const form = await call(`/api/v1/launch-configs/${id}/form?mode=${mode}`).catch(
-      () => undefined,
-    );
+    const form = await call(`/api/v1/operations/${id}/form?mode=${mode}`).catch(() => undefined);
     if (!form?.ok)
       return notify('error', form ? why(form, 'The launch form could not be read') : 'No answer');
     const { flow, fields, inventory, eeImage, origins } = form.data as Form;
@@ -233,7 +231,7 @@ export function launcher(deps: LauncherDeps) {
       ))
     )
       return again();
-    const reply = await call(`/api/v1/launch-configs/${encodeURIComponent(dialog.config)}/launch`, {
+    const reply = await call(`/api/v1/operations/${encodeURIComponent(dialog.config)}/launch`, {
       mode: dialog.plan.mode,
       inputs: typed,
       ...stepBody(step, debug),
@@ -271,7 +269,7 @@ export function launcher(deps: LauncherDeps) {
   async function save(token: string, inputs: Record<string, unknown>): Promise<void> {
     const dialog = open.get(token);
     if (!dialog) return;
-    const read = await call(`/api/v1/launch-configs/${encodeURIComponent(dialog.config)}`).catch(
+    const read = await call(`/api/v1/operations/${encodeURIComponent(dialog.config)}`).catch(
       () => undefined,
     );
     if (!read?.ok) return notify('error', 'The launch configuration could not be read');
@@ -291,24 +289,21 @@ export function launcher(deps: LauncherDeps) {
     };
     const name = await deps.askName(`${from.name} (copy)`);
     if (!name) return;
-    const reply = await call(
-      `/api/v1/projects/${encodeURIComponent(from.project)}/launch-configs`,
-      {
-        name,
-        ...(from.description ? { description: from.description } : {}),
-        flowFile: from.flowFile,
-        gitRef: from.gitRef ?? null,
-        commit: from.commit ?? null,
-        inventory: from.inventory ?? null,
-        eeImage: from.eeImage ?? null,
-        environment: from.environment ?? null,
-        limit: from.limit ?? null,
-        credentials: from.credentials,
-        notify: from.notify ?? null,
-        mode: dialog.plan.mode,
-        inputs,
-      },
-    ).catch(() => undefined);
+    const reply = await call(`/api/v1/projects/${encodeURIComponent(from.project)}/operations`, {
+      name,
+      ...(from.description ? { description: from.description } : {}),
+      flowFile: from.flowFile,
+      gitRef: from.gitRef ?? null,
+      commit: from.commit ?? null,
+      inventory: from.inventory ?? null,
+      eeImage: from.eeImage ?? null,
+      environment: from.environment ?? null,
+      limit: from.limit ?? null,
+      credentials: from.credentials,
+      notify: from.notify ?? null,
+      mode: dialog.plan.mode,
+      inputs,
+    }).catch(() => undefined);
     if (reply?.ok) return notify('info', `Saved as the launch configuration "${name}".`);
     notify(
       'error',

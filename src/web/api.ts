@@ -839,33 +839,31 @@ export const api = {
     ),
 
   launchConfigs: (project: string) =>
-    call<LaunchConfig[]>('GET', `/projects/${project}/launch-configs`),
-  launchConfig: (id: string) =>
-    call<LaunchConfig>('GET', `/launch-configs/${encodeURIComponent(id)}`),
+    call<LaunchConfig[]>('GET', `/projects/${project}/operations`),
+  launchConfig: (id: string) => call<LaunchConfig>('GET', `/operations/${encodeURIComponent(id)}`),
   addLaunchConfig: (project: string, input: LaunchConfigInput) =>
-    call<LaunchConfig>('POST', `/projects/${project}/launch-configs`, input),
+    call<LaunchConfig>('POST', `/projects/${project}/operations`, input),
   /** `storedInputs` (AFS-400): secret inputs to store, write-only; null forgets one. */
   changeLaunchConfig: (
     id: string,
     input: Partial<LaunchConfigInput> & { storedInputs?: Record<string, string | null> },
-  ) => call<LaunchConfig>('PATCH', `/launch-configs/${encodeURIComponent(id)}`, input),
-  deleteLaunchConfig: (id: string) =>
-    call<void>('DELETE', `/launch-configs/${encodeURIComponent(id)}`),
+  ) => call<LaunchConfig>('PATCH', `/operations/${encodeURIComponent(id)}`, input),
+  deleteLaunchConfig: (id: string) => call<void>('DELETE', `/operations/${encodeURIComponent(id)}`),
   /** AFS-100: administrators delete a project (refused while its runs go) or an empty workspace. */
   deleteProject: (id: string) => call<void>('DELETE', `/projects/${encodeURIComponent(id)}`),
   deleteWorkspace: (id: string) =>
     call<void>('DELETE', `/workspaces/${encodeURIComponent(id)}`).then(workspacesChanged),
   launchForm: (id: string, query: { mode?: string; ref?: string; commit?: string } = {}) =>
-    call<LaunchForm>('GET', `/launch-configs/${encodeURIComponent(id)}/form?${queryOf(query)}`),
+    call<LaunchForm>('GET', `/operations/${encodeURIComponent(id)}/form?${queryOf(query)}`),
   checkLaunch: (id: string, request: LaunchRequest) =>
     call<{ launch: PreparedLaunch; form: LaunchForm }>(
       'POST',
-      `/launch-configs/${encodeURIComponent(id)}/check`,
+      `/operations/${encodeURIComponent(id)}/check`,
       request,
     ),
   // AFS-67: the hosts a launch would touch, read from the inventory in its image.
   launchFacts: (id: string, request: LaunchRequest) =>
-    call<FactsReply>('POST', `/launch-configs/${encodeURIComponent(id)}/facts`, request),
+    call<FactsReply>('POST', `/operations/${encodeURIComponent(id)}/facts`, request),
   // Execution environments (AFS-32).
   environments: (workspace: string) =>
     call<Environment[]>('GET', `/workspaces/${encodeURIComponent(workspace)}/environments`),
@@ -905,18 +903,18 @@ export const api = {
   environmentCheck: (config: string, environment?: string) =>
     call<FlowCheck>(
       'GET',
-      `/launch-configs/${encodeURIComponent(config)}/environment-check${environment ? `?${queryOf({ environment })}` : ''}`,
+      `/operations/${encodeURIComponent(config)}/environment-check${environment ? `?${queryOf({ environment })}` : ''}`,
     ),
   environmentForFlow: (config: string, name: string) =>
-    call<Environment>('POST', `/launch-configs/${encodeURIComponent(config)}/environment`, {
+    call<Environment>('POST', `/operations/${encodeURIComponent(config)}/environment`, {
       name,
     }),
 
   // Schedules of a launch configuration (AFS-34).
   schedules: (config: string) =>
-    call<Schedule[]>('GET', `/launch-configs/${encodeURIComponent(config)}/schedules`),
+    call<Schedule[]>('GET', `/operations/${encodeURIComponent(config)}/schedules`),
   addSchedule: (config: string, input: ScheduleInput) =>
-    call<Schedule>('POST', `/launch-configs/${encodeURIComponent(config)}/schedules`, input),
+    call<Schedule>('POST', `/operations/${encodeURIComponent(config)}/schedules`, input),
   changeSchedule: (
     config: string,
     id: string,
@@ -924,13 +922,13 @@ export const api = {
   ) =>
     call<Schedule>(
       'PATCH',
-      `/launch-configs/${encodeURIComponent(config)}/schedules/${encodeURIComponent(id)}`,
+      `/operations/${encodeURIComponent(config)}/schedules/${encodeURIComponent(id)}`,
       input,
     ),
   deleteSchedule: (config: string, id: string) =>
     call<void>(
       'DELETE',
-      `/launch-configs/${encodeURIComponent(config)}/schedules/${encodeURIComponent(id)}`,
+      `/operations/${encodeURIComponent(config)}/schedules/${encodeURIComponent(id)}`,
     ),
   scheduleTimes: (cron: string, timezone: string) =>
     call<{ times: string[]; problems?: { field?: string; message: string }[] }>(
@@ -938,15 +936,17 @@ export const api = {
       `/schedule-times?${queryOf({ cron, timezone, check: '1' })}`,
     ),
   launch: (id: string, request: LaunchRequest & { step?: StepRequest }) =>
-    call<Run>('POST', `/launch-configs/${encodeURIComponent(id)}/launch`, request),
+    call<Run>('POST', `/operations/${encodeURIComponent(id)}/launch`, request),
 
   // AFS-175: actions, for whoever may run them.
-  actions: () => call<ActionCard[]>('GET', '/actions'),
-  action: (id: string) => call<ActionForm>('GET', `/actions/${encodeURIComponent(id)}`),
-  actionHosts: (id: string) => call<ActionHosts>('GET', `/actions/${encodeURIComponent(id)}/hosts`),
+  actions: () => call<ActionCard[]>('GET', '/operations/published'),
+  action: (id: string) =>
+    call<ActionForm>('GET', `/operations/published/${encodeURIComponent(id)}`),
+  actionHosts: (id: string) =>
+    call<ActionHosts>('GET', `/operations/published/${encodeURIComponent(id)}/hosts`),
   /** AFS-401: the same names for the host lists of a configuration's Launch tab. */
   configHosts: (id: string) =>
-    call<ActionHosts>('GET', `/launch-configs/${encodeURIComponent(id)}/hosts`),
+    call<ActionHosts>('GET', `/operations/${encodeURIComponent(id)}/hosts`),
   runAction: (
     id: string,
     inputs: Record<string, string>,
@@ -956,7 +956,7 @@ export const api = {
   ) =>
     call<{ id: string; number: number; state: string; progress: string }>(
       'POST',
-      `/actions/${encodeURIComponent(id)}/run`,
+      `/operations/published/${encodeURIComponent(id)}/run`,
       {
         inputs,
         ...(from ? { link: true, ...(from.reply ? { reply: from.reply } : {}) } : {}),
@@ -967,10 +967,10 @@ export const api = {
   actionLink: (id: string, query: string) =>
     call<ActionLink>(
       'GET',
-      `/actions/${encodeURIComponent(id)}/link${query.startsWith('?') ? query : query ? `?${query}` : ''}`,
+      `/operations/published/${encodeURIComponent(id)}/link${query.startsWith('?') ? query : query ? `?${query}` : ''}`,
     ),
   actionProgress: (run: string) =>
-    call<ActionProgress>('GET', `/actions/runs/${encodeURIComponent(run)}`),
+    call<ActionProgress>('GET', `/operations/published/runs/${encodeURIComponent(run)}`),
   /** AFS-175: a configuration's action (null: none), and who may run it (for who may change it). */
   configAction: (config: string) =>
     call<{
@@ -985,37 +985,40 @@ export const api = {
       /** AFS-201: where it is (its workspace, project, configuration), for who may see the flow. */
       place?: ActionPlaceWords;
       mayManage: boolean;
-    }>('GET', `/launch-configs/${encodeURIComponent(config)}/action`),
+    }>('GET', `/operations/${encodeURIComponent(config)}/publication`),
   setConfigAction: (config: string, settings: ActionSettings) =>
-    call<Action>('PUT', `/launch-configs/${encodeURIComponent(config)}/action`, settings),
+    call<Action>('PUT', `/operations/${encodeURIComponent(config)}/publication`, settings),
   removeConfigAction: (config: string) =>
-    call<void>('DELETE', `/launch-configs/${encodeURIComponent(config)}/action`),
+    call<void>('DELETE', `/operations/${encodeURIComponent(config)}/publication`),
   grantAction: (config: string, who: { user: string } | { group: string }) =>
-    call<ActionGrant>('POST', `/launch-configs/${encodeURIComponent(config)}/action/grants`, who),
+    call<ActionGrant>('POST', `/operations/${encodeURIComponent(config)}/publication/grants`, who),
   ungrantAction: (config: string, grant: string) =>
     call<void>(
       'DELETE',
-      `/launch-configs/${encodeURIComponent(config)}/action/grants/${encodeURIComponent(grant)}`,
+      `/operations/${encodeURIComponent(config)}/publication/grants/${encodeURIComponent(grant)}`,
     ),
   /** AFS-176: a signed link for a system with no person: its token, shown this once. */
   createActionToken: (config: string, name: string) =>
     call<ActionToken & { token: string }>(
       'POST',
-      `/launch-configs/${encodeURIComponent(config)}/action/tokens`,
+      `/operations/${encodeURIComponent(config)}/publication/tokens`,
       { name },
     ),
   revokeActionToken: (config: string, token: string) =>
     call<void>(
       'DELETE',
-      `/launch-configs/${encodeURIComponent(config)}/action/tokens/${encodeURIComponent(token)}`,
+      `/operations/${encodeURIComponent(config)}/publication/tokens/${encodeURIComponent(token)}`,
     ),
   /** AFS-206: every action of a workspace, with who may run it. */
   workspaceActions: (workspace: string) =>
-    call<WorkspaceAction[]>('GET', `/workspaces/${encodeURIComponent(workspace)}/actions`),
+    call<WorkspaceAction[]>(
+      'GET',
+      `/workspaces/${encodeURIComponent(workspace)}/published-operations`,
+    ),
   workspaceActionGrants: (workspace: string) =>
     call<WorkspaceActionGrant[]>(
       'GET',
-      `/workspaces/${encodeURIComponent(workspace)}/action-grants`,
+      `/workspaces/${encodeURIComponent(workspace)}/operation-grants`,
     ),
 
   /** AFS-274: `workspace`, a key: of that workspace only (the menu's count asks for all). */
@@ -1091,7 +1094,7 @@ export const api = {
     call<GroupGrant[]>('GET', `/groups/${encodeURIComponent(id)}/grants`),
   /** AFS-207: the actions a group lets its members run. */
   groupActionGrants: (id: string) =>
-    call<WorkspaceActionGrant[]>('GET', `/groups/${encodeURIComponent(id)}/action-grants`),
+    call<WorkspaceActionGrant[]>('GET', `/groups/${encodeURIComponent(id)}/operation-grants`),
   users: () => call<User[]>('GET', '/users'),
   groups: () => call<Group[]>('GET', '/groups'),
 

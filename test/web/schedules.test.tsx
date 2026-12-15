@@ -102,9 +102,9 @@ const page = (me: object, schedules: () => unknown[]) => ({
   'GET /session': () => ({ body: me }),
   'GET /workspaces/net/projects': () => ({ body: [project] }),
   'GET /projects/p1/branches': () => ({ body: { branches: ['main'] } }),
-  'GET /launch-configs/c1': () => ({ body: config }),
-  'GET /launch-configs/c1/form?': () => ({ body: form }),
-  'GET /launch-configs/c1/schedules': () => ({ body: schedules() }),
+  'GET /operations/c1': () => ({ body: config }),
+  'GET /operations/c1/form?': () => ({ body: form }),
+  'GET /operations/c1/schedules': () => ({ body: schedules() }),
   'GET /users': () => ({ body: [dana, ci] }),
 });
 /** AFS-85: the schedules are a tab of the configuration's page. */
@@ -121,7 +121,7 @@ describe('schedules of a launch configuration', () => {
     let tries = 0;
     routes = {
       ...page(dana, () => list),
-      'POST /launch-configs/c1/schedules': (body) => {
+      'POST /operations/c1/schedules': (body) => {
         if (tries++ === 0)
           return {
             status: 400,
@@ -137,7 +137,7 @@ describe('schedules of a launch configuration', () => {
         ];
         return { status: 201, body: list.at(-1) };
       },
-      'PATCH /launch-configs/c1/schedules/s1': (body) => {
+      'PATCH /operations/c1/schedules/s1': (body) => {
         list = list.map((s) => (s.id === 's1' ? { ...s, ...(body as object) } : s));
         return { body: list[0] };
       },
@@ -173,7 +173,7 @@ describe('schedules of a launch configuration', () => {
     expect(within(box).queryByRole('alert')).toBeNull();
     fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
     await within(box).findByRole('article', { name: 'Mornings' });
-    expect(sent('POST /launch-configs/c1/schedules').at(-1)).toEqual({
+    expect(sent('POST /operations/c1/schedules').at(-1)).toEqual({
       name: 'Mornings',
       kind: 'cron',
       cron: '30 6 * * *',
@@ -191,14 +191,14 @@ describe('schedules of a launch configuration', () => {
     expect(within(first).getByRole('button', { name: 'Delete Weekdays at three' })).toBeTruthy();
     fireEvent.click(within(first).getByRole('button', { name: 'Pause Weekdays at three' }));
     await waitFor(() =>
-      expect(sent('PATCH /launch-configs/c1/schedules/s1')).toEqual([{ enabled: false }]),
+      expect(sent('PATCH /operations/c1/schedules/s1')).toEqual([{ enabled: false }]),
     );
     fireEvent.change(await within(first).findByLabelText('Hand to a service account'), {
       target: { value: 'u3' },
     });
     fireEvent.click(within(first).getByRole('button', { name: 'Hand over' }));
     await waitFor(() =>
-      expect(sent('PATCH /launch-configs/c1/schedules/s1').at(-1)).toEqual({ owner: 'u3' }),
+      expect(sent('PATCH /operations/c1/schedules/s1').at(-1)).toEqual({ owner: 'u3' }),
     );
   });
 
@@ -206,7 +206,7 @@ describe('schedules of a launch configuration', () => {
     let list: Record<string, unknown>[] = [weekdays];
     routes = {
       ...page(dana, () => list),
-      'DELETE /launch-configs/c1/schedules/s1': () => {
+      'DELETE /operations/c1/schedules/s1': () => {
         list = [];
         return { status: 204 };
       },
@@ -227,7 +227,7 @@ describe('schedules of a launch configuration', () => {
     let list: Record<string, unknown>[] = [];
     routes = {
       ...page(dana, () => list),
-      'POST /launch-configs/c1/schedules': (body) => {
+      'POST /operations/c1/schedules': (body) => {
         list = [{ ...weekdays, id: 's3', ...(body as object), kind: 'once', upcoming: [] }];
         return { status: 201, body: list[0] };
       },
@@ -242,7 +242,7 @@ describe('schedules of a launch configuration', () => {
     fireEvent.change(within(box).getByLabelText('At'), { target: { value: '2026-12-01T04:00' } });
     fireEvent.click(within(box).getByRole('button', { name: 'Add schedule' }));
     await within(box).findByRole('article', { name: 'Once' });
-    expect(sent('POST /launch-configs/c1/schedules').at(-1)).toMatchObject({
+    expect(sent('POST /operations/c1/schedules').at(-1)).toMatchObject({
       kind: 'once',
       timezone: 'UTC',
       onceAt: '2026-12-01T04:00:00.000Z',
@@ -252,7 +252,7 @@ describe('schedules of a launch configuration', () => {
   it('AFS-150: the pin it follows, every problem at its field, At in your time', async () => {
     routes = {
       ...page(dana, () => [weekdays]),
-      'GET /launch-configs/c1': () => ({ body: { ...config, commit: COMMIT } }),
+      'GET /operations/c1': () => ({ body: { ...config, commit: COMMIT } }),
       [`GET /schedule-times?${new URLSearchParams({ cron: '61 * * * *', timezone: 'Mars/Base', check: '1' })}`]:
         () => ({
           body: {
@@ -263,7 +263,7 @@ describe('schedules of a launch configuration', () => {
             ],
           },
         }),
-      'POST /launch-configs/c1/schedules': () => ({
+      'POST /operations/c1/schedules': () => ({
         status: 400,
         body: { error: 'invalid', message: 'devices is required', field: 'inputs.devices' },
       }),
@@ -367,7 +367,7 @@ describe('schedules of a launch configuration', () => {
     };
     routes = {
       ...page(dana, () => [off]),
-      'PATCH /launch-configs/c1/schedules/s1': (body) =>
+      'PATCH /operations/c1/schedules/s1': (body) =>
         (body as { enabled?: boolean }).enabled
           ? {
               status: 400,

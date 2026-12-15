@@ -217,7 +217,7 @@ def main():
         project = client.need_project(workspace["id"], p["project"])
         config = client.need_launch_config(project["id"], p["launch_config"],
                                            " in %s/%s" % (p["workspace"], p["project"]))
-        base = "/launch-configs/%s/schedules" % seg(config["id"])
+        base = "/operations/%s/schedules" % seg(config["id"])
         current = None
         for s in client.get(base) or []:
             if p["name"] in (s.get("name"), s.get("id")):

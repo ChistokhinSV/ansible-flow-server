@@ -71,7 +71,7 @@ export interface ActionInput {
   max?: number;
 }
 
-/** An action's settings, as its own page sets them (AFS-201: `/actions/<id>/edit`). */
+/** An action's settings, as its own page sets them (AFS-201: `/operations/<id>/edit`). */
 export interface ActionSettings {
   title: string;
   summary: string;
@@ -289,4 +289,4 @@ export interface ActionPlaceWords {
 }
 
 /** AFS-201: an action's own settings page: where its settings are changed. */
-export const actionEditAddress = (id: string) => `/actions/${encodeURIComponent(id)}/edit`;
+export const actionEditAddress = (id: string) => `/operations/${encodeURIComponent(id)}/edit`;

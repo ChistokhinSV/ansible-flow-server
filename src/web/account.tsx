@@ -177,7 +177,7 @@ function MyAccessPanel() {
                   {w.level || w.flows.length || w.approve ? (
                     <Link to={`/w/${w.workspace.key}`}>{w.workspace.name}</Link>
                   ) : (
-                    <Link to="/actions">{w.workspace.name}</Link>
+                    <Link to="/operations">{w.workspace.name}</Link>
                   )}
                   :{' '}
                   {accessWords({

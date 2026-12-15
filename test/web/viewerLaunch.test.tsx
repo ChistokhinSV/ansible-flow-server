@@ -47,8 +47,8 @@ const setUp = (
   const launched: string[] = [];
   const went: string[] = [];
   routes = {
-    'GET /projects/p1/launch-configs': () => ({ body: configs }),
-    'GET /launch-configs/c1/form?mode=real': () => ({
+    'GET /projects/p1/operations': () => ({ body: configs }),
+    'GET /operations/c1/form?mode=real': () => ({
       body: {
         flow: { name: 'Hello' },
         fields: FIELDS,
@@ -56,7 +56,7 @@ const setUp = (
         origins: { devices: 'Read by Ping.' },
       },
     }),
-    'POST /launch-configs/c1/facts': (body) => {
+    'POST /operations/c1/facts': (body) => {
       const devices = (body as { inputs: Record<string, string> }).inputs.devices;
       return {
         body: devices
@@ -87,7 +87,7 @@ describe('Run on the canvas', () => {
   it('AFS-177: Run Step by Step ticks Step by step; Run launches every step with the pause points', async () => {
     const sent: HostMessage[] = [];
     setUp([config('c1', 'Edge')]);
-    routes['POST /launch-configs/c1/launch'] = () => ({ status: 201, body: { id: 'r1' } });
+    routes['POST /operations/c1/launch'] = () => ({ status: 201, body: { id: 'r1' } });
     const l = launcher({
       project: 'p1',
       path: 'flows/hello.flow.yaml',
@@ -103,7 +103,7 @@ describe('Run on the canvas', () => {
       .plan;
     expect(plan?.steps).toEqual({ on: true });
     await l.launch(plan?.token as string, { devices: ['fw-edge-01'] }, true);
-    expect(asked.find((a) => a.key === 'POST /launch-configs/c1/launch')?.body).toMatchObject({
+    expect(asked.find((a) => a.key === 'POST /operations/c1/launch')?.body).toMatchObject({
       mode: 'real',
       step: { every: true, points: ['01M6GPM99KC9TX091MCH61REQV'] },
     });
@@ -120,7 +120,7 @@ describe('Run on the canvas', () => {
     async (tick, every) => {
       const sent: HostMessage[] = [];
       setUp([config('c1', 'Edge')]);
-      routes['POST /launch-configs/c1/launch'] = () => ({ status: 201, body: { id: 'r1' } });
+      routes['POST /operations/c1/launch'] = () => ({ status: 201, body: { id: 'r1' } });
       const point = { node: '01M6GPM99KC9TX091MCH61REQV' };
       const l = launcher({
         project: 'p1',
@@ -139,7 +139,7 @@ describe('Run on the canvas', () => {
       ).plan;
       expect(plan?.steps).toEqual({ on: true, debug: true });
       await l.launch(plan?.token as string, { devices: ['fw-edge-01'] }, tick, true);
-      expect(asked.find((a) => a.key === 'POST /launch-configs/c1/launch')?.body).toMatchObject({
+      expect(asked.find((a) => a.key === 'POST /operations/c1/launch')?.body).toMatchObject({
         step: { every, points: [point], debug: true, pauseOnFailure: true },
       });
     },
@@ -148,7 +148,7 @@ describe('Run on the canvas', () => {
   it('AFS-179: Debug without pause points pauses before each step, ticked or not', async () => {
     const sent: HostMessage[] = [];
     setUp([config('c1', 'Edge')]);
-    routes['POST /launch-configs/c1/launch'] = () => ({ status: 201, body: { id: 'r1' } });
+    routes['POST /operations/c1/launch'] = () => ({ status: 201, body: { id: 'r1' } });
     const l = launcher({
       project: 'p1',
       path: 'flows/hello.flow.yaml',
@@ -164,7 +164,7 @@ describe('Run on the canvas', () => {
     const plan = (sent.find((m) => m.type === 'launch') as Extract<HostMessage, { type: 'launch' }>)
       .plan;
     await l.launch(plan?.token as string, { devices: ['fw-edge-01'] }, false, true);
-    expect(asked.find((a) => a.key === 'POST /launch-configs/c1/launch')?.body).toMatchObject({
+    expect(asked.find((a) => a.key === 'POST /operations/c1/launch')?.body).toMatchObject({
       step: { every: true, points: [], debug: true },
     });
   });
@@ -191,7 +191,7 @@ describe('Run on the canvas', () => {
   it('Save as Launch Configuration: a copy of the chosen one with the mode and inputs (AFS-97)', async () => {
     const askName = vi.fn(async (_s: string) => 'Edge, core only' as string | undefined);
     const { l, sent } = setUp([config('c1', 'Edge')], vi.fn(), askName);
-    routes['GET /launch-configs/c1'] = () => ({
+    routes['GET /operations/c1'] = () => ({
       body: {
         id: 'c1',
         name: 'Edge',
@@ -205,7 +205,7 @@ describe('Run on the canvas', () => {
         inputs: {},
       },
     });
-    routes['POST /projects/p1/launch-configs'] = () => ({ status: 201, body: { id: 'c2' } });
+    routes['POST /projects/p1/operations'] = () => ({ status: 201, body: { id: 'c2' } });
     await l.run('real');
     const plan = (sent.find((m) => m.type === 'launch') as Extract<HostMessage, { type: 'launch' }>)
       .plan;
@@ -213,7 +213,7 @@ describe('Run on the canvas', () => {
     await l.save(plan?.token as string, { devices: ['core'] });
     expect(askName).toHaveBeenCalledWith('Edge (copy)');
     expect(asked.at(-1)).toEqual({
-      key: 'POST /projects/p1/launch-configs',
+      key: 'POST /projects/p1/operations',
       body: {
         name: 'Edge, core only',
         flowFile: 'flows/hello.flow.yaml',
@@ -234,7 +234,7 @@ describe('Run on the canvas', () => {
       text: expect.stringMatching(/Edge, core only/),
     });
     // Refused (a name taken): said, and the dialog stays as it is.
-    routes['POST /projects/p1/launch-configs'] = () => ({
+    routes['POST /projects/p1/operations'] = () => ({
       status: 409,
       body: { message: 'A launch configuration named Edge, core only is there already' },
     });
@@ -244,7 +244,7 @@ describe('Run on the canvas', () => {
     askName.mockResolvedValueOnce(undefined);
     const before = asked.length;
     await l.save(plan?.token as string, {});
-    expect(asked.slice(before).map((a) => a.key)).toEqual(['GET /launch-configs/c1']);
+    expect(asked.slice(before).map((a) => a.key)).toEqual(['GET /operations/c1']);
   });
 
   it("opens the designer's dialog, asks for hosts as typed, launches, and says a refusal", async () => {
@@ -267,7 +267,7 @@ describe('Run on the canvas', () => {
       origins: { devices: 'Read by Ping.' },
     });
     // The first ask is for groups too, with the start values and no secret.
-    expect(asked.find((a) => a.key === 'POST /launch-configs/c1/facts')?.body).toEqual({
+    expect(asked.find((a) => a.key === 'POST /operations/c1/facts')?.body).toEqual({
       mode: 'real',
       groups: true,
       inputs: { devices: 'fw-edge-01' },
@@ -282,7 +282,7 @@ describe('Run on the canvas', () => {
     });
 
     // Refused: the dialog again with what was typed (not the secret) and why.
-    routes['POST /launch-configs/c1/launch'] = () => ({
+    routes['POST /operations/c1/launch'] = () => ({
       status: 422,
       body: { message: 'The project has no commit yet' },
     });
@@ -298,7 +298,7 @@ describe('Run on the canvas', () => {
       inputs: { devices: 'fw-edge-01, fw-edge-02', api_password: 'S3CR3T' },
     });
 
-    routes['POST /launch-configs/c1/launch'] = () => ({ status: 201, body: { id: 'r7' } });
+    routes['POST /operations/c1/launch'] = () => ({ status: 201, body: { id: 'r7' } });
     await l.launch(plan?.token as string, { devices: ['fw-edge-01'] });
     expect(sent.at(-1)).toEqual({ type: 'launch', plan: null });
     expect(launched).toEqual(['r7']);
@@ -309,11 +309,11 @@ describe('Run on the canvas', () => {
 
   it('a limit that leaves no host is asked about before Run launches; no reopens the dialog (AFS-191)', async () => {
     const { sent, launched } = setUp([config('c1', 'Edge')]);
-    const facts = routes['POST /launch-configs/c1/facts'] as (b: unknown) => { body: object };
-    routes['POST /launch-configs/c1/facts'] = (body) => ({
+    const facts = routes['POST /operations/c1/facts'] as (b: unknown) => { body: object };
+    routes['POST /operations/c1/facts'] = (body) => ({
       body: { ...facts(body).body, limited: { pattern: 'nosuchhost', hosts: [], count: 0 } },
     });
-    routes['POST /launch-configs/c1/launch'] = () => ({ status: 201, body: { id: 'r8' } });
+    routes['POST /operations/c1/launch'] = () => ({ status: 201, body: { id: 'r8' } });
     const questions: string[] = [];
     let yes = false;
     const asking = launcher({
@@ -335,7 +335,7 @@ describe('Run on the canvas', () => {
     expect(questions).toEqual([
       "Launch anyway? No host would run: the limit nosuchhost leaves none of the targets' hosts.",
     ]);
-    expect(asked.some((a) => a.key === 'POST /launch-configs/c1/launch')).toBe(false);
+    expect(asked.some((a) => a.key === 'POST /operations/c1/launch')).toBe(false);
     expect((sent.at(-1) as Extract<HostMessage, { type: 'launch' }>).plan?.fields[0]?.text).toBe(
       'fw-edge-01',
     );
@@ -346,7 +346,7 @@ describe('Run on the canvas', () => {
 
   it('who may not launch is told so, and no dialog opens', async () => {
     const { l, sent } = setUp([config('c1', 'Edge')]);
-    routes['POST /launch-configs/c1/facts'] = () => ({ status: 403, body: {} });
+    routes['POST /operations/c1/facts'] = () => ({ status: 403, body: {} });
     await l.run('real');
     expect(sent.some((m) => m.type === 'launch')).toBe(false);
     expect(sent.at(-1)).toMatchObject({ level: 'error', text: expect.stringMatching(/operator/) });
