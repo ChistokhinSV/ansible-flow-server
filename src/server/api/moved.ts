@@ -24,7 +24,7 @@ export function movedTo(path: string): string | undefined {
 export function movedReply(path: string, now: string) {
   return {
     error: 'gone',
-    message: `Operations and actions are operations since Ansible Flow Server 1.4: ${path} is now ${now}. A client made for the old address (an older VS Code extension, a script) needs its newer version or the new address`,
+    message: `Launch configurations and actions are operations since Ansible Flow Server 1.4: ${path} is now ${now}. A client made for the old address (an older VS Code extension, a script) needs its newer version or the new address`,
     movedTo: now,
   };
 }

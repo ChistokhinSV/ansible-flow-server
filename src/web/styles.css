@@ -2625,6 +2625,12 @@ html:has(.env-spec .form > .actions) {
 .list.runs .c-facts {
   display: contents;
 }
+/* AFS-407: where a run's hosts ended, a quiet line under its name. */
+.list.runs .run-counts {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
 /* No room for columns: the run and its state on one line, its facts under them. */
 @container (max-width: 760px) {
   .list.runs,
@@ -4164,6 +4170,79 @@ fieldset.field.pick legend {
 .action-cards .card-run {
   display: inline-block;
   margin: -0.4rem 0 0.5rem 4px;
+}
+/* AFS-409: the Operations catalog: a search, Favourites and Recent, then by workspace and
+   project. A card's star sits at its top right, outside its link. */
+.op-search {
+  margin: 0 0 12px;
+}
+.op-search input {
+  width: 100%;
+  max-width: 28rem;
+}
+.op-section + .op-section {
+  margin-top: 18px;
+}
+.op-section > h2 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 0 4px;
+}
+.op-workspace > h3 {
+  font-size: 15px;
+  margin: 14px 0 2px;
+}
+.op-project > h4 {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  margin: 8px 0 2px;
+}
+.op-card {
+  position: relative;
+}
+.op-card > .card {
+  padding-right: 3rem;
+}
+.op-star {
+  position: absolute;
+  top: 8px;
+  right: 0;
+  color: var(--muted);
+}
+.op-star.on {
+  color: var(--warn);
+}
+.op-star.on .icon {
+  fill: currentColor;
+}
+.op-where {
+  color: var(--fg2);
+}
+.op-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 0.2rem;
+}
+.action-cards .op-marks .real-mark {
+  margin-top: 0;
+}
+.check-mark,
+.approval-mark {
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+}
+.check-mark {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.approval-mark {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--fg2);
 }
 .name-chips .chip .chip-size {
   color: var(--muted);
@@ -7222,6 +7301,10 @@ button.oc-open[aria-expanded="true"] {
 .oc-more {
   flex: 1 1 100%;
   min-width: 0;
+}
+.oc-counts {
+  margin: 0 0 6px;
+  color: var(--fg2);
 }
 .oc-group > summary {
   cursor: pointer;

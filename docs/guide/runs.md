@@ -210,12 +210,14 @@ were shown. The MCP tool `run_status` says why a queued run waits
   masked) and **Problems**. The Terminal follows the end of the output until you scroll up, and
   follows again once you scroll back to the end. A failed run opened after it ended shows
   **Problems** first; its Terminal opens at the end of the output.
-- **How it ended**: one line under the title says how the hosts went and, after it, only what that
-  line does not say (how Ansible ended, why it was stopped). Hosts a rollback put back are named
-  apart: "2 of 6 hosts did not go well: 1 failed at Apply config, 1 unreachable. 1 was put back as
-  it was".
-- **One line per host**: once the run ended, **Details › Hosts** says what happened to each host in
-  plain words (see [How each host went](#how-each-host-went)).
+- **How it ended**: one line under the title counts the run's hosts, each once, by where it ended,
+  and the counts add up to the total: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped". After
+  it comes only what that line does not say (how Ansible ended, why it was stopped). See
+  [Where the hosts ended](#where-the-hosts-ended). The runs list says the same counts under each
+  run that ended, and so do the email and webhook that say a run ended, and `run_status` over MCP.
+- **One line per host**: once the run ended, **Details › Hosts** (and the **Report**) says what
+  happened to each host in plain words, under the counts (see
+  [How each host went](#how-each-host-went)).
 - **After a check run that went well**: Details says what Check mode did not test, and offers
   **Launch for real**, **Schedule** and **Publish it** to who may do each (**Open the published
   operation** when its operation is published already). **Launch for real** says approvals
@@ -250,26 +252,54 @@ were shown. The MCP tool `run_status` says why a queued run waits
   once (a run waiting at an approval, a check or debug run) takes its button away: the keyboard's
   focus goes to the status line under the canvas, which says how the run ended.
 
+### Where the hosts ended
+
+A run that ended counts every host it resolved once, by where it ended:
+
+- **An end of the flow**: by its **result label** (what a host there went through, such as
+  "upgraded" or "skipped"), else by the end's title. "Skipped" is said only where the flow sends
+  hosts to an end labelled so.
+- **rolled back**: a rollback step ran for the host. It counts here once, also when it then reached
+  a failed end; that end stays in its line.
+- **unreachable**, **stopped**, **not reached**: the host reached no end.
+- **unknown**: the run does not say where the host ended (a run recorded before a designer that
+  records it).
+
+When the run never resolved its hosts (it ended before its first step, or its flow cannot be read),
+the total reads "unknown" and nothing is counted.
+
+Over the API, `GET /api/v1/runs/{id}` and `GET /api/v1/runs/{id}/hosts` give `counts`: each with
+`key` (`end:<key>` for an end, else the word), `label` and `count`, and `failed` for an end that
+fails the run.
+
 ### How each host went
 
 Each host of a run that ended gets one line:
 
-| Line                                                     | What happened                                                                                                                                                                                          |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sw-edge-01: changed`                                    | It went well, and a task changed it (in a check run: would change it)                                                                                                                                  |
-| `sw-edge-02: not changed`                                | It went well, and nothing changed                                                                                                                                                                      |
-| `sw-edge-04: failed at Apply config, put back as it was` | It failed at that step, then a rollback step of the flow put it back and went well there                                                                                                               |
-| `sw-edge-05: failed at Apply config`                     | It failed there, and nothing put it back                                                                                                                                                               |
-| `sw-edge-07: not approved at Change approval`            | Its approval was rejected (or `not decided in time` when nobody decided)                                                                                                                               |
-| `fw-01: unreachable`                                     | Ansible could not reach it                                                                                                                                                                             |
-| `fw-02: not reached`                                     | The run never got to it (a host named for the run, which ended first)                                                                                                                                  |
-| `sw-edge-06: stopped before Validate`                    | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
+| Line                                                                       | What happened                                                                                                                                                                                          |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sw-edge-01: changed`                                                      | It went well, and a task changed it (in a check run: would change it)                                                                                                                                  |
+| `sw-edge-02: not changed`                                                  | It went well, and nothing changed                                                                                                                                                                      |
+| `sw-edge-04: failed at Apply config, rollback ran · recovery not verified` | It failed at that step, then a rollback step of the flow ran for it; nothing checked the device afterwards                                                                                             |
+| `sw-edge-08: failed at Apply config, rollback ran · recovery verified`     | As above, and a step that verifies the recovery then went well for it (`recovery failed` when that step failed, or the rollback itself did)                                                            |
+| `sw-edge-05: failed at Apply config`                                       | It failed there, and no rollback ran for it                                                                                                                                                            |
+| `sw-edge-07: not approved at Change approval`                              | Its approval was rejected (or `not decided in time` when nobody decided)                                                                                                                               |
+| `fw-01: unreachable`                                                       | Ansible could not reach it                                                                                                                                                                             |
+| `fw-02: not reached`                                                       | The run never got to it (a host named for the run, which ended first)                                                                                                                                  |
+| `sw-edge-06: stopped before Validate`                                      | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
 
-- **Put back as it was** is said only when the flow marks the step as a rollback (`purpose:
-  rollback`, or `handler: rollback` in older flows) and the host went well there, whatever end it
-  reached after. The standard Rollback pattern goes on to a Failed end, so such a host still counts
-  as failed and the run still fails; only a rollback that leads to an end that is not a failure
-  counts as going well.
+- **Rollback ran** is said when the flow marks a step as a rollback (`purpose: rollback`, or
+  `handler: rollback` in older flows) and that step ran for the host, whatever end it reached
+  after. A rollback step that went well says nothing about the device, so the line says what is
+  known: **recovery verified** only when a step the flow marks as verifying the recovery ran for
+  the host after its rollback and went well; **recovery failed** when that step or the rollback
+  failed; otherwise **recovery not verified** (also when the verifying step was skipped for it).
+- **A rolled-back host did not go well**, even when the rollback led to an end that is not a
+  failure: the change did not land. It is one of the hosts **Only the N hosts that did not go
+  well** runs again, whatever its recovery.
+- **The end it reached** follows the line when it says more than the outcome (`changed ·
+  upgraded`). Flows made with a designer older than 1.4 have no result labels and no verifying
+  steps: every end counts by its title, and every rollback reads "recovery not verified".
 - **The first error** in plain words follows a failed or unreachable host's line (secrets masked,
   at most 300 characters), with **Show in the output**, which opens the Terminal at that host's
   error. A host's name opens what it did, step by step.
@@ -288,10 +318,9 @@ Once a run has ended, operators can open **Run again ▾** in its header:
 - **Change and run…**: opens the **Launch** tab pre-filled from this run (re-enter any secret
   inputs).
 - **Only the N hosts that did not go well**: re-runs only `failed` (a host its approval did not
-  let on, "not approved", is one of them: its approval is asked again), `unreachable` and `stopped`
-  hosts via a per-host limit file. It is not offered when no host went well: **Run again** does the
-  same. The line under the title then reads "None of the 4 hosts went well" ("Neither host" for
-  two) (warning first that steps on `localhost` / controller groups are
+  let on, "not approved", is one of them: its approval is asked again), rolled back,
+  `unreachable` and `stopped` hosts via a per-host limit file. It is not offered when no host went well: **Run again** does the
+  same (warning first that steps on `localhost` / controller groups are
   skipped unless included, and `run_once`, failure percentages and rolling batches see only the
   limited hosts).
 - **Debug this failure…** (`rw`, or operators when allowed): runs those problem hosts under the

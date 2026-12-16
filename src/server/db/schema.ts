@@ -450,6 +450,8 @@ export interface RunTable {
   /** AFS-105: the hosts it ran on and those that failed, from its view (lists read no views). */
   host_count: number | null;
   failed_count: number | null;
+  /** AFS-407: its hosts counted by where they ended (OutcomeCount[]), as JSON; null: not yet. */
+  outcome_counts_json: string | null;
   /** The designer's folder of the run: its events. */
   run_dir: string | null;
   /** AFS-28: a run of a flow with approvals: the segments it ran ([{name, dir}]), as JSON. */
@@ -967,7 +969,18 @@ export interface ScenarioCheckTable {
   ended_at: IsoTime | null;
 }
 
+/** AFS-409: one person's choices: their home page and starred operations. */
+export interface UserPreferenceTable {
+  user_id: string;
+  /** `inbox` or `operations`; null: the default their rights suggest. */
+  home: string | null;
+  /** The ids of the operations they starred, as JSON. */
+  favourites_json: string;
+  updated_at: string;
+}
+
 export interface Schema {
+  user_preference: UserPreferenceTable;
   scenario_check: ScenarioCheckTable;
   worker: WorkerTable;
   worker_registration: WorkerRegistrationTable;

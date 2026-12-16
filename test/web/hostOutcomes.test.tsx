@@ -1,5 +1,7 @@
-// AFS-213: one plain line per host: put back said in bold, the first error with Show in the
-// output, grouped by outcome past 20 hosts; after a good check run, what Check did not test.
+// AFS-213: one plain line per host: the first error with Show in the output, grouped past 20
+// hosts; after a good check run, what Check did not test. AFS-407: a rollback says what is known
+// of the device in bold (never "put back as it was"), the hosts are counted by where they ended
+// over the lines, and the groups are those counts.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -14,47 +16,89 @@ afterEach(cleanup);
 
 const APPLY = { key: 'apply', title: 'Apply config' };
 const LINES: HostOutcomeLine[] = [
-  { name: 'sw-edge-01', outcome: 'changed', ok: true, putBack: false },
+  { name: 'sw-edge-01', outcome: 'changed', ok: true },
   {
     name: 'sw-edge-04',
     outcome: 'failed',
     ok: false,
-    putBack: true,
     step: APPLY,
+    end: { key: 'failed', title: 'Failed', label: 'Failed', failed: true },
+    rolledBack: true,
+    recovery: 'not verified',
     error: 'VLAN 120 is used by port-channel 4',
   },
-  { name: 'fw-01', outcome: 'unreachable', ok: false, putBack: false },
+  { name: 'fw-01', outcome: 'unreachable', ok: false },
 ];
 
 describe('host outcome lines', () => {
-  it('says each host, put back in bold, and opens the output at the error', () => {
+  it('says each host, its recovery in bold, the counts over them, and opens the output at the error', () => {
     const onOutput = vi.fn();
-    render(<HostOutcomes data={{ hosts: LINES, total: 3, page: 1 }} onOutput={onOutput} />);
+    const counts = [
+      { key: 'end:done', label: 'upgraded', count: 1 },
+      { key: 'rolled back', label: 'rolled back', count: 1 },
+      { key: 'unreachable', label: 'unreachable', count: 1 },
+    ];
+    const { container } = render(
+      <HostOutcomes data={{ hosts: LINES, counts, total: 3, page: 1 }} onOutput={onOutput} />,
+    );
     expect(screen.getByText('sw-edge-01')).toBeTruthy();
-    expect(screen.getByText('put back as it was').tagName).toBe('STRONG');
+    expect(screen.getByText('rollback ran · recovery not verified').tagName).toBe('STRONG');
+    expect(container.textContent).not.toMatch(/put back/);
+    expect(container.querySelector('[data-run-counts]')?.textContent).toBe(
+      '3 hosts: 1 upgraded · 1 rolled back · 1 unreachable',
+    );
     expect(screen.getByText(/failed at Apply config/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Show in the output' }));
     expect(onOutput).toHaveBeenCalledWith('sw-edge-04');
   });
 
-  it('groups past 20 hosts by outcome, with counts, failures first', () => {
+  it('groups past 20 hosts as they are counted, by where they ended, the first that needs a look open', () => {
+    const DONE = { key: 'done', title: 'Done', label: 'upgraded', failed: false };
+    const SKIP = { key: 'skip', title: 'Nothing to do', label: 'skipped', failed: false };
     const many: HostOutcomeLine[] = [
-      ...Array.from({ length: 20 }, (_, i) => ({
+      ...Array.from({ length: 18 }, (_, i) => ({
         name: `sw-edge-${String(i + 10)}`,
         outcome: 'changed' as const,
         ok: true,
-        putBack: false,
+        end: DONE,
       })),
-      { name: 'fw-01', outcome: 'unreachable', ok: false, putBack: false },
-      { name: 'fw-02', outcome: 'not reached', ok: false, putBack: false },
+      { name: 'sw-edge-40', outcome: 'not changed', ok: true, end: SKIP },
+      // A rollback ran for it: counted rolled back, although it went on to a good end.
+      {
+        name: 'sw-edge-41',
+        outcome: 'failed',
+        ok: false,
+        end: DONE,
+        rolledBack: true,
+        recovery: 'verified',
+      },
+      { name: 'fw-01', outcome: 'unreachable', ok: false },
+      { name: 'fw-02', outcome: 'not reached', ok: false },
     ];
-    const { container } = render(<HostOutcomes data={{ hosts: many, total: 22, page: 1 }} />);
+    const counts = [
+      { key: 'end:done', label: 'upgraded', count: 18 },
+      { key: 'end:skip', label: 'skipped', count: 1 },
+      { key: 'rolled back', label: 'rolled back', count: 1 },
+      { key: 'unreachable', label: 'unreachable', count: 1 },
+      { key: 'not reached', label: 'not reached', count: 1 },
+    ];
+    const { container } = render(
+      <HostOutcomes data={{ hosts: many, counts, total: 22, page: 1 }} />,
+    );
     const groups = [...container.querySelectorAll('details.oc-group > summary')].map(
       (s) => s.textContent,
     );
-    expect(groups).toEqual(['unreachable · 1', 'not reached · 1', 'changed · 20']);
-    // The first group (what needs a look) is open; the changed ones are not.
-    expect(container.querySelector('details.oc-group')?.hasAttribute('open')).toBe(true);
+    expect(groups).toEqual([
+      'upgraded · 18',
+      'skipped · 1',
+      'rolled back · 1',
+      'unreachable · 1',
+      'not reached · 1',
+    ]);
+    const open = [...container.querySelectorAll('details.oc-group[open] > summary')].map(
+      (s) => s.textContent,
+    );
+    expect(open).toEqual(['rolled back · 1']);
   });
 
   it('words a line without the host, and finds the error line in coloured output', () => {
@@ -66,7 +110,6 @@ describe('host outcome lines', () => {
         name: 'sw-edge-01',
         outcome: 'stopped',
         ok: false,
-        putBack: false,
         step: { key: 'hold', title: 'Hold the host' },
         stoppedWhere,
       });

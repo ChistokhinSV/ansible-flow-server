@@ -2,8 +2,9 @@
 
 [The guide](README.md)
 
-Every run executes inside an **execution environment** container image. Under **Build ›
-Environments**, editors (`rw` on the workspace) manage two kinds of environments:
+Every run executes inside an **execution environment** container image. Under **Administration ›
+Environments** (in the menu for administrators and the workspace's managers; editors open
+`/w/<workspace>/-/environments`), editors (`rw` on the workspace) manage two kinds of environments:
 
 - **Built from a spec**: specify an `ansible-core` version (for example `2.19`), Galaxy collections
   (exact version, range like `>=8.0.0,<9`, or `latest`), Python packages (`pip`), Debian packages

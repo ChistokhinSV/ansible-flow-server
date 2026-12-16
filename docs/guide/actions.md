@@ -51,6 +51,23 @@ the operation's **Launch** tab shows first: see [Launching a run](runs.md#launch
   operation's **Launch** tab an operator is held to the operation's form too: see
   [Launching a run](runs.md#launching-a-run).
 
+## The Operations page
+
+**Work › Operations** (`/operations`) is the catalog of the published operations you may run:
+
+- **Search** finds an operation by any word of its title or description ("running configuration"
+  finds "Back up the firewall: Saves the running configuration of fw-01").
+- **Favourites** come first: star an operation with its ☆ button (**Star** / **Unstar**). The server
+  keeps your stars for you, on every device.
+- **Recent** lists the five operations you ran last, newest first.
+- Then every operation, by workspace and project.
+
+Each card has the title, the description, **For real · changes hosts** or **Check · changes
+nothing**, and **asks for approval** when a real run of it waits at an approval. When two operations
+you see have the same title, each card also says its workspace, project, inventory and mode
+("Lab · Edge · lab.ini · real run"). An operation you can no longer run leaves Favourites and Recent;
+given back, it is a favourite again.
+
 ## Running a published operation and watching progress
 
 Runners open **Work › Operations**, fill the short form, review **What will happen** (mode, step titles
@@ -74,8 +91,10 @@ becomes a chip with **×** to take it out, and a counter says how many it takes 
 
 Progress updates live in plain words (`/operations/runs/<run>`): current step count, approval status,
 and clear error guidance naming the published operation's owner if a step fails, without Ansible's exit codes.
-Once the run ended, it leads with one line per host ("sw-edge-04: failed at Apply config, put back
-as it was", see [How each host went](runs.md#how-each-host-went)), and the steps fold under
+Once the run ended, it leads with where the hosts ended ("5 hosts: 2 upgraded · 1 rolled back · 2
+skipped", see [Where the hosts ended](runs.md#where-the-hosts-ended)) and one line per host
+("sw-edge-04: failed at Apply config, rollback ran · recovery not verified", see
+[How each host went](runs.md#how-each-host-went)), and the steps fold under
 **Details**. Users with `ro` on the flow also get **The full run page**.
 
 ## Links from NetBox and Zabbix

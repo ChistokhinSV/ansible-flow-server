@@ -9,6 +9,30 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-409: what a person chose for themselves: the page they land on (null: as their rights
+  // suggest) and the operations they starred, by id. Kept on the server, so it follows them from
+  // device to device; gone with the person.
+  '0056_user_preference': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('user_preference')
+        .addColumn('user_id', 'text', (c) =>
+          c.primaryKey().references('user_account.id').onDelete('cascade'),
+        )
+        .addColumn('home', 'text')
+        .addColumn('favourites_json', 'text', (c) => c.notNull().defaultTo('[]'))
+        .addColumn('updated_at', 'text', (c) => c.notNull())
+        .execute();
+    },
+  },
+  // AFS-407: a run's hosts counted by where they ended ([{key, label, count, failed?}], as JSON),
+  // kept when it ends so lists and notifications say them without reading its flow. Null until
+  // then, and again when its view changes: the next read counts it.
+  '0055_run_outcome_counts': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('run').addColumn('outcome_counts_json', 'text').execute();
+    },
+  },
   // AFS-408: the audit log's codes follow the words: launch configurations and actions are
   // operations and published operations. Entries already written are renamed with them, so one
   // filter finds old and new. What an entry keeps in its detail is left as it was written.

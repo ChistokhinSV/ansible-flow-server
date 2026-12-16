@@ -204,10 +204,12 @@ describe('People and groups', () => {
       'their own grant, group netops',
     ]);
     expect(within(reach).getAllByRole('row')).toHaveLength(2);
-    // One question, not one per workspace.
-    expect(asked.filter((a) => a.key.endsWith('/access')).map((a) => a.key)).toEqual([
-      'GET /users/u2/access',
-    ]);
+    // One question, not one per workspace (the menu asks for one's own access apart).
+    expect(
+      asked
+        .filter((a) => a.key.startsWith('GET /users/') && a.key.endsWith('/access'))
+        .map((a) => a.key),
+    ).toEqual(['GET /users/u2/access']);
     expect(asked.some((a) => /^GET \/workspaces\/.+\/access$/.test(a.key))).toBe(false);
 
     // What they reach comes before the profile; taking access away is the last part.
@@ -230,7 +232,9 @@ describe('People and groups', () => {
     };
     open('/admin/people/u1');
     await screen.findByText('Administrators may do everything.');
-    expect(asked.some((a) => a.key.endsWith('/access'))).toBe(false);
+    expect(asked.some((a) => a.key.startsWith('GET /users/') && a.key.endsWith('/access'))).toBe(
+      false,
+    );
   });
 
   it("a person's page: profile, the server's refusal, disable, password, revoke a token", async () => {

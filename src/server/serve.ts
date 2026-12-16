@@ -39,6 +39,7 @@ import { ProjectSync } from './projects/sync';
 import { lostReportOf } from './runs/contactRoutes';
 import { Executor, outputFileOf } from './runs/executor';
 import { RunHub } from './runs/hub';
+import { countEnded } from './runs/outcomes';
 import { RunQueue } from './runs/queue';
 import { pruneRuns } from './runs/retention';
 import { ScenarioChecks } from './scenarios/checks';
@@ -473,8 +474,12 @@ export async function startServer(
           log.error({ err: e, run: id }, 'A scenario check was not settled');
           return false;
         })
-        .then((check) => {
+        .then(async (check) => {
           if (check) return;
+          // AFS-407: its hosts counted by where they ended before anyone is told how it went.
+          await countEnded({ git, queue: runs }, id).catch((e) =>
+            log.warn({ err: e, run: id }, 'The hosts of a run that ended were not counted'),
+          );
           notify.runEnded(id);
           stream.runEnded(id);
         });

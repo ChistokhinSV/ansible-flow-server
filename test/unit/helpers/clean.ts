@@ -30,6 +30,7 @@ const WORKSPACES = [
 /** People and everything that hangs off them, children first. */
 const PEOPLE = [
   'inbox_read',
+  'user_preference',
   'api_token',
   'session',
   'group_member',

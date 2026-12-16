@@ -151,6 +151,14 @@ export interface ActionCard {
   summary: string;
   mode: ActionMode;
   workspace: { key: string; name: string };
+  /** AFS-409: its project, for the catalog's groups and to tell same-named ones apart. */
+  project: { key: string; name: string };
+  /** AFS-409: its inventory, as the operation names it (tells same-named ones apart). */
+  inventory?: string;
+  /** AFS-409: a real run of it waits at an approval (its flow has one). */
+  approval?: true;
+  /** AFS-409: I starred it. */
+  favourite?: true;
   /** The newest run of it that I started. */
   lastRun?: ActionRunLine;
   /** AFS-260: it is switched off: the words, with whom to ask. */
@@ -270,10 +278,15 @@ export interface ActionProgress {
     outcome: string;
     ok: boolean;
     step?: { key: string; title: string };
-    putBack: boolean;
+    /** AFS-407: the end it reached, by the word its count shows. */
+    end?: { key: string; title: string; label: string; failed: boolean };
+    rolledBack?: true;
+    recovery?: 'verified' | 'failed' | 'not verified';
     error?: string;
   }[];
   hostsMore?: number;
+  /** AFS-407: all its hosts counted by where they ended. */
+  counts?: { key: string; label: string; count: number; failed?: true }[];
 }
 
 /**

@@ -64,8 +64,13 @@ describe('the side menu', () => {
     expect(links('Build')).toEqual([
       ['Projects', '/w/net'],
       ['Library', '/library'],
+    ]);
+    // AFS-409: what keeps the workspace and the server running.
+    expect(links('Administration')).toEqual([
       ['Environments', '/w/net/-/environments'],
       ['Credentials', '/w/net/-/credentials'],
+      ['Workers', '/admin/workers'],
+      ['Secret providers', '/admin/secret-providers'],
     ]);
     expect(
       within(screen.getByRole('navigation', { name: 'Build' }))
@@ -77,7 +82,6 @@ describe('the side menu', () => {
       ['Access', '/w/net/-/access'],
       ['Audit log', '/admin/audit'],
       ['People', '/admin/people'],
-      ['Workers', '/admin/workers'],
       ['Settings', '/admin/settings'],
     ]);
   });
@@ -174,12 +178,7 @@ describe('the side menu', () => {
     expect(within(build).getByRole('link', { name: 'Add a workspace' }).getAttribute('href')).toBe(
       '/workspaces',
     );
-    expect(links('Govern').map(([label]) => label)).toEqual([
-      'Audit log',
-      'People',
-      'Workers',
-      'Settings',
-    ]);
+    expect(links('Govern').map(([label]) => label)).toEqual(['Audit log', 'People', 'Settings']);
   });
 
   it('folded to a rail with no workspace yet, an administrator’s Build still offers to add one', async () => {
@@ -605,5 +604,76 @@ describe('Event streaming Test', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Change SIEM' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByText(/Test: Not sent: Nothing listens/)).toBeNull());
+  });
+});
+
+describe('AFS-409: the menu and the home follow rights', () => {
+  const op = (id: string, title: string) => ({
+    id,
+    title,
+    summary: 'Restarts one switch.',
+    mode: 'real',
+    workspace: { key: 'net', name: 'Network team' },
+    project: { key: 'edge', name: 'Edge' },
+  });
+  const operator = () => ({
+    ...as(omar),
+    'GET /workspaces': () => ({ body: [net] }),
+    'GET /operations/published': () => ({
+      body: [op('c1', 'Restart the edge switch'), op('c2', 'Back up the firewall')],
+    }),
+    'GET /session/access': () => ({
+      body: {
+        admin: false,
+        administrators: ['Dana Whitfield'],
+        workspaces: [
+          {
+            workspace: { id: 'w1', key: 'net', name: 'Network team' },
+            level: 'ro',
+            approve: false,
+            flows: [],
+            published: [],
+            through: [],
+          },
+        ],
+      },
+    }),
+    'GET /session/preferences': () => ({ body: { favourites: [] } }),
+  });
+
+  it('an operator given read keeps Operations as home, gains Inbox and Runs, not Build', async () => {
+    const sent: unknown[] = [];
+    routes = {
+      ...operator(),
+      'PATCH /session/preferences': () => ({ body: { home: 'inbox', favourites: [] } }),
+    };
+    const fetch = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (init.method === 'PATCH') sent.push(JSON.parse(String(init.body)));
+      return fetch(url, init);
+    });
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'Operations' })).toBeTruthy();
+    await waitFor(() =>
+      expect(links('Work')).toEqual([
+        ['Inbox', '/inbox'],
+        ['Runs', '/runs'],
+        ['Approvals', '/approvals'],
+        ['Operations', '/operations'],
+      ]),
+    );
+    expect(screen.queryByRole('navigation', { name: 'Build' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Administration' })).toBeNull();
+    // The home is theirs to choose, in the account menu.
+    fireEvent.click(screen.getByRole('button', { name: 'Account: Omar Haddad' }));
+    const menu = screen.getByRole('menu', { name: 'Account: Omar Haddad' });
+    const homes = within(menu).getAllByRole('menuitemradio');
+    expect(homes.map((h) => [h.textContent, h.getAttribute('aria-checked')])).toEqual([
+      ['Home: Inbox', 'false'],
+      ['Home: Operations', 'true'],
+    ]);
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Home: Inbox' }));
+    await waitFor(() => expect(sent).toEqual([{ home: 'inbox' }]));
+    expect(links('Work')[0]).toEqual(['Inbox', '/']);
   });
 });

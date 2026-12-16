@@ -176,6 +176,33 @@ export const ROUTES: Record<string, RouteDoc> = {
     json(ANSWERS.myAccess),
   ),
 
+  'GET /api/v1/session/preferences': S(
+    'Session',
+    'signed in',
+    'self',
+  )(
+    'Your own choices: `home` (inbox or operations; unset: Operations when you can run an operation and edit nothing, else Inbox) and `favourites`, the ids of the published operations you starred (one you can no longer run stays listed and is not shown)',
+    json(ANSWERS.preferences),
+  ),
+  'PATCH /api/v1/session/preferences': S(
+    'Session',
+    'signed in',
+    'self',
+  )(
+    'Choose your home page: `home` inbox, operations, or null for the default your rights suggest. A new grant does not change it',
+    json(ANSWERS.preferences),
+  ),
+  'PUT /api/v1/operations/published/:id/favourite': S(
+    'Published operations',
+    'signed in',
+    'self',
+  )('Star a published operation: it is listed under Favourites', json(ANSWERS.preferences)),
+  'DELETE /api/v1/operations/published/:id/favourite': S(
+    'Published operations',
+    'signed in',
+    'self',
+  )('Unstar a published operation', json(ANSWERS.preferences)),
+
   'GET /api/v1/tokens': S('Tokens', 'signed in', 'self')('Your access tokens', list('TokenInfo')),
   'POST /api/v1/tokens': S(
     'Tokens',
@@ -873,7 +900,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     'self',
   )(
-    'The published operations you may run (title, sentence, workspace), each with your newest run of it',
+    'The published operations you may run (title, sentence, workspace, project, inventory), each with your newest run of it; `approval` when a real run of it waits at an approval, `favourite` when you starred it',
     list('PublishedOperation'),
   ),
   'GET /api/v1/operations/published/:id': S(
@@ -1188,7 +1215,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     R,
   )(
-    "How each host of a run that ended went, one line per host (`page`, 500 a page): `outcome` changed, not changed, went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `stoppedWhere` before, after or at that step for a stopped host (as the run's header says it); `putBack` when a rollback step put it back as it was; `error` the first failed task's message, masked, at most 300 characters; `notApproved` rejected or timed out when its approval let it go no further. Empty while the run goes",
+    "How each host of a run that ended went, one line per host (`page`, 500 a page): `outcome` changed, not changed, went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `stoppedWhere` before, after or at that step for a stopped host (as the run's header says it); `end` the end of the flow it reached ({key, title, label, failed}: `label` is the end's result label, else its title); `rolledBack` when a rollback step ran for it (then `ok` is false, whatever end it reached); `recovery` verified, failed or not verified: what is known of the device after the rollback (verified only when a step that verifies the recovery then went well for it); `error` the first failed task's message, masked, at most 300 characters; `notApproved` rejected or timed out when its approval let it go no further. `counts` the run's hosts counted once each by where they ended, adding up to the total: an end of the flow (`end:<key>`, by its label), else rolled back (a rollback ran for it, whatever end it reached), failed, unreachable, stopped, not reached or unknown (the run does not say). Empty while the run goes",
     json(ANSWERS.runHosts),
   ),
   'POST /api/v1/runs/:id/relaunch': S(

@@ -1,10 +1,19 @@
 // AFS-213 (ADR-0040 §5): how each host of a run that ended went, one plain line per host:
-// "sw-edge-01: changed", "sw-edge-04: failed at Apply config, put back as it was", "fw-01:
-// unreachable", "not reached". The words are the designer's `hostOutcomes`, read from the flow at
-// the run's commit and the run's summary; the server does not guess what a rollback is.
+// "sw-edge-01: changed", "sw-edge-04: failed at Apply config, rollback ran · recovery not
+// verified", "fw-01: unreachable", "not reached". The words are the designer's `hostOutcomes`,
+// read from the flow at the run's commit and the run's summary; the server does not guess what a
+// rollback is.
 //
-//   GET /api/v1/runs/:id/hosts?page=   {hosts: [{name, outcome, ok, step?, putBack, error?}],
-//                                       total, page, next?}, 500 a page
+// AFS-407: and the run's hosts counted once each by where they ended, adding up to the total
+// ("5 hosts: 2 upgraded · 1 rolled back · 2 skipped"), by the designer's `outcomeCounts`: an end
+// counts by its result label (else its title), a host a rollback ran for as rolled back whatever
+// end it reached. "Put back as it was" promised what nothing checked, so it is not said; a
+// rollback says what is known of the device afterwards (recovery verified, failed, not verified).
+// The counts are kept with the run when it ends (or, for a run that ended before, the first time
+// they are read), so lists and notifications say them without reading the flow.
+//
+//   GET /api/v1/runs/:id/hosts?page=   {hosts: [{name, outcome, ok, step?, end?, rolledBack?,
+//                                       recovery?, error?}], counts, total, page, next?}, 500 a page
 //
 // The run's hosts are those its summary names, those a stop left waiting and a Run again's named
 // hosts (when it named few enough to keep them all): a host the run never reached is listed only
@@ -12,11 +21,18 @@
 // secret inputs, on top of the masking its output had when it was written.
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { RunSummary } from '@ansible-flow/core/run/events';
-import { type HostOutcome, hostOutcomes, outcomeText } from '@ansible-flow/core/run/outcome';
+import {
+  type HostOutcome,
+  hostOutcomes,
+  outcomeCounts,
+  outcomeText,
+  recoveryText,
+} from '@ansible-flow/core/run/outcome';
 import type { FastifyInstance } from 'fastify';
 import { signedIn } from '../auth/guards';
 import { flowAt } from '../launch/configs';
 import type { Git } from '../projects/git';
+import { countsText, type OutcomeCount } from './counts';
 import {
   droppedUnreachable,
   type FlowEdge,
@@ -30,7 +46,10 @@ import { ACTIVE, type Run, type RunQueue } from './queue';
 export interface HostOutcomeLine {
   name: string;
   outcome: HostOutcome['outcome'];
-  /** It went well (a failure a rollback put back to a good end counts). */
+  /**
+   * It went well. AFS-407: a host a rollback ran for did not, whatever end it reached: the change
+   * did not land.
+   */
   ok: boolean;
   /** Where it went wrong (or stopped). */
   step?: { key: string; title: string };
@@ -39,13 +58,28 @@ export interface HostOutcomeLine {
    * it had not finished, after the one a failure pause was stopped at, at an approval.
    */
   stoppedWhere?: 'before' | 'after' | 'at';
-  /** A rollback step put it back as it was. */
-  putBack: boolean;
+  /** AFS-407: the end of the flow it reached, and the word its count shows (`label`). */
+  end?: { key: string; title: string; label: string; failed: boolean };
+  /** AFS-407: a rollback step ran for it. */
+  rolledBack?: true;
+  /**
+   * AFS-407: what is known of the device after its rollback: verified (a step that verifies the
+   * recovery then went well for it), failed, or not verified.
+   */
+  recovery?: 'verified' | 'failed' | 'not verified';
   /** The first failed task's message, masked, at most 300 characters. */
   error?: string;
   /** AFS-305: it failed because its approval let it go no further. */
   notApproved?: 'rejected' | 'timed out';
 }
+
+/** What `runResults` reads: each host's line and the counts. */
+export interface RunResults {
+  lines: HostOutcomeLine[];
+  counts: OutcomeCount[];
+}
+
+export { countsText, type OutcomeCount };
 
 export const OUTCOME_PAGE = 500;
 
@@ -62,6 +96,18 @@ export async function runOutcomes(
   run: Run,
   view?: unknown,
 ): Promise<HostOutcomeLine[] | undefined> {
+  return (await runResults(deps, run, view))?.lines;
+}
+
+/**
+ * The lines and counts of a run that ended, or undefined while it goes or when it never reached a
+ * host. AFS-407: the counts are kept with the run the first time they are read.
+ */
+export async function runResults(
+  deps: { git: Git; queue: RunQueue },
+  run: Run,
+  view?: unknown,
+): Promise<RunResults | undefined> {
   if (ACTIVE.includes(run.state)) return undefined;
   const v = (view ?? (await deps.queue.view(run.id))) as ViewOfOutcomes | undefined;
   if (!v?.summary) return undefined;
@@ -113,17 +159,41 @@ export async function runOutcomes(
   };
   // AFS-362: where a stopped run stopped (the step it was in, and whether a failure pause after
   // the step was stopped), so its hosts say "stopped before X" as the header does.
-  const lines = hostOutcomes(doc, summary, {
+  const outcomes = hostOutcomes(doc, summary, {
     hosts,
     stopped: cut,
     ...(cut && v.stoppedAt ? { stoppedAt: v.stoppedAt } : {}),
     ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
     secrets,
-  })
-    .map(lineOf)
-    .map(notApproved);
-  return cut ? stoppedWhere(lines, doc, v) : lines;
+  });
+  const lines = outcomes.map(lineOf).map(notApproved);
+  const counts = countsOf(doc, outcomes);
+  if (!sameCounts(run.counts, counts)) await deps.queue.setCounts(run.id, counts).catch(() => {});
+  return { lines: cut ? stoppedWhere(lines, doc, v) : lines, counts };
 }
+
+/** AFS-407: counts the hosts of a run that ended and keeps the counts with it. */
+export async function countEnded(deps: { git: Git; queue: RunQueue }, id: string): Promise<void> {
+  const run = await deps.queue.get(id);
+  if (run) await runResults(deps, run);
+}
+
+/** AFS-407: the designer's counts, an end keyed by its key (its id says nothing to a reader). */
+export function countsOf(doc: FlowDocument, outcomes: readonly HostOutcome[]): OutcomeCount[] {
+  const ends = new Map(doc.nodes.filter((n) => n.type === 'end').map((n) => [`end:${n.id}`, n]));
+  return outcomeCounts(doc, outcomes).map((c) => {
+    const end = ends.get(c.key);
+    return {
+      key: end ? `end:${end.key}` : c.key,
+      label: c.label,
+      count: c.hosts.length,
+      ...(end?.outcome === 'failed' ? { failed: true as const } : {}),
+    };
+  });
+}
+
+const sameCounts = (a: readonly OutcomeCount[] | undefined, b: readonly OutcomeCount[]) =>
+  !!a && JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * AFS-312: a host of a stopped run that the designer's words leave without a step (the run was
@@ -170,10 +240,16 @@ function stoppedWhere(
 const lineOf = (o: HostOutcome): HostOutcomeLine => ({
   name: o.name,
   outcome: o.outcome,
-  ok: o.ok,
+  ok: o.ok && !o.rolledBack,
   ...(o.step ? { step: { key: o.step.key, title: o.step.title } } : {}),
   ...(o.outcome === 'stopped' && o.step ? { stoppedWhere: o.stoppedWhere ?? 'before' } : {}),
-  putBack: o.putBack,
+  ...(o.end
+    ? {
+        end: { key: o.end.key, title: o.end.title, label: o.end.label, failed: o.end.failed },
+      }
+    : {}),
+  ...(o.rolledBack ? { rolledBack: true as const } : {}),
+  ...(o.recovery ? { recovery: o.recovery } : {}),
   ...(o.error ? { error: o.error } : {}),
 });
 
@@ -261,16 +337,9 @@ async function secretInputs(queue: RunQueue, run: Run): Promise<string[]> {
 }
 
 /**
- * "1 was put back as it was" / "2 were put back as they were": said after the outcome line, also
- * when the run still failed (the standard Rollback pattern ends at a Failed end).
+ * "sw-edge-04: failed at Apply config, rollback ran · recovery not verified": a line in words, for
+ * agents.
  */
-export function putBackWords(lines: readonly HostOutcomeLine[] | undefined): string | undefined {
-  const n = lines?.filter((l) => l.putBack).length ?? 0;
-  if (!n) return undefined;
-  return n === 1 ? '1 was put back as it was' : `${n} were put back as they were`;
-}
-
-/** "sw-edge-04: failed at Apply config, put back as it was": a line in words, for agents. */
 export function outcomeWords(line: HostOutcomeLine): string {
   if (line.notApproved)
     return `${line.name}: ${line.notApproved === 'rejected' ? 'not approved' : 'not decided in time'}${line.step ? ` at ${line.step.title}` : ''}`;
@@ -280,7 +349,8 @@ export function outcomeWords(line: HostOutcomeLine): string {
     ...(line.step ? { step: { id: '', ...line.step } } : {}),
     ...(line.stoppedWhere ? { stoppedWhere: line.stoppedWhere } : {}),
   });
-  return `${line.name}: ${words}${line.putBack ? ', put back as it was' : ''}`;
+  const recovery = recoveryText(line);
+  return `${line.name}: ${words}${recovery ? `, ${recovery}` : ''}`;
 }
 
 export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: RunQueue }): void {
@@ -305,12 +375,14 @@ export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: 
       if (!signedIn(request, reply)) return reply;
       const run = await deps.queue.get(request.params.id);
       if (!run) return reply.code(404).send({ error: 'not_found', message: 'No such run' });
-      const lines = (await runOutcomes(deps, run)) ?? [];
+      const results = await runResults(deps, run);
+      const lines = results?.lines ?? [];
       const page = request.query.page ?? 1;
       const from = (page - 1) * OUTCOME_PAGE;
       const hosts = lines.slice(from, from + OUTCOME_PAGE);
       return {
         hosts,
+        ...(results ? { counts: results.counts } : {}),
         total: lines.length,
         page,
         ...(from + OUTCOME_PAGE < lines.length ? { next: page + 1 } : {}),

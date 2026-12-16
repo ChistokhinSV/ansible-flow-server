@@ -18,6 +18,7 @@ import { waitingHosts, wouldDecide } from '../approvals/gates';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
 import { type LostReport, lostWords, placeWords } from '../runs/contact';
+import { countsText, type OutcomeCount } from '../runs/counts';
 import { summaryPlain } from '../runs/summaries';
 import { STATE_WORDS } from '../runs/words';
 import type { CertificateInfo } from '../tls/certificates';
@@ -80,6 +81,8 @@ interface RunFacts {
   workspace: { id: string; key: string; name: string };
   /** AFS-232: a failed run whose approval was rejected or not decided in time, as the pages say. */
   against?: 'rejected' | 'timed out';
+  /** AFS-407: its hosts counted by where they ended, once it ended and they were counted. */
+  counts?: OutcomeCount[];
 }
 
 /** AFS-232: how a run ended in words: a rejected one reads rejected, as on its page. */
@@ -238,6 +241,7 @@ export class Notifier {
         'run.requested_login',
         'run.inputs_shown_json',
         'run.error',
+        'run.outcome_counts_json',
         'project.id as project_id',
         'project.key as project_key',
         'project.name as project_name',
@@ -286,6 +290,9 @@ export class Notifier {
       requestedName: person?.name || row.requested_login,
       inputs,
       error: row.error,
+      ...(row.outcome_counts_json
+        ? { counts: JSON.parse(row.outcome_counts_json) as OutcomeCount[] }
+        : {}),
       project: { id: row.project_id, key: row.project_key, name: row.project_name },
       workspace: { id: row.workspace_id, key: row.workspace_key, name: row.workspace_name },
     };
@@ -307,6 +314,8 @@ export class Notifier {
       // AFS-232: a run ended by a rejection says so beside its state.
       ...(run.against ? { decidedAgainst: run.against } : {}),
       ...(run.error && run.state !== 'succeeded' ? { error: run.error } : {}),
+      // AFS-407: where its hosts ended, counted once each.
+      ...(run.counts ? { counts: run.counts } : {}),
       ...(link ? { link } : {}),
     };
   }
@@ -589,6 +598,8 @@ export class Notifier {
         run.state === 'lost' ? await this.lostReport?.(run.id).catch(() => undefined) : undefined;
       const lines = [
         `${this.where(run)} ${endedWords(run)}.`,
+        // AFS-407: "Hosts: 5 hosts: 2 upgraded · 1 rolled back · 2 skipped".
+        ...(run.counts?.length ? [`Hosts: ${countsText(run.counts)}.`] : []),
         ...(run.configName ? [`Operation: ${run.configName}.`] : []),
         `Launched by ${run.requestedName}.`,
         ...(run.error && run.state !== 'succeeded' ? [`Why: ${run.error}`] : []),
@@ -650,6 +661,7 @@ export class Notifier {
     const lines = [
       `Ansible Flow Server: "${reply.title}" ${how} (${run.mode === 'real' ? 'run' : 'check run'} #${run.number}).`,
       `Started by ${run.requestedName} from a ${system} link.`,
+      ...(run.counts?.length ? [`Hosts: ${countsText(run.counts)}.`] : []),
       ...(run.error && run.state !== 'succeeded' ? [`Why: ${run.error.slice(0, 500)}`] : []),
       ...(link ? [`How it went: ${link}`] : []),
     ];

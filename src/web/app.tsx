@@ -19,6 +19,7 @@ import { ActionPage, ActionRunPage, ActionsPage } from './actions';
 import {
   ApiError,
   api,
+  type Home as HomeChoice,
   INBOX_CHANGED,
   setSignedOutHandler,
   type User,
@@ -45,6 +46,7 @@ import { NotificationsPage } from './notifications';
 import { AdminOnly, NotFound, ProjectPage, Workspace, Workspaces } from './pages';
 import { useSaidWorkspace } from './pageWorkspace';
 import { GroupPage, PeoplePage, UserPage } from './people';
+import { type Reach, reachOf } from './reach';
 import { Link, match, navigate, usePath } from './router';
 import { RunPage, RunsPage } from './runs';
 import { listenForSaveKey } from './saveKey';
@@ -71,15 +73,6 @@ const THEME_LABEL: Record<ThemeChoice, string> = {
   system: 'Theme: as the device',
 };
 
-/**
- * AFS-175: what the person reaches: whether they have actions, and whether actions are all they
- * have (no workspace, not an administrator): then Actions is their home and their menu.
- */
-interface Reach {
-  actions: number;
-  actionOnly: boolean;
-}
-
 /** The page an address is. */
 function Page({
   path,
@@ -105,7 +98,9 @@ function Page({
       return <NotFound />;
     }
   }
-  if (path === '/') return reach?.actionOnly ? <ActionsPage home /> : <Home me={me} />;
+  // AFS-409: the home is the person's choice; Inbox keeps an address of its own beside it.
+  if (path === '/') return reach?.home === 'operations' ? <ActionsPage home /> : <Home me={me} />;
+  if (path === '/inbox') return <Home me={me} />;
   // AFS-175: actions, an action's form, and the progress of a run of one.
   if (path === '/operations') return <ActionsPage />;
   const actionRun = match('/operations/runs/:id', path);
@@ -535,7 +530,6 @@ const SERVER_PAGES = [
   '/admin/settings',
   '/admin/server',
   '/admin/sign-in',
-  '/admin/secret-providers',
   '/admin/certificate',
   '/admin/notifications',
   '/admin/streams',
@@ -569,6 +563,7 @@ function Side({
   theme,
   reach,
   onTheme,
+  onHome,
   onSignOut,
 }: {
   me: User;
@@ -576,6 +571,8 @@ function Side({
   theme: ThemeChoice;
   reach?: Reach | undefined;
   onTheme(): void;
+  /** AFS-409: the person chose their home page. */
+  onHome(home: HomeChoice): void;
   onSignOut(): void;
 }) {
   // The menu folds away on a phone once a page is picked (AFS-291: as the menus above do).
@@ -699,7 +696,9 @@ function Side({
   const counts = inbox.data?.counts;
   const newest = inbox.data?.newest;
   const [seen, setSeen] = useState(() => keptSeen(me.login));
-  const looking = path === '/' || path === '/approvals';
+  // AFS-409: Inbox is at / when it is the home, else at /inbox.
+  const inboxAt = reach?.home === 'operations' ? '/inbox' : '/';
+  const looking = path === inboxAt || path === '/approvals';
   const latest = newestOf([newest?.approval, newest?.paused]);
   // Opening Inbox or Approvals is seeing what waits (and what comes while it is open).
   useEffect(() => {
@@ -725,10 +724,10 @@ function Side({
       ]
     : [
         {
-          to: '/',
+          to: inboxAt,
           icon: 'inbox',
           label: 'Inbox',
-          current: path === '/',
+          current: path === inboxAt,
           count: needs,
           counted: `${needs} ${needs === 1 ? 'needs' : 'need'} you`,
           dot: inboxDot,
@@ -749,7 +748,7 @@ function Side({
                 to: '/operations',
                 icon: 'actions' as const,
                 label: 'Operations',
-                current: path.startsWith('/operations'),
+                current: path.startsWith('/operations') || (path === '/' && inboxAt !== '/'),
               },
             ]
           : []),
@@ -771,7 +770,14 @@ function Side({
       : []),
     // Libraries are offered to every project: the switcher does not narrow Library.
     { to: '/library', icon: 'library', label: 'Library', current: path === '/library' },
-    ...(current
+  ];
+  // AFS-409: Build only for who may edit something.
+  const building = me.admin || (!actionOnly && !!reach?.edits);
+  // AFS-409: what keeps the server and a workspace running, for who may manage it: Workers and
+  // Secret providers are the server's; Environments and Credentials the switcher's workspace's.
+  const managesHere = !!current && (me.admin || !!reach?.manages.includes(current.key));
+  const administers: MenuLink[] = [
+    ...(managesHere
       ? [
           {
             to: `${ws}/-/environments`,
@@ -784,6 +790,22 @@ function Side({
             icon: 'credentials' as const,
             label: 'Credentials',
             current: path === `${ws}/-/credentials`,
+          },
+        ]
+      : []),
+    ...(me.admin
+      ? [
+          {
+            to: '/admin/workers',
+            icon: 'workers' as const,
+            label: 'Workers',
+            current: path.startsWith('/admin/workers'),
+          },
+          {
+            to: '/admin/secret-providers',
+            icon: 'credentials' as const,
+            label: 'Secret providers',
+            current: path.startsWith('/admin/secret-providers'),
           },
         ]
       : []),
@@ -815,12 +837,6 @@ function Side({
             path === '/admin' ||
             path.startsWith('/admin/people') ||
             path.startsWith('/admin/groups'),
-        },
-        {
-          to: '/admin/workers',
-          icon: 'workers',
-          label: 'Workers',
-          current: path.startsWith('/admin/workers'),
         },
         {
           to: '/admin/settings',
@@ -857,6 +873,16 @@ function Side({
       label: 'Access tokens',
       current: path === '/account/tokens' ? 'page' : undefined,
     },
+    // AFS-409: the page to land on, where there is a choice.
+    ...((reach?.homes.length ?? 0) > 1
+      ? (['inbox', 'operations'] as const).map((h) => ({
+          id: `home:${h}`,
+          label: `Home: ${h === 'inbox' ? 'Inbox' : 'Operations'}`,
+          checked: reach?.home === h,
+          onSelect: () => onHome(h),
+          stays: true,
+        }))
+      : []),
     { id: 'theme', label: THEME_LABEL[theme], onSelect: onTheme, stays: true },
     // The help pages, at their other addresses too (/guide, /docs).
     {
@@ -914,7 +940,7 @@ function Side({
         <nav aria-label="Work" className="rail-nav">
           {works.map(item)}
         </nav>
-        {!actionOnly && (
+        {building && (
           <nav aria-label="Build" className="rail-nav rail-group">
             {current && oneWorkspace && (
               <span
@@ -953,6 +979,11 @@ function Side({
                 current: path === '/workspaces',
               })}
             {builds.map(item)}
+          </nav>
+        )}
+        {administers.length > 0 && (
+          <nav aria-label="Administration" className="rail-nav rail-group">
+            {administers.map(item)}
           </nav>
         )}
         {governs.length > 0 && (
@@ -1056,7 +1087,7 @@ function Side({
           )}
           {works.map(link)}
         </nav>
-        {!actionOnly && (
+        {building && (
           <nav aria-label="Build" className="side-nav">
             <span className="side-label" aria-hidden="true">
               Build
@@ -1108,6 +1139,14 @@ function Side({
               )
             )}
             {builds.map(link)}
+          </nav>
+        )}
+        {administers.length > 0 && (
+          <nav aria-label="Administration" className="side-nav">
+            <span className="side-label" aria-hidden="true">
+              Administration
+            </span>
+            {administers.map(link)}
           </nav>
         )}
         {governs.length > 0 && (
@@ -1193,16 +1232,31 @@ export function App() {
   const reached = useLoad(async (): Promise<Reach | undefined> => {
     if (session.state !== 'signed-in') return undefined;
     const user = session.user;
-    const [actions, workspaces] = await Promise.all([
+    // A part that cannot be read counts as reaching more, never less: the menu stays whole.
+    const [actions, workspaces, access, prefs] = await Promise.all([
       api.actions().catch(() => []),
       user.admin ? Promise.resolve([{}]) : api.workspaces().catch(() => [{}]),
+      api.myAccess().catch(() => undefined),
+      api.preferences().catch(() => undefined),
     ]);
-    return {
+    return reachOf({
+      admin: user.admin,
+      workspaces: workspaces.length,
+      access,
       actions: actions.length,
-      actionOnly: !user.admin && workspaces.length === 0 && actions.length > 0,
-    };
+      chosen: prefs?.home,
+    });
   }, [signedInId]);
-  const reach = reached.data;
+  // AFS-409: a home just chosen counts at once.
+  const [homeChosen, setHomeChosen] = useState<HomeChoice>();
+  const reach =
+    reached.data && homeChosen && reached.data.homes.includes(homeChosen)
+      ? { ...reached.data, home: homeChosen, chosen: homeChosen }
+      : reached.data;
+  const chooseHome = (home: HomeChoice) => {
+    setHomeChosen(home);
+    api.setHome(home).catch(() => setHomeChosen(undefined));
+  };
 
   const signedIn = (user: User) => {
     // /signin is only the page a refused provider sign-in comes back to: nothing is there once in.
@@ -1266,6 +1320,7 @@ export function App() {
           theme={theme}
           reach={reach}
           onTheme={() => setTheme(nextTheme(theme))}
+          onHome={chooseHome}
           onSignOut={async () => {
             await api.signOut().catch(() => undefined);
             // AFS-302: change sets kept in this browser are not left for the next person.
