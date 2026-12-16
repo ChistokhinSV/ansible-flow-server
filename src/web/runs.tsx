@@ -27,7 +27,7 @@ import { ContactNotices } from './contact';
 import { DebugKept, useNarrow } from './debugger';
 import { environmentAddress } from './environments';
 import { Missing } from './help';
-import { AfterCheck, errorLineOf, HostOutcomes, useRunHosts } from './hostOutcomes';
+import { AfterCheck, countsText, errorLineOf, HostOutcomes, useRunHosts } from './hostOutcomes';
 import { decidedOutcomes, hostOutputOnly, quietEndOrigins } from './outputText';
 import { usePageWorkspace } from './pageWorkspace';
 import { Link, navigate, useSearch } from './router';
@@ -308,6 +308,12 @@ export function RunList({
                     </span>
                   </>
                 )}
+                {/* AFS-407: where its hosts ended, counted once each, under the run. */}
+                {run.counts?.length ? (
+                  <span className="run-counts" data-run-counts>
+                    {countsText(run.counts)}
+                  </span>
+                ) : null}
               </span>
               {/* The facts are cells of the row; with no room for columns they are one line
                   under the run. */}

@@ -270,10 +270,15 @@ export interface ActionProgress {
     outcome: string;
     ok: boolean;
     step?: { key: string; title: string };
-    putBack: boolean;
+    /** AFS-407: the end it reached, by the word its count shows. */
+    end?: { key: string; title: string; label: string; failed: boolean };
+    rolledBack?: true;
+    recovery?: 'verified' | 'failed' | 'not verified';
     error?: string;
   }[];
   hostsMore?: number;
+  /** AFS-407: all its hosts counted by where they ended. */
+  counts?: { key: string; label: string; count: number; failed?: true }[];
 }
 
 /**
