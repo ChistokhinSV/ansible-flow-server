@@ -93,6 +93,12 @@ export interface ActionPlace {
   workspace: string;
   workspaceKey: string;
   workspaceName: string;
+  /** AFS-409: what the catalog's card says of it (read by `enabledActions` only). */
+  projectName?: string;
+  /** Its inventory, as the operation names it. */
+  inventory?: string;
+  /** The commit its flow runs at: the operation's pinned one, else the project's newest. */
+  commit?: string;
 }
 
 async function ownerNames(db: Db, ids: string[]): Promise<Map<string, string>> {
@@ -157,6 +163,10 @@ export async function enabledActions(
       'launch_config.flow_file',
       'project.id as project_id',
       'project.key as project_key',
+      'project.name as project_name',
+      'project.commit_id as project_commit',
+      'launch_config.inventory as config_inventory',
+      'launch_config.commit_id as config_commit',
       'workspace.id as workspace_id',
       'workspace.key as workspace_key',
       'workspace.name as workspace_name',
@@ -179,6 +189,11 @@ export async function enabledActions(
       workspace: row.workspace_id,
       workspaceKey: row.workspace_key,
       workspaceName: row.workspace_name,
+      projectName: row.project_name,
+      ...(row.config_inventory ? { inventory: row.config_inventory } : {}),
+      ...((row.config_commit ?? row.project_commit)
+        ? { commit: (row.config_commit ?? row.project_commit) as string }
+        : {}),
     },
   }));
 }

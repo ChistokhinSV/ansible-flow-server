@@ -4,7 +4,7 @@
 
 Credentials hold the secrets that runs, Git mirrors and integrations sign in with. Administrators
 and people with [**Manage**](people-and-sign-in.md) on the workspace manage them per workspace
-under **Build › Credentials**. Taking a secret from a [secret provider](secret-providers.md) stays
+under **Administration › Credentials**. Taking a secret from a [secret provider](secret-providers.md) stays
 an administrator's: someone with Manage stores the secret on the server, and cannot change a
 credential that reads from a provider (they can delete it).
 

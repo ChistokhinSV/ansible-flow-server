@@ -16,7 +16,7 @@ never writes the value to the database.
 
 ## 1. Configure a provider
 
-Administrators add providers under **Govern › Settings › Secret providers** (`/admin/secret-providers`):
+Administrators add providers under **Administration › Secret providers** (`/admin/secret-providers`):
 
 1. Pick the provider kind, display name, key (lower-case letters, digits and dashes), address (or
    AWS region), and optional custom CA certificate. A plain `http://` address is warned about: the
@@ -30,7 +30,7 @@ Administrators add providers under **Govern › Settings › Secret providers** 
 
 ![Referencing an external secret provider on a workspace credential](images/secret-ref.png)
 
-Under **Build › Credentials**, choose **From a secret provider** on any secret field (password, SSH
+Under **Administration › Credentials**, choose **From a secret provider** on any secret field (password, SSH
 private key, token, or environment variable):
 
 - Select an allowed provider, enter the secret's path/field, and click **Test read** (_Read OK —

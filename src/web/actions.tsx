@@ -25,6 +25,7 @@ import { StateBadge, useMarkFailedRead } from './runs';
 import {
   ago,
   Copyable,
+  Icon,
   Labelled,
   Loading,
   messageOf,
@@ -154,16 +155,180 @@ function YourRuns() {
   );
 }
 
-/** `home`: the page is one's Home (an action-only person's). */
+/** AFS-409: how many of one's last-run operations Recent lists. */
+export const RECENT = 5;
+
+/** AFS-409: an operation matches a search when every word is in its title or summary. */
+export function catalogMatches(
+  card: Pick<ActionCard, 'title' | 'summary'>,
+  query: string,
+): boolean {
+  const text = `${card.title} ${card.summary}`.toLocaleLowerCase();
+  return query
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => text.includes(word));
+}
+
+/** AFS-409: the titles more than one shown operation has: those cards say where each is. */
+export function sharedTitles(cards: readonly Pick<ActionCard, 'title'>[]): Set<string> {
+  const seen = new Map<string, number>();
+  for (const c of cards) {
+    const t = c.title.toLocaleLowerCase();
+    seen.set(t, (seen.get(t) ?? 0) + 1);
+  }
+  return new Set([...seen].filter(([, n]) => n > 1).map(([t]) => t));
+}
+
+/** AFS-409: one's last-run operations, newest first. */
+export function recentOf(cards: readonly ActionCard[]): ActionCard[] {
+  return cards
+    .filter((c) => c.lastRun)
+    .sort((a, b) => (b.lastRun?.createdAt ?? '').localeCompare(a.lastRun?.createdAt ?? ''))
+    .slice(0, RECENT);
+}
+
+/** AFS-409: the cards by workspace, then project, in the order they come (by title). */
+function grouped(cards: readonly ActionCard[]) {
+  const out = new Map<
+    string,
+    { name: string; projects: Map<string, { name: string; cards: ActionCard[] }> }
+  >();
+  for (const c of cards) {
+    const ws = out.get(c.workspace.key) ?? { name: c.workspace.name, projects: new Map() };
+    out.set(c.workspace.key, ws);
+    const p = ws.projects.get(c.project.key) ?? { name: c.project.name, cards: [] };
+    ws.projects.set(c.project.key, p);
+    p.cards.push(c);
+  }
+  return [...out].sort(([, a], [, b]) => a.name.localeCompare(b.name));
+}
+
+function OperationCard({
+  card,
+  where,
+  onStar,
+}: {
+  card: ActionCard;
+  /** Say its workspace, project, inventory and mode: another shown card has its title. */
+  where: boolean;
+  onStar(card: ActionCard): void;
+}) {
+  const a = card;
+  const star = a.favourite ? `Unstar ${a.title}` : `Star ${a.title}`;
+  return (
+    <li className="op-card">
+      <Link to={actionAddress(a.id)} className="card">
+        <strong>{a.title}</strong>
+        {a.summary && <span>{a.summary}</span>}
+        {/* AFS-260: switched off, it stays here, said so, with whom to ask. */}
+        {a.off && <span className="notice warn small">{a.off}</span>}
+        {where && (
+          <span className="op-where small" data-op-where>
+            {[
+              a.workspace.name,
+              a.project.name,
+              a.inventory,
+              a.mode === 'real' ? 'real run' : 'check run',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        )}
+        <span className="muted">
+          {/* AFS-274: each names its workspace, as every Work page's rows do. */}
+          {where ? '' : `${a.workspace.name} · `}
+          {a.lastRun ? (
+            <>
+              You ran it {ago(a.lastRun.createdAt)}: {a.lastRun.words}
+            </>
+          ) : (
+            'Not run yet'
+          )}
+        </span>
+        <span className="op-marks">
+          {a.mode === 'real' ? (
+            <span className="real-mark">For real · changes hosts</span>
+          ) : (
+            <span className="check-mark">Check · changes nothing</span>
+          )}
+          {a.approval && (
+            <span className="approval-mark" data-asks-approval>
+              asks for approval
+            </span>
+          )}
+        </span>
+      </Link>
+      <button
+        type="button"
+        className={`icon-button op-star${a.favourite ? ' on' : ''}`}
+        aria-label={star}
+        title={star}
+        aria-pressed={!!a.favourite}
+        onClick={() => onStar(a)}
+      >
+        <Icon name="star" />
+      </button>
+      {/* AFS-207: one's last run opens from its card. */}
+      {a.lastRun && (
+        <Link to={progressAddress(a.lastRun.id)} className="card-run small">
+          Your last run (#{a.lastRun.number})
+        </Link>
+      )}
+    </li>
+  );
+}
+
+/**
+ * AFS-409: the operations one may run, as a catalog: a search over titles and summaries, one's
+ * starred and last-run operations on top, then every one by workspace and project. `home`: the
+ * page is one's home (their runs that need them come first).
+ */
 export function ActionsPage({ home }: { home?: boolean }) {
   const actions = useLoad(api.actions, []);
   // AFS-274: every workspace's actions; `?workspace=<key>` narrows to one. The choices are the
   // actions' own workspaces: someone who only runs actions sees no workspace otherwise.
   const chosen = new URLSearchParams(useSearch()).get('workspace') ?? undefined;
-  const workspaces = [
-    ...new Map((actions.data ?? []).map((a) => [a.workspace.key, a.workspace])).values(),
-  ];
-  const shown = actions.data?.filter((a) => !chosen || a.workspace.key === chosen);
+  const [query, setQuery] = useState('');
+  const [stars, setStars] = useState<Record<string, boolean>>({});
+  const [problem, setProblem] = useState('');
+  // A star pressed here counts at once; the server's list says it next time it is read.
+  const cards: ActionCard[] = (actions.data ?? []).map((a) => {
+    const on = stars[a.id] ?? !!a.favourite;
+    const { favourite: _, ...rest } = a;
+    return on ? { ...rest, favourite: true } : rest;
+  });
+  const workspaces = [...new Map(cards.map((a) => [a.workspace.key, a.workspace])).values()];
+  const inPlace = cards.filter((a) => !chosen || a.workspace.key === chosen);
+  const searching = query.trim().length > 0;
+  const shown = searching ? inPlace.filter((a) => catalogMatches(a, query)) : inPlace;
+  const favourites = searching ? [] : shown.filter((a) => a.favourite);
+  const recent = searching ? [] : recentOf(shown);
+  const shared = sharedTitles(shown);
+  const star = async (card: ActionCard) => {
+    const on = !card.favourite;
+    setStars((s) => ({ ...s, [card.id]: on }));
+    setProblem('');
+    try {
+      await api.star(card.id, on);
+    } catch (e) {
+      setStars((s) => ({ ...s, [card.id]: !on }));
+      setProblem(messageOf(e));
+    }
+  };
+  const list = (items: readonly ActionCard[]) => (
+    <ul className="cards action-cards">
+      {items.map((a) => (
+        <OperationCard
+          key={a.id}
+          card={a}
+          where={shared.has(a.title.toLocaleLowerCase())}
+          onStar={star}
+        />
+      ))}
+    </ul>
+  );
   return (
     <>
       <PageHead title="Operations" help="actions.md">
@@ -172,40 +337,63 @@ export function ActionsPage({ home }: { home?: boolean }) {
       {home && <YourRuns />}
       <Loading state={actions} />
       {actions.data?.length === 0 && <p className="empty">No operations for you yet.</p>}
-      {!!actions.data?.length && shown?.length === 0 && (
+      {!!actions.data?.length && (
+        <div className="op-search">
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search operations"
+            aria-label="Search operations by title or description"
+            data-op-search
+          />
+        </div>
+      )}
+      {problem && (
+        <p className="error" role="alert">
+          {problem}
+        </p>
+      )}
+      {!!actions.data?.length && inPlace.length === 0 && (
         <p className="empty">No operation of yours in this workspace.</p>
       )}
-      {!!shown?.length && (
-        <ul className="cards action-cards">
-          {shown.map((a) => (
-            <li key={a.id}>
-              <Link to={actionAddress(a.id)} className="card">
-                <strong>{a.title}</strong>
-                <span>{a.summary}</span>
-                {/* AFS-260: switched off, it stays here, said so, with whom to ask. */}
-                {a.off && <span className="notice warn small">{a.off}</span>}
-                <span className="muted">
-                  {/* AFS-274: each names its workspace, as every Work page's rows do. */}
-                  {a.workspace.name} ·{' '}
-                  {a.lastRun ? (
-                    <>
-                      You ran it {ago(a.lastRun.createdAt)}: {a.lastRun.words}
-                    </>
-                  ) : (
-                    'Not run yet'
-                  )}
-                </span>
-                {a.mode === 'real' && <span className="real-mark">For real · changes hosts</span>}
-              </Link>
-              {/* AFS-207: one's last run opens from its card. */}
-              {a.lastRun && (
-                <Link to={progressAddress(a.lastRun.id)} className="card-run small">
-                  Your last run (#{a.lastRun.number})
-                </Link>
-              )}
-            </li>
+      {searching && inPlace.length > 0 && shown.length === 0 && (
+        <p className="empty" role="status">
+          No operation matches “{query.trim()}”.
+        </p>
+      )}
+      {favourites.length > 0 && (
+        <section aria-labelledby="op-favourites" className="op-section" data-op-favourites>
+          <h2 id="op-favourites">Favourites</h2>
+          {list(favourites)}
+        </section>
+      )}
+      {recent.length > 0 && (
+        <section aria-labelledby="op-recent" className="op-section" data-op-recent>
+          <h2 id="op-recent">Recent</h2>
+          {list(recent)}
+        </section>
+      )}
+      {shown.length > 0 && (
+        <section aria-labelledby="op-all" className="op-section" data-op-all>
+          <h2
+            id="op-all"
+            className={favourites.length || recent.length || searching ? undefined : 'sr-only'}
+          >
+            {searching ? `${shown.length} found` : 'All operations'}
+          </h2>
+          {grouped(shown).map(([key, ws]) => (
+            <section key={key} className="op-workspace" aria-label={ws.name}>
+              <h3>{ws.name}</h3>
+              {[...ws.projects].map(([pk, p]) => (
+                <div key={pk} className="op-project">
+                  <h4>{p.name}</h4>
+                  {list(p.cards)}
+                </div>
+              ))}
+            </section>
           ))}
-        </ul>
+        </section>
       )}
     </>
   );

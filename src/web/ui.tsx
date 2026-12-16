@@ -964,7 +964,9 @@ export type IconName =
   | 'audit'
   | 'people'
   | 'server'
-  | 'workers';
+  | 'workers'
+  // AFS-409: star an operation.
+  | 'star';
 
 /** AFS-265: the line drawings of the workbench's icons, on a 16 px grid. */
 const PATHS: Partial<Record<IconName, string>> = {
@@ -1009,6 +1011,7 @@ const PATHS: Partial<Record<IconName, string>> = {
   server: 'M2.5 2.5h11v4.5h-11zM2.5 9h11v4.5h-11zM5 4.75h.01M5 11.25h.01M8 4.75h3M8 11.25h3',
   // AFS-329: three machines, one in front: workers.
   workers: 'M1.5 6.5h5v4h-5zM9.5 6.5h5v4h-5zM5.5 2.5h5v4h-5zM3 13.5h2M11 13.5h2M4 10.5v3M12 10.5v3',
+  star: 'M8 1.75l1.9 3.95 4.35.6-3.15 3.05.75 4.3L8 11.6l-3.85 2.05.75-4.3L1.75 6.3l4.35-.6z',
 };
 
 export function Icon({ name }: { name: IconName }) {

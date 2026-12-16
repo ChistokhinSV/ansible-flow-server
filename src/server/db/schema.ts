@@ -969,7 +969,18 @@ export interface ScenarioCheckTable {
   ended_at: IsoTime | null;
 }
 
+/** AFS-409: one person's choices: their home page and starred operations. */
+export interface UserPreferenceTable {
+  user_id: string;
+  /** `inbox` or `operations`; null: the default their rights suggest. */
+  home: string | null;
+  /** The ids of the operations they starred, as JSON. */
+  favourites_json: string;
+  updated_at: string;
+}
+
 export interface Schema {
+  user_preference: UserPreferenceTable;
   scenario_check: ScenarioCheckTable;
   worker: WorkerTable;
   worker_registration: WorkerRegistrationTable;

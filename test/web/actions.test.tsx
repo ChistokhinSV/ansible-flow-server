@@ -13,6 +13,7 @@ const card = {
   summary: 'Restarts one edge switch and checks it answers again.',
   mode: 'real',
   workspace: { key: 'net', name: 'Network' },
+  project: { key: 'edge', name: 'Edge' },
 };
 const form = {
   id: 'c1',
@@ -92,6 +93,7 @@ afterEach(() => {
 const actionOnly = () => ({
   'GET /session': () => ({ body: mia }),
   'GET /workspaces': () => ({ body: [] }),
+  'GET /session/access': () => ({ body: { admin: false, workspaces: [], administrators: [] } }),
   'GET /operations/published': () => ({
     body: [
       {
@@ -115,7 +117,11 @@ describe('actions', () => {
     window.history.replaceState(null, '', '/');
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Operations' })).toBeTruthy();
-    const link = await screen.findByRole('link', { name: /Restart the edge switch/ });
+    // AFS-409: run before, it is under Recent too.
+    const recent = (await screen.findByRole('heading', { name: 'Recent' })).closest(
+      'section',
+    ) as HTMLElement;
+    const link = within(recent).getByRole('link', { name: /Restart the edge switch/ });
     expect(link.getAttribute('href')).toBe('/operations/c1');
     expect(link.textContent).toMatch(/You ran it just now: went well/);
     // AFS-274: their Work group is Actions, and there is no Build or Govern.
@@ -543,5 +549,69 @@ describe('picked hosts and groups in words', () => {
     expect(hostsLine('Device', 'localhost, local', 1, sizes)).toBe(
       'Device on 1 host: localhost, group local',
     );
+  });
+
+  it('AFS-409: a first-time operator finds by a description word, tells same-named apart, and stars', async () => {
+    const backup = {
+      ...card,
+      id: 'c3',
+      title: 'Back up the firewall',
+      summary: 'Saves the running configuration of fw-01.',
+      mode: 'check',
+      approval: true,
+    };
+    routes = {
+      ...actionOnly(),
+      'GET /operations/published': () => ({
+        body: [
+          card,
+          { ...card, id: 'c2', workspace: { key: 'lab', name: 'Lab' }, inventory: 'lab.ini' },
+          backup,
+        ],
+      }),
+      'PUT /operations/published/c3/favourite': () => ({ body: { favourites: ['c3'] } }),
+    };
+    window.history.replaceState(null, '', '/operations');
+    render(<App />);
+    await screen.findByRole('link', { name: /Back up the firewall/ });
+    // Nothing run yet, nothing starred: no Recent, no Favourites, the operations by place.
+    expect(screen.queryByRole('heading', { name: 'Recent' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Favourites' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Network' })).toBeTruthy();
+    // Two with one title say where each is: workspace, project, inventory and mode.
+    const same = screen.getAllByRole('link', { name: /Restart the edge switch/ });
+    expect(same.map((l) => l.querySelector('[data-op-where]')?.textContent)).toEqual([
+      'Lab · Edge · lab.ini · real run',
+      'Network · Edge · real run',
+    ]);
+    expect(
+      screen.getByRole('link', { name: /Back up the firewall/ }).querySelector('[data-op-where]'),
+    ).toBeNull();
+    expect(screen.getByRole('link', { name: /Back up the firewall/ }).textContent).toMatch(
+      /asks for approval/,
+    );
+    // A word of the description finds it.
+    fireEvent.change(screen.getByRole('searchbox', { name: /Search operations/ }), {
+      target: { value: 'running CONFIGURATION' },
+    });
+    await waitFor(() =>
+      expect(screen.queryAllByRole('link', { name: /Restart the edge switch/ })).toEqual([]),
+    );
+    expect(screen.getByRole('heading', { name: '1 found' })).toBeTruthy();
+    // Starred, it is a favourite at once and the server keeps it.
+    fireEvent.click(screen.getByRole('button', { name: 'Star Back up the firewall' }));
+    expect(
+      screen
+        .getByRole('button', { name: 'Unstar Back up the firewall' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(asked.map((a) => a.key)).toContain('PUT /operations/published/c3/favourite');
+    fireEvent.change(screen.getByRole('searchbox', { name: /Search operations/ }), {
+      target: { value: '' },
+    });
+    const favourites = (await screen.findByRole('heading', { name: 'Favourites' })).closest(
+      'section',
+    ) as HTMLElement;
+    expect(within(favourites).getByRole('link', { name: /Back up the firewall/ })).toBeTruthy();
   });
 });

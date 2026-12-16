@@ -176,6 +176,33 @@ export const ROUTES: Record<string, RouteDoc> = {
     json(ANSWERS.myAccess),
   ),
 
+  'GET /api/v1/session/preferences': S(
+    'Session',
+    'signed in',
+    'self',
+  )(
+    'Your own choices: `home` (inbox or operations; unset: Operations when you can run an operation and edit nothing, else Inbox) and `favourites`, the ids of the published operations you starred (one you can no longer run stays listed and is not shown)',
+    json(ANSWERS.preferences),
+  ),
+  'PATCH /api/v1/session/preferences': S(
+    'Session',
+    'signed in',
+    'self',
+  )(
+    'Choose your home page: `home` inbox, operations, or null for the default your rights suggest. A new grant does not change it',
+    json(ANSWERS.preferences),
+  ),
+  'PUT /api/v1/operations/published/:id/favourite': S(
+    'Published operations',
+    'signed in',
+    'self',
+  )('Star a published operation: it is listed under Favourites', json(ANSWERS.preferences)),
+  'DELETE /api/v1/operations/published/:id/favourite': S(
+    'Published operations',
+    'signed in',
+    'self',
+  )('Unstar a published operation', json(ANSWERS.preferences)),
+
   'GET /api/v1/tokens': S('Tokens', 'signed in', 'self')('Your access tokens', list('TokenInfo')),
   'POST /api/v1/tokens': S(
     'Tokens',
@@ -873,7 +900,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     'self',
   )(
-    'The published operations you may run (title, sentence, workspace), each with your newest run of it',
+    'The published operations you may run (title, sentence, workspace, project, inventory), each with your newest run of it; `approval` when a real run of it waits at an approval, `favourite` when you starred it',
     list('PublishedOperation'),
   ),
   'GET /api/v1/operations/published/:id': S(

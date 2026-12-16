@@ -720,7 +720,8 @@ export function Home({ me }: { me: User }) {
       <div className="home inbox">
         {head()}
         <p className="notice warn" role="status" data-no-workspace>
-          There is no workspace {chosen} that you may see. <Link to="/">Show every workspace</Link>
+          There is no workspace {chosen} that you may see.{' '}
+          <Link to={window.location.pathname}>Show every workspace</Link>
         </p>
       </div>
     );

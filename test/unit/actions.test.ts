@@ -427,6 +427,55 @@ for (const [name, config] of databases) {
       ).toEqual(['managers', 'mia', 'mia']);
     });
 
+    it('AFS-409: cards say their project, a real one that waits at an approval, and stars', async () => {
+      type Card = { id: string; project: { key: string }; approval?: true; favourite?: true };
+      const cards = async () =>
+        (await call('mia', 'GET', '/api/v1/operations/published')).body as unknown as Card[];
+      const of = async (id: string) => (await cards()).find((c) => c.id === id);
+      expect((await of(edge))?.project.key).toBe('core');
+      // A check run passes its approvals by itself: only a real one asks.
+      expect((await of(gated))?.approval).toBeUndefined();
+      const publish = (mode: string) =>
+        call('wanda', 'PUT', `/api/v1/operations/${gated}/publication`, {
+          title: 'Gated change',
+          summary: 'A change that waits for approval.',
+          asked: [],
+          mode,
+        });
+      expect((await publish('real')).status).toBe(200);
+      try {
+        expect((await of(gated))?.approval).toBe(true);
+        expect((await of(edge))?.approval).toBeUndefined();
+      } finally {
+        expect((await publish('check')).status).toBe(200);
+      }
+      // Starred, it says so to its starrer only; unstarred, no more.
+      const star = await call('mia', 'PUT', `/api/v1/operations/published/${edge}/favourite`);
+      expect(star.body).toEqual({ favourites: [edge] });
+      expect((await of(edge))?.favourite).toBe(true);
+      expect(
+        (
+          (await call('gail', 'GET', '/api/v1/operations/published')).body as unknown as Card[]
+        ).find((c) => c.id === edge)?.favourite,
+      ).toBeUndefined();
+      await call('mia', 'DELETE', `/api/v1/operations/published/${edge}/favourite`);
+      expect((await of(edge))?.favourite).toBeUndefined();
+      // The home is a choice of two, or none.
+      expect(
+        (await call('mia', 'PATCH', '/api/v1/session/preferences', { home: 'operations' })).body,
+      ).toEqual({ home: 'operations', favourites: [] });
+      expect((await call('mia', 'GET', '/api/v1/session/preferences')).body).toEqual({
+        home: 'operations',
+        favourites: [],
+      });
+      expect(
+        (await call('mia', 'PATCH', '/api/v1/session/preferences', { home: 'projects' })).status,
+      ).toBe(400);
+      expect(
+        (await call('mia', 'PATCH', '/api/v1/session/preferences', { home: null })).body,
+      ).toEqual({ favourites: [] });
+    });
+
     it('an action-only person sees their actions and the asked inputs only', async () => {
       const list = await call('mia', 'GET', '/api/v1/operations/published');
       expect((list.body as unknown as { title: string }[]).map((a) => a.title)).toEqual([
