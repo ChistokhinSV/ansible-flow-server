@@ -85,6 +85,12 @@ const AWX_IMPORT = obj(
   },
   'An AWX import or its preview',
 );
+/** AFS-407: how many of a run's hosts ended in one place. */
+const OUTCOME_COUNT = obj(
+  { key: str, label: str, count: int },
+  { failed: { const: true } },
+  'How many hosts ended in one place: an end of the flow (end:<key>, by its result label or title), else rolled back, failed, unreachable, stopped, not reached or unknown',
+);
 /** AFS-213: how one host of a run that ended went. */
 const HOST_OUTCOME = obj(
   {
@@ -99,11 +105,15 @@ const HOST_OUTCOME = obj(
       'not reached',
     ),
     ok: bool,
-    putBack: bool,
   },
   {
     step: obj({ key: str, title: str }),
     stoppedWhere: of('before', 'after', 'at'),
+    // AFS-407: the end it reached (label: its result label, else its title), a rollback that
+    // ran for it and what is known of the device afterwards.
+    end: obj({ key: str, title: str, label: str, failed: bool }),
+    rolledBack: { const: true },
+    recovery: of('verified', 'failed', 'not verified'),
     error: str,
     notApproved: of('rejected', 'timed out'),
   },
@@ -596,6 +606,7 @@ export const SCHEMAS = {
       worker: str,
       error: str,
       hosts: obj({ total: int, failed: int }, { unreachable: int }),
+      counts: listOf(OUTCOME_COUNT),
       dev: { const: true },
       draft: { const: true },
       schedule: str,
@@ -1175,6 +1186,7 @@ export const SCHEMAS = {
       again: str,
       hosts: listOf(HOST_OUTCOME),
       hostsMore: int,
+      counts: listOf(OUTCOME_COUNT),
     },
     'How a run of a published operation goes, in words',
   ),
@@ -1759,7 +1771,7 @@ export const ANSWERS = {
   ),
   runHosts: obj(
     { hosts: listOf(HOST_OUTCOME), total: int, page: int },
-    { next: int, going: bool },
+    { counts: listOf(OUTCOME_COUNT), next: int, going: bool },
     'How each host of a run went, one line per host',
   ),
   pausePoints: obj(

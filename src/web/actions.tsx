@@ -947,6 +947,7 @@ export function ActionRunPage({ run }: { run: string }) {
           <HostOutcomes
             data={{
               hosts: p.hosts as HostOutcomeLine[],
+              ...(p.counts ? { counts: p.counts } : {}),
               total: p.hosts.length + (p.hostsMore ?? 0),
               page: 1,
             }}

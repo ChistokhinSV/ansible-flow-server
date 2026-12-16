@@ -1,8 +1,10 @@
 // AFS-213 (ADR-0040 §5): one plain line per host of a run that ended, on the run's page (Details)
-// and on an action's run page: "sw-edge-01: changed", "sw-edge-04: failed at Apply config, put
-// back as it was", "fw-01: unreachable", with the first error and Show in the output. Past 20
-// hosts the lines are grouped by outcome, with counts, and each group opens.
-import { outcomeText as outcomeWords } from '@ansible-flow/core/run/outcome';
+// and on an action's run page: "sw-edge-01: changed", "sw-edge-04: failed at Apply config,
+// rollback ran · recovery not verified", "fw-01: unreachable", with the first error and Show in
+// the output. AFS-407: under the run's hosts counted by where they ended ("5 hosts: 2 upgraded ·
+// 1 rolled back · 2 skipped"); past 20 hosts the lines are grouped as they are counted, and each
+// group opens.
+import { outcomeText as outcomeWords, recoveryText } from '@ansible-flow/core/run/outcome';
 import { type ReactNode, useState } from 'react';
 import { call } from './api';
 import { Link } from './router';
@@ -22,14 +24,29 @@ export interface HostOutcomeLine {
   step?: { key: string; title: string };
   /** AFS-362: a stopped host's place against `step` (the header's words). */
   stoppedWhere?: 'before' | 'after' | 'at';
-  putBack: boolean;
+  /** AFS-407: the end of the flow it reached; `label` is the word its count shows. */
+  end?: { key: string; title: string; label: string; failed: boolean };
+  /** AFS-407: a rollback step ran for it. */
+  rolledBack?: true;
+  /** AFS-407: what is known of the device after its rollback. */
+  recovery?: 'verified' | 'failed' | 'not verified';
   error?: string;
   /** AFS-305: its approval let it go no further (rejected, or nobody decided in time). */
   notApproved?: 'rejected' | 'timed out';
 }
 
+/** AFS-407: how many of the run's hosts ended in one place (an end of the flow, or a word). */
+export interface OutcomeCount {
+  key: string;
+  label: string;
+  count: number;
+  failed?: true;
+}
+
 export interface RunHosts {
   hosts: HostOutcomeLine[];
+  /** AFS-407: the run's hosts counted by where they ended (all of them, not this page). */
+  counts?: OutcomeCount[];
   total: number;
   page: number;
   next?: number;
@@ -70,16 +87,33 @@ export function outcomeText(line: HostOutcomeLine): string {
 }
 
 const BAD = new Set(['failed', 'unreachable', 'stopped']);
-/** The order groups are shown in: what needs a look first. */
-const ORDER = [
-  'failed',
-  'unreachable',
-  'stopped',
-  'not reached',
-  'changed',
-  'not changed',
-  'went well',
-];
+/** AFS-407: the order of the counts that are not an end, after the ends (the designer's). */
+const FIXED = ['rolled back', 'failed', 'unreachable', 'stopped', 'not reached', 'unknown'];
+
+/** AFS-407: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped"; undefined for no counts. */
+export function countsText(counts: readonly OutcomeCount[] | undefined): string | undefined {
+  if (!counts?.length) return undefined;
+  const total = counts.reduce((n, c) => n + c.count, 0);
+  return `${total} host${total === 1 ? '' : 's'}: ${counts.map((c) => `${c.count} ${c.label}`).join(' · ')}`;
+}
+
+/** AFS-407: the count a host is in, as the server counts it: where it ended. */
+export function countOf(line: HostOutcomeLine): { key: string; label: string } {
+  if (
+    line.outcome === 'unreachable' ||
+    line.outcome === 'stopped' ||
+    line.outcome === 'not reached'
+  )
+    return { key: line.outcome, label: line.outcome };
+  if (line.rolledBack) return { key: 'rolled back', label: 'rolled back' };
+  if (line.end) return { key: `end:${line.end.key}`, label: line.end.label };
+  if (line.outcome === 'failed') return { key: 'failed', label: 'failed' };
+  return { key: 'unknown', label: 'unknown' };
+}
+
+/** AFS-407: a count that needs a look: a host that did not go well, or an end that fails. */
+const badCount = (key: string, counts?: readonly OutcomeCount[]) =>
+  BAD.has(key) || key === 'rolled back' || !!counts?.find((c) => c.key === key)?.failed;
 
 function OutcomeRow({
   line,
@@ -91,7 +125,8 @@ function OutcomeRow({
   more?: (host: string) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const bad = BAD.has(line.outcome) && !line.putBack;
+  const bad = BAD.has(line.outcome) || !!line.rolledBack;
+  const recovery = recoveryText(line);
   return (
     <li className="oc-line" data-host-outcome={line.outcome}>
       {/* AFS-170's row: the host's name opens what it did, step by step. */}
@@ -112,10 +147,17 @@ function OutcomeRow({
       )}
       <span className={`oc-what${bad ? ' oc-bad' : ''}`}>
         {outcomeText(line)}
-        {line.putBack && (
+        {recovery && (
           <>
-            , <strong data-put-back>put back as it was</strong>
+            , <strong data-recovery={line.recovery}>{recovery}</strong>
           </>
+        )}
+        {/* AFS-407: the end it reached, by the word its count shows. */}
+        {line.end && line.end.label !== line.outcome && (
+          <span className="muted" data-end={line.end.key}>
+            {' '}
+            · {line.end.label}
+          </span>
         )}
       </span>
       {line.error && (
@@ -159,13 +201,24 @@ export function HostOutcomes({
     />
   );
   const grouped = lines.length > GROUP_PAST;
-  const groups = new Map<string, HostOutcomeLine[]>();
+  const counts = data?.counts;
+  const groups = new Map<string, { label: string; lines: HostOutcomeLine[] }>();
   if (grouped)
     for (const line of lines) {
-      const key = line.putBack ? 'put back' : line.outcome;
-      groups.set(key, [...(groups.get(key) ?? []), line]);
+      const c = countOf(line);
+      const g = groups.get(c.key) ?? { label: c.label, lines: [] };
+      groups.set(c.key, g);
+      g.lines.push(line);
     }
-  const order = (k: string) => (k === 'put back' ? 0.5 : ORDER.indexOf(k));
+  // As the counts are ordered (the flow's ends, then the words); what needs a look opens first.
+  const order = (k: string) => {
+    const at = counts?.findIndex((c) => c.key === k) ?? -1;
+    return at >= 0 ? at : 100 + (k.startsWith('end:') ? -1 : FIXED.indexOf(k));
+  };
+  const first = [...groups.keys()]
+    .sort((a, b) => order(a) - order(b))
+    .find((k) => badCount(k, counts));
+  const said = countsText(counts);
   const unlisted = (data?.total ?? 0) - lines.length;
   return (
     <section className="hosts oc-hosts" aria-labelledby="oc-hosts" data-host-outcomes>
@@ -173,18 +226,21 @@ export function HostOutcomes({
         <h2 id="oc-hosts">{heading}</h2>
         <span className="muted small">{data?.total ?? lines.length}</span>
       </div>
+      {said && (
+        <p className="oc-counts small" data-run-counts>
+          {said}
+        </p>
+      )}
       {grouped ? (
         [...groups]
           .sort(([a], [b]) => order(a) - order(b))
-          .map(([key, list], i) => (
-            <details key={key} className="oc-group" open={i === 0 && key !== 'changed'}>
+          .map(([key, g]) => (
+            <details key={key} className="oc-group" open={key === first}>
               <summary>
-                <span className={BAD.has(key) ? 'oc-bad' : undefined}>
-                  {key === 'put back' ? 'failed, put back as it was' : key}
-                </span>{' '}
-                <span className="muted">· {list.length}</span>
+                <span className={badCount(key, counts) ? 'oc-bad' : undefined}>{g.label}</span>{' '}
+                <span className="muted">· {g.lines.length}</span>
               </summary>
-              <ul className="oc-list">{list.map(row)}</ul>
+              <ul className="oc-list">{g.lines.map(row)}</ul>
             </details>
           ))
       ) : (

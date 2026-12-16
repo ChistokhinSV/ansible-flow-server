@@ -1,8 +1,9 @@
 // AFS-213 (ADR-0040 §5): one plain line per host of a run that ended, from the designer's
-// hostOutcomes: changed, not changed, failed at a step and put back as it was (whatever end the
-// rollback led to), unreachable, not reached; the first error masked; the run page's outcome line
-// names the put-back hosts; run_status over MCP says the same words; an action's run says no
-// Ansible exit code.
+// hostOutcomes: changed, not changed, failed at a step, unreachable, not reached; the first error
+// masked; an action's run says no Ansible exit code. AFS-407: the hosts counted once each by where
+// they ended (an end by its result label), a host a rollback ran for as rolled back whatever end it
+// reached and never "put back as it was"; the counts kept with the run; a run again of the hosts
+// that did not go well takes a rolled-back host also when the rollback led to a good end.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +20,7 @@ import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
-import { failStranded, outcomeWords, putBackWords } from '../../src/server/runs/outcomes';
+import { countEnded, failStranded, outcomeWords } from '../../src/server/runs/outcomes';
 import { RunQueue } from '../../src/server/runs/queue';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { emptyPeople, emptyWorkspaces } from './helpers/clean';
@@ -65,7 +66,18 @@ const FLOW = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8'
   to:
     node: ${STOPPED}`,
   );
+// AFS-407: the Done end says what a host there went through (its result label).
+const LABELLED = FLOW.replace(
+  '  title: Done\n  outcome: success',
+  '  title: Done\n  outcome: success\n  result: upgraded',
+);
+// The same flow whose rollback goes on to Done: the flow handled the failure, the run went well.
+const BACK_TO_DONE = LABELLED.replace(
+  `    node: ${ROLLBACK}\n    port: ok_hosts\n  to:\n    node: ${STOPPED}`,
+  `    node: ${ROLLBACK}\n    port: ok_hosts\n  to:\n    node: ${DONE}`,
+);
 const FILE = 'flows/hello.flow.yaml';
+const BACK_FILE = 'flows/back.flow.yaml';
 const GATED = 'flows/approval.flow.yaml';
 const root = mkdtempSync(join(tmpdir(), 'afs-outcomes-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -182,7 +194,8 @@ describe('one line per host (AFS-213)', () => {
     sync = new ProjectSync(db(), git, log);
     queue = new RunQueue(db(), database.kind, key, { maxRuns: 50, perProject: 50 });
     source = testRepo({
-      [FILE]: FLOW,
+      [FILE]: LABELLED,
+      [BACK_FILE]: BACK_TO_DONE,
       [GATED]: readFileSync(join(__dirname, '../fixtures/approval.flow.yaml'), 'utf8'),
       'inventory/hosts.yaml': 'all:\n  hosts:\n    fw-01: {}\n',
     });
@@ -226,34 +239,123 @@ describe('one line per host (AFS-213)', () => {
     source?.remove();
   });
 
-  it('says each host in plain words, a rollback that went to a Failed end as put back', async () => {
+  it('says each host in plain words and counts each once by where it ended (AFS-407)', async () => {
     const run = await ended(VIEW);
     const r = await get(`/api/v1/runs/${run.id}/hosts`);
     expect(r.status).toBe(200);
     const body = (await r.json()) as {
-      hosts: { name: string; outcome: string; putBack: boolean; ok: boolean; error?: string }[];
+      hosts: {
+        name: string;
+        outcome: string;
+        ok: boolean;
+        error?: string;
+        end?: { key: string; label: string; failed: boolean };
+        rolledBack?: true;
+        recovery?: string;
+      }[];
+      counts: { key: string; label: string; count: number; failed?: true }[];
       total: number;
     };
     expect(body.total).toBe(5);
+    // Five hosts, five counted: the rolled-back host once, not also at the Failed end it reached.
+    expect(body.counts).toEqual([
+      { key: 'end:done', label: 'upgraded', count: 2 },
+      { key: 'end:stopped', label: 'Stopped', count: 1, failed: true },
+      { key: 'rolled back', label: 'rolled back', count: 1 },
+      { key: 'unreachable', label: 'unreachable', count: 1 },
+    ]);
     const by = new Map(body.hosts.map((h) => [h.name, h]));
     expect(by.get('sw-edge-01')?.outcome).toBe('changed');
     expect(by.get('sw-edge-02')?.outcome).toBe('not changed');
     expect(by.get('fw-01')?.outcome).toBe('unreachable');
     expect(by.get('fw-01')?.error).toBe('Connection refused on 192.0.2.30:22');
+    expect(by.get('sw-edge-01')?.end).toMatchObject({ key: 'done', label: 'upgraded' });
     const back = by.get('sw-edge-04');
-    expect(back).toMatchObject({ outcome: 'failed', putBack: true, ok: false });
+    // Nothing checked the device after the rollback: not verified, and the failure stays.
+    expect(back).toMatchObject({
+      outcome: 'failed',
+      ok: false,
+      rolledBack: true,
+      recovery: 'not verified',
+      end: { key: 'stopped', failed: true },
+    });
     expect(back?.error).not.toContain('S3CR3T-VALUE');
     expect(outcomeWords(back as never)).toBe(
-      'sw-edge-04: failed at Read a few facts, put back as it was',
+      'sw-edge-04: failed at Read a few facts, rollback ran · recovery not verified',
     );
-    expect(by.get('sw-edge-05')).toMatchObject({ outcome: 'failed', putBack: false });
+    expect(JSON.stringify(body)).not.toMatch(/put ?back/i);
+    expect(by.get('sw-edge-05')).toMatchObject({ outcome: 'failed', end: { key: 'stopped' } });
+    expect(by.get('sw-edge-05')?.rolledBack).toBeUndefined();
 
-    // The run page's line counts it with the failed hosts, and names it apart.
+    // The run page's header says the same counts, adding up to the total.
     const offer = (await (await get(`/api/v1/runs/${run.id}/relaunch`)).json()) as {
       line: string;
     };
-    expect(offer.line).toMatch(/did not go well/);
-    expect(offer.line).toMatch(/\. 1 was put back as it was$/);
+    expect(offer.line).toBe('5 hosts: 2 upgraded · 1 Stopped · 1 rolled back · 1 unreachable');
+    // They are kept with the run, for the lists and notifications.
+    const kept = (await (await get(`/api/v1/runs/${run.id}`)).json()) as {
+      counts?: { label: string; count: number }[];
+    };
+    expect(kept.counts?.map((c) => `${c.count} ${c.label}`)).toEqual([
+      '2 upgraded',
+      '1 Stopped',
+      '1 rolled back',
+      '1 unreachable',
+    ]);
+  });
+
+  it('counts a run when it ends, and keeps no count for a run it cannot count (AFS-407)', async () => {
+    const run = await ended(VIEW);
+    expect((await queue.get(run.id))?.counts).toBeUndefined();
+    await countEnded(
+      { git: new Git({ reposDir: join(root, 'repos'), allowLocal: true }), queue },
+      run.id,
+    );
+    expect((await queue.get(run.id))?.counts?.map((c) => c.count)).toEqual([2, 1, 1, 1]);
+    // No view: nothing to count, and the run says no counts rather than made-up ones.
+    const blind = await ended(undefined);
+    await countEnded(
+      { git: new Git({ reposDir: join(root, 'repos'), allowLocal: true }), queue },
+      blind.id,
+    );
+    expect((await queue.get(blind.id))?.counts).toBeUndefined();
+  });
+
+  it('takes a host a rollback ran for into a run again of those that did not go well, also when the rollback led to a good end (AFS-407)', async () => {
+    const view = {
+      ...VIEW,
+      state: 'done',
+      rc: 0,
+      summary: {
+        ...VIEW.summary,
+        hosts: ['sw-edge-01', 'sw-edge-04'],
+        nodes: {
+          [PING]: { ok_hosts: ['sw-edge-01', 'sw-edge-04'] },
+          [FACTS]: { ok_hosts: ['sw-edge-01'], failed_hosts: ['sw-edge-04'] },
+          [ROLLBACK]: { ok_hosts: ['sw-edge-04'] },
+          [HELLO]: { ok_hosts: ['sw-edge-01'] },
+          [DONE]: { in: ['sw-edge-01', 'sw-edge-04'] },
+        },
+        outcome: {},
+        unreachable: [],
+        changed: { [HELLO]: ['sw-edge-01'] },
+        problems: { [FACTS]: VIEW.summary.problems[FACTS] },
+      },
+    };
+    const run = await ended(view, 'succeeded', {
+      file: BACK_FILE,
+      key: 'hello',
+      name: 'Hello, Ansible',
+      version: 1,
+    });
+    const offer = (await (await get(`/api/v1/runs/${run.id}/relaunch`)).json()) as {
+      line: string;
+      sets: { notOk: string[]; handled: { host: string }[] };
+    };
+    // It reached Done, but the change did not land: rolled back, not upgraded, and retried.
+    expect(offer.line).toBe('2 hosts: 1 upgraded · 1 rolled back');
+    expect(offer.sets.notOk).toEqual(['sw-edge-04']);
+    expect(offer.sets.handled).toEqual([]);
   });
 
   it('says a host its approval did not let on was not approved, as the header does (AFS-305)', async () => {
@@ -402,14 +504,7 @@ describe('one line per host (AFS-213)', () => {
     expect(r.status).toBe(404);
   });
 
-  it('words the put-back count and takes exit codes out of an action reason', () => {
-    expect(putBackWords([])).toBeUndefined();
-    expect(
-      putBackWords([
-        { name: 'a', outcome: 'failed', ok: true, putBack: true },
-        { name: 'b', outcome: 'failed', ok: false, putBack: true },
-      ]),
-    ).toBe('2 were put back as they were');
+  it('takes exit codes out of an action reason', () => {
     expect(
       withoutCodes(
         '1 of 4 hosts failed at Pre-checks (Ansible ended with code 2: one or more hosts failed)',

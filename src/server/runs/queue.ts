@@ -120,6 +120,11 @@ export interface Run {
   error?: string;
   /** AFS-105: the hosts it ran on and those that failed, once it went. */
   hosts?: { total: number; failed: number };
+  /**
+   * AFS-407: its hosts counted once each by where they ended, once it ended and they were counted
+   * (`OutcomeCount` of runs/outcomes).
+   */
+  counts?: { key: string; label: string; count: number; failed?: true }[];
   /** AFS-26: a dev run: a check run of someone's unpushed work. */
   dev?: true;
   /** AFS-403: the dev run is of a flow's draft, checked in the pages before it was saved. */
@@ -902,6 +907,7 @@ export class RunQueue {
       ...(row.host_count !== null
         ? { hosts: { total: row.host_count, failed: row.failed_count ?? 0 } }
         : {}),
+      ...(row.outcome_counts_json ? { counts: JSON.parse(row.outcome_counts_json) } : {}),
       ...(row.dev_bundle ? { dev: true } : {}),
       ...(row.dev_bundle?.startsWith(DRAFT_PREFIX) ? { draft: true } : {}),
       ...(row.schedule_id ? { schedule: row.schedule_id } : {}),
@@ -1020,6 +1026,7 @@ export class RunQueue {
         view_json: null,
         host_count: null,
         failed_count: null,
+        outcome_counts_json: null,
         run_dir: null,
         segments_json: null,
         dev_bundle: launch.dev ?? null,
@@ -1097,6 +1104,7 @@ export class RunQueue {
         view_json: null,
         host_count: null,
         failed_count: null,
+        outcome_counts_json: null,
         run_dir: null,
         segments_json: null,
         dev_bundle: null,
@@ -1133,6 +1141,15 @@ export class RunQueue {
   }
 
   /** How a run went, as the designer shows it; undefined until it ended (or when it never ran). */
+  /** AFS-407: keeps a run's hosts counted by where they ended. */
+  async setCounts(id: string, counts: NonNullable<Run['counts']>): Promise<void> {
+    await this.db
+      .updateTable('run')
+      .set({ outcome_counts_json: JSON.stringify(counts) })
+      .where('id', '=', id)
+      .execute();
+  }
+
   async view(id: string): Promise<unknown | undefined> {
     const row = await this.db
       .selectFrom('run')
@@ -1747,7 +1764,9 @@ export class RunQueue {
         .updateTable('run')
         .set({
           late_report_json: JSON.stringify(next),
-          ...(view !== undefined ? { view_json: JSON.stringify(view), ...hostCounts(view) } : {}),
+          ...(view !== undefined
+            ? { view_json: JSON.stringify(view), ...hostCounts(view), outcome_counts_json: null }
+            : {}),
           // Its report is all in: nothing more is taken with that token.
           lease_token: null,
         })
@@ -2004,7 +2023,12 @@ export class RunQueue {
   async saveView(id: string, view: unknown, now = new Date()): Promise<void> {
     await this.db
       .updateTable('run')
-      .set({ view_json: JSON.stringify(view), ...hostCounts(view), updated_at: iso(now) })
+      .set({
+        view_json: JSON.stringify(view),
+        ...hostCounts(view),
+        outcome_counts_json: null,
+        updated_at: iso(now),
+      })
       .where('id', '=', id)
       .execute();
   }
@@ -2111,6 +2135,7 @@ export class RunQueue {
         view_json: null,
         host_count: null,
         failed_count: null,
+        outcome_counts_json: null,
         run_dir: null,
         segments_json: null,
         step_json: step,
@@ -2148,7 +2173,9 @@ export class RunQueue {
         .updateTable('run')
         .set({
           state,
-          ...(view !== undefined ? { view_json: JSON.stringify(view), ...hostCounts(view) } : {}),
+          ...(view !== undefined
+            ? { view_json: JSON.stringify(view), ...hostCounts(view), outcome_counts_json: null }
+            : {}),
           ended_at: iso(now),
           started_at: row.started_at ?? iso(now),
           error: state === 'succeeded' ? null : (why?.slice(0, 2000) ?? null),

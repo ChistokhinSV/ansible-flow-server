@@ -1134,17 +1134,27 @@ for (const width of [390, 1024, 1440] as const)
     expect(found, `the Save to Library dialog at ${width}px`).toEqual([]);
   });
 
-// AFS-213 (ADR-0040 §5): one plain line per host in the run's Details, a put-back host with a long
-// error among them, and what comes after a check run that went well. The lines are answered here,
-// so the page does not depend on a real engine's run.
+// AFS-213 (ADR-0040 §5): one plain line per host in the run's Details, a rolled-back host with a
+// long error among them (AFS-407: its recovery said beside it, the hosts counted over the lines),
+// and what comes after a check run that went well. The lines are answered here, so the page does
+// not depend on a real engine's run.
+const DONE_END = {
+  key: 'done',
+  title: 'Done',
+  label: 'configuration pushed and verified',
+  failed: false,
+};
+const FAILED_END = { key: 'failed', title: 'Failed', label: 'Failed', failed: true };
 const OUTCOMES = [
-  { name: 'sw-edge-01', outcome: 'changed', ok: true, putBack: false },
-  { name: 'sw-edge-02', outcome: 'not changed', ok: true, putBack: false },
+  { name: 'sw-edge-01', outcome: 'changed', ok: true, end: DONE_END },
+  { name: 'sw-edge-02', outcome: 'not changed', ok: true, end: DONE_END },
   {
     name: `${LONG_NAME}-04`,
     outcome: 'failed',
     ok: false,
-    putBack: true,
+    rolledBack: true,
+    recovery: 'not verified',
+    end: FAILED_END,
     step: { key: 'apply', title: 'Apply config' },
     error: `VLAN 120 is used by port-channel 4 on ${LONG_NAME}: remove it there first`,
   },
@@ -1152,7 +1162,7 @@ const OUTCOMES = [
     name: 'sw-edge-05',
     outcome: 'failed',
     ok: false,
-    putBack: false,
+    end: FAILED_END,
     step: { key: 'apply', title: 'Apply config' },
     error: 'Timeout waiting for the prompt',
   },
@@ -1160,10 +1170,16 @@ const OUTCOMES = [
     name: 'fw-01',
     outcome: 'unreachable',
     ok: false,
-    putBack: false,
     error: 'Connection refused on 192.0.2.30:22',
   },
-  { name: 'fw-02', outcome: 'not reached', ok: false, putBack: false },
+  { name: 'fw-02', outcome: 'not reached', ok: false },
+];
+const COUNTS = [
+  { key: 'end:done', label: 'configuration pushed and verified', count: 2 },
+  { key: 'end:failed', label: 'Failed', count: 1, failed: true },
+  { key: 'rolled back', label: 'rolled back', count: 1 },
+  { key: 'unreachable', label: 'unreachable', count: 1 },
+  { key: 'not reached', label: 'not reached', count: 1 },
 ];
 for (const [width, height] of SIZES)
   test(`a run's host lines at ${width}px${height === 720 ? ` x ${height}` : ''}`, async ({
@@ -1171,14 +1187,15 @@ for (const [width, height] of SIZES)
   }) => {
     await page.setViewportSize({ width, height });
     await page.route('**/api/v1/runs/*/hosts', (route) =>
-      route.fulfill({ json: { hosts: OUTCOMES, total: OUTCOMES.length, page: 1 } }),
+      route.fulfill({ json: { hosts: OUTCOMES, counts: COUNTS, total: OUTCOMES.length, page: 1 } }),
     );
     await page.goto(stack.base + (stack.pages?.checkRun ?? '/runs'));
     await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
     const lines = page.locator('[data-host-outcomes]');
     await expect(lines).toBeAttached({ timeout: 45_000 });
     await expect(page.locator('[data-after-check]')).toBeAttached();
-    await expect(lines.locator('[data-put-back]')).toHaveCount(1);
+    await expect(lines.locator('[data-recovery]')).toHaveCount(1);
+    await expect(lines.locator('[data-run-counts]')).toHaveCount(1);
     await page.waitForTimeout(600);
     if (shots) {
       mkdirSync(shots, { recursive: true });
@@ -1199,7 +1216,7 @@ for (const [width, height] of SIZES)
       } catch {}
     });
     await page.route('**/api/v1/runs/*/hosts', (route) =>
-      route.fulfill({ json: { hosts: OUTCOMES, total: OUTCOMES.length, page: 1 } }),
+      route.fulfill({ json: { hosts: OUTCOMES, counts: COUNTS, total: OUTCOMES.length, page: 1 } }),
     );
     await page.goto(stack.base + (stack.pages?.checkRun ?? '/runs'));
     await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });

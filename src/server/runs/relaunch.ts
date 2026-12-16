@@ -41,7 +41,7 @@ import {
   type RelaunchOffer,
   type ViewOfHosts,
 } from './hostSets';
-import { putBackWords, runOutcomes } from './outcomes';
+import { countsText, runResults } from './outcomes';
 import { pointsOnSteps } from './pointSteps';
 import {
   ACTIVE,
@@ -187,16 +187,33 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
   };
   const nodesAt = async (run: Run, commit = run.commit): Promise<Node[] | undefined> =>
     (await docAt(run, commit))?.nodes;
-  /** How a run's hosts went, by its flow at its own commit (its ends and the wires into them). */
+  /**
+   * How a run's hosts went, by its flow at its own commit (its ends and the wires into them).
+   * AFS-407: a host a rollback ran for did not go well, whatever end it reached and whatever its
+   * recovery: the change did not land, so a run again of the hosts that did not go well takes it.
+   */
   const setsOf = async (run: Run, view: ViewOfHosts | undefined, fallback?: Node[]) => {
     const flow = await docAt(run);
-    return hostSets(
+    const sets = hostSets(
       view,
       flow?.nodes ?? fallback ?? [],
       // AFS-349: a lost run stopped short as a stopped one did.
       run.state === 'cancelled' || run.state === 'lost',
       flow?.edges ?? [],
     );
+    const results = view?.summary
+      ? await runResults(deps, run, view).catch(() => undefined)
+      : undefined;
+    const back = new Set(results?.lines.filter((l) => l.rolledBack).map((l) => l.name));
+    const late = sets.handled.filter((h) => back.has(h.host));
+    const withBack = late.length
+      ? {
+          ...sets,
+          handled: sets.handled.filter((h) => !back.has(h.host)),
+          notOk: [...sets.notOk, ...late.map((h) => h.host)],
+        }
+      : sets;
+    return { sets: withBack, counts: results?.counts };
   };
 
   app.get<{ Params: { id: string } }>(
@@ -212,16 +229,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         ? undefined
         : ((await queue.view(run.id)) as ViewOfHosts | undefined);
       // AFS-247: a run stopped before its first step has its waiting hosts in its step state.
-      const sets =
+      const got =
         view?.summary?.hosts?.length || view?.step?.stopped?.hosts?.length
           ? await setsOf(run, view, nodes)
           : undefined;
-      // AFS-213: and the hosts a rollback put back as they were, also when the run still failed.
-      const back = sets
-        ? putBackWords(await runOutcomes({ git: deps.git, queue }, run, view))
-        : undefined;
-      const said = sets && outcomeLine(sets);
-      const line = said && back ? `${said}. ${back}` : (said ?? back);
+      const sets = got?.sets;
+      // AFS-407: the hosts counted by where they ended, adding up to the total; the sets' line
+      // where they cannot be counted (the flow cannot be read).
+      const line = countsText(got?.counts) ?? (sets && outcomeLine(sets));
       const offer: RelaunchOffer = {
         ...(sets ? { sets } : {}),
         ...(line ? { line } : {}),
@@ -452,7 +467,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       relaunchOf = { id: old.id, number: old.number, hosts: 'not-finished', count: names.length };
     } else if (choice !== 'all') {
       const view = (await queue.view(id)) as ViewOfHosts | undefined;
-      const sets = await setsOf(old, view, nodes);
+      const { sets } = await setsOf(old, view, nodes);
       // AFS-256: the hosts the run reached, as the sets count them (never one with no name).
       const hosts = [
         ...new Set(

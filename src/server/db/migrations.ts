@@ -9,6 +9,14 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-407: a run's hosts counted by where they ended ([{key, label, count, failed?}], as JSON),
+  // kept when it ends so lists and notifications say them without reading its flow. Null until
+  // then, and again when its view changes: the next read counts it.
+  '0055_run_outcome_counts': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('run').addColumn('outcome_counts_json', 'text').execute();
+    },
+  },
   // AFS-408: the audit log's codes follow the words: launch configurations and actions are
   // operations and published operations. Entries already written are renamed with them, so one
   // filter finds old and new. What an entry keeps in its detail is left as it was written.

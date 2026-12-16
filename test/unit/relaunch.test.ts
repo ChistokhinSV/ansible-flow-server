@@ -215,9 +215,9 @@ describe('run again', () => {
         headers: { authorization: `Bearer ${tokens.omar}` },
       })
     ).json()) as { line: string; sets: { notOk: string[]; failed: { title: string }[] } };
-    expect(offer.line).toBe(
-      '2 of 4 hosts did not go well: 1 failed at Check the host answers, 1 unreachable',
-    );
+    // AFS-407: the hosts counted once each by where they ended; the two that went well reached
+    // no end this run records, so where they ended is unknown, not guessed.
+    expect(offer.line).toBe('4 hosts: 1 Stopped · 1 unreachable · 2 unknown');
     expect(offer.sets.notOk).toEqual(['fw-a', 'fw-b']);
     expect(offer.sets.failed[0]?.title).toBe('Check the host answers');
   });
@@ -250,7 +250,7 @@ describe('run again', () => {
     };
     const good = await ended(well, {}, 'succeeded');
     const offer = await offerOf(good.id);
-    expect(offer.line).toBe('All 2 hosts went well');
+    expect(offer.line).toBe('2 hosts: 2 Done');
     expect(offer.sets?.notOk).toEqual([]);
     expect((await post(good.id, { hosts: 'not-ok' })).status).toBe(422);
     // Stopped at a pause after Read a few facts: fw-c had reached Done, fw-a had not.
@@ -271,9 +271,8 @@ describe('run again', () => {
     };
     const halfway = await offerOf((await ended(part, {}, 'cancelled')).id);
     expect(halfway.sets?.notOk).toEqual(['fw-a']);
-    expect(halfway.line).toBe(
-      '1 of 2 hosts did not go well: 1 stopped before the end (before Read a few facts)',
-    );
+    // AFS-407: counted by where they ended; where the stopped one stopped is said in its line.
+    expect(halfway.line).toBe('2 hosts: 1 Done · 1 stopped');
     // Stopped at the pause before the first step: no host in the summary, all waiting there.
     const first = await ended(
       {
@@ -285,9 +284,8 @@ describe('run again', () => {
       'cancelled',
     );
     const before = await offerOf(first.id);
-    expect(before.line).toBe(
-      'None of the 4 hosts went well: 4 stopped before the end (before Check the host answers)',
-    );
+    // AFS-407: as their lines say it: no step reached them.
+    expect(before.line).toBe('4 hosts: 4 not reached');
     const only = await post(first.id, { hosts: 'not-ok' });
     expect(only.status).toBe(201);
     expect(((await only.json()) as { relaunchOf: unknown }).relaunchOf).toMatchObject({

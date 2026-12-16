@@ -74,8 +74,10 @@ becomes a chip with **×** to take it out, and a counter says how many it takes 
 
 Progress updates live in plain words (`/operations/runs/<run>`): current step count, approval status,
 and clear error guidance naming the published operation's owner if a step fails, without Ansible's exit codes.
-Once the run ended, it leads with one line per host ("sw-edge-04: failed at Apply config, put back
-as it was", see [How each host went](runs.md#how-each-host-went)), and the steps fold under
+Once the run ended, it leads with where the hosts ended ("5 hosts: 2 upgraded · 1 rolled back · 2
+skipped", see [Where the hosts ended](runs.md#where-the-hosts-ended)) and one line per host
+("sw-edge-04: failed at Apply config, rollback ran · recovery not verified", see
+[How each host went](runs.md#how-each-host-went)), and the steps fold under
 **Details**. Users with `ro` on the flow also get **The full run page**.
 
 ## Links from NetBox and Zabbix

@@ -34,7 +34,7 @@ import { type PrepareDeps, prepareLaunch, refusedStatus, withoutSecrets } from '
 import { getProject, getWorkspace } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
-import { runOutcomes } from '../runs/outcomes';
+import { runResults } from '../runs/outcomes';
 import { ACTIVE, type Run, type RunQueue, type RunState } from '../runs/queue';
 import { inventoryOf as formInventory, hostsAnswer, problemsOf } from './form';
 import { flowSteps, progressOf, runLine } from './progress';
@@ -885,12 +885,15 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         ...(got.runs && action?.enabled ? { again: againAddress(action, run) } : {}),
       });
       // AFS-213: who runs an action reads how each host went, as the run page says it.
-      const lines = await runOutcomes({ git: deps.git, queue }, run, view).catch(() => undefined);
+      const results = await runResults({ git: deps.git, queue }, run, view).catch(() => undefined);
+      const lines = results?.lines;
       return lines?.length
         ? {
             ...said,
             hosts: lines.slice(0, 200),
             ...(lines.length > 200 ? { hostsMore: lines.length - 200 } : {}),
+            // AFS-407: and where they all ended, counted once each.
+            ...(results ? { counts: results.counts } : {}),
           }
         : said;
     };

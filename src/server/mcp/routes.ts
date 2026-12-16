@@ -25,7 +25,13 @@ import { serverMeta } from '../meta';
 import { ProjectFlows } from '../projects/flows';
 import type { Git } from '../projects/git';
 import { type RunCursor, runCursor } from '../runs/cursor';
-import { type HostOutcomeLine, outcomeWords } from '../runs/outcomes';
+import {
+  countsText,
+  type HostOutcomeLine,
+  type OutcomeCount,
+  outcomeWords,
+} from '../runs/outcomes';
+import { ACTIVE, type RunState } from '../runs/queue';
 import { summaryPlain } from '../runs/summaries';
 import { type RunTarget, targetsWords } from '../runs/targets';
 import { READ_TOOLS, ServerFlowIO } from './flowIO';
@@ -181,7 +187,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_status',
     title: 'Run status',
     description:
-      "How a run stands: its state, why a queued run waits and where it may go (waits), the worker it ran on, whether that worker is out of contact or the run was lost with it and how far each host got then (contact), why it failed, its approvals, how each host went once it ended (changed, not changed, failed at a step and put back as it was, unreachable, not reached, with the first error), hosts per step, and what it gave back (the flow's outputs, per host)",
+      'How a run stands: its state, why a queued run waits and where it may go (waits), the worker it ran on, whether that worker is out of contact or the run was lost with it and how far each host got then (contact), why it failed, its approvals, once it ended its hosts counted once each by where they ended (results: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped", by the end\'s result label) and how each host went (changed, not changed, failed at a step, unreachable, not reached, the end it reached, after a rollback whether its recovery was verified, failed or not verified, with the first error), hosts per step, and what it gave back (the flow\'s outputs, per host)',
     readOnly: true,
     inputSchema: object({ run: str('The run id') }, ['run']),
   },
@@ -716,8 +722,16 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         const view = await get(`/api/v1/runs/${id}/view`);
         // AFS-213: how each host went, in the run page's words.
         const hosts = await get(`/api/v1/runs/${id}/hosts`);
-        const lines =
-          hosts.status === 200 ? (hosts.json as { hosts: HostOutcomeLine[] }).hosts : [];
+        const got =
+          hosts.status === 200
+            ? (hosts.json as { hosts: HostOutcomeLine[]; counts?: OutcomeCount[] })
+            : undefined;
+        const lines = got?.hosts ?? [];
+        // AFS-407: the hosts counted by where they ended, in words; "unknown" for a run that ended
+        // without them (it never reached a host, or its flow cannot be read).
+        const state = (r.json as { state?: RunState }).state;
+        const results =
+          state && !ACTIVE.includes(state) ? (countsText(got?.counts) ?? 'unknown') : undefined;
         const summary = (
           view.json as
             | {
@@ -753,6 +767,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           ...(runJson.ranOn ? { worker: runJson.ranOn.name } : {}),
           // AFS-332 (ADR-0041 §3): out of contact or lost with its worker, in words.
           ...contactWords(runJson),
+          ...(results ? { results } : {}),
           approvals:
             approvals.status === 200
               ? (approvals.json as Record<string, unknown>[]).map((g) => ({
@@ -771,7 +786,9 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                   said: outcomeWords(l),
                   outcome: l.outcome,
                   ...(l.step ? { step: l.step.key } : {}),
-                  putBack: l.putBack,
+                  // AFS-407: the end it reached and what a rollback left known of it.
+                  ...(l.end ? { end: l.end.label } : {}),
+                  ...(l.recovery ? { recovery: l.recovery } : {}),
                   ...(l.error ? { error: l.error } : {}),
                 })),
               }
