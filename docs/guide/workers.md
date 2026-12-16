@@ -35,7 +35,7 @@ Operations name the workers and tags their runs go to (see
 
 ## The Workers pages
 
-**Govern › Workers** (administrators) lists every worker, the built-in `server` first:
+**Administration › Workers** (administrators) lists every worker, the built-in `server` first:
 
 | Worker     | State                                                              | Tags     | Workspaces | Jobs   | Version | Last seen |
 | ---------- | ------------------------------------------------------------------ | -------- | ---------- | ------ | ------- | --------- |

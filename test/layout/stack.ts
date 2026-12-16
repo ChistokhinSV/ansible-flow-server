@@ -618,6 +618,8 @@ scenarios:
   const actionRun = await call('POST', `/operations/published/${edgeConfig.id}/run`, {
     inputs: { devices: 'sw-edge-01', site: 'Berlin' },
   });
+  // AFS-409: starred and run, the edge operation is under Favourites and Recent on Operations.
+  await call('PUT', `/operations/published/${edgeConfig.id}/favourite`);
   return {
     home: '/',
     workspace: '/w/network',

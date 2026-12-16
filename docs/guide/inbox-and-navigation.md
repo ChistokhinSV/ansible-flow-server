@@ -6,29 +6,34 @@
 
 ## Side menu
 
-Once signed in, the side menu organizes everything into three groups plus your account menu (fold it
+Once signed in, the side menu organizes everything into groups plus your account menu (fold it
 to a compact icon rail with **«** at the bottom, which hands the keyboard's focus to **»** that
-unfolds it; on phones it collapses into **Menu**):
+unfolds it; on phones it collapses into **Menu**). The menu follows your rights only: a group you
+have nothing in is not shown.
 
 - **Work** (spans _every_ workspace you can see):
-  - **Inbox** (`/`): your daily triage home, badged with how many items need you and you have not
-    marked read.
+  - **Inbox** (`/`, or `/inbox` when Operations is your home): your daily triage, badged with how
+    many items need you and you have not marked read.
   - **Runs** (`/runs`): all runs across workspaces, filterable by workspace, state, project, launch
     operation and **Mine**.
   - **Approvals** (`/approvals`): gates waiting for a decision, badged with your pending count.
-  - **Operations** (`/operations`): [published operations](actions.md) you can run (people who
-    may only run published operations see **Operations** as their entire menu).
-- **Build** (scoped to the **workspace switcher** at the top of the group): **Projects**,
-  **Library** (shared subflows across all readable workspaces), **Environments** and
-  **Credentials**. The switcher shows the workspace of the page you are on (a run's page and a
+  - **Operations** (`/operations`): the [catalog of published operations](actions.md#the-operations-page)
+    you can run (people who may only run published operations see **Operations** as their entire
+    menu).
+- **Build** (for people who may edit something: `rw` on a workspace or a flow, Manage, or
+  administrators; scoped to the **workspace switcher** at the top of the group): **Projects** and
+  **Library** (shared subflows across all readable workspaces). The switcher shows the workspace of the page you are on (a run's page and a
   published operation's settings count as their workspace's), else the one you picked last. Switching workspaces
   keeps you on the same tab in the newly selected workspace. With one workspace and no right to add
   another, its name is a heading and there is nothing to switch.
+- **Administration** (what keeps the server and a workspace running): **Environments** and
+  **Credentials** of the switcher's workspace (administrators and that workspace's managers), and
+  **Workers** (the server's own worker and the remote ones, see [Workers](workers.md)) and
+  **Secret providers** (administrators).
 - **Govern** (administrators): **Access** (for the selected workspace), **Audit log**, **People**
-  (users, service accounts and groups), **Workers** (the server's own worker and the remote ones,
-  see [Workers](workers.md)) and **Settings** (the server's settings, after a live overview
-  linking Sign-in, Secret providers, Server certificate, Notifications, Event streaming and
-  Default image).
+  (users, service accounts and groups) and **Settings** (the server's settings, after a live
+  overview linking Sign-in, Secret providers, Server certificate, Notifications, Event streaming
+  and Default image).
 - **The dot**: **Inbox** gets a small dot when an approval waits for you or a run of yours is paused,
   and **Approvals** when an approval waits for you. Failed runs, drafts and the certificate notice
   are counted but get no dot: they wait for no one. The dot ripples three times when something new
@@ -36,9 +41,18 @@ unfolds it; on phones it collapses into **Menu**):
   while it waits; with reduced motion it never ripples. In the folded menu it sits on the icon; on a
   phone it is on the **Menu** button as well. Screen readers do not read the dot: the link says
   "Approvals, 1 waiting for you", and ", new" while it ripples.
-- **Account menu** (your name at the bottom): **Profile**, **Access tokens**, **Theme** (dark,
+- **Account menu** (your name at the bottom): **Profile**, **Access tokens**, **Home** (where
+  you can reach both: **Home: Inbox** or **Home: Operations**), **Theme** (dark,
   light, or follow device — the flow canvas adopts the page's palette automatically), **Help** and
   **Sign out**.
+
+## Your home page
+
+The address `/` opens your home: **Inbox** or **Operations**. Pick it in the account menu; the server
+keeps the choice for you, on every device, and a new grant does not change it. Until you pick, it is
+**Operations** if you can run a published operation and edit nothing, and **Inbox** otherwise (an
+approver with nothing to run lands on Inbox). Only homes you can reach are offered: someone who may
+only run published operations always lands on Operations.
 
 ## Home inbox
 

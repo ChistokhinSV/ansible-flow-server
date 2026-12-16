@@ -28,6 +28,7 @@ import { approveHolders, decidersOf, gatesOf } from '../approvals/gates';
 import { changedKeys } from '../audit/changes';
 import { administrator, inSession, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
+import { preferencesOf } from '../auth/preferences';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
 import { type PrepareDeps, prepareLaunch, refusedStatus, withoutSecrets } from '../launch/prepare';
@@ -201,6 +202,18 @@ function againAddress(action: Action, run: Run): string {
   return `/operations/${action.id}${q ? `?${q}` : ''}`;
 }
 
+/** AFS-409: the flow has an approval step, at any level. */
+function hasApproval(
+  nodes: readonly { type?: string; subflow?: { nodes?: unknown[] } }[],
+): boolean {
+  return nodes.some(
+    (n) =>
+      n.type === 'approval' ||
+      (!!n.subflow?.nodes &&
+        hasApproval(n.subflow.nodes as { type?: string; subflow?: { nodes?: unknown[] } }[])),
+  );
+}
+
 export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
   const { db } = deps;
   const configs = new LaunchConfigs(db, deps.git);
@@ -321,15 +334,37 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       if (run?.operation && !last.has(run.operation.id)) last.set(run.operation.id, run);
       if (last.size === mine.length) break;
     }
+    // AFS-409: starred ones, and whether a real run of each waits at an approval (its flow at
+    // the commit it runs, read once per flow and commit).
+    const starred = new Set((await preferencesOf(db, user.id)).favourites);
+    const gated = new Map<string, Promise<boolean>>();
+    const asksApproval = (place: (typeof mine)[number]['place']) => {
+      if (!place.commit) return Promise.resolve(false);
+      const at = `${place.project}\0${place.commit}\0${place.file}`;
+      let found = gated.get(at);
+      if (!found) {
+        found = flowAt(deps.git, place.project, place.commit, place.file)
+          .then((f) => ('doc' in f && f.doc ? hasApproval(f.doc.nodes) : false))
+          .catch(() => false);
+        gated.set(at, found);
+      }
+      return found;
+    };
     const cards: ActionCard[] = [];
     for (const a of mine) {
       const run = last.get(a.id);
+      // A check run passes its approvals by itself: only a real one asks.
+      const approval = a.mode === 'real' && (await asksApproval(a.place));
       cards.push({
         id: a.id,
         title: a.title,
         summary: a.summary,
         mode: a.mode,
         workspace: { key: a.place.workspaceKey, name: a.place.workspaceName },
+        project: { key: a.place.projectKey, name: a.place.projectName ?? a.place.projectKey },
+        ...(a.place.inventory ? { inventory: a.place.inventory } : {}),
+        ...(approval ? { approval: true as const } : {}),
+        ...(starred.has(a.id) ? { favourite: true as const } : {}),
         ...(run ? { lastRun: runLine(run) } : {}),
         // AFS-260: a switched-off action stays on its runner's page, said to be off.
         ...(a.enabled

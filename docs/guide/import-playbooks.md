@@ -143,7 +143,7 @@ is used only to read AWX and never leaves the server.
 You can also start one empty flow from one AWX or Ansible Automation Platform job or workflow
 template:
 
-1. **Add an AWX credential**: an administrator opens **Build › Credentials › Add credential**, picks
+1. **Add an AWX credential**: an administrator opens **Administration › Credentials › Add credential**, picks
    kind **AWX token**, enters the controller URL (`https://awx.example.com`) and a read-scope user
    token (**Users › Tokens** in AWX). This token is used only for importing and is never passed to
    runs.

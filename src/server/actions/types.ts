@@ -151,6 +151,14 @@ export interface ActionCard {
   summary: string;
   mode: ActionMode;
   workspace: { key: string; name: string };
+  /** AFS-409: its project, for the catalog's groups and to tell same-named ones apart. */
+  project: { key: string; name: string };
+  /** AFS-409: its inventory, as the operation names it (tells same-named ones apart). */
+  inventory?: string;
+  /** AFS-409: a real run of it waits at an approval (its flow has one). */
+  approval?: true;
+  /** AFS-409: I starred it. */
+  favourite?: true;
   /** The newest run of it that I started. */
   lastRun?: ActionRunLine;
   /** AFS-260: it is switched off: the words, with whom to ask. */

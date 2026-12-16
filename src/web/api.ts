@@ -336,6 +336,14 @@ export interface ScenarioMark {
 }
 
 /** What the person asking may do in a project (GET /projects/:id/access). */
+/** AFS-409: the page one lands on. */
+export type Home = 'inbox' | 'operations';
+/** AFS-409: one's own choices, kept on the server. */
+export interface Preferences {
+  home?: Home;
+  favourites: string[];
+}
+
 export interface ProjectAccess {
   admin: boolean;
   workspace: Level | null;
@@ -1087,6 +1095,14 @@ export const api = {
     call<WhoCan[]>('GET', `/workspaces/${encodeURIComponent(workspace)}/access`),
   /** AFS-152: one's own access, workspace by workspace, and who gives access. */
   myAccess: () => call<MyAccess>('GET', '/session/access'),
+  /** AFS-409: one's home page and starred operations. */
+  preferences: () => call<Preferences>('GET', '/session/preferences'),
+  setHome: (home: Home | null) => call<Preferences>('PATCH', '/session/preferences', { home }),
+  star: (id: string, on: boolean) =>
+    call<Preferences>(
+      on ? 'PUT' : 'DELETE',
+      `/operations/published/${encodeURIComponent(id)}/favourite`,
+    ),
   /** What one person reaches, workspace by workspace (administrators). */
   userAccess: (id: string) => call<UserReach>('GET', `/users/${encodeURIComponent(id)}/access`),
   /** The grants that name a group, in every workspace (administrators). */

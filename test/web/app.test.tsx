@@ -319,12 +319,18 @@ describe('signed in', () => {
     const first = render(<App />);
     await screen.findAllByRole('link', { name: /Network team/ });
     expect(screen.getByRole('button', { name: 'Add workspace' })).toBeTruthy();
-    // AFS-87, AFS-274: the administration's pages are the menu's Govern group.
+    // AFS-87, AFS-274: who may do what is Govern; AFS-409: what keeps things running is
+    // Administration.
     expect(
       within(screen.getByRole('navigation', { name: 'Govern' }))
         .getAllByRole('link')
         .map((l) => l.textContent),
-    ).toEqual(['Access', 'Audit log', 'People', 'Workers', 'Settings']);
+    ).toEqual(['Access', 'Audit log', 'People', 'Settings']);
+    expect(
+      within(screen.getByRole('navigation', { name: 'Administration' }))
+        .getAllByRole('link')
+        .map((l) => l.textContent),
+    ).toEqual(['Environments', 'Credentials', 'Workers', 'Secret providers']);
     first.unmount();
 
     routes = signedInAs(omar);
@@ -1501,14 +1507,9 @@ describe('AFS-152: one own access, in words', () => {
       ),
     ).toBeTruthy();
     expect(screen.getByText('No run yet.')).toBeTruthy();
-    // AFS-274: Build says there is no workspace yet, and offers only Library; no Govern.
-    const build = screen.getByRole('navigation', { name: 'Build' });
-    expect(build.textContent).toContain('No workspace yet');
-    expect(
-      within(build)
-        .getAllByRole('link')
-        .map((l) => l.textContent),
-    ).toEqual(['Library']);
+    // AFS-409: nothing to edit, so no Build; nothing to manage, so no Administration or Govern.
+    expect(screen.queryByRole('navigation', { name: 'Build' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Administration' })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Govern' })).toBeNull();
   });
 });
@@ -1542,16 +1543,16 @@ describe('AFS-266: the app menu folded to an icon rail', () => {
       [...screen.getByRole('navigation', { name }).querySelectorAll('a, button')].map((e) =>
         e.getAttribute('aria-label'),
       );
-    // AFS-274: the same three groups as the menu unfolded.
+    // AFS-274, AFS-409: the same groups as the menu unfolded.
     expect(labels('Work')).toEqual(['Inbox', 'Runs', 'Approvals, 2 waiting for you']);
-    expect(labels('Build')).toEqual([
-      'Workspace: Network team, change',
-      'Projects',
-      'Library',
+    expect(labels('Build')).toEqual(['Workspace: Network team, change', 'Projects', 'Library']);
+    expect(labels('Administration')).toEqual([
       'Environments',
       'Credentials',
+      'Workers',
+      'Secret providers',
     ]);
-    expect(labels('Govern')).toEqual(['Access', 'Audit log', 'People', 'Workers', 'Settings']);
+    expect(labels('Govern')).toEqual(['Access', 'Audit log', 'People', 'Settings']);
     const icons = [...document.querySelectorAll<HTMLElement>('.side.rail .rail-item')];
     for (const i of icons) {
       expect(i.getAttribute('aria-label')).toBeTruthy();

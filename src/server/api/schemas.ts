@@ -1099,8 +1099,12 @@ export const SCHEMAS = {
       summary: str,
       mode,
       workspace: obj({ key: str, name: str }),
+      project: obj({ key: str, name: str }),
     },
     {
+      inventory: str,
+      approval: { const: true },
+      favourite: { const: true },
       lastRun: obj(
         { id: str, number: int, state: str, createdAt: time, words: str },
         { endedAt: time },
@@ -2035,6 +2039,12 @@ export const ANSWERS = {
     'This API as an OpenAPI 3.1 document',
   ),
   setupNeeded: obj({ needed: bool }, {}, 'Whether the first administrator is still to be made'),
+  // AFS-409: what a person chose for themselves.
+  preferences: obj(
+    { favourites: strings },
+    { home: of('inbox', 'operations') },
+    'Your home page (unset: as your rights suggest) and the operations you starred, by id',
+  ),
   myAccess: obj(
     { ...USER_REACH.always, administrators: strings },
     USER_REACH.maybe,
