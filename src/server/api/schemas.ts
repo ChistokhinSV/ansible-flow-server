@@ -409,6 +409,7 @@ export const SCHEMAS = {
       features: strings,
       api: { const: 'v1' },
       instance: str,
+      summaryHtml: { type: 'string', enum: ['safe', 'trusted'] },
     },
     {},
     'What the server is',

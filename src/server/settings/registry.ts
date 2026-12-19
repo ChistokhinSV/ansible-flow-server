@@ -2,7 +2,7 @@
 // API, the menu's search, the guide's table and the .env.example check are all made from this
 // list (test/unit/settings.test.ts holds the guide and .env.example to it), so they cannot drift.
 // A value is checked by loadConfig, the same code that checks the environment at start.
-import { type Config, LAST_RESORT_CONDITIONS, LOG_LEVELS } from '../config';
+import { type Config, LAST_RESORT_CONDITIONS, LOG_LEVELS, SUMMARY_HTML } from '../config';
 import { DEFAULT_EE_IMAGE } from '../environments/serverDefault';
 import type { SettingGroup, SettingKind, SettingType } from './types';
 
@@ -182,6 +182,18 @@ const DEFS: Def[] = [
     default: 'true',
     get: (c) => (c.runRecordInputs === false ? 'false' : 'true'),
     set: fields('runRecordInputs'),
+  },
+  {
+    name: 'AFS_SUMMARY_HTML',
+    label: 'Summary HTML',
+    group: 'Runs',
+    help: 'What HTML the summaries of approvals and ends may use. safe: text marks, lists, tables and links. trusted: also styles and pictures, for flows from your own sources. Never scripts, forms or frames.',
+    kind: 'now',
+    type: 'choice',
+    choices: SUMMARY_HTML,
+    default: 'safe',
+    get: (c) => c.summaryHtml ?? 'safe',
+    set: fields('summaryHtml'),
   },
   // Workers and queue
   {
