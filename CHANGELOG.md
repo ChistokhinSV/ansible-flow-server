@@ -6,6 +6,7 @@ All notable changes to Ansible Flow Server.
 
 ### Added
 
+- **Summary HTML** setting: set it to `trusted` and the summaries of approvals and ends keep styles and pictures, for flows that come from your own sources. `safe`, the default, works as before.
 - **Check it…** on the page of a flow that has no operation: pick the inventory, credentials and image, and a check run starts. The operation is made for you; a flow that asks for inputs opens its launch form first.
 - An operation can store a secret input (an API token, a licence key): **Store this value** on the launch form keeps it encrypted, never shows it again and masks it in the run. Launches, schedules and published operations then run without asking for it. **Replace** and **Forget the stored value** change it.
 - **Manage**, a new access grant on a workspace: who has it adds, changes and deletes that workspace's projects and credentials without being an administrator of the server, and edits there too. Administrators give it on **Govern › Access**. Workspaces, access, people and secret providers stay with administrators.

@@ -4,6 +4,10 @@
 import { isAbsolute, join, resolve } from 'node:path';
 import { DEFAULT_EE_IMAGE } from './environments/serverDefault';
 
+/** AFS-419: the summary HTML levels, strictest first. */
+export const SUMMARY_HTML = ['safe', 'trusted'] as const;
+export type SummaryHtml = (typeof SUMMARY_HTML)[number];
+
 export const LOG_LEVELS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
@@ -33,6 +37,11 @@ export interface Config {
    * true; redacted and size-limited by the designer's callback). false: no input values at all.
    */
   runRecordInputs?: boolean;
+  /**
+   * AFS-419: how much HTML an approval's or an end's summary may use in the pages
+   * (AFS_SUMMARY_HTML): safe, the AFS-395 allowlist; trusted, also styles and pictures.
+   */
+  summaryHtml?: SummaryHtml;
   /**
    * Without HTTPS: the proxies whose word is taken for who asked and over what (addresses or
    * networks). Empty: nobody's.
@@ -309,6 +318,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const recordText = (text('AFS_RUN_RECORD_INPUTS') ?? 'true').toLowerCase();
   if (!['true', 'false'].includes(recordText))
     problems.push(`AFS_RUN_RECORD_INPUTS is "${recordText}": use true or false`);
+  const summaryText = (text('AFS_SUMMARY_HTML') ?? 'safe').toLowerCase();
+  if (!(SUMMARY_HTML as readonly string[]).includes(summaryText))
+    problems.push(`AFS_SUMMARY_HTML is "${summaryText}": use safe or trusted`);
   const format = (text('AFS_LOG_FORMAT') ?? 'text').toLowerCase();
   if (format !== 'text' && format !== 'json')
     problems.push(`AFS_LOG_FORMAT is "${format}": use text or json`);
@@ -420,6 +432,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ...(runUrl ? { runUrl } : {}),
     ...(verifyText ? { runVerifyTls: verifyText === 'true' } : {}),
     ...(recordText === 'false' ? { runRecordInputs: false } : {}),
+    ...(summaryText === 'trusted' ? { summaryHtml: 'trusted' as const } : {}),
     trustedProxies,
     ...(caFile ? { caFile: resolve(caFile) } : {}),
     ...(masterKey ? { masterKey } : {}),

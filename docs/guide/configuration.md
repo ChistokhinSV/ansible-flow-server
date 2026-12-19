@@ -31,6 +31,7 @@ named.
 | `AFS_RUN_TIMEOUT_MINUTES`      | `240`                                                | Maximum duration of a run before automatic cancellation                                             | at once               |
 | `AFS_RUN_STEP_TIMEOUT_MINUTES` | `60`                                                 | Maximum idle time at a step-by-step or debug pause (`1`–`1440`)                                     | at once               |
 | `AFS_RUN_RECORD_INPUTS`        | `true`                                               | Record non-secret per-host step input values (`256` KB max per run; `false` disables recording)     | at once               |
+| `AFS_SUMMARY_HTML`             | `safe`                                               | HTML in approval and end summaries: `safe`, or `trusted` (also styles and pictures)                 | at once               |
 | `AFS_LAST_RESORT`              | `worker:server`                                      | Where a run goes after every target of its operation: `worker:<name>`, `tags:<a,b>` or `none`       | at once               |
 | `AFS_LAST_RESORT_WHEN`         | `offline`                                            | When a run moves to the last resort: any of `offline`, `busy`, `draining`, `update-needed`          | at once               |
 | `AFS_LAST_RESORT_WAIT_MINUTES` | `5`                                                  | How long that condition holds before the run moves (`0`–`1440`)                                     | at once               |

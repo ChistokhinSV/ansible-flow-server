@@ -50,6 +50,12 @@ Details in the editor; see the designer's guide on approvals).
   `https` and `mailto`, opened in a new tab). Scripts, styles, forms, pictures, frames and every
   other attribute are removed; the text inside them stays. Emails, webhooks and the MCP tools get
   it as text, without the tags, at most 2,000 characters.
+- **Styles and pictures**: when your flows come from your own sources, an administrator can set
+  **Summary HTML** to `trusted` (**Settings** → **Runs**, or `AFS_SUMMARY_HTML=trusted`). Then
+  summaries also keep `style` and `class` attributes and pictures (`<img>` from `https` or inline
+  `data:` images), for example
+  `<p style="color:red;">Checked {{ afd_hosts | length }} hosts</p>`. Scripts, event handlers,
+  forms, frames and `<style>` elements are removed at both levels.
 - **Secrets**: the run's secret values are masked in it, as in the run's output. A value that is
   secret but not known to the server as one (computed on a device, say) is not: do not put such
   values in a summary.
