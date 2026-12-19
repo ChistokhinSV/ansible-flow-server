@@ -257,6 +257,20 @@ describe("the draft's frame", () => {
       },
     ]);
   });
+  it('AFS-416: the canvas menu offers only the host actions this editor carries out', async () => {
+    const root = document.createElement('div');
+    document.body.append(root);
+    editDraft({ root, draft: 'd1', me: 'dana', theme: 'dark', stateKey: 'k' });
+    const told: Record<string, unknown>[] = [];
+    transport?.subscribe?.((m) => told.push(m));
+    transport?.post({ type: 'ready' });
+    // Without hostActions the designer offers every one: Open in Text Editor did nothing here.
+    await vi.waitFor(() =>
+      expect(told.filter((m) => m.type === 'config').at(-1)).toMatchObject({
+        hostActions: ['expandRole', 'insertShared'],
+      }),
+    );
+  });
   it('AFS-369 R3E4-2: offers no Generate Code, and answers one asked anyway', async () => {
     const root = document.createElement('div');
     document.body.append(root);

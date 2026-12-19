@@ -160,6 +160,9 @@ const json = (method: string, url: string, body?: unknown) =>
     data: (await reply.json().catch(() => undefined)) as Record<string, unknown> | undefined,
   }));
 
+/** AFS-416: the canvas menu's host actions the draft editor carries out (see `onMessage`). */
+export const DRAFT_HOST_ACTIONS = ['expandRole', 'insertShared'] as const;
+
 /** Tells the page around the frame (the same origin only). */
 function tellPage(notice: DraftNotice): void {
   if (window.parent !== window) window.parent.postMessage(notice, window.location.origin);
@@ -235,6 +238,10 @@ export function editDraft(options: {
       // AFS-369 R3E4-2: the pages neither write generated/ nor compile: no Generate Code button,
       // and Code mode does not offer Re-sync as the way to compile.
       codegen: false,
+      // AFS-416: the canvas menu offers only what this editor carries out. A designer offers
+      // every host action when told nothing, and Open in Text Editor, Paste Here, Peek Code and
+      // the partial runs did nothing here.
+      hostActions: [...DRAFT_HOST_ACTIONS],
     } as HostMessage);
   /** AFS-359 R1E4-1: the flow's scenarios at the draft's base commit, with their text. */
   let scenarios: FlowScenarios | undefined;

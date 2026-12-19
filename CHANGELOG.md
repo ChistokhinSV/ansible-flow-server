@@ -141,6 +141,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- When you edit a flow in the browser, a step's menu no longer offers **Open in Text Editor**, **Peek Code**, **Paste Here** or the partial runs, which did nothing there.
 - In a debug run, **Variables** and **Watch** open the items of a list: they answered "no such variable" for every list item.
 - **Environments**: **Environment settings** sits beside **Add environment** at the right of the heading, not in the middle of the row.
 - The launch dialog's inventory groups wrap onto more lines instead of running off to the right.
