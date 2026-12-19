@@ -45,18 +45,21 @@ const policyOf = (summaries: SummaryHtml) =>
 /**
  * The page that is only the designer (viewer.html): shown in a frame of the application, so
  * this server's own pages may frame it; its icons are a font, its exported picture a blob.
+ * AFS-420: its Run panel renders summaries too, so trusted opens them there as on the pages.
  */
-const VIEWER_POLICY = [
-  "default-src 'self'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "style-src 'self'",
-  "script-src 'self'",
-  "connect-src 'self'",
-  "frame-ancestors 'self'",
-  "base-uri 'none'",
-  "form-action 'none'",
-].join('; ');
+const viewerPolicyOf = (summaries: SummaryHtml) =>
+  [
+    "default-src 'self'",
+    summaries === 'trusted' ? "img-src 'self' data: blob: https:" : "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "style-src 'self'",
+    ...(summaries === 'trusted' ? ["style-src-attr 'unsafe-inline'"] : []),
+    "script-src 'self'",
+    "connect-src 'self'",
+    "frame-ancestors 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join('; ');
 
 /**
  * AFS-199: the API reference (apidocs.html, Scalar): shown in a frame of the application, and
@@ -138,7 +141,10 @@ export function webHandler(
       .header('cache-control', file.immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
     if (path === '/viewer.html' || path === '/apidocs.html')
       reply
-        .header('content-security-policy', path === '/viewer.html' ? VIEWER_POLICY : APIDOCS_POLICY)
+        .header(
+          'content-security-policy',
+          path === '/viewer.html' ? viewerPolicyOf(summaries()) : APIDOCS_POLICY,
+        )
         .header('x-frame-options', 'SAMEORIGIN');
     else if (file === index || file.type.startsWith('text/html'))
       reply

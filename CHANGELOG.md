@@ -71,6 +71,8 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- The flow's canvas shows the summaries of approvals and ends as formatted text in its run panel, at the **Summary HTML** level (it showed the tags).
+
 - **Work › Operations** is a catalog: a search over titles and descriptions, **Favourites** you star (kept on the server, on every device) and **Recent** (your last five) on top, then every operation by workspace and project. A card says **asks for approval** when a real run of it waits at one, and two operations with the same title say where each is (workspace, project, inventory, mode).
 - Your home page is your choice: **Home: Inbox** or **Home: Operations** in the account menu, kept on the server. Until you choose, someone who can run a published operation and edit nothing lands on Operations, everyone else on Inbox; a new grant does not change it. Inbox is at `/inbox` when Operations is home.
 - The menu follows rights only: **Work** in full for anyone with a workspace, **Build** (Projects, Library) only for people who may edit something, and a new **Administration** group: Environments and Credentials for administrators and the workspace's managers, Workers and Secret providers for administrators.

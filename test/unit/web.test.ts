@@ -118,7 +118,7 @@ describe('the web application', () => {
       );
   });
 
-  it('AFS-419: trusted summaries open style attributes and https pictures, on the pages only', async () => {
+  it('AFS-419, AFS-420: trusted summaries open style attributes and https pictures, on the pages and the canvas', async () => {
     const page = await trusted.inject({ method: 'GET', url: '/runs/r1' });
     const policy = String(page.headers['content-security-policy']).split('; ');
     expect(policy).toContain("style-src-attr 'unsafe-inline'");
@@ -126,9 +126,18 @@ describe('the web application', () => {
     // Still no inline script and no <style> element.
     expect(policy).toContain("script-src 'self'");
     expect(policy).toContain("style-src 'self'");
-    // The designer's frame keeps its own strict policy.
-    const viewer = await trusted.inject({ method: 'GET', url: '/viewer.html' });
-    expect(String(viewer.headers['content-security-policy'])).not.toContain('unsafe');
+    // AFS-420: the designer's frame renders them in its Run panel, so it opens the same.
+    const viewer = String(
+      (await trusted.inject({ method: 'GET', url: '/viewer.html' })).headers[
+        'content-security-policy'
+      ],
+    ).split('; ');
+    expect(viewer).toContain("style-src-attr 'unsafe-inline'");
+    expect(viewer).toContain("img-src 'self' data: blob: https:");
+    expect(viewer).toContain("script-src 'self'");
+    expect(String((await get('/viewer.html')).headers['content-security-policy'])).not.toContain(
+      'unsafe',
+    );
     // Safe, the default: as before.
     expect(String((await get('/runs/r1')).headers['content-security-policy'])).not.toContain(
       'unsafe',

@@ -55,7 +55,8 @@ Details in the editor; see the designer's guide on approvals).
   summaries also keep `style` and `class` attributes and pictures (`<img>` from `https` or inline
   `data:` images), for example
   `<p style="color:red;">Checked {{ afd_hosts | length }} hosts</p>`. Scripts, event handlers,
-  forms, frames and `<style>` elements are removed at both levels.
+  forms, frames and `<style>` elements are removed at both levels. The flow's canvas renders the
+  summaries in its run panel at the same level.
 - **Secrets**: the run's secret values are masked in it, as in the run's output. A value that is
   secret but not known to the server as one (computed on a device, say) is not: do not put such
   values in a summary.
