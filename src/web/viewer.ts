@@ -662,6 +662,8 @@ async function start(): Promise<void> {
   /** What the canvas gets once it is ready (after a debug run's page knows who drives it). */
   // AFS-254: who an approval with an empty Approvers asks, read-only too (it showed while editing).
   let implied: string[] | undefined;
+  // AFS-420: the server's Summary HTML level, for the Run panel's summaries (safe until known).
+  let summaryLevel: 'safe' | 'trusted' = 'safe';
   const sendConfig = () =>
     // `embed` typed loosely, so this builds against a designer that does not have it yet.
     send({
@@ -673,6 +675,8 @@ async function start(): Promise<void> {
       ...(debugging && !watchOnly ? { debugRuns: true } : {}),
       ...(implied ? { impliedApprovers: implied } : {}),
       ...(hostToolbar ? { hostToolbar: true } : {}),
+      // Designers before 1.4.0-rc.8 ignore it and show summaries as text.
+      ...(summaryLevel === 'trusted' ? { summaryHtml: 'trusted' } : {}),
       // AFS-369: the pages never write or compile generated code (Code mode offers no Re-sync).
       codegen: false,
       // AFS-45: the server checks the scenarios; the canvas shows them and asks for a check.
@@ -843,6 +847,14 @@ async function start(): Promise<void> {
       (r) => {
         if (!r.ok || !Array.isArray(r.data?.approvers)) return;
         implied = (r.data.approvers as unknown[]).filter((a): a is string => typeof a === 'string');
+        sendConfig();
+      },
+      () => undefined,
+    );
+    void get('/api/v1/meta').then(
+      (r) => {
+        if (r.data?.summaryHtml !== 'trusted') return;
+        summaryLevel = 'trusted';
         sendConfig();
       },
       () => undefined,
