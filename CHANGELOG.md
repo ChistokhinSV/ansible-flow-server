@@ -71,6 +71,7 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- **Stop** is filled red on the debug toolbar, the step bar and a run's page, so it reads as ending the run.
 - The flow's canvas shows the summaries of approvals and ends as formatted text in its run panel, at the **Summary HTML** level (it showed the tags).
 
 - **Work › Operations** is a catalog: a search over titles and descriptions, **Favourites** you star (kept on the server, on every device) and **Recent** (your last five) on top, then every operation by workspace and project. A card says **asks for approval** when a real run of it waits at one, and two operations with the same title say where each is (workspace, project, inventory, mode).

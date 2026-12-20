@@ -31,6 +31,9 @@
   --warn-button: #3a2f1a;
   --bad: #f7a39b;
   --bad-bg: #2b1c1d;
+  /* AFS-418: the fill of Stop, white on it 5:1 or more in both themes. */
+  --stop: #c4362c;
+  --stop-fg: #ffffff;
   --code-bg: #0b0f14;
   --card: rgba(23, 29, 37, 0.92);
   --card-border: #263040;
@@ -78,6 +81,8 @@
   --warn-button: #f0deb4;
   --bad: #b3342a;
   --bad-bg: #fbe8e6;
+  --stop: #b3342a;
+  --stop-fg: #ffffff;
   --code-bg: #eef1f4;
   --card: rgba(255, 255, 255, 0.94);
   --card-border: #d5dbe2;
@@ -125,6 +130,8 @@
     --warn-button: #f0deb4;
     --bad: #b3342a;
     --bad-bg: #fbe8e6;
+    --stop: #b3342a;
+    --stop-fg: #ffffff;
     --code-bg: #eef1f4;
     --card: rgba(255, 255, 255, 0.94);
     --card-border: #d5dbe2;
@@ -5003,9 +5010,6 @@ details.test-box {
 .wb-tool.icon-button[data-step-command="retry"] {
   color: var(--warn);
 }
-.wb-tool.icon-button[data-step-command="stop"] {
-  color: var(--bad);
-}
 .wb-tool.icon-button[data-restart] {
   color: var(--ok);
 }
@@ -8861,4 +8865,20 @@ a.last-run-ago > .muted {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 4px;
+}
+
+/* AFS-418: Stop ends the run, so it is filled red, unlike the buttons that let it go on: the
+   debug toolbar's (icon only), the step bar's and the run page's. */
+button[data-step-command="stop"],
+button[data-run-stop],
+.wb-tool.icon-button[data-step-command="stop"] {
+  background: var(--stop);
+  color: var(--stop-fg);
+}
+button[data-step-command="stop"]:hover:not([aria-disabled="true"]),
+button[data-run-stop]:hover:not([aria-disabled="true"]),
+.wb-tool.icon-button[data-step-command="stop"]:hover:not([aria-disabled="true"]) {
+  background: var(--stop);
+  color: var(--stop-fg);
+  filter: brightness(1.12);
 }

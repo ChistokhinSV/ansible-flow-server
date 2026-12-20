@@ -6,7 +6,7 @@
 // covered (by a button column that stays in place).
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import type { Stack } from './stack';
 
 const stack = JSON.parse(process.env.AFS_LAYOUT_STACK ?? '{}') as Omit<Stack, 'stop'>;
@@ -359,6 +359,8 @@ for (const [width, height] of SIZES)
           found.push(
             `the debug toolbar or status line is not in the window: ${JSON.stringify(stop)}`,
           );
+        const stopLook = await stopFill(page.locator('[data-debugger] [data-step-command="stop"]'));
+        if (stopLook) found.push(`the debug toolbar's Stop ${stopLook}`);
         const tabs = await page.getByRole('tablist').count();
         const panelTabs = await page.locator('.wb-panel [role="tablist"]').count();
         if (width <= 860 && tabs < 1) found.push('no Flow · Debug · Console tabs');
@@ -582,6 +584,28 @@ for (const where of ['approvals', 'run'] as const) {
   });
 }
 
+/**
+ * AFS-418: Stop ends the run, so it is filled red and its label or icon is readable on it (4.5:1).
+ * Says what is wrong, or ''.
+ */
+async function stopFill(stop: Locator): Promise<string> {
+  return stop.evaluate((e) => {
+    const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+    const lum = ([r = 0, g = 0, b = 0]: number[]) =>
+      [r, g, b]
+        .map((v) => v / 255)
+        .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, v, i) => sum + v * ([0.2126, 0.7152, 0.0722][i] ?? 0), 0);
+    const style = getComputedStyle(e);
+    const fill = rgb(style.backgroundColor);
+    const [r = 0, g = 0, b = 0, a = 1] = fill;
+    if (a < 1 || r < 150 || g > 90 || b > 90) return `is not filled red: ${style.backgroundColor}`;
+    const [hi, lo] = [lum(fill), lum(rgb(style.color))].sort((x, y) => y - x) as [number, number];
+    const ratio = (hi + 0.05) / (lo + 0.05);
+    return ratio < 4.5 ? `is hard to read: ${ratio.toFixed(1)}:1` : '';
+  });
+}
+
 // Stop is shown, named, and in the window, not only in the wider layouts' toolbar.
 test('a going run at 390 x 844: Stop is on screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -591,6 +615,7 @@ test('a going run at 390 x 844: Stop is on screen', async ({ page }) => {
   await expect(stop).toBeVisible({ timeout: 45_000 });
   await expect(stop).toHaveAccessibleName('Stop');
   await expect(stop).toHaveAttribute('title', /Stop/);
+  expect(await stopFill(stop), 'Stop is filled red, its label readable').toBe('');
   await stop.scrollIntoViewIfNeeded();
   await expect(stop).toBeInViewport({ ratio: 1 });
   const box = await stop.boundingBox();
