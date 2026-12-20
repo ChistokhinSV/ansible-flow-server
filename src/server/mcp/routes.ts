@@ -774,7 +774,8 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                   node: (g.node as { key: string }).key,
                   title: (g.node as { title: string }).title,
                   status: g.status,
-                  ...(g.message ? { message: g.message } : {}),
+                  // AFS-421: Markdown with HTML as the run rendered it: as text for an agent.
+                  ...(g.message ? { message: summaryPlain(String(g.message)) } : {}),
                   ...(g.decidedBy ? { decidedBy: g.decidedBy, comment: g.comment } : {}),
                   mayDecide: g.mayDecide,
                 }))

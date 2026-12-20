@@ -295,7 +295,14 @@ function GateCard({
         </span>
       </p>
       {/* AFS-193: what the approvers decide: the approval's message, else its step's intent. */}
-      {(gate.message || gate.intent) && <p data-gate-message>{gate.message || gate.intent}</p>}
+      {/* AFS-421: the message is Markdown with HTML, as the run rendered it; the intent is text. */}
+      {gate.message ? (
+        <div data-gate-message>
+          <SummaryText text={gate.message} />
+        </div>
+      ) : gate.intent ? (
+        <p data-gate-message>{gate.intent}</p>
+      ) : null}
       {/* AFS-395: what the flow found for the approvers, computed by the run. */}
       {gate.summary && <SummaryText text={gate.summary} of={gate.node.key} />}
       {/* AFS-133: what is being decided: the hosts that wait here. */}

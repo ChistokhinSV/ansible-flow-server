@@ -275,6 +275,8 @@ export function approvalsOf(
       ...(g.comment ? { comment: g.comment } : {}),
       // AFS-395: for the step's Run tab on a canvas that shows it (not this server's pages).
       ...(g.summary ? ({ summary: g.summary } as object) : {}),
+      // AFS-421: the message as the run rendered it (else as written), for the same Run tab.
+      ...(g.message ? { message: g.message } : {}),
       ...(g.status === 'waiting' && mayDecide?.(g) ? { mayDecide: true } : {}),
     };
   }
