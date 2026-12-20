@@ -260,8 +260,15 @@ export interface ActionProgress {
   steps: { id: string; title: string; state: StepState }[];
   done: number;
   total: number;
-  /** An approval it waits at: the step, and who may decide it. */
-  waiting?: { step: string; by: string[]; since: string };
+  /**
+   * An approval it waits at: the step, and who may decide it. AFS-411: until when it waits
+   * (`deadline`) and the step its hosts go to when nobody decides by then (`timeout`).
+   */
+  waiting?: { step: string; by: string[]; since: string; deadline?: string; timeout?: string };
+  /** AFS-411: the step it runs now, counted on the way a run that goes well takes. */
+  stepAt?: { at: number; of: number; title: string };
+  /** AFS-411: how many devices the run has, once it reached them. */
+  devices?: number;
   /** Why it failed, in words. */
   failed?: string;
   /** Whom to ask: the action's owner, then the administrators. */

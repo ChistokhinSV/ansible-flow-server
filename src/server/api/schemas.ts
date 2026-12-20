@@ -1191,7 +1191,9 @@ export const SCHEMAS = {
       inputs: listOf(obj({ label: str, value: str })),
     },
     {
-      waiting: obj({ step: str, by: strings, since: time }),
+      waiting: obj({ step: str, by: strings, since: time }, { deadline: time, timeout: str }),
+      stepAt: obj({ at: int, of: int, title: str }),
+      devices: int,
       failed: str,
       runPage: str,
       again: str,
@@ -1782,8 +1784,28 @@ export const ANSWERS = {
   ),
   runHosts: obj(
     { hosts: listOf(HOST_OUTCOME), total: int, page: int },
-    { counts: listOf(OUTCOME_COUNT), next: int, going: bool },
+    {
+      counts: listOf(OUTCOME_COUNT),
+      next: int,
+      going: bool,
+      ends: listOf(
+        obj({ id: str, key: str, title: str, label: str, count: int }, { failed: bool }),
+      ),
+      outputs: values,
+    },
     'How each host of a run went, one line per host',
+  ),
+  runStatus: obj(
+    { state: str },
+    {
+      stepAt: obj({ at: int, of: int, title: str }),
+      devices: int,
+      waiting: obj(
+        { step: str, by: strings, since: time },
+        { deadline: time, timeout: str, gate: str },
+      ),
+    },
+    'Where a run is now: the step it runs of how many, its devices, the approval it waits at',
   ),
   pausePoints: obj(
     {

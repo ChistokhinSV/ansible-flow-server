@@ -1250,7 +1250,8 @@ for (const [width, height] of SIZES)
     await page.goto(stack.base + (stack.pages?.checkRun ?? '/runs'));
     await expect(page.locator('main h1').first()).toBeVisible({ timeout: 45_000 });
     await expect(page.locator('[data-run-report]')).toBeVisible({ timeout: 45_000 });
-    await expect(page.locator('[data-run-report] [data-host-outcomes]')).toBeAttached({
+    // AFS-411: the Report lists the devices as a table, its columns scrolling inside it.
+    await expect(page.locator('[data-run-report] [data-device-table]')).toBeAttached({
       timeout: 45_000,
     });
     await expect(page.locator('.flow-frame')).toHaveCount(0);

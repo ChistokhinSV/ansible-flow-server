@@ -33,6 +33,7 @@ import { signedIn } from '../auth/guards';
 import { flowAt } from '../launch/configs';
 import type { Git } from '../projects/git';
 import { countsText, type OutcomeCount } from './counts';
+import { hide } from './executor';
 import {
   droppedUnreachable,
   type FlowEdge,
@@ -77,6 +78,22 @@ export interface HostOutcomeLine {
 export interface RunResults {
   lines: HostOutcomeLine[];
   counts: OutcomeCount[];
+  /**
+   * AFS-411: the ends of the flow its hosts reached, in the counts' order, with how many: one
+   * block each on the Report (`id` finds the end's summary in the run's view).
+   */
+  ends: EndReached[];
+  /** AFS-411: the flow's outputs, per host (the run's secrets masked). */
+  outputs?: Record<string, Record<string, unknown>>;
+}
+
+export interface EndReached {
+  id: string;
+  key: string;
+  title: string;
+  label: string;
+  count: number;
+  failed?: true;
 }
 
 export { countsText, type OutcomeCount };
@@ -169,7 +186,86 @@ export async function runResults(
   const lines = outcomes.map(lineOf).map(notApproved);
   const counts = countsOf(doc, outcomes);
   if (!sameCounts(run.counts, counts)) await deps.queue.setCounts(run.id, counts).catch(() => {});
-  return { lines: cut ? stoppedWhere(lines, doc, v) : lines, counts };
+  const byKey = new Map(doc.nodes.filter((n) => n.type === 'end').map((n) => [`end:${n.key}`, n]));
+  const ends = counts.flatMap((c): EndReached[] => {
+    const end = byKey.get(c.key);
+    return end && c.count > 0
+      ? [
+          {
+            id: end.id,
+            key: end.key,
+            title: end.title || end.key,
+            label: c.label,
+            count: c.count,
+            ...(c.failed ? { failed: true as const } : {}),
+          },
+        ]
+      : [];
+  });
+  const outputs = maskedOutputs(summary.outputs, secrets);
+  return {
+    lines: cut ? stoppedWhere(lines, doc, v) : lines,
+    counts,
+    ends,
+    ...(outputs ? { outputs } : {}),
+  };
+}
+
+/** AFS-411: the outputs with the run's secret values masked, as its output masks them. */
+function maskedOutputs(
+  outputs: Record<string, Record<string, unknown>> | undefined,
+  secrets: readonly string[],
+): Record<string, Record<string, unknown>> | undefined {
+  if (!outputs) return undefined;
+  const mask = (value: unknown): unknown => {
+    if (!secrets.length) return value;
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    const hidden = hide(text ?? '', secrets);
+    return hidden === text ? value : hidden;
+  };
+  return Object.fromEntries(
+    Object.entries(outputs).map(([host, values]) => [
+      host,
+      Object.fromEntries(Object.entries(values).map(([name, value]) => [name, mask(value)])),
+    ]),
+  );
+}
+
+/**
+ * AFS-411: the devices of a run as CSV, a row each as the Report's table has them: outcome, the
+ * end it reached, recovery, the step it stopped at, the first error, then one column per output.
+ * A cell that a spreadsheet would read as a formula gets a leading quote mark.
+ */
+export function hostsCsv(results: RunResults): string {
+  const cell = (value: unknown): string => {
+    let text =
+      value === undefined || value === null
+        ? ''
+        : typeof value === 'string'
+          ? value
+          : JSON.stringify(value);
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+    return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
+  const names = [
+    ...new Set(Object.values(results.outputs ?? {}).flatMap((values) => Object.keys(values))),
+  ].sort();
+  const head = ['device', 'outcome', 'end', 'recovery', 'step', 'first error', ...names];
+  const rows = results.lines.map((line) => {
+    const values = results.outputs?.[line.name] ?? {};
+    return [
+      line.name,
+      outcomePhrase(line),
+      line.end?.label ?? '',
+      line.recovery ? recoveryText(line) : '',
+      line.step?.title ?? '',
+      line.error ?? '',
+      ...names.map((n) => values[n]),
+    ]
+      .map(cell)
+      .join(',');
+  });
+  return `${[head.map(cell).join(','), ...rows].join('\r\n')}\r\n`;
 }
 
 /** AFS-407: counts the hosts of a run that ended and keeps the counts with it. */
@@ -341,16 +437,20 @@ async function secretInputs(queue: RunQueue, run: Run): Promise<string[]> {
  * agents.
  */
 export function outcomeWords(line: HostOutcomeLine): string {
+  const recovery = recoveryText(line);
+  return `${line.name}: ${outcomePhrase(line)}${recovery ? `, ${recovery}` : ''}`;
+}
+
+/** "failed at Apply config", "not approved at Change approval": the outcome, without the host. */
+export function outcomePhrase(line: HostOutcomeLine): string {
   if (line.notApproved)
-    return `${line.name}: ${line.notApproved === 'rejected' ? 'not approved' : 'not decided in time'}${line.step ? ` at ${line.step.title}` : ''}`;
+    return `${line.notApproved === 'rejected' ? 'not approved' : 'not decided in time'}${line.step ? ` at ${line.step.title}` : ''}`;
   // AFS-362: the designer's words, as the run's header says them ("stopped before Hold the host").
-  const words = outcomeText({
+  return outcomeText({
     outcome: line.outcome,
     ...(line.step ? { step: { id: '', ...line.step } } : {}),
     ...(line.stoppedWhere ? { stoppedWhere: line.stoppedWhere } : {}),
   });
-  const recovery = recoveryText(line);
-  return `${line.name}: ${words}${recovery ? `, ${recovery}` : ''}`;
 }
 
 export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: RunQueue }): void {
@@ -383,6 +483,9 @@ export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: 
       return {
         hosts,
         ...(results ? { counts: results.counts } : {}),
+        // AFS-411: the ends reached, for one block each; the outputs, for the table's columns.
+        ...(results?.ends.length ? { ends: results.ends } : {}),
+        ...(results?.outputs && page === 1 ? { outputs: pick(results.outputs, hosts) } : {}),
         total: lines.length,
         page,
         ...(from + OUTCOME_PAGE < lines.length ? { next: page + 1 } : {}),
@@ -390,4 +493,36 @@ export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: 
       };
     },
   );
+
+  // AFS-411: the same rows as a file, for who may read the run (ro on its flow: api/catalog.ts).
+  app.get<{ Params: { id: string } }>(
+    '/api/v1/runs/:id/hosts.csv',
+    {
+      schema: {
+        params: {
+          type: 'object',
+          properties: { id: { type: 'string', minLength: 1, maxLength: 64 } },
+          required: ['id'],
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!signedIn(request, reply)) return reply;
+      const run = await deps.queue.get(request.params.id);
+      if (!run) return reply.code(404).send({ error: 'not_found', message: 'No such run' });
+      const results = await runResults(deps, run);
+      if (!results)
+        return reply.code(409).send({
+          error: 'conflict',
+          message: ACTIVE.includes(run.state)
+            ? `Run #${run.number} has not ended: its devices are known when it ends`
+            : `Run #${run.number} has no devices to list`,
+        });
+      reply.header('content-disposition', `attachment; filename="run-${run.number}-devices.csv"`);
+      return reply.type('text/csv; charset=utf-8').send(hostsCsv(results));
+    },
+  );
 }
+
+const pick = (outputs: Record<string, Record<string, unknown>>, hosts: HostOutcomeLine[]) =>
+  Object.fromEntries(hosts.flatMap((h) => (outputs[h.name] ? [[h.name, outputs[h.name]]] : [])));

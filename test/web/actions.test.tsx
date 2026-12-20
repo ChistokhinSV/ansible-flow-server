@@ -505,6 +505,25 @@ describe('actions', () => {
     expect(await screen.findByText('Switch: sw-core-01 is not one of the choices')).toBeTruthy();
   });
 
+  it('AFS-411: who may only run reads the same status words as the Report, and nothing more', async () => {
+    routes = {
+      ...actionOnly(),
+      'GET /operations/published/runs/r1': () => ({
+        body: progress({
+          stepAt: { at: 2, of: 2, title: 'Check it answers' },
+          devices: 4,
+        }),
+      }),
+    };
+    window.history.replaceState(null, '', '/operations/runs/r1');
+    render(<App />);
+    expect(await screen.findByText('Step 2 of 2: Check it answers · 4 devices')).toBeTruthy();
+    // No export, no output, no run page for who only runs it.
+    expect(screen.queryByRole('link', { name: 'Export CSV' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Output' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'The full run page' })).toBeNull();
+  });
+
   it('the progress view: steps in words, waiting for whom, failed and whom to ask', async () => {
     let now = progress();
     routes = { ...actionOnly(), 'GET /operations/published/runs/r1': () => ({ body: now }) };

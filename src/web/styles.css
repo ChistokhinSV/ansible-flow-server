@@ -8861,6 +8861,43 @@ a.last-run-ago > .muted {
 .run-report-status:focus {
   outline: none;
 }
+/* AFS-411: the run's number leads its status; the devices table scrolls inside itself. */
+.run-report-status .run-number {
+  color: var(--fg);
+}
+.run-status-block p.small {
+  margin: 4px 0 0;
+}
+.run-ends .run-end {
+  margin-top: 10px;
+}
+.run-ends .run-end h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.run-end-failed h3 {
+  color: var(--bad);
+}
+.device-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 6px 0 8px;
+}
+.device-table .table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.device-rows th,
+.device-rows td {
+  vertical-align: top;
+  text-align: left;
+}
+.device-rows td.mono {
+  max-width: 24ch;
+  overflow-wrap: anywhere;
+}
 .run-report .run-output .output {
   max-height: 70vh;
 }

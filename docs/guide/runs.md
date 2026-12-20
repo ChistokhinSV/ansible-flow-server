@@ -210,10 +210,24 @@ were shown. The MCP tool `run_status` says why a queued run waits
 
 - **Report or workbench**: a run's page shows the run in one of two ways, and **Diagram** or
   **Report** beside **Run again ▾** changes it. The choice is kept in the browser.
-  - **Report**: one page to read down: where the run stands, **Problems**, how each host went,
-    flow outputs, what ran, and the **Output** at the end. **Host** above the output narrows it to
-    one host: its results under their tasks, and its line of the recap. After a run with failed
-    hosts, **Run failed hosts again** stands beside **Run again ▾** for people who may run it.
+  - **Report**: one page to read down, from queued to the end, under one run number:
+    - **The status** while it goes: queued and why it waits; "Step 3 of 7: Save backup · 4
+      devices" while it runs; at an approval, "Waiting for approval at Change approval by Dana
+      Whitfield since 22:41 · if nobody decides by 23:41 the run goes on its timed out path",
+      with **Decide …** for people who may decide it. It never says that the steps before the
+      approval changed nothing.
+    - **Problems**, then **Where the devices ended**: one block per End the devices reached,
+      with how many and that End's [summary](approvals.md#the-summary-a-flow-computes). No single
+      End's text stands for the whole run.
+    - **Devices**: a table with the counts above it, a row per device: outcome, recovery, the
+      step it stopped at, the first error, and one column per flow output. **Show** narrows it to
+      one count (the rolled back, an End). **Export CSV** downloads the same rows, every device,
+      with the run's secret values masked; it is there for everyone who may read the run.
+    - What ran, and the **Output** at the end. **Host** above the output narrows it to one host:
+      its results under their tasks, and its line of the recap.
+
+    After a run with failed hosts, **Run failed hosts again** stands beside **Run again ▾** for
+    people who may run it.
   - **Workbench**: the diagram with the panels described below.
   - Until you choose, people who may edit the flow get the workbench, and people who run, approve
     or only read it get the report. A debug run always opens on the workbench.
