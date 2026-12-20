@@ -15,6 +15,7 @@ import { LdapSignIn } from './auth/ldap/ldap';
 import { registerPreferences } from './auth/preferences';
 import { registerAuth } from './auth/routes';
 import { registerAwxImport } from './awx/routes';
+import type { SummaryHtml } from './config';
 import type { Database } from './db/database';
 import { Drafts } from './drafts/drafts';
 import { registerDrafts } from './drafts/routes';
@@ -103,6 +104,8 @@ export interface AppDeps {
   masterKey?: MasterKey;
   /** The folder of the built web application (dist/web); without it there are no pages. */
   webDir?: string;
+  /** AFS-419: how much HTML summaries may use in the pages (AFS_SUMMARY_HTML); unset: safe. */
+  summaryHtml?: SummaryHtml;
   /** AFS-29: what tells people of what happens; without it nobody is told. */
   notifier?: Notifier;
   /** AFS-53: sends audit entries and runs to syslog and OpenTelemetry destinations. */
@@ -151,6 +154,8 @@ export interface AppDeps {
 export interface MetaReply extends ServerMeta {
   api: 'v1';
   instance: string;
+  /** AFS-419: the summary HTML level the pages render with. */
+  summaryHtml: SummaryHtml;
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
@@ -494,12 +499,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...serverMeta(),
       api: 'v1',
       instance: deps.instance,
+      summaryHtml: deps.summaryHtml ?? 'safe',
     }),
   );
 
   // Whatever is not the server's own address is the web application's: one of its files, or
   // one of its pages (which are all the same file).
-  const web = deps.webDir ? webHandler(deps.webDir) : undefined;
+  const web = deps.webDir ? webHandler(deps.webDir, () => deps.summaryHtml ?? 'safe') : undefined;
   if (deps.webDir && !web)
     app.log.warn({ folder: deps.webDir }, 'No built web application: the server has no pages');
   app.setNotFoundHandler((request, reply) => {

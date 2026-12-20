@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { SummaryHtml } from './config';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -25,33 +26,40 @@ const TYPES: Record<string, string> = {
 /**
  * What a page of the application may load and do: its own files and its own server, nothing
  * else; nobody may put it in a frame.
+ * AFS-419: with trusted summaries, a summary's style attributes and https pictures too. Still no
+ * <style> element and no script: `style-src-attr` opens attributes only.
  */
-const POLICY = [
-  "default-src 'self'",
-  "img-src 'self' data:",
-  "style-src 'self'",
-  "script-src 'self'",
-  "connect-src 'self'",
-  "frame-ancestors 'none'",
-  "base-uri 'none'",
-  "form-action 'self'",
-].join('; ');
+const policyOf = (summaries: SummaryHtml) =>
+  [
+    "default-src 'self'",
+    summaries === 'trusted' ? "img-src 'self' data: https:" : "img-src 'self' data:",
+    "style-src 'self'",
+    ...(summaries === 'trusted' ? ["style-src-attr 'unsafe-inline'"] : []),
+    "script-src 'self'",
+    "connect-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+  ].join('; ');
 
 /**
  * The page that is only the designer (viewer.html): shown in a frame of the application, so
  * this server's own pages may frame it; its icons are a font, its exported picture a blob.
+ * AFS-420: its Run panel renders summaries too, so trusted opens them there as on the pages.
  */
-const VIEWER_POLICY = [
-  "default-src 'self'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "style-src 'self'",
-  "script-src 'self'",
-  "connect-src 'self'",
-  "frame-ancestors 'self'",
-  "base-uri 'none'",
-  "form-action 'none'",
-].join('; ');
+const viewerPolicyOf = (summaries: SummaryHtml) =>
+  [
+    "default-src 'self'",
+    summaries === 'trusted' ? "img-src 'self' data: blob: https:" : "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "style-src 'self'",
+    ...(summaries === 'trusted' ? ["style-src-attr 'unsafe-inline'"] : []),
+    "script-src 'self'",
+    "connect-src 'self'",
+    "frame-ancestors 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join('; ');
 
 /**
  * AFS-199: the API reference (apidocs.html, Scalar): shown in a frame of the application, and
@@ -88,7 +96,11 @@ export type WebHandler = (request: FastifyRequest, reply: FastifyReply) => Fasti
  * a file or a page of the application and gives undefined when it is not; or undefined when
  * there is no built application (a server run from source without `just build`).
  */
-export function webHandler(dir: string): WebHandler | undefined {
+export function webHandler(
+  dir: string,
+  /** AFS-419: the summary HTML level in use, read at each page (a setting that changes at once). */
+  summaries: () => SummaryHtml = () => 'safe',
+): WebHandler | undefined {
   if (!existsSync(join(dir, 'index.html'))) return undefined;
   const files = new Map<string, WebFile>();
   const walk = (folder: string, prefix: string) => {
@@ -129,10 +141,15 @@ export function webHandler(dir: string): WebHandler | undefined {
       .header('cache-control', file.immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
     if (path === '/viewer.html' || path === '/apidocs.html')
       reply
-        .header('content-security-policy', path === '/viewer.html' ? VIEWER_POLICY : APIDOCS_POLICY)
+        .header(
+          'content-security-policy',
+          path === '/viewer.html' ? viewerPolicyOf(summaries()) : APIDOCS_POLICY,
+        )
         .header('x-frame-options', 'SAMEORIGIN');
     else if (file === index || file.type.startsWith('text/html'))
-      reply.header('content-security-policy', POLICY).header('x-frame-options', 'DENY');
+      reply
+        .header('content-security-policy', policyOf(summaries()))
+        .header('x-frame-options', 'DENY');
     if (request.headers['if-none-match'] === file.etag) return reply.code(304).send();
     return reply.send(file.body);
   };

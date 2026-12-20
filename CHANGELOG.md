@@ -8,6 +8,7 @@ Carries Ansible Flow Designer 1.4.0-rc.5.
 
 ### Added
 
+- **Summary HTML** setting: set it to `trusted` and the summaries of approvals and ends keep styles and pictures, for flows that come from your own sources. `safe`, the default, works as before.
 - **Check it…** on the page of a flow that has no operation: pick the inventory, credentials and image, and a check run starts. The operation is made for you; a flow that asks for inputs opens its launch form first.
 - An operation can store a secret input (an API token, a licence key): **Store this value** on the launch form keeps it encrypted, never shows it again and masks it in the run. Launches, schedules and published operations then run without asking for it. **Replace** and **Forget the stored value** change it.
 - **Manage**, a new access grant on a workspace: who has it adds, changes and deletes that workspace's projects and credentials without being an administrator of the server, and edits there too. Administrators give it on **Govern › Access**. Workspaces, access, people and secret providers stay with administrators.
@@ -71,6 +72,8 @@ Carries Ansible Flow Designer 1.4.0-rc.5.
 - Editing a flow in the pages: **Expand into Subflow** on a step that runs a role of the project's repository puts the role's tasks in its place as a subflow, and **Update Expanded Role** reads the role again; `Ctrl+Z` takes either back.
 
 ### Changed
+
+- The flow's canvas shows the summaries of approvals and ends as formatted text in its run panel, at the **Summary HTML** level (it showed the tags).
 
 - **Work › Operations** is a catalog: a search over titles and descriptions, **Favourites** you star (kept on the server, on every device) and **Recent** (your last five) on top, then every operation by workspace and project. A card says **asks for approval** when a real run of it waits at one, and two operations with the same title say where each is (workspace, project, inventory, mode).
 - Your home page is your choice: **Home: Inbox** or **Home: Operations** in the account menu, kept on the server. Until you choose, someone who can run a published operation and edit nothing lands on Operations, everyone else on Inbox; a new grant does not change it. Inbox is at `/inbox` when Operations is home.
@@ -143,6 +146,7 @@ Carries Ansible Flow Designer 1.4.0-rc.5.
 
 ### Fixed
 
+- When you edit a flow in the browser, a step's menu no longer offers **Open in Text Editor**, **Peek Code**, **Paste Here** or the partial runs, which did nothing there.
 - In a debug run, **Variables** and **Watch** open the items of a list: they answered "no such variable" for every list item.
 - **Environments**: **Environment settings** sits beside **Add environment** at the right of the heading, not in the middle of the row.
 - The launch dialog's inventory groups wrap onto more lines instead of running off to the right.

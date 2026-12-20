@@ -707,6 +707,9 @@ export async function startServer(
       get stepTimeoutMinutes() {
         return config.runStepTimeoutMinutes ?? 60;
       },
+      get summaryHtml() {
+        return config.summaryHtml ?? 'safe';
+      },
       // AFS-76: module catalogs from images, for editing in the pages.
       catalog: {
         get: (image) =>

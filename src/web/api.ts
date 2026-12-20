@@ -276,6 +276,8 @@ export interface Meta {
   name: string;
   version: string;
   designer?: { version: string };
+  /** AFS-419: how much HTML summaries may use (the server's AFS_SUMMARY_HTML). */
+  summaryHtml?: 'safe' | 'trusted';
 }
 export type NewToken = TokenInfo & { token: string };
 

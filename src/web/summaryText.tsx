@@ -3,9 +3,14 @@
 // values in it, so it becomes HTML here and nowhere else, through an allowlist: no script, no
 // style, no form, no picture, no frame, no attribute but the few below; links only to http(s) and
 // mailto, opened in a new tab. The pages' content policy blocks the rest twice over.
+// AFS-419: a server whose flows come from its own sources may trust them more (AFS_SUMMARY_HTML):
+// then also styles and classes, and pictures. Still no script, form, frame or <style> element.
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { api } from './api';
+
+export type SummaryLevel = 'safe' | 'trusted';
 
 const TAGS = [
   ...['p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'div', 'span'],
@@ -31,22 +36,56 @@ function hook(): void {
   });
 }
 
-/** The summary as HTML that is safe to put in the page. */
-export function summaryHtml(text: string): string {
+/** AFS-419: what trusted summaries add: pictures, and styles and classes on any allowed tag. */
+const TRUSTED_TAGS = [...TAGS, 'img'];
+const TRUSTED_PLAIN = [...PLAIN_ATTRS, 'style', 'class', 'alt', 'width', 'height'];
+const TRUSTED_ATTRS = ['href', 'src', ...TRUSTED_PLAIN];
+
+/** The summary as HTML that is safe to put in the page at `level` (safe unless said). */
+export function summaryHtml(text: string, level: SummaryLevel = 'safe'): string {
   hook();
   const html = marked.parse(text, { async: false, gfm: true }) as string;
+  const trusted = level === 'trusted';
   return DOMPurify.sanitize(html, {
-    ALLOWED_TAGS: TAGS,
-    ALLOWED_ATTR: ATTRS,
+    ALLOWED_TAGS: trusted ? TRUSTED_TAGS : TAGS,
+    ALLOWED_ATTR: trusted ? TRUSTED_ATTRS : ATTRS,
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
-    ADD_URI_SAFE_ATTR: PLAIN_ATTRS,
+    ADD_URI_SAFE_ATTR: trusted ? TRUSTED_PLAIN : PLAIN_ATTRS,
+    // A picture's data: address is DOMPurify's own allowance for img, never a link's.
     ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i,
   });
 }
 
+let known: SummaryLevel | undefined;
+let asking: Promise<SummaryLevel> | undefined;
+/** The server's level, asked once per page load; safe until it answers, and if it cannot. */
+function useSummaryLevel(): SummaryLevel {
+  const [level, setLevel] = useState<SummaryLevel>(known ?? 'safe');
+  useEffect(() => {
+    if (known) return;
+    let live = true;
+    asking ??= api.meta().then(
+      (m) => (known = m.summaryHtml === 'trusted' ? 'trusted' : 'safe'),
+      () => 'safe' as const,
+    );
+    void asking.then((l) => live && setLevel(l));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return level;
+}
+
+/** Tests: forget the level asked of the server. */
+export function forgetSummaryLevel(): void {
+  known = undefined;
+  asking = undefined;
+}
+
 export function SummaryText({ text, of }: { text: string; of?: string }) {
-  const html = useMemo(() => summaryHtml(text), [text]);
+  const level = useSummaryLevel();
+  const html = useMemo(() => summaryHtml(text, level), [text, level]);
   return (
     <div
       className="summary-text"

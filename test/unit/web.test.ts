@@ -15,6 +15,7 @@ const web = join(root, 'web');
 let database: Database;
 let app: FastifyInstance;
 let bare: FastifyInstance;
+let trusted: FastifyInstance;
 const lines: string[] = [];
 
 beforeAll(async () => {
@@ -30,11 +31,13 @@ beforeAll(async () => {
   await migrate(database.db as never);
   const log = createLogger({ level: 'warn', format: 'json', write: (l) => lines.push(l) });
   app = buildApp({ log, database, instance: 'test', webDir: web });
+  trusted = buildApp({ log, database, instance: 'test', webDir: web, summaryHtml: 'trusted' });
   bare = buildApp({ log, database, instance: 'test', webDir: join(root, 'not-built') });
 });
 afterAll(async () => {
   await app.close();
   await bare.close();
+  await trusted.close();
   await database.close();
   rmSync(root, { recursive: true, force: true });
 });
@@ -113,6 +116,35 @@ describe('the web application', () => {
       expect(String((await get(url)).headers['content-security-policy']), url).not.toContain(
         'unsafe',
       );
+  });
+
+  it('AFS-419, AFS-420: trusted summaries open style attributes and https pictures, on the pages and the canvas', async () => {
+    const page = await trusted.inject({ method: 'GET', url: '/runs/r1' });
+    const policy = String(page.headers['content-security-policy']).split('; ');
+    expect(policy).toContain("style-src-attr 'unsafe-inline'");
+    expect(policy).toContain("img-src 'self' data: https:");
+    // Still no inline script and no <style> element.
+    expect(policy).toContain("script-src 'self'");
+    expect(policy).toContain("style-src 'self'");
+    // AFS-420: the designer's frame renders them in its Run panel, so it opens the same.
+    const viewer = String(
+      (await trusted.inject({ method: 'GET', url: '/viewer.html' })).headers[
+        'content-security-policy'
+      ],
+    ).split('; ');
+    expect(viewer).toContain("style-src-attr 'unsafe-inline'");
+    expect(viewer).toContain("img-src 'self' data: blob: https:");
+    expect(viewer).toContain("script-src 'self'");
+    expect(String((await get('/viewer.html')).headers['content-security-policy'])).not.toContain(
+      'unsafe',
+    );
+    // Safe, the default: as before.
+    expect(String((await get('/runs/r1')).headers['content-security-policy'])).not.toContain(
+      'unsafe',
+    );
+    const meta = await trusted.inject({ method: 'GET', url: '/api/v1/meta' });
+    expect(meta.json()).toMatchObject({ summaryHtml: 'trusted' });
+    expect((await get('/api/v1/meta')).json()).toMatchObject({ summaryHtml: 'safe' });
   });
 
   it('serves its files with their types; those named by their content are kept for good', async () => {
