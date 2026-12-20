@@ -612,35 +612,26 @@ export function Home({ me }: { me: User }) {
               ] as [string, ReactNode],
             ]
           : []),
-        ...(today.going
+        // AFS-417: one count of the runs not ended, as the Runs page's Not ended lists them; the
+        // ones that wait for someone are named inside it.
+        ...(today.going + today.waiting + today.paused
           ? [
               [
                 'going',
-                <Link
-                  key="going"
-                  to={dayLink('going')}
-                >{`${today.going} still ${today.going === 1 ? 'goes' : 'go'}`}</Link>,
-              ] as [string, ReactNode],
-            ]
-          : []),
-        ...(today.waiting
-          ? [
-              [
-                'waiting',
-                <Link
-                  key="waiting"
-                  to={dayLink('waiting')}
-                >{`${today.waiting} ${today.waiting === 1 ? 'waits' : 'wait'} for a decision`}</Link>,
-              ] as [string, ReactNode],
-            ]
-          : []),
-        ...(today.paused
-          ? [
-              [
-                'paused',
-                <Link key="paused" to={dayLink('paused')}>
-                  {pausedWords}
-                </Link>,
+                <Fragment key="going">
+                  <Link
+                    to={dayLink('going')}
+                  >{`${today.going + today.waiting + today.paused} not ended`}</Link>
+                  {today.waiting || today.paused ? ' (' : ''}
+                  {today.waiting ? (
+                    <Link to={dayLink('waiting')}>
+                      {`${today.waiting} ${today.waiting === 1 ? 'waits' : 'wait'} for a decision`}
+                    </Link>
+                  ) : null}
+                  {today.waiting && today.paused ? ', ' : ''}
+                  {today.paused ? <Link to={dayLink('paused')}>{pausedWords}</Link> : null}
+                  {today.waiting || today.paused ? ')' : ''}
+                </Fragment>,
               ] as [string, ReactNode],
             ]
           : []),

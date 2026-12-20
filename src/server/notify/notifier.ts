@@ -450,7 +450,9 @@ export class Notifier {
       // AFS-395: what the flow found for the approvers, as text (a mail shows no HTML of it).
       const found = approval.summary ? summaryPlain(approval.summary) : '';
       // AFS-193: what is decided: the approval's message (else its step's intent) and the hosts.
-      const about = approval.message?.trim() || approval.intent?.trim();
+      // AFS-421: the message may be Markdown with HTML now: as text, as the summary is.
+      const about =
+        (approval.message?.trim() ? summaryPlain(approval.message) : '') || approval.intent?.trim();
       const hosts = waitingHosts(gate.carried_json, gate.node_key) ?? [];
       const shownHosts =
         hosts.length > 20
@@ -485,7 +487,7 @@ export class Notifier {
             node: { id: gate.node_id, key: gate.node_key, title: gate.title },
             status: gate.status,
             approvers: approval.approvers ?? [],
-            ...(approval.message ? { message: approval.message } : {}),
+            ...(about && approval.message?.trim() ? { message: about } : {}),
             ...(approval.intent ? { intent: approval.intent } : {}),
             ...(found ? { summary: found } : {}),
             ...(hosts.length ? { hosts } : {}),

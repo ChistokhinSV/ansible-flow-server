@@ -8,6 +8,8 @@ Carries Ansible Flow Designer 1.4.0-rc.5.
 
 ### Added
 
+- An approval's **Message** is shown as the run rendered it: its `{{ }}` values filled in, Markdown and HTML shown as for summaries, secret values masked. Emails, webhooks and the MCP tools give it as text. It needs flows made with designer 1.4.0-rc.9 or later; older ones show the message as written.
+
 - **Summary HTML** setting: set it to `trusted` and the summaries of approvals and ends keep styles and pictures, for flows that come from your own sources. `safe`, the default, works as before.
 - **Check it…** on the page of a flow that has no operation: pick the inventory, credentials and image, and a check run starts. The operation is made for you; a flow that asks for inputs opens its launch form first.
 - An operation can store a secret input (an API token, a licence key): **Store this value** on the launch form keeps it encrypted, never shows it again and masks it in the run. Launches, schedules and published operations then run without asking for it. **Replace** and **Forget the stored value** change it.
@@ -73,6 +75,8 @@ Carries Ansible Flow Designer 1.4.0-rc.5.
 
 ### Changed
 
+- The Runs page's **Going** filter is now **Not ended** and lists every run that has not ended, runs waiting for an approval and paused runs included; **Running** and **Waiting** say what they hold when you point at them. Home's day sentence counts the same runs ("3 not ended (1 waits for a decision)").
+- **Stop** is filled red on the debug toolbar, the step bar and a run's page, so it reads as ending the run.
 - The flow's canvas shows the summaries of approvals and ends as formatted text in its run panel, at the **Summary HTML** level (it showed the tags).
 
 - **Work › Operations** is a catalog: a search over titles and descriptions, **Favourites** you star (kept on the server, on every device) and **Recent** (your last five) on top, then every operation by workspace and project. A card says **asks for approval** when a real run of it waits at one, and two operations with the same title say where each is (workspace, project, inventory, mode).

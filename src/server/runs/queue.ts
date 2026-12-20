@@ -1214,13 +1214,9 @@ export class RunQueue {
         .where('id', filter.state === 'rejected' ? 'in' : 'not in', against);
     } else if (filter.state === 'paused')
       query = query.where('state', '=', 'running').where('step_paused', 'is not', null);
+    // AFS-417: every run that has not ended (queued, running, paused, waiting, out of contact).
     else if (filter.state === 'going')
-      query = query.where((eb) =>
-        eb.or([
-          eb('state', '=', 'queued'),
-          eb.and([eb('state', '=', 'running'), eb('step_paused', 'is', null)]),
-        ]),
-      );
+      query = query.where('state', 'in', ['queued', 'running', 'waiting']);
     else if (filter.state === 'waiting')
       query = query.where((eb) =>
         eb.or([

@@ -300,6 +300,32 @@ describe('approvals', () => {
     expect(screen.queryByText('Nothing waits for you.')).toBeNull();
   });
 
+  it('AFS-421: the message shows as the run rendered it: Markdown and HTML, sanitised', async () => {
+    const one = waiting('r1', true);
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      'GET /approvals': () => ({
+        body: [
+          {
+            ...one,
+            gate: {
+              ...one.gate,
+              message: 'Check **2** hosts: <b>fw-01</b>, sw-edge-01<script>window.hit = 1</script>',
+            },
+          },
+        ],
+      }),
+    };
+    window.history.replaceState(null, '', '/approvals');
+    render(<App />);
+    await screen.findByText('2');
+    const shown = document.querySelector('[data-gate-message]') as HTMLElement;
+    expect(shown.textContent?.trim()).toBe('Check 2 hosts: fw-01, sw-edge-01');
+    expect(shown.querySelector('strong')?.textContent).toBe('2');
+    expect(shown.querySelector('b')?.textContent).toBe('fw-01');
+    expect(shown.querySelector('script')).toBeNull();
+  });
+
   it("an approval without a message shows its step's intent (AFS-193)", async () => {
     const one = waiting('r1', true);
     const { message: _, ...rest } = one.gate as ReturnType<typeof gate> & { message?: string };

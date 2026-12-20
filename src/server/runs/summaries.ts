@@ -11,8 +11,12 @@ export const SUMMARY_MAX = 20_000;
  * carries to the next one). Text only: a value Ansible read as data is given as its JSON, a blank
  * one is left out. A designer that renders none gives none.
  */
-export function recordedSummaries(custom: unknown): Record<string, string> {
-  const said = (custom as { afd_summaries?: unknown } | null | undefined)?.afd_summaries;
+export function recordedSummaries(
+  custom: unknown,
+  // AFS-421: an approval's message, rendered the same way (designer 1.4.0-rc.9 on).
+  key: 'afd_summaries' | 'afd_messages' = 'afd_summaries',
+): Record<string, string> {
+  const said = (custom as Record<string, unknown> | null | undefined)?.[key];
   const out: Record<string, string> = {};
   if (!said || typeof said !== 'object' || Array.isArray(said)) return out;
   for (const [node, value] of Object.entries(said)) {
@@ -27,12 +31,21 @@ export function maskSummaries<V extends { summary?: unknown } | undefined>(
   view: V,
   mask: (text: string) => string,
 ): V {
-  const summary = view?.summary as { summaries?: Record<string, unknown> } | undefined;
-  if (!view || !summary?.summaries) return view;
-  const summaries = Object.fromEntries(
-    Object.entries(summary.summaries).map(([node, text]) => [node, mask(String(text))]),
-  );
-  return { ...view, summary: { ...summary, summaries } };
+  const summary = view?.summary as
+    | { summaries?: Record<string, unknown>; messages?: Record<string, unknown> }
+    | undefined;
+  if (!view || (!summary?.summaries && !summary?.messages)) return view;
+  const masked = (texts: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(texts).map(([node, text]) => [node, mask(String(text))]));
+  return {
+    ...view,
+    summary: {
+      ...summary,
+      ...(summary.summaries ? { summaries: masked(summary.summaries) } : {}),
+      // AFS-421: the approvals' rendered messages hold values of the run too.
+      ...(summary.messages ? { messages: masked(summary.messages) } : {}),
+    },
+  };
 }
 
 /**

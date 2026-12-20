@@ -60,7 +60,7 @@ Console** tabs on a phone):
 
 - **Floating toolbar** (drag sideways by `⋮⋮`), in the row of the canvas's top bar so it covers
   no step: **Continue / Pause** (`F5` or `F8`), **Step** (`F10`), **Retry** (at a failure pause),
-  **Stop** (`Shift+F5`), and, on the flow's page, **Restart** once ended (a run's page has
+  **Stop** (`Shift+F5`, filled red: it ends the run), and, on the flow's page, **Restart** once ended (a run's page has
   **Run again ▾** instead). It steps aside while a dialog is open on the
   canvas, such as **Edit Pause Point…**. In full screen, **Exit full screen** sits at the end of
   the status line.

@@ -266,15 +266,22 @@ const assetsProbe = () =>
 
 /**
  * AFS-395: what the approval tells the approvers, from the stats of the segment that ended at it,
- * masked as the run's output is.
+ * masked as the run's output is. AFS-421: its message as the run rendered it takes the place of
+ * the message as written; a designer that renders none leaves the written one.
  */
-function gateSummary(
+export function gateSummary(
   carried: Record<string, unknown>,
   gate: string,
   secrets: readonly string[],
-): { summary?: string } {
+  approval?: Record<string, unknown>,
+): { summary?: string; approval?: Record<string, unknown> } {
   const said = recordedSummaries(carried)[gate];
-  return said ? { summary: hide(said, secrets) } : {};
+  const asked = recordedSummaries(carried, 'afd_messages')[gate];
+  const merged = asked ? { ...approval, message: hide(asked, secrets) } : approval;
+  return {
+    ...(said ? { summary: hide(said, secrets) } : {}),
+    ...(merged ? { approval: merged } : {}),
+  };
 }
 
 /** A line of output with every secret value replaced, as written and as JSON would write it. */
@@ -1538,9 +1545,13 @@ export class Executor implements Stepper {
               node: { id: current.gate, key: node?.key ?? current.gate, title },
               segment: current.name,
               carried: outcome.carried,
-              ...gateSummary(outcome.carried, current.gate, hidden),
               ...(deadline ? { deadline } : {}),
-              ...(node?.approval ? { approval: node.approval } : {}),
+              ...gateSummary(
+                outcome.carried,
+                current.gate,
+                hidden,
+                node?.approval as Record<string, unknown> | undefined,
+              ),
               ...(node?.intent ? { intent: node.intent } : {}),
               next: nextSteps(doc, current.gate),
               after: approvedPath(doc, current.gate),
