@@ -284,7 +284,7 @@ export const SERVER_TOOLS: ServerTool[] = [
           'going',
         ],
         description:
-          'rejected: failed because an approval was rejected or not decided in time; failed leaves those out. paused: a step-by-step run paused before a step (its state is running); waiting has those too. going: queued, or running and not paused',
+          'rejected: failed because an approval was rejected or not decided in time; failed leaves those out. paused: a step-by-step run paused before a step (its state is running); waiting has those too. going: every run that has not ended (queued, running, paused, waiting, out of contact)',
       },
       limit: { type: 'integer', minimum: 1, maximum: 100 },
       before: str('Where the last page ended: the next of its answer'),

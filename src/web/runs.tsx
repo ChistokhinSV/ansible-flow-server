@@ -352,12 +352,13 @@ export function RunList({
 
 /** Filters a list of runs by state: a row of choices, one picked. */
 function StateChoices({ value, onChange }: { value: string; onChange(state: string): void }) {
-  const choices: [string, string][] = [
+  // AFS-417: [state, label, what it holds when the label does not say it all].
+  const choices: [string, string, string?][] = [
     ['', 'All'],
-    // AFS-232: what Home counts as still going: queued, or running and not paused.
-    ['going', 'Going'],
-    ['running', 'Running'],
-    ['waiting', 'Waiting'],
+    // The address keeps `going`, which links and bookmarks have.
+    ['going', 'Not ended', 'Every run that has not ended: queued, running, paused, waiting'],
+    ['running', 'Running', 'Started and not ended, paused step-by-step runs included'],
+    ['waiting', 'Waiting', 'Waiting for an approval, or paused step by step'],
     // AFS-205: step-by-step runs paused before a step (Waiting has them too).
     ['paused', 'Paused'],
     // AFS-332: running on a worker that fell silent.
@@ -373,8 +374,8 @@ function StateChoices({ value, onChange }: { value: string; onChange(state: stri
   return (
     <fieldset className="chips">
       <legend className="sr-only">State</legend>
-      {choices.map(([state, label]) => (
-        <label key={state || 'all'} className={value === state ? 'chip on' : 'chip'}>
+      {choices.map(([state, label, tip]) => (
+        <label key={state || 'all'} className={value === state ? 'chip on' : 'chip'} title={tip}>
           <input
             type="radio"
             name="run-state"

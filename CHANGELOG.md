@@ -71,6 +71,7 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- The Runs page's **Going** filter is now **Not ended** and lists every run that has not ended, runs waiting for an approval and paused runs included; **Running** and **Waiting** say what they hold when you point at them. Home's day sentence counts the same runs ("3 not ended (1 waits for a decision)").
 - **Stop** is filled red on the debug toolbar, the step bar and a run's page, so it reads as ending the run.
 - The flow's canvas shows the summaries of approvals and ends as formatted text in its run panel, at the **Summary HTML** level (it showed the tags).
 

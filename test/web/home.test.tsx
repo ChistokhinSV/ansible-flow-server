@@ -203,7 +203,7 @@ describe('home, the inbox', () => {
       (_, el) => el?.tagName === 'P' && !!el.textContent?.startsWith('Today:'),
     );
     expect(lead.textContent).toBe(
-      'Today: 2 went well · 1 failed · 1 waits for a decision · 1 paused step by step',
+      'Today: 2 went well · 1 failed · 2 not ended (1 waits for a decision, 1 paused step by step)',
     );
     // AFS-208: each count is a link to those runs.
     // AFS-356 (R1E1-7): of today only, as the count is.
@@ -667,11 +667,14 @@ describe('home, the inbox', () => {
     const line = await screen.findByText(
       (_, el) => el?.tagName === 'P' && !!el.textContent?.includes('debug runs paused'),
     );
-    expect(line.textContent).toBe('Today: 0 went well · 1 still goes · 2 debug runs paused');
-    // AFS-232: "still goes" is a link too, to the runs going (not the paused ones).
-    expect(within(line).getByRole('link', { name: '1 still goes' }).getAttribute('href')).toBe(
+    expect(line.textContent).toBe('Today: 0 went well · 3 not ended (2 debug runs paused)');
+    // AFS-417: the count is of every run not ended, as the Runs page's Not ended lists them.
+    expect(within(line).getByRole('link', { name: '3 not ended' }).getAttribute('href')).toBe(
       '/runs?state=going',
     );
+    expect(
+      within(line).getByRole('link', { name: '2 debug runs paused' }).getAttribute('href'),
+    ).toBe('/runs?state=paused');
   });
 });
 

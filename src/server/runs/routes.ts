@@ -476,7 +476,7 @@ export function registerRuns(
             flow: text(500, 1),
             // AFS-193: and rejected (a failed run decided against); failed leaves those out.
             // AFS-205: and paused (a step-by-step run paused before a step); waiting has them too.
-            // AFS-232: and going (queued, or running and not paused).
+            // AFS-232, AFS-417: and going (every run not ended: queued, running, paused, waiting).
             state: {
               type: 'string',
               enum: [...STATES, 'rejected', 'paused', 'going', 'out-of-contact'],
