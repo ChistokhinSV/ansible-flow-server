@@ -310,3 +310,30 @@ export interface ActionPlaceWords {
 
 /** AFS-201: an action's own settings page: where its settings are changed. */
 export const actionEditAddress = (id: string) => `/operations/${encodeURIComponent(id)}/edit`;
+
+/**
+ * AFS-413: what a published operation runs and who may run it, for who may change it: the branch
+ * it follows and its newest commit, or its pin; whether the flow has changes not saved yet; how
+ * many people may run it through its grants.
+ */
+export interface PublishedStanding {
+  runners: number;
+  branch?: string;
+  commit?: string;
+  pinned?: string;
+  unsaved?: boolean;
+}
+
+/** "Published · follows main, now at 3f2a…" or "Published · pinned to 3f2a…". No version counter. */
+export function publishedWords(s: PublishedStanding): string {
+  if (s.pinned) return `Published · pinned to ${s.pinned.slice(0, 12)}`;
+  return `Published · follows ${s.branch ?? 'its branch'}${s.commit ? `, now at ${s.commit.slice(0, 12)}` : ''}`;
+}
+
+export const UNSAVED_WORDS = 'Unsaved changes to the flow are not in this operation';
+
+/** "3 people can run this now", or "Nobody but editors can run this yet". */
+export function runnersWords(count: number): string {
+  if (count <= 0) return 'Nobody but editors can run this yet';
+  return `${count} ${count === 1 ? 'person' : 'people'} can run this now`;
+}

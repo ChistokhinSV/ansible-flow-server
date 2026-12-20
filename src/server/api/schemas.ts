@@ -1785,8 +1785,31 @@ export const ANSWERS = {
       defaultImage: str,
       flows: strings,
     },
-    { cfgInventory: str, operations: strings },
+    { cfgInventory: str, operations: strings, scripts: strings },
     'What a first check run of a playbook offers',
+  ),
+  scriptFields: obj(
+    {
+      path: str,
+      fields: listOf(
+        obj(
+          { name: str, type: str, from: of('argument', 'input') },
+          {
+            flag: str,
+            switch: bool,
+            whenFalse: bool,
+            many: bool,
+            repeat: bool,
+            required: bool,
+            default: anything,
+            description: str,
+            choices: listOf(anything),
+          },
+        ),
+      ),
+    },
+    { tooLarge: bool },
+    'The fields a script takes, as far as its text says',
   ),
   firstCheck: obj(
     {
@@ -1975,6 +1998,7 @@ export const ANSWERS = {
         groups: listOf(obj({ id: str, name: str })),
       }),
       tokens: listOf(ref('PublicationToken')),
+      standing: obj({ runners: int }, { branch: str, commit: str, pinned: str, unsaved: bool }),
       place: obj({
         workspaceKey: str,
         workspaceName: str,

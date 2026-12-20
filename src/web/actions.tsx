@@ -3,7 +3,13 @@
 // the plain progress view of a run of it. No canvas, no YAML, no Ansible words. And the action's
 // settings, links and grants (AFS-201: on its own page, /operations/<id>/edit).
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import { actionEditAddress } from '../server/actions/types';
+import {
+  actionEditAddress,
+  type PublishedStanding,
+  publishedWords,
+  runnersWords,
+  UNSAVED_WORDS,
+} from '../server/actions/types';
 import { ActionLinks, ValueLink } from './actionLinks';
 import {
   type Action,
@@ -754,13 +760,60 @@ function valuesOfAddress(form: ActionFormData): Record<string, string> {
   );
 }
 
+/**
+ * AFS-413: what a published operation runs and who may run it, in one line, and the flow's
+ * unsaved changes when it has some.
+ */
+export function StandingLine({ standing }: { standing: PublishedStanding }) {
+  return (
+    <>
+      <p className="muted" data-published-standing>
+        {publishedWords(standing)} · <span data-runners>{runnersWords(standing.runners)}</span>
+      </p>
+      {standing.unsaved && (
+        <p className="warn-text" data-unsaved-flow>
+          {UNSAVED_WORDS}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * AFS-413: publishing ends here, on the operation's form as its runners see it: one line says
+ * it is published, how many may run it, and leads to who may run it.
+ */
+function JustPublished({ id }: { id: string }) {
+  const state = useLoad(() => api.configAction(id), [id]);
+  const place = state.data?.place;
+  const standing = state.data?.standing;
+  if (!standing) return null;
+  return (
+    <div className="notice ok" role="status" data-just-published>
+      <p>It is published: this is its form as its runners see it.</p>
+      <StandingLine standing={standing} />
+      {place && (
+        <p>
+          <Link
+            to={`/w/${encodeURIComponent(place.workspaceKey)}/${encodeURIComponent(place.projectKey)}/launch/${encodeURIComponent(id)}/settings#launch-form`}
+          >
+            Who may run it, and its NetBox and Zabbix links
+          </Link>
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ActionPage({ id }: { id: string }) {
   const form = useLoad(() => api.action(id), [id]);
+  const [published] = useState(() => window.location.hash === '#published');
   if (form.error) return <ActionRefused message={form.error} />;
   if (!form.data) return <Loading state={form} />;
   return (
     <>
       <PageHead title={form.data.title} lead={form.data.summary} help="actions.md" />
+      {published && <JustPublished id={id} />}
       <ActionFormView key={id} id={id} form={form.data} start={valuesOfAddress(form.data)} />
     </>
   );
@@ -1389,6 +1442,11 @@ export function ConfigActionSection({
       await api.setConfigAction(config, { ...settings, asked });
       setSaved(action ? 'The published operation is changed.' : 'It is published now.');
       close();
+      // AFS-413: a first publish ends on the operation's form as its runners see it.
+      if (!action && settings.enabled) {
+        navigate(`/operations/${encodeURIComponent(config)}#published`);
+        return;
+      }
       state.reload();
       onChange?.();
     } catch (e) {
@@ -1419,6 +1477,9 @@ export function ConfigActionSection({
           <p className="notice ok" role="status">
             {saved}
           </p>
+        )}
+        {action && !editing && state.data.standing && (
+          <StandingLine standing={state.data.standing} />
         )}
         {!action && !editing && (
           <p className="muted" data-no-launch-form>

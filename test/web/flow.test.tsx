@@ -1,7 +1,7 @@
 // A flow's page (AFS-85) with the server played by the test: over the canvas, one line that leads
 // to the flow's operations and its newest runs; who has rw and no configuration yet is
 // offered to add one for this flow.
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FlowPage } from '../../src/web/flow';
 
@@ -94,13 +94,22 @@ describe("a flow's page", () => {
       [RUNS]: () => ({ body: [run(12, 'running'), run(11, 'failed'), run(10, 'succeeded')] }),
     };
     show();
-    const first = await screen.findByRole('link', { name: 'Launch: Nightly check' });
-    expect(first.getAttribute('href')).toBe('/w/net/core/launch/c1');
-    expect(screen.getByRole('link', { name: 'Launch: Weekly real' }).getAttribute('href')).toBe(
+    // AFS-413: several: one Operations button with the list, never the newest by default.
+    const menu = await waitFor(() => {
+      const m = document.querySelector('[data-operations="several"]');
+      if (!m) throw new Error('no menu');
+      return m as HTMLElement;
+    });
+    expect(within(menu).getByText('Operations (2)')).toBeTruthy();
+    expect(within(menu).getByRole('link', { name: 'Nightly check' }).getAttribute('href')).toBe(
+      '/w/net/core/launch/c1',
+    );
+    expect(within(menu).getByRole('link', { name: 'Weekly real' }).getAttribute('href')).toBe(
       '/w/net/core/launch/c3',
     );
     expect(screen.queryByRole('link', { name: /Other flow/ })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Add an operation' })).toBeNull();
+    // Who may not add one is not offered Create another.
+    expect(within(menu).queryByText('Create another')).toBeNull();
     await screen.findByRole('link', { name: '#12 running' });
     expect(
       within(line())
@@ -143,7 +152,8 @@ describe("a flow's page", () => {
       [RUNS]: () => ({ body: [] }),
     };
     show();
-    const add = await screen.findByRole('link', { name: 'Add an operation' });
+    // AFS-413: without the sheet's offer, Operations is the full form of a new one.
+    const add = await screen.findByRole('link', { name: 'Operations' });
     expect(add.getAttribute('href')).toBe('/w/net/core/launch/new?flow=flows%2Fupgrade.flow.yaml');
     expect(line().textContent).not.toContain('Latest runs');
   });
@@ -156,7 +166,7 @@ describe("a flow's page", () => {
     };
     show();
     expect(await screen.findByText('No operation')).toBeTruthy();
-    expect(screen.queryByRole('link', { name: 'Add an operation' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Operations' })).toBeNull();
   });
 
   it('opens a flow just made for editing, even when its list comes after the access (AFS-160)', async () => {

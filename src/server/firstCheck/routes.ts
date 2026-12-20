@@ -11,9 +11,18 @@
 //        AFS-383: {flow, ...} in place of `playbook`: a flow of the branch that is there already.
 //        Nothing is committed: the configuration is made and the check run queued.
 //
+//   AFS-413: POST /api/v1/projects/:id/make-operation   {playbook | script | flow, name?, fields?,
+//        runs?, inventory?, credentials?, environment?, branch?}: an operation to keep, not a first
+//        check. A playbook or a script gets a flow of one step bound to it (one commit); a flow is
+//        taken as it is. The operation is "<name>" (or "<name> 2"); no run is started.
+//   GET  /api/v1/projects/:id/script-fields?path=&branch=   the fields a script takes, as far as
+//        its text says (argparse arguments, keys of its JSON input), for the sheet to confirm.
+//
 // rw on the workspace (api/catalog.ts). No credential is allowed: the answer says hosts that need
 // one will be unreachable. The configuration and the run get their usual audit entries, marked as
 // from the first check; the request is `project.first-check`.
+
+import { SCRIPT_READ_LIMIT, scriptFields } from '@ansible-flow/core/flow/scriptFields';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Kysely } from 'kysely';
 import { recordAudit } from '../audit/store';
@@ -29,7 +38,7 @@ import { type Git, GitError } from '../projects/git';
 import { getProject, type Project, ProjectError } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import type { RunQueue } from '../runs/queue';
-import { freeConfigName } from './names';
+import { freeConfigName, freeOperationName } from './names';
 import {
   commitNew,
   credentialsOf,
@@ -40,6 +49,7 @@ import {
   nameOfPlaybook,
   repoInventories,
 } from './repo';
+import { WRAP_RUNS, type WrapRuns, wrappedFlowText } from './wrap';
 
 export interface FirstCheckDeps {
   db: Kysely<Schema>;
@@ -76,6 +86,31 @@ export interface FirstCheckOffer {
   flows: string[];
   /** AFS-308: the names of the project's operations, so the sheet says the free one. */
   operations?: string[];
+  /** AFS-413: the branch's scripts (.py, .sh) an operation can be made of. */
+  scripts?: string[];
+}
+
+/** AFS-413: an operation to keep, made from a playbook, a script or a flow of the branch. */
+export interface MakeOperationBody {
+  playbook?: string;
+  script?: string;
+  flow?: string;
+  name?: string;
+  /** A script: the names of its fields (as script-fields reads them) the form asks. */
+  fields?: string[];
+  /** A script: where and how often it runs. */
+  runs?: WrapRuns;
+  inventory?: string;
+  credentials?: string[];
+  environment?: string;
+  branch?: string;
+}
+
+/** AFS-413: a branch's scripts: .py and .sh files outside flows and hidden folders, at most 200. */
+export function scriptsIn(files: readonly string[]): string[] {
+  return files
+    .filter((f) => /\.(py|sh)$/.test(f) && !/(^|\/)(flows|generated|\.[^/]+)\//.test(f))
+    .slice(0, 200);
 }
 
 /** What a first check made, and what it left with why. */
@@ -181,6 +216,7 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
           defaultImage: image,
           flows: files.filter((f) => f.endsWith('.flow.yaml')),
           operations: (await configs.list(project.id)).map((c) => c.name),
+          scripts: scriptsIn(files),
         };
         return offer;
       } catch (e) {
@@ -324,15 +360,182 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
     },
   );
 
+  // AFS-413: the fields of a script, read from its text (never run), for the sheet to confirm.
+  app.get<{ Params: { id: string }; Querystring: { path: string; branch?: string } }>(
+    '/api/v1/projects/:id/script-fields',
+    {
+      schema: {
+        ...ID,
+        querystring: {
+          type: 'object',
+          properties: { path: text(1024, 1), branch: text(255) },
+          required: ['path'],
+          additionalProperties: false,
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!signedIn(request, reply)) return reply;
+      try {
+        const { project, commit } = await placeOf(request.params.id, request.query.branch);
+        const path = request.query.path.replace(/^\.?\/+/, '');
+        return { path, ...(await readScript(project.id, commit, path)) };
+      } catch (e) {
+        return fail(reply, e);
+      }
+    },
+  );
+
+  /** A script's fields; `tooLarge` when it is past what is read (fields are then added by hand). */
+  const readScript = async (projectId: string, commit: string, path: string) => {
+    if (!scriptsIn([path]).length)
+      throw new StartFromError('refused', `${path} is not a script: a .py or .sh file`);
+    const bytes = await git.read(projectId, commit, path).catch(() => undefined);
+    if (!bytes) throw new StartFromError('not_found', `There is no ${path} at this commit`);
+    if (bytes.length > SCRIPT_READ_LIMIT) return { fields: [], tooLarge: true as const };
+    return { fields: scriptFields(bytes.toString('utf8'), path) };
+  };
+
+  app.post<{ Params: { id: string }; Body: MakeOperationBody }>(
+    '/api/v1/projects/:id/make-operation',
+    {
+      schema: {
+        ...ID,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            playbook: text(1024, 1),
+            script: text(1024, 1),
+            flow: text(1024, 1),
+            name: text(120),
+            fields: { type: 'array', maxItems: 100, items: text(200, 1) },
+            runs: { type: 'string', enum: [...WRAP_RUNS] },
+            inventory: text(1024),
+            credentials: { type: 'array', maxItems: 10, items: text(64, 1) },
+            environment: text(64),
+            branch: text(255),
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      const body = request.body;
+      try {
+        if ([body.playbook, body.script, body.flow].filter(Boolean).length !== 1)
+          throw new StartFromError('refused', 'Name a playbook, a script or a flow, one of them');
+        const { project, ref, commit } = await placeOf(request.params.id, body.branch);
+        let done: FirstCheckDone;
+        let file: string;
+        let name: string;
+        if (body.flow) {
+          file = body.flow.replace(/^\.?\/+/, '');
+          const text = file.endsWith('.flow.yaml')
+            ? (await git.read(project.id, commit, file).catch(() => undefined))?.toString('utf8')
+            : undefined;
+          if (text === undefined)
+            throw new StartFromError('not_found', `${file} is not a flow of ${ref}`);
+          const flow = summarizeFlow(file, text);
+          name =
+            body.name?.trim() || flow.name || nameOfPlaybook(file.replace(/\.flow\.yaml$/, ''));
+          request.auditDetail = { flow: file, commit };
+          done = {
+            flow: { file, key: flow.key ?? '', name, steps: flow.steps ?? 0, notes: [] },
+            commit,
+            branch: ref,
+          };
+        } else {
+          const path = (body.playbook ?? body.script ?? '').replace(/^\.?\/+/, '');
+          let wrapped: Parameters<typeof wrappedFlowText>[0];
+          if (body.playbook) {
+            if (!(await playbooksIn(git, project.id, commit)).includes(path))
+              throw new StartFromError('not_found', `${path} is not a playbook of ${ref}`);
+            wrapped = { playbook: path };
+          } else {
+            // The fields are read again here: the sheet names the ones kept, never their shape.
+            const read = await readScript(project.id, commit, path);
+            const unknown = (body.fields ?? []).filter(
+              (f) => !read.fields.some((x) => x.name === f),
+            );
+            if (unknown.length)
+              throw new StartFromError(
+                'refused',
+                `${path} does not take ${unknown.join(', ')}: read its fields again`,
+              );
+            const kept = new Set(body.fields ?? []);
+            wrapped = {
+              script: path,
+              fields: read.fields.filter((f) => kept.has(f.name)),
+              runs: body.runs ?? 'targets',
+            };
+          }
+          name = body.name?.trim() || nameOfPlaybook(path.replace(/\.(py|sh)$/, ''));
+          const free = freeFlow(name, new Set(await git.files(project.id, commit)));
+          file = free.file;
+          const saved = await commitNew(
+            deps,
+            project,
+            ref,
+            [{ path: file, text: await wrappedFlowText(wrapped, name, free.key) }],
+            `Make an operation of ${path}`,
+            me,
+          );
+          request.auditDetail = { [body.playbook ? 'playbook' : 'script']: path, flow: file };
+          request.auditDetail.commit = saved.commit;
+          done = {
+            flow: { file, key: free.key, name, steps: 1, notes: [] },
+            commit: saved.commit,
+            branch: saved.branch,
+          };
+        }
+        if (!body.credentials?.length) done.noCredential = true;
+        const left: string[] = [];
+        const config = await makeConfig(project, ref, file, name, body, freeOperationName).catch(
+          (e: unknown) => {
+            if (!(e instanceof LaunchError)) throw e;
+            left.push(`The operation was not made: ${e.message}. Add one on the flow's page.`);
+            return undefined;
+          },
+        );
+        if (config) {
+          done.operation = { id: config.id, name: config.name };
+          request.auditDetail.config = config.id;
+          await recordAudit(db, {
+            actor: { id: me.id, login: me.login },
+            source: me.token ? 'api' : 'ui',
+            action: 'operation.create',
+            object: { type: 'operation', id: config.id, name: config.name },
+            result: 'ok',
+            detail: {
+              project: project.id,
+              from: body.playbook ? 'playbook' : body.script ? 'script' : 'flow',
+            },
+          });
+        }
+        if (left.length) done.left = left;
+        request.log.info(
+          { by: me.login, project: project.key, flow: file, operation: config?.id },
+          'Operation made',
+        );
+        return reply.code(201).send(done);
+      } catch (e) {
+        return fail(reply, e);
+      }
+    },
+  );
+
   /** "<name> (check)", or "(check 2)" when that name is taken in the project. */
   const makeConfig = async (
     project: Project,
     ref: string,
     file: string,
     name: string,
-    body: FirstCheckBody,
+    body: FirstCheckBody | MakeOperationBody,
+    named: (name: string, taken: readonly string[]) => string = freeConfigName,
   ): Promise<LaunchConfig> => {
-    const configName = freeConfigName(
+    const configName = named(
       name,
       (await configs.list(project.id)).map((c) => c.name),
     );

@@ -1210,6 +1210,22 @@ export const ROUTES: Record<string, RouteDoc> = {
     'From a playbook to its first check run in one press: imports `playbook`, commits flows/<key>/<key>.flow.yaml on `branch` (one commit, you its author; a key that is taken gets -2), makes the operation "<name> (check)" in Check mode with `inventory`, `credentials` (none is allowed: hosts that need one are unreachable) and `environment`, and queues a check run. What fails after the commit is said in `left`, with what was made. 404 for a file that is not a playbook of the branch. With `flow` in place of `playbook` (a flow file of the branch): nothing is committed; the operation is made for that flow and its check run queued. 422 when both or neither are given',
     json(ANSWERS.firstCheck, 201),
   ),
+  'POST /api/v1/projects/:id/make-operation': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    'An operation to keep, made without the canvas from one of `playbook`, `script` (a .py or .sh file) or `flow` of `branch`. A playbook or a script gets a flow of one step bound to it, committed as flows/<key>/<key>.flow.yaml (one commit, you its author); a flow is taken as it is. A script\'s `fields` (names, as script-fields reads them) become the flow\'s inputs and the script\'s arguments; `runs` says where and how often it runs: `targets` (on each device), `controller` (on the controller, once for each device) or `once` (on the controller, once, with the list of devices). The operation is "<name>", or "<name> 2" when that is taken, with `inventory`, `credentials` and `environment`. No run is started. What fails after the commit is said in `left`',
+    json(ANSWERS.firstCheck, 201),
+  ),
+  'GET /api/v1/projects/:id/script-fields': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "The fields a script of the branch (`path`, a .py or .sh file; `branch`, else the project's) takes, as far as its text says, without running it: argparse arguments (name, type, flag, default, help, choices, required) and the keys it reads from its JSON input. Empty when none is found; `tooLarge` when the script is past what is read",
+    json(ANSWERS.scriptFields),
+  ),
   'GET /api/v1/runs/:id/hosts': S(
     'Runs',
     'signed in',
@@ -2217,6 +2233,9 @@ const NEEDS: Record<string, Who> = {
   // AFS-217: a first check writes a commit and makes an operation.
   'GET /api/v1/projects/:id/first-check': 'rw on the workspace',
   'POST /api/v1/projects/:id/first-check': 'rw on the workspace',
+  // AFS-413: an operation made from a playbook, a script or a flow writes a commit too.
+  'POST /api/v1/projects/:id/make-operation': 'rw on the workspace',
+  'GET /api/v1/projects/:id/script-fields': 'rw on the workspace',
   // AFS-240: another branch or commit than its configuration names, a dev run, and a debug run
   // need rw on the flow: checked by the handler.
   'POST /api/v1/runs/:id/relaunch': 'operator',

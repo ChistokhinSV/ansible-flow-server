@@ -8,3 +8,14 @@ export function freeConfigName(name: string, taken: readonly string[]): string {
   for (let n = 2; has.has(out); n++) out = `${name} (check ${n})`;
   return out;
 }
+
+/**
+ * AFS-413: an operation made to keep, not a first check: "<name>", or "<name> 2", "<name> 3" …
+ * when that name is taken in the project.
+ */
+export function freeOperationName(name: string, taken: readonly string[]): string {
+  const has = new Set(taken);
+  let out = name;
+  for (let n = 2; has.has(out); n++) out = `${name} ${n}`;
+  return out;
+}

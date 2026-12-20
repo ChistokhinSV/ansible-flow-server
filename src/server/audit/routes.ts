@@ -78,6 +78,7 @@ export const ACTIONS: Record<string, Action> = {
   'POST /api/v1/awx-imports/:id/import': { action: 'project.awx-import', id: 'none', self: true },
   // AFS-217: a playbook to a flow, an operation and a check run, in one press.
   'POST /api/v1/projects/:id/first-check': { action: 'project.first-check', id: at() },
+  'POST /api/v1/projects/:id/make-operation': { action: 'project.make-operation', id: at() },
   'POST /api/v1/drafts/:id/save': { action: 'draft.save', id: at() },
   // AFS-403: the draft kept as a commit for a check run: nothing saved, but a commit is made.
   'POST /api/v1/drafts/:id/dev-bundle': { action: 'draft.check', id: at() },
