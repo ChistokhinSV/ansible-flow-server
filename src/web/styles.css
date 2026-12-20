@@ -5767,6 +5767,22 @@ button.rail-item:hover:not(:disabled) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* What will happen: each change line on its own line; the run's facts under a small heading. */
+.will-run .happens-line {
+  display: block;
+}
+.will-run h3 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.will-run .all-devices summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.will-run .all-devices p {
+  margin: 4px 0 0;
+}
 /* Check or Real: two choices, each saying what it does. */
 .mode-choice {
   display: grid;

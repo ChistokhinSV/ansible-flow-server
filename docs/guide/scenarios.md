@@ -54,7 +54,7 @@ simulation's (**simulated only**), else **not checked**.
   draft is not verified: it is checked once saved.
 - **The project's History** marks each commit with the verdict of each flow checked there:
   "Hello, Ansible: passed 2 of 2".
-- **The launch form** says the verdict of the commit it will run in **What will run**: "Scenarios at
+- **The launch form** says the verdict of the commit it will run in **What will happen**: "Scenarios at
   a1b2c3d: passed 5 of 5", a link to the flow's Scenarios panel. An operation that needs passing
   scenarios says when real runs are refused, with **Run scenarios** for who may launch; once pressed
   it says what came of it there, and the verdict when the check in Ansible ends. A refused launch

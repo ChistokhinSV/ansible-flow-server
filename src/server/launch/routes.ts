@@ -173,7 +173,7 @@ export async function inputOrigins(
   config: { project: string; flowFile: string },
   form: LaunchForm,
   repo: boolean,
-): Promise<Record<string, string> | undefined> {
+): Promise<{ origins: Record<string, string>; dynamic?: boolean } | undefined> {
   const flow = await flowAt(deps.git, config.project, form.commit, config.flowFile).catch(
     () => undefined,
   );
@@ -188,7 +188,11 @@ export async function inputOrigins(
           .catch(() => undefined)
       : undefined;
   const uses = flowInputUses(modelOf(flow.doc), index ? { index } : {});
-  return Object.fromEntries(Object.entries(uses).map(([name, use]) => [name, use.text]));
+  return {
+    origins: Object.fromEntries(Object.entries(uses).map(([name, use]) => [name, use.text])),
+    // AFS-410: the devices of a dynamic source are decided when the run starts.
+    ...(index?.dynamic ? { dynamic: true } : {}),
+  };
 }
 
 export function registerLaunch(
@@ -493,7 +497,7 @@ export function registerLaunch(
         const project = await getProject(deps.db, config.project);
         const access = await accessOf(deps.db, request);
         const repo = !!project && atLeast(access?.onWorkspace(project.workspace), 'ro');
-        const origins = await inputOrigins(deps, config, prepared.form, repo);
+        const read = await inputOrigins(deps, config, prepared.form, repo);
         // AFS-401 (ADR-0042 §5): its launch form, for the fields the Launch tab shows first.
         const action = await getAction(deps.db, config.id);
         const full =
@@ -502,7 +506,8 @@ export function registerLaunch(
             atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
         return {
           ...prepared.form,
-          ...(origins ? { origins } : {}),
+          ...(read ? { origins: read.origins } : {}),
+          ...(read?.dynamic ? { dynamic: true } : {}),
           ...(action?.enabled
             ? {
                 launchForm: {

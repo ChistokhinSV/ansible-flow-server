@@ -532,6 +532,8 @@ for (const [name, config] of databases) {
         'Say hello',
       ]);
       expect(form.json().approvals).toBeUndefined();
+      // AFS-410: what it does to the devices passes the route's schema.
+      expect(form.json().happens).toMatchObject({ contact: 'yes', realInCheck: [] });
       expect(form.json().fields.map((f: { name: string }) => f.name)).toEqual(
         expect.arrayContaining(['devices', 'retries', 'api_password']),
       );

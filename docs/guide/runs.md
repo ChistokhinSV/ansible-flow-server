@@ -8,7 +8,7 @@ playbooks generated from the flow at the run's Git commit.
 
 ## Operations
 
-![An operation with inputs, Check/Real choice and live What will run summary](images/launch.png)
+![An operation with inputs, Check/Real choice and live What will happen summary](images/launch.png)
 
 A **operation** binds a flow to everything needed to run it repeatedly under a clear
 name. Operators (`operator` or higher) launch it; editors (`rw` on the flow) create and change it on
@@ -66,7 +66,7 @@ under **Worker failover**, which opens by itself for an operation that has fallb
   minutes: a worker tagged `site-a`. Last: server, if the one before is offline for 5 minutes."
   **Workers for network** lists the workers that may run the workspace, their tags and how many
   slots they have free. The lists need `rw` on the workspace; without it, a worker is typed by name.
-- The launch form's **What will run** says the same under **Where**, with each target's workers as
+- The launch form's **What will happen** says the same under **Where**, with each target's workers as
   they stand now: "Runs on fw-01 (1 of 2 slots free). If it is offline or busy for 5 minutes: a
   worker tagged `site-a` (2 of 3 online, 3 of 6 slots free). Last: server". When no worker of the
   main target takes jobs now, it says so before **Launch**, also for an operation without
@@ -126,9 +126,20 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
     and groups; **Type a pattern for … instead** gives the text field back (`edge:!sw-edge-01`),
     and it stays a text field when the inventory finds its hosts only as it runs or its names
     cannot be read.
-- **What will run**: updates live beside the form as you type — showing the flow version and commit,
-  expected step path, matched inventory hosts (with group quick-pick buttons and warnings for
-  unknown hosts or empty limits), image, credentials, upcoming approvals and the last run. Under
+- **What will happen**: updates live beside the form as you type. Four lines come first:
+  - **Devices**: how many and the first names (`2 devices: fw-01 and sw-edge-01`), the whole list
+    under **All … devices**; "The devices are decided when it runs" for an inventory with a
+    dynamic source, never a guessed number.
+  - **Contact**: "It connects to the devices", "It does not connect to any device" (every step
+    runs on the server), or that it is not known, when a wrapped playbook names its own hosts.
+  - **Changes**: a real run "may change the devices"; a check "reports what would change" and
+    names the steps set to run even in a check (`check_mode: false`). Playbook and script steps
+    are named as steps whose changes cannot be known from the flow.
+  - **Approval**: who it waits for, at which step; a check does not wait, its approvals pass by
+    themselves.
+
+  Under **What runs**: the flow version and commit, the expected step path, the inventory, image,
+  credentials and the last run. Under
   each input, a precedence note shows which steps read it and which `group_vars` / `host_vars`
   definitions it overrides.
 - **The inventory is read once**: opening the tab reads the inventory's groups and hosts in the
@@ -136,7 +147,10 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
   image and credentials), so opening the tab again, or typing targets it already read, starts no
   container. Under the groups the form says when a kept answer was read; **Read the inventory
   again** reads it now, for a host a dynamic source has just got. A new commit is always read.
-- Press **Launch check run** or **Launch real run** (`Ctrl+Enter` / `Cmd+Enter` from any field).
+- Press the launch button (`Ctrl+Enter` / `Cmd+Enter` from any field). It says what it does:
+  **Check 4 devices** or **Run on 4 devices** (**Check the devices** while the count is not
+  known). It is off, with the reason under it, while a required input is empty or no device would
+  run. The real-run question names the devices.
   Every question before a real run (here, **Run again ▾**, a published operation's **Run**) starts on **Cancel**,
   so a stray Enter does not start a real change. Use
   **Keep as start values** (`rw`) to save non-secret form edits back to the operation. Launching
