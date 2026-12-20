@@ -569,7 +569,11 @@ for (const where of ['approvals', 'run'] as const) {
     // A phone's run page keeps the approvals under Details.
     if (where === 'run')
       await page.getByRole('tab', { name: 'Details' }).click({ timeout: 45_000 });
-    const box = page.locator('.summary-text').first();
+    // AFS-421: the message is rendered the same way, above it: the summary is the box with the table.
+    const box = page
+      .locator('.summary-text')
+      .filter({ has: page.locator('table') })
+      .first();
     await expect(box.locator('table')).toBeVisible({ timeout: 45_000 });
     await expect(box.locator('strong').first()).toHaveText('2 hosts');
     const m = await box.evaluate((e) => ({

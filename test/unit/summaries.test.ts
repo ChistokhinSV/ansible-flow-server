@@ -6,7 +6,7 @@ import { approvalsOf, gatesOf, openGate } from '../../src/server/approvals/gates
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { hide } from '../../src/server/runs/executor';
+import { gateSummary, hide } from '../../src/server/runs/executor';
 import {
   maskSummaries,
   recordedSummaries,
@@ -102,5 +102,38 @@ describe("an approval's summary on its gate (AFS-395)", () => {
       carried: {},
     });
     expect(none).not.toHaveProperty('summary');
+  });
+});
+
+describe("an approval's message as the run rendered it (AFS-421)", () => {
+  const secret = 'not-a-real-token-1234';
+  const approval = { approvers: ['change-board'], message: 'Check {{ afd_hosts | length }} hosts' };
+
+  it('takes the place of the message as written, masked; other approval fields stay', () => {
+    const carried = {
+      afd_summaries: { gate: '2 hosts will change' },
+      afd_messages: { gate: `Check **2** hosts, token ${secret}`, other: 'not this gate' },
+    };
+    const got = gateSummary(carried, 'gate', [secret], approval);
+    expect(got.summary).toBe('2 hosts will change');
+    expect(got.approval).toEqual({
+      approvers: ['change-board'],
+      message: `Check **2** hosts, token ${hide(secret, [secret])}`,
+    });
+    expect(JSON.stringify(got)).not.toContain(secret);
+  });
+
+  it('a designer that renders none leaves the message as written', () => {
+    expect(gateSummary({}, 'gate', [secret], approval)).toEqual({ approval });
+    expect(gateSummary({}, 'gate', [], undefined)).toEqual({});
+  });
+
+  it("is masked in a run's view as the summaries are", () => {
+    const view = { id: 'r1', summary: { hosts: [], messages: { gate: `token ${secret}` } } };
+    const masked = maskSummaries(view, (t) => hide(t, [secret]));
+    expect(JSON.stringify(masked)).not.toContain(secret);
+    expect(recordedSummaries({ afd_messages: { gate: ' Check ' } }, 'afd_messages')).toEqual({
+      gate: 'Check',
+    });
   });
 });

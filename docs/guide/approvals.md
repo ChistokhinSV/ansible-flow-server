@@ -36,6 +36,10 @@ Before you decide, each gate shows what happens next:
 - **Summary**: when the approval step has a **Summary** in the flow, what the run computed for the
   approvers when the hosts got there, under the step's message: for example which hosts will
   change and from which version to which.
+- **Message**: the step's message, like the summary rendered by the run with its values and shown
+  as Markdown and HTML (sanitised the same way, the run's secret values masked). Flows made with a
+  designer before 1.4.0-rc.9, and approvals the run had not reached, show the message as written.
+  Emails, webhooks and the MCP tools give it as text.
 
 ### The summary a flow computes
 
