@@ -51,6 +51,17 @@ export interface RunHosts {
   page: number;
   next?: number;
   going?: boolean;
+  /** AFS-411: the ends the hosts reached, one block each on the Report. */
+  ends?: {
+    id: string;
+    key: string;
+    title: string;
+    label: string;
+    count: number;
+    failed?: boolean;
+  }[];
+  /** AFS-411: the flow's outputs of this page's hosts, the table's columns. */
+  outputs?: Record<string, Record<string, unknown>>;
 }
 
 /** Lines are grouped by outcome past this many hosts. */

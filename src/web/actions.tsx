@@ -21,6 +21,7 @@ import { ask } from './confirm';
 import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
 import { holdUnsaved, Link, navigate, useSearch } from './router';
+import { statusWords } from './runReport';
 import { StateBadge, useMarkFailedRead } from './runs';
 import {
   ago,
@@ -1078,6 +1079,16 @@ export function ActionRunPage({ run }: { run: string }) {
   useMarkFailedRead(run, p?.run.state, !!p);
   if (!p) return <Loading state={progress} />;
   const ended = !['queued', 'running', 'waiting'].includes(p.run.state);
+  // AFS-411: the same status words as the run's Report: the step of how many and the devices,
+  // the approval with who, since and until when.
+  const status = ended
+    ? undefined
+    : statusWords({
+        state: p.run.state,
+        ...(p.stepAt ? { stepAt: p.stepAt } : {}),
+        ...(p.devices ? { devices: p.devices } : {}),
+        ...(p.waiting ? { waiting: p.waiting } : {}),
+      });
   return (
     <>
       <PageHead
@@ -1101,7 +1112,7 @@ export function ActionRunPage({ run }: { run: string }) {
         )}
         <p className="progress-headline" role="status" aria-live="polite">
           <StateBadge state={p.run.state} />
-          <span>{p.headline}</span>
+          <span data-status-words={status ? true : undefined}>{status ?? p.headline}</span>
         </p>
         {p.total > 0 && (
           <>
@@ -1141,7 +1152,7 @@ export function ActionRunPage({ run }: { run: string }) {
             }}
           />
         ) : null}
-        {p.waiting && (
+        {p.waiting && !status && (
           <p className="notice warn">
             Waiting since {ago(p.waiting.since)} for{' '}
             {p.waiting.by.length ? p.waiting.by.join(' or ') : 'an approver'} to decide{' '}

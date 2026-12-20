@@ -89,7 +89,9 @@ becomes a chip with **×** to take it out, and a counter says how many it takes 
 
 ![Step-by-step progress of a run of a published operation](images/action-progress.png)
 
-Progress updates live in plain words (`/operations/runs/<run>`): current step count, approval status,
+Progress updates live in plain words (`/operations/runs/<run>`), in the words the run's Report
+uses ("Step 2 of 4: Save backup · 4 devices"; at an approval, who may decide it, since when and,
+when it has a time limit, when it goes on its timed out path): current step count, approval status,
 and clear error guidance naming the published operation's owner if a step fails, without Ansible's exit codes.
 Once the run ended, it leads with where the hosts ended ("5 hosts: 2 upgraded · 1 rolled back · 2
 skipped", see [Where the hosts ended](runs.md#where-the-hosts-ended)) and one line per host

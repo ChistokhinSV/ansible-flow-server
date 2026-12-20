@@ -1218,6 +1218,25 @@ export const ROUTES: Record<string, RouteDoc> = {
     "How each host of a run that ended went, one line per host (`page`, 500 a page): `outcome` changed, not changed, went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `stoppedWhere` before, after or at that step for a stopped host (as the run's header says it); `end` the end of the flow it reached ({key, title, label, failed}: `label` is the end's result label, else its title); `rolledBack` when a rollback step ran for it (then `ok` is false, whatever end it reached); `recovery` verified, failed or not verified: what is known of the device after the rollback (verified only when a step that verifies the recovery then went well for it); `error` the first failed task's message, masked, at most 300 characters; `notApproved` rejected or timed out when its approval let it go no further. `counts` the run's hosts counted once each by where they ended, adding up to the total: an end of the flow (`end:<key>`, by its label), else rolled back (a rollback ran for it, whatever end it reached), failed, unreachable, stopped, not reached or unknown (the run does not say). Empty while the run goes",
     json(ANSWERS.runHosts),
   ),
+  'GET /api/v1/runs/:id/hosts.csv': S(
+    'Runs',
+    'signed in',
+    R,
+  )(
+    "The devices of a run that ended as a CSV file, one row each as the run's report lists them: device, outcome, end, recovery, step, first error, then one column per flow output (the run's secret values masked). 409 while the run goes",
+    {
+      text: 'text/csv',
+      description: 'One row per device, with a header row',
+    },
+  ),
+  'GET /api/v1/runs/:id/status': S(
+    'Runs',
+    'signed in',
+    R,
+  )(
+    "Where a run is now, for its report's status: `stepAt` the step it runs ({at, of, title}, counted as the progress bar counts them), `devices` how many it has, `waiting` the approval it waits at (step, who may decide it by name, since, `deadline` until when, `timeout` the step its hosts go to when nobody decides by then, `gate` the approval's node id)",
+    json(ANSWERS.runStatus),
+  ),
   'POST /api/v1/runs/:id/relaunch': S(
     'Runs',
     'administrators',
@@ -2185,6 +2204,8 @@ const NEEDS: Record<string, Who> = {
   'PUT /api/v1/projects/:id/watches': 'operator',
   'GET /api/v1/runs/:id/relaunch': 'ro',
   'GET /api/v1/runs/:id/hosts': 'ro',
+  'GET /api/v1/runs/:id/hosts.csv': 'ro',
+  'GET /api/v1/runs/:id/status': 'ro',
   // AFS-46: reading AWX and importing write a branch, configurations and schedules: rw on the
   // workspace; what was imported is seen with ro.
   'GET /api/v1/projects/:id/awx/templates': 'rw on the workspace',

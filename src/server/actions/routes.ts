@@ -933,6 +933,49 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         : said;
     };
 
+    /**
+     * AFS-411: where any run is now, for the Report's status block: the step it runs of how many,
+     * its devices, the approval it waits at (who, since, until when, where nobody deciding sends
+     * it). The same words as the run-only progress page, from the same reading.
+     */
+    app.get<WithId>('/api/v1/runs/:id/status', { schema: ID }, async (request, reply) => {
+      // ro on the run's flow: checked before (api/catalog.ts).
+      if (!signedIn(request, reply)) return reply;
+      const run = await queue.get(request.params.id);
+      const project = run && (await getProject(db, run.project));
+      if (!run || !project) return reply.code(404).send(NO_RUN);
+      const [gates, flow] = await Promise.all([
+        gatesOf(db, run.id),
+        flowAt(deps.git, run.project, run.commit, run.flow.file).catch(() => undefined),
+      ]);
+      const doc: FlowDocument | undefined = flow && 'doc' in flow ? flow.doc : undefined;
+      const view = (deps.hub?.live(run.id) ?? (await queue.view(run.id))) as RunView | undefined;
+      const waiting = gates.find((g) => g.status === 'waiting');
+      const deciders = waiting
+        ? await decidersOf(
+            db,
+            waiting,
+            { workspace: project.workspace, project: project.id, flowFile: run.flow.file },
+            run.requestedBy,
+          )
+        : [];
+      const said = progressOf({
+        run,
+        ...(doc ? { doc } : {}),
+        ...(view ? { view } : {}),
+        gates,
+        deciders,
+        startedBy: run.requestedBy.login,
+        ask: [],
+      });
+      return {
+        state: run.state,
+        ...(said.stepAt ? { stepAt: said.stepAt } : {}),
+        ...(said.devices ? { devices: said.devices } : {}),
+        ...(said.waiting ? { waiting: { ...said.waiting, gate: waiting?.node.id } } : {}),
+      };
+    });
+
     app.get<WithId>(
       '/api/v1/operations/published/runs/:id',
       { schema: ID },

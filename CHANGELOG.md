@@ -6,6 +6,8 @@ All notable changes to Ansible Flow Server.
 
 ### Added
 
+- A run's **Report** follows the run from queued to its end under one run number: "Step 3 of 7: Save backup · 4 devices" while it runs, and at an approval who may decide it, since when, until when, and where nobody deciding sends it, with **Decide** for those who may. Once it ended: one block per End the devices reached with that End's summary, and the devices as a table (outcome, recovery, step, first error, a column per flow output) with a filter and **Export CSV**. People who may only run see the same status words on their progress page.
+
 - The launch form says **What will happen** before anything runs: which devices (the first names, the whole list one press away, or that a dynamic inventory decides them when it runs), whether it connects to them, what it may change (in a check, the steps that change devices anyway, and the playbook and script steps whose changes cannot be known from the flow) and who must approve. The launch button says what it does, **Check 4 devices** or **Run on 4 devices**, and is off with the reason while a required input is empty or no device would run. The real-run question names the devices.
 
 - An approval's **Message** is shown as the run rendered it: its `{{ }}` values filled in, Markdown and HTML shown as for summaries, secret values masked. Emails, webhooks and the MCP tools give it as text. It needs flows made with designer 1.4.0-rc.9 or later; older ones show the message as written.

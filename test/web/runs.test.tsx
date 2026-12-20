@@ -1244,6 +1244,128 @@ describe('AFS-398: a run as a report', () => {
     expect(shown()).toContain('fw-01 : ok=0');
   });
 
+  it('AFS-411: one block per End reached, the devices as a table filtered by outcome, exported as CSV', async () => {
+    const hosts = [
+      {
+        name: 'sw-edge-01',
+        outcome: 'changed',
+        ok: true,
+        end: { key: 'done', title: 'Done', label: 'upgraded', failed: false },
+      },
+      {
+        name: 'sw-edge-02',
+        outcome: 'changed',
+        ok: true,
+        end: { key: 'done', title: 'Done', label: 'upgraded', failed: false },
+      },
+      {
+        name: 'sw-edge-03',
+        outcome: 'changed',
+        ok: true,
+        end: { key: 'done', title: 'Done', label: 'upgraded', failed: false },
+      },
+      {
+        name: 'fw-01',
+        outcome: 'failed',
+        ok: false,
+        step: { key: 'push', title: 'Push baseline' },
+        rolledBack: true,
+        recovery: 'verified',
+        error: 'Timed out',
+        end: { key: 'back', title: 'Put back', label: 'rolled back', failed: true },
+      },
+    ];
+    routes = {
+      ...failedRun('ro'),
+      'GET /runs/r1/hosts': () => ({
+        body: {
+          hosts,
+          total: 4,
+          page: 1,
+          counts: [
+            { key: 'end:done', label: 'upgraded', count: 3 },
+            { key: 'rolled back', label: 'rolled back', count: 1 },
+          ],
+          ends: [{ id: 'e1', key: 'done', title: 'Done', label: 'upgraded', count: 3 }],
+          outputs: { 'sw-edge-01': { version: '17.9.4' }, 'fw-01': { version: '17.6.1' } },
+        },
+      }),
+    };
+    await open();
+    const table = (await screen.findByRole('heading', { name: 'Devices' })).closest(
+      'section',
+    ) as HTMLElement;
+    const rows = () =>
+      [...table.querySelectorAll('tbody tr')].map((r) => r.getAttribute('data-device'));
+    // Four devices, four rows: the rolled-back one too, with its recovery and first error.
+    expect(rows()).toEqual(['sw-edge-01', 'sw-edge-02', 'sw-edge-03', 'fw-01']);
+    expect(within(table).getByRole('columnheader', { name: 'version' })).toBeTruthy();
+    const fw = table.querySelector('[data-device="fw-01"]') as HTMLElement;
+    expect(fw.textContent).toContain('rollback ran · recovery verified');
+    expect(fw.textContent).toContain('Timed out');
+    expect(fw.textContent).toContain('17.6.1');
+    expect(table.querySelector('[data-run-counts]')?.textContent).toBe(
+      '4 devices: 3 upgraded · 1 rolled back',
+    );
+    fireEvent.change(within(table).getByRole('combobox'), { target: { value: 'rolled back' } });
+    expect(rows()).toEqual(['fw-01']);
+    expect(within(table).getByRole('link', { name: 'Export CSV' }).getAttribute('href')).toBe(
+      '/api/v1/runs/r1/hosts.csv',
+    );
+    // One block per End the devices reached, with how many.
+    const ends = screen
+      .getByRole('heading', { name: 'Where the devices ended' })
+      .closest('section') as HTMLElement;
+    expect(within(ends).getByRole('heading', { name: /^Done · 3 devices upgraded$/ })).toBeTruthy();
+  });
+
+  it('AFS-411: a run waiting at a gate says its number, who, since and until when; the decision is linked for who may make it', async () => {
+    routes = {
+      ...failedRun('ro'),
+      'GET /runs/r1': () => ({ body: { ...run, state: 'waiting', number: 7 } }),
+      'GET /runs/r1/status': () => ({
+        body: {
+          state: 'waiting',
+          waiting: {
+            step: 'Change approval',
+            by: ['Dana Whitfield'],
+            since: '2026-11-13T12:01:00.000Z',
+            deadline: '2026-11-13T13:01:00.000Z',
+            timeout: 'Notify the board',
+            gate: 'g-node',
+          },
+        },
+      }),
+      'GET /runs/r1/approvals': () => ({
+        body: [
+          {
+            id: 'g1',
+            run: 'r1',
+            node: { id: 'g-node', key: 'approve', title: 'Change approval' },
+            status: 'waiting',
+            approvers: [],
+            notify: [],
+            createdAt: '2026-11-13T12:01:00.000Z',
+            mayDecide: true,
+          },
+        ],
+      }),
+    };
+    await open();
+    const words = await waitFor(() => {
+      const el = document.querySelector('[data-status-block]');
+      if (!el?.querySelector('[data-status-words]')) throw new Error('no status yet');
+      return el.textContent ?? '';
+    });
+    expect(words).toMatch(
+      /^Run #7 · Waiting for approval at Change approval by Dana Whitfield since .+ · if nobody decides by .+ the run goes on its timed out path \(Notify the board\)/,
+    );
+    expect(words).not.toMatch(/changed nothing|simulat/i);
+    expect(
+      (await screen.findByRole('link', { name: 'Decide Change approval' })).getAttribute('href'),
+    ).toBe('#run-approvals');
+  });
+
   it('Diagram shows the workbench and is remembered; Report comes back', async () => {
     routes = failedRun('ro');
     await open();

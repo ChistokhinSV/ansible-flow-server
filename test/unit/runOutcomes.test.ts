@@ -304,6 +304,47 @@ describe('one line per host (AFS-213)', () => {
     ]);
   });
 
+  it('lists the ends reached and exports one row per device, outputs masked (AFS-411)', async () => {
+    const base = VIEW as { summary: Record<string, unknown> };
+    const run = await ended({
+      ...base,
+      summary: {
+        ...base.summary,
+        outputs: {
+          'sw-edge-01': { version: '17.9.4', note: 'token S3CR3T-VALUE' },
+          'sw-edge-02': { version: '=1+1' },
+        },
+      },
+    });
+    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+      ends: { key: string; title: string; label: string; count: number; failed?: boolean }[];
+      outputs: Record<string, Record<string, unknown>>;
+    };
+    // One block per end its devices reached, with how many: the rolled-back host is counted as
+    // rolled back, not at its end.
+    expect(body.ends.map((e) => [e.key, e.count, !!e.failed])).toEqual([
+      ['done', 2, false],
+      ['stopped', 1, true],
+    ]);
+    expect(JSON.stringify(body.outputs)).not.toContain('S3CR3T-VALUE');
+
+    const csv = await get(`/api/v1/runs/${run.id}/hosts.csv`);
+    expect(csv.status).toBe(200);
+    expect(csv.headers.get('content-type')).toMatch(/^text\/csv/);
+    const text = await csv.text();
+    expect(text).not.toContain('S3CR3T-VALUE');
+    const rows = text.trimEnd().split('\r\n');
+    expect(rows[0]).toBe('device,outcome,end,recovery,step,first error,note,version');
+    // A row per device, as many as the page counts.
+    expect(rows).toHaveLength(1 + 5);
+    const back = rows.find((r) => r.startsWith('sw-edge-04,'));
+    expect(back).toMatch(
+      /^sw-edge-04,failed at Read a few facts,Stopped,rollback ran · recovery not verified,Read a few facts,/,
+    );
+    // A value a spreadsheet would run is written as text.
+    expect(rows.find((r) => r.startsWith('sw-edge-02,'))).toMatch(/,'=1\+1$/);
+  });
+
   it('counts a run when it ends, and keeps no count for a run it cannot count (AFS-407)', async () => {
     const run = await ended(VIEW);
     expect((await queue.get(run.id))?.counts).toBeUndefined();
