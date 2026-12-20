@@ -47,7 +47,14 @@ import {
 } from '@ansible-flow/node/run/segments';
 import { runScenarios, type ScenarioRunOptions } from '@ansible-flow/node/scenario/runner';
 import type { Kysely } from 'kysely';
-import { approvedPath } from '../approvals/gates';
+import { approvedPath, rejectedPath } from '../approvals/gates';
+
+/** AFS-412: the rejected way as a gate keeps it. */
+const rejectedWay = (doc: Parameters<typeof rejectedPath>[0], gate: string) => {
+  const way = rejectedPath(doc, gate);
+  return { rejectedAfter: way.steps, ...(way.ends ? { rejectedEnds: true } : {}) };
+};
+
 import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
 import type { Logger } from '../log';
@@ -1555,6 +1562,7 @@ export class Executor implements Stepper {
               ...(node?.intent ? { intent: node.intent } : {}),
               next: nextSteps(doc, current.gate),
               after: approvedPath(doc, current.gate),
+              ...rejectedWay(doc, current.gate),
             },
             whole,
             stepRec && control ? control : undefined,

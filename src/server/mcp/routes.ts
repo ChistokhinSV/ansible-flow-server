@@ -18,6 +18,7 @@ import { Server, WebStandardStreamableHTTPServerTransport } from '@modelcontextp
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { Access } from '../access/grants';
+import { comparedLines, type Gate, waysOut } from '../approvals/types';
 import type { Schema } from '../db/schema';
 import type { Inbox, InboxItem, InboxVerb } from '../inbox/types';
 import { INVENTORY_TOOL, listInventory } from '../inventory/mcp';
@@ -294,7 +295,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'approval_list',
     title: 'List approvals',
     description:
-      'Approvals that wait for a decision that you may see, and whether you may decide each',
+      'Approvals that wait for a decision that you may see, and whether you may decide each: what each decision does (ifApproved, ifRejected), what this run found before the approval (found) and the earlier check run of the same operation compared with this run, line by line (earlierCheck: commit, inputs, selection, devices, inventory, each same, differs or not verified; a secret input only says that it differs)',
     readOnly: true,
     inputSchema: object({}),
   },
@@ -881,12 +882,9 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         if (r.status !== 200) return refused(r);
         return json(
           (r.json as Record<string, unknown>[]).map((a) => {
-            const gate = a.gate as {
-              node: { key: string; title: string };
-              message?: string;
-              summary?: string;
-              deadline?: string;
-            };
+            const gate = a.gate as Gate;
+            const ways = waysOut(gate);
+            const check = gate.evidence?.checkRun;
             const run = a.run as { id: string; number: number; flow: { name: string } };
             return {
               run: run.id,
@@ -897,6 +895,31 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               ...(gate.message ? { message: gate.message } : {}),
               // AFS-395: what the flow found for the approvers, as text.
               ...(gate.summary ? { summary: summaryPlain(gate.summary) } : {}),
+              // AFS-412: what this run found before the approval, apart from the earlier check.
+              ...(gate.summary || gate.hosts?.length
+                ? {
+                    found: {
+                      ...(gate.summary ? { summary: summaryPlain(gate.summary) } : {}),
+                      ...(gate.hosts?.length ? { waitingHosts: gate.hosts } : {}),
+                    },
+                  }
+                : {}),
+              ifApproved: ways.approve,
+              ifRejected: ways.reject,
+              ...(gate.evidence
+                ? {
+                    earlierCheck: check
+                      ? {
+                          run: check.number,
+                          state: check.state,
+                          ...(check.endedAt ? { endedAt: check.endedAt } : {}),
+                          ...(check.compared
+                            ? { compared: comparedLines(check.compared).map((l) => l.text) }
+                            : {}),
+                        }
+                      : 'No earlier check of this operation',
+                  }
+                : {}),
               ...(gate.deadline ? { deadline: gate.deadline } : {}),
               launchedBy: a.requestedBy,
               mayDecide: a.mayDecide,
