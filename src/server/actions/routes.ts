@@ -66,6 +66,7 @@ import {
   placeOf,
   removeAction,
   revokeActionToken,
+  runnerCount,
   setAction,
   ungrantAction,
   workspaceActionGrants,
@@ -1087,9 +1088,35 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       ...(manage ? { people: await workspacePeople(db, place.workspace) } : {}),
       // AFS-176: its signed links, by name (never the tokens).
       ...(manage && action ? { tokens: await actionTokens(db, place.config) } : {}),
+      // AFS-413: what it runs and who may run it, said where it is published.
+      ...(manage ? { standing: await standingOf(place) } : {}),
       mayManage: manage,
     };
   });
+
+  /**
+   * AFS-413: the commit an operation runs (a pin, or its branch's newest), whether the flow has
+   * changes not saved yet (a draft, which no run reads), and how many people may run it.
+   */
+  const standingOf = async (place: NonNullable<Awaited<ReturnType<typeof placeOf>>>) => {
+    const config = await configs.get(place.config);
+    const project = await getProject(db, place.project);
+    const branch = config?.gitRef ?? project?.gitRef ?? '';
+    const now = config?.commit
+      ? undefined
+      : await deps.git.resolve(place.project, branch).catch(() => undefined);
+    const draft = await db
+      .selectFrom('flow_draft')
+      .select('revision')
+      .where('project_id', '=', place.project)
+      .where('file', '=', place.file)
+      .executeTakeFirst();
+    return {
+      ...(config?.commit ? { pinned: config.commit } : { branch, ...(now ? { commit: now } : {}) }),
+      ...(draft && draft.revision > 0 ? { unsaved: true } : {}),
+      runners: await runnerCount(db, place.config),
+    };
+  };
 
   app.put<WithId & { Body: ActionSettings }>(
     '/api/v1/operations/:id/publication',

@@ -450,6 +450,26 @@ export async function actionGrants(db: Db, config: string): Promise<ActionGrant[
   return (await grantRows(db, { config })).map(grantOf);
 }
 
+/**
+ * AFS-413: how many people may run an action through its grants: the people named, and the
+ * members of the groups named, each once. Who edits the flow, or administers, is not counted.
+ */
+export async function runnerCount(db: Db, config: string): Promise<number> {
+  const grants = await actionGrants(db, config);
+  const people = new Set(
+    grants.filter((g) => g.principal.type === 'user').map((g) => g.principal.id),
+  );
+  const groups = grants.filter((g) => g.principal.type === 'group').map((g) => g.principal.id);
+  if (groups.length)
+    for (const m of await db
+      .selectFrom('group_member')
+      .select('user_id')
+      .where('group_id', 'in', groups)
+      .execute())
+      people.add(m.user_id);
+  return people.size;
+}
+
 /** AFS-175: the action grants of a workspace, for its Access tab. */
 export async function workspaceActionGrants(
   db: Db,

@@ -32,6 +32,7 @@ import type {
   ActionProgress,
   ActionSettings,
   ActionToken,
+  PublishedStanding,
   WorkspaceAction,
   WorkspaceActionGrant,
 } from '../server/actions/types';
@@ -994,6 +995,8 @@ export const api = {
       };
       /** AFS-201: where it is (its workspace, project, configuration), for who may see the flow. */
       place?: ActionPlaceWords;
+      /** AFS-413: for who may change it: what it runs, and how many may run it. */
+      standing?: PublishedStanding;
       mayManage: boolean;
     }>('GET', `/operations/${encodeURIComponent(config)}/publication`),
   setConfigAction: (config: string, settings: ActionSettings) =>

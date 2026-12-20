@@ -23,6 +23,7 @@ import { MissingProject } from './help';
 import { FlowHistory, flowAt } from './history';
 import { launchAddress } from './launch';
 import { InsertFromLibrary, LibraryCopies } from './library';
+import { OperationsButton } from './makeOperation';
 import { decidedOutcomes, quietEndOrigins } from './outputText';
 import { Link, navigate, useSearch } from './router';
 import { tellFrame, useFrameAsked, useFrameForward, useRunFeed } from './runFeed';
@@ -150,14 +151,9 @@ export function FlowPage({
   }, [project?.id, file, me.login]);
   // As on the project's page: rw on the flow adds a configuration for it.
   const mayAdd = exists && !!access && flowLevel(access, file) === 'rw';
-  // AFS-383: what Check it offers (inventories, credentials, the image), asked only for a flow
-  // that has no configuration; the server gives it to rw on the workspace.
-  const checkOffer = useFirstCheckOffer(
-    project?.id,
-    undefined,
-    mayAdd && configs.data?.length === 0,
-    project?.commit,
-  );
+  // AFS-383: what Check it offers (inventories, credentials, the image); AFS-413: and what a new
+  // operation's sheet does. The server gives it to rw on the workspace.
+  const checkOffer = useFirstCheckOffer(project?.id, undefined, mayAdd, project?.commit);
   // AFS-109: copying and deleting the file is a change of the project's files (rw on the workspace).
   const mayChangeFiles = !!access && (access.admin || access.workspace === 'rw');
   const here = `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(key)}`;
@@ -902,12 +898,20 @@ export function FlowPage({
                 ))}
               </span>
             )}
-            {!gone &&
-              configs.data?.map((c) => (
-                <Link key={c.id} to={`${here}/launch/${encodeURIComponent(c.id)}`}>
-                  Launch: {c.name}
-                </Link>
-              ))}
+            {/* AFS-413: one button, Operations: none opens the sheet, one is that operation,
+                several a list with Create another. */}
+            {!gone && project && configs.data && (
+              <OperationsButton
+                workspace={workspace}
+                project={project}
+                flow={{ file, name: flow?.name ?? file }}
+                configs={configs.data}
+                offer={mayAdd ? checkOffer : undefined}
+                newAddress={
+                  mayAdd ? `${here}/launch/new?flow=${encodeURIComponent(file)}` : undefined
+                }
+              />
+            )}
             {/* AFS-383: a flow with no configuration yet is checked from here in one press. */}
             {configs.data?.length === 0 && mayAdd && !gone && project && flow?.ok && (
               <CheckFlowButton
@@ -917,14 +921,6 @@ export function FlowPage({
                 offer={checkOffer}
               />
             )}
-            {configs.data?.length === 0 &&
-              (mayAdd ? (
-                <Link to={`${here}/launch/new?flow=${encodeURIComponent(file)}`}>
-                  Add an operation
-                </Link>
-              ) : (
-                <span className="muted">No operation</span>
-              ))}
             {!!runs.data?.length && (
               <span>
                 Latest runs:{' '}

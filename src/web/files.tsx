@@ -10,6 +10,7 @@ import type { Editor } from './codeEditor';
 import { ask } from './confirm';
 import { FirstCheckButton, useFirstCheckOffer } from './firstCheck';
 import { MissingProject } from './help';
+import { MakeOperationButton } from './makeOperation';
 import { ProjectStatus } from './pages';
 import { Link, navigate } from './router';
 import { kindOf, type ThemeChoice } from './theme';
@@ -1244,12 +1245,21 @@ export function FilesPage({
                 </h2>
                 <p className="actions">
                   {project && !file.state && (
-                    <FirstCheckButton
-                      workspace={workspace}
-                      project={project}
-                      path={file.path}
-                      offer={firstCheck}
-                    />
+                    <>
+                      <FirstCheckButton
+                        workspace={workspace}
+                        project={project}
+                        path={file.path}
+                        offer={firstCheck}
+                      />
+                      {/* AFS-413: an operation of the playbook or script, without the canvas. */}
+                      <MakeOperationButton
+                        workspace={workspace}
+                        project={project}
+                        path={file.path}
+                        offer={firstCheck}
+                      />
+                    </>
                   )}
                   {FLOW.test(file.path) && file.state !== 'new' && (
                     <>

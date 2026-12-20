@@ -55,6 +55,31 @@ left, with a link to finish it. Check mode changes nothing on the hosts, except 
 Runs search the repository's top-level `roles/` and `collections/` folders, so a standard layout
 needs no `ansible.cfg` for them; an `ansible.cfg` that names its own paths still wins.
 
+## An operation of a playbook or a script, without the canvas
+
+To run a playbook or a script as it is, as an operation people launch and publish, open it on the
+**Files** tab and press **Create operation from playbook** (beside **Make a flow and check it**) or,
+for a `.py` or `.sh` script, **Make an operation**. It needs rw on the workspace. You are not taken to
+the canvas.
+
+The sheet asks the **Operation name** (from the file: `site.yml` is _Site_, `check_bgp.py` is
+_Check bgp_; _Site 2_ when the name is taken), the **Inventory**, **Credentials** and **Image** as above,
+and for a script two more things:
+
+- **Fields found in the script**: what the script takes, read from its text without running it:
+  its `argparse` arguments (flag, type, default, help, whether it is required) and the keys it reads
+  from its JSON input. Untick the ones the operation should not ask. Each one ticked becomes an input
+  of the operation's form and is handed to the script on its command line. A script whose text shows
+  none says so; add its inputs on the flow's canvas then.
+- **Where and how often it runs**: on each device (the script is copied there); on the controller,
+  once for each device; or on the controller once for all the devices together, handed the list of
+  devices.
+
+**Make the operation** commits a flow of one step that runs the file
+(`flows/<key>/<key>.flow.yaml`, one commit, you its author), makes the operation and opens it. No
+run starts: a check run is one press on the operation's page. Which devices a wrapped playbook's
+plays reach is the playbook's own `hosts:` for now.
+
 **The first operation of a flow** (its **Add an operation**) starts as the
 project's newest one, and says so: "Same as Site (check): inventory, credentials, image". **Start
 empty** clears those fields.

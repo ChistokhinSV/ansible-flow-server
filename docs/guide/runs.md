@@ -14,6 +14,13 @@ A **operation** binds a flow to everything needed to run it repeatedly under a c
 name. Operators (`operator` or higher) launch it; editors (`rw` on the flow) create and change it on
 the project's **Overview** (**Add an operation**).
 
+**A flow's page** has one **Operations** button. With no operation yet it opens a short sheet
+(inventory, credentials, image) that makes one and opens it, without starting a run; with one, it is
+that operation; with several, it lists them with **Create another**. It never picks the newest one
+for you. Who may not make one goes to the full form of a new operation, or sees _No operation_. A
+playbook or a script on the **Files** tab can become an operation too: see
+[Import playbooks](import-playbooks.md#an-operation-of-a-playbook-or-a-script-without-the-canvas).
+
 **A flow with no operation yet** offers **Check it…** on its page, to people with `rw` on
 the workspace. It asks for the inventory, credentials and image, makes the operation
 "<flow name> (check)" in Check mode and starts a check run. When the flow asks for inputs, its
