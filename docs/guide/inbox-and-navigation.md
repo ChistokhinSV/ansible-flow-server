@@ -15,7 +15,9 @@ have nothing in is not shown.
   - **Inbox** (`/`, or `/inbox` when Operations is your home): your daily triage, badged with how
     many items need you and you have not marked read.
   - **Runs** (`/runs`): all runs across workspaces, filterable by workspace, state, project, launch
-    operation and **Mine**.
+    operation and **Mine**. **Not ended** lists every run that has not ended (queued, running,
+    paused, waiting for an approval); **Running** and **Waiting** are narrower, and each choice
+    says what it holds when you point at it.
   - **Approvals** (`/approvals`): gates waiting for a decision, badged with your pending count.
   - **Operations** (`/operations`): the [catalog of published operations](actions.md#the-operations-page)
     you can run (people who may only run published operations see **Operations** as their entire

@@ -232,6 +232,8 @@ describe("a run's own token (AFS-116)", () => {
     await ex.start();
     await stateIs(run.id, 'waiting');
     await ex.stop();
+    // AFS-417: a run waiting for an approval has not ended: Not ended (going) lists it.
+    expect((await queue.list({ state: 'going' })).map((r) => r.id)).toContain(run.id);
     const [first] = ran;
     // The container gets the address, a token and whether to check the certificate, by name.
     for (const name of ['AFS_URL', 'AFS_TOKEN', 'AFS_VALIDATE_CERTS'])
