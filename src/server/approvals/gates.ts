@@ -15,7 +15,7 @@ import type { Kysely } from 'kysely';
 import type { Access } from '../access/grants';
 import type { Schema } from '../db/schema';
 import { SUMMARY_MAX } from '../runs/summaries';
-import type { CheckRunEvidence, Gate, GateStatus } from './types';
+import type { CheckRunEvidence, Compared, Comparison, Gate, GateStatus } from './types';
 
 export type { Gate, GateStatus };
 
@@ -49,6 +49,8 @@ const gateOf = (row: Row): Gate => {
     next?: Gate['next'];
     intent?: string;
     after?: string[];
+    rejectedAfter?: string[];
+    rejectedEnds?: boolean;
     summary?: string;
   };
   const hosts = waitingHosts(row.carried_json, row.node_key);
@@ -70,6 +72,8 @@ const gateOf = (row: Row): Gate => {
     ...(hosts ? { hosts } : {}),
     ...(approval.next && Object.keys(approval.next).length ? { next: approval.next } : {}),
     ...(approval.after?.length ? { after: approval.after } : {}),
+    ...(approval.rejectedAfter ? { rejectedAfter: approval.rejectedAfter } : {}),
+    ...(approval.rejectedEnds ? { rejectedEnds: true } : {}),
     createdAt: row.created_at,
   };
 };
@@ -88,6 +92,9 @@ export interface NewGate {
   intent?: string;
   /** AFS-271: the steps on the approved path, by title (`approvedPath`). */
   after?: string[];
+  /** AFS-412: the steps on the rejected path, by title, and whether it ends (`rejectedPath`). */
+  rejectedAfter?: string[];
+  rejectedEnds?: boolean;
   /** AFS-395: what the flow rendered for the approvers (Markdown, HTML allowed), masked. */
   summary?: string;
 }
@@ -105,7 +112,12 @@ export async function openGate(db: Db, input: NewGate, now = new Date()): Promis
     carried_json: JSON.stringify(input.carried),
     deadline: input.deadline ? input.deadline.toISOString() : null,
     approval_json:
-      input.approval || input.next || input.intent || input.after?.length || input.summary
+      input.approval ||
+      input.next ||
+      input.intent ||
+      input.after?.length ||
+      input.rejectedAfter ||
+      input.summary
         ? JSON.stringify({
             ...input.approval,
             ...(input.summary?.trim()
@@ -114,6 +126,8 @@ export async function openGate(db: Db, input: NewGate, now = new Date()): Promis
             ...(input.next ? { next: input.next } : {}),
             ...(input.intent?.trim() ? { intent: input.intent.trim() } : {}),
             ...(input.after?.length ? { after: input.after } : {}),
+            ...(input.rejectedAfter ? { rejectedAfter: input.rejectedAfter } : {}),
+            ...(input.rejectedEnds ? { rejectedEnds: true } : {}),
           })
         : null,
     decided_by: null,
@@ -133,44 +147,204 @@ export const PATH_STEPS = 8;
  * approved port's step, then each step's ok port, up to an end. A step that branches (a decision,
  * another approval, parallel paths) is the last one listed: past it the way depends on the hosts.
  */
-export function approvedPath(
-  doc: {
-    nodes: { id: string; title: string; type?: string }[];
-    edges?: { from: { node: string; port: string }; to: { node: string } }[];
-  },
-  gate: string,
-): string[] {
+export function approvedPath(doc: PathDoc, gate: string): string[] {
+  return walk(doc, gate, 'approved').titles;
+}
+
+type PathDoc = {
+  nodes: { id: string; title: string; type?: string }[];
+  edges?: { from: { node: string; port: string }; to: { node: string } }[];
+};
+
+function walk(doc: PathDoc, gate: string, port: string) {
   const titles: string[] = [];
   const seen = new Set<string>([gate]);
-  let edge = doc.edges?.find((e) => e.from.node === gate && e.from.port === 'approved');
+  let ends = false;
+  let edge = doc.edges?.find((e) => e.from.node === gate && e.from.port === port);
   while (edge && titles.length < PATH_STEPS) {
     const to = edge.to.node;
     const node = doc.nodes.find((n) => n.id === to);
     if (!node || seen.has(node.id)) break;
     seen.add(node.id);
     titles.push(node.title);
-    if (node.type === 'end') break;
+    if (node.type === 'end') {
+      ends = true;
+      break;
+    }
     edge = doc.edges?.find((e) => e.from.node === node.id && e.from.port === 'ok_hosts');
   }
-  return titles;
+  return { titles, ends };
+}
+
+/**
+ * AFS-412: the way a rejection sends the hosts, as `approvedPath` from the rejected port: the
+ * steps before the end it reaches (the end itself is "then ends"), and whether it reaches one.
+ */
+export function rejectedPath(doc: PathDoc, gate: string): { steps: string[]; ends: boolean } {
+  const { titles, ends } = walk(doc, gate, 'rejected');
+  return { steps: ends ? titles.slice(0, -1) : titles, ends };
 }
 
 const ENDED = ['succeeded', 'failed', 'cancelled', 'lost'];
+
+/** AFS-412: what of a run the comparison reads. */
+export interface RunSide {
+  commit: string;
+  inventory: string | null;
+  limit: string | null;
+  /** The chosen hosts of a run again on some hosts (its hosts file); null: none. */
+  chosen: string[] | null;
+  /** The hosts it actually had (its view); undefined: no view kept. */
+  hosts: string[] | undefined;
+  /** Its inputs in full (secrets too), opened on the server; undefined: not readable. */
+  inputs: Record<string, unknown> | undefined;
+  /** Its inputs as shown: secrets as ***. */
+  shown: Record<string, unknown>;
+}
+
+const LISTED = 6;
+const list = (names: readonly string[]) =>
+  names.length > LISTED
+    ? `${names.slice(0, LISTED).join(', ')} and ${names.length - LISTED} more`
+    : names.join(', ');
+/** Key order does not make two values differ. */
+const stable = (v: unknown): string =>
+  JSON.stringify(v, (_k, x) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => p.localeCompare(q)))
+      : x,
+  ) ?? 'undefined';
+const selectionWords = (r: RunSide) =>
+  r.chosen
+    ? `chosen hosts ${list(r.chosen)}`
+    : r.limit
+      ? `limit "${r.limit}"`
+      : 'all hosts of the inventory';
+
+/**
+ * AFS-412: an earlier check run compared with this run, line by line. Inputs are compared from
+ * the opened values, never the shown copy (two secrets both read ***); a secret that differs is
+ * said to, never shown. A side without what a line needs reads "not verified".
+ */
+export function compareRuns(check: RunSide, now: RunSide): Compared {
+  const commit: Comparison =
+    check.commit === now.commit
+      ? { is: 'same' }
+      : { is: 'differs', how: `${check.commit.slice(0, 7)} then, ${now.commit.slice(0, 7)} now` };
+
+  let inputs: Comparison;
+  if (!check.inputs || !now.inputs) inputs = { is: 'not verified' };
+  else {
+    const names = [...new Set([...Object.keys(check.inputs), ...Object.keys(now.inputs)])].sort();
+    const differ = names.filter((n) => stable(check.inputs?.[n]) !== stable(now.inputs?.[n]));
+    const secret = (n: string) => check.shown[n] === '***' || now.shown[n] === '***';
+    const plain = differ.filter((n) => !secret(n));
+    const hidden = differ.filter(secret);
+    inputs = differ.length
+      ? {
+          is: 'differs',
+          how: [
+            ...(plain.length ? [list(plain)] : []),
+            ...(hidden.length === 1
+              ? ['a protected input differs']
+              : hidden.length
+                ? [`${hidden.length} protected inputs differ`]
+                : []),
+          ].join('; '),
+        }
+      : { is: 'same' };
+  }
+
+  const was = selectionWords(check);
+  const is = selectionWords(now);
+  const selection: Comparison =
+    was === is ? { is: 'same', how: is } : { is: 'differs', how: `${was} then, ${is} now` };
+
+  let devices: Comparison;
+  if (!check.hosts || !now.hosts) devices = { is: 'not verified' };
+  else {
+    const before = new Set(check.hosts);
+    const after = new Set(now.hosts);
+    const added = now.hosts.filter((h) => !before.has(h)).sort();
+    const gone = check.hosts.filter((h) => !after.has(h)).sort();
+    devices =
+      added.length || gone.length
+        ? {
+            is: 'differs',
+            how: [
+              ...(added.length ? [`+${list(added)}`] : []),
+              // U+2212 MINUS SIGN: a hyphen would read as part of a host name.
+              ...(gone.length ? [`\u2212${list(gone)}`] : []),
+            ].join(' '),
+          }
+        : {
+            is: 'same',
+            how: `${now.hosts.length} ${now.hosts.length === 1 ? 'device' : 'devices'}`,
+          };
+  }
+
+  // The same file is said as that: its content may have changed between the two runs.
+  const file = (r: RunSide) => r.inventory ?? "the project's default inventory";
+  const inventory: Comparison =
+    file(check) === file(now)
+      ? { is: 'same', how: `same file: ${file(now)}` }
+      : { is: 'differs', how: `${file(check)} then, ${file(now)} now` };
+
+  return { commit, inputs, selection, devices, inventory };
+}
+
+const COMPARED_COLUMNS = [
+  'id',
+  'commit_id',
+  'inventory',
+  'run_limit',
+  'limit_hosts_json',
+  'view_json',
+  'inputs_shown_json',
+] as const;
+
+const parsed = <T>(json: string | null): T | undefined => {
+  if (!json) return undefined;
+  try {
+    return JSON.parse(json) as T;
+  } catch {
+    return undefined;
+  }
+};
+
+async function comparedSide(
+  row: Pick<Schema['run'], (typeof COMPARED_COLUMNS)[number]>,
+  open: ((run: string) => Promise<Record<string, unknown> | undefined>) | undefined,
+): Promise<RunSide> {
+  const hosts = parsed<{ summary?: { hosts?: unknown } }>(row.view_json)?.summary?.hosts;
+  const chosen = parsed<unknown>(row.limit_hosts_json);
+  return {
+    commit: row.commit_id,
+    inventory: row.inventory,
+    limit: row.run_limit,
+    chosen: Array.isArray(chosen) ? chosen.map(String) : null,
+    hosts: Array.isArray(hosts) ? hosts.map(String) : undefined,
+    inputs: open ? await open(row.id).catch(() => undefined) : undefined,
+    shown: parsed<Record<string, unknown>>(row.inputs_shown_json) ?? {},
+  };
+}
 
 /**
  * AFS-271: the last check run of a run's operation that had ended when the run was
  * launched: what was known then, so a check run still going at launch is not evidence when it
  * ends later. A run of no configuration has none to weigh (undefined). The index
- * `run_config_mode_created` (migration 0042) keeps it off a scan of every run.
+ * `run_config_mode_created` (migration 0042) keeps it off a scan of every run. AFS-412: compared
+ * with the run line by line; `open` reads a run's sealed inputs (never shown or logged).
  */
 export async function evidenceOf(
   db: Db,
   run: { id: string; config?: string | undefined; commit: string; createdAt: string },
+  open?: (run: string) => Promise<Record<string, unknown> | undefined>,
 ): Promise<Gate['evidence']> {
   if (!run.config) return undefined;
   const last = await db
     .selectFrom('run')
-    .select(['id', 'number', 'state', 'ended_at', 'commit_id'])
+    .select(['number', 'state', 'ended_at', ...COMPARED_COLUMNS])
     .where('config_id', '=', run.config)
     .where('mode', '=', 'check')
     .where('id', '!=', run.id)
@@ -181,12 +355,20 @@ export async function evidenceOf(
     .limit(1)
     .executeTakeFirst();
   if (!last) return {};
+  const mine = await db
+    .selectFrom('run')
+    .select([...COMPARED_COLUMNS])
+    .where('id', '=', run.id)
+    .executeTakeFirst();
   const checkRun: CheckRunEvidence = {
     id: last.id,
     number: last.number,
     state: last.state,
     ...(last.ended_at ? { endedAt: last.ended_at } : {}),
     sameCommit: last.commit_id === run.commit,
+    ...(mine
+      ? { compared: compareRuns(await comparedSide(last, open), await comparedSide(mine, open)) }
+      : {}),
   };
   return { checkRun };
 }

@@ -43,6 +43,13 @@ export interface Gate {
    */
   after?: string[];
   /**
+   * AFS-412: the steps the hosts go through once rejected, by title, in order, as `after` for the
+   * approved path. Absent on gates opened before it (and by workers that do not send it).
+   */
+  rejectedAfter?: string[];
+  /** AFS-412: the rejected path reaches an end after those steps (the run then ends). */
+  rejectedEnds?: boolean;
+  /**
    * AFS-271: what a decider can weigh while it waits: the last check run of the same launch
    * configuration that had ended when this run was launched (none: an empty object). Absent for a
    * run of no configuration.
@@ -58,6 +65,29 @@ export interface CheckRunEvidence {
   state: string;
   endedAt?: string;
   sameCommit: boolean;
+  /**
+   * AFS-412: the check compared with this run, line by line. Absent where it was not compared
+   * (an older server's answer).
+   */
+  compared?: Compared;
+}
+
+/** AFS-412: how one thing of the earlier check compares with this run. */
+export type Likeness = 'same' | 'differs' | 'not verified';
+export interface Comparison {
+  is: Likeness;
+  /** How it differs, or what "same" means (an inventory: the same file, not its content). */
+  how?: string;
+}
+export interface Compared {
+  commit: Comparison;
+  /** From the sealed values; a secret that differs is only said to differ, never shown. */
+  inputs: Comparison;
+  /** The limit or the chosen hosts, as asked for. */
+  selection: Comparison;
+  /** The hosts each run actually had. */
+  devices: Comparison;
+  inventory: Comparison;
 }
 
 /**
@@ -93,4 +123,56 @@ export interface WaitingApproval {
   mayDecide: boolean;
   /** Why not, when not. */
   why?: string;
+}
+
+/**
+ * AFS-412: both ways out of a gate in the flow's words, for the card and MCP alike. A gate from
+ * before the rejected path was kept says only the rejected step it knows.
+ */
+export function waysOut(gate: Gate): { approve: string; reject: string } {
+  const next = gate.after?.[0] ?? gate.next?.approved;
+  const approve = next ? `The run continues now with ${next}` : 'The run continues now';
+  let reject: string;
+  if (gate.rejectedAfter) {
+    const steps = gate.rejectedAfter;
+    reject = steps.length
+      ? `The run takes its rejected path: ${steps.join(' › ')}${gate.rejectedEnds ? ', then ends' : ''}`
+      : gate.rejectedEnds
+        ? 'The run ends'
+        : 'The hosts do not go on';
+  } else
+    reject = gate.next?.rejected
+      ? `The run takes its rejected path: ${gate.next.rejected}`
+      : 'The hosts do not go on';
+  return { approve, reject };
+}
+
+const COMPARED_LABELS: [keyof Compared, string][] = [
+  ['commit', 'Commit'],
+  ['inputs', 'Inputs'],
+  ['selection', 'Selection'],
+  ['devices', 'Devices'],
+  ['inventory', 'Inventory'],
+];
+
+/**
+ * AFS-412: an earlier check compared with this run, one line per thing: "Devices: differ:
+ * +fw-02". The inventory's "same" is its file's, said as that.
+ */
+export function comparedLines(
+  compared: Compared,
+): { key: keyof Compared; label: string; is: Likeness; text: string }[] {
+  return COMPARED_LABELS.map(([key, label]) => {
+    const c = compared[key];
+    const plural = key === 'inputs' || key === 'devices';
+    const text =
+      c.is === 'same'
+        ? key === 'inventory' && c.how
+          ? c.how
+          : `same${c.how ? ` (${c.how})` : ''}`
+        : c.is === 'differs'
+          ? `${plural ? 'differ' : 'differs'}${c.how ? `: ${c.how}` : ''}`
+          : 'not verified';
+    return { key, label, is: c.is, text: `${label}: ${text}` };
+  });
 }

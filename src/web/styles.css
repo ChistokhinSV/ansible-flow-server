@@ -5688,6 +5688,26 @@ button.rail-item:hover:not(:disabled) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* AFS-412: what this run found and the earlier check, each under its own label. */
+.gate-part {
+  margin: 10px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gate-part-label {
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+.gate-compared {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.gate-compared li[data-is="differs"] {
+  color: var(--warn);
+}
+.gate-compared li[data-is="not verified"] {
+  color: var(--muted);
+}
 @container (max-width: 520px) {
   .gate-next {
     grid-template-columns: minmax(0, 1fr);

@@ -85,6 +85,12 @@ const AWX_IMPORT = obj(
   },
   'An AWX import or its preview',
 );
+/** AFS-412: how one thing of an earlier check run compares with the run an approval is of. */
+const comparison = obj(
+  { is: of('same', 'differs', 'not verified') },
+  { how: str },
+  'How one thing compares: same, differs (and how; a secret input only that it differs) or not verified',
+);
 /** AFS-407: how many of a run's hosts ended in one place. */
 const OUTCOME_COUNT = obj(
   { key: str, label: str, count: int },
@@ -746,10 +752,24 @@ export const SCHEMAS = {
       deciders: strings,
       next: obj({}, { approved: str, rejected: str, timeout: str }),
       after: strings,
+      rejectedAfter: strings,
+      rejectedEnds: bool,
       evidence: obj(
         {},
         {
-          checkRun: obj({ id: str, number: int, state: str, sameCommit: bool }, { endedAt: time }),
+          checkRun: obj(
+            { id: str, number: int, state: str, sameCommit: bool },
+            {
+              endedAt: time,
+              compared: obj({
+                commit: comparison,
+                inputs: comparison,
+                selection: comparison,
+                devices: comparison,
+                inventory: comparison,
+              }),
+            },
+          ),
         },
       ),
       mayDecide: bool,
