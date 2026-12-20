@@ -835,26 +835,99 @@ function WouldRun({
 }
 
 const hostsWord = (n: number) => `${n} ${n === 1 ? 'host' : 'hosts'}`;
+const devicesWord = (n: number) => `${n} ${n === 1 ? 'device' : 'devices'}`;
+
+/** AFS-410: names in a line: the first few, then how many more ("a, b and 2 more"). */
+export function namesLine(names: readonly string[], count = names.length, shown = 2): string {
+  const first = names.slice(0, shown);
+  const more = count - first.length;
+  if (more <= 0)
+    return first.length < 2
+      ? first.join('')
+      : `${first.slice(0, -1).join(', ')} and ${first.at(-1)}`;
+  return `${first.join(', ')} and ${more} more`;
+}
 
 /**
- * AFS-272: the hosts the targets match as the inventory says now, in a few words. Why none would
- * run, or why the inventory did not answer, is said once, at the targets' field.
+ * AFS-410: what the launch button says: what it does and to how many devices, when the inventory
+ * said (a dynamic inventory decides them when it runs: no number is guessed).
  */
-function hostsNow(reply: FactsReply | undefined, hasTargets: boolean): string {
-  if (!hasTargets) return "the hosts the flow's steps name";
-  if (!reply) return 'reading the inventory…';
-  if (noHostWhy(reply)) return 'no host would run';
+export function launchWord(real: boolean, count: number | undefined): string {
+  if (count === undefined) return real ? 'Run on the devices' : 'Check the devices';
+  return real ? `Run on ${devicesWord(count)}` : `Check ${devicesWord(count)}`;
+}
+
+/**
+ * AFS-410: the devices line of "What will happen": how many and the first names, the whole list
+ * one press away; a dynamic inventory's are decided when the run starts.
+ */
+function DevicesNow({
+  reply,
+  hasTargets,
+  dynamic,
+}: {
+  reply: FactsReply | undefined;
+  hasTargets: boolean;
+  dynamic: boolean;
+}) {
+  if (dynamic) return <>The devices are decided when it runs</>;
+  if (!hasTargets) return <>The devices the flow's steps name</>;
+  if (!reply) return <>Reading the inventory…</>;
+  // Why is said once, at the targets' field.
+  if (noHostWhy(reply)) return <>No device would run</>;
   const facts = reply.facts;
-  if (!facts) return 'not known yet';
-  const shown = (hosts: readonly string[], count: number) =>
-    `${hostsWord(count)}: ${hosts.slice(0, 5).join(', ')}${count > 5 ? ', …' : ''}`;
-  const words = reply.limited
-    ? `${shown(reply.limited.hosts, reply.limited.count)} (the limit leaves ${reply.limited.count} of ${facts.count})`
-    : shown(facts.hosts, facts.count);
+  if (!facts) return <>Not known yet</>;
+  const hosts = reply.limited ? reply.limited.hosts : facts.hosts;
+  const count = reply.limited ? reply.limited.count : facts.count;
   const missing = facts.unknown.length;
-  return missing
-    ? `${words}; ${missing} ${missing === 1 ? 'target is' : 'targets are'} not in the inventory`
-    : words;
+  return (
+    <>
+      {devicesWord(count)}: {namesLine(hosts, count)}
+      {reply.limited ? ` (the limit leaves ${count} of ${facts.count})` : ''}
+      {missing > 0 && `; not in the inventory: ${facts.unknown.join(', ')}`}
+      {count > 2 && hosts.length > 0 && (
+        <details className="all-devices" data-all-devices>
+          <summary>All {devicesWord(count)}</summary>
+          <p>
+            {hosts.join(', ')}
+            {hosts.length < count ? `, and ${count - hosts.length} more` : ''}
+          </p>
+        </details>
+      )}
+    </>
+  );
+}
+
+/** AFS-410: whether the run reaches the devices at all, as the flow's steps say. */
+function contactWords(happens: LaunchForm['happens']): string {
+  if (!happens) return 'Not known';
+  if (happens.contact === 'yes') return 'It connects to the devices';
+  if (happens.contact === 'no') return 'It does not connect to any device';
+  return 'It is not known whether it connects to the devices: a playbook step names its own hosts';
+}
+
+/** AFS-410: what the run may change, in a check or for real. */
+function changeLines(happens: LaunchForm['happens'], real: boolean): string[] {
+  const lines = [real ? 'It may change the devices' : 'It reports what would change'];
+  if (!real && happens?.realInCheck.length)
+    lines.push(`These steps change devices even in a check: ${happens.realInCheck.join(', ')}`);
+  if (happens?.unknowable.length)
+    lines.push(
+      `It cannot be known from the flow whether ${happens.unknowable.join(', ')} ${happens.unknowable.length === 1 ? 'changes' : 'change'} anything`,
+    );
+  return lines;
+}
+
+/** AFS-410: who must approve, or that a check does not wait. */
+function approvalWords(approvals: NonNullable<LaunchForm['approvals']>, real: boolean): string {
+  if (!approvals.length) return 'No approval in this flow';
+  if (!real) return 'No approval wait in a check: its approvals pass by themselves';
+  return approvals
+    .map(
+      (a) =>
+        `It waits for ${a.approvers.length ? a.approvers.join(', ') : 'an approver'} at ${a.title}`,
+    )
+    .join('; ');
 }
 
 /**
@@ -893,7 +966,27 @@ function WillRun({
   const credentials = c.credentialNames?.length ? c.credentialNames : c.credentials;
   return (
     <aside className="panel will-run" aria-labelledby="will-run" data-will-run>
-      <h2 id="will-run">What will run</h2>
+      <h2 id="will-run">What will happen</h2>
+      {/* AFS-410: four lines, worked out again when a field changes. */}
+      <dl className="facts happens" data-happens>
+        <dt>Devices</dt>
+        <dd data-will-hosts>
+          <DevicesNow reply={reply} hasTargets={hasTargets} dynamic={!!form.dynamic} />
+        </dd>
+        <dt>Contact</dt>
+        <dd data-will-contact>{contactWords(form.happens)}</dd>
+        <dt>Changes</dt>
+        <dd data-will-changes>
+          {changeLines(form.happens, real).map((l) => (
+            <span key={l} className="happens-line">
+              {l}
+            </span>
+          ))}
+        </dd>
+        <dt>Approval</dt>
+        <dd data-will-approvals>{approvalWords(approvals, real)}</dd>
+      </dl>
+      <h3>What runs</h3>
       <dl className="facts">
         <dt>Flow</dt>
         <dd>
@@ -929,8 +1022,6 @@ function WillRun({
           changed={scenariosAsked}
           {...(onScenariosBlock ? { onBlocked: onScenariosBlock } : {})}
         />
-        <dt>Hosts</dt>
-        <dd data-will-hosts>{hostsNow(reply, hasTargets)}</dd>
         <dt>Inventory</dt>
         <dd>{c.inventory ? <code>{c.inventory}</code> : 'as ansible.cfg names'}</dd>
         <dt>Image</dt>
@@ -963,19 +1054,6 @@ function WillRun({
             </dd>
           </>
         )}
-        <dt>Approvals</dt>
-        <dd data-will-approvals>
-          {!approvals.length
-            ? 'none in this flow'
-            : real
-              ? approvals
-                  .map(
-                    (a) =>
-                      `${a.title} waits for a decision${a.approvers.length ? ` (${a.approvers.join(', ')})` : ''}`,
-                  )
-                  .join('; ')
-              : `${approvals.map((a) => a.title).join(', ')}: a check run passes ${approvals.length === 1 ? 'it' : 'them'} by itself`}
-        </dd>
         {c.notify && (
           <>
             <dt>Tells</dt>
@@ -1608,6 +1686,11 @@ export function LaunchConfigPage({
     }
   };
   const launchOnce = async (debug: boolean) => {
+    // AFS-410: Enter in a field launches too: the button's reason stands, nothing starts.
+    if (offWhy) {
+      setError(offWhy);
+      return;
+    }
     // AFS-134: a real run changes the hosts: asked first, with what it runs and where.
     const real = (mode ?? form.data?.mode ?? c.mode) === 'real';
     // AFS-191: what the inventory says of the targets and the limit as they are now; read here
@@ -1645,7 +1728,11 @@ export function LaunchConfigPage({
       const where = limitText.trim() ? ` limited to ${limitText.trim()}` : '';
       // AFS-208: and on how many hosts, when the inventory said.
       const count = none ? undefined : (facts?.limited?.count ?? facts?.facts?.count);
-      const on = count ? ` on ${count} ${count === 1 ? 'host' : 'hosts'}` : '';
+      // AFS-410: and which: the dialog repeats the devices' names.
+      const names = facts?.limited?.hosts ?? facts?.facts?.hosts ?? [];
+      const on = count
+        ? ` on ${devicesWord(count)}${names.length ? ` (${namesLine(names, count, 10)})` : ''}`
+        : '';
       // AFS-205: and that it pauses, step by step.
       const pauses = debug
         ? ' It is a debug run: it pauses at your pause points and where a host fails, and shows the hosts’ variables there.'
@@ -1794,6 +1881,31 @@ export function LaunchConfigPage({
   const hostCount = noHostWhy(liveNow)
     ? undefined
     : (liveNow?.limited?.count ?? liveNow?.facts?.count);
+  /**
+   * AFS-410: why the launch button is off: a required field is empty, or the devices typed match
+   * none (a dynamic inventory decides them when it runs: never refused for that).
+   */
+  // The launch form's own word on a field it asks wins over the flow's.
+  const askedFields = new Map((form.data?.launchForm?.fields ?? []).map((a) => [a.name, a]));
+  const emptyRequired = (form.data?.fields ?? []).filter(
+    // A secret may come from the run's credentials: the server says when it is missing.
+    (f) =>
+      (askedFields.get(f.name)?.required ?? f.required) &&
+      !f.stored &&
+      !f.secret &&
+      // Not typed yet: the value the field shows, which is what the launch sends.
+      !(texts[f.name] ?? askedFields.get(f.name)?.text ?? f.text).trim(),
+  );
+  const noDevice = hasTargets && !form.data?.dynamic && liveNow ? noHostWhy(liveNow) : undefined;
+  const offWhy = emptyRequired.length
+    ? `Fill in ${namesLine(
+        emptyRequired.map((f) => f.name),
+        emptyRequired.length,
+        emptyRequired.length,
+      )} first.`
+    : noDevice
+      ? 'No device to run on: see the targets and the limit.'
+      : undefined;
   // The fold opens by itself when something in it has a value, and always when the server points
   // at one of its fields.
   const foldOpen =
@@ -2320,16 +2432,15 @@ export function LaunchConfigPage({
                     <button
                       type="submit"
                       className={chosen === 'real' ? 'primary real' : 'primary'}
-                      disabled={!!busy || !form.data}
+                      disabled={!!busy || !form.data || !!offWhy}
                       title="Ctrl+Enter"
                       aria-keyshortcuts="Control+Enter"
+                      {...(offWhy ? { 'aria-describedby': 'launch-off-why' } : {})}
                       data-launch
                     >
                       {busy === 'launch'
                         ? 'Launching…'
-                        : chosen === 'real'
-                          ? 'Launch real run'
-                          : 'Launch check run'}
+                        : launchWord(chosen === 'real', form.data?.dynamic ? undefined : hostCount)}
                     </button>
                   )}
                   {/* AFS-179: Debug beside Launch: a debug run, for rw (or operator where the
@@ -2343,7 +2454,7 @@ export function LaunchConfigPage({
                         data-launch-debug
                         title="A debug run: pauses at your pause points and where a host fails, and shows each host's variables there (F5 Continue, F10 Step)"
                         onClick={() => void launch(true)}
-                        disabled={!!busy || !form.data}
+                        disabled={!!busy || !form.data || !!offWhy}
                       >
                         {busy === 'debug' ? 'Starting…' : 'Debug'}
                       </button>
@@ -2397,6 +2508,11 @@ export function LaunchConfigPage({
                     </button>
                   )}
                 </div>
+                {mayLaunch && offWhy && (
+                  <p className="muted small" id="launch-off-why" data-launch-off-why>
+                    {offWhy}
+                  </p>
+                )}
                 {firstStepWhy && (
                   <p className="muted small" role="status" data-first-step-why>
                     {firstStepWhy}

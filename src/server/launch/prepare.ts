@@ -22,6 +22,7 @@ import type { ProjectSync } from '../projects/sync';
 import type { RunQueue } from '../runs/queue';
 import type { ScenarioChecks } from '../scenarios/checks';
 import { flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
+import { type Happens, happensOf } from './happens';
 
 /** What a launch may say beyond its configuration. */
 export interface LaunchRequest {
@@ -140,6 +141,13 @@ export interface LaunchForm {
   steps?: string[];
   /** AFS-272: the flow's approvals, by title, with the approvers each names (none: the default). */
   approvals?: { title: string; approvers: string[] }[];
+  /** AFS-410: what the flow does to the devices, for the "What will happen" lines. */
+  happens?: Happens;
+  /**
+   * AFS-410: some inventory source finds its hosts when it runs, so the devices are decided then.
+   * Only on the form route's answer.
+   */
+  dynamic?: boolean;
   /**
    * AFS-401 (ADR-0042 §5): the configuration's launch form, when it has one that is on: the
    * inputs it asks, in its words. `limited`: this person may not change the flow, so only those
@@ -303,6 +311,7 @@ export async function prepareLaunch(
   }
   const steps = stepsOf(flow.doc);
   const approvals = approvalsOf(flow.doc);
+  const happens = happensOf(flow.doc);
   const form: LaunchForm = {
     commit,
     ...(pinned ? {} : { ref: ref ?? project.gitRef }),
@@ -314,6 +323,7 @@ export async function prepareLaunch(
     ...(limit ? { limit } : {}),
     ...(steps.length ? { steps } : {}),
     ...(approvals.length ? { approvals } : {}),
+    happens,
   };
 
   const problems: Problem[] = [];

@@ -1016,6 +1016,12 @@ export const SCHEMAS = {
       origins: textMap,
       steps: strings,
       approvals: listOf(obj({ title: str, approvers: strings })),
+      happens: obj({
+        contact: { type: 'string', enum: ['yes', 'no', 'unknown'] },
+        realInCheck: strings,
+        unknowable: strings,
+      }),
+      dynamic: bool,
       launchForm: obj({
         fields: listOf(
           obj(
