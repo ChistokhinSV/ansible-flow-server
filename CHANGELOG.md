@@ -6,6 +6,7 @@ All notable changes to Ansible Flow Server.
 
 ### Added
 
+- **Device report** sample project: a flow with two script steps from the repository (the site's maintenance window asked once, each device's model and firmware read), with its scripts, scenarios and fictional devices.
 - A flow that runs a playbook runs on the devices picked at launch, and on no other. The run is limited to the pick within the operation's limit, so the playbook's own group never widens it. A pick that only partly matches the inventory is named and confirmed first ("Run on 1 device: fw-01? Not on fw-07"); a schedule or a signed link is refused instead. A picked device the playbook did no task for reads "Nothing ran for this device", and the run does not end well. Plays and tasks on the controller run only when the operation's **Its playbooks may work on the controller** is on. Delegation to other hosts, hosts added while it runs, and includes or roles that cannot be read before it runs refuse the launch, naming the file and line.
 - An operation can be made without the canvas. On the **Files** tab a playbook has **Create operation from playbook**, and a `.py` or `.sh` script has **Make an operation**. Either one commits a flow of one step that runs the file and makes the operation, without starting a run. For a script, the sheet lists the fields read from its text (its `argparse` arguments, the keys of its input) for you to confirm, and asks where and how often it runs: on each device, on the controller once for each device, or on the controller once with the list of devices. A flow's page has one **Operations** button: with none it makes one, with one it opens it, with several it lists them with **Create another**.
 - Publishing an operation ends on its form as its runners see it, with "3 people can run this now" or "Nobody but editors can run this yet". **Operation's form** says what it runs, "Published · follows main, now at …" or "Published · pinned to …", and "Unsaved changes to the flow are not in this operation" while the flow has an unsaved edit.
@@ -158,6 +159,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A **Run once** step that fails sends every host of the batch to its fail port; only the first host went there and the others went on.
 - When you edit a flow in the browser, a step's menu no longer offers **Open in Text Editor**, **Peek Code**, **Paste Here** or the partial runs, which did nothing there.
 - In a debug run, **Variables** and **Watch** open the items of a list: they answered "no such variable" for every list item.
 - **Environments**: **Environment settings** sits beside **Add environment** at the right of the heading, not in the middle of the row.

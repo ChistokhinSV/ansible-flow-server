@@ -42,8 +42,9 @@ The project's status badge shows **up to date**, **not read yet**, **empty**, or
 A hosted project can get its first commit from the server (when created or on its **Overview** while
 empty):
 
-- **Samples**: _Hello, Ansible_, _Edge baseline_ or _Firewall firmware upgrade_, each with its
-  `inventory.ini`, roles and a ready-to-operation.
+- **Samples**: _Hello, Ansible_, _Edge baseline_, _Firewall firmware upgrade_ or _Device report_,
+  each with its inventory and what its steps run (roles, or scripts for _Device report_), ready to
+  run.
 - **Archives**: `.zip` or `.tar.gz` (up to 5,000 files and `AFS_ARCHIVE_MAX_MB`, default `50` MB;
   paths outside the project, symlinks and `.git` folders are refused).
 
