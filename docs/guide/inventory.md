@@ -260,6 +260,20 @@ the inventory** on the launch form and tick **Read the inventory again before th
 launch reads it first and the run uses that answer. If that read fails, the launch is refused;
 launch without it to run with the last good answer.
 
+### Hosts not in the inventory, for one check run
+
+To try a check run on a device no inventory has yet, type its name or address into the targets
+field as usual, for example `192.0.2.50`. The form says it is not in the inventory; with read and
+write access to the workspace and **Check** chosen, tick **Add it to the inventory for this check
+run** and pick the group it joins, so it gets that group's variables (such as
+`ansible_network_os`). It connects with the operation's credentials.
+
+The typed hosts are added to the operation's inventory for that run only: nothing is saved to the
+inventory. The run's details say "and, for this run only, 192.0.2.50 in edge", and the audit log
+names them on the launch. **Run again** takes them again, as a check run, for someone with read
+and write access. At most 20 hosts; an operation that names no inventory (only what `ansible.cfg`
+names) cannot add any.
+
 Creating, changing and deleting an inventory are recorded in the audit log, with the changes by
 their names, never their values. The API: `GET` and `POST /api/v1/workspaces/<key>/inventories`,
 `GET`, `PATCH` and `DELETE /api/v1/inventories/<id>`, `POST /api/v1/inventories/<id>/changes`

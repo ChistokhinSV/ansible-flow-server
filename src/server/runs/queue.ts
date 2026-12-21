@@ -20,6 +20,7 @@ import { inventoryTextAt } from '../inventories/store';
 import { DRAFT_PREFIX } from '../launch/dev';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
 import { keepStoredInputs, openStoredInputs } from '../launch/storedInputs';
+import type { TypedHosts } from '../launch/typedHosts';
 import { serverMeta } from '../meta';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
@@ -99,6 +100,8 @@ export interface Run {
    * of a dynamic one, the version of its configuration and the read (answer) it runs with.
    */
   workspaceInventory?: { id: string; name: string; version: number; read?: number };
+  /** AFS-427: hosts typed at launch, not in its inventory: added to it for this check run. */
+  typedHosts?: TypedHosts;
   eeImage?: string;
   limit?: string;
   /** The inputs, with secret-looking values shown as ***. */
@@ -255,6 +258,7 @@ export interface RelaunchPlan {
   mode: Run['mode'];
   inventory?: string;
   workspaceInventory?: Run['workspaceInventory'];
+  typedHosts?: TypedHosts;
   eeImage?: string;
   limit?: string;
   inputs?: Record<string, unknown>;
@@ -907,6 +911,7 @@ export class RunQueue {
             },
           }
         : {}),
+      ...(row.typed_hosts ? { typedHosts: JSON.parse(row.typed_hosts) as TypedHosts } : {}),
       ...(row.ee_image ? { eeImage: row.ee_image } : {}),
       ...(row.run_limit ? { limit: row.run_limit } : {}),
       inputs: JSON.parse(row.inputs_shown_json) as Record<string, unknown>,
@@ -1024,6 +1029,7 @@ export class RunQueue {
         inventory_name: launch.workspaceInventory?.name ?? null,
         inventory_version: launch.workspaceInventory?.version ?? null,
         inventory_read: launch.workspaceInventory?.read ?? null,
+        typed_hosts: launch.typedHosts ? JSON.stringify(launch.typedHosts) : null,
         ee_image: launch.eeImage ?? null,
         ee_default: launch.eeImage ? 0 : null,
         run_limit: launch.limit ?? null,
@@ -1105,6 +1111,7 @@ export class RunQueue {
         inventory: null,
         inventory_id: null,
         inventory_read: null,
+        typed_hosts: null,
         inventory_name: null,
         inventory_version: null,
         ee_image: spec.image,
@@ -2131,6 +2138,7 @@ export class RunQueue {
               inventory_name: plan.workspaceInventory?.name ?? null,
               inventory_version: plan.workspaceInventory?.version ?? null,
               inventory_read: plan.workspaceInventory?.read ?? null,
+              typed_hosts: plan.typedHosts ? JSON.stringify(plan.typedHosts) : null,
               ee_image: plan.eeImage ?? null,
               ee_default: plan.eeImage
                 ? old.ee_image === plan.eeImage

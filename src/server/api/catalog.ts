@@ -916,7 +916,10 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Operations',
     'administrators',
     C,
-  )('Launch: the run goes in the queue', one('Run', 201)),
+  )(
+    'Launch: the run goes in the queue. `readInventory` true reads a dynamic workspace inventory again first; `typedHosts` {hosts, group} adds hosts no inventory has to its inventory for this check run, in one of its groups (rw on the workspace)',
+    one('Run', 201),
+  ),
 
   'GET /api/v1/operations/published': S(
     'Published operations',

@@ -18,7 +18,12 @@ import type { ActionField } from '../actions/types';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import type { FlowError } from '../flowErrors';
-import { INVENTORY_FILE, type InventoryAtLaunch, inventoryForLaunch } from '../inventories/store';
+import {
+  INVENTORY_FILE,
+  type InventoryAtLaunch,
+  inventoryForLaunch,
+  modelOfText,
+} from '../inventories/store';
 import { type Git, GitError, refProblem } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
@@ -27,6 +32,7 @@ import type { RunQueue } from '../runs/queue';
 import type { ScenarioChecks } from '../scenarios/checks';
 import { flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
+import { type TypedHosts, typedHostsOf } from './typedHosts';
 import {
   type DroppedDevice,
   playbookSteps,
@@ -36,6 +42,8 @@ import {
 } from './wrapped';
 
 /** What a launch may say beyond its configuration. */
+export type { TypedHosts } from './typedHosts';
+
 export interface LaunchRequest {
   mode?: RunMode;
   /** Another branch to take the newest commit of. */
@@ -64,6 +72,12 @@ export interface LaunchRequest {
    * just added to its source; else the run takes its newest good answer.
    */
   readInventory?: boolean;
+  /**
+   * AFS-427: hosts no inventory has (names or addresses), added to the operation's inventory for
+   * this run in one of its groups (or under all): rw on the workspace (the route checks), check
+   * runs only.
+   */
+  typedHosts?: TypedHosts;
   /**
    * AFS-404: set by the server from a dev bundle that names a flow of its own (a role draft's
    * check): the flow run in place of the operation's. Never taken from a request.
@@ -95,6 +109,8 @@ export interface PreparedLaunch {
   inventory?: string;
   /** AFS-424: the workspace inventory it runs with (its newest version at launch). */
   workspaceInventory?: InventoryAtLaunch;
+  /** AFS-427: hosts typed at launch, added to its inventory for this check run. */
+  typedHosts?: TypedHosts;
   eeImage?: string;
   limit?: string;
   /** The inputs as the flow gets them. A secret-looking one is here in full: never send this on. */
@@ -432,6 +448,19 @@ export async function prepareLaunch(
   const read = readFields(fields, texts);
   if ('error' in read && !problems.some((p) => p.field === read.field))
     problems.push({ field: read.field, message: read.error });
+  // AFS-427: hosts typed at launch join a named inventory: a workspace one or a file.
+  let typedHosts: TypedHosts | undefined;
+  if (request.typedHosts) {
+    const groups = kept
+      ? (await modelOfText(kept.text).catch(() => undefined))?.model.groups.map((g) => g.name)
+      : undefined;
+    const typed =
+      !kept && !inventory
+        ? { error: 'Hosts not in the inventory need an inventory the operation names' }
+        : typedHostsOf(request.typedHosts, mode, groups);
+    if ('error' in typed) problems.push({ field: 'typedHosts', message: typed.error });
+    else typedHosts = typed;
+  }
   if (inventory && !(await deps.git.exists(project.id, commit, inventory)))
     problems.push({
       field: 'inventory',
@@ -541,6 +570,7 @@ export async function prepareLaunch(
       mode,
       ...(inventory ? { inventory } : {}),
       ...(workspaceInventory ? { workspaceInventory } : {}),
+      ...(typedHosts ? { typedHosts } : {}),
       ...(eeImage ? { eeImage } : {}),
       ...(limit ? { limit } : {}),
       inputs: read.inputs,

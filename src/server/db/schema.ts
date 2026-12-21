@@ -427,6 +427,8 @@ export interface RunTable {
   inventory_version: number | null;
   /** AFS-426: of a plugin inventory, the read it ran with (`workspace_inventory_read.number`). */
   inventory_read: number | null;
+  /** AFS-427: hosts typed at launch for this check run, JSON `{ hosts, group? }`. */
+  typed_hosts: string | null;
   ee_image: string | null;
   /** AFS-170: 1 when ee_image was the server's default as the run started, 0 its own, null unknown. */
   ee_default: Flag | null;
