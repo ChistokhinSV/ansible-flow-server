@@ -12,6 +12,7 @@ import { approvalsOf, gatesOf, lastGate, type NewGate, openGate } from '../appro
 import type { Gate } from '../approvals/types';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
 import type { Schema } from '../db/schema';
+import { boundCredentials } from '../inventories/store';
 import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import { getProject } from '../projects/store';
@@ -208,10 +209,31 @@ export class LocalLink implements JobLink {
     try {
       for (const id of r.credentials) await reveal(db, key, id, resolver);
       const signIn = await registrySignIn(db, key, r.credentials, resolver);
+      // AFS-425: the credentials its workspace inventory names on groups and hosts.
+      const text = this.job.inventoryText;
+      const bound =
+        text === undefined
+          ? []
+          : await boundCredentials(
+              db,
+              key,
+              this.project?.workspace ?? (await getProject(db, r.project))?.workspace ?? '',
+              text,
+              resolver,
+            );
       return {
         ...(signIn ? { signIn } : {}),
         inputs: {},
-        credentials: (dir, owner) => runCredentials(db, key, r.credentials, dir, owner, resolver),
+        credentials: (dir, owner) =>
+          runCredentials(
+            db,
+            key,
+            r.credentials,
+            dir,
+            owner,
+            resolver,
+            text !== undefined && bound.length ? { text, bound } : undefined,
+          ),
         external: () => resolver.hidden(),
         close: () => resolver.close(),
       };

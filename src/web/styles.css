@@ -6975,6 +6975,21 @@ button.account-button > .icon {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* AFS-425: a group's or host's Connect with and Become with, side by side while there is room. */
+.inv-connects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.inv-connect {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.inv-connect select {
+  max-width: 100%;
+}
 pre.inv-text {
   padding: 8px;
   border: 1px solid var(--border);

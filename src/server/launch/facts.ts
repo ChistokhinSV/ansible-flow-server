@@ -26,6 +26,11 @@ export interface FactsReply extends InventoryAnswer {
   inventory?: string;
   /** AFS-424: the workspace inventory read, at the version a launch would get. */
   workspaceInventory?: { id: string; name: string; version: number };
+  /**
+   * AFS-425: how the hosts the launch runs on connect, when its workspace inventory names
+   * credentials: by the credentials named (none: the operation's own), the first hosts of each.
+   */
+  connections?: { via: string[]; count: number; hosts: string[] }[];
   commit: string;
   /** The input that does not read yet, when that is why there are no facts. */
   field?: string;

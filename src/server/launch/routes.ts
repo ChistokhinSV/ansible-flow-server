@@ -19,7 +19,7 @@ import { heldToForm } from '../actions/form';
 import { actionFields, getAction } from '../actions/store';
 import { signedIn } from '../auth/guards';
 import { environmentImage } from '../environments/image';
-import { inventoryTextAt, PROBE_INVENTORY } from '../inventories/store';
+import { inventoryConnections, inventoryTextAt, PROBE_INVENTORY } from '../inventories/store';
 import { GitError } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
@@ -803,10 +803,20 @@ export function registerLaunch(
           answer = { ...read1, ...groupsKept };
         }
         const { facts: _facts, factsError: _why, ...rest } = answer;
+        // AFS-425: the hosts the launch runs on, by the credentials they connect with.
+        const own = form.workspaceInventory;
+        const connections =
+          own && answer.facts?.hosts.length && !('error' in read)
+            ? await inventoryConnections(
+                await inventoryTextAt(deps.db, own.id, own.version),
+                answer.facts.hosts,
+              )
+            : undefined;
         const replied: FactsReply = {
           ...('error' in read ? { ...rest, factsError: read.error, field: read.field } : answer),
           ...(form.inventory ? { inventory: form.inventory } : {}),
           ...(form.workspaceInventory ? { workspaceInventory: form.workspaceInventory } : {}),
+          ...(connections ? { connections } : {}),
           commit: form.commit,
           ...(readAt !== undefined ? { readAt: new Date(readAt).toISOString() } : {}),
         };

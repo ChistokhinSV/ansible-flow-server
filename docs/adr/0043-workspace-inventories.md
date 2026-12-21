@@ -1,6 +1,6 @@
 # ADR-0043: Inventories: what one said is kept; workspace inventories
 
-- Status: stage 1 accepted (2026-12-14, AFS-402); stage 2 decided (2026-12-21), static part accepted
+- Status: stage 1 accepted (2026-12-14, AFS-402); stage 2 decided (2026-12-21), static part and group credentials accepted
   (AFS-424), credentials, dynamic sources and stage 3 to follow (AFS-425, AFS-426, AFS-427)
 - Builds on: ADR-0014 (launch configurations), ADR-0027 (execution environments), ADR-0041
   (workers read a launch's inventory)
@@ -67,6 +67,23 @@ its working folder. Secret-looking variables are masked as run variables are.
   removes it when Ansible ends. A probe that reads the inventory writes it into its own checkout.
 - An inventory used by an operation cannot be deleted. Run again keeps the old run's inventory and
   takes its newest version.
+
+#### Credentials on groups and hosts (accepted, AFS-425)
+
+- A group or host names credentials with the variable `afs_credential`: a name, or a list of two
+  (one to connect with, one to become with). Being a variable, it is versioned with the inventory
+  and edited in the tree or the text. Kinds: SSH key (without a passphrase for now), login and
+  become; vault, env and registry stay run-wide on the operation. A save checks each name against
+  the workspace, and a named credential cannot be deleted or renamed.
+- A host's credentials are Ansible's precedence: its own, else the deepest group's, the last by
+  name among groups as deep.
+- An operation's connection credentials reach Ansible as extra vars, which beat every inventory
+  variable. When the inventory names credentials, the run moves those to `all` in a run copy of
+  the inventory, writes each named credential's variables onto its group or host (an SSH key as a
+  key file beside it), and drops `afs_credential`. That copy is written in the run's credential
+  folder (mode 0600, mounted read-only, removed after) rather than the run folder, since it holds
+  secrets. The named credentials are revealed with the run's own, locally and for a remote worker,
+  and masked the same way.
 
 #### Decisions on the open questions
 

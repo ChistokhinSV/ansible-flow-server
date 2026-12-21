@@ -18,6 +18,16 @@ import {
   maskText,
   modelOfFs,
 } from '../inventory/inventory';
+import { type Revealed, reveal } from '../secrets/credentials';
+import type { MasterKey } from '../secrets/masterKey';
+import type { SecretResolver } from '../secrets/providers/resolver';
+import {
+  allNames,
+  bindingsOf,
+  CREDENTIAL_VAR,
+  checkBindings,
+  hostCredentials,
+} from './credentials';
 
 /** The name a workspace inventory has in a run's folder and in what the pages show. */
 export const INVENTORY_FILE = 'inventory.yml';
@@ -242,7 +252,7 @@ export class WorkspaceInventories {
   ): Promise<WorkspaceInventory> {
     const name = checkName(input.name);
     const text = input.text ?? newInventoryText();
-    await checkText(text);
+    await checkText(text, this.db, workspace);
     const id = randomUUID();
     const now = new Date().toISOString();
     await this.db.transaction().execute(async (trx) => {
@@ -324,7 +334,7 @@ export class WorkspaceInventories {
       if (change.ops?.length)
         throw new InventoryError('invalid', 'Send the changes or the text, not both');
       next = restoreMasked(change.text, row.text);
-      await checkText(next);
+      await checkText(next, this.db, row.workspace_id);
       lines = next === row.text ? [] : await textLines(row.text, next);
     } else {
       const ops = (change.ops ?? []).map((op) =>
@@ -341,7 +351,7 @@ export class WorkspaceInventories {
           'A workspace inventory is one file: its variables are written in it',
         );
       next = plan.writes.find((w) => w.path === INVENTORY_FILE)?.text ?? row.text;
-      await checkText(next);
+      await checkText(next, this.db, row.workspace_id);
       lines = plan.lines;
     }
     const { model } = await modelOfText(next);
@@ -380,6 +390,8 @@ export class WorkspaceInventories {
     const text = await this.textAt(id, version);
     if (text === undefined) throw new InventoryError('not_found', 'No such version');
     if (text === row.text) return { inventory: await this.view(row), unchanged: true };
+    // AFS-425: an old version may name a credential deleted or renamed since.
+    await checkText(text, this.db, row.workspace_id);
     await this.write(row, text, `Restored version ${version}.`, by);
     return { inventory: await this.get(id) };
   }
@@ -461,10 +473,10 @@ function checkName(raw: string): string {
 }
 
 /** The text is something Ansible reads as an inventory, and not too large to keep. */
-async function checkText(text: string): Promise<void> {
+async function checkText(text: string, db: Kysely<Schema>, workspace: string): Promise<void> {
   if (Buffer.byteLength(text) > INVENTORY_MAX_FILE_BYTES)
     throw new InventoryError('invalid', 'An inventory is at most 1 MiB', 'text');
-  const { data } = await modelOfText(text);
+  const { data, model } = await modelOfText(text);
   const first = data.problems[0];
   if (first)
     throw new InventoryError(
@@ -472,6 +484,12 @@ async function checkText(text: string): Promise<void> {
       `Ansible would refuse line ${first.line + 1}: ${first.message}`,
       'text',
     );
+  // AFS-425: the credentials it names are the workspace's, of a kind a group or host may name.
+  try {
+    await checkBindings(db, workspace, bindingsOf(model));
+  } catch (e) {
+    throw new InventoryError('invalid', (e as Error).message, 'text');
+  }
 }
 
 /** What a run gets of a workspace inventory: its name now, the newest version and its text. */
@@ -509,4 +527,94 @@ export async function inventoryTextAt(
     .where('version', '=', version)
     .executeTakeFirst();
   return row?.text;
+}
+
+/**
+ * AFS-425: the first workspace inventory whose newest version names the credential `name`, and
+ * where: a credential so named is not deleted or renamed from under it.
+ */
+export async function inventoryNaming(
+  db: Kysely<Schema>,
+  workspace: string,
+  name: string,
+): Promise<{ inventory: string; where: string } | undefined> {
+  const rows = await db
+    .selectFrom('workspace_inventory')
+    .select(['name', 'text'])
+    .where('workspace_id', '=', workspace)
+    .orderBy('name')
+    .execute();
+  for (const row of rows) {
+    if (!row.text.includes(CREDENTIAL_VAR) || !row.text.includes(name)) continue;
+    let bindings: ReturnType<typeof bindingsOf>;
+    try {
+      bindings = bindingsOf((await modelOfText(row.text)).model);
+    } catch {
+      continue;
+    }
+    const b = bindings.find((x) => x.names.includes(name));
+    if (b)
+      return {
+        inventory: row.name,
+        where: 'group' in b.target ? `group ${b.target.group}` : `host ${b.target.host}`,
+      };
+  }
+  return undefined;
+}
+
+/**
+ * AFS-425: the credentials a run's inventory names, read in full for its run (through the run's
+ * resolver, as its own credentials are). None when it names none.
+ */
+export async function boundCredentials(
+  db: Kysely<Schema>,
+  key: MasterKey,
+  workspace: string,
+  text: string | undefined,
+  resolver?: SecretResolver,
+): Promise<Revealed[]> {
+  if (!text?.includes(CREDENTIAL_VAR)) return [];
+  const bindings = bindingsOf((await modelOfText(text)).model);
+  const names = allNames(bindings);
+  const ids = await checkBindings(db, workspace, bindings);
+  const out: Revealed[] = [];
+  for (const name of names) {
+    const c = await reveal(db, key, ids.get(name) as string, resolver);
+    if (!c) throw new Error(`The inventory names the credential "${name}", which is gone`);
+    out.push(c);
+  }
+  return out;
+}
+
+/** How many hosts of a group of connections the launch form names. */
+const CONNECTION_HOSTS_SHOWN = 8;
+
+/**
+ * AFS-425: the hosts a launch runs on, grouped by the credentials their inventory names for them
+ * (`via: []`: the operation's own). Undefined when the inventory names none.
+ */
+export async function inventoryConnections(
+  text: string | undefined,
+  hosts: string[],
+): Promise<{ via: string[]; count: number; hosts: string[] }[] | undefined> {
+  if (!text?.includes(CREDENTIAL_VAR)) return undefined;
+  const { model } = await modelOfText(text);
+  let named: Map<string, string[]>;
+  try {
+    named = hostCredentials(model, bindingsOf(model));
+  } catch {
+    return undefined;
+  }
+  if (!named.size) return undefined;
+  const groups = new Map<string, { via: string[]; count: number; hosts: string[] }>();
+  for (const host of hosts) {
+    const via = named.get(host) ?? [];
+    const key = JSON.stringify(via);
+    const g = groups.get(key) ?? { via, count: 0, hosts: [] };
+    g.count += 1;
+    if (g.hosts.length < CONNECTION_HOSTS_SHOWN) g.hosts.push(host);
+    groups.set(key, g);
+  }
+  // The operation's own last: the inventory's are what the person did not set on the operation.
+  return [...groups.values()].sort((a, b) => Number(!a.via.length) - Number(!b.via.length));
 }
