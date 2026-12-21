@@ -72,6 +72,7 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'environment.delete': 'deleted an environment',
   'environment.server-default': "set the server's default environment",
   'inventory.change': 'changed an inventory',
+  'inventory.read': 'read an inventory from its plugin',
   'inventory.create': 'added an inventory',
   'inventory.delete': 'deleted an inventory',
   'git.host-key-trusted': 'trusted an SSH host key',

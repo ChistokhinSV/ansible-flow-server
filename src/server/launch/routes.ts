@@ -19,6 +19,7 @@ import { heldToForm } from '../actions/form';
 import { actionFields, getAction } from '../actions/store';
 import { signedIn } from '../auth/guards';
 import { environmentImage } from '../environments/image';
+import type { InventoryReads } from '../inventories/reader';
 import { inventoryConnections, inventoryTextAt, PROBE_INVENTORY } from '../inventories/store';
 import { GitError } from '../projects/git';
 import { getProject } from '../projects/store';
@@ -142,6 +143,8 @@ const REQUEST = {
     limit: text(500),
     // AFS-422: the devices a person confirmed for a flow that wraps a playbook.
     devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
+    // AFS-426: read the dynamic workspace inventory again first.
+    readInventory: { type: 'boolean' },
     // AFS-177: run step by step: {every: true} pauses before each step, points at those steps.
     step: STEP_SCHEMA,
     inputs: {
@@ -217,6 +220,8 @@ export function registerLaunch(
     stepTimeoutMinutes?: number;
     /** AFS-402: how long what an inventory said is kept (tests shorten it). */
     factsKeptMs?: number;
+    /** AFS-426: reads dynamic workspace inventories, for a launch that asks for a fresh answer. */
+    inventoryReads?: Pick<InventoryReads, 'read'>;
   },
 ): void {
   const dev = deps.dev ?? { maxBytes: 50 * 1024 * 1024, keepHours: 24 };
@@ -760,7 +765,7 @@ export function registerLaunch(
             form.inventory ?? '',
             // AFS-424: another version of a workspace inventory is another place.
             form.workspaceInventory
-              ? `${form.workspaceInventory.id}@${form.workspaceInventory.version}`
+              ? `${form.workspaceInventory.id}@${form.workspaceInventory.version}#${form.workspaceInventory.read ?? ''}`
               : '',
             form.eeImage ?? '',
             [...config.credentials].sort(),
@@ -782,7 +787,9 @@ export function registerLaunch(
           // The groups are kept, the typed targets are new: only those are read.
           const groupsKept = groups ? had.groups : undefined;
           const own = form.workspaceInventory;
-          const ownText = own ? await inventoryTextAt(deps.db, own.id, own.version) : undefined;
+          const ownText = own
+            ? await inventoryTextAt(deps.db, own.id, own.version, own.read)
+            : undefined;
           const read1 = await inventory({
             config: config.id,
             secretInputs: form.fields.filter((f) => f.secret).map((f) => f.name),
@@ -808,7 +815,7 @@ export function registerLaunch(
         const connections =
           own && answer.facts?.hosts.length && !('error' in read)
             ? await inventoryConnections(
-                await inventoryTextAt(deps.db, own.id, own.version),
+                await inventoryTextAt(deps.db, own.id, own.version, own.read),
                 answer.facts.hosts,
               )
             : undefined;
@@ -887,6 +894,25 @@ export function registerLaunch(
           const held = await heldToForm(deps, config, launchForm, at.form, asked.inputs);
           if ('refused' in held) return reply.code(held.refused.status).send(held.refused.body);
           asked.inputs = held.inputs;
+        }
+      }
+      // AFS-426: a fresh answer of its dynamic inventory first, when asked: the run takes it.
+      if (body.readInventory && config.inventoryId && !body.dev) {
+        const inv = await deps.db
+          .selectFrom('workspace_inventory')
+          .select(['kind', 'name'])
+          .where('id', '=', config.inventoryId)
+          .executeTakeFirst();
+        if (inv?.kind === 'dynamic') {
+          const outcome = deps.inventoryReads
+            ? await deps.inventoryReads.read(config.inventoryId)
+            : { ok: false as const, error: 'This server reads no inventories' };
+          if (!outcome.ok)
+            return reply.code(422).send({
+              error: 'not_ready',
+              message: `The inventory ${inv.name} could not be read again: ${outcome.error}. Launch without reading it again to run with its last good answer`,
+              field: 'readInventory',
+            });
         }
       }
       const prepared = await prepareLaunch(deps, config, asked);

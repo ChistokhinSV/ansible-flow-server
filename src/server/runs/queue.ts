@@ -16,6 +16,7 @@ import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql } from 'kysely';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
+import { inventoryTextAt } from '../inventories/store';
 import { DRAFT_PREFIX } from '../launch/dev';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
 import { keepStoredInputs, openStoredInputs } from '../launch/storedInputs';
@@ -93,8 +94,11 @@ export interface Run {
   flow: { file: string; key: string; name: string; version: number };
   mode: 'check' | 'real';
   inventory?: string;
-  /** AFS-424: the workspace inventory it runs with: its id, its name then and the version. */
-  workspaceInventory?: { id: string; name: string; version: number };
+  /**
+   * AFS-424: the workspace inventory it runs with: its id, its name then and the version. AFS-426:
+   * of a dynamic one, the version of its configuration and the read (answer) it runs with.
+   */
+  workspaceInventory?: { id: string; name: string; version: number; read?: number };
   eeImage?: string;
   limit?: string;
   /** The inputs, with secret-looking values shown as ***. */
@@ -899,6 +903,7 @@ export class RunQueue {
               id: row.inventory_id,
               name: row.inventory_name ?? '',
               version: row.inventory_version,
+              ...(row.inventory_read !== null ? { read: row.inventory_read } : {}),
             },
           }
         : {}),
@@ -1018,6 +1023,7 @@ export class RunQueue {
         inventory_id: launch.workspaceInventory?.id ?? null,
         inventory_name: launch.workspaceInventory?.name ?? null,
         inventory_version: launch.workspaceInventory?.version ?? null,
+        inventory_read: launch.workspaceInventory?.read ?? null,
         ee_image: launch.eeImage ?? null,
         ee_default: launch.eeImage ? 0 : null,
         run_limit: launch.limit ?? null,
@@ -1098,6 +1104,7 @@ export class RunQueue {
         mode: 'check',
         inventory: null,
         inventory_id: null,
+        inventory_read: null,
         inventory_name: null,
         inventory_version: null,
         ee_image: spec.image,
@@ -1438,17 +1445,11 @@ export class RunQueue {
         .where('id', '=', next.id)
         .executeTakeFirst()) as Row;
       // AFS-424: the inventory as it was at launch, whatever was saved since. A version gone
-      // (older ones are let go) leaves the run without it: the executor says so.
+      // (older ones are let go) leaves the run without it: the executor says so. AFS-426: of a
+      // dynamic one, the answer it was launched with.
       const inventoryText =
         row.inventory_id && row.inventory_version !== null
-          ? (
-              await trx
-                .selectFrom('workspace_inventory_version')
-                .select('text')
-                .where('inventory_id', '=', row.inventory_id)
-                .where('version', '=', row.inventory_version)
-                .executeTakeFirst()
-            )?.text
+          ? await inventoryTextAt(trx, row.inventory_id, row.inventory_version, row.inventory_read)
           : undefined;
       return {
         run: this.of(row),
@@ -2129,6 +2130,7 @@ export class RunQueue {
               inventory_id: plan.workspaceInventory?.id ?? null,
               inventory_name: plan.workspaceInventory?.name ?? null,
               inventory_version: plan.workspaceInventory?.version ?? null,
+              inventory_read: plan.workspaceInventory?.read ?? null,
               ee_image: plan.eeImage ?? null,
               ee_default: plan.eeImage
                 ? old.ee_image === plan.eeImage

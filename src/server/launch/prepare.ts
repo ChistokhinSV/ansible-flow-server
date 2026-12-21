@@ -60,6 +60,11 @@ export interface LaunchRequest {
    */
   devices?: string[];
   /**
+   * AFS-426: read the operation's dynamic workspace inventory again before the run, for a device
+   * just added to its source; else the run takes its newest good answer.
+   */
+  readInventory?: boolean;
+  /**
    * AFS-404: set by the server from a dev bundle that names a flow of its own (a role draft's
    * check): the flow run in place of the operation's. Never taken from a request.
    */
@@ -353,8 +358,19 @@ export async function prepareLaunch(
       : undefined;
   if (!ownFile && config.inventoryId && !kept)
     return fail("The operation's workspace inventory is gone: pick another", 'inventory');
+  // AFS-426: a dynamic one runs with its newest good answer; it has none until a read went well.
+  if (kept?.unread)
+    return fail(
+      `The inventory ${kept.name} has not been read yet: read it on its page, or see why its reads fail`,
+      'inventory',
+    );
   const workspaceInventory = kept
-    ? { id: kept.id, name: kept.name, version: kept.version }
+    ? {
+        id: kept.id,
+        name: kept.name,
+        version: kept.version,
+        ...(kept.read !== undefined ? { read: kept.read } : {}),
+      }
     : undefined;
   const inventory = kept ? undefined : ownFile || config.inventory;
   if (

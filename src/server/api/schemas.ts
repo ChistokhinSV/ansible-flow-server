@@ -136,6 +136,8 @@ const INBOX_KINDS = [
   // AFS-332: a run out of contact; hosts changed by a lost run and its run again.
   'contact',
   'twice',
+  // AFS-426: a dynamic workspace inventory whose newest read failed.
+  'inventory',
 ];
 
 /** An object: the fields it always has, and those it may have. */
@@ -510,7 +512,7 @@ export const SCHEMAS = {
       id: str,
       workspace: str,
       name: str,
-      kind: of('static'),
+      kind: of('static', 'dynamic'),
       version: int,
       hosts: int,
       groups: int,
@@ -520,7 +522,21 @@ export const SCHEMAS = {
       updatedAt: time,
       usedBy: listOf(obj({ id: str, name: str, project: str })),
     },
-    { description: str },
+    {
+      description: str,
+      dynamic: obj(
+        { credentials: strings, everyMinutes: int },
+        {
+          environment: str,
+          nextReadAt: time,
+          lastRead: obj({ number: int, firstAt: time, lastAt: time, version: int }),
+          failedAt: time,
+          readError: str,
+          reading: bool,
+        },
+        'AFS-426: how a dynamic inventory is read, its newest good answer, and a failed read',
+      ),
+    },
     'An inventory of a workspace, kept on the server: its hosts and groups counted, and the operations that run with it',
   ),
   Environment: obj(
@@ -623,7 +639,7 @@ export const SCHEMAS = {
       operation: obj({ id: str, name: str }),
       ref: str,
       inventory: str,
-      workspaceInventory: obj({ id: str, name: str, version: int }),
+      workspaceInventory: obj({ id: str, name: str, version: int }, { read: int }),
       eeImage: str,
       limit: str,
       claimedAt: time,
@@ -864,6 +880,7 @@ export const SCHEMAS = {
             draft: obj({ id: str, file: str, flow: str, others: strings, behind: bool }),
             certificate: obj({ notAfter: time, daysLeft: int, names: strings }),
             setting: obj({ refused: listOf(obj({ name: str, label: str, why: str })) }, {}),
+            inventory: obj({ id: str, name: str, error: str }, { lastGood: time }),
           },
         ),
       ),
@@ -1058,7 +1075,7 @@ export const SCHEMAS = {
     {
       ref: str,
       inventory: str,
-      workspaceInventory: obj({ id: str, name: str, version: int }),
+      workspaceInventory: obj({ id: str, name: str, version: int }, { read: int }),
       eeImage: str,
       limit: str,
       origins: textMap,
@@ -1976,7 +1993,7 @@ export const ANSWERS = {
       },
       limited: obj({ pattern: str, hosts: strings, count: int }),
       inventory: str,
-      workspaceInventory: obj({ id: str, name: str, version: int }),
+      workspaceInventory: obj({ id: str, name: str, version: int }, { read: int }),
       connections: listOf(obj({ via: strings, count: int, hosts: strings })),
       field: str,
       groupsError: str,
@@ -2348,6 +2365,16 @@ export const ANSWERS = {
     { inventory: ref('WorkspaceInventory'), text: str, model: open(obj({})), mayChange: bool },
     { hostVarsLeftOut: bool },
     'The inventory, its YAML text with secret-looking values masked, and its model',
+  ),
+  workspaceInventoryRead: obj(
+    { inventory: ref('WorkspaceInventory') },
+    {
+      outcome: open(
+        obj({ ok: bool }, { number: int, changed: bool, hosts: int, groups: int, error: str }),
+      ),
+      reading: bool,
+    },
+    'AFS-426: the inventory after Read now, with how the read went, or `reading` while it goes on',
   ),
   workspaceInventoryChanged: {
     anyOf: [

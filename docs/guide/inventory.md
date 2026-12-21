@@ -220,8 +220,49 @@ sw-edge-02)" and "Connects with the operation's credentials: 1 host". A run writ
 into its inventory in its credential folder, never into the run's own folder, and masks them in
 everything it says.
 
+### Dynamic inventories
+
+A dynamic inventory takes its hosts from an inventory plugin, such as NetBox's
+`netbox.netbox.nb_inventory`, `amazon.aws.aws_ec2` or any other the image has, or from an
+inventory script. Choose **From an inventory plugin** when you add the inventory. Its
+**Configuration** tab holds the plugin's configuration (or a script starting with `#!`), saved as
+versions like any inventory:
+
+```yaml
+plugin: netbox.netbox.nb_inventory
+validate_certs: true
+group_by:
+  - device_roles
+  - sites
+```
+
+The server reads it with `ansible-inventory` in a container on its own engine:
+
+- **Read in**: the environment whose image has the plugin's collection; none, the server's default
+  image.
+- **Reads with**: env and NetBox credentials of the workspace. An env credential's variables are
+  given to the plugin as they are; a NetBox credential gives `NETBOX_API` and `NETBOX_TOKEN`. Keep
+  tokens there, not in the configuration.
+- **How often**: every hour by default, from every 15 minutes to every day, or only when asked.
+  **Read now** reads it at once, and a saved change of its configuration or settings is read soon.
+
+The answer is kept: **Hosts and groups** shows it (read-only: change hosts at their source), with
+when it was read. Launches and the launch form use the newest good answer, and a run keeps the
+answer it started with, shown in its details as "NetBox sites (workspace inventory, version 2,
+read 7)". Until a read goes well, launches with it are refused.
+
+A read that fails keeps the last good answer. The inventory says when and why, and the Home inbox
+of whoever may change it shows "The inventory NetBox sites could not be read" until a read goes
+well again. Values of the credentials it read with never show in the error.
+
+For a device just added at the source, open **Another branch or commit, a limit, a fresh read of
+the inventory** on the launch form and tick **Read the inventory again before the run**: the
+launch reads it first and the run uses that answer. If that read fails, the launch is refused;
+launch without it to run with the last good answer.
+
 Creating, changing and deleting an inventory are recorded in the audit log, with the changes by
 their names, never their values. The API: `GET` and `POST /api/v1/workspaces/<key>/inventories`,
 `GET`, `PATCH` and `DELETE /api/v1/inventories/<id>`, `POST /api/v1/inventories/<id>/changes`
 (`base`, the version it was made on, then `ops` or `text`, with `preview: true` to check),
-`GET /api/v1/inventories/<id>/versions` and `POST /api/v1/inventories/<id>/restore`.
+`GET /api/v1/inventories/<id>/versions`, `POST /api/v1/inventories/<id>/restore`, and for a
+dynamic one `POST /api/v1/inventories/<id>/read`; a launch takes `readInventory: true`.

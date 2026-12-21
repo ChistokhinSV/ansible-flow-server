@@ -1492,7 +1492,18 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Inventories',
     'signed in',
     I,
-  )('Rename an inventory or change its description', one('WorkspaceInventory')),
+  )(
+    "Rename an inventory or change its description; of a dynamic one (AFS-426) also `environment` (null: the server's default image), `credentials` (env and NetBox ones) and `everyMinutes` (5 to 10080, 0: only when asked), and it is read again soon",
+    one('WorkspaceInventory'),
+  ),
+  'POST /api/v1/inventories/:id/read': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    "AFS-426: read a dynamic inventory now, in its environment's image. 200 with `outcome` (ok with the read's number and counts, or the error) when it answers within 25 s, else 202 with `reading`: the inventory says how it went",
+    { ...json(ANSWERS.workspaceInventoryRead), also: 202 },
+  ),
   'POST /api/v1/inventories/:id/changes': S(
     'Inventories',
     'signed in',
@@ -2268,6 +2279,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/inventories/:id/versions': 'ro on the workspace',
   'GET /api/v1/inventories/:id/versions/:version': 'ro on the workspace',
   'POST /api/v1/inventories/:id/restore': 'rw on the workspace',
+  'POST /api/v1/inventories/:id/read': 'rw on the workspace',
   'DELETE /api/v1/inventories/:id': 'rw on the workspace',
   'PATCH /api/v1/environments/:id': 'rw on the workspace',
   'DELETE /api/v1/environments/:id': 'rw on the workspace',

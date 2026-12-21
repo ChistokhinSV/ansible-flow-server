@@ -11,7 +11,9 @@ export type InboxKind =
   | 'setting'
   // AFS-332: a run whose remote worker fell silent; hosts changed by a lost run and its run again.
   | 'contact'
-  | 'twice';
+  | 'twice'
+  // AFS-426: a dynamic workspace inventory whose newest read failed (to who may change it).
+  | 'inventory';
 export type InboxVerb =
   | 'review'
   | 'open'
@@ -85,6 +87,8 @@ export interface InboxItem {
   certificate?: { notAfter: string; daysLeft: number; names: string[] };
   /** AFS-200: the settings saved for a restart that the last start refused, and why. */
   setting?: { refused: { name: string; label: string; why: string }[] };
+  /** AFS-426: the inventory, why its newest read failed, and when its last good one was. */
+  inventory?: { id: string; name: string; error: string; lastGood?: string };
 }
 
 export interface InboxDay {

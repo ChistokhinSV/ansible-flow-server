@@ -425,6 +425,8 @@ export interface RunTable {
   inventory_id: string | null;
   inventory_name: string | null;
   inventory_version: number | null;
+  /** AFS-426: of a plugin inventory, the read it ran with (`workspace_inventory_read.number`). */
+  inventory_read: number | null;
   ee_image: string | null;
   /** AFS-170: 1 when ee_image was the server's default as the run started, 0 its own, null unknown. */
   ee_default: Flag | null;
@@ -658,7 +660,7 @@ export interface WorkspaceInventoryTable {
   /** Unique in its workspace. */
   name: string;
   description: string | null;
-  /** static (AFS-426 adds dynamic). */
+  /** static, or dynamic (AFS-426: `text` is an inventory plugin's configuration, or a script). */
   kind: string;
   text: string;
   /** Counts its saves: 1, 2, 3… */
@@ -667,6 +669,35 @@ export interface WorkspaceInventoryTable {
   created_at: IsoTime;
   updated_by: string;
   updated_at: IsoTime;
+  /** AFS-426, dynamic: the environment whose image reads it (null: the server's default image). */
+  environment_id: string | null;
+  /** AFS-426, dynamic: the credentials it is read with (ids, JSON). */
+  credentials_json: string | null;
+  /** AFS-426, dynamic: minutes between reads (0: only on Read now). */
+  every_minutes: number | null;
+  /** AFS-426, dynamic: when it is read next. */
+  next_read_at: IsoTime | null;
+  /** AFS-426, dynamic: the newest good read (`workspace_inventory_read.number`). */
+  last_read: number | null;
+  /** AFS-426, dynamic: when the newest read failed, and why; null once one is good again. */
+  failed_at: IsoTime | null;
+  read_error: string | null;
+}
+
+/**
+ * AFS-426: an answer of a dynamic inventory, as YAML. A read that answers the same as the newest
+ * one only moves its `last_at`; another answer is a new number. A run keeps the number it ran with.
+ */
+export interface WorkspaceInventoryReadTable {
+  inventory_id: string;
+  number: number;
+  text: string;
+  hosts: number;
+  groups: number;
+  /** The version of the configuration it was read with. */
+  version: number;
+  first_at: IsoTime;
+  last_at: IsoTime;
 }
 
 /** AFS-424: one saved version of a workspace inventory. */
@@ -1042,6 +1073,7 @@ export interface Schema {
   environment: EnvironmentTable;
   workspace_inventory: WorkspaceInventoryTable;
   workspace_inventory_version: WorkspaceInventoryVersionTable;
+  workspace_inventory_read: WorkspaceInventoryReadTable;
   environment_build: EnvironmentBuildTable;
   notification: NotificationTable;
   run_gate: RunGateTable;
