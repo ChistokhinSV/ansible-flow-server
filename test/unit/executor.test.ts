@@ -20,11 +20,13 @@ import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { RunView } from '@ansible-flow/core/protocol';
 import { CONTAINER, runProcess } from '@ansible-flow/core/run/command';
 import { summarizeRun } from '@ansible-flow/core/run/events';
+import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { WorkspaceInventories } from '../../src/server/inventories/store';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
@@ -1017,5 +1019,51 @@ describe('the generated folder', () => {
       }),
     ).rejects.toThrow(/Not a generated file name/);
     expect(statSync(join(dir, 'flows')).isDirectory()).toBe(true);
+  });
+});
+
+describe('a workspace inventory (AFS-424)', () => {
+  it("is a file of the run's folder while Ansible runs, gone after", async () => {
+    const kept = await new WorkspaceInventories(database.db).create(
+      (await database.db.selectFrom('workspace').select('id').executeTakeFirstOrThrow()).id,
+      { name: `Lab ${n}`, text: 'all:\n  hosts:\n    fw-edge-01: {}\n' },
+      'dana',
+    );
+    await database.db
+      .updateTable('launch_config')
+      .set({ inventory_id: kept.id })
+      .where('id', '=', config)
+      .execute();
+    let during: string | undefined;
+    let file = '';
+    const { ex, seen } = executor(async (request, hooks) => {
+      const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
+      // The designer's runner makes the run's folder before it starts the process.
+      mkdirSync(dir, { recursive: true });
+      file = join(dir, 'inventory.yml');
+      const started = await hooks.execute?.(
+        { command: process.execPath, args: ['-e', 'setTimeout(() => {}, 300)'], env: {} } as never,
+        {},
+        () => false,
+      );
+      during = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+      await started?.exit;
+      return { rc: 0 };
+    });
+    try {
+      const run = await launch();
+      await ex.start();
+      await ended(run.id);
+      await ex.stop();
+    } finally {
+      await database.db
+        .updateTable('launch_config')
+        .set({ inventory_id: null })
+        .where('id', '=', config)
+        .execute();
+    }
+    expect(seen[0]?.request.inventory).toBe(`${CONTAINER.run}/inventory.yml`);
+    expect(during).toContain('fw-edge-01');
+    expect(existsSync(file)).toBe(false);
   });
 });

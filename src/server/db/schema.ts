@@ -342,6 +342,8 @@ export interface LaunchConfigTable {
   /** A pinned commit; null: the newest of the branch. */
   commit_id: string | null;
   inventory: string | null;
+  /** AFS-424: a workspace inventory it runs with, in place of `inventory`. */
+  inventory_id: string | null;
   ee_image: string | null;
   /** AFS-32: runs in this environment's newest good build. */
   environment_id: string | null;
@@ -419,6 +421,10 @@ export interface RunTable {
   flow_version: number;
   mode: string;
   inventory: string | null;
+  /** AFS-424: the workspace inventory it ran with: its id, its name then and the version. */
+  inventory_id: string | null;
+  inventory_name: string | null;
+  inventory_version: number | null;
   ee_image: string | null;
   /** AFS-170: 1 when ee_image was the server's default as the run started, 0 its own, null unknown. */
   ee_default: Flag | null;
@@ -645,6 +651,35 @@ export interface NotificationTable {
  * AFS-26: someone's unpushed work, taken in as a git bundle: its commit is kept under
  * refs/afs/dev/<id> of the project's repository until it expires. Only check runs take it.
  */
+/** AFS-424: an inventory of a workspace, kept on the server (static: its YAML text). */
+export interface WorkspaceInventoryTable {
+  id: string;
+  workspace_id: string;
+  /** Unique in its workspace. */
+  name: string;
+  description: string | null;
+  /** static (AFS-426 adds dynamic). */
+  kind: string;
+  text: string;
+  /** Counts its saves: 1, 2, 3… */
+  version: number;
+  created_by: string;
+  created_at: IsoTime;
+  updated_by: string;
+  updated_at: IsoTime;
+}
+
+/** AFS-424: one saved version of a workspace inventory. */
+export interface WorkspaceInventoryVersionTable {
+  inventory_id: string;
+  version: number;
+  text: string;
+  /** What the save did, in words ("Added sw-edge-03 to edge."). */
+  note: string;
+  by_login: string;
+  at: IsoTime;
+}
+
 /** AFS-32: an execution environment of a workspace: a spec to build, or a registered image. */
 export interface EnvironmentTable {
   id: string;
@@ -1005,6 +1040,8 @@ export interface Schema {
   dev_bundle: DevBundleTable;
   schedule: ScheduleTable;
   environment: EnvironmentTable;
+  workspace_inventory: WorkspaceInventoryTable;
+  workspace_inventory_version: WorkspaceInventoryVersionTable;
   environment_build: EnvironmentBuildTable;
   notification: NotificationTable;
   run_gate: RunGateTable;

@@ -19,6 +19,7 @@ import { heldToForm } from '../actions/form';
 import { actionFields, getAction } from '../actions/store';
 import { signedIn } from '../auth/guards';
 import { environmentImage } from '../environments/image';
+import { inventoryTextAt, PROBE_INVENTORY } from '../inventories/store';
 import { GitError } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
@@ -70,6 +71,8 @@ const CONFIG = {
   gitRef: orNull(200),
   commit: orNull(40),
   inventory: orNull(500),
+  // AFS-424: a workspace inventory, by id; null: none.
+  inventoryId: orNull(64),
   eeImage: orNull(300),
   // AFS-32: an environment of the workspace, by id; null: none.
   environment: orNull(64),
@@ -755,6 +758,10 @@ export function registerLaunch(
             form.commit,
             config.flowFile,
             form.inventory ?? '',
+            // AFS-424: another version of a workspace inventory is another place.
+            form.workspaceInventory
+              ? `${form.workspaceInventory.id}@${form.workspaceInventory.version}`
+              : '',
             form.eeImage ?? '',
             [...config.credentials].sort(),
             // Where its runs go is where it is read: other targets, another reader.
@@ -774,6 +781,8 @@ export function registerLaunch(
         } else {
           // The groups are kept, the typed targets are new: only those are read.
           const groupsKept = groups ? had.groups : undefined;
+          const own = form.workspaceInventory;
+          const ownText = own ? await inventoryTextAt(deps.db, own.id, own.version) : undefined;
           const read1 = await inventory({
             config: config.id,
             secretInputs: form.fields.filter((f) => f.secret).map((f) => f.name),
@@ -782,6 +791,9 @@ export function registerLaunch(
             doc: flow.doc,
             inputs,
             ...(form.inventory ? { inventory: form.inventory } : {}),
+            ...(ownText !== undefined
+              ? { inventory: PROBE_INVENTORY, inventoryText: ownText }
+              : {}),
             ...(form.eeImage ? { image: form.eeImage } : {}),
             credentials: config.credentials,
             ...(form.limit ? { limit: form.limit } : {}),
@@ -794,6 +806,7 @@ export function registerLaunch(
         const replied: FactsReply = {
           ...('error' in read ? { ...rest, factsError: read.error, field: read.field } : answer),
           ...(form.inventory ? { inventory: form.inventory } : {}),
+          ...(form.workspaceInventory ? { workspaceInventory: form.workspaceInventory } : {}),
           commit: form.commit,
           ...(readAt !== undefined ? { readAt: new Date(readAt).toISOString() } : {}),
         };

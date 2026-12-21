@@ -504,6 +504,25 @@ export const SCHEMAS = {
     },
     "A build of an environment's image",
   ),
+  // AFS-424: an inventory kept on the server for a workspace.
+  WorkspaceInventory: obj(
+    {
+      id: str,
+      workspace: str,
+      name: str,
+      kind: of('static'),
+      version: int,
+      hosts: int,
+      groups: int,
+      createdBy: str,
+      createdAt: time,
+      updatedBy: str,
+      updatedAt: time,
+      usedBy: listOf(obj({ id: str, name: str, project: str })),
+    },
+    { description: str },
+    'An inventory of a workspace, kept on the server: its hosts and groups counted, and the operations that run with it',
+  ),
   Environment: obj(
     {
       id: str,
@@ -604,6 +623,7 @@ export const SCHEMAS = {
       operation: obj({ id: str, name: str }),
       ref: str,
       inventory: str,
+      workspaceInventory: obj({ id: str, name: str, version: int }),
       eeImage: str,
       limit: str,
       claimedAt: time,
@@ -957,6 +977,8 @@ export const SCHEMAS = {
       gitRef: str,
       commit: str,
       inventory: str,
+      inventoryId: str,
+      inventoryName: str,
       eeImage: str,
       environment: str,
       limit: str,
@@ -1036,6 +1058,7 @@ export const SCHEMAS = {
     {
       ref: str,
       inventory: str,
+      workspaceInventory: obj({ id: str, name: str, version: int }),
       eeImage: str,
       limit: str,
       origins: textMap,
@@ -1720,6 +1743,7 @@ export const ANSWERS = {
     },
     {
       limitHosts: listOf(str),
+      inventoryText: { ...str, description: "AFS-424: the run's workspace inventory (YAML)" },
       gate: open(obj({})),
       approvals: open(obj({})),
       earlierEvents: listOf(str),
@@ -1946,6 +1970,7 @@ export const ANSWERS = {
       },
       limited: obj({ pattern: str, hosts: strings, count: int }),
       inventory: str,
+      workspaceInventory: obj({ id: str, name: str, version: int }),
       field: str,
       groupsError: str,
       readAt: {
@@ -2311,6 +2336,45 @@ export const ANSWERS = {
       hostVarsLeftOut: bool,
     },
     "A project's inventory as its files have it",
+  ),
+  workspaceInventory: obj(
+    { inventory: ref('WorkspaceInventory'), text: str, model: open(obj({})), mayChange: bool },
+    { hostVarsLeftOut: bool },
+    'The inventory, its YAML text with secret-looking values masked, and its model',
+  ),
+  workspaceInventoryChanged: {
+    anyOf: [
+      obj(
+        {
+          base: int,
+          lines: strings,
+          text: str,
+          model: open(obj({})),
+          files: listOf(
+            obj(
+              {
+                path: str,
+                lines: listOf(obj({ type: of(' ', '-', '+'), text: str }, { line: int })),
+              },
+              { from: str, added: bool },
+            ),
+          ),
+        },
+        {},
+        'What the change would make (preview)',
+      ),
+      obj(
+        { inventory: ref('WorkspaceInventory') },
+        { lines: strings, unchanged: bool },
+        'The version saved (201), or nothing to change (200)',
+      ),
+    ],
+  },
+  inventoryVersions: listOf(obj({ version: int, note: str, by: str, at: time })),
+  inventoryVersion: obj(
+    { version: int, note: str, by: str, at: time, text: str },
+    {},
+    'One version: its YAML text, secret-looking values masked',
   ),
   inventoryChanged: {
     anyOf: [

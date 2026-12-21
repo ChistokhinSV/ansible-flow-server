@@ -203,6 +203,16 @@ export async function deleteWorkspace(db: Db, id: string): Promise<void> {
         'not_empty',
         'The workspace still has execution environments: delete them first',
       );
+    // AFS-424: its inventories and their versions go with it (no project can use them now).
+    const inventories = trx
+      .selectFrom('workspace_inventory')
+      .select('id')
+      .where('workspace_id', '=', id);
+    await trx
+      .deleteFrom('workspace_inventory_version')
+      .where('inventory_id', 'in', inventories)
+      .execute();
+    await trx.deleteFrom('workspace_inventory').where('workspace_id', '=', id).execute();
     await trx.deleteFrom('access_grant').where('workspace_id', '=', id).execute();
     const done = await trx.deleteFrom('workspace').where('id', '=', id).executeTakeFirst();
     if (!done.numDeletedRows) throw new ProjectError('not_found', 'No such workspace');

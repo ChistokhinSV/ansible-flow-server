@@ -182,6 +182,17 @@ export const ACTIONS: Record<string, Action> = {
     parent: 'workspace',
   },
   'PATCH /api/v1/environments/:id': { action: 'environment.change', id: at() },
+  // AFS-424: a workspace's inventories; each save is a version of its own as well.
+  'POST /api/v1/workspaces/:id/inventories': {
+    action: 'inventory.create',
+    id: 'reply',
+    parent: 'workspace',
+  },
+  'PATCH /api/v1/inventories/:id': { action: 'inventory.change', id: at() },
+  // A preview changes nothing: the route records its own entry when it saves.
+  'POST /api/v1/inventories/:id/changes': { action: 'inventory.change', id: at(), self: true },
+  'POST /api/v1/inventories/:id/restore': { action: 'inventory.change', id: at() },
+  'DELETE /api/v1/inventories/:id': { action: 'inventory.delete', id: at() },
   'DELETE /api/v1/environments/:id': { action: 'environment.delete', id: at() },
   'POST /api/v1/environments/:id/builds': { action: 'environment.build', id: at() },
   'PUT /api/v1/default-environment': { action: 'environment.server-default', id: 'none' },
@@ -307,6 +318,7 @@ const REASONED = new Set([
   'operation',
   'schedule',
   'environment',
+  'inventory',
   'run',
   'approval',
   'published-operation',
@@ -423,6 +435,14 @@ async function nameOf(
     case 'environment':
       return one(
         db.selectFrom('environment').select('name as n').where('id', '=', id).executeTakeFirst(),
+      );
+    case 'inventory':
+      return one(
+        db
+          .selectFrom('workspace_inventory')
+          .select('name as n')
+          .where('id', '=', id)
+          .executeTakeFirst(),
       );
     case 'schedule':
       return one(

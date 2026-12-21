@@ -24,6 +24,8 @@ export interface InventoryAnswer {
 /** The facts route's answer: the inventory's, with the launch's inventory file and commit. */
 export interface FactsReply extends InventoryAnswer {
   inventory?: string;
+  /** AFS-424: the workspace inventory read, at the version a launch would get. */
+  workspaceInventory?: { id: string; name: string; version: number };
   commit: string;
   /** The input that does not read yet, when that is why there are no facts. */
   field?: string;
@@ -38,6 +40,11 @@ export interface InventoryQuestion {
   doc: FlowDocument;
   inputs: Record<string, unknown>;
   inventory?: string;
+  /**
+   * AFS-424: a workspace inventory's text: written into the probe's checkout as `inventory`
+   * (PROBE_INVENTORY) before the probe starts.
+   */
+  inventoryText?: string;
   image: string;
   credentials: string[];
   /** Ansible's --limit of the launch. */

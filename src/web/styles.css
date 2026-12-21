@@ -6967,6 +6967,20 @@ button.account-button > .icon {
   flex-wrap: wrap;
   gap: 6px;
 }
+/* AFS-424: a workspace inventory's YAML and its old versions: long lines wrap, never widen the page. */
+.inv-text {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+pre.inv-text {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
 .inv-vars {
   width: 100%;
   border-collapse: collapse;

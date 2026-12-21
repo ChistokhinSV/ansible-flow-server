@@ -69,6 +69,8 @@ export interface WorkerJob {
   /** The inputs, the secret ones left out (they come with the secrets, once). */
   inputs: Record<string, unknown>;
   limitHosts?: string[];
+  /** AFS-424: its workspace inventory's text, at the version it was launched with. */
+  inventoryText?: string;
   timeoutMinutes: number;
   recordInputs: boolean;
   /** A resumed run: the approval it goes on from, and the approvals so far. */
@@ -189,6 +191,7 @@ export class WorkerJobs {
         serverDefault: !r.eeImage,
         inputs,
         ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
+        ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
         timeoutMinutes: this.deps.timeoutMinutes(),
         recordInputs: this.deps.recordInputs(),
         ...(gate

@@ -93,6 +93,8 @@ export interface Run {
   flow: { file: string; key: string; name: string; version: number };
   mode: 'check' | 'real';
   inventory?: string;
+  /** AFS-424: the workspace inventory it runs with: its id, its name then and the version. */
+  workspaceInventory?: { id: string; name: string; version: number };
   eeImage?: string;
   limit?: string;
   /** The inputs, with secret-looking values shown as ***. */
@@ -248,6 +250,7 @@ export interface RelaunchPlan {
   flow: Run['flow'];
   mode: Run['mode'];
   inventory?: string;
+  workspaceInventory?: Run['workspaceInventory'];
   eeImage?: string;
   limit?: string;
   inputs?: Record<string, unknown>;
@@ -294,6 +297,8 @@ export interface Job {
   inputs: Record<string, unknown>;
   /** AFS-240: the hosts the run is limited to (its limit file), when it is a run again of some. */
   limitHosts?: string[];
+  /** AFS-424: the text of its workspace inventory, at the version it was launched with. */
+  inventoryText?: string;
 }
 
 export interface QueueLimits {
@@ -888,6 +893,15 @@ export class RunQueue {
       },
       mode: row.mode as Run['mode'],
       ...(row.inventory ? { inventory: row.inventory } : {}),
+      ...(row.inventory_id && row.inventory_version !== null
+        ? {
+            workspaceInventory: {
+              id: row.inventory_id,
+              name: row.inventory_name ?? '',
+              version: row.inventory_version,
+            },
+          }
+        : {}),
       ...(row.ee_image ? { eeImage: row.ee_image } : {}),
       ...(row.run_limit ? { limit: row.run_limit } : {}),
       inputs: JSON.parse(row.inputs_shown_json) as Record<string, unknown>,
@@ -1001,6 +1015,9 @@ export class RunQueue {
         flow_version: launch.flow.version,
         mode: launch.mode,
         inventory: launch.inventory ?? null,
+        inventory_id: launch.workspaceInventory?.id ?? null,
+        inventory_name: launch.workspaceInventory?.name ?? null,
+        inventory_version: launch.workspaceInventory?.version ?? null,
         ee_image: launch.eeImage ?? null,
         ee_default: launch.eeImage ? 0 : null,
         run_limit: launch.limit ?? null,
@@ -1080,6 +1097,9 @@ export class RunQueue {
         flow_version: spec.flow.version,
         mode: 'check',
         inventory: null,
+        inventory_id: null,
+        inventory_name: null,
+        inventory_version: null,
         ee_image: spec.image,
         ee_default: 0,
         run_limit: null,
@@ -1417,6 +1437,19 @@ export class RunQueue {
         .selectAll()
         .where('id', '=', next.id)
         .executeTakeFirst()) as Row;
+      // AFS-424: the inventory as it was at launch, whatever was saved since. A version gone
+      // (older ones are let go) leaves the run without it: the executor says so.
+      const inventoryText =
+        row.inventory_id && row.inventory_version !== null
+          ? (
+              await trx
+                .selectFrom('workspace_inventory_version')
+                .select('text')
+                .where('inventory_id', '=', row.inventory_id)
+                .where('version', '=', row.inventory_version)
+                .executeTakeFirst()
+            )?.text
+          : undefined;
       return {
         run: this.of(row),
         token,
@@ -1428,6 +1461,7 @@ export class RunQueue {
         ...(row.limit_hosts_json
           ? { limitHosts: JSON.parse(row.limit_hosts_json) as string[] }
           : {}),
+        ...(inventoryText !== undefined ? { inventoryText } : {}),
       };
     });
   }
@@ -2092,6 +2126,9 @@ export class RunQueue {
               flow_version: plan.flow.version,
               mode: plan.mode,
               inventory: plan.inventory ?? null,
+              inventory_id: plan.workspaceInventory?.id ?? null,
+              inventory_name: plan.workspaceInventory?.name ?? null,
+              inventory_version: plan.workspaceInventory?.version ?? null,
               ee_image: plan.eeImage ?? null,
               ee_default: plan.eeImage
                 ? old.ee_image === plan.eeImage

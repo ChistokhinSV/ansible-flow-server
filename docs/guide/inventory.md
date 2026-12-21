@@ -155,3 +155,39 @@ recorded.
 - Over MCP, the `inventory` tool lists a project's inventory (`project`: `network/edge`, and
   optionally `inventory`, `host` or `group`; it refuses any other argument). It does not change it:
   inventories change in git or on this tab. See [REST API and agents](api-and-mcp.md).
+
+## Workspace inventories
+
+A workspace can keep inventories of its own, for the operations of all its projects: **Build ›
+Inventories** in the menu, or the workspace's **Inventories** tab. They are read with `ro` on the
+workspace and changed with `rw`. **Add inventory** asks for a name (letters, digits, spaces, `.`,
+`_`, `-`) and starts it empty.
+
+An inventory's page has three tabs:
+
+- **Hosts and groups**: the same tree, details and change set as a project's Inventory tab. A
+  workspace inventory is one YAML file, so every variable is written in it: there is no
+  `host_vars/` or `group_vars/`, and **Add variable** does not ask where.
+- **YAML**: the whole inventory as text. **Check** says what the text changes (hosts and groups
+  added or removed) or why Ansible refuses it; **Save as a new version** saves it. Values of
+  secret-looking names and vaulted values show as `(hidden: the name looks like a secret)` or
+  `(vaulted)`: leave those lines as they are and the value is kept. A hidden value whose line was
+  changed is refused; set it again on **Hosts and groups** with **Replace**.
+- **Versions**: every save, newest first, with its note, who and when. **Show** gives a version's
+  text (masked), **Restore** saves it again as the newest version.
+
+If someone saved the inventory since you began, your save is refused: **Begin from the newest
+version** keeps your changes and applies them again.
+
+To use one, open an operation's **Settings** and pick it under **Hosts from** (shown when the
+workspace has inventories); the **Inventory** file field is then not used. A launch takes the
+inventory's newest version, and the run keeps that version, shown in its details as "Branch
+offices (workspace inventory, version 4)": saves after the launch do not change it. **Run again**
+takes the newest version. An inventory that an operation uses cannot be deleted: pick another for
+the operation first.
+
+Creating, changing and deleting an inventory are recorded in the audit log, with the changes by
+their names, never their values. The API: `GET` and `POST /api/v1/workspaces/<key>/inventories`,
+`GET`, `PATCH` and `DELETE /api/v1/inventories/<id>`, `POST /api/v1/inventories/<id>/changes`
+(`base`, the version it was made on, then `ops` or `text`, with `preview: true` to check),
+`GET /api/v1/inventories/<id>/versions` and `POST /api/v1/inventories/<id>/restore`.

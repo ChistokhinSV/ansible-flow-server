@@ -959,6 +959,8 @@ export type IconName =
   | 'inbox'
   | 'projects'
   | 'environments'
+  // AFS-424: a workspace's inventories.
+  | 'inventory'
   | 'credentials'
   | 'access'
   | 'audit'
@@ -1001,6 +1003,7 @@ const PATHS: Partial<Record<IconName, string>> = {
   signout: 'M6 2.5H3v11h3M10 5l3 3-3 3M13 8H6',
   inbox: 'M2 9.5 4 3.5h8l2 6v3.5H2zM2 9.5h3.5l1 1.5h3l1-1.5H14',
   projects: 'M1.5 4.5V3h4.5l1.5 1.5h7v8.5h-13zM1.5 6.5h13',
+  inventory: 'M2.5 2.5h11v4h-11zM2.5 9.5h11v4h-11zM5 4.5h.01M5 11.5h.01',
   environments: 'M8 1.75 13.5 4.5v7L8 14.25 2.5 11.5v-7zM2.5 4.5 8 7.25l5.5-2.75M8 7.25v7',
   credentials: 'M5.5 7a3 3 0 1 0 0 6a3 3 0 1 0 0-6M7.6 8.4 13.5 2.5M11.5 4.5l1.5 1.5M10 6l1.5 1.5',
   access:

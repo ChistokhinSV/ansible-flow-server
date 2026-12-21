@@ -76,6 +76,7 @@ import {
   useReveal,
   WorkspaceName,
 } from './ui';
+import { InventoryWords, workspaceInventoryApi } from './workspaceInventories';
 
 type LaunchField = LaunchForm['fields'][number];
 /** The kinds of credential a run can be given (a git token is for a repository). */
@@ -809,7 +810,9 @@ function WouldRun({
           </>
         )}
         <dt>Inventory</dt>
-        <dd>{form.inventory ? <code>{form.inventory}</code> : 'what ansible.cfg names'}</dd>
+        <dd>
+          <InventoryWords file={form.inventory} kept={form.workspaceInventory} />
+        </dd>
         <dt>Image</dt>
         <dd>{form.eeImage ? <code>{form.eeImage}</code> : "the server's default"}</dd>
         <dt>Credentials</dt>
@@ -1024,7 +1027,13 @@ function WillRun({
           {...(onScenariosBlock ? { onBlocked: onScenariosBlock } : {})}
         />
         <dt>Inventory</dt>
-        <dd>{c.inventory ? <code>{c.inventory}</code> : 'as ansible.cfg names'}</dd>
+        <dd>
+          <InventoryWords
+            file={c.inventory}
+            kept={c.inventoryId ? { name: c.inventoryName } : undefined}
+            none="as ansible.cfg names"
+          />
+        </dd>
         <dt>Image</dt>
         <dd>
           {c.environment ? (
@@ -1135,7 +1144,12 @@ function SettingsFacts({
         </>
       )}
       <dt>Inventory</dt>
-      <dd>{c.inventory ? <code>{c.inventory}</code> : 'what ansible.cfg names'}</dd>
+      <dd>
+        <InventoryWords
+          file={c.inventory}
+          kept={c.inventoryId ? { name: c.inventoryName } : undefined}
+        />
+      </dd>
       {c.environment && (
         <>
           <dt>Environment</dt>
@@ -1937,7 +1951,14 @@ export function LaunchConfigPage({
             {c.commit ? 'pinned to ' : ''}
             <Takes config={c} project={project.data} />
           </span>
-          <span>inventory {c.inventory ? <code>{c.inventory}</code> : 'as ansible.cfg names'}</span>
+          <span>
+            inventory{' '}
+            <InventoryWords
+              file={c.inventory}
+              kept={c.inventoryId ? { name: c.inventoryName } : undefined}
+              none="as ansible.cfg names"
+            />
+          </span>
           <span>
             {c.environment ? (
               <EnvironmentWords config={c} workspace={workspace} />
@@ -2606,6 +2627,7 @@ function ConfigForm({
     [workspace],
   );
   const environments = useLoad(() => api.environments(workspace), [workspace]);
+  const keptInventories = useLoad(() => workspaceInventoryApi.list(workspace), [workspace]);
   const [input, setInput] = useState<LaunchConfigInput>(() =>
     existing
       ? {
@@ -2615,6 +2637,7 @@ function ConfigForm({
           gitRef: existing.gitRef ?? '',
           commit: existing.commit ?? '',
           inventory: existing.inventory ?? '',
+          inventoryId: existing.inventoryId ?? '',
           eeImage: existing.eeImage ?? '',
           environment: existing.environment ?? '',
           mode: existing.mode,
@@ -2709,6 +2732,7 @@ function ConfigForm({
     const next = {
       ...input,
       inventory: sameAs.inventory ?? '',
+      inventoryId: sameAs.inventoryId ?? '',
       credentials: sameAs.credentials,
       environment: sameAs.environment ?? '',
       eeImage: sameAs.eeImage ?? '',
@@ -2722,6 +2746,7 @@ function ConfigForm({
     const next = {
       ...input,
       inventory: onlyInventory ?? '',
+      inventoryId: '',
       credentials: [],
       environment: '',
       eeImage: '',
@@ -2763,7 +2788,9 @@ function ConfigForm({
       flowFile: input.flowFile,
       gitRef: blank(input.gitRef),
       commit: blank(input.commit),
-      inventory: blank(input.inventory),
+      // AFS-424: a workspace inventory or a file, never both.
+      inventory: input.inventoryId ? null : blank(input.inventory),
+      inventoryId: blank(input.inventoryId),
       eeImage: blank(input.eeImage),
       environment: blank(input.environment),
       mode: input.mode ?? 'check',
@@ -2991,15 +3018,40 @@ function ConfigForm({
           )}
         </Labelled>
       </div>
+      {/* AFS-424: the workspace's inventories, offered when it has some. */}
+      {!!keptInventories.data?.length && (
+        <Labelled
+          label="Hosts from"
+          hint="A workspace inventory, kept by this server, or an inventory of the repository."
+          problem={at('inventoryId')}
+        >
+          {(props) => (
+            <select
+              {...props}
+              value={input.inventoryId ?? ''}
+              onChange={(e) => set('inventoryId', e.target.value)}
+            >
+              <option value="">the repository</option>
+              {keptInventories.data?.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name} (workspace inventory)
+                </option>
+              ))}
+            </select>
+          )}
+        </Labelled>
+      )}
       <div className="pair">
         <Labelled
           label="Inventory"
           hint={
-            inventories && inventories.length !== 1 && !input.inventory
-              ? inventories.length
-                ? `A file or folder of the repository. It has no ansible.cfg to name one: ${inventories.join(', ')}?`
-                : 'A file or folder of the repository. It has no ansible.cfg to name one, so name it here.'
-              : 'A file or folder of the repository; empty: what its ansible.cfg names.'
+            input.inventoryId
+              ? 'Not used: the runs take the workspace inventory chosen above.'
+              : inventories && inventories.length !== 1 && !input.inventory
+                ? inventories.length
+                  ? `A file or folder of the repository. It has no ansible.cfg to name one: ${inventories.join(', ')}?`
+                  : 'A file or folder of the repository. It has no ansible.cfg to name one, so name it here.'
+                : 'A file or folder of the repository; empty: what its ansible.cfg names.'
           }
           problem={at('inventory')}
         >
@@ -3008,6 +3060,7 @@ function ConfigForm({
               {...props}
               value={input.inventory ?? ''}
               onChange={(e) => set('inventory', e.target.value)}
+              disabled={!!input.inventoryId}
               placeholder="inventory/hosts.yaml"
               spellCheck={false}
             />
