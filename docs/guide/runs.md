@@ -26,19 +26,20 @@ the workspace. It asks for the inventory, credentials and image, makes the opera
 "<flow name> (check)" in Check mode and starts a check run. When the flow asks for inputs, its
 launch form opens first. Change the operation later to run for real.
 
-| Setting             | What it sets                                                                                            |
-| ------------------- | ------------------------------------------------------------------------------------------------------- |
-| **Flow**            | Path to `*.flow.yaml` in the project (flows with validation errors cannot launch)                       |
-| **Branch / Commit** | Defaults to the newest commit on the project's branch; optionally pin a branch or commit                |
-| **Inventory**       | Inventory path in the repository (defaults to what `ansible.cfg` configures)                            |
-| **Environment**     | Workspace [execution environment](environments.md) or image (defaults to the server default)            |
-| **Mode**            | **Check** (default) or **Real**                                                                         |
-| **Limit**           | Optional Ansible `--limit` host pattern                                                                 |
-| **Inputs**          | Default values for the flow's inputs (secret-looking inputs are typed at launch, never saved)           |
-| **Credentials**     | Workspace [credentials](credentials.md) mounted for the run (SSH, login, become, vault, env, registry)  |
-| **Notify**          | Users or groups [notified](notifications.md) when a run fails or whenever it ends                       |
-| **Targets**         | Where runs go: a main target and up to four fallbacks (see [Where runs go](#where-runs-go))             |
-| **Scenarios**       | **Real runs need passing scenarios**: a real run waits for the flow's [scenarios](scenarios.md) to pass |
+| Setting             | What it sets                                                                                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Flow**            | Path to `*.flow.yaml` in the project (flows with validation errors cannot launch)                                                                                                                |
+| **Branch / Commit** | Defaults to the newest commit on the project's branch; optionally pin a branch or commit                                                                                                         |
+| **Inventory**       | Inventory path in the repository (defaults to what `ansible.cfg` configures)                                                                                                                     |
+| **Environment**     | Workspace [execution environment](environments.md) or image (defaults to the server default)                                                                                                     |
+| **Mode**            | **Check** (default) or **Real**                                                                                                                                                                  |
+| **Limit**           | Optional Ansible `--limit` host pattern                                                                                                                                                          |
+| **Inputs**          | Default values for the flow's inputs (secret-looking inputs are typed at launch, never saved)                                                                                                    |
+| **Credentials**     | Workspace [credentials](credentials.md) mounted for the run (SSH, login, become, vault, env, registry)                                                                                           |
+| **Notify**          | Users or groups [notified](notifications.md) when a run fails or whenever it ends                                                                                                                |
+| **Targets**         | Where runs go: a main target and up to four fallbacks (see [Where runs go](#where-runs-go))                                                                                                      |
+| **Scenarios**       | **Real runs need passing scenarios**: a real run waits for the flow's [scenarios](scenarios.md) to pass                                                                                          |
+| **Controller**      | **Its playbooks may work on the controller**: a [wrapped playbook](import-playbooks.md#a-wrapped-playbook-runs-on-the-devices-you-pick-and-on-no-other)'s plays and tasks on `localhost` may run |
 
 ### Where runs go
 

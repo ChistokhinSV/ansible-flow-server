@@ -9,6 +9,16 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-422: an operation whose wrapped playbook may run plays on the controller (localhost).
+  // Off: such a play refuses its launches.
+  '0057_controller_plays': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .alterTable('launch_config')
+        .addColumn('controller_plays', 'integer', (c) => c.notNull().defaultTo(0))
+        .execute();
+    },
+  },
   // AFS-409: what a person chose for themselves: the page they land on (null: as their rights
   // suggest) and the operations they starred, by id. Kept on the server, so it follows them from
   // device to device; gone with the person.

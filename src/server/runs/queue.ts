@@ -1036,7 +1036,8 @@ export class RunQueue {
         step_paused: null,
         step_paused_after: null,
         relaunch_of_json: null,
-        limit_hosts_json: null,
+        // AFS-422: a flow that wraps a playbook runs on exactly its devices.
+        limit_hosts_json: launch.limitHosts?.length ? JSON.stringify(launch.limitHosts) : null,
         ...freshRun(targets, at),
       };
       await trx.insertInto('run').values(row).execute();

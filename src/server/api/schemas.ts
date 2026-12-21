@@ -1013,6 +1013,11 @@ export const SCHEMAS = {
         description:
           "AFS-45: a real launch is refused (409) unless the commit's scenarios passed in Ansible",
       },
+      controllerPlays: {
+        const: true,
+        description:
+          'AFS-422: its wrapped playbooks may run plays on the controller (localhost); else such a launch is refused',
+      },
     },
     'An operation: a flow of a project with what its runs start with',
   ),
@@ -1042,6 +1047,8 @@ export const SCHEMAS = {
         unknowable: strings,
       }),
       dynamic: bool,
+      // AFS-422: a flow that wraps a playbook: the devices it runs on, and the picked names that do not.
+      devices: obj({ run: strings, dropped: listOf(obj({ name: str, why: str })) }),
       launchForm: obj({
         fields: listOf(
           obj(
