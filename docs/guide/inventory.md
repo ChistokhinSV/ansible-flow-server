@@ -186,6 +186,40 @@ offices (workspace inventory, version 4)": saves after the launch do not change 
 takes the newest version. An inventory that an operation uses cannot be deleted: pick another for
 the operation first.
 
+### Credentials on groups and hosts
+
+A group or host of a workspace inventory can name the workspace credentials its hosts connect
+with: an **SSH key**, a **login** (user and password) and a **become** password. Pick them in its
+**Connection** section, **Connect with** and **Become with**, or write them in the YAML:
+
+```yaml
+all:
+  children:
+    branch:
+      vars:
+        afs_credential: [lab-ssh, lab-become]
+      hosts:
+        sw-edge-01: {}
+        fw-01:
+          afs_credential: fw-login
+```
+
+Every operation that uses the inventory then connects to those hosts with them; the operation's
+own credentials apply where no group or host names one. A host takes what Ansible would give it:
+its own, else that of its deepest group (of groups as deep, the last by name). Its own variables
+such as `ansible_user` still win over a named credential.
+
+A save is refused when a name is not a credential of the workspace, is not one of those three
+kinds, or names two to connect (or two to become) with. A credential an inventory names cannot be
+deleted or renamed while the inventory names it: the refusal says which inventory and group. An
+SSH key with a passphrase cannot be named on a group or host yet; give it to the operation.
+Vault passwords, environment variables and registry sign-ins stay on the operation.
+
+The launch form says how the hosts connect: "Connects with **fw-login**: 2 hosts (fw-01,
+sw-edge-02)" and "Connects with the operation's credentials: 1 host". A run writes the values
+into its inventory in its credential folder, never into the run's own folder, and masks them in
+everything it says.
+
 Creating, changing and deleting an inventory are recorded in the audit log, with the changes by
 their names, never their values. The API: `GET` and `POST /api/v1/workspaces/<key>/inventories`,
 `GET`, `PATCH` and `DELETE /api/v1/inventories/<id>`, `POST /api/v1/inventories/<id>/changes`

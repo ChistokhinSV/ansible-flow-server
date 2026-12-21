@@ -1757,7 +1757,13 @@ export const ANSWERS = {
       external: listOf(str),
       inputs: open(obj({})),
     },
-    { server: obj({ url: str, verifyTls: bool, token: str }) },
+    {
+      server: obj({ url: str, verifyTls: bool, token: str }),
+      bound: {
+        ...listOf(open(obj({}))),
+        description: 'AFS-425: the credentials its workspace inventory names on groups and hosts',
+      },
+    },
     "The job's secrets: sent once per attempt, never kept on the worker's disk",
   ),
   workerEvents: obj({ kept: int }, {}, 'The last batch the server kept'),
@@ -1971,6 +1977,7 @@ export const ANSWERS = {
       limited: obj({ pattern: str, hosts: strings, count: int }),
       inventory: str,
       workspaceInventory: obj({ id: str, name: str, version: int }),
+      connections: listOf(obj({ via: strings, count: int, hosts: strings })),
       field: str,
       groupsError: str,
       readAt: {

@@ -742,6 +742,24 @@ function InventoryHosts({ hosts, reader }: { hosts: HostsState; reader?: string 
                 {hosts.limited.count > 10 ? ', …' : ''}
               </p>
             ))}
+          {/* AFS-425: how they connect, when the workspace inventory names credentials. */}
+          {hosts.connections && (
+            <ul className="plain" data-connections>
+              {hosts.connections.map((c) => (
+                <li key={c.via.join(',') || '-'}>
+                  {c.via.length ? (
+                    <>
+                      Connects with <strong>{c.via.join(' and ')}</strong>
+                    </>
+                  ) : (
+                    "Connects with the operation's credentials"
+                  )}
+                  : {c.count} host{c.count === 1 ? '' : 's'} ({c.hosts.join(', ')}
+                  {c.count > c.hosts.length ? ', …' : ''})
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       ) : (
         <p className="error-text">{hosts.factsError}</p>

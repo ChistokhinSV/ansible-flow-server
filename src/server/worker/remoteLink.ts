@@ -137,10 +137,11 @@ export class RemoteLink implements JobLink {
   async secrets(): Promise<JobSecrets> {
     let got: WorkerSecrets | undefined = await this.now<WorkerSecrets>('secrets', {});
     const { credentials, external, inputs } = got;
+    const bound = got.bound ?? [];
     this.server = got.server;
     got = undefined;
     const values = [
-      ...credentials.flatMap((c) => Object.values(c.secret)),
+      ...[...credentials, ...bound].flatMap((c) => Object.values(c.secret)),
       ...external,
       ...Object.values(inputs).map((v) => String(v)),
       ...(this.server ? [this.server.token] : []),
@@ -150,11 +151,21 @@ export class RemoteLink implements JobLink {
     return {
       ...(signIn ? { signIn } : {}),
       inputs,
-      credentials: (dir, owner) => credentialsFor(credentials, dir, owner, external),
+      credentials: (dir, owner) => {
+        const text = this.deps.job.inventoryText;
+        return credentialsFor(
+          credentials,
+          dir,
+          owner,
+          external,
+          text !== undefined && bound.length ? { text, bound } : undefined,
+        );
+      },
       external: () => external,
       close: async () => {
         credentials.length = 0;
         external.length = 0;
+        bound.length = 0;
       },
     };
   }

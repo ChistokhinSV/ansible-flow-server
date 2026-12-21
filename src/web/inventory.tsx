@@ -378,7 +378,20 @@ export interface InventorySource {
   hostOf(name: string): Promise<ModelHost | undefined>;
   /** The page the change set is not saved on, for the leaving prompt. */
   unsavedAt: string;
+  /**
+   * AFS-425: the workspace's credentials a group or host may connect or become with: offered on
+   * each, kept as its `afs_credential` variable. Absent: a project's inventory, which has none.
+   */
+  credentials?: BindableCredential[];
 }
+
+/** AFS-425: a credential a group or host of a workspace inventory may name. */
+export interface BindableCredential {
+  name: string;
+  kind: 'ssh_key' | 'login' | 'become';
+}
+
+const CREDENTIAL_VAR = 'afs_credential';
 
 /** AFS-225: the editor of an inventory: a tree, details, and a change set kept in this browser. */
 export function InventoryEditor({
@@ -665,6 +678,7 @@ export function InventoryEditor({
                 <Detail
                   hostOf={(name) => src.current.hostOf(name)}
                   ini={source.ini}
+                  {...(source.credentials ? { credentials: source.credentials } : {})}
                   {...(source.oneFile ? { oneFile: true } : {})}
                   model={model}
                   baseModel={source.model}
@@ -1237,6 +1251,7 @@ function AddForm({
 function Detail({
   hostOf,
   ini,
+  credentials,
   oneFile,
   model,
   baseModel,
@@ -1251,6 +1266,7 @@ function Detail({
 }: {
   hostOf(name: string): Promise<ModelHost | undefined>;
   ini: boolean;
+  credentials?: BindableCredential[];
   oneFile?: boolean;
   model: InventoryModel;
   baseModel: InventoryModel | undefined;
@@ -1477,6 +1493,15 @@ function Detail({
           )}
         </>
       )}
+      {credentials && (
+        <Connection
+          credentials={credentials}
+          vars={(host ? host.vars : group?.vars) ?? []}
+          mayChange={changeable && !host?.varsReadOnly}
+          onOps={(ops) => onOps(ops)}
+          target={target}
+        />
+      )}
       <Variables
         hostOf={hostOf}
         ini={ini}
@@ -1492,6 +1517,86 @@ function Detail({
         target={target}
       />
       {host?.varsReadOnly && <p className="muted small">{host.varsReadOnly}</p>}
+    </>
+  );
+}
+
+/**
+ * AFS-425: the credentials a group or host of a workspace inventory connects and becomes with,
+ * kept as its `afs_credential` variable: a name, or a list of two.
+ */
+function Connection({
+  credentials,
+  vars,
+  mayChange,
+  onOps,
+  target,
+}: {
+  credentials: BindableCredential[];
+  vars: ModelVar[];
+  mayChange: boolean;
+  onOps(ops: Op[]): void;
+  target: { host: string } | { group: string };
+}) {
+  const v = vars.find((x) => x.key === CREDENTIAL_VAR)?.value;
+  const named = typeof v === 'string' ? [v] : Array.isArray(v) ? v.map(String) : [];
+  const kindOf = (name: string) => credentials.find((c) => c.name === name)?.kind;
+  const connect = named.find((n) => kindOf(n) !== 'become') ?? '';
+  const become = named.find((n) => kindOf(n) === 'become') ?? '';
+  const set = (c: string, b: string) => {
+    const next = [c, b].filter(Boolean);
+    onOps([
+      next.length
+        ? {
+            op: 'set_var',
+            ...target,
+            key: CREDENTIAL_VAR,
+            value: next.length === 1 ? next[0] : next,
+            where: 'inventory',
+          }
+        : { op: 'remove_var', ...target, key: CREDENTIAL_VAR },
+    ] as Op[]);
+  };
+  const isGroup = 'group' in target;
+  const fallback = isGroup
+    ? "its parent groups' or the operation's"
+    : "its groups' or the operation's";
+  const choose = (
+    label: string,
+    value: string,
+    kinds: BindableCredential['kind'][],
+    onChange: (name: string) => void,
+  ) => (
+    <label className="inv-connect">
+      <span>{label}</span>
+      <select value={value} disabled={!mayChange} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{fallback}</option>
+        {credentials
+          .filter((c) => kinds.includes(c.kind))
+          .map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.name} ({c.kind === 'ssh_key' ? 'SSH key' : c.kind === 'login' ? 'login' : 'become'}
+              )
+            </option>
+          ))}
+        {/* A name the workspace has no more: shown, so it can be changed. */}
+        {[connect, become].includes(value) && value && !kindOf(value) && (
+          <option value={value}>{value} (not in this workspace)</option>
+        )}
+      </select>
+    </label>
+  );
+  return (
+    <>
+      <h3 className="inv-sub">Connection</h3>
+      <div className="inv-connects">
+        {choose('Connect with', connect, ['ssh_key', 'login'], (c) => set(c, become))}
+        {choose('Become with', become, ['become'], (b) => set(connect, b))}
+      </div>
+      <p className="muted small">
+        Every operation that uses this inventory connects to {isGroup ? 'its hosts' : 'it'} with
+        these; empty: {fallback}.
+      </p>
     </>
   );
 }

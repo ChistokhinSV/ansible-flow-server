@@ -10,9 +10,9 @@ import type {
   WorkspaceInventory,
 } from '../server/inventories/store';
 import type { FileDiff } from '../server/inventory/inventory';
-import { apiCall } from './api';
+import { api, apiCall } from './api';
 import { ask } from './confirm';
-import { InventoryEditor } from './inventory';
+import { type BindableCredential, InventoryEditor } from './inventory';
 import { Link, navigate } from './router';
 import {
   Breadcrumb,
@@ -179,6 +179,16 @@ export function WorkspaceInventoryPage({
   part?: InventoryPart;
 }) {
   const view = useLoad(() => workspaceInventoryApi.read(id), [id]);
+  // AFS-425: what a group or host may connect and become with.
+  const credentials = useLoad(
+    async () =>
+      (await api.credentials(workspace).catch(() => [])).flatMap((c): BindableCredential[] =>
+        c.kind === 'ssh_key' || c.kind === 'login' || c.kind === 'become'
+          ? [{ name: c.name, kind: c.kind }]
+          : [],
+      ),
+    [workspace],
+  );
   const [problem, setProblem] = useState<string>();
   const data = view.data;
   const inv = data?.inventory;
@@ -291,6 +301,7 @@ export function WorkspaceInventoryPage({
                 (h) => h.name === name,
               ),
             unsavedAt: inventoryAddress(workspace, inv.id),
+            credentials: credentials.data ?? [],
           }}
         />
       )}

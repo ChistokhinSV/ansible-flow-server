@@ -1264,9 +1264,12 @@ export class Executor implements Stepper {
       const storage = join(this.options.dataDir, 'runs', r.project);
       const folder = (runId: string) => join(runsDir(storage, doc.flow.id), runId);
       const root = workdir.dir;
-      // AFS-424: a workspace inventory is a file of the run's folder, which the container mounts.
+      // AFS-424: a workspace inventory is a file of the run's folder, which the container mounts;
+      // AFS-425: one that names credentials is in the credential folder, with their values.
+      const ownInventory = job.inventoryText !== undefined && !creds.inventoryFile;
       const inventoryArg =
-        job.inventoryText !== undefined ? `${CONTAINER.run}/${INVENTORY_FILE}` : r.inventory;
+        creds.inventoryFile ??
+        (job.inventoryText !== undefined ? `${CONTAINER.run}/${INVENTORY_FILE}` : r.inventory);
       let agentFailure: string | undefined;
       /** Runs one playbook of the flow: the whole flow, or one of its segments (AFS-28). */
       /** AFS-177: a step-by-step run's pause, as the run goes: kept in its record and its output. */
@@ -1372,8 +1375,7 @@ export class Executor implements Stepper {
               };
               // AFS-240: a run again of some hosts is limited by a file in the run's folder.
               const limit = await runLimit(r.limit, job.limitHosts, folder(runId));
-              const inventoryFile =
-                job.inventoryText !== undefined ? join(folder(runId), INVENTORY_FILE) : undefined;
+              const inventoryFile = ownInventory ? join(folder(runId), INVENTORY_FILE) : undefined;
               if (inventoryFile) {
                 await writeFile(inventoryFile, job.inventoryText as string, { mode: 0o600 });
                 if (owner) await chown(inventoryFile, owner.uid, owner.gid);

@@ -19,6 +19,7 @@ import { approvalsOf, gatesOf, lastGate, openGate } from '../approvals/gates';
 import { recordAudit } from '../audit/store';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
 import type { Schema } from '../db/schema';
+import { boundCredentials, inventoryTextAt } from '../inventories/store';
 import { flowAt } from '../launch/configs';
 import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
@@ -91,6 +92,8 @@ export interface WorkerSecrets {
   inputs: Record<string, unknown>;
   /** AFS-116: where the run reaches the server, with a token of the run. */
   server?: { url: string; verifyTls: boolean; token: string };
+  /** AFS-425: the credentials its workspace inventory names on groups and hosts. */
+  bound?: Revealed[];
 }
 
 /** One item of what a job says, in order. */
@@ -319,8 +322,18 @@ export class WorkerJobs {
     });
     let credentials: Revealed[];
     let external: string[];
+    let bound: Revealed[] = [];
     try {
       credentials = await revealAll(db, key, r.credentials, resolver);
+      const kept = r.workspaceInventory;
+      if (kept)
+        bound = await boundCredentials(
+          db,
+          key,
+          (await getProject(db, held.projectId))?.workspace ?? '',
+          await inventoryTextAt(db, kept.id, kept.version),
+          resolver,
+        );
       external = resolver.hidden();
     } finally {
       // The values are read: the provider's sign-in (a Vault token) ends now, not with the run.
@@ -342,7 +355,7 @@ export class WorkerJobs {
       server = { ...address, token: runToken };
     }
     const values = [
-      ...credentials.flatMap((c) => Object.values(c.secret)),
+      ...[...credentials, ...bound].flatMap((c) => Object.values(c.secret)),
       ...external,
       ...Object.values(inputs).map((v) => String(v)),
       ...(server ? [server.token] : []),
@@ -354,9 +367,19 @@ export class WorkerJobs {
       action: 'run.secrets-sent',
       object: { type: 'run', id: r.id, name: `${r.flow.name} #${r.number}` },
       result: 'ok',
-      detail: { worker: worker.name, credentials: credentials.map((c) => c.name) },
+      detail: {
+        worker: worker.name,
+        credentials: credentials.map((c) => c.name),
+        ...(bound.length ? { inventoryCredentials: bound.map((c) => c.name) } : {}),
+      },
     }).catch(() => undefined);
-    return { credentials, external, inputs, ...(server ? { server } : {}) };
+    return {
+      credentials,
+      external,
+      inputs,
+      ...(server ? { server } : {}),
+      ...(bound.length ? { bound } : {}),
+    };
   }
 
   /** Where the server keeps a remote run's events: its own folder, not the worker's path. */
