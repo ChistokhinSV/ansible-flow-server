@@ -9,6 +9,13 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-427 (ADR-0043 stage 3): hosts a person with rw typed at launch, for one check run: added
+  // to its inventory in a group of it, kept on the run (JSON: hosts and the group).
+  '0061_typed_hosts': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('run').addColumn('typed_hosts', 'text').execute();
+    },
+  },
   // AFS-426 (ADR-0043 stage 2): a dynamic workspace inventory, an inventory plugin's configuration
   // read on a schedule in an environment's image; each different answer is kept, and a run keeps
   // the one it ran with.

@@ -61,6 +61,7 @@ import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
 import type { SourceRead } from '../inventories/reader';
 import { INVENTORY_FILE, PROBE_INVENTORY } from '../inventories/store';
+import { typedHostsText } from '../launch/typedHosts';
 import {
   failUnserved,
   generatedPlayNames,
@@ -115,6 +116,9 @@ const NO_EVENTS = 'The run produced no events';
  */
 const ERROR_LINE =
   /^(\[?error\]?|\[?fatal\]?|docker:|podman:|Error response)|\b(no such host|not found|denied|unauthorized|manifest unknown)\b/i;
+/** AFS-427: the hosts typed at launch, an inventory source of the run's folder. */
+const TYPED_HOSTS_FILE = 'typed-hosts.yml';
+
 /** A finished view in which no host did anything. */
 const noHostRan = (view: RunView) => view.summary !== undefined && view.summary.hosts.length === 0;
 /** AFS-208: hosts of the run failed (by the outcome play, or lost without a route). */
@@ -1229,7 +1233,10 @@ export class Executor implements Stepper {
           : {}),
         image,
         credentials: r.credentials,
-      }).catch(() => []);
+      })
+        // AFS-427: hosts typed at launch are in its inventory, as a second source.
+        .then((m) => m.filter((h) => !r.typedHosts?.hosts.includes(h)))
+        .catch(() => []);
       // AFS-66: a registry credential signs in and pulls the image first; reading the image's
       // user (below) already needs the image.
       // AFS-241: the parts of its credentials taken from secret providers are read now, as the run
@@ -1290,6 +1297,20 @@ export class Executor implements Stepper {
         );
       }
 
+      // AFS-427: hosts typed at launch are a second inventory source beside the run's own, so
+      // their group takes its variables from it. The designer gives Ansible one `-i`: both go in
+      // ANSIBLE_INVENTORY (sources separated by commas) and the run names none.
+      const mainInventory =
+        creds.inventoryFile ??
+        (job.inventoryText !== undefined ? `${CONTAINER.run}/${INVENTORY_FILE}` : r.inventory);
+      const typedHosts = r.typedHosts && mainInventory ? r.typedHosts : undefined;
+      if (typedHosts) {
+        serverEnv.ANSIBLE_INVENTORY = `${mainInventory},${CONTAINER.run}/${TYPED_HOSTS_FILE}`;
+        line(
+          `Hosts not in the inventory, for this run: ${typedHosts.hosts.join(', ')}${typedHosts.group ? ` (in ${typedHosts.group})` : ''}`,
+        );
+      }
+
       const engine = this.engine as Engine;
       const env: Environment = {
         kind: 'container',
@@ -1337,9 +1358,7 @@ export class Executor implements Stepper {
       // AFS-424: a workspace inventory is a file of the run's folder, which the container mounts;
       // AFS-425: one that names credentials is in the credential folder, with their values.
       const ownInventory = job.inventoryText !== undefined && !creds.inventoryFile;
-      const inventoryArg =
-        creds.inventoryFile ??
-        (job.inventoryText !== undefined ? `${CONTAINER.run}/${INVENTORY_FILE}` : r.inventory);
+      const inventoryArg = typedHosts ? undefined : mainInventory;
       let agentFailure: string | undefined;
       /** Runs one playbook of the flow: the whole flow, or one of its segments (AFS-28). */
       /** AFS-177: a step-by-step run's pause, as the run goes: kept in its record and its output. */
@@ -1449,6 +1468,11 @@ export class Executor implements Stepper {
               if (inventoryFile) {
                 await writeFile(inventoryFile, job.inventoryText as string, { mode: 0o600 });
                 if (owner) await chown(inventoryFile, owner.uid, owner.gid);
+              }
+              if (typedHosts) {
+                const typedFile = join(folder(runId), TYPED_HOSTS_FILE);
+                await writeFile(typedFile, typedHostsText(typedHosts), { mode: 0o600 });
+                if (owner) await chown(typedFile, owner.uid, owner.gid);
               }
               const started = startProcess(
                 { ...spec, args: withLimit(rewriteMounts(spec.args, this.toHost), limit) },

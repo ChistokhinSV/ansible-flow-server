@@ -347,6 +347,15 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const asConfigured = config.commit
       ? !old.ref && old.commit.startsWith(config.commit.toLowerCase())
       : old.ref === configRef;
+    // AFS-427: hosts typed at its launch go again, as rw's on the workspace, in check mode.
+    if (
+      old.typedHosts &&
+      !(access?.admin === true || atLeast(access?.onWorkspace(project.workspace), 'rw'))
+    )
+      return refuse(
+        403,
+        `Run #${old.number} ran on hosts not in its inventory (${old.typedHosts.hosts.join(', ')}): running it again needs rw on the workspace`,
+      );
     const needsRw = !!dev || (commit === 'same' ? !asConfigured : ownBranch);
     if (needsRw && !rw)
       return refuse(
@@ -397,7 +406,13 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
               ...(old.workspaceInventory ? { inventoryId: old.workspaceInventory.id } : {}),
               ...(old.eeImage ? { eeImage: old.eeImage } : {}),
             },
-            { commit: old.commit, mode, inputs: typed, limit: old.limit ?? '' },
+            {
+              commit: old.commit,
+              mode,
+              inputs: typed,
+              limit: old.limit ?? '',
+              ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
+            },
             false,
           )
         : await prepareLaunch(
@@ -408,6 +423,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
               mode,
               inputs: typed,
               limit: old.limit ?? '',
+              ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
             },
             true,
           );
@@ -537,6 +553,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       mode,
       ...(launch.inventory ? { inventory: launch.inventory } : {}),
       ...(launch.workspaceInventory ? { workspaceInventory: launch.workspaceInventory } : {}),
+      ...(launch.typedHosts ? { typedHosts: launch.typedHosts } : {}),
       ...(launch.eeImage ? { eeImage: launch.eeImage } : {}),
       ...(launch.limit ? { limit: launch.limit } : {}),
       // AFS-238: the credentials its configuration gives now, not the ones the old run had.

@@ -2026,6 +2026,13 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           <dt>Inventory</dt>
           <dd>
             <InventoryWords file={run.inventory} kept={run.workspaceInventory} />
+            {/* AFS-427: hosts typed at launch, added for this run. */}
+            {run.typedHosts && (
+              <div data-typed-hosts>
+                and, for this run only, {run.typedHosts.hosts.join(', ')}
+                {run.typedHosts.group ? ` in ${run.typedHosts.group}` : ''}
+              </div>
+            )}
           </dd>
           <dt>Environment</dt>
           <dd>

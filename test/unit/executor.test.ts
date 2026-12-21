@@ -26,7 +26,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { WorkspaceInventories } from '../../src/server/inventories/store';
+import { modelOfText, WorkspaceInventories } from '../../src/server/inventories/store';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
@@ -1065,5 +1065,69 @@ describe('a workspace inventory (AFS-424)', () => {
     expect(seen[0]?.request.inventory).toBe(`${CONTAINER.run}/inventory.yml`);
     expect(during).toContain('fw-edge-01');
     expect(existsSync(file)).toBe(false);
+  });
+});
+
+describe('hosts typed at launch (AFS-427)', () => {
+  it('are a second inventory source beside the workspace inventory, in its group', async () => {
+    const kept = await new WorkspaceInventories(database.db).create(
+      (await database.db.selectFrom('workspace').select('id').executeTakeFirstOrThrow()).id,
+      {
+        name: `Typed ${n}`,
+        text: 'all:\n  children:\n    edge:\n      hosts:\n        sw-edge-01: {}\n',
+      },
+      'dana',
+    );
+    await database.db
+      .updateTable('launch_config')
+      .set({ inventory_id: kept.id })
+      .where('id', '=', config)
+      .execute();
+    let typed: string | undefined;
+    const out = join(mkdtempSync(join(tmpdir(), 'afs-typed-')), 'inventory-env');
+    const { ex, seen } = executor(async (request, hooks) => {
+      const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
+      mkdirSync(dir, { recursive: true });
+      // What Ansible would be given: the sources in its environment, the typed hosts' file.
+      const started = await hooks.execute?.(
+        {
+          command: process.execPath,
+          args: [
+            '-e',
+            `require('fs').writeFileSync(${JSON.stringify(out)}, process.env.ANSIBLE_INVENTORY || '')`,
+          ],
+          env: {},
+        } as never,
+        {},
+        () => false,
+      );
+      const file = join(dir, 'typed-hosts.yml');
+      typed = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+      await started?.exit;
+      return { rc: 0 };
+    });
+    try {
+      const run = await launch({
+        mode: 'check',
+        typedHosts: { hosts: ['192.0.2.50'], group: 'edge' },
+      });
+      expect(run.typedHosts).toEqual({ hosts: ['192.0.2.50'], group: 'edge' });
+      await ex.start();
+      await ended(run.id);
+      await ex.stop();
+    } finally {
+      await database.db
+        .updateTable('launch_config')
+        .set({ inventory_id: null })
+        .where('id', '=', config)
+        .execute();
+    }
+    // One `-i` only for the designer: both sources go in ANSIBLE_INVENTORY, and the run names none.
+    expect(seen[0]?.request.inventory).toBeUndefined();
+    expect(readFileSync(out, 'utf8')).toBe(
+      `${CONTAINER.run}/inventory.yml,${CONTAINER.run}/typed-hosts.yml`,
+    );
+    const { model } = await modelOfText(typed as string);
+    expect(model.groups.find((g) => g.name === 'edge')?.hosts).toEqual(['192.0.2.50']);
   });
 });

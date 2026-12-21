@@ -6975,6 +6975,18 @@ button.account-button > .icon {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* AFS-427: adding targets the inventory lacks to a check run: the tick and its group, wrapping. */
+.typed-hosts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+.typed-hosts select {
+  width: auto;
+  max-width: 100%;
+}
 /* AFS-425: a group's or host's Connect with and Become with, side by side while there is room. */
 .inv-connects {
   display: flex;

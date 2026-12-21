@@ -1,6 +1,6 @@
 # ADR-0043: Inventories: what one said is kept; workspace inventories
 
-- Status: stage 1 accepted (2026-12-14, AFS-402); stage 2 decided (2026-12-21), static part, group credentials and dynamic inventories accepted
+- Status: stage 1 accepted (2026-12-14, AFS-402); stage 2 decided (2026-12-21), static part, group credentials, dynamic inventories and typed hosts accepted
   (AFS-424), credentials, dynamic sources and stage 3 to follow (AFS-425, AFS-426, AFS-427)
 - Builds on: ADR-0014 (launch configurations), ADR-0027 (execution environments), ADR-0041
   (workers read a launch's inventory)
@@ -103,6 +103,18 @@ its working folder. Secret-looking variables are masked as run variables are.
   failed read keeps the last good answer, records when and why (secret values hidden), and is an
   inbox item for who has rw on the workspace until a read goes well.
 - A launch may ask to read again first (`readInventory`); a failed read then refuses that launch.
+
+#### Hosts typed at launch (accepted, AFS-427)
+
+- Typed in the targets field: a target the inventory lacks can be added for one check run by
+  someone with rw on the workspace, in a group of the operation's inventory (its variables apply)
+  or under `all`. Names and IPv4 addresses, at most 20; an address is the host's name.
+- They are a second inventory source (a small YAML file in the run's folder), not merged into the
+  inventory's text: a repository file keeps its `group_vars` beside it. The designer gives Ansible
+  one `-i`, so the run names none and puts both sources in `ANSIBLE_INVENTORY`.
+- The run keeps them (`typedHosts`), its details and the launch's audit entry name them, and Run
+  again takes them again under the same rules. An operation with no named inventory cannot add
+  them.
 
 #### Decisions on the open questions
 

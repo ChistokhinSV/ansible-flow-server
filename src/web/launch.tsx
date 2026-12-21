@@ -650,8 +650,24 @@ function targetsKey(
  * AFS-147: what the inventory says of the targets typed, at their field: those it does not have,
  * or that they match no host at all.
  */
-function TargetsWarning({ reply, name }: { reply: FactsReply; name: string }) {
+function TargetsWarning({
+  reply,
+  name,
+  added,
+}: {
+  reply: FactsReply;
+  name: string;
+  /** AFS-427: the hosts it lacks are added to it for this run. */
+  added?: string | undefined;
+}) {
   const facts = reply.facts;
+  if (facts?.unknown.length && added !== undefined)
+    return (
+      <small className="muted" data-unknown-hosts role="status">
+        Added to the inventory for this check run{added ? `, in ${added}` : ''}:{' '}
+        {facts.unknown.join(', ')}
+      </small>
+    );
   // AFS-191: this list does not read (a broken JSON list): said here, before Launch refuses it.
   if (!facts && reply.factsError && reply.field === name)
     return (
@@ -1327,6 +1343,9 @@ export function LaunchConfigPage({
   const [limit, setLimit] = useState<string | undefined>();
   // AFS-426: read the dynamic inventory again before the run (a device just added at its source).
   const [readInventory, setReadInventory] = useState(false);
+  // AFS-427: targets the inventory lacks, added to it for this check run (rw), in one group.
+  const [extraAdd, setExtraAdd] = useState(false);
+  const [extraGroup, setExtraGroup] = useState('');
   /** AFS-177: run step by step: pause before each step until Step, Continue or Stop. */
   const [stepped, setStepped] = useState(false);
   /** AFS-205: pause only at this person's pause points (not before every step). */
@@ -1634,6 +1653,9 @@ export function LaunchConfigPage({
         }),
     ...(limit !== undefined ? { limit: limit.trim() } : {}),
     ...(readInventory ? { readInventory: true } : {}),
+    ...(extraNow.length
+      ? { typedHosts: { hosts: extraNow, ...(extraGroup ? { group: extraGroup } : {}) } }
+      : {}),
     inputs: {
       ...Object.fromEntries(
         Object.entries(texts).filter(
@@ -1741,10 +1763,14 @@ export function LaunchConfigPage({
     }
     const none = noHostWhy(facts);
     const unknown = facts?.facts?.unknown ?? [];
+    // AFS-427: what the inventory lacks as read for this launch, also when the form had not read it.
+    const adding = extraAdd && mayAddHosts && unknown.length > 0;
     const skipped = none
       ? ` No host would run: ${none}.`
       : unknown.length
-        ? ` Not in the inventory, so nothing runs there: ${unknown.join(', ')}.`
+        ? adding
+          ? ` Added to the inventory for this run: ${unknown.join(', ')}.`
+          : ` Not in the inventory, so nothing runs there: ${unknown.join(', ')}.`
         : '';
     if (real && scenariosBlock) {
       // AFS-368 (R3E3-3): a flow with no scenarios is told so, not to run them.
@@ -1806,6 +1832,9 @@ export function LaunchConfigPage({
         c.id,
         {
           ...request(),
+          ...(adding
+            ? { typedHosts: { hosts: unknown, ...(extraGroup ? { group: extraGroup } : {}) } }
+            : {}),
           ...(stepped || debug
             ? {
                 step: {
@@ -1919,6 +1948,10 @@ export function LaunchConfigPage({
   const liveNow = live && live.key === typedKey ? live.reply : undefined;
   /** AFS-272: the mode chosen now: what the button names, and what the summary and choices say. */
   const chosen = mode ?? form.data?.mode ?? c.mode;
+  // AFS-427: who has rw may add targets the inventory lacks, to a check run, to a named inventory.
+  const mayAddHosts =
+    mayManage && chosen === 'check' && !!(form.data?.inventory || form.data?.workspaceInventory);
+  const addGroups = (hostNames.data?.groups ?? []).filter((g) => g !== 'all' && g !== 'ungrouped');
   /** AFS-272: how many hosts a real run changes, once the inventory said (none: not said). */
   const hostCount = noHostWhy(liveNow)
     ? undefined
@@ -1952,6 +1985,8 @@ export function LaunchConfigPage({
   // at one of its fields.
   // AFS-426: an operation whose workspace inventory is a plugin's (a launch takes one of its reads).
   const dynamicInventory = form.data?.workspaceInventory?.read !== undefined;
+  /** AFS-427: hosts added for this run: what the inventory lacks of the targets, when ticked. */
+  const extraNow = extraAdd && mayAddHosts ? (liveNow?.facts?.unknown ?? []) : [];
   const foldOpen =
     ['ref', 'commit', 'limit', 'readInventory'].some((f) => problemOf(f)) ||
     readInventory ||
@@ -2183,7 +2218,52 @@ export function LaunchConfigPage({
                       !problemOf(f.name) &&
                       // said once: under the groups already
                       !(groupsWhy && liveNow.factsError === groupsWhy)
-                        ? { warning: <TargetsWarning reply={liveNow} name={f.name} /> }
+                        ? {
+                            warning: (
+                              <>
+                                <TargetsWarning
+                                  reply={liveNow}
+                                  name={f.name}
+                                  added={extraNow.length ? extraGroup : undefined}
+                                />
+                                {/* AFS-427: rw adds what the inventory lacks, for a check run. */}
+                                {mayAddHosts && !!liveNow.facts?.unknown.length && (
+                                  <span className="typed-hosts" data-typed-hosts>
+                                    <label>
+                                      <input
+                                        type="checkbox"
+                                        checked={extraAdd}
+                                        onChange={(e) => setExtraAdd(e.target.checked)}
+                                      />{' '}
+                                      Add {liveNow.facts.unknown.length === 1 ? 'it' : 'them'} to
+                                      the inventory for this check run
+                                    </label>
+                                    {extraAdd && (
+                                      <label>
+                                        In group{' '}
+                                        <select
+                                          value={extraGroup}
+                                          onChange={(e) => setExtraGroup(e.target.value)}
+                                        >
+                                          <option value="">all (no group)</option>
+                                          {addGroups.map((g) => (
+                                            <option key={g} value={g}>
+                                              {g}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </label>
+                                    )}
+                                    {problemOf('typedHosts') && (
+                                      <small className="error-text" role="alert">
+                                        {problemOf('typedHosts')}
+                                      </small>
+                                    )}
+                                  </span>
+                                )}
+                              </>
+                            ),
+                          }
                         : {})}
                     />
                   );

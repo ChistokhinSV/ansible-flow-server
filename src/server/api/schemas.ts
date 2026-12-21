@@ -640,6 +640,7 @@ export const SCHEMAS = {
       ref: str,
       inventory: str,
       workspaceInventory: obj({ id: str, name: str, version: int }, { read: int }),
+      typedHosts: obj({ hosts: strings }, { group: str }),
       eeImage: str,
       limit: str,
       claimedAt: time,

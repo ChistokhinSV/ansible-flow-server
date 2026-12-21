@@ -145,6 +145,16 @@ const REQUEST = {
     devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
     // AFS-426: read the dynamic workspace inventory again first.
     readInventory: { type: 'boolean' },
+    // AFS-427: hosts no inventory has, added to its inventory for this check run (rw only).
+    typedHosts: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['hosts'],
+      properties: {
+        hosts: { type: 'array', maxItems: 100, items: text(253, 1) },
+        group: text(100),
+      },
+    },
     // AFS-177: run step by step: {every: true} pauses before each step, points at those steps.
     step: STEP_SCHEMA,
     inputs: {
@@ -864,6 +874,25 @@ export function registerLaunch(
             )
           : 'The project is gone';
         if (why) return reply.code(403).send({ error: 'forbidden', message: why, field: 'step' });
+      }
+      // AFS-427: hosts no inventory has are rw's on the workspace; the audit names them.
+      if (body.typedHosts?.hosts.length) {
+        const project = await getProject(deps.db, config.project);
+        const access = await accessOf(deps.db, request);
+        if (
+          !project ||
+          !(access?.admin === true || atLeast(access?.onWorkspace(project.workspace), 'rw'))
+        )
+          return reply.code(403).send({
+            error: 'forbidden',
+            message: 'Hosts not in the inventory need read and write access to the workspace',
+            field: 'typedHosts',
+          });
+        request.auditDetail = {
+          ...request.auditDetail,
+          typedHosts: body.typedHosts.hosts,
+          ...(body.typedHosts.group ? { group: body.typedHosts.group } : {}),
+        };
       }
       // A dev run (AFS-26) and another branch or commit are rw's.
       if (
