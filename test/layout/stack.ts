@@ -168,6 +168,30 @@ async function seed(
     secret: { password: randomBytes(12).toString('base64url') },
   });
   await call('POST', '/tokens', { name: `ci-pipeline-${LONG}`.slice(0, 100), expiresInDays: 30 });
+  // AFS-424: a workspace inventory with a long name, a masked value and a few versions.
+  const kept = await call('POST', '/workspaces/network/inventories', {
+    name: `Branch offices ${LONG}`.slice(0, 63),
+    description: 'Edge switches and firewalls of the branch offices',
+    text: [
+      'all:',
+      '  children:',
+      '    branch_firewalls:',
+      '      hosts:',
+      '        fw-01:',
+      '          ansible_host: 192.0.2.11',
+      `          ansible_password: ${randomBytes(9).toString('base64url')}`,
+      '    branch_switches:',
+      '      hosts:',
+      `        sw-edge-01: { ansible_host: 192.0.2.21, site: ${LONG} }`,
+      '        sw-edge-02: { ansible_host: 192.0.2.22 }',
+      '',
+    ].join('\n'),
+  });
+  await call('POST', `/inventories/${kept.id}/changes`, {
+    base: 1,
+    note: 'A third branch switch',
+    ops: [{ op: 'add_host', host: 'sw-edge-03', group: 'branch_switches' }],
+  });
   // AFS-169: an environment whose spec is longer than a window, for its sticky Save and Build bar.
   const environment = await call('POST', '/workspaces/network/environments', {
     name: 'net-tools',
@@ -691,6 +715,11 @@ scenarios:
     actionLink: `/a/${edgeConfig.id}?site=Berlin`,
     // AFS-225: the Inventory tab, a host picked (its variables, a masked one, where each is).
     inventory: '/w/network/edge/inventory?inventory=inventories/lab.yml',
+    // AFS-424: a workspace's inventories, one with its hosts, its YAML and its versions.
+    inventories: '/w/network/-/inventories',
+    keptInventory: `/w/network/inventories/${kept.id}`,
+    keptYaml: `/w/network/inventories/${kept.id}/yaml`,
+    keptVersions: `/w/network/inventories/${kept.id}/versions`,
     // AFS-202: a flow of a library project, edited (its subflows may be saved to the library).
     // AFS-329: Govern › Workers, a started worker's page, one waiting to start, the built-in one.
     workers: '/admin/workers',

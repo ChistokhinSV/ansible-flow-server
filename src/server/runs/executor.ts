@@ -7,7 +7,7 @@
 // lost or the run takes too long), say how it ended, clean up.
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { chown, cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { chown, cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { engineFor } from '@ansible-flow/core/engine/engines';
@@ -55,8 +55,10 @@ const rejectedWay = (doc: Parameters<typeof rejectedPath>[0], gate: string) => {
   return { rejectedAfter: way.steps, ...(way.ends ? { rejectedEnds: true } : {}) };
 };
 
+import { CONTAINER } from '@ansible-flow/core/run/command';
 import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
+import { INVENTORY_FILE, PROBE_INVENTORY } from '../inventories/store';
 import {
   failUnserved,
   generatedPlayNames,
@@ -1112,6 +1114,12 @@ export class Executor implements Stepper {
       const doc = parseFlow(text).doc;
       if (!doc) return await finish('failed', `${r.flow.file} is not a flow at this commit`);
       steps = doc.nodes;
+      // AFS-424: its workspace inventory's version is let go once enough newer ones are saved.
+      if (r.workspaceInventory && job.inventoryText === undefined)
+        return await finish(
+          'failed',
+          `Version ${r.workspaceInventory.version} of the inventory ${r.workspaceInventory.name} is gone: launch it again`,
+        );
       const errors = validateFlow(doc, schemaIssues(doc)).findings.filter(
         (f) => f.severity === 'error',
       );
@@ -1146,6 +1154,9 @@ export class Executor implements Stepper {
         doc,
         inputs: job.inputs,
         ...(r.inventory ? { inventory: r.inventory } : {}),
+        ...(job.inventoryText !== undefined
+          ? { inventory: PROBE_INVENTORY, inventoryText: job.inventoryText }
+          : {}),
         image,
         credentials: r.credentials,
       }).catch(() => []);
@@ -1253,6 +1264,9 @@ export class Executor implements Stepper {
       const storage = join(this.options.dataDir, 'runs', r.project);
       const folder = (runId: string) => join(runsDir(storage, doc.flow.id), runId);
       const root = workdir.dir;
+      // AFS-424: a workspace inventory is a file of the run's folder, which the container mounts.
+      const inventoryArg =
+        job.inventoryText !== undefined ? `${CONTAINER.run}/${INVENTORY_FILE}` : r.inventory;
       let agentFailure: string | undefined;
       /** Runs one playbook of the flow: the whole flow, or one of its segments (AFS-28). */
       /** AFS-177: a step-by-step run's pause, as the run goes: kept in its record and its output. */
@@ -1297,7 +1311,7 @@ export class Executor implements Stepper {
             probeDir: this.probeDir,
             playbook: playbookPath,
             ...(repoConfig ? { callbacks: repoConfig } : {}),
-            ...(r.inventory ? { inventory: r.inventory } : {}),
+            ...(inventoryArg ? { inventory: inventoryArg } : {}),
             storage,
             keepRuns: 1000,
             inputs: runInputs,
@@ -1358,11 +1372,23 @@ export class Executor implements Stepper {
               };
               // AFS-240: a run again of some hosts is limited by a file in the run's folder.
               const limit = await runLimit(r.limit, job.limitHosts, folder(runId));
-              return startProcess(
+              const inventoryFile =
+                job.inventoryText !== undefined ? join(folder(runId), INVENTORY_FILE) : undefined;
+              if (inventoryFile) {
+                await writeFile(inventoryFile, job.inventoryText as string, { mode: 0o600 });
+                if (owner) await chown(inventoryFile, owner.uid, owner.gid);
+              }
+              const started = startProcess(
                 { ...spec, args: withLimit(rewriteMounts(spec.args, this.toHost), limit) },
                 { ...processEnv, ...creds.processEnv, ...serverEnv },
                 said,
               );
+              // It may hold variables of the hosts: not kept in the run's folder after the run.
+              if (!inventoryFile) return started;
+              return {
+                ...started,
+                exit: started.exit.finally(() => rm(inventoryFile, { force: true })),
+              };
             },
           },
         );

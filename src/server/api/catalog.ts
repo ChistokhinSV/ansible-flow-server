@@ -52,6 +52,7 @@ export function missingOf(reach: Reach): string {
   if ('run' in reach) return 'No such run';
   if ('credential' in reach) return 'No such credential';
   if ('environment' in reach) return 'No such environment';
+  if ('inventory' in reach) return 'No such inventory';
   if ('grant' in reach) return 'No such grant';
   if ('draft' in reach) return 'No such draft';
   if ('awxImport' in reach) return 'No such AWX import';
@@ -68,6 +69,8 @@ export type Reach =
   | { run: string }
   | { credential: string }
   | { environment: string }
+  /** AFS-424: a workspace inventory, which reaches its workspace. */
+  | { inventory: string }
   | { grant: string }
   | { gitWorkspace: string }
   /**
@@ -107,6 +110,7 @@ const D = { draft: 'id' } as const;
 const A = { awxImport: 'id' } as const;
 const K = { credential: 'id' } as const;
 const E = { environment: 'id' } as const;
+const I = { inventory: 'id' } as const;
 
 /**
  * AFS-255: an operation's heading from its summary: the words before the first "; ", ": " or
@@ -1459,6 +1463,73 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Add an execution environment: a spec the server builds (`kind: spec`), or a registered image (`kind: image`). A spec with `registry` (and a `registryCredential` of kind registry) pushes each good build there, and launches get the pushed name',
     one('Environment', 201),
   ),
+  // AFS-424 (ADR-0043 stage 2): inventories kept on the server for a workspace.
+  'GET /api/v1/workspaces/:id/inventories': S(
+    'Inventories',
+    'signed in',
+    W,
+  )(
+    "A workspace's inventories: each one's version, how many hosts and groups it has, and the operations that run with it",
+    list('WorkspaceInventory'),
+  ),
+  'POST /api/v1/workspaces/:id/inventories': S(
+    'Inventories',
+    'signed in',
+    W,
+  )(
+    'Add an inventory (`name`, `description`, and `text`, its YAML; default: an empty one with a few lines of help). 422 for a text Ansible would refuse',
+    one('WorkspaceInventory', 201),
+  ),
+  'GET /api/v1/inventories/:id': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    "One inventory: its YAML text (values of vaulted and secret-looking names masked) and its model, the groups as a tree, hosts with their groups and variables; ?host= reads one host's variables of a large inventory",
+    json(ANSWERS.workspaceInventory),
+  ),
+  'PATCH /api/v1/inventories/:id': S(
+    'Inventories',
+    'signed in',
+    I,
+  )('Rename an inventory or change its description', one('WorkspaceInventory')),
+  'POST /api/v1/inventories/:id/changes': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    "Change an inventory, as a new version made at `base` (the version it was read at): the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var, remove_var; variables are written in the inventory), all or none, or the whole `text` (a line still showing a hidden value keeps the value it hid). `note` says what it did, else the lines of the change. With `preview`: the diff (masked), the lines and the inventory as it would be; nothing is written. 409 when it was saved since `base`; 422 with the reason for a change that cannot be made",
+    { ...json(ANSWERS.workspaceInventoryChanged, 201), also: 200 },
+  ),
+  'GET /api/v1/inventories/:id/versions': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    'The versions kept of an inventory, the newest first: what each did, by whom, when',
+    json(ANSWERS.inventoryVersions),
+  ),
+  'GET /api/v1/inventories/:id/versions/:version': S(
+    'Inventories',
+    'signed in',
+    I,
+  )('One version of an inventory, its text masked', json(ANSWERS.inventoryVersion)),
+  'POST /api/v1/inventories/:id/restore': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    'Make an old version (`version`) the newest again, as a new version made at `base`. 409 when it was saved since `base`',
+    { ...json(ANSWERS.workspaceInventoryChanged, 201), also: 200 },
+  ),
+  'DELETE /api/v1/inventories/:id': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    'Delete an inventory and its versions. 409 while an operation runs with it',
+    one('WorkspaceInventory'),
+  ),
   'GET /api/v1/environments/:id': S(
     'Environments',
     'signed in',
@@ -2188,6 +2259,16 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/workspaces/:id/environments': 'ro on the workspace',
   'POST /api/v1/workspaces/:id/environments': 'rw on the workspace',
   'GET /api/v1/environments/:id': 'ro on the workspace',
+  // AFS-424: inventories are read by who sees the workspace's files, changed by who may push.
+  'GET /api/v1/workspaces/:id/inventories': 'ro on the workspace',
+  'POST /api/v1/workspaces/:id/inventories': 'rw on the workspace',
+  'GET /api/v1/inventories/:id': 'ro on the workspace',
+  'PATCH /api/v1/inventories/:id': 'rw on the workspace',
+  'POST /api/v1/inventories/:id/changes': 'rw on the workspace',
+  'GET /api/v1/inventories/:id/versions': 'ro on the workspace',
+  'GET /api/v1/inventories/:id/versions/:version': 'ro on the workspace',
+  'POST /api/v1/inventories/:id/restore': 'rw on the workspace',
+  'DELETE /api/v1/inventories/:id': 'rw on the workspace',
   'PATCH /api/v1/environments/:id': 'rw on the workspace',
   'DELETE /api/v1/environments/:id': 'rw on the workspace',
   'GET /api/v1/environments/:id/builds': 'ro on the workspace',
@@ -2413,6 +2494,17 @@ async function targetOf(
     const row = id
       ? await db
           .selectFrom('environment')
+          .select('workspace_id')
+          .where('id', '=', id)
+          .executeTakeFirst()
+      : undefined;
+    return row ? { workspace: row.workspace_id } : undefined;
+  }
+  if ('inventory' in reach) {
+    const id = params[reach.inventory];
+    const row = id
+      ? await db
+          .selectFrom('workspace_inventory')
           .select('workspace_id')
           .where('id', '=', id)
           .executeTakeFirst()

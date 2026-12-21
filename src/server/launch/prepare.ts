@@ -3,6 +3,8 @@
 // here; the answer is what a run is made from, or everything that stands in its way.
 
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
+import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
 import {
   inputText,
   type LaunchField,
@@ -16,6 +18,7 @@ import type { ActionField } from '../actions/types';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import type { FlowError } from '../flowErrors';
+import { INVENTORY_FILE, type InventoryAtLaunch, inventoryForLaunch } from '../inventories/store';
 import { type Git, GitError, refProblem } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
@@ -85,6 +88,8 @@ export interface PreparedLaunch {
   flow: { file: string; key: string; name: string; version: number };
   mode: RunMode;
   inventory?: string;
+  /** AFS-424: the workspace inventory it runs with (its newest version at launch). */
+  workspaceInventory?: InventoryAtLaunch;
   eeImage?: string;
   limit?: string;
   /** The inputs as the flow gets them. A secret-looking one is here in full: never send this on. */
@@ -155,6 +160,8 @@ export interface LaunchForm {
   /** The flow's inputs as a form shows them, starting with the configuration's values. */
   fields: FormField[];
   inventory?: string;
+  /** AFS-424: the workspace inventory a run gets. */
+  workspaceInventory?: InventoryAtLaunch;
   eeImage?: string;
   limit?: string;
   /**
@@ -337,7 +344,19 @@ export async function prepareLaunch(
     if (!env.image) return fail(env.why ?? 'The environment has no image', 'environment');
     eeImage = env.image;
   }
-  const inventory = request.inventory?.trim() || config.inventory;
+  // AFS-424: the operation's workspace inventory, at its newest version, unless a dev run names
+  // a file of the repository.
+  const ownFile = request.inventory?.trim();
+  const kept =
+    !ownFile && config.inventoryId
+      ? await inventoryForLaunch(deps.db, config.inventoryId, project.workspace)
+      : undefined;
+  if (!ownFile && config.inventoryId && !kept)
+    return fail("The operation's workspace inventory is gone: pick another", 'inventory');
+  const workspaceInventory = kept
+    ? { id: kept.id, name: kept.name, version: kept.version }
+    : undefined;
+  const inventory = kept ? undefined : ownFile || config.inventory;
   if (
     inventory &&
     (inventory.length > 500 ||
@@ -362,6 +381,7 @@ export async function prepareLaunch(
     mode,
     fields,
     ...(inventory ? { inventory } : {}),
+    ...(workspaceInventory ? { workspaceInventory } : {}),
     ...(eeImage ? { eeImage } : {}),
     ...(limit ? { limit } : {}),
     ...(steps.length ? { steps } : {}),
@@ -456,14 +476,16 @@ export async function prepareLaunch(
       vars = new VarIndexes(deps.git);
       ownVars.set(deps.git, vars);
     }
-    const names = await vars
-      .index(project.id, commit, { inventory: inventory ?? '' })
-      .catch(() => undefined);
+    const names = await (kept
+      ? buildVarIndex(memoryFs({ [INVENTORY_FILE]: kept.text }), { inventory: INVENTORY_FILE })
+      : vars.index(project.id, commit, { inventory: inventory ?? '' })
+    ).catch(() => undefined);
+    const inventoryName = kept?.name ?? inventory;
     const held = wrappedDevices({
       pick: targets,
       ...(limit ? { limit } : {}),
       ...(names ? { inventory: names } : {}),
-      ...(inventory ? { inventoryName: inventory } : {}),
+      ...(inventoryName ? { inventoryName } : {}),
       readings,
       controllerPlays: !!config.controllerPlays,
     });
@@ -502,6 +524,7 @@ export async function prepareLaunch(
       flow: form.flow,
       mode,
       ...(inventory ? { inventory } : {}),
+      ...(workspaceInventory ? { workspaceInventory } : {}),
       ...(eeImage ? { eeImage } : {}),
       ...(limit ? { limit } : {}),
       inputs: read.inputs,

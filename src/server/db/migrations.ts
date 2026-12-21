@@ -9,6 +9,42 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-424 (ADR-0043 stage 2): a workspace's own inventories, kept on the server. Each save is
+  // a version, kept with who made it; an operation names one in place of a file of its project,
+  // and a run keeps the one it ran with (its id, name and version).
+  '0059_workspace_inventory': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('workspace_inventory')
+        .addColumn('id', 'text', (c) => c.primaryKey())
+        .addColumn('workspace_id', 'text', (c) => c.notNull())
+        .addColumn('name', 'text', (c) => c.notNull())
+        .addColumn('description', 'text')
+        .addColumn('kind', 'text', (c) => c.notNull())
+        .addColumn('text', 'text', (c) => c.notNull())
+        .addColumn('version', 'integer', (c) => c.notNull())
+        .addColumn('created_by', 'text', (c) => c.notNull())
+        .addColumn('created_at', 'text', (c) => c.notNull())
+        .addColumn('updated_by', 'text', (c) => c.notNull())
+        .addColumn('updated_at', 'text', (c) => c.notNull())
+        .addUniqueConstraint('workspace_inventory_name', ['workspace_id', 'name'])
+        .execute();
+      await db.schema
+        .createTable('workspace_inventory_version')
+        .addColumn('inventory_id', 'text', (c) => c.notNull())
+        .addColumn('version', 'integer', (c) => c.notNull())
+        .addColumn('text', 'text', (c) => c.notNull())
+        .addColumn('note', 'text', (c) => c.notNull())
+        .addColumn('by_login', 'text', (c) => c.notNull())
+        .addColumn('at', 'text', (c) => c.notNull())
+        .addPrimaryKeyConstraint('workspace_inventory_version_pk', ['inventory_id', 'version'])
+        .execute();
+      await db.schema.alterTable('launch_config').addColumn('inventory_id', 'text').execute();
+      await db.schema.alterTable('run').addColumn('inventory_id', 'text').execute();
+      await db.schema.alterTable('run').addColumn('inventory_name', 'text').execute();
+      await db.schema.alterTable('run').addColumn('inventory_version', 'integer').execute();
+    },
+  },
   // AFS-422: an operation whose wrapped playbook may run plays on the controller (localhost).
   // Off: such a play refuses its launches.
   // AFS-404: a draft of a role edited as a flow keeps its folder and step map (JSON); a check run

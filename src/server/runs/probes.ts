@@ -3,6 +3,8 @@
 // will (ansible-inventory with the image's plugins, the variables credentials give). The launch
 // dialog asks again while someone types, so a probe stays up for a while after its last answer.
 
+import { createHash } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CONTAINER, probeProcess } from '@ansible-flow/core/run/command';
 import type { Environment } from '@ansible-flow/core/run/environment';
@@ -166,7 +168,19 @@ export class InventoryProbes {
   }
 
   private keyOf(q: InventoryQuestion): string {
-    return JSON.stringify([q.project, q.commit, q.image, q.inventory ?? '', [...q.credentials]]);
+    // AFS-424: a workspace inventory's text is part of where it is read.
+    const text =
+      q.inventoryText !== undefined
+        ? createHash('sha256').update(q.inventoryText).digest('hex')
+        : '';
+    return JSON.stringify([
+      q.project,
+      q.commit,
+      q.image,
+      q.inventory ?? '',
+      text,
+      [...q.credentials],
+    ]);
   }
 
   private probeFor(q: InventoryQuestion): Promise<Probe> {
@@ -200,6 +214,9 @@ export class InventoryProbes {
       );
     const workdir = await this.options.source.checkout(q, id);
     try {
+      // AFS-424: a workspace inventory, as a file of this probe's own checkout.
+      if (q.inventoryText !== undefined && q.inventory)
+        await writeFile(join(workdir.dir, q.inventory), q.inventoryText, { mode: 0o644 });
       const options = this.options.labels.flatMap((l) => ['--label', l]);
       const env: Environment = {
         kind: 'container',

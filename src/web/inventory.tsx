@@ -183,111 +183,10 @@ export function InventoryPage({
   const inventory = data?.inventory;
   const mayChange = !!data?.mayChange;
 
-  const [set, setSet] = useState<ChangeSet>({ ops: [] });
-  useEffect(() => {
-    if (id && inventory) setSet(loadSet(id, inventory));
-  }, [id, inventory]);
-  const update = (next: ChangeSet) => {
-    setSet(next);
-    if (id && inventory) keepSet(id, inventory, next);
-  };
-  const add = (...ops: Op[]) => {
-    setSaid(undefined);
-    update({ base: set.base ?? data?.commit, ops: [...set.ops, ...ops] });
-  };
-  // AFS-313: a control that goes with what it did (the Save form, Discard's bar, Take back's
-  // notice) leaves the focus on the change bar, else on the tree, not on the page's body.
-  const land = useFocusLanding();
-  const toBar = () =>
-    land(
-      () =>
-        document.querySelector<HTMLElement>('.inv-bar-actions .primary:not(:disabled)') ??
-        document.querySelector<HTMLElement>('.inv-bar-actions button:not(:disabled)') ??
-        document.querySelector<HTMLElement>('.inv-tree .inv-row.selected') ??
-        document.querySelector<HTMLElement>('.inv-tree .inv-row'),
-    );
-  const takeBack = (i: number) => {
-    update({ ...set, ops: set.ops.filter((_, j) => j !== i) });
-    toBar();
-  };
-  // AFS-302: changes with a secret value are not in browser storage: the page says they go.
-  const inMemory = set.ops.filter(isSecretOp).length;
-  const plain = plainSecrets(set.ops);
-  useUnsaved(set.ops.length > 0, `/w/${workspace}/${key}/inventory`);
+  const [made, setMade] = useState<string>();
   const branches = useLoad(
     async () => (id && mayRead ? (await api.branches(id)).branches : undefined),
     [id, mayRead, project?.commit],
-  );
-
-  // The inventory as the change set would leave it, from the server.
-  const [preview, setPreview] = useState<Preview>();
-  const [refused, setRefused] = useState<string>();
-  useEffect(() => {
-    if (!id || !inventory || !set.ops.length) {
-      setPreview(undefined);
-      setRefused(undefined);
-      return;
-    }
-    let live = true;
-    inventoryApi
-      .preview(id, { inventory, ops: set.ops, ...(set.base ? { base: set.base } : {}) })
-      .then(
-        (p) => {
-          if (!live) return;
-          setPreview(p);
-          setRefused(undefined);
-        },
-        (e) => live && setRefused(refusalWords(messageOf(e))),
-      );
-    return () => {
-      live = false;
-    };
-  }, [id, inventory, set]);
-
-  const model = preview?.model ?? data?.model;
-  const touched = useMemo(() => new Set(set.ops.flatMap(opTouches)), [set.ops]);
-  const [picked, setPicked] = useState<Picked>();
-  // On a phone the details are under the tree: a pick brings them into sight.
-  useEffect(() => {
-    if (picked && window.innerWidth <= 900)
-      document.querySelector('.inv-detail')?.scrollIntoView?.({ block: 'start' });
-  }, [picked]);
-  const [filter, setFilter] = useState('');
-  const [form, setForm] = useState<Form>();
-  const [review, setReview] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{ ok?: string; error?: string; files?: string[] }>();
-  // AFS-302: after Add host or Add group, focus goes to what was added (its details), not to the
-  // page's body.
-  // The details show it once the server's preview has it: focus waits for that.
-  const [focusAdded, setFocusAdded] = useState<string>();
-  const [added, setAdded] = useState<Picked>();
-  useEffect(() => {
-    if (!focusAdded) return;
-    const title = document.querySelector<HTMLElement>('.inv-detail .inv-title');
-    if (title?.dataset.name !== focusAdded) return;
-    title.focus();
-    setFocusAdded(undefined);
-  });
-  const [focusDetails, setFocusDetails] = useState(false);
-  useEffect(() => {
-    if (!focusDetails) return;
-    document.querySelector<HTMLElement>('.inv-detail')?.focus();
-    setFocusDetails(false);
-  }, [focusDetails]);
-  // AFS-302: Ctrl+S (Cmd+S) opens Save while there are changes; in the open Save box it submits
-  // it, as the page's form being typed in.
-  const maySave = mayChange && set.ops.length > 0 && !!preview && !refused;
-  useSaveKey(
-    set.ops.length > 0 && !saving
-      ? () => {
-          if (!maySave) return;
-          setMessage(messageFrom(preview?.lines ?? []));
-          setSaving(true);
-        }
-      : undefined,
   );
 
   const base = `/w/${workspace}/${key}`;
@@ -368,76 +267,16 @@ export function InventoryPage({
   const choose = (path: string) => {
     const q = new URLSearchParams(window.location.search);
     q.set('inventory', path);
-    setPicked(undefined);
-    setForm(undefined);
     navigate(`${window.location.pathname}?${q.toString()}`, { replace: true });
-  };
-
-  const save = async () => {
-    if (!id || !inventory) return;
-    setBusy(true);
-    try {
-      const done = await inventoryApi.save(id, {
-        inventory,
-        ops: set.ops,
-        ...(set.base ? { base: set.base } : {}),
-        ...(message.trim() ? { message: message.trim() } : {}),
-      });
-      update({ ops: [] });
-      setSaving(false);
-      setReview(false);
-      setMessage('');
-      setSaid({ ok: `Saved to ${done.branch} as ${done.commit.slice(0, 12)}.` });
-      toBar();
-      found.reload();
-      view.reload();
-    } catch (e) {
-      setSaid({
-        error: refusalWords(messageOf(e)),
-        ...(e instanceof ApiError && e.details.files ? { files: e.details.files } : {}),
-      });
-    }
-    setBusy(false);
   };
 
   return (
     <>
       {head}
-      {said?.ok && (
-        <p className="notice ok" role="status">
-          {said.ok}
+      {made && (
+        <p className="notice error" role="alert">
+          {made}
         </p>
-      )}
-      {said?.error && (
-        <div className="notice error" role="alert">
-          <p>{said.error}</p>
-          {said.files && (
-            <>
-              <ul>
-                {said.files.map((f) => (
-                  <li key={f}>
-                    <code>{f}</code>
-                  </li>
-                ))}
-              </ul>
-              <p>
-                Take back the changes to those files, or begin them again from where the branch is
-                now.{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSaid(undefined);
-                    update({ ops: set.ops });
-                    found.reload();
-                    view.reload();
-                  }}
-                >
-                  Begin from the branch now
-                </button>
-              </p>
-            </>
-          )}
-        </div>
       )}
       <Loading state={view} />
       {data && !inventory && (
@@ -450,14 +289,16 @@ export function InventoryPage({
               choose(path);
               found.reload();
             } catch (e) {
-              setSaid({ error: messageOf(e) });
+              setMade(messageOf(e));
             }
           }}
         />
       )}
-      {data && inventory && model && (
-        <>
-          <div className="inv-head">
+      {data && inventory && data.model && id && (
+        <InventoryEditor
+          key={`${id}:${inventory}`}
+          keepAs={{ scope: id, name: inventory }}
+          head={
             <label className="inv-choice">
               Inventory
               <select value={inventory} onChange={(e) => choose(e.target.value)}>
@@ -473,6 +314,258 @@ export function InventoryPage({
                 ))}
               </select>
             </label>
+          }
+          source={{
+            model: data.model,
+            ...(data.hostVarsLeftOut ? { hostVarsLeftOut: true } : {}),
+            base: data.commit,
+            mayChange,
+            preview: (ops, base) =>
+              inventoryApi.preview(id, { inventory, ops, ...(base ? { base } : {}) }),
+            save: async (ops, base, message) => {
+              const done = await inventoryApi.save(id, {
+                inventory,
+                ops,
+                ...(base ? { base } : {}),
+                ...(message ? { message } : {}),
+              });
+              return `Saved to ${done.branch} as ${done.commit.slice(0, 12)}.`;
+            },
+            onSaved: () => {
+              found.reload();
+              view.reload();
+            },
+            saveLabel: `Save to ${data.branch}`,
+            restartLabel: 'Begin from the branch now',
+            restartWords:
+              'Take back the changes to those files, or begin them again from where the branch is now.',
+            ini: iniFile(inventory),
+            hostOf: async (name) =>
+              (await inventoryApi.view(id, inventory, name)).model?.hosts.find(
+                (h) => h.name === name,
+              ),
+            unsavedAt: `/w/${workspace}/${key}/inventory`,
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * AFS-424: where an inventory editor's inventory comes from and goes to: a file of a project
+ * (saved as a commit) or a workspace's inventory (saved as a version).
+ */
+export interface InventorySource {
+  model: InventoryModel;
+  hostVarsLeftOut?: boolean;
+  /** Where a change set begins: a commit, or a version (as text). */
+  base?: string;
+  mayChange: boolean;
+  preview(ops: Op[], base?: string): Promise<Preview>;
+  /** Saves the changes; says what was saved. */
+  save(ops: Op[], base: string | undefined, message?: string): Promise<string>;
+  /** Read again after a save, or to begin again from what is there now. */
+  onSaved(): void;
+  saveLabel: string;
+  restartLabel: string;
+  restartWords: string;
+  /** An INI file: its lines hold simple values. */
+  ini: boolean;
+  /** One file: variables are written in it, never in host_vars/ or group_vars/. */
+  oneFile?: boolean;
+  /** One host's variables, for a large inventory read without them. */
+  hostOf(name: string): Promise<ModelHost | undefined>;
+  /** The page the change set is not saved on, for the leaving prompt. */
+  unsavedAt: string;
+}
+
+/** AFS-225: the editor of an inventory: a tree, details, and a change set kept in this browser. */
+export function InventoryEditor({
+  source,
+  keepAs,
+  head,
+}: {
+  source: InventorySource;
+  /** Where its change set is kept in this browser. */
+  keepAs: { scope: string; name: string };
+  /** What goes first in its head (the inventory to choose). */
+  head?: ReactNode;
+}) {
+  // The newest source, for the effects and handlers that outlive a render.
+  const src = useRef(source);
+  src.current = source;
+  const mayChange = source.mayChange;
+  const [set, setSet] = useState<ChangeSet>({ ops: [] });
+  useEffect(() => {
+    setSet(loadSet(keepAs.scope, keepAs.name));
+  }, [keepAs.scope, keepAs.name]);
+  const update = (next: ChangeSet) => {
+    setSet(next);
+    keepSet(keepAs.scope, keepAs.name, next);
+  };
+  const add = (...ops: Op[]) => {
+    setSaid(undefined);
+    update({
+      ...((set.base ?? source.base) ? { base: set.base ?? source.base } : {}),
+      ops: [...set.ops, ...ops],
+    });
+  };
+  // AFS-313: a control that goes with what it did (the Save form, Discard's bar, Take back's
+  // notice) leaves the focus on the change bar, else on the tree, not on the page's body.
+  const land = useFocusLanding();
+  const toBar = () =>
+    land(
+      () =>
+        document.querySelector<HTMLElement>('.inv-bar-actions .primary:not(:disabled)') ??
+        document.querySelector<HTMLElement>('.inv-bar-actions button:not(:disabled)') ??
+        document.querySelector<HTMLElement>('.inv-tree .inv-row.selected') ??
+        document.querySelector<HTMLElement>('.inv-tree .inv-row'),
+    );
+  const takeBack = (i: number) => {
+    update({ ...set, ops: set.ops.filter((_, j) => j !== i) });
+    toBar();
+  };
+  // AFS-302: changes with a secret value are not in browser storage: the page says they go.
+  const inMemory = set.ops.filter(isSecretOp).length;
+  const plain = plainSecrets(set.ops);
+  useUnsaved(set.ops.length > 0, source.unsavedAt);
+  // The inventory as the change set would leave it, from the server.
+  const [preview, setPreview] = useState<Preview>();
+  const [refused, setRefused] = useState<string>();
+  useEffect(() => {
+    if (!set.ops.length) {
+      setPreview(undefined);
+      setRefused(undefined);
+      return;
+    }
+    let live = true;
+    src.current.preview(set.ops, set.base).then(
+      (p) => {
+        if (!live) return;
+        setPreview(p);
+        setRefused(undefined);
+      },
+      (e) => live && setRefused(refusalWords(messageOf(e))),
+    );
+    return () => {
+      live = false;
+    };
+  }, [set]);
+
+  const model = preview?.model ?? source.model;
+  const touched = useMemo(() => new Set(set.ops.flatMap(opTouches)), [set.ops]);
+  const [picked, setPicked] = useState<Picked>();
+  // On a phone the details are under the tree: a pick brings them into sight.
+  useEffect(() => {
+    if (picked && window.innerWidth <= 900)
+      document.querySelector('.inv-detail')?.scrollIntoView?.({ block: 'start' });
+  }, [picked]);
+  const [filter, setFilter] = useState('');
+  const [form, setForm] = useState<Form>();
+  const [review, setReview] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{
+    ok?: string;
+    error?: string;
+    files?: string[];
+    restart?: boolean;
+  }>();
+  // AFS-302: after Add host or Add group, focus goes to what was added (its details), not to the
+  // page's body.
+  // The details show it once the server's preview has it: focus waits for that.
+  const [focusAdded, setFocusAdded] = useState<string>();
+  const [added, setAdded] = useState<Picked>();
+  useEffect(() => {
+    if (!focusAdded) return;
+    const title = document.querySelector<HTMLElement>('.inv-detail .inv-title');
+    if (title?.dataset.name !== focusAdded) return;
+    title.focus();
+    setFocusAdded(undefined);
+  });
+  const [focusDetails, setFocusDetails] = useState(false);
+  useEffect(() => {
+    if (!focusDetails) return;
+    document.querySelector<HTMLElement>('.inv-detail')?.focus();
+    setFocusDetails(false);
+  }, [focusDetails]);
+  // AFS-302: Ctrl+S (Cmd+S) opens Save while there are changes; in the open Save box it submits
+  // it, as the page's form being typed in.
+  const maySave = mayChange && set.ops.length > 0 && !!preview && !refused;
+  useSaveKey(
+    set.ops.length > 0 && !saving
+      ? () => {
+          if (!maySave) return;
+          setMessage(messageFrom(preview?.lines ?? []));
+          setSaving(true);
+        }
+      : undefined,
+  );
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const ok = await src.current.save(set.ops, set.base, message.trim() || undefined);
+      update({ ops: [] });
+      setSaving(false);
+      setReview(false);
+      setMessage('');
+      setSaid({ ok });
+      toBar();
+      src.current.onSaved();
+    } catch (e) {
+      setSaid({
+        error: refusalWords(messageOf(e)),
+        ...(e instanceof ApiError && e.details.files ? { files: e.details.files } : {}),
+        // Saved by someone else since: the changes can begin again from what is there now.
+        ...(e instanceof ApiError && e.status === 409 ? { restart: true } : {}),
+      });
+    }
+    setBusy(false);
+  };
+
+  return (
+    <>
+      {said?.ok && (
+        <p className="notice ok" role="status">
+          {said.ok}
+        </p>
+      )}
+      {said?.error && (
+        <div className="notice error" role="alert">
+          <p>{said.error}</p>
+          {said.files && (
+            <ul>
+              {said.files.map((f) => (
+                <li key={f}>
+                  <code>{f}</code>
+                </li>
+              ))}
+            </ul>
+          )}
+          {(said.files || said.restart) && (
+            <p>
+              {source.restartWords}{' '}
+              <button
+                type="button"
+                onClick={() => {
+                  setSaid(undefined);
+                  update({ ops: set.ops });
+                  src.current.onSaved();
+                }}
+              >
+                {source.restartLabel}
+              </button>
+            </p>
+          )}
+        </div>
+      )}
+      {model && (
+        <>
+          <div className="inv-head">
+            {head}
             <label className="inv-find">
               Find a host or group
               <input
@@ -547,7 +640,7 @@ export function InventoryPage({
             <section className="panel inv-tree" aria-label="Groups and hosts">
               <Tree
                 model={model}
-                baseModel={data.model}
+                baseModel={source.model}
                 filter={filter}
                 picked={picked}
                 touched={touched}
@@ -570,12 +663,13 @@ export function InventoryPage({
             <section className="panel inv-detail" aria-label="Details" tabIndex={-1}>
               {picked ? (
                 <Detail
-                  projectId={id as string}
+                  hostOf={(name) => src.current.hostOf(name)}
+                  ini={source.ini}
+                  {...(source.oneFile ? { oneFile: true } : {})}
                   model={model}
-                  baseModel={data.model}
+                  baseModel={source.model}
                   picked={picked}
-                  inventory={inventory}
-                  hostVarsLeftOut={!!data.hostVarsLeftOut}
+                  hostVarsLeftOut={!!source.hostVarsLeftOut}
                   mayChange={mayChange}
                   form={form}
                   setForm={setForm}
@@ -674,7 +768,7 @@ export function InventoryPage({
                     />
                   </label>
                   <button type="submit" className="primary" disabled={busy || !!refused}>
-                    {busy ? 'Saving…' : `Save to ${data.branch}`}
+                    {busy ? 'Saving…' : source.saveLabel}
                   </button>
                   <button
                     type="button"
@@ -1141,11 +1235,12 @@ function AddForm({
 }
 
 function Detail({
-  projectId,
+  hostOf,
+  ini,
+  oneFile,
   model,
   baseModel,
   picked,
-  inventory,
   hostVarsLeftOut,
   mayChange,
   form,
@@ -1154,11 +1249,12 @@ function Detail({
   onPick,
   onOps,
 }: {
-  projectId: string;
+  hostOf(name: string): Promise<ModelHost | undefined>;
+  ini: boolean;
+  oneFile?: boolean;
   model: InventoryModel;
   baseModel: InventoryModel | undefined;
   picked: Picked;
-  inventory: string;
   hostVarsLeftOut: boolean;
   mayChange: boolean;
   form: Form | undefined;
@@ -1382,8 +1478,9 @@ function Detail({
         </>
       )}
       <Variables
-        projectId={projectId}
-        inventory={inventory}
+        hostOf={hostOf}
+        ini={ini}
+        {...(oneFile ? { oneFile: true } : {})}
         host={host}
         group={group}
         baseModel={baseModel}
@@ -1400,8 +1497,9 @@ function Detail({
 }
 
 function Variables({
-  projectId,
-  inventory,
+  hostOf,
+  ini,
+  oneFile,
   host,
   group,
   baseModel,
@@ -1412,8 +1510,9 @@ function Variables({
   onOps,
   target,
 }: {
-  projectId: string;
-  inventory: string;
+  hostOf(name: string): Promise<ModelHost | undefined>;
+  ini: boolean;
+  oneFile?: boolean;
   host: ModelHost | undefined;
   group: ModelGroup | undefined;
   baseModel: InventoryModel | undefined;
@@ -1426,13 +1525,8 @@ function Variables({
 }) {
   // A large inventory's hosts come without their variables: one host's are asked for.
   const asked = useLoad(
-    async () =>
-      host && !host.vars && leftOut
-        ? (await inventoryApi.view(projectId, inventory, host.name)).model?.hosts.find(
-            (h) => h.name === host.name,
-          )?.vars
-        : undefined,
-    [projectId, inventory, host?.name, !!host?.vars],
+    async () => (host && !host.vars && leftOut ? (await hostOf(host.name))?.vars : undefined),
+    [host?.name, !!host?.vars],
   );
   const vars = host ? (host.vars ?? asked.data ?? []) : (group?.vars ?? []);
   const before = host
@@ -1491,7 +1585,8 @@ function Variables({
         (form?.kind === 'add-var' ? (
           <AddVariable
             isHost={!!host}
-            ini={iniFile(inventory)}
+            ini={ini}
+            {...(oneFile ? { oneFile: true } : {})}
             onCancel={() => setForm(undefined)}
             onAdd={(key, value, where) =>
               onOps([{ op: 'set_var', ...target, key, value, ...(where ? { where } : {}) }])
@@ -1825,11 +1920,14 @@ export function refusalWords(message: string): string {
 function AddVariable({
   isHost,
   ini,
+  oneFile,
   onCancel,
   onAdd,
 }: {
   isHost: boolean;
   ini: boolean;
+  /** AFS-424: one file: a variable is written in it, nowhere else. */
+  oneFile?: boolean;
   onCancel(): void;
   onAdd(key: string, value: unknown, where?: 'file' | 'inventory'): void;
 }) {
@@ -1882,14 +1980,16 @@ function AddVariable({
           onChange={(e) => setValue(e.target.value)}
         />
       </label>
-      <label>
-        Where
-        <select value={where} onChange={(e) => setWhere(e.target.value as typeof where)}>
-          <option value="">next to the others</option>
-          <option value="file">{isHost ? 'host_vars/' : 'group_vars/'}</option>
-          <option value="inventory">the inventory file</option>
-        </select>
-      </label>
+      {!oneFile && (
+        <label>
+          Where
+          <select value={where} onChange={(e) => setWhere(e.target.value as typeof where)}>
+            <option value="">next to the others</option>
+            <option value="file">{isHost ? 'host_vars/' : 'group_vars/'}</option>
+            <option value="inventory">the inventory file</option>
+          </select>
+        </label>
+      )}
       <button
         type="submit"
         className="primary"

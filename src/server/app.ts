@@ -27,6 +27,8 @@ import { registerEnvironments } from './environments/routes';
 import { DEFAULT_EE_IMAGE, serverDefault } from './environments/serverDefault';
 import { registerFirstCheck } from './firstCheck/routes';
 import { registerInbox } from './inbox/routes';
+import { registerWorkspaceInventories } from './inventories/routes';
+import { WorkspaceInventories } from './inventories/store';
 import { registerInventory } from './inventory/routes';
 import { LaunchConfigs } from './launch/configs';
 import { type InventoryReader, registerLaunch } from './launch/routes';
@@ -272,6 +274,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerVars(app, { db: deps.database.db, git: deps.projects.git, vars });
     // AFS-225: the project's inventory, read and changed with the designer's code.
     registerInventory(app, { db: deps.database.db, ...deps.projects });
+    registerWorkspaceInventories(app, {
+      db: deps.database.db,
+      inventories: new WorkspaceInventories(deps.database.db),
+    });
     // AFS-123: the project's history: its commits, one commit's files, a flow at a commit.
     registerHistory(app, { db: deps.database.db, git: deps.projects.git });
     // AFS-45: a flow's scenario checks, per commit; a check asked for by hand.

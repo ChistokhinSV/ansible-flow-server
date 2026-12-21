@@ -257,7 +257,16 @@ export async function modelOf(
   inventory: string,
   host?: string,
 ): Promise<{ data: InventoryData; model: InventoryModel; hostVarsLeftOut: boolean }> {
-  const data = await readInventory(overlay.fs(), inventory);
+  return modelOfFs(overlay.fs(), inventory, host);
+}
+
+/** AFS-424: the same, of any files (a workspace inventory's one file in memory). */
+export async function modelOfFs(
+  fs: InventoryFs,
+  inventory: string,
+  host?: string,
+): Promise<{ data: InventoryData; model: InventoryModel; hostVarsLeftOut: boolean }> {
+  const data = await readInventory(fs, inventory);
   const overview = inventoryModel(data, { hostVars: false });
   const large = overview.hosts.length > INVENTORY_HOST_VARS_UP_TO;
   const model = large

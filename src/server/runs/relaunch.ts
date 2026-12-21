@@ -381,6 +381,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const {
       environment: _environment,
       inventory: _inventory,
+      inventoryId: _inventoryId,
       eeImage: _eeImage,
       limit: _limit,
       ...fixed
@@ -392,6 +393,8 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
             {
               ...fixed,
               ...(old.inventory ? { inventory: old.inventory } : {}),
+              // AFS-424: its workspace inventory, at the newest version (as its credentials are).
+              ...(old.workspaceInventory ? { inventoryId: old.workspaceInventory.id } : {}),
               ...(old.eeImage ? { eeImage: old.eeImage } : {}),
             },
             { commit: old.commit, mode, inputs: typed, limit: old.limit ?? '' },
@@ -533,6 +536,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       flow: launch.flow,
       mode,
       ...(launch.inventory ? { inventory: launch.inventory } : {}),
+      ...(launch.workspaceInventory ? { workspaceInventory: launch.workspaceInventory } : {}),
       ...(launch.eeImage ? { eeImage: launch.eeImage } : {}),
       ...(launch.limit ? { limit: launch.limit } : {}),
       // AFS-238: the credentials its configuration gives now, not the ones the old run had.

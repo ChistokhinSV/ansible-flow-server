@@ -61,6 +61,7 @@ import {
   useFollowEnd,
   useWorkbenchState,
 } from './workbench';
+import { InventoryWords } from './workspaceInventories';
 
 export const ACTIVE = ['queued', 'running', 'waiting'];
 /**
@@ -2023,7 +2024,9 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           <dt>Limit</dt>
           <dd data-limit>{limitWords(run) ?? (run.limit ? <code>{run.limit}</code> : 'none')}</dd>
           <dt>Inventory</dt>
-          <dd>{run.inventory ? <code>{run.inventory}</code> : 'what ansible.cfg names'}</dd>
+          <dd>
+            <InventoryWords file={run.inventory} kept={run.workspaceInventory} />
+          </dd>
           <dt>Environment</dt>
           <dd>
             {run.environment ? (
