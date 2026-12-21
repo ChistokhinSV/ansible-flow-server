@@ -1,6 +1,6 @@
 # ADR-0043: Inventories: what one said is kept; workspace inventories
 
-- Status: stage 1 accepted (2026-12-14, AFS-402); stage 2 decided (2026-12-21), static part and group credentials accepted
+- Status: stage 1 accepted (2026-12-14, AFS-402); stage 2 decided (2026-12-21), static part, group credentials and dynamic inventories accepted
   (AFS-424), credentials, dynamic sources and stage 3 to follow (AFS-425, AFS-426, AFS-427)
 - Builds on: ADR-0014 (launch configurations), ADR-0027 (execution environments), ADR-0041
   (workers read a launch's inventory)
@@ -84,6 +84,25 @@ its working folder. Secret-looking variables are masked as run variables are.
   folder (mode 0600, mounted read-only, removed after) rather than the run folder, since it holds
   secrets. The named credentials are revealed with the run's own, locally and for a remote worker,
   and masked the same way.
+
+#### Dynamic inventories (accepted, AFS-426)
+
+- The text of a dynamic inventory is an inventory plugin's configuration, or a script; it is
+  versioned like a static one. It is written as the file name the plugin expects (its short name,
+  `nb_inventory.yml`) and read with `ansible-inventory --list --export` in a one-shot container on
+  this server's engine, in the picked environment's image (else the server's default), with
+  `ANSIBLE_INVENTORY_UNPARSED_FAILED`: an unparsed source otherwise answers an empty inventory with
+  exit 0. Env credentials give their variables, a NetBox one `NETBOX_API` and `NETBOX_TOKEN`. Not
+  read on remote workers: a server without an engine says so as a failed read.
+- The answer is turned into a YAML inventory (hosts with their variables under `all`, groups with
+  their hosts, variables and children), sorted, so the same answer is the same text. A different
+  answer is a new numbered read (the newest 50 kept); the same one moves its time. Runs and the
+  launch form read that text as they read a static inventory: no container at launch. A run keeps
+  its read's number with the version.
+- A schedule looks every minute for inventories due (hourly by default, 0: only when asked). A
+  failed read keeps the last good answer, records when and why (secret values hidden), and is an
+  inbox item for who has rw on the workspace until a read goes well.
+- A launch may ask to read again first (`readInventory`); a failed read then refuses that launch.
 
 #### Decisions on the open questions
 

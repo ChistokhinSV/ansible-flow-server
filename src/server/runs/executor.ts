@@ -6,8 +6,9 @@
 // credentials, start the run, keep the lease alive (and stop when someone cancels, the lease is
 // lost or the run takes too long), say how it ended, clean up.
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { chown, cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, chown, cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { engineFor } from '@ansible-flow/core/engine/engines';
@@ -58,6 +59,7 @@ const rejectedWay = (doc: Parameters<typeof rejectedPath>[0], gate: string) => {
 import { CONTAINER } from '@ansible-flow/core/run/command';
 import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
+import type { SourceRead } from '../inventories/reader';
 import { INVENTORY_FILE, PROBE_INVENTORY } from '../inventories/store';
 import {
   failUnserved,
@@ -122,6 +124,8 @@ const hostsFailed = (view: RunView) =>
 
 /** How often it looks for queued runs. */
 const POLL_MS = 2_000;
+/** AFS-426: a dynamic inventory's read stops after this long. */
+const INVENTORY_READ_MS = 5 * 60_000;
 /** A run's output is kept up to this size. */
 const MAX_OUTPUT = 20 * 1024 * 1024;
 /** AFS-196: how long the end of a run waits for the targets the inventory does not have. */
@@ -529,6 +533,72 @@ export class Executor implements Stepper {
   /** AFS-37: the engine runs use now; undefined while none answers (/readyz). */
   get engineName(): string | undefined {
     return this.options.runner ? 'test' : this.engine;
+  }
+
+  /**
+   * AFS-426: a dynamic workspace inventory read in its image: `ansible-inventory --list --export`
+   * over its configuration (or script), mounted read-only, the plugin's variables given by name
+   * from the engine's own environment. Its standard output; its error output when it fails.
+   */
+  async readInventorySource(read: SourceRead): Promise<string> {
+    const engine = this.options.runner ? undefined : this.engine;
+    if (!engine) throw new Error('No container engine answers on this server');
+    const dir = join(this.options.dataDir, 'secrets-tmp', `inventory-${randomUUID()}`);
+    await mkdir(dir, { recursive: true, mode: 0o755 });
+    try {
+      // The image's own user reads it, whoever the server runs as.
+      await chmod(dir, 0o755);
+      await writeFile(join(dir, read.file), read.text, { mode: read.script ? 0o755 : 0o644 });
+      const args = rewriteMounts(
+        [
+          'run',
+          '--rm',
+          '--label',
+          this.label,
+          '-v',
+          `${dir}:/afs-inventory:ro`,
+          ...Object.keys(read.env).flatMap((name) => ['-e', name]),
+          // A source Ansible cannot parse is an error: otherwise it answers an empty inventory with
+          // a warning and exit 0, and that would replace the last good answer.
+          '-e',
+          'ANSIBLE_INVENTORY_UNPARSED_FAILED=True',
+          '-e',
+          'ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=True',
+          '--entrypoint',
+          'ansible-inventory',
+          read.image,
+          '-i',
+          `/afs-inventory/${read.file}`,
+          '--list',
+          '--export',
+        ],
+        this.toHost,
+      );
+      return await new Promise<string>((resolve, reject) => {
+        execFile(
+          engine,
+          args,
+          {
+            env: { ...process.env, ...read.env },
+            maxBuffer: 40 * 1024 * 1024,
+            timeout: INVENTORY_READ_MS,
+            windowsHide: true,
+          },
+          (err, stdout, stderr) => {
+            if (err)
+              reject(
+                new Error(
+                  String(stderr).trim() ||
+                    (err.killed ? 'The read took longer than 5 minutes' : err.message),
+                ),
+              );
+            else resolve(String(stdout));
+          },
+        );
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }
 
   /** Where a run's output is kept. */

@@ -192,6 +192,11 @@ async function seed(
     note: 'A third branch switch',
     ops: [{ op: 'add_host', host: 'sw-edge-03', group: 'branch_switches' }],
   });
+  // AFS-426: a dynamic inventory, its answer and a failed read written below (never read here).
+  const plugin = await call('POST', '/workspaces/network/inventories', {
+    name: 'NetBox sites',
+    kind: 'dynamic',
+  });
   // AFS-169: an environment whose spec is longer than a window, for its sticky Save and Build bar.
   const environment = await call('POST', '/workspaces/network/environments', {
     name: 'net-tools',
@@ -364,6 +369,28 @@ scenarios:
   const lostRun = await call('POST', `/operations/${config.id}/launch`, { mode: 'real' });
   const sqlite = new DatabaseSync(join(data, 'afs.db'));
   try {
+    // AFS-426: one good answer, then a failed read with a long error, and no schedule.
+    sqlite
+      .prepare(
+        `insert into workspace_inventory_read (inventory_id, number, text, hosts, groups, version,
+           first_at, last_at) values (?, 1, ?, 2, 1, 1, ?, ?)`,
+      )
+      .run(
+        plugin.id,
+        'all:\n  hosts:\n    fw-01:\n      ansible_host: 192.0.2.10\n    sw-edge-01:\n      ansible_host: 192.0.2.21\n  children:\n    site_branch:\n      hosts:\n        fw-01:\n        sw-edge-01:\n',
+        now,
+        now,
+      );
+    sqlite
+      .prepare(
+        `update workspace_inventory set last_read = 1, every_minutes = 0, next_read_at = null,
+           failed_at = ?, read_error = ? where id = ?`,
+      )
+      .run(
+        now,
+        `[ERROR]: Completely failed to parse inventory source /afs-inventory/nb_inventory.yml: HTTP 403 from https://netbox.example.com/api/dcim/devices/?limit=0&${LONG}`,
+        plugin.id,
+      );
     sqlite
       .prepare(
         `update run set mode = 'check', state = 'succeeded', started_at = ?, ended_at = ?,
@@ -720,6 +747,9 @@ scenarios:
     keptInventory: `/w/network/inventories/${kept.id}`,
     keptYaml: `/w/network/inventories/${kept.id}/yaml`,
     keptVersions: `/w/network/inventories/${kept.id}/versions`,
+    // AFS-426: a dynamic inventory: its reading panel, hosts and configuration.
+    pluginInventory: `/w/network/inventories/${plugin.id}`,
+    pluginConfig: `/w/network/inventories/${plugin.id}/yaml`,
     // AFS-202: a flow of a library project, edited (its subflows may be saved to the library).
     // AFS-329: Govern › Workers, a started worker's page, one waiting to start, the built-in one.
     workers: '/admin/workers',

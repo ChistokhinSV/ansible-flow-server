@@ -331,7 +331,7 @@ export class WorkerJobs {
           db,
           key,
           (await getProject(db, held.projectId))?.workspace ?? '',
-          await inventoryTextAt(db, kept.id, kept.version),
+          await inventoryTextAt(db, kept.id, kept.version, kept.read),
           resolver,
         );
       external = resolver.hidden();

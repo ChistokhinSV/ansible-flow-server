@@ -1325,6 +1325,8 @@ export function LaunchConfigPage({
   const [ref, setRef] = useState('');
   const [commit, setCommit] = useState('');
   const [limit, setLimit] = useState<string | undefined>();
+  // AFS-426: read the dynamic inventory again before the run (a device just added at its source).
+  const [readInventory, setReadInventory] = useState(false);
   /** AFS-177: run step by step: pause before each step until Step, Continue or Stop. */
   const [stepped, setStepped] = useState(false);
   /** AFS-205: pause only at this person's pause points (not before every step). */
@@ -1631,6 +1633,7 @@ export function LaunchConfigPage({
           ...(commit.trim() ? { commit: commit.trim() } : {}),
         }),
     ...(limit !== undefined ? { limit: limit.trim() } : {}),
+    ...(readInventory ? { readInventory: true } : {}),
     inputs: {
       ...Object.fromEntries(
         Object.entries(texts).filter(
@@ -1947,8 +1950,11 @@ export function LaunchConfigPage({
       : undefined;
   // The fold opens by itself when something in it has a value, and always when the server points
   // at one of its fields.
+  // AFS-426: an operation whose workspace inventory is a plugin's (a launch takes one of its reads).
+  const dynamicInventory = form.data?.workspaceInventory?.read !== undefined;
   const foldOpen =
-    ['ref', 'commit', 'limit'].some((f) => problemOf(f)) ||
+    ['ref', 'commit', 'limit', 'readInventory'].some((f) => problemOf(f)) ||
+    readInventory ||
     liveNow?.limited?.count === 0 ||
     (folded ?? !!(ref || commit || limitText));
 
@@ -2236,7 +2242,11 @@ export function LaunchConfigPage({
                 {/* Rarely typed, so folded; AFS-138: above Mode and the buttons, so a limit is seen before
                   Launch. */}
                 <Fold
-                  summary="Another branch or commit, a limit"
+                  summary={
+                    dynamicInventory
+                      ? 'Another branch or commit, a limit, a fresh read of the inventory'
+                      : 'Another branch or commit, a limit'
+                  }
                   open={foldOpen}
                   onToggle={setFolded}
                 >
@@ -2319,6 +2329,25 @@ export function LaunchConfigPage({
                     )}
                   </Labelled>
                   {liveNow?.limited && <LimitWarning limited={liveNow.limited} />}
+                  {dynamicInventory && mayLaunch && (
+                    <div className={`field${problemOf('readInventory') ? ' invalid' : ''}`}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={readInventory}
+                          onChange={(e) => setReadInventory(e.target.checked)}
+                        />{' '}
+                        Read the inventory again before the run
+                      </label>
+                      <p className="muted small">
+                        For a device just added at its source. Off, the run uses its last good
+                        answer, as the hosts above.
+                      </p>
+                      {problemOf('readInventory') && (
+                        <p className="error-text">{problemOf('readInventory')}</p>
+                      )}
+                    </div>
+                  )}
                 </Fold>
                 {/* AFS-206: the mode and step by step are for who may launch; a reader checks the
                   configuration as it is. */}

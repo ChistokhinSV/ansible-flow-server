@@ -4,6 +4,7 @@
 //   GET|PATCH|DELETE /api/v1/inventories/:id
 //   POST /api/v1/inventories/:id/changes (with `preview`: nothing written)
 //   GET /api/v1/inventories/:id/versions, /versions/:version; POST /api/v1/inventories/:id/restore
+//   POST /api/v1/inventories/:id/read (AFS-426: a dynamic one read now)
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf } from '../access/grants';
@@ -12,7 +13,11 @@ import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { checkedOps, INVENTORY_MAX_OPS, opNames } from '../inventory/inventory';
 import { getWorkspace } from '../projects/store';
-import { InventoryError, type WorkspaceInventories } from './store';
+import type { InventoryReads } from './reader';
+import { type DynamicSettings, InventoryError, type WorkspaceInventories } from './store';
+
+/** How long Read now waits for the answer before saying it is still reading. */
+const READ_WAIT_MS = 25_000;
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const STATUS: Record<InventoryError['code'], number> = {
@@ -26,9 +31,9 @@ const BODY_LIMIT = 2 * 1024 * 1024;
 
 export function registerWorkspaceInventories(
   app: FastifyInstance,
-  deps: { db: Kysely<Schema>; inventories: WorkspaceInventories },
+  deps: { db: Kysely<Schema>; inventories: WorkspaceInventories; reads?: InventoryReads },
 ): void {
-  const { db, inventories } = deps;
+  const { db, inventories, reads } = deps;
   const answering =
     <R extends FastifyRequest>(handler: (request: R, reply: FastifyReply) => Promise<unknown>) =>
     async (request: R, reply: FastifyReply) => {
@@ -63,7 +68,16 @@ export function registerWorkspaceInventories(
     },
   );
 
-  app.post<P & { Body: { name: string; description?: string | null; text?: string } }>(
+  app.post<
+    P & {
+      Body: {
+        name: string;
+        description?: string | null;
+        text?: string;
+        kind?: 'static' | 'dynamic';
+      } & DynamicSettings;
+    }
+  >(
     '/api/v1/workspaces/:id/inventories',
     {
       bodyLimit: BODY_LIMIT,
@@ -77,6 +91,10 @@ export function registerWorkspaceInventories(
             name: text(63, 1),
             description: { type: ['string', 'null'], maxLength: 1000 },
             text: text(1024 * 1024),
+            kind: { type: 'string', enum: ['static', 'dynamic'] },
+            environment: { type: ['string', 'null'], maxLength: 64 },
+            credentials: { type: 'array', maxItems: 20, items: text(64, 1) },
+            everyMinutes: { type: 'integer', minimum: 0, maximum: 10080 },
           },
         },
       },
@@ -112,7 +130,7 @@ export function registerWorkspaceInventories(
     }),
   );
 
-  app.patch<P & { Body: { name?: string; description?: string | null } }>(
+  app.patch<P & { Body: { name?: string; description?: string | null } & DynamicSettings }>(
     '/api/v1/inventories/:id',
     {
       schema: {
@@ -123,6 +141,9 @@ export function registerWorkspaceInventories(
           properties: {
             name: text(63, 1),
             description: { type: ['string', 'null'], maxLength: 1000 },
+            environment: { type: ['string', 'null'], maxLength: 64 },
+            credentials: { type: 'array', maxItems: 20, items: text(64, 1) },
+            everyMinutes: { type: 'integer', minimum: 0, maximum: 10080 },
           },
         },
       },
@@ -131,6 +152,34 @@ export function registerWorkspaceInventories(
       const me = signedIn(request, reply);
       if (!me) return reply;
       return inventories.rename(request.params.id, request.body, me.login);
+    }),
+  );
+
+  // AFS-426: a dynamic inventory read now. The answer when it comes within a moment, else 202:
+  // it is still being read, and the inventory says how it went.
+  app.post<P>(
+    '/api/v1/inventories/:id/read',
+    { schema: { params: PARAMS } },
+    answering(async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      const inv = await inventories.get(request.params.id);
+      if (inv.kind !== 'dynamic')
+        throw new InventoryError('invalid', 'A static inventory is not read: it is kept as saved');
+      if (!reads)
+        return reply
+          .code(503)
+          .send({ error: 'unavailable', message: 'This server reads no inventories' });
+      request.log.info({ by: me.login, inventory: inv.name }, 'Inventory read asked');
+      const outcome = await Promise.race([
+        reads.read(inv.id),
+        new Promise<undefined>((r) => setTimeout(() => r(undefined), READ_WAIT_MS).unref()),
+      ]);
+      const now = await inventories.get(inv.id);
+      return reply.code(outcome ? 200 : 202).send({
+        inventory: now,
+        ...(outcome ? { outcome } : { reading: true }),
+      });
     }),
   );
 

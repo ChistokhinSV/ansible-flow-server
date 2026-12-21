@@ -27,6 +27,7 @@ import { registerEnvironments } from './environments/routes';
 import { DEFAULT_EE_IMAGE, serverDefault } from './environments/serverDefault';
 import { registerFirstCheck } from './firstCheck/routes';
 import { registerInbox } from './inbox/routes';
+import type { InventoryReads } from './inventories/reader';
 import { registerWorkspaceInventories } from './inventories/routes';
 import { WorkspaceInventories } from './inventories/store';
 import { registerInventory } from './inventory/routes';
@@ -118,6 +119,8 @@ export interface AppDeps {
   environments?: Environments;
   /** AFS-34: schedules of operations. */
   schedules?: Schedules;
+  /** AFS-426: reads dynamic workspace inventories. */
+  inventoryReads?: InventoryReads;
   /** The server certificate's store, for the certificate page and API (AFS-54). */
   certificate?: CertificateDeps;
   publicUrl?: string;
@@ -276,7 +279,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerInventory(app, { db: deps.database.db, ...deps.projects });
     registerWorkspaceInventories(app, {
       db: deps.database.db,
-      inventories: new WorkspaceInventories(deps.database.db),
+      inventories: new WorkspaceInventories(deps.database.db, deps.inventoryReads),
+      ...(deps.inventoryReads ? { reads: deps.inventoryReads } : {}),
     });
     // AFS-123: the project's history: its commits, one commit's files, a flow at a commit.
     registerHistory(app, { db: deps.database.db, git: deps.projects.git });
@@ -319,6 +323,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(deps.runs ? { queue: deps.runs } : {}),
       ...(deps.dev ? { dev: deps.dev } : {}),
       ...(deps.inventory ? { inventory: deps.inventory } : {}),
+      ...(deps.inventoryReads ? { inventoryReads: deps.inventoryReads } : {}),
       scenarios,
       get stepTimeoutMinutes() {
         return deps.stepTimeoutMinutes;

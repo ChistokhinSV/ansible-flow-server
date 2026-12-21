@@ -28,6 +28,7 @@ import {
   checkBindings,
   hostCredentials,
 } from './credentials';
+import { READ_KINDS, sourceFile, sourceProblem } from './source';
 
 /** The name a workspace inventory has in a run's folder and in what the pages show. */
 export const INVENTORY_FILE = 'inventory.yml';
@@ -37,6 +38,19 @@ export const PROBE_INVENTORY = '.afs-workspace-inventory.yml';
 export const INVENTORY_VERSIONS_KEPT = 200;
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$/;
+/** AFS-426: a dynamic inventory is read hourly unless it says otherwise. */
+export const DEFAULT_EVERY_MINUTES = 60;
+/** The longest time between two reads: a week. */
+const MAX_EVERY_MINUTES = 7 * 24 * 60;
+/** AFS-426: what a new dynamic inventory starts as (fictional, NetBox's plugin). */
+export const DYNAMIC_SAMPLE = `plugin: netbox.netbox.nb_inventory
+# The address and token come from the credentials it reads with:
+# a NetBox credential, or an env one with NETBOX_API and NETBOX_TOKEN.
+validate_certs: true
+group_by:
+  - device_roles
+  - sites
+`;
 /** What `maskText` writes in place of a value the pages must not see. */
 const MASKS = ['(hidden: the name looks like a secret)', '(vaulted)'];
 
@@ -51,12 +65,32 @@ export class InventoryError extends Error {
   }
 }
 
+/** AFS-426: how a dynamic inventory is read, and how its reads went. */
+export interface DynamicState {
+  /** The environment whose image reads it; none: the server's default image. */
+  environment?: string;
+  /** The credentials it reads with (ids): env and NetBox ones. */
+  credentials: string[];
+  /** Minutes between reads; 0: only on Read now and before launches that ask. */
+  everyMinutes: number;
+  nextReadAt?: string;
+  /** The newest good answer: its number, when it was first and last read so. */
+  lastRead?: { number: number; firstAt: string; lastAt: string; version: number };
+  /** The newest read failed: when and why (the last good answer stays). */
+  failedAt?: string;
+  readError?: string;
+  /** Being read now. */
+  reading?: boolean;
+}
+
 export interface WorkspaceInventory {
   id: string;
   workspace: string;
   name: string;
   description?: string;
-  kind: 'static';
+  kind: 'static' | 'dynamic';
+  /** AFS-426: of a dynamic inventory. */
+  dynamic?: DynamicState;
   version: number;
   hosts: number;
   groups: number;
@@ -162,8 +196,73 @@ export function restoreMasked(next: string, old: string): string {
   return out.join('\n');
 }
 
+/** AFS-426: what a dynamic inventory reads with. */
+export interface DynamicSettings {
+  environment?: string | null;
+  credentials?: string[];
+  everyMinutes?: number;
+}
+
 export class WorkspaceInventories {
-  constructor(private readonly db: Kysely<Schema>) {}
+  constructor(
+    private readonly db: Kysely<Schema>,
+    /** AFS-426: who reads dynamic inventories, to say which are being read. */
+    private readonly reads?: { isReading(id: string): boolean },
+  ) {}
+
+  /** AFS-426: the settings checked against the workspace, as columns. */
+  private async settings(workspace: string, input: DynamicSettings) {
+    const out: Partial<WorkspaceInventoryTable> = {};
+    if (input.environment !== undefined) {
+      if (input.environment) {
+        const env = await this.db
+          .selectFrom('environment')
+          .select('id')
+          .where('id', '=', input.environment)
+          .where('workspace_id', '=', workspace)
+          .executeTakeFirst();
+        if (!env)
+          throw new InventoryError(
+            'invalid',
+            'No such environment in this workspace',
+            'environment',
+          );
+      }
+      out.environment_id = input.environment || null;
+    }
+    if (input.credentials !== undefined) {
+      const ids = [...new Set(input.credentials)];
+      const found = ids.length
+        ? await this.db
+            .selectFrom('credential')
+            .select(['id', 'name', 'kind'])
+            .where('id', 'in', ids)
+            .where('workspace_id', '=', workspace)
+            .execute()
+        : [];
+      if (found.length < ids.length)
+        throw new InventoryError('invalid', 'No such credential in this workspace', 'credentials');
+      const wrong = found.find((c) => !(READ_KINDS as readonly string[]).includes(c.kind));
+      if (wrong)
+        throw new InventoryError(
+          'invalid',
+          `${wrong.name} gives a plugin nothing: an inventory reads with env and NetBox credentials`,
+          'credentials',
+        );
+      out.credentials_json = JSON.stringify(ids);
+    }
+    if (input.everyMinutes !== undefined) {
+      const m = input.everyMinutes;
+      if (!Number.isInteger(m) || m < 0 || (m > 0 && m < 5) || m > MAX_EVERY_MINUTES)
+        throw new InventoryError(
+          'invalid',
+          'Read every 5 minutes to a week (10080 minutes), or 0 for only when asked',
+          'everyMinutes',
+        );
+      out.every_minutes = m;
+    }
+    return out;
+  }
 
   private async usedBy(ids: string[]) {
     if (!ids.length) return new Map<string, WorkspaceInventory['usedBy']>();
@@ -182,20 +281,62 @@ export class WorkspaceInventories {
     return out;
   }
 
+  /** AFS-426: a dynamic inventory's newest good answer. */
+  private async answer(row: WorkspaceInventoryTable) {
+    if (row.last_read === null) return undefined;
+    return this.db
+      .selectFrom('workspace_inventory_read')
+      .selectAll()
+      .where('inventory_id', '=', row.id)
+      .where('number', '=', row.last_read)
+      .executeTakeFirst();
+  }
+
   private async view(
     row: WorkspaceInventoryTable,
     used?: WorkspaceInventory['usedBy'],
   ): Promise<WorkspaceInventory> {
-    const { model } = await modelOfText(row.text);
+    let hosts: number;
+    let groups: number;
+    let dynamic: DynamicState | undefined;
+    if (row.kind === 'dynamic') {
+      const answer = await this.answer(row);
+      hosts = answer?.hosts ?? 0;
+      groups = answer?.groups ?? 0;
+      dynamic = {
+        ...(row.environment_id ? { environment: row.environment_id } : {}),
+        credentials: JSON.parse(row.credentials_json ?? '[]') as string[],
+        everyMinutes: row.every_minutes ?? 0,
+        ...(row.next_read_at ? { nextReadAt: row.next_read_at } : {}),
+        ...(answer
+          ? {
+              lastRead: {
+                number: answer.number,
+                firstAt: answer.first_at,
+                lastAt: answer.last_at,
+                version: answer.version,
+              },
+            }
+          : {}),
+        ...(row.failed_at ? { failedAt: row.failed_at } : {}),
+        ...(row.read_error ? { readError: row.read_error } : {}),
+        ...(this.reads?.isReading(row.id) ? { reading: true } : {}),
+      };
+    } else {
+      const { model } = await modelOfText(row.text);
+      hosts = model.hosts.length;
+      groups = model.groups.filter((g) => g.name !== 'all' && g.name !== 'ungrouped').length;
+    }
     return {
       id: row.id,
       workspace: row.workspace_id,
       name: row.name,
       ...(row.description ? { description: row.description } : {}),
-      kind: 'static',
+      kind: row.kind === 'dynamic' ? 'dynamic' : 'static',
+      ...(dynamic ? { dynamic } : {}),
       version: row.version,
-      hosts: model.hosts.length,
-      groups: model.groups.filter((g) => g.name !== 'all' && g.name !== 'ungrouped').length,
+      hosts,
+      groups,
       createdBy: row.created_by,
       createdAt: row.created_at,
       updatedBy: row.updated_by,
@@ -236,7 +377,10 @@ export class WorkspaceInventories {
 
   async read(id: string, host?: string): Promise<InventoryRead> {
     const row = await this.row(id);
-    const { model, hostVarsLeftOut } = await modelOfText(row.text, host);
+    // AFS-426: a dynamic one's hosts are its newest good answer; its text, the configuration.
+    const tree =
+      row.kind === 'dynamic' ? ((await this.answer(row))?.text ?? 'all: {}\n') : row.text;
+    const { model, hostVarsLeftOut } = await modelOfText(tree, host);
     return {
       inventory: await this.view(row),
       text: masked(row.text),
@@ -247,14 +391,32 @@ export class WorkspaceInventories {
 
   async create(
     workspace: string,
-    input: { name: string; description?: string | null; text?: string },
+    input: {
+      name: string;
+      description?: string | null;
+      text?: string;
+      kind?: 'static' | 'dynamic';
+    } & DynamicSettings,
     by: string,
   ): Promise<WorkspaceInventory> {
     const name = checkName(input.name);
-    const text = input.text ?? newInventoryText();
-    await checkText(text, this.db, workspace);
+    const kind = input.kind ?? 'static';
+    if (kind !== 'static' && kind !== 'dynamic')
+      throw new InventoryError('invalid', 'An inventory is static or dynamic', 'kind');
+    const text = input.text ?? (kind === 'dynamic' ? DYNAMIC_SAMPLE : newInventoryText());
+    await checkText(text, this.db, workspace, kind);
     const id = randomUUID();
     const now = new Date().toISOString();
+    const dynamic =
+      kind === 'dynamic'
+        ? {
+            credentials_json: '[]',
+            every_minutes: DEFAULT_EVERY_MINUTES,
+            ...(await this.settings(workspace, input)),
+            // Read soon after it is made.
+            next_read_at: now,
+          }
+        : {};
     await this.db.transaction().execute(async (trx) => {
       const taken = await trx
         .selectFrom('workspace_inventory')
@@ -271,8 +433,9 @@ export class WorkspaceInventories {
           workspace_id: workspace,
           name,
           description: input.description?.trim() || null,
-          kind: 'static',
+          kind,
           text,
+          ...dynamic,
           version: 1,
           created_by: by,
           created_at: now,
@@ -290,11 +453,27 @@ export class WorkspaceInventories {
 
   async rename(
     id: string,
-    input: { name?: string; description?: string | null },
+    input: { name?: string; description?: string | null } & DynamicSettings,
     by: string,
   ): Promise<WorkspaceInventory> {
     const row = await this.row(id);
     const name = input.name !== undefined ? checkName(input.name) : row.name;
+    const asked =
+      input.environment !== undefined ||
+      input.credentials !== undefined ||
+      input.everyMinutes !== undefined;
+    if (asked && row.kind !== 'dynamic')
+      throw new InventoryError(
+        'invalid',
+        'A static inventory is not read: it has no such settings',
+      );
+    // AFS-426: read again soon with what changed.
+    const settings = asked
+      ? {
+          ...(await this.settings(row.workspace_id, input)),
+          next_read_at: new Date().toISOString(),
+        }
+      : {};
     if (name !== row.name) {
       const taken = await this.db
         .selectFrom('workspace_inventory')
@@ -312,6 +491,7 @@ export class WorkspaceInventories {
         ...(input.description !== undefined
           ? { description: input.description?.trim() || null }
           : {}),
+        ...settings,
         updated_by: by,
         updated_at: new Date().toISOString(),
       })
@@ -330,6 +510,26 @@ export class WorkspaceInventories {
       );
     let next: string;
     let lines: string[];
+    if (row.kind === 'dynamic') {
+      // AFS-426: its hosts come from the plugin; its text is the plugin's configuration.
+      if (change.ops?.length || change.text === undefined)
+        throw new InventoryError(
+          'invalid',
+          "A dynamic inventory's hosts come from its plugin: change its configuration",
+        );
+      next = restoreMasked(change.text, row.text);
+      await checkText(next, this.db, row.workspace_id, 'dynamic');
+      lines = next === row.text ? [] : ['Change the configuration.'];
+      const answer = await this.answer(row);
+      return {
+        base: row.version,
+        lines,
+        files: [{ path: sourceFile(next).file, lines: lineDiff(row.text, next) }],
+        model: (await modelOfText(answer?.text ?? 'all: {}\n')).model,
+        text: masked(next),
+        next,
+      };
+    }
     if (change.text !== undefined) {
       if (change.ops?.length)
         throw new InventoryError('invalid', 'Send the changes or the text, not both');
@@ -391,7 +591,7 @@ export class WorkspaceInventories {
     if (text === undefined) throw new InventoryError('not_found', 'No such version');
     if (text === row.text) return { inventory: await this.view(row), unchanged: true };
     // AFS-425: an old version may name a credential deleted or renamed since.
-    await checkText(text, this.db, row.workspace_id);
+    await checkText(text, this.db, row.workspace_id, row.kind);
     await this.write(row, text, `Restored version ${version}.`, by);
     return { inventory: await this.get(id) };
   }
@@ -403,7 +603,14 @@ export class WorkspaceInventories {
       // Saved by someone else between the plan and now: theirs stays, this one is refused.
       const done = await trx
         .updateTable('workspace_inventory')
-        .set({ text, version, updated_by: by, updated_at: now })
+        .set({
+          text,
+          version,
+          updated_by: by,
+          updated_at: now,
+          // AFS-426: a dynamic one is read again soon with its new configuration.
+          ...(row.kind === 'dynamic' ? { next_read_at: now } : {}),
+        })
         .where('id', '=', row.id)
         .where('version', '=', row.version)
         .executeTakeFirst();
@@ -455,6 +662,7 @@ export class WorkspaceInventories {
       );
     await this.db.transaction().execute(async (trx) => {
       await trx.deleteFrom('workspace_inventory_version').where('inventory_id', '=', id).execute();
+      await trx.deleteFrom('workspace_inventory_read').where('inventory_id', '=', id).execute();
       await trx.deleteFrom('workspace_inventory').where('id', '=', id).execute();
     });
     return view;
@@ -473,9 +681,19 @@ function checkName(raw: string): string {
 }
 
 /** The text is something Ansible reads as an inventory, and not too large to keep. */
-async function checkText(text: string, db: Kysely<Schema>, workspace: string): Promise<void> {
+async function checkText(
+  text: string,
+  db: Kysely<Schema>,
+  workspace: string,
+  kind = 'static',
+): Promise<void> {
   if (Buffer.byteLength(text) > INVENTORY_MAX_FILE_BYTES)
     throw new InventoryError('invalid', 'An inventory is at most 1 MiB', 'text');
+  if (kind === 'dynamic') {
+    const problem = sourceProblem(text);
+    if (problem) throw new InventoryError('invalid', problem, 'text');
+    return;
+  }
   const { data, model } = await modelOfText(text);
   const first = data.problems[0];
   if (first)
@@ -497,29 +715,53 @@ export interface InventoryAtLaunch {
   id: string;
   name: string;
   version: number;
+  /** AFS-426: of a dynamic inventory, the read (answer) a launch takes: its newest good one. */
+  read?: number;
 }
 
-/** The newest version of a workspace's inventory, for a launch; undefined when it is gone. */
+/**
+ * The newest version of a workspace's inventory, for a launch; undefined when it is gone. AFS-426:
+ * a dynamic one's newest good answer, `unread` while it has none.
+ */
 export async function inventoryForLaunch(
   db: Kysely<Schema>,
   id: string,
   workspace: string,
-): Promise<(InventoryAtLaunch & { text: string }) | undefined> {
+): Promise<(InventoryAtLaunch & { text: string; unread?: boolean }) | undefined> {
   const row = await db
     .selectFrom('workspace_inventory')
-    .select(['id', 'name', 'version', 'text'])
+    .select(['id', 'name', 'version', 'text', 'kind', 'last_read'])
     .where('id', '=', id)
     .where('workspace_id', '=', workspace)
     .executeTakeFirst();
-  return row ?? undefined;
+  if (!row) return undefined;
+  const at = { id: row.id, name: row.name, version: row.version };
+  if (row.kind !== 'dynamic') return { ...at, text: row.text };
+  const text =
+    row.last_read !== null ? await inventoryTextAt(db, row.id, row.version, row.last_read) : '';
+  if (row.last_read === null || text === undefined) return { ...at, text: '', unread: true };
+  return { ...at, read: row.last_read, text };
 }
 
-/** The text of one version, for a run or a probe of it; undefined when it is gone. */
+/**
+ * The text of one version, for a run or a probe of it; undefined when it is gone. AFS-426: with
+ * `read`, that answer of a dynamic inventory.
+ */
 export async function inventoryTextAt(
   db: Kysely<Schema>,
   id: string,
   version: number,
+  read?: number | null,
 ): Promise<string | undefined> {
+  if (read !== undefined && read !== null) {
+    const answer = await db
+      .selectFrom('workspace_inventory_read')
+      .select('text')
+      .where('inventory_id', '=', id)
+      .where('number', '=', read)
+      .executeTakeFirst();
+    return answer?.text;
+  }
   const row = await db
     .selectFrom('workspace_inventory_version')
     .select('text')
@@ -542,6 +784,8 @@ export async function inventoryNaming(
     .selectFrom('workspace_inventory')
     .select(['name', 'text'])
     .where('workspace_id', '=', workspace)
+    // AFS-426: a dynamic one's text is its plugin's configuration, not its groups.
+    .where('kind', '=', 'static')
     .orderBy('name')
     .execute();
   for (const row of rows) {

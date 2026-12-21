@@ -1,0 +1,312 @@
+// Dynamic workspace inventories (AFS-426): an inventory plugin's configuration, read by the server
+// in an image with the credentials it names; each different answer is kept, launches take the
+// newest good one (or read it again first when asked), and a failed read keeps the last good
+// answer, says why without the secrets it was given, and shows in the inbox.
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../../src/server/app';
+import { createToken } from '../../src/server/auth/tokens';
+import { createUser } from '../../src/server/auth/users';
+import { type Database, openDatabase } from '../../src/server/db/database';
+import { migrate } from '../../src/server/db/migrations';
+import {
+  answerText,
+  InventoryReads,
+  type SourceRead,
+  sourceFile,
+  sourceProblem,
+} from '../../src/server/inventories/reader';
+import { modelOfText } from '../../src/server/inventories/store';
+import { LaunchConfigs } from '../../src/server/launch/configs';
+import { createLogger } from '../../src/server/log';
+import { Git } from '../../src/server/projects/git';
+import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
+import { ProjectSync } from '../../src/server/projects/sync';
+import { RunQueue } from '../../src/server/runs/queue';
+import { createCredential } from '../../src/server/secrets/credentials';
+import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
+import { emptyPeople, emptyWorkspaces } from './helpers/clean';
+import { type TestRepo, testRepo } from './helpers/repo';
+
+const bytes = newKey();
+const key: MasterKey = { key: bytes, id: keyId(bytes), source: 'env' };
+const FILE = 'flows/hello.flow.yaml';
+const FLOW = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8');
+const TOKEN = 'n0t-a-real-token-7f3a';
+type Loose = ReturnType<typeof JSON.parse>;
+
+/** What `ansible-inventory --list --export` answers for these sites' devices. */
+const listed = (devices: Record<string, string>) =>
+  JSON.stringify({
+    _meta: {
+      hostvars: Object.fromEntries(
+        Object.entries(devices).map(([h, ip]) => [h, { ansible_host: ip, platform: 'eos' }]),
+      ),
+    },
+    all: { children: ['ungrouped', 'sites'] },
+    sites: { children: ['site_branch'], vars: { ntp_server: '192.0.2.1' } },
+    site_branch: { hosts: Object.keys(devices) },
+  });
+
+describe('an inventory plugin answer as a YAML inventory', () => {
+  it('keeps hosts with their variables, groups with theirs and their children', async () => {
+    const a = answerText(listed({ 'sw-edge-01': '192.0.2.21', 'fw-01': '192.0.2.10' }));
+    expect(a).toMatchObject({ hosts: 2, groups: 2 });
+    const { model } = await modelOfText(a.text);
+    const fw = model.hosts.find((h) => h.name === 'fw-01');
+    expect(fw?.groups).toContain('site_branch');
+    expect(fw?.vars?.find((v) => v.key === 'ansible_host')?.value).toBe('192.0.2.10');
+    expect(model.groups.find((g) => g.name === 'sites')?.children).toEqual(['site_branch']);
+    // The same answer in another order is the same text: a read that changed nothing is not new.
+    const again = answerText(listed({ 'fw-01': '192.0.2.10', 'sw-edge-01': '192.0.2.21' }));
+    expect(again.text).toBe(a.text);
+    expect(() => answerText('Traceback (most recent call last)')).toThrow(/did not answer/);
+  });
+
+  it('names the file as the plugin expects, and wants a plugin or a script', () => {
+    expect(sourceFile('plugin: netbox.netbox.nb_inventory\n')).toEqual({
+      file: 'nb_inventory.yml',
+      script: false,
+    });
+    expect(sourceFile('#!/bin/sh\necho {}\n').script).toBe(true);
+    expect(sourceProblem('all:\n  hosts: {}\n')).toMatch(/names its plugin/);
+    expect(sourceProblem('plugin: amazon.aws.aws_ec2\n')).toBeUndefined();
+  });
+});
+
+describe('dynamic workspace inventories', () => {
+  const root = mkdtempSync(join(tmpdir(), 'afs-dyn-inv-'));
+  let database: Database;
+  let app: FastifyInstance;
+  let url: string;
+  let source: TestRepo;
+  let project: Project;
+  let sync: ProjectSync;
+  let queue: RunQueue;
+  let workspace: string;
+  let inventory = '';
+  let operation = '';
+  let envCredential = '';
+  let sshCredential = '';
+  const tokens: Record<string, string> = {};
+  const reads: SourceRead[] = [];
+  /** What the plugin answers next: devices, or an error. */
+  let answer: Record<string, string> | Error = { 'fw-01': '192.0.2.10' };
+  let inventoryReads: InventoryReads;
+  const db = () => database.db;
+
+  const call = async (method: string, path: string, body?: unknown) => {
+    const reply = await fetch(`${url}/api/v1${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${tokens.dana}`,
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: reply.status, json: (await reply.json().catch(() => undefined)) as Loose };
+  };
+  const claimed = async () => {
+    const job = await queue.claim('w');
+    await queue.finish(job?.run.id as string, job?.token as string, 'failed');
+    return job;
+  };
+
+  beforeAll(async () => {
+    database = openDatabase({ kind: 'sqlite', file: ':memory:' });
+    await migrate(database.db as never);
+    await emptyWorkspaces(db());
+    await emptyPeople(db());
+    const log = createLogger({ level: 'silent', format: 'json', write: () => undefined });
+    const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
+    sync = new ProjectSync(db(), git, log);
+    queue = new RunQueue(db(), database.kind, key, { maxRuns: 50, perProject: 50 });
+    source = testRepo({ [FILE]: FLOW });
+    workspace = (await createWorkspace(db(), { key: 'net', name: 'Network' })).id;
+    project = (await sync.sync(
+      (
+        await createProject(
+          db(),
+          workspace,
+          { key: 'edge', name: 'Edge', gitUrl: source.dir, pollSeconds: 0 },
+          true,
+        )
+      ).id,
+    )) as Project;
+    const u = await createUser(db(), {
+      login: 'dana',
+      name: 'Dana Whitfield',
+      password: 'x'.repeat(12),
+      admin: true,
+    });
+    tokens.dana = (await createToken(db(), u.id, { name: 't' })).token;
+    envCredential = (
+      await createCredential(db(), key, workspace, {
+        name: 'netbox-api',
+        kind: 'env',
+        secret: { NETBOX_API: 'https://netbox.example.com', NETBOX_TOKEN: TOKEN },
+      } as never)
+    ).id;
+    sshCredential = (
+      await createCredential(db(), key, workspace, {
+        name: 'lab-ssh',
+        kind: 'login',
+        fields: { username: 'netops' },
+        secret: { password: 'n0t-a-password' },
+      } as never)
+    ).id;
+    inventoryReads = new InventoryReads({
+      db: db(),
+      key,
+      log,
+      imageFor: async () => ({ image: 'ee.example.com/network:1' }),
+      read: async (r) => {
+        reads.push(r);
+        if (answer instanceof Error) throw answer;
+        return listed(answer);
+      },
+    });
+    app = buildApp({
+      log,
+      database,
+      instance: 'test',
+      masterKey: key,
+      runs: queue,
+      projects: { git, sync, allowLocal: true },
+      inventoryReads,
+    });
+    url = await app.listen({ host: '127.0.0.1', port: 0 });
+    operation = '';
+  });
+  afterAll(async () => {
+    await app?.close();
+    await sync?.stop();
+    await database?.close();
+    source?.remove();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('is refused for launches until a read goes well, then runs with that answer', async () => {
+    const made = await call('POST', `/workspaces/${workspace}/inventories`, {
+      name: 'NetBox sites',
+      kind: 'dynamic',
+    });
+    expect(made.status).toBe(201);
+    inventory = made.json.id;
+    expect(made.json.dynamic).toMatchObject({ credentials: [], everyMinutes: 60 });
+    // Only env and NetBox credentials give a plugin anything.
+    const wrong = await call('PATCH', `/inventories/${inventory}`, {
+      credentials: [sshCredential],
+    });
+    expect(wrong.status).toBe(422);
+    expect(
+      (await call('PATCH', `/inventories/${inventory}`, { credentials: [envCredential] })).status,
+    ).toBe(200);
+
+    const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
+    operation = (
+      await new LaunchConfigs(db(), git).create(project.id, {
+        name: 'Hello',
+        flowFile: FILE,
+        inventoryId: inventory,
+        inputs: { devices: ['fw-01'] },
+      })
+    ).id;
+    const early = await call('POST', `/operations/${operation}/launch`, {});
+    expect(early.status).toBe(422);
+    expect(early.json.message).toMatch(/has not been read yet/);
+
+    const read = await call('POST', `/inventories/${inventory}/read`);
+    expect(read.status).toBe(200);
+    expect(read.json.outcome).toMatchObject({ ok: true, number: 1, hosts: 1 });
+    expect(reads.at(-1)).toMatchObject({
+      file: 'nb_inventory.yml',
+      image: 'ee.example.com/network:1',
+      env: { NETBOX_TOKEN: TOKEN },
+    });
+    // Its hosts are the plugin's: changed at the source, not here.
+    const ops = await call('POST', `/inventories/${inventory}/changes`, {
+      base: 1,
+      ops: [{ op: 'add_host', host: 'fw-02', group: 'site_branch' }],
+    });
+    expect(ops.status).toBe(422);
+    const shown = await call('GET', `/inventories/${inventory}`);
+    expect(shown.json.model.hosts.map((h: { name: string }) => h.name)).toEqual(['fw-01']);
+    expect(shown.json.text).toContain('nb_inventory');
+
+    // The same answer again is the same read, seen later.
+    const same = await call('POST', `/inventories/${inventory}/read`);
+    expect(same.json.outcome).toMatchObject({ ok: true, number: 1, changed: false });
+
+    expect((await call('POST', `/operations/${operation}/launch`, {})).status).toBe(201);
+    const job = await claimed();
+    expect(job?.run.workspaceInventory).toMatchObject({ id: inventory, version: 1, read: 1 });
+    expect(job?.inventoryText).toContain('192.0.2.10');
+  });
+
+  it('reads again before a launch that asks, for a device just added at the source', async () => {
+    answer = { 'fw-01': '192.0.2.10', 'sw-edge-01': '192.0.2.21' };
+    // Without asking, the last good answer: the new device is not there yet.
+    expect((await call('POST', `/operations/${operation}/launch`, {})).status).toBe(201);
+    expect((await claimed())?.inventoryText).not.toContain('sw-edge-01');
+    const fresh = await call('POST', `/operations/${operation}/launch`, { readInventory: true });
+    expect(fresh.status).toBe(201);
+    const job = await claimed();
+    expect(job?.run.workspaceInventory?.read).toBe(2);
+    expect(job?.inventoryText).toContain('sw-edge-01');
+  });
+
+  it('keeps the last good answer when a read fails, says why without its secrets', async () => {
+    answer = new Error(`HTTP 403 from https://netbox.example.com/api/?token=${TOKEN}: forbidden`);
+    const failed = await call('POST', `/inventories/${inventory}/read`);
+    expect(failed.json.outcome.ok).toBe(false);
+    expect(failed.json.outcome.error).toContain('forbidden');
+    expect(JSON.stringify(failed.json)).not.toContain(TOKEN);
+    expect(failed.json.inventory.dynamic).toMatchObject({ lastRead: { number: 2 } });
+    expect(failed.json.inventory.dynamic.failedAt).toBeTruthy();
+
+    const inbox = await call('GET', '/inbox');
+    const item = inbox.json.items.find((i: { kind: string }) => i.kind === 'inventory');
+    expect(item?.inventory).toMatchObject({ id: inventory, name: 'NetBox sites' });
+
+    // Launches go on with the last good answer; one asking for a fresh read is refused, saying why.
+    const refused = await call('POST', `/operations/${operation}/launch`, { readInventory: true });
+    expect(refused.status).toBe(422);
+    expect(refused.json.field).toBe('readInventory');
+    expect(refused.json.message).not.toContain(TOKEN);
+    expect((await call('POST', `/operations/${operation}/launch`, {})).status).toBe(201);
+    expect((await claimed())?.run.workspaceInventory?.read).toBe(2);
+
+    // Good again: the inbox item goes.
+    answer = { 'fw-01': '192.0.2.10', 'sw-edge-01': '192.0.2.21' };
+    expect((await call('POST', `/inventories/${inventory}/read`)).json.outcome.ok).toBe(true);
+    const after = await call('GET', '/inbox');
+    expect(after.json.items.some((i: { kind: string }) => i.kind === 'inventory')).toBe(false);
+  });
+
+  it('reads what is due on its schedule, and sets the next time', async () => {
+    answer = { 'fw-01': '192.0.2.10', 'sw-edge-01': '192.0.2.21', 'sw-edge-02': '192.0.2.22' };
+    await db()
+      .updateTable('workspace_inventory')
+      .set({ next_read_at: '2000-01-01T00:00:00.000Z' })
+      .where('id', '=', inventory)
+      .execute();
+    const before = Date.now();
+    await inventoryReads.tick();
+    const row = await db()
+      .selectFrom('workspace_inventory')
+      .select(['last_read', 'next_read_at'])
+      .where('id', '=', inventory)
+      .executeTakeFirstOrThrow();
+    expect(row.last_read).toBe(3);
+    // Hourly: the next read is an hour after this one.
+    expect(new Date(row.next_read_at as string).getTime() - before).toBeGreaterThan(59 * 60_000);
+    // Nothing else is due: another look reads nothing.
+    const count = reads.length;
+    await inventoryReads.tick();
+    expect(reads.length).toBe(count);
+  });
+});

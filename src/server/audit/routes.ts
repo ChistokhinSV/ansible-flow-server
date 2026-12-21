@@ -192,6 +192,8 @@ export const ACTIONS: Record<string, Action> = {
   // A preview changes nothing: the route records its own entry when it saves.
   'POST /api/v1/inventories/:id/changes': { action: 'inventory.change', id: at(), self: true },
   'POST /api/v1/inventories/:id/restore': { action: 'inventory.change', id: at() },
+  // AFS-426: a dynamic inventory read now (asked by someone, not the schedule).
+  'POST /api/v1/inventories/:id/read': { action: 'inventory.read', id: at() },
   'DELETE /api/v1/inventories/:id': { action: 'inventory.delete', id: at() },
   'DELETE /api/v1/environments/:id': { action: 'environment.delete', id: at() },
   'POST /api/v1/environments/:id/builds': { action: 'environment.build', id: at() },

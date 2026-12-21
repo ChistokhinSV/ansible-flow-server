@@ -9,6 +9,36 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-426 (ADR-0043 stage 2): a dynamic workspace inventory, an inventory plugin's configuration
+  // read on a schedule in an environment's image; each different answer is kept, and a run keeps
+  // the one it ran with.
+  '0060_dynamic_inventory': {
+    async up(db: Kysely<unknown>) {
+      for (const [name, type] of [
+        ['environment_id', 'text'],
+        ['credentials_json', 'text'],
+        ['every_minutes', 'integer'],
+        ['next_read_at', 'text'],
+        ['last_read', 'integer'],
+        ['failed_at', 'text'],
+        ['read_error', 'text'],
+      ] as const)
+        await db.schema.alterTable('workspace_inventory').addColumn(name, type).execute();
+      await db.schema
+        .createTable('workspace_inventory_read')
+        .addColumn('inventory_id', 'text', (c) => c.notNull())
+        .addColumn('number', 'integer', (c) => c.notNull())
+        .addColumn('text', 'text', (c) => c.notNull())
+        .addColumn('hosts', 'integer', (c) => c.notNull())
+        .addColumn('groups', 'integer', (c) => c.notNull())
+        .addColumn('version', 'integer', (c) => c.notNull())
+        .addColumn('first_at', 'text', (c) => c.notNull())
+        .addColumn('last_at', 'text', (c) => c.notNull())
+        .addPrimaryKeyConstraint('workspace_inventory_read_pk', ['inventory_id', 'number'])
+        .execute();
+      await db.schema.alterTable('run').addColumn('inventory_read', 'integer').execute();
+    },
+  },
   // AFS-424 (ADR-0043 stage 2): a workspace's own inventories, kept on the server. Each save is
   // a version, kept with who made it; an operation names one in place of a file of its project,
   // and a run keeps the one it ran with (its id, name and version).

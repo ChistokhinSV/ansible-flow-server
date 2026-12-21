@@ -1,5 +1,8 @@
 // AFS-424: a workspace's inventories, kept by the server: a list on the workspace's page, and one
 // inventory's page with its hosts and groups (the inventory editor), its YAML and its versions.
+// AFS-426: a dynamic one is an inventory plugin's configuration the server reads on a schedule: its
+// page says how its reads go, its hosts are the newest good answer (read-only), and its text is
+// the configuration.
 
 import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
 import { useState } from 'react';
@@ -26,6 +29,7 @@ import {
   Tabs,
   Time,
   useLoad,
+  useRefresh,
   WorkspaceName,
 } from './ui';
 
@@ -36,15 +40,32 @@ const enc = encodeURIComponent;
 export const workspaceInventoryApi = {
   list: (workspace: string) =>
     apiCall<WorkspaceInventory[]>('GET', `/workspaces/${enc(workspace)}/inventories`),
-  create: (workspace: string, body: { name: string; description?: string; text?: string }) =>
-    apiCall<WorkspaceInventory>('POST', `/workspaces/${enc(workspace)}/inventories`, body),
+  create: (
+    workspace: string,
+    body: { name: string; description?: string; text?: string; kind?: 'static' | 'dynamic' },
+  ) => apiCall<WorkspaceInventory>('POST', `/workspaces/${enc(workspace)}/inventories`, body),
   read: (id: string, host?: string) =>
     apiCall<InventoryRead & { mayChange: boolean }>(
       'GET',
       `/inventories/${enc(id)}${host ? `?host=${enc(host)}` : ''}`,
     ),
-  rename: (id: string, body: { name?: string; description?: string }) =>
-    apiCall<WorkspaceInventory>('PATCH', `/inventories/${enc(id)}`, body),
+  rename: (
+    id: string,
+    body: {
+      name?: string;
+      description?: string;
+      environment?: string | null;
+      credentials?: string[];
+      everyMinutes?: number;
+    },
+  ) => apiCall<WorkspaceInventory>('PATCH', `/inventories/${enc(id)}`, body),
+  /** AFS-426: a dynamic inventory read now. */
+  readNow: (id: string) =>
+    apiCall<{
+      inventory: WorkspaceInventory;
+      outcome?: { ok: boolean; error?: string; changed?: boolean };
+      reading?: boolean;
+    }>('POST', `/inventories/${enc(id)}/read`),
   preview: (id: string, body: { base: number; ops?: Op[]; text?: string }) =>
     apiCall<InventoryPlanned>('POST', `/inventories/${enc(id)}/changes`, {
       ...body,
@@ -68,6 +89,28 @@ export const inventoryAddress = (workspace: string, id: string) =>
 
 const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** AFS-426: how often a dynamic inventory may be read, in words. */
+const EVERY: [number, string][] = [
+  [15, 'Every 15 minutes'],
+  [30, 'Every 30 minutes'],
+  [60, 'Every hour'],
+  [240, 'Every 4 hours'],
+  [1440, 'Every day'],
+  [0, 'Only when asked'],
+];
+const everyWords = (m: number) =>
+  EVERY.find(([n]) => n === m)?.[1] ?? (m ? `Every ${m} minutes` : 'Only when asked');
+
+/** AFS-426: a dynamic inventory's state in a few words, for the list and the page. */
+function readWords(inv: WorkspaceInventory): string {
+  const d = inv.dynamic;
+  if (!d) return '';
+  if (d.reading) return 'being read now';
+  if (d.failedAt && !d.lastRead) return 'not read yet: its reads fail';
+  if (!d.lastRead) return 'not read yet';
+  return d.failedAt ? 'its newest read failed' : 'read';
+}
+
 /** The Inventories tab of a workspace's page. */
 export function WorkspaceInventories({
   workspace,
@@ -78,7 +121,11 @@ export function WorkspaceInventories({
 }) {
   const list = useLoad(() => workspaceInventoryApi.list(workspace), [workspace]);
   const [adding, setAdding] = useState(false);
-  const [input, setInput] = useState({ name: '', description: '' });
+  const [input, setInput] = useState({
+    name: '',
+    description: '',
+    kind: 'static' as 'static' | 'dynamic',
+  });
   return (
     <section className="panel" aria-labelledby="inventories">
       <div className="panel-head">
@@ -101,6 +148,7 @@ export function WorkspaceInventories({
           onSubmit={async () => {
             const made = await workspaceInventoryApi.create(workspace, {
               name: input.name.trim(),
+              kind: input.kind,
               ...(input.description.trim() ? { description: input.description.trim() } : {}),
             });
             navigate(inventoryAddress(workspace, made.id));
@@ -123,6 +171,27 @@ export function WorkspaceInventories({
             onChange={(e) => setInput({ ...input, description: e.target.value })}
             maxLength={500}
           />
+          <fieldset className="choice">
+            <legend>Hosts</legend>
+            <label>
+              <input
+                type="radio"
+                name="kind"
+                checked={input.kind === 'static'}
+                onChange={() => setInput({ ...input, kind: 'static' })}
+              />{' '}
+              Kept here: hosts, groups and variables you edit
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="kind"
+                checked={input.kind === 'dynamic'}
+                onChange={() => setInput({ ...input, kind: 'dynamic' })}
+              />{' '}
+              From an inventory plugin, such as NetBox's, read on a schedule
+            </label>
+          </fieldset>
         </Form>
       )}
       <Loading state={list} />
@@ -151,6 +220,17 @@ export function WorkspaceInventories({
                   </td>
                   <td>
                     {counted(i.hosts, 'host')}, {counted(i.groups, 'group')}
+                    {i.dynamic && (
+                      <div className={i.dynamic.failedAt ? 'warn-text' : 'muted'}>
+                        {readWords(i)}
+                        {i.dynamic.lastRead && !i.dynamic.reading && (
+                          <>
+                            {' '}
+                            <Time at={i.dynamic.lastRead.lastAt} />
+                          </>
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td>
                     {i.version} · <Time at={i.updatedAt} />
@@ -179,6 +259,8 @@ export function WorkspaceInventoryPage({
   part?: InventoryPart;
 }) {
   const view = useLoad(() => workspaceInventoryApi.read(id), [id]);
+  // AFS-426: a read going on is watched until it ends.
+  useRefresh(view.reload, view.data?.inventory.dynamic?.reading ? 3000 : undefined);
   // AFS-425: what a group or host may connect and become with.
   const credentials = useLoad(
     async () =>
@@ -231,7 +313,7 @@ export function WorkspaceInventoryPage({
       <PageHead
         title={inv.name}
         help="inventory.md#workspace-inventories"
-        lead={`${inv.description ? `${inv.description} · ` : ''}version ${inv.version}, ${counted(inv.hosts, 'host')}, ${counted(inv.groups, 'group')}`}
+        lead={`${inv.description ? `${inv.description} · ` : ''}${inv.dynamic ? 'from an inventory plugin, ' : ''}version ${inv.version}, ${counted(inv.hosts, 'host')}, ${counted(inv.groups, 'group')}`}
       >
         {data.mayChange && (
           <button type="button" className="danger" onClick={remove}>
@@ -256,17 +338,28 @@ export function WorkspaceInventoryPage({
           .
         </p>
       )}
+      {inv.dynamic && (
+        <Reading
+          workspace={workspace}
+          inventory={inv}
+          mayChange={data.mayChange}
+          onChanged={view.reload}
+        />
+      )}
       <Tabs
         label="Inventory"
         base={inventoryAddress(workspace, inv.id)}
         current={part}
         tabs={[
           { key: '', label: 'Hosts and groups' },
-          { key: 'yaml', label: 'YAML' },
+          { key: 'yaml', label: inv.dynamic ? 'Configuration' : 'YAML' },
           { key: 'versions', label: 'Versions', count: inv.version },
         ]}
       />
-      {part === '' && (
+      {part === '' && inv.dynamic && !inv.dynamic.lastRead && (
+        <p className="empty">No hosts yet: they come from its plugin once a read goes well.</p>
+      )}
+      {part === '' && (!inv.dynamic || inv.dynamic.lastRead) && (
         <InventoryEditor
           key={inv.id}
           keepAs={{ scope: `inventory:${inv.id}`, name: 'inventory.yml' }}
@@ -274,7 +367,8 @@ export function WorkspaceInventoryPage({
             model: data.model,
             ...(data.hostVarsLeftOut ? { hostVarsLeftOut: true } : {}),
             base: String(inv.version),
-            mayChange: data.mayChange,
+            // AFS-426: a dynamic one's hosts are what its plugin said: change them at the source.
+            mayChange: data.mayChange && !inv.dynamic,
             preview: async (ops, base) => {
               const p = await workspaceInventoryApi.preview(inv.id, {
                 base: Number(base ?? inv.version),
@@ -301,7 +395,7 @@ export function WorkspaceInventoryPage({
                 (h) => h.name === name,
               ),
             unsavedAt: inventoryAddress(workspace, inv.id),
-            credentials: credentials.data ?? [],
+            ...(inv.dynamic ? {} : { credentials: credentials.data ?? [] }),
           }}
         />
       )}
@@ -339,6 +433,7 @@ function YamlText({
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
   const changed = draft !== text;
+  const dynamic = !!inventory.dynamic;
   const run = async (save: boolean) => {
     setBusy(true);
     setProblem(undefined);
@@ -366,10 +461,13 @@ function YamlText({
   return (
     <section className="panel" aria-label="YAML">
       <p className="muted small">
+        {dynamic
+          ? 'The configuration of its inventory plugin, or a script starting with "#!". Put tokens in the credentials it reads with, not here. A saved change is read again at once.'
+          : ''}{' '}
         Values of secret-looking names and vaulted values show as a mark: leave those lines as they
         are and the value is kept.
       </p>
-      <Labelled label="inventory.yml" name="inventory-text">
+      <Labelled label={dynamic ? 'Configuration' : 'inventory.yml'} name="inventory-text">
         {(props) => (
           <textarea
             {...props}
@@ -428,7 +526,11 @@ function YamlText({
               ))}
             </ul>
           ) : (
-            <p>Ansible reads it; nothing it finds changes.</p>
+            <p>
+              {dynamic
+                ? 'It names a plugin; whether it answers shows when it is read.'
+                : 'Ansible reads it; nothing it finds changes.'}
+            </p>
           )}
         </div>
       )}
@@ -536,6 +638,177 @@ function Versions({
 }
 
 /**
+ * AFS-426: how a dynamic inventory is read: its newest answer and a failed read, Read now, and
+ * what it reads with (environment, credentials, how often).
+ */
+function Reading({
+  workspace,
+  inventory,
+  mayChange,
+  onChanged,
+}: {
+  workspace: string;
+  inventory: WorkspaceInventory;
+  mayChange: boolean;
+  onChanged(): void;
+}) {
+  const d = inventory.dynamic as NonNullable<WorkspaceInventory['dynamic']>;
+  const environments = useLoad(() => api.environments(workspace).catch(() => []), [workspace]);
+  const usable = useLoad(
+    async () =>
+      (await api.credentials(workspace).catch(() => [])).filter(
+        (c) => c.kind === 'env' || c.kind === 'netbox',
+      ),
+    [workspace],
+  );
+  const [problem, setProblem] = useState<string>();
+  const [said, setSaid] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const readNow = async () => {
+    setBusy(true);
+    setProblem(undefined);
+    setSaid(undefined);
+    try {
+      const r = await workspaceInventoryApi.readNow(inventory.id);
+      if (r.reading) setSaid('Still reading: this page says when it ends.');
+      else if (r.outcome?.ok)
+        setSaid(r.outcome.changed ? 'Read: its hosts changed.' : 'Read: nothing changed.');
+      onChanged();
+    } catch (e) {
+      setProblem(messageOf(e));
+    }
+    setBusy(false);
+  };
+  const change = async (body: Parameters<typeof workspaceInventoryApi.rename>[1]) => {
+    setProblem(undefined);
+    try {
+      await workspaceInventoryApi.rename(inventory.id, body);
+      setSaid('Saved: it is read again with this soon.');
+      onChanged();
+    } catch (e) {
+      setProblem(messageOf(e));
+    }
+  };
+  return (
+    <section className="panel" aria-label="Reading">
+      <p role="status" className="inv-read">
+        {d.reading ? (
+          <>
+            <span className="spinner" aria-hidden="true" /> Reading it now…
+          </>
+        ) : d.lastRead ? (
+          <>
+            Read <Time at={d.lastRead.lastAt} />
+            {d.lastRead.firstAt !== d.lastRead.lastAt && (
+              <span className="muted">
+                {' '}
+                (the same answer since <Time at={d.lastRead.firstAt} />)
+              </span>
+            )}
+            . Launches use this answer.
+          </>
+        ) : (
+          'Not read yet: launches with it are refused until a read goes well.'
+        )}{' '}
+        {d.nextReadAt && !d.reading && (
+          <span className="muted">
+            Next read <Time at={d.nextReadAt} />.
+          </span>
+        )}
+      </p>
+      {d.failedAt && (
+        <div className="notice error" role="alert">
+          <p>
+            The newest read failed <Time at={d.failedAt} />
+            {d.lastRead ? ': launches keep the answer above.' : '.'}
+          </p>
+          <pre className="mono inv-text">{d.readError}</pre>
+        </div>
+      )}
+      {mayChange && (
+        <>
+          <p className="actions">
+            <button type="button" disabled={busy || d.reading} onClick={() => void readNow()}>
+              {busy || d.reading ? 'Reading…' : 'Read now'}
+            </button>
+          </p>
+          <div className="inv-connects">
+            <Labelled label="Read in" name="environment">
+              {(props) => (
+                <select
+                  {...props}
+                  value={d.environment ?? ''}
+                  onChange={(e) => void change({ environment: e.target.value || null })}
+                >
+                  <option value="">The server's default image</option>
+                  {(environments.data ?? []).map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Labelled>
+            <Labelled label="How often" name="everyMinutes">
+              {(props) => (
+                <select
+                  {...props}
+                  value={String(d.everyMinutes)}
+                  onChange={(e) => void change({ everyMinutes: Number(e.target.value) })}
+                >
+                  {(EVERY.some(([n]) => n === d.everyMinutes)
+                    ? EVERY
+                    : [...EVERY, [d.everyMinutes, everyWords(d.everyMinutes)] as [number, string]]
+                  ).map(([n, words]) => (
+                    <option key={n} value={n}>
+                      {words}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Labelled>
+          </div>
+          <fieldset className="choice">
+            <legend>Reads with</legend>
+            {usable.data?.length === 0 && (
+              <p className="muted small">
+                No env or NetBox credential in this workspace: add one under Credentials.
+              </p>
+            )}
+            {(usable.data ?? []).map((c) => (
+              <label key={c.id}>
+                <input
+                  type="checkbox"
+                  checked={d.credentials.includes(c.id)}
+                  onChange={(e) =>
+                    void change({
+                      credentials: e.target.checked
+                        ? [...d.credentials, c.id]
+                        : d.credentials.filter((x) => x !== c.id),
+                    })
+                  }
+                />{' '}
+                {c.name} <span className="muted">({c.kind === 'env' ? 'env' : 'NetBox'})</span>
+              </label>
+            ))}
+          </fieldset>
+        </>
+      )}
+      {said && (
+        <p className="notice" role="status">
+          {said}
+        </p>
+      )}
+      {problem && (
+        <p className="notice error" role="alert">
+          {problem}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
  * What an operation, a launch or a run takes its hosts from: a workspace inventory (at a version),
  * a file of the repository, or what its ansible.cfg names.
  */
@@ -545,7 +818,7 @@ export function InventoryWords({
   none = 'what ansible.cfg names',
 }: {
   file?: string | undefined;
-  kept?: { name?: string | undefined; version?: number } | undefined;
+  kept?: { name?: string | undefined; version?: number; read?: number } | undefined;
   none?: string;
 }) {
   if (kept)
@@ -553,7 +826,8 @@ export function InventoryWords({
       <>
         {kept.name ?? 'a workspace inventory'}{' '}
         <span className="muted">
-          (workspace inventory{kept.version ? `, version ${kept.version}` : ''})
+          (workspace inventory{kept.version ? `, version ${kept.version}` : ''}
+          {kept.read ? `, read ${kept.read}` : ''})
         </span>
       </>
     );
