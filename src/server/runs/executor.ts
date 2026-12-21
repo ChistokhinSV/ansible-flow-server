@@ -14,7 +14,7 @@ import { engineFor } from '@ansible-flow/core/engine/engines';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { durationSeconds } from '@ansible-flow/core/flow/duration';
 import { validateFlow } from '@ansible-flow/core/flow/validate';
-import type { RunView } from '@ansible-flow/core/protocol';
+import type { RoleInfo, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { Environment } from '@ansible-flow/core/run/environment';
 import { REDACTED } from '@ansible-flow/core/run/redact';
@@ -456,6 +456,11 @@ export class Executor implements Stepper {
   /** AFS-396: the docs an image's catalog was built from. */
   catalogDocs(image: string): { name: string; version: string; path: string }[] | undefined {
     return this.catalogs.docs(image);
+  }
+
+  /** AFS-393: the roles of an image's collections (the server's default image without one). */
+  collectionRoles(image?: string): Promise<RoleInfo[]> {
+    return this.catalogs.collectionRoles(image ?? this.serverImage);
   }
 
   /** AFS-76: Rebuild in the designer: a catalog that failed is tried again. */

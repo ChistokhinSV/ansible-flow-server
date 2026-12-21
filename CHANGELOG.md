@@ -14,6 +14,8 @@ All notable changes to Ansible Flow Server.
 
 - The launch form says **What will happen** before anything runs: which devices (the first names, the whole list one press away, or that a dynamic inventory decides them when it runs), whether it connects to them, what it may change (in a check, the steps that change devices anyway, and the playbook and script steps whose changes cannot be known from the flow) and who must approve. The launch button says what it does, **Check 4 devices** or **Run on 4 devices**, and is off with the reason while a required input is empty or no device would run. The real-run question names the devices.
 
+- The role list when binding a step in the web editor has the roles of collections: those installed in the flow's execution environment and those kept in the repository under `collections/`, by full name with the collection's version and the role's parameters. It also lists the roles in the `roles/` folder beside the flow. Before, only the repository's top `roles/` folder was listed.
+
 - An approval's **Message** is shown as the run rendered it: its `{{ }}` values filled in, Markdown and HTML shown as for summaries, secret values masked. Emails, webhooks and the MCP tools give it as text. It needs flows made with designer 1.4.0-rc.9 or later; older ones show the message as written.
 
 - **Summary HTML** setting: set it to `trusted` and the summaries of approvals and ends keep styles and pictures, for flows that come from your own sources. `safe`, the default, works as before.
