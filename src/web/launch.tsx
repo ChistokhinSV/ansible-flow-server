@@ -39,6 +39,7 @@ import {
 import { ask } from './confirm';
 import { EnvironmentCheck, environmentAddress } from './environments';
 import { SameAsLine, useSameAs } from './firstCheck';
+import { launchHeld } from './heldDevices';
 import { Missing, MissingProject } from './help';
 import { noHostWhy } from './noHost';
 import { Link, navigate, useUnsaved } from './router';
@@ -1764,32 +1765,36 @@ export function LaunchConfigPage({
           : undefined;
       const points = mine?.points ?? [];
       const minutes = Number(stepWait);
-      const run = await api.launch(c.id, {
-        ...request(),
-        ...(stepped || debug
-          ? {
-              step: {
-                // AFS-205: before each step, or only at the pause points (when there are some).
-                // AFS-179: a debug run pauses at the pause points (before each step without any)
-                // unless Step by step says before each. AFS-264: or "Pause before the first step".
-                every: debug
-                  ? firstStep || (stepped && !atPoints) || points.length === 0
-                  : !(atPoints && points.length > 0),
-                points,
-                ...(stepWait.trim() && Number.isInteger(minutes) && minutes > 0
-                  ? { timeoutMinutes: minutes }
-                  : {}),
-                ...(debug
-                  ? {
-                      debug: true,
-                      pauseOnFailure: mine?.failures?.failed !== false,
-                      ...(mine?.failures ? { failures: mine.failures } : {}),
-                    }
-                  : {}),
-              },
-            }
-          : {}),
-      });
+      const run = await launchHeld(
+        c.id,
+        {
+          ...request(),
+          ...(stepped || debug
+            ? {
+                step: {
+                  // AFS-205: before each step, or only at the pause points (when there are some).
+                  // AFS-179: a debug run pauses at the pause points (before each step without any)
+                  // unless Step by step says before each. AFS-264: or "Pause before the first step".
+                  every: debug
+                    ? firstStep || (stepped && !atPoints) || points.length === 0
+                    : !(atPoints && points.length > 0),
+                  points,
+                  ...(stepWait.trim() && Number.isInteger(minutes) && minutes > 0
+                    ? { timeoutMinutes: minutes }
+                    : {}),
+                  ...(debug
+                    ? {
+                        debug: true,
+                        pauseOnFailure: mine?.failures?.failed !== false,
+                        ...(mine?.failures ? { failures: mine.failures } : {}),
+                      }
+                    : {}),
+                },
+              }
+            : {}),
+        },
+        api.launch,
+      );
       release();
       navigate(`/runs/${run.id}`);
     } catch (e) {
@@ -2614,6 +2619,7 @@ function ConfigForm({
           limit: existing.limit ?? '',
           credentials: existing.credentials,
           requireScenarios: !!existing.requireScenarios,
+          controllerPlays: !!existing.controllerPlays,
         }
       : {
           name: '',
@@ -2771,6 +2777,7 @@ function ConfigForm({
       targets: inputsOf(targets),
       lastResort: noResort ? 'none' : null,
       ...(input.requireScenarios !== undefined ? { requireScenarios: input.requireScenarios } : {}),
+      ...(input.controllerPlays !== undefined ? { controllerPlays: input.controllerPlays } : {}),
     };
     try {
       const done = existing
@@ -2916,6 +2923,17 @@ function ConfigForm({
           </label>
         ))}
       </fieldset>
+      {/* AFS-422: a wrapped playbook's plays and tasks on the controller (localhost) run only
+          when the operation allows them; never counted as a device. */}
+      <label className="choice" data-controller-plays>
+        <input
+          type="checkbox"
+          checked={!!input.controllerPlays}
+          onChange={(e) => set('controllerPlays', e.target.checked)}
+        />
+        Its playbooks may work on the controller (plays on localhost and tasks delegated to it run;
+        otherwise such a launch is refused)
+      </label>
       {/* AFS-45 (ADR-0041 section 5): real runs refused unless the flow's scenarios passed in
           Ansible at the commit that would run; check runs are never held back. */}
       <label className="choice" data-require-scenarios>

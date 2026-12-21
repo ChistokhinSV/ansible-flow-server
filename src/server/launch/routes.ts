@@ -49,6 +49,7 @@ import {
   type LaunchRequest,
   type PrepareDeps,
   prepareLaunch,
+  refusedError,
   refusedStatus,
   withoutSecrets,
 } from './prepare';
@@ -120,6 +121,8 @@ const CONFIG = {
   lastResort: { anyOf: [{ type: 'string', enum: ['none'] }, { type: 'null' }] },
   // AFS-45: real runs need passing scenarios (on create, absent: the workspace's default).
   requireScenarios: { type: 'boolean' },
+  // AFS-422: its wrapped playbooks may run plays on the controller (localhost).
+  controllerPlays: { type: 'boolean' },
 };
 const REQUEST = {
   type: 'object',
@@ -134,6 +137,8 @@ const REQUEST = {
     environment: text(64, 1),
     inventory: text(500, 1),
     limit: text(500),
+    // AFS-422: the devices a person confirmed for a flow that wraps a playbook.
+    devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
     // AFS-177: run step by step: {every: true} pauses before each step, points at those steps.
     step: STEP_SCHEMA,
     inputs: {
@@ -644,7 +649,7 @@ export function registerLaunch(
       const prepared = await prepareLaunch(deps, config, asked);
       if (!prepared.ok)
         return reply.code(refusedStatus(prepared)).send({
-          error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
+          error: refusedError(prepared),
           message: prepared.problems[0]?.message ?? 'The launch is not ready',
           problems: prepared.problems,
           ...(prepared.form ? { form: prepared.form } : {}),
@@ -835,7 +840,7 @@ export function registerLaunch(
       const prepared = await prepareLaunch(deps, config, asked);
       if (!prepared.ok)
         return reply.code(refusedStatus(prepared)).send({
-          error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
+          error: refusedError(prepared),
           message: prepared.problems[0]?.message ?? 'The launch is not ready',
           problems: prepared.problems,
           ...(prepared.form ? { form: prepared.form } : {}),

@@ -88,6 +88,11 @@ export interface LaunchConfig {
    * flow passed in Ansible; a flow with no scenarios file does not pass.
    */
   requireScenarios?: true;
+  /**
+   * AFS-422: its wrapped playbooks may run plays on the controller (localhost); without it a
+   * launch whose playbook has such a play is refused.
+   */
+  controllerPlays?: true;
   createdAt: string;
   updatedAt: string;
   /**
@@ -142,6 +147,8 @@ export interface LaunchConfigInput {
   lastResort?: 'none' | null;
   /** AFS-45: real runs need passing scenarios; absent on create: the workspace's default. */
   requireScenarios?: boolean;
+  /** AFS-422: its wrapped playbooks may run plays on the controller. */
+  controllerPlays?: boolean;
 }
 
 type Db = Kysely<Schema>;
@@ -268,6 +275,7 @@ export class LaunchConfigs {
         : {}),
       ...(row.last_resort === 'none' ? { lastResort: 'none' as const } : {}),
       ...(row.require_scenarios === 1 ? { requireScenarios: true as const } : {}),
+      ...(row.controller_plays === 1 ? { controllerPlays: true as const } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -492,6 +500,7 @@ export class LaunchConfigs {
       targets_json: targets ? JSON.stringify(targets) : null,
       last_resort: input.lastResort === 'none' ? 'none' : null,
       require_scenarios: input.requireScenarios ? 1 : 0,
+      controller_plays: input.controllerPlays ? 1 : 0,
       credentials,
     };
   }
@@ -627,6 +636,7 @@ export class LaunchConfigs {
           : current.targets?.map(({ workerName: _name, ...t }) => t),
       lastResort: change.lastResort !== undefined ? change.lastResort : current.lastResort,
       requireScenarios: change.requireScenarios ?? !!current.requireScenarios,
+      controllerPlays: change.controllerPlays ?? !!current.controllerPlays,
     };
     const { credentials, ...columns } = await this.checked(
       project,

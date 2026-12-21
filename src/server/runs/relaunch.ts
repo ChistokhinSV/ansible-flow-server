@@ -19,6 +19,7 @@ import { getDevBundle } from '../launch/dev';
 import {
   type PrepareDeps,
   prepareLaunch,
+  refusedError,
   refusedStatus,
   type StepAsked,
   withoutSecrets,
@@ -410,7 +411,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     if (!prepared.ok)
       return {
         status: refusedStatus(prepared),
-        error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
+        error: refusedError(prepared),
         message: prepared.problems[0]?.message ?? 'The run cannot run again',
       };
     const launch = prepared.launch;

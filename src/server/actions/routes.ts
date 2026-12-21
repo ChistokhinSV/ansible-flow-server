@@ -31,7 +31,13 @@ import { FailureLimiter } from '../auth/limiter';
 import { preferencesOf } from '../auth/preferences';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
-import { type PrepareDeps, prepareLaunch, refusedStatus, withoutSecrets } from '../launch/prepare';
+import {
+  type PrepareDeps,
+  prepareLaunch,
+  refusedError,
+  refusedStatus,
+  withoutSecrets,
+} from '../launch/prepare';
 import { getProject, getWorkspace } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
@@ -652,6 +658,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       reply?: string;
       link?: boolean;
       again?: boolean;
+      devices?: string[];
     };
 
     /** JSON with its keys sorted: two inputs that say the same compare the same. */
@@ -723,6 +730,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
               link: { type: 'boolean' },
               // AFS-207: run again although the same values ran a moment ago.
               again: { type: 'boolean' },
+              // AFS-422: the devices the person confirmed (a flow that wraps a playbook).
+              devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
             },
           },
         },
@@ -780,13 +789,16 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             field: 'reply',
             message: `reply is a ${SYSTEM_NAME[system]} ${system === 'netbox' ? 'object (dcim.device:1)' : 'event (event:2048)'}`,
           });
+        // AFS-422: a signed link has nobody to confirm the devices: a partial pick is refused.
+        const devices = signed ? undefined : request.body?.devices;
         const prepared = await prepareLaunch(deps, settled, {
           mode: action.mode,
           inputs: filled.texts,
+          ...(devices ? { devices } : {}),
         });
         if (!prepared.ok)
           return reply.code(refusedStatus(prepared)).send({
-            error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
+            error: refusedError(prepared),
             message: prepared.problems[0]?.message ?? 'It cannot run now',
             problems: prepared.problems.map((p) => ({
               ...p,

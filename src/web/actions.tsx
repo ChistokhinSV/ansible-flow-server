@@ -24,6 +24,7 @@ import {
   type LaunchRequest,
 } from './api';
 import { ask } from './confirm';
+import { launchHeld } from './heldDevices';
 import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
 import { holdUnsaved, Link, navigate, useSearch } from './router';
@@ -850,14 +851,19 @@ export async function startAction(
   values: Record<string, string>,
   from?: { link: true; reply?: string | undefined },
 ): Promise<string> {
+  // AFS-422: a pick that only partly survives is confirmed first, then run with those devices.
+  const run = (again?: boolean) =>
+    launchHeld(id, {} as { devices?: string[] }, (_id, body) =>
+      api.runAction(id, values, from, again, body.devices),
+    );
   try {
-    return progressAddress((await api.runAction(id, values, from)).id);
+    return progressAddress((await run()).id);
   } catch (e) {
     const twin = e instanceof ApiError && e.code === 'duplicate' ? e.details.run : undefined;
     if (!twin) throw e;
     if (!(await ask(`${messageOf(e)}. Run it again?`, { yes: 'Run again', no: 'Open that run' })))
       return progressAddress(twin.id);
-    return progressAddress((await api.runAction(id, values, from, true)).id);
+    return progressAddress((await run(true)).id);
   }
 }
 

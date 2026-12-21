@@ -57,6 +57,13 @@ const rejectedWay = (doc: Parameters<typeof rejectedPath>[0], gate: string) => {
 
 import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
+import {
+  failUnserved,
+  generatedPlayNames,
+  NOTHING_RAN,
+  playbookSteps,
+  servedDevices,
+} from '../launch/wrapped';
 import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import type { Git } from '../projects/git';
@@ -991,6 +998,8 @@ export class Executor implements Stepper {
     };
     /** The flow's steps, once it is read: a stopped or failed run names its step. */
     let steps: Parameters<typeof titleOf>[0] = [];
+    /** AFS-422: the run's events, read when it ends, to say which devices a wrapped playbook served. */
+    let eventsAtEnd: (() => Promise<string[]>) | undefined;
     const line = (text: string) => {
       const said = hide(stripAnsi(text), hidden).trim();
       const target = skippedTarget(said);
@@ -1353,7 +1362,8 @@ export class Executor implements Stepper {
           },
         );
       /** How a run that has ended is recorded, from the view of how it went. */
-      const ended = async (view: RunView, whole = false, decided?: string) => {
+      const ended = async (seen: RunView, whole = false, decided?: string) => {
+        let view = seen;
         // AFS-196: a run that reached no host names the targets the inventory does not have.
         await addMissing();
         // AFS-185: Ansible ended by itself, with every host where the flow sent it, before the
@@ -1401,6 +1411,56 @@ export class Executor implements Stepper {
         // AFS-132: a run that reached no host did nothing: not a success.
         if (view.state === 'done' && view.rc === 0 && !view.error && whole && noHostRan(view))
           return await finish('failed', noHostWhy({ ...r, skipped: [...skipped] }), view);
+        // AFS-422: a device counts as done only when a task of the wrapped playbook ran for it.
+        const wrappedSteps = playbookSteps(doc);
+        const devices = (job.limitHosts ?? []).filter(
+          (h) => !['localhost', '127.0.0.1', '::1'].includes(h),
+        );
+        if (
+          view.state === 'done' &&
+          view.summary &&
+          wrappedSteps.length &&
+          devices.length &&
+          eventsAtEnd
+        ) {
+          const summary = view.summary;
+          const { served, added } = servedDevices(
+            await eventsAtEnd(),
+            generatedPlayNames(code.files),
+          );
+          if (added.length)
+            return await finish(
+              'failed',
+              `The playbook added ${added.slice(0, 3).join(', ')} while it ran: a run held to the picked devices does not take hosts added then`,
+              view,
+            );
+          const failedAlready = new Set([
+            ...Object.keys(summary.outcome),
+            ...summary.failures.map((f) => f.host),
+            ...summary.unreachable,
+          ]);
+          const nothing = devices.filter((h) => !served.has(h) && !failedAlready.has(h));
+          if (nothing.length) {
+            // Each at the playbook step it reached, else the first one.
+            const stepOf = (h: string) =>
+              wrappedSteps.find((s) =>
+                Object.values(summary.nodes[s.id] ?? {}).some((list) => list.includes(h)),
+              ) ?? (wrappedSteps[0] as (typeof wrappedSteps)[number]);
+            let marked = summary;
+            for (const step of wrappedSteps) {
+              const here = nothing.filter((h) => stepOf(h) === step);
+              if (here.length) marked = failUnserved(marked, here, doc, step.id, step.title);
+            }
+            view = { ...view, summary: marked };
+            line(`${NOTHING_RAN}: ${nothing.join(', ')}`);
+            if (view.rc === 0 && !view.error)
+              return await finish(
+                'failed',
+                `${NOTHING_RAN}: ${nothing.slice(0, 3).join(', ')}${nothing.length > 3 ? ` and ${nothing.length - 3} more` : ''} (the playbook has no task for ${nothing.length === 1 ? 'it' : 'them'})`,
+                view,
+              );
+          }
+        }
         // AFS-208: Ansible can end with 0 although a host failed (an include error a rescue routed
         // to an open port keeps the host out of the outcome play): the hosts say how it went.
         if (view.state === 'done' && view.rc === 0 && !view.error && hostsFailed(view))
@@ -1452,6 +1512,9 @@ export class Executor implements Stepper {
           return;
         }
         link.state();
+        eventsAtEnd = async () => [
+          await readFile(join(folder(runId), 'events.jsonl'), 'utf8').catch(() => ''),
+        ];
         return await ended(await runOnce(runId, playbook, inputs, (v) => v), true);
       }
 
@@ -1495,6 +1558,7 @@ export class Executor implements Stepper {
       const earlierEvents = await link.earlierEvents();
       const mine: string[] = [];
       const allEvents = async () => [...earlierEvents, ...(await eventsOf(mine))];
+      eventsAtEnd = allEvents;
       while (segment) {
         const current = segment;
         const runId = runName(r, current.name);

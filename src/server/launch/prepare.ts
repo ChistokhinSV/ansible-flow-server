@@ -19,10 +19,18 @@ import type { FlowError } from '../flowErrors';
 import { type Git, GitError, refProblem } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
+import { VarIndexes } from '../projects/vars';
 import type { RunQueue } from '../runs/queue';
 import type { ScenarioChecks } from '../scenarios/checks';
 import { flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
+import {
+  type DroppedDevice,
+  playbookSteps,
+  readPlaybook,
+  sameDevices,
+  wrappedDevices,
+} from './wrapped';
 
 /** What a launch may say beyond its configuration. */
 export interface LaunchRequest {
@@ -42,6 +50,12 @@ export interface LaunchRequest {
    */
   environment?: string;
   inventory?: string;
+  /**
+   * AFS-422: a flow that wraps a playbook: the devices the person confirmed, when the pick only
+   * partly survives the inventory and the limit. It must be exactly the devices the launch works
+   * out now; a schedule or a link never gives it, so such a launch is refused.
+   */
+  devices?: string[];
 }
 
 export interface Problem {
@@ -77,6 +91,12 @@ export interface PreparedLaunch {
   dev?: string;
   /** AFS-177: run step by step (launch pages, API, MCP; never a schedule or an action). */
   step?: StepAsked;
+  /**
+   * AFS-422: a flow that wraps a playbook: the devices it runs on, and what its limit file holds
+   * (the devices, and localhost when the operation lets the playbook work on the controller).
+   */
+  devices?: string[];
+  limitHosts?: string[];
 }
 
 /** AFS-177: what a launch asks for: `{every: true}` pauses before each step, `points` at those. */
@@ -154,6 +174,11 @@ export interface LaunchForm {
    * may differ from the start values. Only on the form route's answer.
    */
   launchForm?: { fields: ActionField[]; limited: boolean };
+  /**
+   * AFS-422: a flow that wraps a playbook: the devices it runs on, and the picked names that do
+   * not run, with why (a person confirms those devices before it runs).
+   */
+  devices?: { run: string[]; dropped: DroppedDevice[] };
 }
 
 export type Prepared =
@@ -168,10 +193,16 @@ export type Prepared =
        * launch's own (422).
        */
       status?: 409;
+      /** AFS-422: the pick only partly survives: the devices are confirmed first. */
+      error?: 'confirm_devices';
     };
 
 /** The answer's status for a launch that cannot go: 409 for scenarios, else 422. */
 export const refusedStatus = (p: { status?: 409 }): 409 | 422 => p.status ?? 422;
+
+/** The error word of a launch that cannot go. */
+export const refusedError = (p: { status?: 409; error?: string }): string =>
+  p.error ?? (p.status ? 'scenarios_not_passed' : 'not_ready');
 
 export interface PrepareDeps {
   db: Kysely<Schema>;
@@ -187,7 +218,12 @@ export interface PrepareDeps {
    * unless the flow's scenarios at the commit passed in Ansible (ADR-0041 §5).
    */
   scenarios?: Pick<ScenarioChecks, 'refusal'>;
+  /** AFS-422: the inventory's names (a flow that wraps a playbook); else read here. */
+  vars?: VarIndexes;
 }
+
+/** AFS-422: the inventory reader of callers that bring none, one per repository store. */
+const ownVars = new WeakMap<Git, VarIndexes>();
 
 /** How far `stepsOf` lists: enough to see what a run does, short enough to read beside a form. */
 export const STEPS_SHOWN = 12;
@@ -396,6 +432,58 @@ export async function prepareLaunch(
       status: 409,
     };
 
+  // AFS-422: a wrapped playbook names its own hosts: the run is held to the picked devices.
+  const targets = targetsOf(flow.doc, read.inputs);
+  let wrapped: { devices: string[]; limitHosts: string[] } | undefined;
+  const playbooks = playbookSteps(flow.doc);
+  if (playbooks.length) {
+    const readText = async (path: string) =>
+      (await deps.git.read(project.id, commit, path).catch(() => undefined))?.toString('utf8');
+    const readings = await Promise.all(
+      [...new Set(playbooks.map((n) => n.impl?.ref ?? ''))].map((ref) =>
+        readPlaybook(readText, ref),
+      ),
+    );
+    let vars = deps.vars ?? ownVars.get(deps.git);
+    if (!vars) {
+      vars = new VarIndexes(deps.git);
+      ownVars.set(deps.git, vars);
+    }
+    const names = await vars
+      .index(project.id, commit, { inventory: inventory ?? '' })
+      .catch(() => undefined);
+    const held = wrappedDevices({
+      pick: targets,
+      ...(limit ? { limit } : {}),
+      ...(names ? { inventory: names } : {}),
+      ...(inventory ? { inventoryName: inventory } : {}),
+      readings,
+      controllerPlays: !!config.controllerPlays,
+    });
+    if (!held.ok)
+      return {
+        ok: false,
+        problems: [{ message: held.message, ...(held.field ? { field: held.field } : {}) }],
+        form,
+      };
+    form.devices = { run: held.devices, dropped: held.dropped };
+    if (held.dropped.length && !(request.devices && sameDevices(request.devices, held.devices))) {
+      const not = held.dropped.map((d) => `${d.name} (${d.why})`).join(', ');
+      return {
+        ok: false,
+        problems: [
+          {
+            field: 'devices',
+            message: `Confirm the devices: it runs on ${held.devices.join(', ')}; not on ${not}`,
+          },
+        ],
+        form,
+        error: 'confirm_devices',
+      };
+    }
+    wrapped = { devices: held.devices, limitHosts: held.limit };
+  }
+
   return {
     ok: true,
     form,
@@ -410,8 +498,9 @@ export async function prepareLaunch(
       ...(eeImage ? { eeImage } : {}),
       ...(limit ? { limit } : {}),
       inputs: read.inputs,
-      targets: targetsOf(flow.doc, read.inputs),
+      targets,
       credentials: config.credentials,
+      ...(wrapped ?? {}),
     },
   };
 }

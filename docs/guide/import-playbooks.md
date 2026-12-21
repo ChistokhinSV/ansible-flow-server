@@ -77,8 +77,34 @@ and for a script two more things:
 
 **Make the operation** commits a flow of one step that runs the file
 (`flows/<key>/<key>.flow.yaml`, one commit, you its author), makes the operation and opens it. No
-run starts: a check run is one press on the operation's page. Which devices a wrapped playbook's
-plays reach is the playbook's own `hosts:` for now.
+run starts: a check run is one press on the operation's page.
+
+### A wrapped playbook runs on the devices you pick, and on no other
+
+A playbook names its own hosts (`hosts: firewalls`), so a flow that runs one is held to the
+devices picked at launch. Every launch, including one through the API, a schedule or a published
+operation, and after the branch moved, works this out again:
+
+- **The devices** are the pick within the operation's limit, read from the launch's inventory.
+  The run's limit is exactly those devices: the playbook's own group never widens it, and a play
+  of the playbook on other hosts skips them. None left: the launch is refused.
+- **A pick that only partly survives** (a name the inventory does not have, a device outside the
+  limit) is named, and you confirm: "Run on 1 device: fw-01? Not on fw-07 (not in hosts.yml)."
+  Through the API, send `devices` with exactly the devices that remain. A schedule or a signed link
+  has nobody to confirm, so it is refused.
+- **The controller is a separate permission.** A play on `localhost`, a task delegated to it or a
+  `local_action` runs only when the operation's **Its playbooks may work on the controller** is on;
+  otherwise the launch is refused and names the file and line. Work on the controller is never
+  counted as a device. With it on and `localhost` in the inventory, a play on `all` (or any pattern
+  that could match `localhost`) is refused: name the devices in that play.
+- **Refused before it runs:** a task delegated to another host, `add_host`, `refresh_inventory`, and
+  anything the server cannot read now: an include or role named only when it runs, or a role the
+  repository does not have (a collection's role).
+- **A device counts as done only when a task of the playbook's own plays ran for it.** A picked
+  device that received none reads **Nothing ran for this device**, is shown failed at the playbook
+  step, and the run does not end well.
+- With a dynamic inventory (its hosts known only when it runs), pick the devices by name, not by
+  group or pattern.
 
 **The first operation of a flow** (its **Add an operation**) starts as the
 project's newest one, and says so: "Same as Site (check): inventory, credentials, image". **Start

@@ -358,6 +358,8 @@ export interface LaunchConfigTable {
   last_resort: string | null;
   /** AFS-45: 1: a real run needs the commit's scenarios passed in Ansible. */
   require_scenarios: Generated<Flag>;
+  /** AFS-422: 1: its wrapped playbooks may run plays on the controller (localhost). */
+  controller_plays: Generated<Flag>;
   created_at: IsoTime;
   updated_at: IsoTime;
   /**
