@@ -470,6 +470,36 @@ export class Git {
     } as NodeJS.ProcessEnv;
   }
 
+  /**
+   * AFS-404: a three-way merge of one text file (`git merge-file`): `ours` and `theirs` both
+   * changed `base`. Clean: the merged text; otherwise undefined (the texts clash).
+   */
+  async mergeText(base: string, ours: string, theirs: string): Promise<string | undefined> {
+    const dir = await mkdtemp(join(tmpdir(), 'afs-merge-'));
+    try {
+      const paths = ['ours', 'base', 'theirs'].map((n) => join(dir, n));
+      await Promise.all(
+        [ours, base, theirs].map((text, i) => writeFile(paths[i] as string, text, 'utf8')),
+      );
+      return await new Promise((resolve, reject) => {
+        execFile(
+          'git',
+          ['merge-file', '-p', ...paths],
+          { timeout: 30_000, encoding: 'utf8', windowsHide: true, env: this.env() },
+          (error, stdout) => {
+            if (!error) return resolve(stdout);
+            // A positive exit code counts the clashes; anything else is git failing.
+            const code = (error as { code?: unknown }).code;
+            if (typeof code === 'number' && code > 0) return resolve(undefined);
+            reject(new GitError('The files could not be merged'));
+          },
+        );
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
   private run(
     args: string[],
     options: { cwd?: string; timeoutMs: number; maxBytes?: number; env?: Record<string, string> },

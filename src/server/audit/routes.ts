@@ -253,11 +253,13 @@ export const READS = new Set([
   'POST /git/:workspace/:repo/git-upload-pack',
   // AFS-76: edits of a draft are kept with the draft (who, before, after); its save is audited.
   'POST /api/v1/projects/:id/drafts',
+  'POST /api/v1/projects/:id/role-drafts',
   'POST /api/v1/drafts/:id/commands',
   'POST /api/v1/drafts/:id/undo',
   'POST /api/v1/drafts/:id/redo',
   'POST /api/v1/drafts/:id/tidy',
   'POST /api/v1/drafts/:id/expand-role',
+  'POST /api/v1/drafts/:id/open-role',
   'POST /api/v1/drafts/:id/here',
   'POST /api/v1/drafts/:id/flushed',
   // AFS-186: leaving drops only a draft that changes nothing (no edit is lost).

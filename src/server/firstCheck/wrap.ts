@@ -19,7 +19,9 @@ export type WrapRuns = (typeof WRAP_RUNS)[number];
 
 export type Wrapped =
   | { playbook: string }
-  | { script: string; fields: readonly ScriptField[]; runs: WrapRuns };
+  | { script: string; fields: readonly ScriptField[]; runs: WrapRuns }
+  /** AFS-404: a role (its name), for a check run of a role draft. */
+  | { role: string };
 
 /** "Run site.yml", "Run check_bgp.py". */
 export const stepTitle = (path: string) => `Run ${path.split('/').pop() ?? path}`;
@@ -30,7 +32,17 @@ export async function wrappedFlowText(what: Wrapped, name: string, key: string):
   const ops: Op[] = [
     { op: 'add_node', type: 'end', key: 'failed', title: 'Failed', outcome: 'failed' },
   ];
-  if ('playbook' in what) {
+  if ('role' in what) {
+    ops.push({
+      op: 'add_node',
+      type: 'task',
+      key: 'run',
+      title: `Run role ${what.role}`,
+      after: 'start.ok_hosts',
+      failed_to: 'failed',
+      impl: { kind: 'role', ref: what.role },
+    });
+  } else if ('playbook' in what) {
     ops.push({
       op: 'add_node',
       type: 'task',

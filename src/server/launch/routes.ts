@@ -478,7 +478,11 @@ export function registerLaunch(
   );
 
   /** The form of a launch: reads only, and does not ask the source (a page opens fast). */
-  app.get<WithId & { Querystring: { mode?: 'check' | 'real'; ref?: string; commit?: string } }>(
+  app.get<
+    WithId & {
+      Querystring: { mode?: 'check' | 'real'; ref?: string; commit?: string; dev?: string };
+    }
+  >(
     '/api/v1/operations/:id/form',
     {
       schema: {
@@ -486,15 +490,32 @@ export function registerLaunch(
         querystring: {
           type: 'object',
           additionalProperties: false,
-          properties: { mode: CONFIG.mode, ref: text(200, 1), commit: text(40, 7) },
+          properties: {
+            mode: CONFIG.mode,
+            ref: text(200, 1),
+            commit: text(40, 7),
+            // AFS-404: a draft kept for a check run: its commit, and its own flow when it has one.
+            dev: text(80, 1),
+          },
         },
       },
     },
     async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
-      const config = await configs.get(request.params.id);
-      if (!config) return reply.code(404).send(NONE);
-      const prepared = await prepareLaunch(deps, config, request.query, false);
+      const found = await configs.get(request.params.id);
+      if (!found) return reply.code(404).send(NONE);
+      const { dev, ref: _ref, commit: _commit, ...rest } = request.query;
+      let asked: LaunchRequest = request.query;
+      if (dev) {
+        const d = await devRequest(found.project, { ...rest, dev });
+        if ('status' in d) {
+          const { status, ...refusal } = d;
+          return reply.code(status).send(refusal);
+        }
+        asked = d;
+      }
+      const config = asked.flowFile ? { ...found, flowFile: asked.flowFile } : found;
+      const prepared = await prepareLaunch(deps, config, asked, false);
       // A form with empty required inputs is still a form: only what leaves no form is refused.
       if (prepared.form) {
         // AFS-183: where each input goes and what it wins over; the repository's part only for
@@ -599,8 +620,9 @@ export function registerLaunch(
           "Only a dev run names an environment or an inventory: other runs take the operation's",
         field: asked.environment ? 'environment' : 'inventory',
       };
-    if (!asked.dev) return asked;
-    const bundle = await getDevBundle(deps.db, asked.dev);
+    const { flowFile: _never, ...plain } = asked;
+    if (!plain.dev) return plain;
+    const bundle = await getDevBundle(deps.db, plain.dev);
     if (!bundle || bundle.project !== projectId)
       return {
         status: 404,
@@ -608,14 +630,14 @@ export function registerLaunch(
         message: 'No such dev bundle for this project: it may have expired; send the work again',
         field: 'dev',
       };
-    if (asked.ref || asked.commit)
+    if (plain.ref || plain.commit)
       return {
         status: 400,
         error: 'invalid',
         message: 'A dev run runs its bundle: name no branch or commit',
         field: 'dev',
       };
-    if (asked.mode === 'real')
+    if (plain.mode === 'real')
       return {
         status: 422,
         error: 'not_ready',
@@ -623,8 +645,13 @@ export function registerLaunch(
           "A dev run is a check run: a real run takes a commit of the project's branch (push it first)",
         field: 'mode',
       };
-    const { dev: _dev, ...rest } = asked;
-    return { ...rest, commit: bundle.commit, mode: 'check' };
+    const { dev: _dev, ...rest } = plain;
+    return {
+      ...rest,
+      commit: bundle.commit,
+      mode: 'check',
+      ...(bundle.flowFile ? { flowFile: bundle.flowFile } : {}),
+    };
   };
 
   /**
@@ -702,7 +729,9 @@ export function registerLaunch(
         // Not a look at the source: the dialog asks often, and the run looks before it starts.
         const prepared = await prepareLaunch(deps, config, asked, false);
         const form = prepared.form;
-        const flow = form && (await flowAt(deps.git, config.project, form.commit, config.flowFile));
+        const flow =
+          form &&
+          (await flowAt(deps.git, config.project, form.commit, asked.flowFile ?? config.flowFile));
         if (!form || !flow || 'problem' in flow) {
           const problems = prepared.ok ? [] : prepared.problems;
           return reply.code(422).send({

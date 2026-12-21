@@ -199,7 +199,8 @@ describe("a flow's draft checked before it is saved (AFS-403)", () => {
     const KEPT = 'b7d1c2a4e5f60718293a4b5c6d7e8f9012345678';
     routes = {
       ...common(dana),
-      [`GET /operations/c1/form?mode=check&commit=${KEPT}`]: () => ({
+      // AFS-404: the form names the kept draft too (a role's draft runs a flow of its own).
+      [`GET /operations/c1/form?mode=check&commit=${KEPT}&dev=b1`]: () => ({
         body: { ...form, commit: KEPT },
       }),
       'POST /operations/c1/launch': () => ({

@@ -4,12 +4,14 @@
 //   POST /api/v1/drafts/:id/start-from           {sample} | {playbook} | {awx: {credential, kind, id}}
 // AFS-390: a role step made the subflow of the role's tasks (the canvas's Expand into Subflow).
 //   POST /api/v1/drafts/:id/expand-role          {node}
+// AFS-404: a role step's role folder, to edit the role as a flow (the canvas's Edit Role as Flow).
+//   POST /api/v1/drafts/:id/open-role            {node}
 
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { createIdFactory } from '@ansible-flow/core/flow/ids';
 import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
-import { expandRoleSource } from '@ansible-flow/core/import/expandRole';
+import { expandRoleSource, roleFolder } from '@ansible-flow/core/import/expandRole';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Kysely } from 'kysely';
 import { signedIn } from '../auth/guards';
@@ -273,6 +275,48 @@ export function registerStartFrom(
           },
         );
         return { revision: done.revision, notes: read.notes.slice(0, 40) };
+      } catch (e) {
+        return fail(reply, e);
+      }
+    },
+  );
+
+  // AFS-404: Edit Role as Flow on a role step of a draft: the role's folder in the repository,
+  // for the page to open the role's own draft (a role of a collection is not the project's).
+  app.post<{ Params: { id: string }; Body: { node: string } }>(
+    '/api/v1/drafts/:id/open-role',
+    {
+      schema: {
+        ...ID,
+        body: {
+          type: 'object',
+          required: ['node'],
+          additionalProperties: false,
+          properties: { node: { type: 'string', minLength: 1, maxLength: 64 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!signedIn(request, reply)) return reply;
+      try {
+        const { draft, project } = await placeOf(request.params.id);
+        const current = await drafts.text(draft.id);
+        const doc = current ? (parseFlow(current.text).doc as FlowDocument | undefined) : undefined;
+        const node = doc ? modelOf(doc).nodes.get(request.body.node)?.node : undefined;
+        if (!node) throw new DraftError('not_found', 'That step is no longer in the flow');
+        const impl = node.expanded_from?.step.impl ?? node.impl;
+        if (impl?.kind !== 'role' || !impl.ref)
+          throw new DraftError('refused', 'Only a step that runs a role opens as a role');
+        const found = await roleFolder(
+          repositoryIO(git, project.id, project.commit ?? draft.baseCommit),
+          impl.ref,
+        );
+        if (!found)
+          throw new DraftError(
+            'refused',
+            `The role ${impl.ref} is not in this repository (a collection's role is edited where it is made)`,
+          );
+        return { path: found.dir };
       } catch (e) {
         return fail(reply, e);
       }

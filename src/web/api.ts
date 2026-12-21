@@ -614,6 +614,9 @@ export const api = {
   /** AFS-76: the flow's draft, started from the project's commit when there is none. */
   openDraft: (id: string, path: string) =>
     call<Draft>('POST', `/projects/${id}/drafts?path=${encodeURIComponent(path)}`),
+  /** AFS-404: a role (its folder, roles/<name>) as a flow: the role's draft. */
+  openRoleDraft: (id: string, path: string) =>
+    call<Draft>('POST', `/projects/${id}/role-drafts?path=${encodeURIComponent(path)}`),
   /**
    * AFS-149: `choices` keeps a side per clashing place; `answerConflicts` has clashes answered
    * (`conflicts`, nothing saved) rather than refused.
@@ -864,8 +867,10 @@ export const api = {
   deleteProject: (id: string) => call<void>('DELETE', `/projects/${encodeURIComponent(id)}`),
   deleteWorkspace: (id: string) =>
     call<void>('DELETE', `/workspaces/${encodeURIComponent(id)}`).then(workspacesChanged),
-  launchForm: (id: string, query: { mode?: string; ref?: string; commit?: string } = {}) =>
-    call<LaunchForm>('GET', `/operations/${encodeURIComponent(id)}/form?${queryOf(query)}`),
+  launchForm: (
+    id: string,
+    query: { mode?: string; ref?: string; commit?: string; dev?: string } = {},
+  ) => call<LaunchForm>('GET', `/operations/${encodeURIComponent(id)}/form?${queryOf(query)}`),
   checkLaunch: (id: string, request: LaunchRequest) =>
     call<{ launch: PreparedLaunch; form: LaunchForm }>(
       'POST',
@@ -1344,6 +1349,10 @@ export interface Draft {
   merged?: boolean;
   /** AFS-209: where both changed the same place, the new draft's value stayed: those places. */
   kept?: string[];
+  /** AFS-404: a role edited as a flow: its folder (also `file`). */
+  role?: string;
+  /** AFS-404: a role just opened: what the reading says. */
+  notes?: string[];
 }
 
 /** AFS-123: a commit as the History lists show it. */

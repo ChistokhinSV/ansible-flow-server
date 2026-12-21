@@ -7,6 +7,7 @@ import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState 
 import { launchesAny, useMyAccess } from './access';
 import { api, type InboxItem, type InboxVerb, type Run, type User, type Workspace } from './api';
 import { launchAddress } from './launch';
+import { ROLE_FOLDER, roleEditAddress } from './roleEdit';
 import { Link, useSearch } from './router';
 import { ModeBadge, RunList, StateGlyph } from './runs';
 import { ago, Loading, PageHead, span, useFocusLanding, useLoad, WorkspaceFilter } from './ui';
@@ -123,7 +124,10 @@ export const runAddress = (run: NonNullable<InboxItem['run']>) =>
 
 const draftAddress = (item: InboxItem) =>
   item.workspace && item.project && item.draft
-    ? `/w/${item.workspace.key}/${item.project.key}/flow/${item.draft.file}?edit=1`
+    ? // AFS-404: a role's draft has a page of its own (its file is the role's folder).
+      ROLE_FOLDER.test(item.draft.file)
+      ? roleEditAddress(item.workspace.key, item.project.key, item.draft.file)
+      : `/w/${item.workspace.key}/${item.project.key}/flow/${item.draft.file}?edit=1`
     : '/';
 
 /** The item's shape: a run's state where it is about a run. */

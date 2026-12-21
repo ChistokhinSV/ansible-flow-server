@@ -4,6 +4,7 @@
 // back, AFS-172); Save is one commit on the branch; Discard drops the draft.
 //   GET  /api/v1/projects/:id/drafts                     the project's drafts
 //   POST /api/v1/projects/:id/drafts?path=               open (or start) the flow's draft
+//   POST /api/v1/projects/:id/role-drafts?path=          AFS-404: a role (roles/<name>) as a flow
 //   GET  /api/v1/drafts/:id                              the draft and its flow as the designer shows it
 //   GET  /api/v1/drafts/:id/events                       the draft as it changes, and who is there
 //   POST /api/v1/drafts/:id/commands, /undo, /redo, /tidy edits
@@ -258,6 +259,33 @@ export function registerDrafts(
       if (!project) return reply.code(404).send({ error: 'not_found', message: 'No such project' });
       try {
         const draft = await drafts.open(project, request.query.path, editorOf(me));
+        return reply.code(draft.revision === 0 && !draft.editors.length ? 201 : 200).send(draft);
+      } catch (e) {
+        return failed(reply, e);
+      }
+    },
+  );
+
+  // AFS-404: a role folder edited as a flow; Save writes the role's files.
+  app.post<{ Params: { id: string }; Querystring: { path: string } }>(
+    '/api/v1/projects/:id/role-drafts',
+    {
+      schema: {
+        ...ID,
+        querystring: {
+          type: 'object',
+          required: ['path'],
+          properties: { path: { type: 'string', minLength: 1, maxLength: 1000 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      const project = await getProject(deps.db, request.params.id);
+      if (!project) return reply.code(404).send({ error: 'not_found', message: 'No such project' });
+      try {
+        const draft = await drafts.openRole(project, request.query.path, editorOf(me));
         return reply.code(draft.revision === 0 && !draft.editors.length ? 201 : 200).send(draft);
       } catch (e) {
         return failed(reply, e);

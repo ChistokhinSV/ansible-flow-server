@@ -736,6 +736,11 @@ export interface DevBundleTable {
   created_login: string;
   created_at: IsoTime;
   expires_at: IsoTime;
+  /**
+   * AFS-404: the flow a check run of it runs in place of the operation's (a role draft's: one
+   * step that runs the role). Null or absent: the operation's own.
+   */
+  flow_file?: string | null;
 }
 
 /** AFS-177: a person's pause points on one flow (kept by the server, not in the flow file). */
@@ -1045,6 +1050,11 @@ export interface FlowDraftTable {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  /**
+   * AFS-404: a role edited as a flow (`file` is then the role's folder): its folder, how each step
+   * maps to its task, and the flow as first read (JSON). Null for a flow's draft.
+   */
+  role_json: string | null;
 }
 
 /** AFS-76: one edit of a draft: who made it and the text before and after (undo, marks). */
