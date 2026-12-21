@@ -37,7 +37,14 @@ You need **Edit** (`rw`) access on the workspace or on the flow (administrators 
    existing work instead, see [Import playbooks](import-playbooks.md).
 3. **Bind Ansible modules**: select a step and open **Details** on the right to bind a module from
    the flow's execution environment catalog and fill its parameters. The server indexes the image's
-   plugin docs on first use.
+   plugin docs on first use. To bind a role, pick **Role**: the list has the repository's
+   `roles/<name>` folders, the `roles/` folder beside the flow, the roles of collections kept in
+   the repository (`collections/ansible_collections/<namespace>/<collection>/roles/`) and the roles
+   of the collections installed in the flow's execution environment. Collection roles are listed by
+   full name, such as `acme.network.baseline`, with the collection's version and the role's
+   parameters. The first time an environment's roles are read can take a few seconds; open the
+   list again if they are not there yet. A full name typed into the search box can be used even
+   when it is not listed, as long as the collection is installed where the flow runs.
 4. **Handle failures**: each step has `ok_hosts` and `failed_hosts` ports. An unwired `failed_hosts`
    port highlights in amber and offers one-click failure patterns above the canvas (**Exclude and
    Report**, **Rollback**, **Notify On-Call and Stop**, or **Accept with Reason…**).

@@ -2,6 +2,7 @@
 // (/healthz), whether it can do its work (/readyz: the database answers), and what it is
 // (/api/v1/meta, which clients read before they talk to it).
 
+import type { RoleInfo } from '@ansible-flow/core/protocol';
 import fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { registerAccess } from './access/routes';
 import { registerActions } from './actions/routes';
@@ -130,6 +131,8 @@ export interface AppDeps {
     retry(image?: string): void;
     /** AFS-396: the docs an image's catalog was built from (ready catalogs only). */
     docs?(image: string): { name: string; version: string; path: string }[] | undefined;
+    /** AFS-393: the roles of the image's collections, read in the image once. */
+    roles?(image?: string): Promise<RoleInfo[]>;
   };
   /** AFS-31: tests: the directory a test plays, instead of real LDAP connections. */
   ldapConnect?: Connect;

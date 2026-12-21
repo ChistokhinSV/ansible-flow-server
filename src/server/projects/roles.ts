@@ -65,37 +65,114 @@ export function entryPoints(text: string): RoleInfo['entry_points'] {
   return out;
 }
 
-/** The roles of a repository tree: roles/<name>/ with a tasks/ folder or argument_specs. */
+/** A collection kept in the repository, as Ansible finds one beside a playbook (AFS-393). */
+const REPO_COLLECTION =
+  /^collections\/ansible_collections\/([a-z_][a-z0-9_]*)\/([a-z_][a-z0-9_]*)\/$/i;
+
+/** One role folder: its task files and the entry points of its argument_specs; none if neither. */
+async function roleAt(
+  name: string,
+  path: string,
+  files: readonly TreeEntry[],
+  read: (path: string) => Promise<string | undefined>,
+): Promise<RoleInfo | undefined> {
+  const tasks = files
+    .map((f) => f.path.slice(path.length + 1))
+    .filter((f) => f.startsWith('tasks/') && !f.slice(6).includes('/') && YAML.test(f))
+    .map((f) => f.slice(6).replace(YAML, ''))
+    .sort();
+  const spec = files.find(
+    (f) =>
+      SPEC_FILES.includes(f.path.slice(path.length + 1)) &&
+      f.mode !== '120000' &&
+      f.size <= VARS_MAX_FILE_BYTES,
+  );
+  const text = spec ? await read(spec.path) : undefined;
+  const entry_points = text ? entryPoints(text) : {};
+  if (tasks.length === 0 && Object.keys(entry_points).length === 0) return undefined;
+  return { name, path, entry_points, tasks };
+}
+
+/** The version of a collection kept in the repository: MANIFEST.json, else galaxy.yml. */
+async function collectionVersion(
+  dir: string,
+  tree: readonly TreeEntry[],
+  read: (path: string) => Promise<string | undefined>,
+): Promise<string | undefined> {
+  const small = (p: string) => tree.some((e) => e.path === p && e.size <= VARS_MAX_FILE_BYTES);
+  try {
+    if (small(`${dir}MANIFEST.json`)) {
+      const v = JSON.parse((await read(`${dir}MANIFEST.json`)) ?? '{}')?.collection_info?.version;
+      if (v) return String(v);
+    }
+    if (small(`${dir}galaxy.yml`)) {
+      const doc: unknown = parse((await read(`${dir}galaxy.yml`)) ?? '');
+      if (isMap(doc) && doc.version != null) return String(doc.version);
+    }
+  } catch {
+    // A file that does not parse gives no version; the roles are listed all the same.
+  }
+  return undefined;
+}
+
+/**
+ * The roles of a repository tree: roles/<name>/ with a tasks/ folder or argument_specs; with
+ * `flowDir`, also the roles/ beside the flow (AFS-151 counts them as there too); and (AFS-393) the
+ * roles of collections kept in the repository, by full name. A name found twice keeps the first:
+ * the top roles/, then the flow's, as the missing-role check looks.
+ */
 export async function rolesOf(
   tree: readonly TreeEntry[],
   read: (path: string) => Promise<string | undefined>,
+  flowDir = '',
 ): Promise<RoleInfo[]> {
-  const byRole = new Map<string, TreeEntry[]>();
+  const places = ['roles/', ...(flowDir ? [`${flowDir}/roles/`] : [])];
+  // By folder first: the tree is sorted by path, so a flow's roles/ can come before the top one.
+  const byFolder = new Map<string, TreeEntry[]>();
+  const kept = new Map<string, { path: string; files: TreeEntry[]; collection: string }>();
   for (const e of tree) {
-    const m = /^roles\/([^/]+)\/(.+)$/.exec(e.path);
-    if (!m) continue;
-    const list = byRole.get(m[1] as string) ?? [];
-    list.push(e);
-    byRole.set(m[1] as string, list);
+    const top = places.find((p) => e.path.startsWith(p));
+    if (top) {
+      const name = /^([^/]+)\/./.exec(e.path.slice(top.length))?.[1];
+      if (!name) continue;
+      const path = `${top}${name}`;
+      const list = byFolder.get(path) ?? [];
+      list.push(e);
+      byFolder.set(path, list);
+      continue;
+    }
+    const c = /^(collections\/ansible_collections\/[^/]+\/[^/]+\/)roles\/([^/]+)\/.+$/.exec(e.path);
+    const coll = c?.[1] ? REPO_COLLECTION.exec(c[1]) : null;
+    if (!c || !coll) continue;
+    const collection = `${coll[1]}.${coll[2]}`;
+    const name = `${collection}.${c[2]}`;
+    const entry = kept.get(name) ?? { path: `${c[1]}roles/${c[2]}`, files: [], collection };
+    entry.files.push(e);
+    kept.set(name, entry);
   }
-  const out: RoleInfo[] = [];
-  for (const [name, files] of [...byRole].sort(([a], [b]) => a.localeCompare(b))) {
-    const path = `roles/${name}`;
-    const tasks = files
-      .map((f) => f.path.slice(path.length + 1))
-      .filter((f) => f.startsWith('tasks/') && !f.slice(6).includes('/') && YAML.test(f))
-      .map((f) => f.slice(6).replace(YAML, ''))
-      .sort();
-    const spec = files.find(
-      (f) =>
-        SPEC_FILES.includes(f.path.slice(path.length + 1)) &&
-        f.mode !== '120000' &&
-        f.size <= VARS_MAX_FILE_BYTES,
-    );
-    const text = spec ? await read(spec.path) : undefined;
-    const entry_points = text ? entryPoints(text) : {};
-    if (tasks.length === 0 && Object.keys(entry_points).length === 0) continue;
-    out.push({ name, path, entry_points, tasks });
+  const plain = new Map<string, RoleInfo>();
+  for (const top of places)
+    for (const [path, files] of byFolder) {
+      const name = path.slice(top.length);
+      if (!path.startsWith(top) || name.includes('/') || plain.has(name)) continue;
+      const role = await roleAt(name, path, files, read);
+      if (role) plain.set(name, role);
+    }
+  const out: RoleInfo[] = [...plain.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const versions = new Map<string, Promise<string | undefined>>();
+  for (const [name, { path, files, collection }] of [...kept].sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const role = await roleAt(name, path, files, read);
+    if (!role) continue;
+    const dir = path.slice(0, path.lastIndexOf('roles/'));
+    let version = versions.get(dir);
+    if (!version) {
+      version = collectionVersion(dir, tree, read);
+      versions.set(dir, version);
+    }
+    const v = await version;
+    out.push({ ...role, collection, ...(v ? { version: v } : {}) });
   }
   return out;
 }
@@ -106,8 +183,8 @@ export class RepoRoles {
 
   constructor(private readonly git: Git) {}
 
-  roles(project: string, commit: string): Promise<RoleInfo[]> {
-    const key = `${project}@${commit}`;
+  roles(project: string, commit: string, flowDir = ''): Promise<RoleInfo[]> {
+    const key = `${project}@${commit}:${flowDir}`;
     const had = this.kept.get(key);
     if (had) {
       this.kept.delete(key);
@@ -115,8 +192,11 @@ export class RepoRoles {
       return had;
     }
     const built = (async () =>
-      rolesOf(await this.git.tree(project, commit), async (p) =>
-        (await this.git.read(project, commit, p).catch(() => undefined))?.toString('utf8'),
+      rolesOf(
+        await this.git.tree(project, commit),
+        async (p) =>
+          (await this.git.read(project, commit, p).catch(() => undefined))?.toString('utf8'),
+        flowDir,
       ))();
     this.kept.set(key, built);
     // A failure is not kept: the next ask tries again.
