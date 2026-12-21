@@ -56,6 +56,11 @@ export interface LaunchRequest {
    * out now; a schedule or a link never gives it, so such a launch is refused.
    */
   devices?: string[];
+  /**
+   * AFS-404: set by the server from a dev bundle that names a flow of its own (a role draft's
+   * check): the flow run in place of the operation's. Never taken from a request.
+   */
+  flowFile?: string;
 }
 
 export interface Problem {
@@ -271,10 +276,12 @@ const flowOf = (doc: FlowDocument, file: string): PreparedLaunch['flow'] => ({
  */
 export async function prepareLaunch(
   deps: PrepareDeps,
-  config: LaunchConfig,
+  given: LaunchConfig,
   request: LaunchRequest = {},
   look = true,
 ): Promise<Prepared> {
+  // AFS-404: a role draft's check runs its own one-step flow with the operation's settings.
+  const config = request.flowFile ? { ...given, flowFile: request.flowFile } : given;
   const fail = (message: string, field?: string, errors?: FlowError[]): Prepared => ({
     ok: false,
     problems: [{ message, ...(field ? { field } : {}), ...(errors?.length ? { errors } : {}) }],

@@ -47,6 +47,7 @@ import { AdminOnly, NotFound, ProjectPage, Workspace, Workspaces } from './pages
 import { useSaidWorkspace } from './pageWorkspace';
 import { GroupPage, PeoplePage, UserPage } from './people';
 import { type Reach, reachOf } from './reach';
+import { ROLE_FOLDER, RoleEditPage } from './roleEdit';
 import { Link, match, navigate, usePath } from './router';
 import { RunPage, RunsPage } from './runs';
 import { listenForSaveKey } from './saveKey';
@@ -97,6 +98,28 @@ function Page({
     } catch {
       return <NotFound />;
     }
+  }
+  // AFS-404: a role edited as a flow; its folder has slashes too (roles/<name>).
+  const role = /^\/w\/([^/]+)\/([^/]+)\/role\/(.+)$/.exec(path);
+  if (role) {
+    try {
+      const [workspace, project, dir] = role.slice(1).map(decodeURIComponent);
+      if (workspace && project && dir && ROLE_FOLDER.test(dir))
+        return (
+          <RoleEditPage
+            // Another role is another draft: the page starts over.
+            key={`${workspace}/${project}/${dir}`}
+            me={me}
+            workspace={workspace}
+            project={project}
+            dir={dir}
+            theme={theme}
+          />
+        );
+    } catch {
+      // A broken address is not found, below.
+    }
+    return <NotFound />;
   }
   // AFS-409: the home is the person's choice; Inbox keeps an address of its own beside it.
   if (path === '/') return reach?.home === 'operations' ? <ActionsPage home /> : <Home me={me} />;

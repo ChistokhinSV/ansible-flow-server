@@ -99,6 +99,33 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   back to the one step, and `Ctrl+Z` takes each back. A note says which variables the tasks read
   that neither the role nor the step sets (inventory variables are among them).
 
+## Edit a role as a flow
+
+A role of the project's repository can be edited on the canvas and saved back as the role's own
+files. Open it from either place:
+
+- **Files**: select a role folder (`roles/<name>`, with a `tasks/main.yml`) and press **Open as
+  flow**. It is offered on the project's own branch.
+- **A role step**: in a draft, **Edit Role as Flow** in the step's menu opens the role the step
+  runs. A role from a collection is not part of the repository and is refused.
+
+The role opens as a shared draft, like a flow's: its tasks are steps in order, its handlers follow
+them, blocks and included task files are subflows, and its defaults are inputs. Tags, `become`,
+timeouts and retries are the steps' settings. Keys the canvas does not show are kept as they are;
+a note says which.
+
+- **Save** writes only what changed into the role's files, in one commit. Comments, quotes and
+  key order stay as written. If someone changed the role's files on the branch since the draft
+  began, both changes are merged line by line; when both changed the same lines, Save refuses and
+  names the file: discard the draft and open the role again.
+- **What a role cannot hold is refused**, with nothing saved: a decision, an approval or another
+  kind of step that is not a task, for example. Take it out, or edit a flow instead.
+- **Check…** runs the role as edited before you save it: it offers the project's operations, and
+  the one you pick lends its inventory, environment and host picker. The run is a check run of a
+  flow with one step that runs the role, on the commit the draft began from. Nothing reaches the
+  branch.
+- **Stop editing** keeps the draft; **Inbox** and **Open as flow** bring you back to it.
+
 ## Inspect variables and changes
 
 - **Where values come from**: hover a variable or open **Details › Data** (and pick a host in **For

@@ -267,7 +267,7 @@ describe("the draft's frame", () => {
     // Without hostActions the designer offers every one: Open in Text Editor did nothing here.
     await vi.waitFor(() =>
       expect(told.filter((m) => m.type === 'config').at(-1)).toMatchObject({
-        hostActions: ['expandRole', 'insertShared'],
+        hostActions: ['expandRole', 'insertShared', 'openRole'],
       }),
     );
   });
@@ -320,5 +320,41 @@ describe("the draft's frame", () => {
     const writer = await configs([{ workspace: 'platform', project: 'patterns', mayWrite: true }]);
     expect(writer.at(-1)).toMatchObject({ saveToLibrary: true });
     expect(told).toContainEqual({ type: 'afs-draft-save-to-library', node: 'n4' });
+  });
+  it("AFS-404: Edit Role as Flow on a role step: the page opens the role's folder; a refusal is said", async () => {
+    const asked: { url: string; body: unknown }[] = [];
+    const answer = (status: number, data: unknown) =>
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        if (url.endsWith('/open-role')) asked.push({ url, body: JSON.parse(String(init.body)) });
+        return {
+          ok: status < 300,
+          status,
+          json: async () => (url.endsWith('/open-role') ? data : {}),
+        };
+      });
+    const told: unknown[] = [];
+    vi.stubGlobal('parent', { postMessage: (m: unknown) => told.push(m) });
+    answer(200, { path: 'roles/edge_baseline' });
+    const root = document.createElement('div');
+    document.body.append(root);
+    editDraft({ root, draft: 'd1', me: 'dana', theme: 'dark', stateKey: 'k' });
+    const heard: Record<string, unknown>[] = [];
+    transport?.subscribe?.((m) => heard.push(m));
+    transport?.post({ type: 'ready' });
+    transport?.post({ type: 'openRole', node: 'n4' });
+    await vi.waitFor(() =>
+      expect(told).toContainEqual({ type: 'afs-draft-open-role', path: 'roles/edge_baseline' }),
+    );
+    expect(asked).toEqual([{ url: '/api/v1/drafts/d1/open-role', body: { node: 'n4' } }]);
+    answer(422, { message: 'The role acme.net.base is not in this repository' });
+    transport?.post({ type: 'openRole', node: 'n5' });
+    await vi.waitFor(() =>
+      expect(heard).toContainEqual(
+        expect.objectContaining({
+          type: 'notify',
+          text: 'The role acme.net.base is not in this repository',
+        }),
+      ),
+    );
   });
 });

@@ -1337,6 +1337,8 @@ export function LaunchConfigPage({
             ...(mode ? { mode } : {}),
             ...(at.ref ? { ref: at.ref } : {}),
             ...(at.commit ? { commit: at.commit } : {}),
+            // AFS-404: a role's draft runs a flow of its own: the server reads it from the dev id.
+            ...(draftRun ? { dev: draftRun.dev } : {}),
           })
         : undefined,
     [id, mode, at.ref, at.commit, !!config.data],

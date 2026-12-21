@@ -612,6 +612,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     ...one('Draft', 201),
     also: 200,
   }),
+  'POST /api/v1/projects/:id/role-drafts': S(
+    'Editing',
+    'signed in',
+    P,
+  )(
+    "Open a role (`path`: its folder, `roles/<name>`) as a flow: the role's draft, made from the project's commit when there is none. Its tasks are steps, its handlers follow them, blocks and included task files are subflows and its defaults are inputs. Save writes the role's own files (only what changed, merged with what the branch changed since); what a role cannot hold is refused",
+    { ...one('Draft', 201), also: 200 },
+  ),
   'GET /api/v1/drafts/:id': S(
     'Editing',
     'signed in',
@@ -744,6 +752,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     "A step that runs a role (`node`) made the subflow of the role's tasks, read at the draft's commit; `notes` say what to look at",
     json(ANSWERS.roleExpanded),
   ),
+  'POST /api/v1/drafts/:id/open-role': S(
+    'Editing',
+    'signed in',
+    D,
+  )(
+    'The repository folder of the role a step runs (`node`), to open with `POST /projects/:id/role-drafts`; a role of a collection is refused',
+    json(ANSWERS.roleOpened),
+  ),
   'POST /api/v1/drafts/:id/catalog': S(
     'Editing',
     'signed in',
@@ -867,7 +883,10 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Operations',
     'signed in',
     C,
-  )("The launch form: the flow's inputs with their start values", one('LaunchForm')),
+  )(
+    "The launch form: the flow's inputs with their start values. With `dev` (a draft kept for a check run): at its commit, and of its own flow when it is a role's draft",
+    one('LaunchForm'),
+  ),
   'POST /api/v1/operations/:id/check': S(
     'Operations',
     'signed in',
@@ -2102,6 +2121,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/events': 'can see',
   'GET /api/v1/projects/:id/drafts': 'can see',
   'POST /api/v1/projects/:id/drafts': 'rw',
+  'POST /api/v1/projects/:id/role-drafts': 'rw',
   'GET /api/v1/drafts/:id': 'ro',
   'GET /api/v1/drafts/:id/events': 'ro',
   'POST /api/v1/drafts/:id/commands': 'rw',
@@ -2122,6 +2142,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/drafts/:id/start-from/awx': 'rw',
   'POST /api/v1/drafts/:id/start-from': 'rw',
   'POST /api/v1/drafts/:id/expand-role': 'rw',
+  'POST /api/v1/drafts/:id/open-role': 'rw',
   'GET /api/v1/projects/:id/changes': 'can see',
   'GET /api/v1/projects/:id/flows/history': 'ro',
   'GET /api/v1/projects/:id/scenarios': 'ro',
@@ -2300,6 +2321,7 @@ const FLOW_QUERY: Record<string, string> = {
   'GET /api/v1/projects/:id/flows/view': 'path',
   'POST /api/v1/projects/:id/flows/catalog': 'path',
   'POST /api/v1/projects/:id/drafts': 'path',
+  'POST /api/v1/projects/:id/role-drafts': 'path',
   'POST /api/v1/projects/:id/drafts/restore': 'path',
   'GET /api/v1/projects/:id/flows/history': 'path',
   'GET /api/v1/projects/:id/scenarios': 'path',

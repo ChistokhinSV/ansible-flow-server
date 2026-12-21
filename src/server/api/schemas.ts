@@ -1357,7 +1357,16 @@ export const SCHEMAS = {
       updatedAt: time,
       editors: { ...listOf(editor), description: 'Everyone who changed it, the first first' },
     },
-    {},
+    {
+      role: {
+        ...str,
+        description: 'A role edited as a flow: its folder (also `file`); Save writes its files',
+      },
+      notes: {
+        ...listOf(str),
+        description: 'A role just opened: what the reading says (keys kept but not shown)',
+      },
+    },
     'A draft: a flow edited on the server, not saved yet',
   ),
   DraftPerson: obj(
@@ -2418,6 +2427,7 @@ export const ANSWERS = {
     {},
     "The draft, with the step made the subflow of its role's tasks",
   ),
+  roleOpened: obj({ path: str }, {}, "The role's folder in the repository (roles/<name>)"),
   secretProviderChoices: listOf(
     obj({ key: str, name: str, kind: str }, {}, 'A secret provider the workspace may use'),
   ),
@@ -2465,7 +2475,13 @@ export const ANSWERS = {
       file: str,
       base: str,
     },
-    {},
+    {
+      flowFile: {
+        ...str,
+        description:
+          "A role's draft: the flow of one step that runs the role, which its check runs run in place of the operation's (also `file`)",
+      },
+    },
     "AFS-403: a flow's draft kept as a commit for a check run: `id` is what a launch names as `dev`, `base` the commit the draft began from",
   ),
   serverDefault: obj(

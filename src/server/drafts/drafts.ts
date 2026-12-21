@@ -28,6 +28,14 @@ import { FLOW_FILE } from '../projects/flows';
 import type { Git } from '../projects/git';
 import { getProject, type Project, recordPushes } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
+import {
+  openRoleDraft,
+  type RoleDraft,
+  RoleRefusal,
+  roleCheckFlow,
+  roleName,
+  roleWrites,
+} from './roleDraft';
 import { type DraftFile, hasNoSteps, startedFrom } from './startFrom';
 
 /** AFS-403: how long a draft's commit is kept for its check run. */
@@ -49,6 +57,13 @@ export interface Draft {
   updatedAt: string;
   /** Everyone who changed it, the first first. */
   editors: Editor[];
+  /** AFS-404: a role edited as a flow: its folder (also `file`). */
+  role?: string;
+}
+
+/** AFS-404: what a role draft keeps, or undefined for a flow's draft. */
+function roleOf(row: { role_json: string | null }): RoleDraft | undefined {
+  return row.role_json ? (JSON.parse(row.role_json) as RoleDraft) : undefined;
 }
 
 export class DraftError extends Error {
@@ -352,6 +367,8 @@ export class Drafts {
       /** AFS-209: its edits, so it comes back with who made each (co-authors, Ctrl+Z). */
       revision: number;
       edits: KeptEdit[];
+      /** AFS-404: a role draft's map (role_json). */
+      role: string | null;
     }
   >();
   /**
@@ -431,6 +448,7 @@ export class Drafts {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       editors: await this.editors(row.id),
+      ...(row.role_json ? { role: row.file } : {}),
     };
   }
 
@@ -487,6 +505,7 @@ export class Drafts {
           created_by: by.id,
           created_at: at,
           updated_at: at,
+          role_json: null,
         })
         .execute();
     } catch {
@@ -494,6 +513,53 @@ export class Drafts {
       return this.open(project, file, by);
     }
     return this.view((await this.row(id)) as NonNullable<Awaited<ReturnType<Drafts['row']>>>);
+  }
+
+  /**
+   * AFS-404: the role's draft (`dir`, roles/<name>), made from the project's commit when there is
+   * none yet: the role read as a flow. `notes`: what the reader says of a new one.
+   */
+  async openRole(project: Project, dir: string, by: Editor): Promise<Draft & { notes?: string[] }> {
+    const found = await this.deps.db
+      .selectFrom('flow_draft')
+      .selectAll()
+      .where('project_id', '=', project.id)
+      .where('file', '=', dir)
+      .executeTakeFirst();
+    if (found) return this.view(found);
+    if (!project.commit) throw new DraftError('refused', 'The project has no commit yet');
+    let read: Awaited<ReturnType<typeof openRoleDraft>>;
+    try {
+      read = await openRoleDraft(this.deps.git, project.id, project.commit, dir);
+    } catch (e) {
+      if (e instanceof RoleRefusal) throw new DraftError('refused', e.message);
+      throw e;
+    }
+    const at = now();
+    const id = randomUUID();
+    try {
+      await this.deps.db
+        .insertInto('flow_draft')
+        .values({
+          id,
+          project_id: project.id,
+          file: dir,
+          base_commit: project.commit,
+          text: read.text,
+          revision: 0,
+          created_by: by.id,
+          created_at: at,
+          updated_at: at,
+          role_json: JSON.stringify(read.role),
+        })
+        .execute();
+    } catch {
+      return this.openRole(project, dir, by);
+    }
+    const draft = await this.view(
+      (await this.row(id)) as NonNullable<Awaited<ReturnType<Drafts['row']>>>,
+    );
+    return read.notes.length ? { ...draft, notes: read.notes } : draft;
   }
 
   /** Writes a new text for a draft at `revision`, and keeps the edit. */
@@ -781,6 +847,8 @@ export class Drafts {
       const draft = await this.row(id);
       if (!draft) throw new DraftError('not_found', 'No such draft');
       const base = draft.base_commit;
+      const role = roleOf(draft);
+      if (role) return this.roleAsCommit(draft, role, by);
       const adds: DraftFile[] = [];
       const there = new Map<string, Promise<boolean>>();
       for (const f of await this.files(id)) {
@@ -810,6 +878,51 @@ export class Drafts {
       );
       return { ...kept, file: draft.file, base };
     });
+  }
+
+  /**
+   * AFS-404: a role draft for a check run: its role files as Save would write them (onto the
+   * commit it began from) and a flow of one step that runs the role, which the run runs in place
+   * of the operation's flow.
+   */
+  private async roleAsCommit(
+    draft: NonNullable<Awaited<ReturnType<Drafts['row']>>>,
+    role: RoleDraft,
+    by: Editor,
+  ): Promise<DevBundle & { file: string; base: string }> {
+    const { git } = this.deps;
+    const base = draft.base_commit;
+    let writes: { path: string; text: string }[];
+    try {
+      writes = await roleWrites(git, draft.project_id, base, base, role, draft.text);
+    } catch (e) {
+      if (e instanceof RoleRefusal) throw new DraftError('refused', e.message);
+      throw e;
+    }
+    const flow = await roleCheckFlow(role.dir);
+    const commit = await git.commitChanges(draft.project_id, {
+      parent: base,
+      writes: [...writes, flow].map((w) => ({
+        path: w.path,
+        mode: '100644',
+        bytes: Buffer.from(w.text, 'utf8'),
+      })),
+      removes: [],
+      author: { name: by.name, email: `${by.login}@users.ansible-flow-server` },
+      message: `Draft of role ${roleName(role.dir)}, for a check run (not saved)\n`,
+    });
+    const kept = await addDevCommit(this.deps.db, git, {
+      project: draft.project_id,
+      commit,
+      by,
+      keepHours: DRAFT_CHECK_HOURS,
+      flowFile: flow.path,
+    });
+    this.deps.log.info(
+      { file: draft.file, commit: commit.slice(0, 12), by: by.login },
+      'Role draft kept as a commit for a check run',
+    );
+    return { ...kept, file: flow.path, base };
   }
 
   /**
@@ -843,6 +956,8 @@ export class Drafts {
         if (!project?.commit)
           throw new DraftError('refused', 'The project has no commit to save onto');
         const head = project.commit;
+        const role = roleOf(draft);
+        if (role) return this.saveRole(draft, project, head, role, by, options.message);
         const headBytes = await git.read(project.id, head, draft.file);
         if (!headBytes)
           throw new DraftError('refused', 'The flow is gone from the branch: discard the draft');
@@ -895,7 +1010,6 @@ export class Drafts {
             );
           text = merged.text;
         }
-        const editors = await this.editors(id);
         // AFS-173: what a start from a sample brings, but never over what the branch has (it may
         // have come since the start): a role there already keeps its own whole folder.
         const adds: DraftFile[] = [];
@@ -914,68 +1028,14 @@ export class Drafts {
         // save in VS Code does (ADR-0006): a run then names the version it ran, and the badge moves.
         const bumped = planSave(text, undefined, headText);
         if (bumped.edits.length) text = applyEdits(text, bumped.edits);
-        const people = await this.deps.db
-          .selectFrom('user_account')
-          .select(['id', 'name', 'login', 'email'])
-          .where('id', 'in', [by.id, ...editors.map((e) => e.id)])
-          .execute();
-        const mail = (p?: { login: string; email: string | null }) =>
-          p?.email ?? `${p?.login ?? 'someone'}@users.ansible-flow-server`;
-        const me = people.find((p) => p.id === by.id);
-        const others = editors
-          .filter((e) => e.id !== by.id)
-          .map((e) => people.find((p) => p.id === e.id))
-          .filter((p): p is NonNullable<typeof p> => !!p);
-        // AFS-194: the flow by its title, as the pages name it, not its file's path.
-        const named = parseFlow(text).doc?.flow?.name?.trim() || draft.file;
-        const subject = options.message?.trim() || `Edit ${named} in Ansible Flow Server`;
-        const trailers = others.map((p) => `Co-authored-by: ${p.name} <${mail(p)}>`);
-        const message = `${subject}\n${trailers.length ? `\n${trailers.join('\n')}\n` : ''}`;
-        const author = {
-          name: me?.name ?? by.name,
-          email: mail(me ?? { login: by.login, email: null }),
-        };
-        const commit = adds.length
-          ? await git.commitChanges(project.id, {
-              parent: head,
-              writes: [
-                { path: draft.file, mode: '100644', bytes: Buffer.from(text, 'utf8') },
-                ...adds.map((f) => ({ path: f.path, mode: '100644', bytes: f.bytes })),
-              ],
-              removes: [],
-              author,
-              message,
-            })
-          : await git.commitFile(project.id, {
-              parent: head,
-              path: draft.file,
-              text,
-              author,
-              message,
-            });
-        await git.publish(
-          project.id,
-          project.gitRef,
-          head,
-          commit,
-          project.gitUrl ? { url: project.gitUrl, auth: await sync.auth(project) } : undefined,
-        );
-        // AFS-136: a save is a push through this server, listed with the others.
-        await recordPushes(
-          this.deps.db,
-          project.id,
-          { id: by.id, login: by.login },
-          [{ ref: project.gitRef, from: head, to: commit }],
-          'save',
-        );
-        await sync.refresh(project.id);
-        await this.drop(id);
-        const coAuthors = others.map((p) => p.name);
-        this.tell(id, { kind: 'saved', commit, by, coAuthors });
-        this.deps.log.info(
-          { project: project.key, file: draft.file, commit: commit.slice(0, 12), by: by.login },
-          'Draft saved',
-        );
+        const { commit, coAuthors } = await this.commitSave(draft, project, head, by, {
+          message: options.message,
+          named: parseFlow(text).doc?.flow?.name?.trim() || draft.file,
+          writes: [
+            { path: draft.file, text },
+            ...adds.map((f) => ({ path: f.path, bytes: f.bytes })),
+          ],
+        });
         return {
           commit,
           coAuthors,
@@ -983,6 +1043,129 @@ export class Drafts {
         };
       }),
     );
+  }
+
+  /**
+   * The commit of a save: one commit on the branch by the saver, with the draft's other editors as
+   * co-authors, pushed through this server; the draft is dropped.
+   */
+  private async commitSave(
+    draft: NonNullable<Awaited<ReturnType<Drafts['row']>>>,
+    project: Project,
+    head: string,
+    by: Editor & { email?: string | null },
+    what: {
+      message?: string;
+      /** The flow's title (or the role's), for the default message. */
+      named: string;
+      writes: ({ path: string; text: string } | { path: string; bytes: Buffer })[];
+    },
+  ): Promise<{ commit: string; coAuthors: string[] }> {
+    const { git, sync } = this.deps;
+    const id = draft.id;
+    const editors = await this.editors(id);
+    const people = await this.deps.db
+      .selectFrom('user_account')
+      .select(['id', 'name', 'login', 'email'])
+      .where('id', 'in', [by.id, ...editors.map((e) => e.id)])
+      .execute();
+    const mail = (p?: { login: string; email: string | null }) =>
+      p?.email ?? `${p?.login ?? 'someone'}@users.ansible-flow-server`;
+    const me = people.find((p) => p.id === by.id);
+    const others = editors
+      .filter((e) => e.id !== by.id)
+      .map((e) => people.find((p) => p.id === e.id))
+      .filter((p): p is NonNullable<typeof p> => !!p);
+    const subject = what.message?.trim() || `Edit ${what.named} in Ansible Flow Server`;
+    const trailers = others.map((p) => `Co-authored-by: ${p.name} <${mail(p)}>`);
+    const message = `${subject}\n${trailers.length ? `\n${trailers.join('\n')}\n` : ''}`;
+    const author = {
+      name: me?.name ?? by.name,
+      email: mail(me ?? { login: by.login, email: null }),
+    };
+    const only = what.writes.length === 1 ? what.writes[0] : undefined;
+    const commit =
+      only && 'text' in only
+        ? await git.commitFile(project.id, {
+            parent: head,
+            path: only.path,
+            text: only.text,
+            author,
+            message,
+          })
+        : await git.commitChanges(project.id, {
+            parent: head,
+            writes: what.writes.map((w) => ({
+              path: w.path,
+              mode: '100644',
+              bytes: 'text' in w ? Buffer.from(w.text, 'utf8') : w.bytes,
+            })),
+            removes: [],
+            author,
+            message,
+          });
+    await git.publish(
+      project.id,
+      project.gitRef,
+      head,
+      commit,
+      project.gitUrl ? { url: project.gitUrl, auth: await sync.auth(project) } : undefined,
+    );
+    // AFS-136: a save is a push through this server, listed with the others.
+    await recordPushes(
+      this.deps.db,
+      project.id,
+      { id: by.id, login: by.login },
+      [{ ref: project.gitRef, from: head, to: commit }],
+      'save',
+    );
+    await sync.refresh(project.id);
+    await this.drop(id);
+    const coAuthors = others.map((p) => p.name);
+    this.tell(id, { kind: 'saved', commit, by, coAuthors });
+    this.deps.log.info(
+      { project: project.key, file: draft.file, commit: commit.slice(0, 12), by: by.login },
+      'Draft saved',
+    );
+    return { commit, coAuthors };
+  }
+
+  /**
+   * AFS-404: a role draft's save: the role's files patched where the draft changed them, merged
+   * with what the branch changed in them since (see roleWrites), in one commit.
+   */
+  private async saveRole(
+    draft: NonNullable<Awaited<ReturnType<Drafts['row']>>>,
+    project: Project,
+    head: string,
+    role: RoleDraft,
+    by: Editor & { email?: string | null },
+    message?: string,
+  ): Promise<{ commit: string; unchanged?: boolean; coAuthors?: string[] }> {
+    let writes: { path: string; text: string }[];
+    try {
+      writes = await roleWrites(
+        this.deps.git,
+        project.id,
+        draft.base_commit,
+        head,
+        role,
+        draft.text,
+      );
+    } catch (e) {
+      if (e instanceof RoleRefusal) throw new DraftError('refused', e.message);
+      throw e;
+    }
+    if (!writes.length) {
+      await this.drop(draft.id);
+      this.tell(draft.id, { kind: 'saved', commit: head, by, coAuthors: [] });
+      return { commit: head, unchanged: true };
+    }
+    return this.commitSave(draft, project, head, by, {
+      message,
+      named: `role ${roleName(role.dir)}`,
+      writes,
+    });
   }
 
   async discard(id: string, by: Editor, tab?: string): Promise<void> {
@@ -1020,6 +1203,7 @@ export class Drafts {
         at,
         revision: row.revision,
         edits,
+        role: row.role_json,
       });
       await this.drop(id);
     });
@@ -1058,6 +1242,7 @@ export class Drafts {
       project_id: kept.project,
       base_commit: kept.baseCommit,
       file: kept.file,
+      role_json: kept.role,
     });
     if (base === undefined)
       throw new DraftError('refused', 'The commit the draft began at is gone');
@@ -1067,6 +1252,9 @@ export class Drafts {
       .where('project_id', '=', kept.project)
       .where('file', '=', kept.file)
       .executeTakeFirst();
+    // AFS-404: a role's new draft read the role again, with other step IDs: nothing to merge into.
+    if (there && kept.role)
+      throw new DraftError('refused', 'The role has a new draft already: open that one');
     if (there) return this.mergeInto(there.id, id, kept, base, by);
     const at = now();
     const fresh = randomUUID();
@@ -1083,6 +1271,7 @@ export class Drafts {
           created_by: by.id,
           created_at: at,
           updated_at: at,
+          role_json: kept.role,
         })
         .execute();
       if (kept.edits.length)
@@ -1153,7 +1342,11 @@ export class Drafts {
     project_id: string;
     base_commit: string;
     file: string;
+    role_json?: string | null;
   }): Promise<string | undefined> {
+    // AFS-404: a role draft's flow is no file of the commit: it is the role as first read.
+    const role = row.role_json ? roleOf({ role_json: row.role_json }) : undefined;
+    if (role) return Promise.resolve(role.base);
     const key = `${row.project_id}:${row.base_commit}:${row.file}`;
     let found = this.bases.get(key);
     if (!found) {

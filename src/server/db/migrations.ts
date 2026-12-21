@@ -11,6 +11,14 @@ import { hostCounts } from '../runs/hostCounts';
 const MIGRATIONS: Record<string, Migration> = {
   // AFS-422: an operation whose wrapped playbook may run plays on the controller (localhost).
   // Off: such a play refuses its launches.
+  // AFS-404: a draft of a role edited as a flow keeps its folder and step map (JSON); a check run
+  // of it runs a flow of its own (the dev bundle names it).
+  '0058_role_draft': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('flow_draft').addColumn('role_json', 'text').execute();
+      await db.schema.alterTable('dev_bundle').addColumn('flow_file', 'text').execute();
+    },
+  },
   '0057_controller_plays': {
     async up(db: Kysely<unknown>) {
       await db.schema

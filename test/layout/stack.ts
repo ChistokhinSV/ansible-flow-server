@@ -628,6 +628,8 @@ scenarios:
     flow: `/w/network/hello/flow/${flow}`,
     flowEdit: `/w/network/hello/flow/${flow}?edit=1`,
     flowDeep: `/w/network/hello/flow/${deep}`,
+    // AFS-404: a role of the edge sample edited as a flow (its draft opens with the page).
+    flowRole: '/w/network/edge/role/roles/push_baseline',
     // AFS-45: the flow's Scenarios panel open over the canvas.
     flowScenarios: `/w/network/hello/flow/${flow}?scenarios=1`,
     // AFS-123: the project's history, and the flow as one commit left it.
