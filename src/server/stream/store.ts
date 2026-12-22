@@ -7,7 +7,7 @@
 // cursor would step over a row that commits late (ADR-0038). Rows are taken like notifications
 // are: a server moves a row's next try into the future, and only the one whose move took sends it.
 import { randomBytes, randomUUID, X509Certificate } from 'node:crypto';
-import { type Kysely, sql } from 'kysely';
+import { type Kysely, PostgresAdapter, sql } from 'kysely';
 import type { Schema, StreamSinkTable } from '../db/schema';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
@@ -546,6 +546,10 @@ const TAKEN_MS = 2 * 60_000;
  * and marks them with a fresh token, and the rows with that token are this server's. The
  * condition on `next_at` is checked again on each row as it is updated, so two servers never take
  * the same row (PostgreSQL rechecks it after the other's update; SQLite has one writer).
+ *
+ * AFS-433: on PostgreSQL the rows are picked `FOR UPDATE SKIP LOCKED`. Without it two servers at
+ * once picked the same first rows; the second waited for the first, found them taken, and took
+ * nothing, though more rows were due.
  */
 export async function takeDue(
   db: Db,
@@ -555,18 +559,24 @@ export async function takeDue(
   now = new Date(),
 ): Promise<Taken[]> {
   const token = randomBytes(12).toString('base64url');
-  const due = db
-    .selectFrom('stream_delivery')
-    .select(['kind', 'ref_id'])
-    .where('sink_id', '=', sink)
-    .where('status', '=', 'pending')
-    .where('kind', 'in', kinds)
-    .where('next_at', '<=', iso(now))
-    .orderBy('created_at')
-    .orderBy('kind')
-    .orderBy('ref_id')
-    .limit(limit);
+  const pg = db.getExecutor().adapter instanceof PostgresAdapter;
   await db
+    // A CTE runs once: a `LIMIT ... FOR UPDATE` subquery inside IN may run again per row and
+    // lock (and take) more than `limit` rows.
+    .with('due', (q) =>
+      q
+        .selectFrom('stream_delivery')
+        .select(['kind', 'ref_id'])
+        .where('sink_id', '=', sink)
+        .where('status', '=', 'pending')
+        .where('kind', 'in', kinds)
+        .where('next_at', '<=', iso(now))
+        .orderBy('created_at')
+        .orderBy('kind')
+        .orderBy('ref_id')
+        .limit(limit)
+        .$if(pg, (b) => b.forUpdate().skipLocked()),
+    )
     .updateTable('stream_delivery')
     .set((eb) => ({
       taken_by: token,
@@ -576,8 +586,12 @@ export async function takeDue(
     .where('sink_id', '=', sink)
     .where('status', '=', 'pending')
     .where('next_at', '<=', iso(now))
-    .where(({ eb, refTuple }) =>
-      eb(refTuple('kind', 'ref_id'), 'in', due.$asTuple('kind', 'ref_id')),
+    .where(({ eb, refTuple, selectFrom }) =>
+      eb(
+        refTuple('kind', 'ref_id'),
+        'in',
+        selectFrom('due').select(['due.kind', 'due.ref_id']).$asTuple('kind', 'ref_id'),
+      ),
     )
     .execute();
   const rows = await db
