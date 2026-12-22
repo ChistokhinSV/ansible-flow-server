@@ -83,7 +83,10 @@ export interface Compared {
   commit: Comparison;
   /** From the sealed values; a secret that differs is only said to differ, never shown. */
   inputs: Comparison;
-  /** The limit or the chosen hosts, as asked for. */
+  /**
+   * The limit filter as asked for: a limit, the chosen hosts of a run again on some hosts, and
+   * hosts typed at launch. Not the flow's host inputs: those are under Inputs and Devices.
+   */
   selection: Comparison;
   /** The hosts each run actually had. */
   devices: Comparison;
@@ -150,7 +153,7 @@ export function waysOut(gate: Gate): { approve: string; reject: string } {
 const COMPARED_LABELS: [keyof Compared, string][] = [
   ['commit', 'Commit'],
   ['inputs', 'Inputs'],
-  ['selection', 'Selection'],
+  ['selection', 'Limit filter'],
   ['devices', 'Devices'],
   ['inventory', 'Inventory'],
 ];

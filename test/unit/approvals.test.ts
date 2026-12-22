@@ -729,6 +729,11 @@ describe('a run of a flow with an approval', () => {
         inputs_shown_json: JSON.stringify({ api_token: '***' }),
         view_json: hosts(['fw-01', 'sw-edge-01', 'sw-edge-02']),
         limit_hosts_json: JSON.stringify(['fw-01', 'sw-edge-01', 'sw-edge-02']),
+        // AFS-430: the run's workspace inventory and typed hosts are read from the run too.
+        inventory_id: 'inv-branch',
+        inventory_name: 'Branch lab',
+        inventory_version: 2,
+        typed_hosts: JSON.stringify({ hosts: ['sw-lab-01'] }),
       })
       .where('id', '=', run.id)
       .execute();
@@ -737,9 +742,13 @@ describe('a run of a flow with an approval', () => {
       inputs: { is: 'differs', how: 'a protected input differs' },
       selection: {
         is: 'differs',
-        how: 'all hosts of the inventory then, chosen hosts fw-01, sw-edge-01, sw-edge-02 now',
+        how: 'none, all hosts of the inventory then, chosen hosts fw-01, sw-edge-01, sw-edge-02 now; typed hosts +sw-lab-01',
       },
       devices: { is: 'differs', how: '\u2212fw-02' },
+      inventory: {
+        is: 'differs',
+        how: expect.stringContaining('Branch lab (workspace inventory) now'),
+      },
     });
     // No secret value anywhere, in the page's answer or the inbox's.
     expect(compared.body).not.toContain('s3cret');
@@ -755,6 +764,13 @@ describe('a run of a flow with an approval', () => {
       after: ['Apply the change', 'Done'],
       evidence: { checkRun: { id: earlier.id, sameCommit: true } },
     });
+
+    // The run goes on after the decision below: it must not look for an inventory that is not there.
+    await database.db
+      .updateTable('run')
+      .set({ inventory_id: null, inventory_name: null, inventory_version: null, typed_hosts: null })
+      .where('id', '=', run.id)
+      .execute();
 
     // A check run at another commit is said to be so.
     await database.db
@@ -909,7 +925,7 @@ describe('AFS-412: an earlier check compared with the run an approval is of', ()
     expect(comparedLines(compareRuns(side(), side())).map((l) => l.text)).toEqual([
       'Commit: same',
       'Inputs: same',
-      'Selection: same (limit "edge")',
+      'Limit filter: same ("edge")',
       'Devices: same (2 devices)',
       // The same file, not the same content.
       'Inventory: same file: inventory/hosts.yml',
@@ -944,9 +960,64 @@ describe('AFS-412: an earlier check compared with the run an approval is of', ()
     );
     expect(subset.selection).toEqual({
       is: 'differs',
-      how: 'all hosts of the inventory then, chosen hosts fw-01 now',
+      how: 'none, all hosts of the inventory then, chosen hosts fw-01 now',
     });
     expect(subset.devices).toEqual({ is: 'differs', how: '\u2212sw-edge-01' });
+  });
+
+  it('AFS-430: compares every chosen host, not the first six it shows', () => {
+    const first = ['sw-01', 'sw-02', 'sw-03', 'sw-04', 'sw-05', 'sw-06'];
+    const then = side({ limit: null, chosen: [...first, 'sw-07'] });
+    const swapped = compareRuns(then, side({ limit: null, chosen: [...first, 'sw-08'] }));
+    expect(swapped.selection).toEqual({
+      is: 'differs',
+      how: 'chosen hosts +sw-08 \u2212sw-07',
+    });
+    // The same hosts in another order are the same pick.
+    const reordered = compareRuns(then, side({ limit: null, chosen: ['sw-07', ...first] }));
+    expect(reordered.selection.is).toBe('same');
+  });
+
+  it('AFS-430: says the workspace inventory, its version and its read', () => {
+    const ws = (version: number, read: number | null, id = 'inv1') => ({
+      id,
+      name: 'Branch lab',
+      version,
+      read,
+    });
+    expect(
+      compareRuns(side({ workspace: ws(3, null) }), side({ workspace: ws(3, null) })).inventory,
+    ).toEqual({
+      is: 'same',
+      how: 'same version: Branch lab, version 3',
+    });
+    expect(
+      compareRuns(side({ workspace: ws(3, null) }), side({ workspace: ws(4, null) })).inventory,
+    ).toEqual({
+      is: 'differs',
+      how: 'Branch lab: version 3 then, version 4 now',
+    });
+    // A new read alone is not a difference: what it gave is compared under Devices.
+    const reread = compareRuns(side({ workspace: ws(2, 7) }), side({ workspace: ws(2, 8) }));
+    expect(reread.inventory).toEqual({
+      is: 'same',
+      how: 'same version: Branch lab, version 2; read 7 then, read 8 now',
+    });
+    expect(compareRuns(side(), side({ workspace: ws(1, null) })).inventory).toEqual({
+      is: 'differs',
+      how: 'inventory/hosts.yml then, Branch lab (workspace inventory) now',
+    });
+  });
+
+  it('AFS-430: hosts typed at launch are part of what was asked', () => {
+    const typed = compareRuns(side(), side({ typed: ['sw-lab-01'] }));
+    expect(typed.selection).toEqual({ is: 'differs', how: 'typed hosts +sw-lab-01' });
+    expect(
+      compareRuns(side({ typed: ['sw-lab-01'] }), side({ typed: ['sw-lab-01'] })).selection,
+    ).toEqual({
+      is: 'same',
+      how: '"edge"; typed hosts sw-lab-01',
+    });
   });
 
   it('keeps the rejected way: its steps, then whether it ends', () => {

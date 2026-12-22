@@ -307,7 +307,7 @@ describe('approvals', () => {
     ).toEqual([
       'Commit: same',
       'Inputs: differ: a protected input differs',
-      'Selection: same (all hosts of the inventory)',
+      'Limit filter: same (all hosts of the inventory)',
       'Devices: differ: \u2212sw-edge-03',
       'Inventory: same file: inventory/hosts.yml',
     ]);
