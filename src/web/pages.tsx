@@ -49,6 +49,7 @@ import {
   useLoad,
   WorkspaceName,
 } from './ui';
+import { WorkspaceInventories } from './workspaceInventories';
 
 // --- workspaces
 
@@ -355,12 +356,13 @@ function StartChoice({
 }
 
 /** AFS-84: a workspace's tabs, by the end of their address. */
-export type WorkspaceTab = '' | '-/environments' | '-/credentials' | '-/access';
+export type WorkspaceTab = '' | '-/environments' | '-/inventories' | '-/credentials' | '-/access';
 
 /** AFS-143: the guide page about each tab of a workspace. */
 const WORKSPACE_HELP: Record<WorkspaceTab, string> = {
   '': 'workspaces-and-projects.md',
   '-/environments': 'environments.md',
+  '-/inventories': 'inventory.md#workspace-inventories',
   '-/credentials': 'credentials.md',
   '-/access': 'people-and-sign-in.md#access-levels',
 };
@@ -610,6 +612,7 @@ export function Workspace({
               ...(projects.data ? { count: projects.data.length } : {}),
             },
             { key: '-/environments', label: 'Environments' },
+            { key: '-/inventories', label: 'Inventories' },
             { key: '-/credentials', label: 'Credentials' },
             // Grants are an administrator's: the others do not get the tab.
             ...(me.admin ? [{ key: '-/access', label: 'Access' }] : []),
@@ -649,6 +652,12 @@ export function Workspace({
           workspace={space.data.key}
           mayManage={space.data.level === 'admin' || space.data.level === 'rw'}
           admin={me.admin}
+        />
+      )}
+      {space.data && tab === '-/inventories' && (
+        <WorkspaceInventories
+          workspace={space.data.key}
+          mayChange={space.data.level === 'admin' || space.data.level === 'rw'}
         />
       )}
       {space.data && tab === '-/credentials' && (
@@ -1536,7 +1545,7 @@ const TAB_WORDS: Record<ProjectTab, string> = {
 };
 
 /** AFS-206: a workspace's tabs, as a mistyped address may name them. */
-const WORKSPACE_TAB_KEYS = ['access', 'environments', 'credentials'];
+const WORKSPACE_TAB_KEYS = ['access', 'environments', 'inventories', 'credentials'];
 
 /** AFS-206: the lead of a project's page for who sees some of its flows only. */
 const seeFlows = (n: number) => `You see ${n} flow${n === 1 ? '' : 's'} of this project`;

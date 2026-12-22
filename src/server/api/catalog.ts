@@ -52,6 +52,7 @@ export function missingOf(reach: Reach): string {
   if ('run' in reach) return 'No such run';
   if ('credential' in reach) return 'No such credential';
   if ('environment' in reach) return 'No such environment';
+  if ('inventory' in reach) return 'No such inventory';
   if ('grant' in reach) return 'No such grant';
   if ('draft' in reach) return 'No such draft';
   if ('awxImport' in reach) return 'No such AWX import';
@@ -68,6 +69,8 @@ export type Reach =
   | { run: string }
   | { credential: string }
   | { environment: string }
+  /** AFS-424: a workspace inventory, which reaches its workspace. */
+  | { inventory: string }
   | { grant: string }
   | { gitWorkspace: string }
   /**
@@ -107,6 +110,7 @@ const D = { draft: 'id' } as const;
 const A = { awxImport: 'id' } as const;
 const K = { credential: 'id' } as const;
 const E = { environment: 'id' } as const;
+const I = { inventory: 'id' } as const;
 
 /**
  * AFS-255: an operation's heading from its summary: the words before the first "; ", ": " or
@@ -612,6 +616,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     ...one('Draft', 201),
     also: 200,
   }),
+  'POST /api/v1/projects/:id/role-drafts': S(
+    'Editing',
+    'signed in',
+    P,
+  )(
+    "Open a role (`path`: its folder, `roles/<name>`) as a flow: the role's draft, made from the project's commit when there is none. Its tasks are steps, its handlers follow them, blocks and included task files are subflows and its defaults are inputs. Save writes the role's own files (only what changed, merged with what the branch changed since); what a role cannot hold is refused",
+    { ...one('Draft', 201), also: 200 },
+  ),
   'GET /api/v1/drafts/:id': S(
     'Editing',
     'signed in',
@@ -744,6 +756,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     "A step that runs a role (`node`) made the subflow of the role's tasks, read at the draft's commit; `notes` say what to look at",
     json(ANSWERS.roleExpanded),
   ),
+  'POST /api/v1/drafts/:id/open-role': S(
+    'Editing',
+    'signed in',
+    D,
+  )(
+    'The repository folder of the role a step runs (`node`), to open with `POST /projects/:id/role-drafts`; a role of a collection is refused',
+    json(ANSWERS.roleOpened),
+  ),
   'POST /api/v1/drafts/:id/catalog': S(
     'Editing',
     'signed in',
@@ -867,7 +887,10 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Operations',
     'signed in',
     C,
-  )("The launch form: the flow's inputs with their start values", one('LaunchForm')),
+  )(
+    "The launch form: the flow's inputs with their start values. With `dev` (a draft kept for a check run): at its commit, and of its own flow when it is a role's draft",
+    one('LaunchForm'),
+  ),
   'POST /api/v1/operations/:id/check': S(
     'Operations',
     'signed in',
@@ -893,7 +916,10 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Operations',
     'administrators',
     C,
-  )('Launch: the run goes in the queue', one('Run', 201)),
+  )(
+    'Launch: the run goes in the queue. `readInventory` true reads a dynamic workspace inventory again first; `typedHosts` {hosts, group} adds hosts no inventory has to its inventory for this check run, in one of its groups (rw on the workspace)',
+    one('Run', 201),
+  ),
 
   'GET /api/v1/operations/published': S(
     'Published operations',
@@ -1210,6 +1236,22 @@ export const ROUTES: Record<string, RouteDoc> = {
     'From a playbook to its first check run in one press: imports `playbook`, commits flows/<key>/<key>.flow.yaml on `branch` (one commit, you its author; a key that is taken gets -2), makes the operation "<name> (check)" in Check mode with `inventory`, `credentials` (none is allowed: hosts that need one are unreachable) and `environment`, and queues a check run. What fails after the commit is said in `left`, with what was made. 404 for a file that is not a playbook of the branch. With `flow` in place of `playbook` (a flow file of the branch): nothing is committed; the operation is made for that flow and its check run queued. 422 when both or neither are given',
     json(ANSWERS.firstCheck, 201),
   ),
+  'POST /api/v1/projects/:id/make-operation': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    'An operation to keep, made without the canvas from one of `playbook`, `script` (a .py or .sh file) or `flow` of `branch`. A playbook or a script gets a flow of one step bound to it, committed as flows/<key>/<key>.flow.yaml (one commit, you its author); a flow is taken as it is. A script\'s `fields` (names, as script-fields reads them) become the flow\'s inputs and the script\'s arguments; `runs` says where and how often it runs: `targets` (on each device), `controller` (on the controller, once for each device) or `once` (on the controller, once, with the list of devices). The operation is "<name>", or "<name> 2" when that is taken, with `inventory`, `credentials` and `environment`. No run is started. What fails after the commit is said in `left`',
+    json(ANSWERS.firstCheck, 201),
+  ),
+  'GET /api/v1/projects/:id/script-fields': S(
+    'Projects',
+    'signed in',
+    P,
+  )(
+    "The fields a script of the branch (`path`, a .py or .sh file; `branch`, else the project's) takes, as far as its text says, without running it: argparse arguments (name, type, flag, default, help, choices, required) and the keys it reads from its JSON input. Empty when none is found; `tooLarge` when the script is past what is read",
+    json(ANSWERS.scriptFields),
+  ),
   'GET /api/v1/runs/:id/hosts': S(
     'Runs',
     'signed in',
@@ -1217,6 +1259,25 @@ export const ROUTES: Record<string, RouteDoc> = {
   )(
     "How each host of a run that ended went, one line per host (`page`, 500 a page): `outcome` changed, not changed, went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `stoppedWhere` before, after or at that step for a stopped host (as the run's header says it); `end` the end of the flow it reached ({key, title, label, failed}: `label` is the end's result label, else its title); `rolledBack` when a rollback step ran for it (then `ok` is false, whatever end it reached); `recovery` verified, failed or not verified: what is known of the device after the rollback (verified only when a step that verifies the recovery then went well for it); `error` the first failed task's message, masked, at most 300 characters; `notApproved` rejected or timed out when its approval let it go no further. `counts` the run's hosts counted once each by where they ended, adding up to the total: an end of the flow (`end:<key>`, by its label), else rolled back (a rollback ran for it, whatever end it reached), failed, unreachable, stopped, not reached or unknown (the run does not say). Empty while the run goes",
     json(ANSWERS.runHosts),
+  ),
+  'GET /api/v1/runs/:id/hosts.csv': S(
+    'Runs',
+    'signed in',
+    R,
+  )(
+    "The devices of a run that ended as a CSV file, one row each as the run's report lists them: device, outcome, end, recovery, step, first error, then one column per flow output (the run's secret values masked). 409 while the run goes",
+    {
+      text: 'text/csv',
+      description: 'One row per device, with a header row',
+    },
+  ),
+  'GET /api/v1/runs/:id/status': S(
+    'Runs',
+    'signed in',
+    R,
+  )(
+    "Where a run is now, for its report's status: `stepAt` the step it runs ({at, of, title}, counted as the progress bar counts them), `devices` how many it has, `waiting` the approval it waits at (step, who may decide it by name, since, `deadline` until when, `timeout` the step its hosts go to when nobody decides by then, `gate` the approval's node id)",
+    json(ANSWERS.runStatus),
   ),
   'POST /api/v1/runs/:id/relaunch': S(
     'Runs',
@@ -1404,6 +1465,84 @@ export const ROUTES: Record<string, RouteDoc> = {
   )(
     'Add an execution environment: a spec the server builds (`kind: spec`), or a registered image (`kind: image`). A spec with `registry` (and a `registryCredential` of kind registry) pushes each good build there, and launches get the pushed name',
     one('Environment', 201),
+  ),
+  // AFS-424 (ADR-0043 stage 2): inventories kept on the server for a workspace.
+  'GET /api/v1/workspaces/:id/inventories': S(
+    'Inventories',
+    'signed in',
+    W,
+  )(
+    "A workspace's inventories: each one's version, how many hosts and groups it has, and the operations that run with it",
+    list('WorkspaceInventory'),
+  ),
+  'POST /api/v1/workspaces/:id/inventories': S(
+    'Inventories',
+    'signed in',
+    W,
+  )(
+    'Add an inventory (`name`, `description`, and `text`, its YAML; default: an empty one with a few lines of help). 422 for a text Ansible would refuse',
+    one('WorkspaceInventory', 201),
+  ),
+  'GET /api/v1/inventories/:id': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    "One inventory: its YAML text (values of vaulted and secret-looking names masked) and its model, the groups as a tree, hosts with their groups and variables; ?host= reads one host's variables of a large inventory",
+    json(ANSWERS.workspaceInventory),
+  ),
+  'PATCH /api/v1/inventories/:id': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    "Rename an inventory or change its description; of a dynamic one (AFS-426) also `environment` (null: the server's default image), `credentials` (env and NetBox ones) and `everyMinutes` (5 to 10080, 0: only when asked), and it is read again soon",
+    one('WorkspaceInventory'),
+  ),
+  'POST /api/v1/inventories/:id/read': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    "AFS-426: read a dynamic inventory now, in its environment's image. 200 with `outcome` (ok with the read's number and counts, or the error) when it answers within 25 s, else 202 with `reading`: the inventory says how it went",
+    { ...json(ANSWERS.workspaceInventoryRead), also: 202 },
+  ),
+  'POST /api/v1/inventories/:id/changes': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    "Change an inventory, as a new version made at `base` (the version it was read at): the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var, remove_var; variables are written in the inventory), all or none, or the whole `text` (a line still showing a hidden value keeps the value it hid). `note` says what it did, else the lines of the change. With `preview`: the diff (masked), the lines and the inventory as it would be; nothing is written. 409 when it was saved since `base`; 422 with the reason for a change that cannot be made",
+    { ...json(ANSWERS.workspaceInventoryChanged, 201), also: 200 },
+  ),
+  'GET /api/v1/inventories/:id/versions': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    'The versions kept of an inventory, the newest first: what each did, by whom, when',
+    json(ANSWERS.inventoryVersions),
+  ),
+  'GET /api/v1/inventories/:id/versions/:version': S(
+    'Inventories',
+    'signed in',
+    I,
+  )('One version of an inventory, its text masked', json(ANSWERS.inventoryVersion)),
+  'POST /api/v1/inventories/:id/restore': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    'Make an old version (`version`) the newest again, as a new version made at `base`. 409 when it was saved since `base`',
+    { ...json(ANSWERS.workspaceInventoryChanged, 201), also: 200 },
+  ),
+  'DELETE /api/v1/inventories/:id': S(
+    'Inventories',
+    'signed in',
+    I,
+  )(
+    'Delete an inventory and its versions. 409 while an operation runs with it',
+    one('WorkspaceInventory'),
   ),
   'GET /api/v1/environments/:id': S(
     'Environments',
@@ -2067,6 +2206,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/events': 'can see',
   'GET /api/v1/projects/:id/drafts': 'can see',
   'POST /api/v1/projects/:id/drafts': 'rw',
+  'POST /api/v1/projects/:id/role-drafts': 'rw',
   'GET /api/v1/drafts/:id': 'ro',
   'GET /api/v1/drafts/:id/events': 'ro',
   'POST /api/v1/drafts/:id/commands': 'rw',
@@ -2087,6 +2227,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/drafts/:id/start-from/awx': 'rw',
   'POST /api/v1/drafts/:id/start-from': 'rw',
   'POST /api/v1/drafts/:id/expand-role': 'rw',
+  'POST /api/v1/drafts/:id/open-role': 'rw',
   'GET /api/v1/projects/:id/changes': 'can see',
   'GET /api/v1/projects/:id/flows/history': 'ro',
   'GET /api/v1/projects/:id/scenarios': 'ro',
@@ -2132,6 +2273,17 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/workspaces/:id/environments': 'ro on the workspace',
   'POST /api/v1/workspaces/:id/environments': 'rw on the workspace',
   'GET /api/v1/environments/:id': 'ro on the workspace',
+  // AFS-424: inventories are read by who sees the workspace's files, changed by who may push.
+  'GET /api/v1/workspaces/:id/inventories': 'ro on the workspace',
+  'POST /api/v1/workspaces/:id/inventories': 'rw on the workspace',
+  'GET /api/v1/inventories/:id': 'ro on the workspace',
+  'PATCH /api/v1/inventories/:id': 'rw on the workspace',
+  'POST /api/v1/inventories/:id/changes': 'rw on the workspace',
+  'GET /api/v1/inventories/:id/versions': 'ro on the workspace',
+  'GET /api/v1/inventories/:id/versions/:version': 'ro on the workspace',
+  'POST /api/v1/inventories/:id/restore': 'rw on the workspace',
+  'POST /api/v1/inventories/:id/read': 'rw on the workspace',
+  'DELETE /api/v1/inventories/:id': 'rw on the workspace',
   'PATCH /api/v1/environments/:id': 'rw on the workspace',
   'DELETE /api/v1/environments/:id': 'rw on the workspace',
   'GET /api/v1/environments/:id/builds': 'ro on the workspace',
@@ -2185,6 +2337,8 @@ const NEEDS: Record<string, Who> = {
   'PUT /api/v1/projects/:id/watches': 'operator',
   'GET /api/v1/runs/:id/relaunch': 'ro',
   'GET /api/v1/runs/:id/hosts': 'ro',
+  'GET /api/v1/runs/:id/hosts.csv': 'ro',
+  'GET /api/v1/runs/:id/status': 'ro',
   // AFS-46: reading AWX and importing write a branch, configurations and schedules: rw on the
   // workspace; what was imported is seen with ro.
   'GET /api/v1/projects/:id/awx/templates': 'rw on the workspace',
@@ -2196,6 +2350,9 @@ const NEEDS: Record<string, Who> = {
   // AFS-217: a first check writes a commit and makes an operation.
   'GET /api/v1/projects/:id/first-check': 'rw on the workspace',
   'POST /api/v1/projects/:id/first-check': 'rw on the workspace',
+  // AFS-413: an operation made from a playbook, a script or a flow writes a commit too.
+  'POST /api/v1/projects/:id/make-operation': 'rw on the workspace',
+  'GET /api/v1/projects/:id/script-fields': 'rw on the workspace',
   // AFS-240: another branch or commit than its configuration names, a dev run, and a debug run
   // need rw on the flow: checked by the handler.
   'POST /api/v1/runs/:id/relaunch': 'operator',
@@ -2260,6 +2417,7 @@ const FLOW_QUERY: Record<string, string> = {
   'GET /api/v1/projects/:id/flows/view': 'path',
   'POST /api/v1/projects/:id/flows/catalog': 'path',
   'POST /api/v1/projects/:id/drafts': 'path',
+  'POST /api/v1/projects/:id/role-drafts': 'path',
   'POST /api/v1/projects/:id/drafts/restore': 'path',
   'GET /api/v1/projects/:id/flows/history': 'path',
   'GET /api/v1/projects/:id/scenarios': 'path',
@@ -2351,6 +2509,17 @@ async function targetOf(
     const row = id
       ? await db
           .selectFrom('environment')
+          .select('workspace_id')
+          .where('id', '=', id)
+          .executeTakeFirst()
+      : undefined;
+    return row ? { workspace: row.workspace_id } : undefined;
+  }
+  if ('inventory' in reach) {
+    const id = params[reach.inventory];
+    const row = id
+      ? await db
+          .selectFrom('workspace_inventory')
           .select('workspace_id')
           .where('id', '=', id)
           .executeTakeFirst()

@@ -3,6 +3,8 @@
 // here; the answer is what a run is made from, or everything that stands in its way.
 
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
+import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
 import {
   inputText,
   type LaunchField,
@@ -16,14 +18,32 @@ import type { ActionField } from '../actions/types';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import type { FlowError } from '../flowErrors';
+import {
+  INVENTORY_FILE,
+  type InventoryAtLaunch,
+  inventoryForLaunch,
+  modelOfText,
+} from '../inventories/store';
 import { type Git, GitError, refProblem } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
+import { VarIndexes } from '../projects/vars';
 import type { RunQueue } from '../runs/queue';
 import type { ScenarioChecks } from '../scenarios/checks';
 import { flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
+import { type Happens, happensOf } from './happens';
+import { type TypedHosts, typedHostsOf } from './typedHosts';
+import {
+  type DroppedDevice,
+  playbookSteps,
+  readPlaybook,
+  sameDevices,
+  wrappedDevices,
+} from './wrapped';
 
 /** What a launch may say beyond its configuration. */
+export type { TypedHosts } from './typedHosts';
+
 export interface LaunchRequest {
   mode?: RunMode;
   /** Another branch to take the newest commit of. */
@@ -41,6 +61,28 @@ export interface LaunchRequest {
    */
   environment?: string;
   inventory?: string;
+  /**
+   * AFS-422: a flow that wraps a playbook: the devices the person confirmed, when the pick only
+   * partly survives the inventory and the limit. It must be exactly the devices the launch works
+   * out now; a schedule or a link never gives it, so such a launch is refused.
+   */
+  devices?: string[];
+  /**
+   * AFS-426: read the operation's dynamic workspace inventory again before the run, for a device
+   * just added to its source; else the run takes its newest good answer.
+   */
+  readInventory?: boolean;
+  /**
+   * AFS-427: hosts no inventory has (names or addresses), added to the operation's inventory for
+   * this run in one of its groups (or under all): rw on the workspace (the route checks), check
+   * runs only.
+   */
+  typedHosts?: TypedHosts;
+  /**
+   * AFS-404: set by the server from a dev bundle that names a flow of its own (a role draft's
+   * check): the flow run in place of the operation's. Never taken from a request.
+   */
+  flowFile?: string;
 }
 
 export interface Problem {
@@ -65,6 +107,10 @@ export interface PreparedLaunch {
   flow: { file: string; key: string; name: string; version: number };
   mode: RunMode;
   inventory?: string;
+  /** AFS-424: the workspace inventory it runs with (its newest version at launch). */
+  workspaceInventory?: InventoryAtLaunch;
+  /** AFS-427: hosts typed at launch, added to its inventory for this check run. */
+  typedHosts?: TypedHosts;
   eeImage?: string;
   limit?: string;
   /** The inputs as the flow gets them. A secret-looking one is here in full: never send this on. */
@@ -76,6 +122,12 @@ export interface PreparedLaunch {
   dev?: string;
   /** AFS-177: run step by step (launch pages, API, MCP; never a schedule or an action). */
   step?: StepAsked;
+  /**
+   * AFS-422: a flow that wraps a playbook: the devices it runs on, and what its limit file holds
+   * (the devices, and localhost when the operation lets the playbook work on the controller).
+   */
+  devices?: string[];
+  limitHosts?: string[];
 }
 
 /** AFS-177: what a launch asks for: `{every: true}` pauses before each step, `points` at those. */
@@ -129,6 +181,8 @@ export interface LaunchForm {
   /** The flow's inputs as a form shows them, starting with the configuration's values. */
   fields: FormField[];
   inventory?: string;
+  /** AFS-424: the workspace inventory a run gets. */
+  workspaceInventory?: InventoryAtLaunch;
   eeImage?: string;
   limit?: string;
   /**
@@ -140,12 +194,24 @@ export interface LaunchForm {
   steps?: string[];
   /** AFS-272: the flow's approvals, by title, with the approvers each names (none: the default). */
   approvals?: { title: string; approvers: string[] }[];
+  /** AFS-410: what the flow does to the devices, for the "What will happen" lines. */
+  happens?: Happens;
+  /**
+   * AFS-410: some inventory source finds its hosts when it runs, so the devices are decided then.
+   * Only on the form route's answer.
+   */
+  dynamic?: boolean;
   /**
    * AFS-401 (ADR-0042 §5): the configuration's launch form, when it has one that is on: the
    * inputs it asks, in its words. `limited`: this person may not change the flow, so only those
    * may differ from the start values. Only on the form route's answer.
    */
   launchForm?: { fields: ActionField[]; limited: boolean };
+  /**
+   * AFS-422: a flow that wraps a playbook: the devices it runs on, and the picked names that do
+   * not run, with why (a person confirms those devices before it runs).
+   */
+  devices?: { run: string[]; dropped: DroppedDevice[] };
 }
 
 export type Prepared =
@@ -160,10 +226,16 @@ export type Prepared =
        * launch's own (422).
        */
       status?: 409;
+      /** AFS-422: the pick only partly survives: the devices are confirmed first. */
+      error?: 'confirm_devices';
     };
 
 /** The answer's status for a launch that cannot go: 409 for scenarios, else 422. */
 export const refusedStatus = (p: { status?: 409 }): 409 | 422 => p.status ?? 422;
+
+/** The error word of a launch that cannot go. */
+export const refusedError = (p: { status?: 409; error?: string }): string =>
+  p.error ?? (p.status ? 'scenarios_not_passed' : 'not_ready');
 
 export interface PrepareDeps {
   db: Kysely<Schema>;
@@ -179,7 +251,12 @@ export interface PrepareDeps {
    * unless the flow's scenarios at the commit passed in Ansible (ADR-0041 §5).
    */
   scenarios?: Pick<ScenarioChecks, 'refusal'>;
+  /** AFS-422: the inventory's names (a flow that wraps a playbook); else read here. */
+  vars?: VarIndexes;
 }
+
+/** AFS-422: the inventory reader of callers that bring none, one per repository store. */
+const ownVars = new WeakMap<Git, VarIndexes>();
 
 /** How far `stepsOf` lists: enough to see what a run does, short enough to read beside a form. */
 export const STEPS_SHOWN = 12;
@@ -227,10 +304,12 @@ const flowOf = (doc: FlowDocument, file: string): PreparedLaunch['flow'] => ({
  */
 export async function prepareLaunch(
   deps: PrepareDeps,
-  config: LaunchConfig,
+  given: LaunchConfig,
   request: LaunchRequest = {},
   look = true,
 ): Promise<Prepared> {
+  // AFS-404: a role draft's check runs its own one-step flow with the operation's settings.
+  const config = request.flowFile ? { ...given, flowFile: request.flowFile } : given;
   const fail = (message: string, field?: string, errors?: FlowError[]): Prepared => ({
     ok: false,
     problems: [{ message, ...(field ? { field } : {}), ...(errors?.length ? { errors } : {}) }],
@@ -286,7 +365,30 @@ export async function prepareLaunch(
     if (!env.image) return fail(env.why ?? 'The environment has no image', 'environment');
     eeImage = env.image;
   }
-  const inventory = request.inventory?.trim() || config.inventory;
+  // AFS-424: the operation's workspace inventory, at its newest version, unless a dev run names
+  // a file of the repository.
+  const ownFile = request.inventory?.trim();
+  const kept =
+    !ownFile && config.inventoryId
+      ? await inventoryForLaunch(deps.db, config.inventoryId, project.workspace)
+      : undefined;
+  if (!ownFile && config.inventoryId && !kept)
+    return fail("The operation's workspace inventory is gone: pick another", 'inventory');
+  // AFS-426: a dynamic one runs with its newest good answer; it has none until a read went well.
+  if (kept?.unread)
+    return fail(
+      `The inventory ${kept.name} has not been read yet: read it on its page, or see why its reads fail`,
+      'inventory',
+    );
+  const workspaceInventory = kept
+    ? {
+        id: kept.id,
+        name: kept.name,
+        version: kept.version,
+        ...(kept.read !== undefined ? { read: kept.read } : {}),
+      }
+    : undefined;
+  const inventory = kept ? undefined : ownFile || config.inventory;
   if (
     inventory &&
     (inventory.length > 500 ||
@@ -303,6 +405,7 @@ export async function prepareLaunch(
   }
   const steps = stepsOf(flow.doc);
   const approvals = approvalsOf(flow.doc);
+  const happens = happensOf(flow.doc);
   const form: LaunchForm = {
     commit,
     ...(pinned ? {} : { ref: ref ?? project.gitRef }),
@@ -310,10 +413,12 @@ export async function prepareLaunch(
     mode,
     fields,
     ...(inventory ? { inventory } : {}),
+    ...(workspaceInventory ? { workspaceInventory } : {}),
     ...(eeImage ? { eeImage } : {}),
     ...(limit ? { limit } : {}),
     ...(steps.length ? { steps } : {}),
     ...(approvals.length ? { approvals } : {}),
+    happens,
   };
 
   const problems: Problem[] = [];
@@ -343,6 +448,19 @@ export async function prepareLaunch(
   const read = readFields(fields, texts);
   if ('error' in read && !problems.some((p) => p.field === read.field))
     problems.push({ field: read.field, message: read.error });
+  // AFS-427: hosts typed at launch join a named inventory: a workspace one or a file.
+  let typedHosts: TypedHosts | undefined;
+  if (request.typedHosts) {
+    const groups = kept
+      ? (await modelOfText(kept.text).catch(() => undefined))?.model.groups.map((g) => g.name)
+      : undefined;
+    const typed =
+      !kept && !inventory
+        ? { error: 'Hosts not in the inventory need an inventory the operation names' }
+        : typedHostsOf(request.typedHosts, mode, groups);
+    if ('error' in typed) problems.push({ field: 'typedHosts', message: typed.error });
+    else typedHosts = typed;
+  }
   if (inventory && !(await deps.git.exists(project.id, commit, inventory)))
     problems.push({
       field: 'inventory',
@@ -386,6 +504,60 @@ export async function prepareLaunch(
       status: 409,
     };
 
+  // AFS-422: a wrapped playbook names its own hosts: the run is held to the picked devices.
+  const targets = targetsOf(flow.doc, read.inputs);
+  let wrapped: { devices: string[]; limitHosts: string[] } | undefined;
+  const playbooks = playbookSteps(flow.doc);
+  if (playbooks.length) {
+    const readText = async (path: string) =>
+      (await deps.git.read(project.id, commit, path).catch(() => undefined))?.toString('utf8');
+    const readings = await Promise.all(
+      [...new Set(playbooks.map((n) => n.impl?.ref ?? ''))].map((ref) =>
+        readPlaybook(readText, ref),
+      ),
+    );
+    let vars = deps.vars ?? ownVars.get(deps.git);
+    if (!vars) {
+      vars = new VarIndexes(deps.git);
+      ownVars.set(deps.git, vars);
+    }
+    const names = await (kept
+      ? buildVarIndex(memoryFs({ [INVENTORY_FILE]: kept.text }), { inventory: INVENTORY_FILE })
+      : vars.index(project.id, commit, { inventory: inventory ?? '' })
+    ).catch(() => undefined);
+    const inventoryName = kept?.name ?? inventory;
+    const held = wrappedDevices({
+      pick: targets,
+      ...(limit ? { limit } : {}),
+      ...(names ? { inventory: names } : {}),
+      ...(inventoryName ? { inventoryName } : {}),
+      readings,
+      controllerPlays: !!config.controllerPlays,
+    });
+    if (!held.ok)
+      return {
+        ok: false,
+        problems: [{ message: held.message, ...(held.field ? { field: held.field } : {}) }],
+        form,
+      };
+    form.devices = { run: held.devices, dropped: held.dropped };
+    if (held.dropped.length && !(request.devices && sameDevices(request.devices, held.devices))) {
+      const not = held.dropped.map((d) => `${d.name} (${d.why})`).join(', ');
+      return {
+        ok: false,
+        problems: [
+          {
+            field: 'devices',
+            message: `Confirm the devices: it runs on ${held.devices.join(', ')}; not on ${not}`,
+          },
+        ],
+        form,
+        error: 'confirm_devices',
+      };
+    }
+    wrapped = { devices: held.devices, limitHosts: held.limit };
+  }
+
   return {
     ok: true,
     form,
@@ -397,11 +569,14 @@ export async function prepareLaunch(
       flow: form.flow,
       mode,
       ...(inventory ? { inventory } : {}),
+      ...(workspaceInventory ? { workspaceInventory } : {}),
+      ...(typedHosts ? { typedHosts } : {}),
       ...(eeImage ? { eeImage } : {}),
       ...(limit ? { limit } : {}),
       inputs: read.inputs,
-      targets: targetsOf(flow.doc, read.inputs),
+      targets,
       credentials: config.credentials,
+      ...(wrapped ?? {}),
     },
   };
 }

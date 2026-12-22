@@ -313,6 +313,54 @@ export async function inboxFor(
       setting: { refused: refused.map(({ name, label, why }) => ({ name, label, why })) },
     });
 
+  // AFS-426: dynamic inventories whose newest read failed, to who may change them, until a read
+  // goes well again (not marked read: launches keep using an older answer meanwhile).
+  const failing = await db
+    .selectFrom('workspace_inventory')
+    .innerJoin('workspace', 'workspace.id', 'workspace_inventory.workspace_id')
+    .select([
+      'workspace_inventory.id as id',
+      'workspace_inventory.name as name',
+      'workspace_inventory.failed_at as failedAt',
+      'workspace_inventory.read_error as error',
+      'workspace_inventory.last_read as lastRead',
+      'workspace.id as workspace',
+      'workspace.key as workspaceKey',
+      'workspace.name as workspaceName',
+    ])
+    .where('workspace_inventory.kind', '=', 'dynamic')
+    .where('workspace_inventory.failed_at', 'is not', null)
+    .execute();
+  for (const f of failing) {
+    if (who.only && f.workspace !== who.only) continue;
+    if (!who.admin && access.onWorkspace(f.workspace) !== 'rw') continue;
+    const lastGood =
+      f.lastRead !== null
+        ? (
+            await db
+              .selectFrom('workspace_inventory_read')
+              .select('last_at')
+              .where('inventory_id', '=', f.id)
+              .where('number', '=', f.lastRead)
+              .executeTakeFirst()
+          )?.last_at
+        : undefined;
+    items.push({
+      kind: 'inventory',
+      id: f.id,
+      workspace: { id: f.workspace, key: f.workspaceKey, name: f.workspaceName },
+      title: `The inventory ${f.name} could not be read`,
+      since: f.failedAt as string,
+      verbs: ['open'],
+      inventory: {
+        id: f.id,
+        name: f.name,
+        error: f.error ?? 'The read failed',
+        ...(lastGood ? { lastGood } : {}),
+      },
+    });
+  }
+
   // What needs a decision first, then what waits on a run of one's own, then the rest; the
   // oldest first within each, as a queue is worked through.
   const ORDER: InboxKind[] = [
@@ -321,6 +369,7 @@ export async function inboxFor(
     'twice',
     'contact',
     'failed',
+    'inventory',
     'certificate',
     'setting',
     'draft',

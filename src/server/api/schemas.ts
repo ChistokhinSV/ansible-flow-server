@@ -85,6 +85,12 @@ const AWX_IMPORT = obj(
   },
   'An AWX import or its preview',
 );
+/** AFS-412: how one thing of an earlier check run compares with the run an approval is of. */
+const comparison = obj(
+  { is: of('same', 'differs', 'not verified') },
+  { how: str },
+  'How one thing compares: same, differs (and how; a secret input only that it differs) or not verified',
+);
 /** AFS-407: how many of a run's hosts ended in one place. */
 const OUTCOME_COUNT = obj(
   { key: str, label: str, count: int },
@@ -130,6 +136,8 @@ const INBOX_KINDS = [
   // AFS-332: a run out of contact; hosts changed by a lost run and its run again.
   'contact',
   'twice',
+  // AFS-426: a dynamic workspace inventory whose newest read failed.
+  'inventory',
 ];
 
 /** An object: the fields it always has, and those it may have. */
@@ -498,6 +506,39 @@ export const SCHEMAS = {
     },
     "A build of an environment's image",
   ),
+  // AFS-424: an inventory kept on the server for a workspace.
+  WorkspaceInventory: obj(
+    {
+      id: str,
+      workspace: str,
+      name: str,
+      kind: of('static', 'dynamic'),
+      version: int,
+      hosts: int,
+      groups: int,
+      createdBy: str,
+      createdAt: time,
+      updatedBy: str,
+      updatedAt: time,
+      usedBy: listOf(obj({ id: str, name: str, project: str })),
+    },
+    {
+      description: str,
+      dynamic: obj(
+        { credentials: strings, everyMinutes: int },
+        {
+          environment: str,
+          nextReadAt: time,
+          lastRead: obj({ number: int, firstAt: time, lastAt: time, version: int }),
+          failedAt: time,
+          readError: str,
+          reading: bool,
+        },
+        'AFS-426: how a dynamic inventory is read, its newest good answer, and a failed read',
+      ),
+    },
+    'An inventory of a workspace, kept on the server: its hosts and groups counted, and the operations that run with it',
+  ),
   Environment: obj(
     {
       id: str,
@@ -598,6 +639,8 @@ export const SCHEMAS = {
       operation: obj({ id: str, name: str }),
       ref: str,
       inventory: str,
+      workspaceInventory: obj({ id: str, name: str, version: int }, { read: int }),
+      typedHosts: obj({ hosts: strings }, { group: str }),
       eeImage: str,
       limit: str,
       claimedAt: time,
@@ -746,10 +789,24 @@ export const SCHEMAS = {
       deciders: strings,
       next: obj({}, { approved: str, rejected: str, timeout: str }),
       after: strings,
+      rejectedAfter: strings,
+      rejectedEnds: bool,
       evidence: obj(
         {},
         {
-          checkRun: obj({ id: str, number: int, state: str, sameCommit: bool }, { endedAt: time }),
+          checkRun: obj(
+            { id: str, number: int, state: str, sameCommit: bool },
+            {
+              endedAt: time,
+              compared: obj({
+                commit: comparison,
+                inputs: comparison,
+                selection: comparison,
+                devices: comparison,
+                inventory: comparison,
+              }),
+            },
+          ),
         },
       ),
       mayDecide: bool,
@@ -824,6 +881,7 @@ export const SCHEMAS = {
             draft: obj({ id: str, file: str, flow: str, others: strings, behind: bool }),
             certificate: obj({ notAfter: time, daysLeft: int, names: strings }),
             setting: obj({ refused: listOf(obj({ name: str, label: str, why: str })) }, {}),
+            inventory: obj({ id: str, name: str, error: str }, { lastGood: time }),
           },
         ),
       ),
@@ -937,6 +995,8 @@ export const SCHEMAS = {
       gitRef: str,
       commit: str,
       inventory: str,
+      inventoryId: str,
+      inventoryName: str,
       eeImage: str,
       environment: str,
       limit: str,
@@ -993,6 +1053,11 @@ export const SCHEMAS = {
         description:
           "AFS-45: a real launch is refused (409) unless the commit's scenarios passed in Ansible",
       },
+      controllerPlays: {
+        const: true,
+        description:
+          'AFS-422: its wrapped playbooks may run plays on the controller (localhost); else such a launch is refused',
+      },
     },
     'An operation: a flow of a project with what its runs start with',
   ),
@@ -1011,11 +1076,20 @@ export const SCHEMAS = {
     {
       ref: str,
       inventory: str,
+      workspaceInventory: obj({ id: str, name: str, version: int }, { read: int }),
       eeImage: str,
       limit: str,
       origins: textMap,
       steps: strings,
       approvals: listOf(obj({ title: str, approvers: strings })),
+      happens: obj({
+        contact: { type: 'string', enum: ['yes', 'no', 'unknown'] },
+        realInCheck: strings,
+        unknowable: strings,
+      }),
+      dynamic: bool,
+      // AFS-422: a flow that wraps a playbook: the devices it runs on, and the picked names that do not.
+      devices: obj({ run: strings, dropped: listOf(obj({ name: str, why: str })) }),
       launchForm: obj({
         fields: listOf(
           obj(
@@ -1185,7 +1259,9 @@ export const SCHEMAS = {
       inputs: listOf(obj({ label: str, value: str })),
     },
     {
-      waiting: obj({ step: str, by: strings, since: time }),
+      waiting: obj({ step: str, by: strings, since: time }, { deadline: time, timeout: str }),
+      stepAt: obj({ at: int, of: int, title: str }),
+      devices: int,
       failed: str,
       runPage: str,
       again: str,
@@ -1322,7 +1398,16 @@ export const SCHEMAS = {
       updatedAt: time,
       editors: { ...listOf(editor), description: 'Everyone who changed it, the first first' },
     },
-    {},
+    {
+      role: {
+        ...str,
+        description: 'A role edited as a flow: its folder (also `file`); Save writes its files',
+      },
+      notes: {
+        ...listOf(str),
+        description: 'A role just opened: what the reading says (keys kept but not shown)',
+      },
+    },
     'A draft: a flow edited on the server, not saved yet',
   ),
   DraftPerson: obj(
@@ -1676,6 +1761,7 @@ export const ANSWERS = {
     },
     {
       limitHosts: listOf(str),
+      inventoryText: { ...str, description: "AFS-424: the run's workspace inventory (YAML)" },
       gate: open(obj({})),
       approvals: open(obj({})),
       earlierEvents: listOf(str),
@@ -1689,7 +1775,13 @@ export const ANSWERS = {
       external: listOf(str),
       inputs: open(obj({})),
     },
-    { server: obj({ url: str, verifyTls: bool, token: str }) },
+    {
+      server: obj({ url: str, verifyTls: bool, token: str }),
+      bound: {
+        ...listOf(open(obj({}))),
+        description: 'AFS-425: the credentials its workspace inventory names on groups and hosts',
+      },
+    },
     "The job's secrets: sent once per attempt, never kept on the worker's disk",
   ),
   workerEvents: obj({ kept: int }, {}, 'The last batch the server kept'),
@@ -1757,8 +1849,31 @@ export const ANSWERS = {
       defaultImage: str,
       flows: strings,
     },
-    { cfgInventory: str, operations: strings },
+    { cfgInventory: str, operations: strings, scripts: strings },
     'What a first check run of a playbook offers',
+  ),
+  scriptFields: obj(
+    {
+      path: str,
+      fields: listOf(
+        obj(
+          { name: str, type: str, from: of('argument', 'input') },
+          {
+            flag: str,
+            switch: bool,
+            whenFalse: bool,
+            many: bool,
+            repeat: bool,
+            required: bool,
+            default: anything,
+            description: str,
+            choices: listOf(anything),
+          },
+        ),
+      ),
+    },
+    { tooLarge: bool },
+    'The fields a script takes, as far as its text says',
   ),
   firstCheck: obj(
     {
@@ -1776,8 +1891,28 @@ export const ANSWERS = {
   ),
   runHosts: obj(
     { hosts: listOf(HOST_OUTCOME), total: int, page: int },
-    { counts: listOf(OUTCOME_COUNT), next: int, going: bool },
+    {
+      counts: listOf(OUTCOME_COUNT),
+      next: int,
+      going: bool,
+      ends: listOf(
+        obj({ id: str, key: str, title: str, label: str, count: int }, { failed: bool }),
+      ),
+      outputs: values,
+    },
     'How each host of a run went, one line per host',
+  ),
+  runStatus: obj(
+    { state: str },
+    {
+      stepAt: obj({ at: int, of: int, title: str }),
+      devices: int,
+      waiting: obj(
+        { step: str, by: strings, since: time },
+        { deadline: time, timeout: str, gate: str },
+      ),
+    },
+    'Where a run is now: the step it runs of how many, its devices, the approval it waits at',
   ),
   pausePoints: obj(
     {
@@ -1859,6 +1994,8 @@ export const ANSWERS = {
       },
       limited: obj({ pattern: str, hosts: strings, count: int }),
       inventory: str,
+      workspaceInventory: obj({ id: str, name: str, version: int }, { read: int }),
+      connections: listOf(obj({ via: strings, count: int, hosts: strings })),
       field: str,
       groupsError: str,
       readAt: {
@@ -1927,6 +2064,7 @@ export const ANSWERS = {
         groups: listOf(obj({ id: str, name: str })),
       }),
       tokens: listOf(ref('PublicationToken')),
+      standing: obj({ runners: int }, { branch: str, commit: str, pinned: str, unsaved: bool }),
       place: obj({
         workspaceKey: str,
         workspaceName: str,
@@ -2224,6 +2362,55 @@ export const ANSWERS = {
     },
     "A project's inventory as its files have it",
   ),
+  workspaceInventory: obj(
+    { inventory: ref('WorkspaceInventory'), text: str, model: open(obj({})), mayChange: bool },
+    { hostVarsLeftOut: bool },
+    'The inventory, its YAML text with secret-looking values masked, and its model',
+  ),
+  workspaceInventoryRead: obj(
+    { inventory: ref('WorkspaceInventory') },
+    {
+      outcome: open(
+        obj({ ok: bool }, { number: int, changed: bool, hosts: int, groups: int, error: str }),
+      ),
+      reading: bool,
+    },
+    'AFS-426: the inventory after Read now, with how the read went, or `reading` while it goes on',
+  ),
+  workspaceInventoryChanged: {
+    anyOf: [
+      obj(
+        {
+          base: int,
+          lines: strings,
+          text: str,
+          model: open(obj({})),
+          files: listOf(
+            obj(
+              {
+                path: str,
+                lines: listOf(obj({ type: of(' ', '-', '+'), text: str }, { line: int })),
+              },
+              { from: str, added: bool },
+            ),
+          ),
+        },
+        {},
+        'What the change would make (preview)',
+      ),
+      obj(
+        { inventory: ref('WorkspaceInventory') },
+        { lines: strings, unchanged: bool },
+        'The version saved (201), or nothing to change (200)',
+      ),
+    ],
+  },
+  inventoryVersions: listOf(obj({ version: int, note: str, by: str, at: time })),
+  inventoryVersion: obj(
+    { version: int, note: str, by: str, at: time, text: str },
+    {},
+    'One version: its YAML text, secret-looking values masked',
+  ),
   inventoryChanged: {
     anyOf: [
       obj(
@@ -2339,6 +2526,7 @@ export const ANSWERS = {
     {},
     "The draft, with the step made the subflow of its role's tasks",
   ),
+  roleOpened: obj({ path: str }, {}, "The role's folder in the repository (roles/<name>)"),
   secretProviderChoices: listOf(
     obj({ key: str, name: str, kind: str }, {}, 'A secret provider the workspace may use'),
   ),
@@ -2386,7 +2574,13 @@ export const ANSWERS = {
       file: str,
       base: str,
     },
-    {},
+    {
+      flowFile: {
+        ...str,
+        description:
+          "A role's draft: the flow of one step that runs the role, which its check runs run in place of the operation's (also `file`)",
+      },
+    },
     "AFS-403: a flow's draft kept as a commit for a check run: `id` is what a launch names as `dev`, `base` the commit the draft began from",
   ),
   serverDefault: obj(

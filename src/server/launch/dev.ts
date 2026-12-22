@@ -20,6 +20,8 @@ export interface DevBundle {
   createdBy: string;
   createdAt: string;
   expiresAt: string;
+  /** AFS-404: the flow its check runs run in place of the operation's. */
+  flowFile?: string;
 }
 
 const bundleOf = (row: Schema['dev_bundle']): DevBundle => ({
@@ -30,6 +32,7 @@ const bundleOf = (row: Schema['dev_bundle']): DevBundle => ({
   createdBy: row.created_login,
   createdAt: row.created_at,
   expiresAt: row.expires_at,
+  ...(row.flow_file ? { flowFile: row.flow_file } : {}),
 });
 
 /** Takes a bundle into the project's repository; throws GitError with why when it cannot. */
@@ -71,7 +74,13 @@ export const DRAFT_PREFIX = 'draft-';
 export async function addDevCommit(
   db: Db,
   git: Git,
-  input: { project: string; commit: string; by: { id: string; login: string }; keepHours: number },
+  input: {
+    project: string;
+    commit: string;
+    by: { id: string; login: string };
+    keepHours: number;
+    flowFile?: string;
+  },
   now = new Date(),
 ): Promise<DevBundle> {
   // The id says what it is: a run keeps only the id, and names a draft's run by it (the row here
@@ -87,6 +96,7 @@ export async function addDevCommit(
     created_login: input.by.login,
     created_at: now.toISOString(),
     expires_at: new Date(now.getTime() + input.keepHours * 3_600_000).toISOString(),
+    ...(input.flowFile ? { flow_file: input.flowFile } : {}),
   };
   await db.insertInto('dev_bundle').values(row).execute();
   return bundleOf(row);

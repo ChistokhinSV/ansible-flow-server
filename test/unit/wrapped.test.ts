@@ -1,0 +1,202 @@
+// AFS-422: a flow that wraps a playbook is held to the devices the launch picked.
+import { describe, expect, it } from 'vitest';
+import type { InventoryNames } from '../../src/server/actions/store';
+import {
+  failUnserved,
+  NOTHING_RAN,
+  readPlaybook,
+  servedDevices,
+  wrappedDevices,
+} from '../../src/server/launch/wrapped';
+
+const repo =
+  (files: Record<string, string>) =>
+  async (path: string): Promise<string | undefined> =>
+    files[path];
+
+const inventory: InventoryNames = {
+  hosts: ['fw-01', 'fw-02', 'sw-edge-01', 'localhost'],
+  groups: {
+    firewalls: { parents: [], hosts: ['fw-01', 'fw-02'] },
+    edge: { parents: [], hosts: ['sw-edge-01'] },
+  },
+};
+
+describe('readPlaybook', () => {
+  it('follows imports and roles, and finds controller work, delegation and added hosts', async () => {
+    const read = repo({
+      'site.yml':
+        '- import_playbook: plays/fw.yml\n- hosts: localhost\n  tasks:\n    - debug: {}\n',
+      'plays/fw.yml':
+        '- hosts: firewalls\n  roles: [backup]\n  tasks:\n    - command: x\n      delegate_to: sw-edge-01\n',
+      'roles/backup/tasks/main.yml': '- include_tasks: save.yml\n- add_host: {name: fw-09}\n',
+      'roles/backup/tasks/save.yml': '- command: y\n  delegate_to: localhost\n',
+    });
+    const r = await readPlaybook(read, 'site.yml');
+    expect(r.plays.map((p) => p.hosts)).toEqual(['firewalls', 'localhost']);
+    expect(r.controller).toEqual([
+      'roles/backup/tasks/save.yml:1: a task delegated to localhost',
+      'site.yml:2: a play on localhost',
+    ]);
+    expect(r.refused).toEqual([
+      'plays/fw.yml:4: a task delegated to sw-edge-01',
+      'roles/backup/tasks/main.yml:2: add_host adds hosts while it runs',
+    ]);
+  });
+
+  it('refuses what it cannot read now', async () => {
+    const read = repo({
+      'site.yml':
+        '- hosts: all\n  roles: [cisco.ios.backup]\n  tasks:\n    - include_tasks: "{{ which }}.yml"\n',
+    });
+    const r = await readPlaybook(read, 'site.yml');
+    expect(r.refused).toEqual([
+      'site.yml:4: include_tasks names its file only when it runs',
+      'site.yml:2: the role cisco.ios.backup is not in the repository',
+    ]);
+  });
+});
+
+const plain = {
+  plays: [{ hosts: '{{ afd_hosts }}', at: 'site.yml:1' }],
+  controller: [],
+  refused: [],
+};
+
+describe('wrappedDevices', () => {
+  it('runs on the pick within the limit, and names what it drops', () => {
+    const got = wrappedDevices({
+      pick: ['firewalls', 'fw-07'],
+      limit: 'fw-02,sw-edge-01',
+      inventory,
+      inventoryName: 'hosts.yml',
+      readings: [plain],
+      controllerPlays: false,
+    });
+    expect(got).toEqual({
+      ok: true,
+      devices: ['fw-02'],
+      limit: ['fw-02'],
+      dropped: [
+        { name: 'fw-07', why: 'not in hosts.yml' },
+        { name: 'fw-01', why: "outside the operation's limit" },
+      ],
+    });
+  });
+
+  it('refuses an empty result', () => {
+    const got = wrappedDevices({
+      pick: ['fw-07'],
+      inventory,
+      readings: [plain],
+      controllerPlays: false,
+    });
+    expect(got.ok).toBe(false);
+  });
+
+  it('refuses controller work the operation does not allow, and lets it run when it does', () => {
+    const controller = { ...plain, controller: ['site.yml:2: a play on localhost'] };
+    const denied = wrappedDevices({
+      pick: ['fw-01'],
+      inventory: { ...inventory, hosts: ['fw-01'] },
+      readings: [controller],
+      controllerPlays: false,
+    });
+    expect(denied).toMatchObject({ ok: false });
+    const allowed = wrappedDevices({
+      pick: ['fw-01'],
+      inventory: { ...inventory, hosts: ['fw-01'] },
+      readings: [controller],
+      controllerPlays: true,
+    });
+    expect(allowed).toMatchObject({ ok: true, devices: ['fw-01'], limit: ['fw-01', 'localhost'] });
+  });
+
+  it('refuses a play on all when localhost is in the inventory and in the limit', () => {
+    const got = wrappedDevices({
+      pick: ['fw-01'],
+      inventory,
+      readings: [
+        {
+          plays: [
+            { hosts: 'all', at: 'site.yml:1' },
+            { hosts: 'localhost', at: 'site.yml:5' },
+          ],
+          controller: ['site.yml:5: a play on localhost'],
+          refused: [],
+        },
+      ],
+      controllerPlays: true,
+    });
+    expect(got).toMatchObject({ ok: false });
+    expect((got as { message: string }).message).toContain('site.yml:1');
+  });
+
+  it('takes only names when the inventory finds its hosts when it runs', () => {
+    const dynamic = { hosts: [], groups: {}, dynamic: true };
+    expect(
+      wrappedDevices({
+        pick: ['fw-01'],
+        inventory: dynamic,
+        readings: [plain],
+        controllerPlays: false,
+      }),
+    ).toMatchObject({ ok: true, devices: ['fw-01'] });
+    expect(
+      wrappedDevices({
+        pick: ['firewalls,sw-*'],
+        inventory: dynamic,
+        readings: [plain],
+        controllerPlays: false,
+      }),
+    ).toMatchObject({ ok: false });
+  });
+});
+
+describe('servedDevices and failUnserved', () => {
+  it('counts only tasks of the playbook’s own plays, never skipped ones', () => {
+    const events = [
+      { event: 'play', name: 'Back up firewalls' },
+      { event: 'result', status: 'ok', host: 'fw-01', task: 'Gathering Facts' },
+      { event: 'result', status: 'ok', host: 'fw-01', task: 'save' },
+      { event: 'result', status: 'skipped', host: 'fw-02', task: 'save' },
+      { event: 'play', name: '[run] Run site.yml: route' },
+      { event: 'result', status: 'ok', host: 'fw-02', task: '[run] route ok_hosts' },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join('\n');
+    const { served } = servedDevices([events], new Set(['[run] Run site.yml: route']));
+    expect([...served]).toEqual(['fw-01']);
+  });
+
+  it('fails a device nothing ran for at the playbook step and off the way after it', () => {
+    const doc = {
+      nodes: [
+        { id: 'run', type: 'task', key: 'run', title: 'Run site.yml' },
+        { id: 'done', type: 'end', key: 'done', title: 'Done' },
+      ],
+      edges: [
+        { id: 'e', from: { node: 'run', port: 'ok_hosts' }, to: { node: 'done', port: 'in' } },
+      ],
+    } as never;
+    const s = failUnserved(
+      {
+        nodes: { run: { ok_hosts: ['fw-01', 'fw-02'] }, done: { done: ['fw-01', 'fw-02'] } },
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        hosts: ['fw-01', 'fw-02'],
+        stoppedEarly: false,
+      },
+      ['fw-02'],
+      doc,
+      'run',
+      'Run site.yml',
+    );
+    expect(s.nodes).toEqual({
+      run: { ok_hosts: ['fw-01'], failed: ['fw-02'] },
+      done: { done: ['fw-01'] },
+    });
+    expect(s.outcome).toEqual({ 'fw-02': NOTHING_RAN });
+  });
+});

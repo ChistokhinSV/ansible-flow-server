@@ -1545,7 +1545,12 @@ describe('AFS-266: the app menu folded to an icon rail', () => {
       );
     // AFS-274, AFS-409: the same groups as the menu unfolded.
     expect(labels('Work')).toEqual(['Inbox', 'Runs', 'Approvals, 2 waiting for you']);
-    expect(labels('Build')).toEqual(['Workspace: Network team, change', 'Projects', 'Library']);
+    expect(labels('Build')).toEqual([
+      'Workspace: Network team, change',
+      'Projects',
+      'Inventories',
+      'Library',
+    ]);
     expect(labels('Administration')).toEqual([
       'Environments',
       'Credentials',

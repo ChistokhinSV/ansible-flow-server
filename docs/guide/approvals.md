@@ -25,17 +25,34 @@ or notifying anyone.
 Open **Work › Approvals** (`/approvals`), the run's **Details** side bar, or the step on the canvas.
 Before you decide, each gate shows what happens next:
 
-- **If approved**: the step sequence hosts will run next (`Upgrade › Post-checks › Done`).
-- **If rejected**: where hosts route instead (`Not approved`).
+- **Approve**: "The run continues now with Upgrade": the step the hosts go to next.
+- **Reject**: "The run takes its rejected path: Notify on-call › Open a ticket, then ends". Runs
+  that reached their approval before 1.4 name only the first step of that path.
 - **If nobody decides (`settings.timeout`)**: when an approval step configures `settings.timeout`
   and nobody decides in time, the gate times out and sends waiting hosts through its **`timeout`
   port, or through `rejected` when `timeout` is not wired**. A gate with no timeout says it has no
   time limit and waits until someone decides.
-- **Evidence**: the latest completed **Check** run of the same operation that had ended
-  before this run was launched (how it went, when, and whether at the same commit).
-- **Summary**: when the approval step has a **Summary** in the flow, what the run computed for the
-  approvers when the hosts got there, under the step's message: for example which hosts will
-  change and from which version to which.
+- **This run found**: what this run found before the approval. When the approval step has a
+  **Summary** in the flow, it is what the run computed for the approvers when the hosts got there,
+  for example which hosts will change and from which version to which. Then the hosts that wait
+  there.
+- **Earlier check**: the latest **Check** run of the same operation that had ended before this
+  run was launched: how it went and when, then that check compared with this run. Each line reads
+  **same**, **differs** (and how) or **not verified**:
+  - **Commit**: the flow's commit.
+  - **Inputs**: the values each run was launched with, compared on the server. A plain input that
+    differs is named; a secret that differs reads "a protected input differs" and is never shown.
+  - **Selection**: the hosts as asked for: all hosts of the inventory, a limit, or the hosts chosen
+    for a run again on some hosts.
+  - **Devices**: the hosts each run actually had. A group of the same name with other members
+    reads "Selection: same" and "Devices: differ: +fw-02"; a host the check had and this run
+    does not is shown as "−sw-edge-03".
+  - **Inventory**: "same file" means the same inventory file. Its content is not compared, and it
+    may have changed between the two runs.
+
+  A line whose data one of the runs did not keep (an older run, a run that never got its hosts)
+  reads **not verified**. With no such check run, it says "No earlier check of this operation".
+  A check proves nothing about what the steps before the approval changed in this run.
 - **Message**: the step's message, like the summary rendered by the run with its values and shown
   as Markdown and HTML (sanitised the same way, the run's secret values masked). Flows made with a
   designer before 1.4.0-rc.9, and approvals the run had not reached, show the message as written.
@@ -48,7 +65,8 @@ the run, which the flow's playbook renders once when hosts reach the step (set i
 Details in the editor; see the designer's guide on approvals).
 
 - **Where it shows**: an approval's, on its card (on **Work › Approvals** and on the run's page),
-  in the email and webhook that say it waits, and in the MCP tools' `approval_list`; an end's, on
+  in the email and webhook that say it waits, and in the MCP tools' `approval_list` (which also
+  gives `found`, `ifApproved`, `ifRejected` and the `earlierCheck` lines); an end's, on
   the run's page under **Summary**, above the hosts, and in `run_status` (`summaries`).
 - **What is shown**: Markdown and plain HTML (emphasis, lists, tables, headings, links to `http`,
   `https` and `mailto`, opened in a new tab). Scripts, styles, forms, pictures, frames and every

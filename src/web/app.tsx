@@ -47,6 +47,7 @@ import { AdminOnly, NotFound, ProjectPage, Workspace, Workspaces } from './pages
 import { useSaidWorkspace } from './pageWorkspace';
 import { GroupPage, PeoplePage, UserPage } from './people';
 import { type Reach, reachOf } from './reach';
+import { ROLE_FOLDER, RoleEditPage } from './roleEdit';
 import { Link, match, navigate, usePath } from './router';
 import { RunPage, RunsPage } from './runs';
 import { listenForSaveKey } from './saveKey';
@@ -59,6 +60,7 @@ import { QueuePage } from './targets';
 import { applyTheme, nextTheme, storedTheme, type ThemeChoice } from './theme';
 import { BarSlot, Icon, type IconName, keepFold, keptFold, useFocusLanding, useLoad } from './ui';
 import { WorkerPage, WorkersPage } from './workers';
+import { WorkspaceInventoryPage } from './workspaceInventories';
 
 type Session =
   | { state: 'loading' }
@@ -97,6 +99,28 @@ function Page({
     } catch {
       return <NotFound />;
     }
+  }
+  // AFS-404: a role edited as a flow; its folder has slashes too (roles/<name>).
+  const role = /^\/w\/([^/]+)\/([^/]+)\/role\/(.+)$/.exec(path);
+  if (role) {
+    try {
+      const [workspace, project, dir] = role.slice(1).map(decodeURIComponent);
+      if (workspace && project && dir && ROLE_FOLDER.test(dir))
+        return (
+          <RoleEditPage
+            // Another role is another draft: the page starts over.
+            key={`${workspace}/${project}/${dir}`}
+            me={me}
+            workspace={workspace}
+            project={project}
+            dir={dir}
+            theme={theme}
+          />
+        );
+    } catch {
+      // A broken address is not found, below.
+    }
+    return <NotFound />;
   }
   // AFS-409: the home is the person's choice; Inbox keeps an address of its own beside it.
   if (path === '/') return reach?.home === 'operations' ? <ActionsPage home /> : <Home me={me} />;
@@ -160,6 +184,23 @@ function Page({
     return (
       <EnvironmentPage workspace={environment.workspace} id={environment.id} admin={me.admin} />
     );
+  // AFS-424: a workspace inventory's page.
+  const kept = match('/w/:workspace/inventories/:id', path);
+  if (kept?.workspace && kept.id)
+    return <WorkspaceInventoryPage workspace={kept.workspace} id={kept.id} />;
+  const keptPart = match('/w/:workspace/inventories/:id/:part', path);
+  if (
+    keptPart?.workspace &&
+    keptPart.id &&
+    (keptPart.part === 'yaml' || keptPart.part === 'versions')
+  )
+    return (
+      <WorkspaceInventoryPage
+        workspace={keptPart.workspace}
+        id={keptPart.id}
+        part={keptPart.part}
+      />
+    );
   const config = match('/w/:workspace/:project/launch/:id', path);
   if (config?.workspace && config.project && config.id)
     return config.id === 'new' ? (
@@ -206,7 +247,10 @@ function Page({
   const inSpace = match('/w/:workspace/-/:tab', path);
   if (
     inSpace?.workspace &&
-    (inSpace.tab === 'environments' || inSpace.tab === 'credentials' || inSpace.tab === 'access')
+    (inSpace.tab === 'environments' ||
+      inSpace.tab === 'inventories' ||
+      inSpace.tab === 'credentials' ||
+      inSpace.tab === 'access')
   )
     return <Workspace me={me} workspace={inSpace.workspace} tab={`-/${inSpace.tab}`} />;
   const project = match('/w/:workspace/:project', path);
@@ -521,7 +565,10 @@ const initials = (name: string) =>
 
 /** The Build tab a workspace's page is on (environments, credentials, access), to stay on it. */
 const buildTab = (path: string) => {
-  const m = /^\/w\/[^/]+\/(?:-\/(environments|credentials|access)\b|(environments)\/)/.exec(path);
+  const m =
+    /^\/w\/[^/]+\/(?:-\/(environments|inventories|credentials|access)\b|(environments|inventories)\/)/.exec(
+      path,
+    );
   return m?.[1] ?? m?.[2];
 };
 
@@ -764,7 +811,19 @@ function Side({
               path === ws ||
               (path.startsWith(`${ws}/`) &&
                 !path.startsWith(`${ws}/-/`) &&
-                !path.startsWith(`${ws}/environments/`)),
+                !path.startsWith(`${ws}/environments/`) &&
+                !path.startsWith(`${ws}/inventories/`)),
+          },
+        ]
+      : []),
+    // AFS-424: the workspace's inventories, for every project of it.
+    ...(current
+      ? [
+          {
+            to: `${ws}/-/inventories`,
+            icon: 'inventory' as const,
+            label: 'Inventories',
+            current: path === `${ws}/-/inventories` || path.startsWith(`${ws}/inventories/`),
           },
         ]
       : []),
@@ -1305,9 +1364,11 @@ export function App() {
       : match('/runs/:id', path) && path !== '/runs/queue'
         ? 'page run'
         : match('/w/:workspace/:project/files', path) ||
-            match('/w/:workspace/:project/inventory', path)
+            match('/w/:workspace/:project/inventory', path) ||
+            match('/w/:workspace/inventories/:id', path)
           ? 'page full'
-          : match('/w/:workspace/environments/:id', path)
+          : match('/w/:workspace/environments/:id', path) ||
+              match('/w/:workspace/inventories/:id/:part', path)
             ? 'page broad'
             : 'page';
   return (

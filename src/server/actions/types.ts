@@ -260,8 +260,15 @@ export interface ActionProgress {
   steps: { id: string; title: string; state: StepState }[];
   done: number;
   total: number;
-  /** An approval it waits at: the step, and who may decide it. */
-  waiting?: { step: string; by: string[]; since: string };
+  /**
+   * An approval it waits at: the step, and who may decide it. AFS-411: until when it waits
+   * (`deadline`) and the step its hosts go to when nobody decides by then (`timeout`).
+   */
+  waiting?: { step: string; by: string[]; since: string; deadline?: string; timeout?: string };
+  /** AFS-411: the step it runs now, counted on the way a run that goes well takes. */
+  stepAt?: { at: number; of: number; title: string };
+  /** AFS-411: how many devices the run has, once it reached them. */
+  devices?: number;
   /** Why it failed, in words. */
   failed?: string;
   /** Whom to ask: the action's owner, then the administrators. */
@@ -303,3 +310,30 @@ export interface ActionPlaceWords {
 
 /** AFS-201: an action's own settings page: where its settings are changed. */
 export const actionEditAddress = (id: string) => `/operations/${encodeURIComponent(id)}/edit`;
+
+/**
+ * AFS-413: what a published operation runs and who may run it, for who may change it: the branch
+ * it follows and its newest commit, or its pin; whether the flow has changes not saved yet; how
+ * many people may run it through its grants.
+ */
+export interface PublishedStanding {
+  runners: number;
+  branch?: string;
+  commit?: string;
+  pinned?: string;
+  unsaved?: boolean;
+}
+
+/** "Published · follows main, now at 3f2a…" or "Published · pinned to 3f2a…". No version counter. */
+export function publishedWords(s: PublishedStanding): string {
+  if (s.pinned) return `Published · pinned to ${s.pinned.slice(0, 12)}`;
+  return `Published · follows ${s.branch ?? 'its branch'}${s.commit ? `, now at ${s.commit.slice(0, 12)}` : ''}`;
+}
+
+export const UNSAVED_WORDS = 'Unsaved changes to the flow are not in this operation';
+
+/** "3 people can run this now", or "Nobody but editors can run this yet". */
+export function runnersWords(count: number): string {
+  if (count <= 0) return 'Nobody but editors can run this yet';
+  return `${count} ${count === 1 ? 'person' : 'people'} can run this now`;
+}

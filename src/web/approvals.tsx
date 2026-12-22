@@ -2,7 +2,7 @@
 // on its page. Who may decide is the server's to say (`mayDecide`, else why not); a decision
 // takes a comment, kept with it and shown to everyone who looks at the run.
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { decidersWords } from '../server/approvals/types';
+import { comparedLines, decidersWords, waysOut } from '../server/approvals/types';
 import { ApiError, api, type Gate } from './api';
 import { Link, navigate, useSearch } from './router';
 import { SummaryText } from './summaryText';
@@ -177,55 +177,65 @@ const WENT: Record<string, string> = {
 };
 
 /**
- * AFS-271 (ADR-0039 §8): what a decision lets happen, said before anyone decides: the steps the
- * hosts go through once approved, where a rejection and the timeout send them, and the last check
- * run of the same operation. Worded for whoever reads it, decider or not.
+ * AFS-271 (ADR-0039 §8): what a decision lets happen, said before anyone decides. AFS-412: both
+ * ways out in the flow's words, then the earlier check of the same operation compared with this
+ * run line by line. Worded for whoever reads it, decider or not.
  */
 function Consequences({ gate }: { gate: Gate }) {
-  const after = gate.after?.length ? gate.after : gate.next?.approved ? [gate.next.approved] : [];
   // ADR-0021: a gate that times out takes its timeout port, or the rejected one when it has none.
   const atTimeout = gate.next?.timeout ?? gate.next?.rejected;
-  const check = gate.evidence?.checkRun;
+  const ways = waysOut(gate);
   return (
-    <dl className="gate-next" data-gate-next>
-      <dt>If approved</dt>
-      <dd data-gate-after>
-        {after.length
-          ? `The hosts go on: ${after.join(' › ')}`
-          : 'The hosts go on to the next steps'}
-      </dd>
-      <dt>If rejected</dt>
-      <dd>
-        {gate.next?.rejected ? `The hosts go to "${gate.next.rejected}"` : 'The hosts do not go on'}
-      </dd>
-      <dt>If nobody decides</dt>
-      {gate.deadline ? (
-        <dd>
-          At <Time at={gate.deadline} /> it times out
-          {atTimeout ? ` and the hosts go to "${atTimeout}"` : ''}
-        </dd>
-      ) : (
-        // AFS-289: no timeout is said too, not left for the reader to guess from a missing line.
-        <dd data-gate-no-timeout>It waits until someone decides: it has no time limit</dd>
-      )}
-      {gate.evidence && (
-        <>
-          <dt>Evidence</dt>
-          <dd data-gate-evidence>
-            {check ? (
-              <>
-                <Link to={`/runs/${encodeURIComponent(check.id)}`}>Check run #{check.number}</Link>{' '}
-                {WENT[check.state] ?? check.state}
-                {check.endedAt ? `, ${ago(check.endedAt)}` : ''} (
-                {check.sameCommit ? 'same commit' : 'another commit'})
-              </>
-            ) : (
-              'No prior check run'
-            )}
+    <>
+      <dl className="gate-next" data-gate-next>
+        <dt>Approve</dt>
+        <dd data-gate-after>{ways.approve}</dd>
+        <dt>Reject</dt>
+        <dd data-gate-rejected>{ways.reject}</dd>
+        <dt>If nobody decides</dt>
+        {gate.deadline ? (
+          <dd>
+            At <Time at={gate.deadline} /> it times out
+            {atTimeout ? ` and the hosts go to "${atTimeout}"` : ''}
           </dd>
+        ) : (
+          // AFS-289: no timeout is said too, not left for the reader to guess from a missing line.
+          <dd data-gate-no-timeout>It waits until someone decides: it has no time limit</dd>
+        )}
+      </dl>
+      {gate.evidence && <EarlierCheck check={gate.evidence.checkRun} />}
+    </>
+  );
+}
+
+/** AFS-412: the earlier check of the same operation, compared with this run. */
+function EarlierCheck({ check }: { check?: NonNullable<Gate['evidence']>['checkRun'] }) {
+  return (
+    <div className="gate-part" data-gate-evidence>
+      <p className="gate-part-label">Earlier check</p>
+      {check ? (
+        <>
+          <p>
+            <Link to={`/runs/${encodeURIComponent(check.id)}`}>Check run #{check.number}</Link>{' '}
+            {WENT[check.state] ?? check.state}
+            {check.endedAt ? `, ${ago(check.endedAt)}` : ''}
+            {/* An older server's answer compared the commit only. */}
+            {!check.compared && ` (${check.sameCommit ? 'same commit' : 'another commit'})`}
+          </p>
+          {check.compared && (
+            <ul className="gate-compared">
+              {comparedLines(check.compared).map((line) => (
+                <li key={line.key} data-compared={line.key} data-is={line.is}>
+                  {line.text}
+                </li>
+              ))}
+            </ul>
+          )}
         </>
+      ) : (
+        <p>No earlier check of this operation</p>
       )}
-    </dl>
+    </div>
   );
 }
 
@@ -303,15 +313,20 @@ function GateCard({
       ) : gate.intent ? (
         <p data-gate-message>{gate.intent}</p>
       ) : null}
-      {/* AFS-395: what the flow found for the approvers, computed by the run. */}
-      {gate.summary && <SummaryText text={gate.summary} of={gate.node.key} />}
-      {/* AFS-133: what is being decided: the hosts that wait here. */}
-      {gate.hosts && gate.hosts.length > 0 && (
-        <p data-gate-hosts>
-          {gate.status === 'waiting' ? 'Hosts waiting' : 'Hosts it was for'} ({gate.hosts.length}
-          ): {gate.hosts.slice(0, 12).join(', ')}
-          {gate.hosts.length > 12 ? ', …' : ''}
-        </p>
+      {/* AFS-412: what this run found, labelled apart from the earlier check below. AFS-395:
+          the summary the run computed; AFS-133: the hosts that wait here. */}
+      {(gate.summary || (gate.hosts && gate.hosts.length > 0)) && (
+        <div className="gate-part" data-gate-found>
+          {gate.status === 'waiting' && <p className="gate-part-label">This run found</p>}
+          {gate.summary && <SummaryText text={gate.summary} of={gate.node.key} />}
+          {gate.hosts && gate.hosts.length > 0 && (
+            <p data-gate-hosts>
+              {gate.status === 'waiting' ? 'Hosts waiting' : 'Hosts it was for'} (
+              {gate.hosts.length}): {gate.hosts.slice(0, 12).join(', ')}
+              {gate.hosts.length > 12 ? ', …' : ''}
+            </p>
+          )}
+        </div>
       )}
       {/* AFS-143: "waiting since" only while it waits; a decided one says when it was asked. */}
       {gate.status === 'waiting' ? (

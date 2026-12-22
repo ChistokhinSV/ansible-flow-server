@@ -70,7 +70,9 @@ export type DraftNotice =
   /** AFS-126: the empty canvas's Import / Open Sample: the page picks what to start from. */
   | { type: 'afs-draft-start-from'; what: 'sample' | 'playbooks' | 'awx' }
   /** AFS-202: Save to Library… on a subflow: the page opens its own dialog. */
-  | { type: 'afs-draft-save-to-library'; node: string };
+  | { type: 'afs-draft-save-to-library'; node: string }
+  /** AFS-404: Edit Role as Flow on a role step: the page opens the role (its folder). */
+  | { type: 'afs-draft-open-role'; path: string };
 
 /**
  * AFS-126: Get Started on the empty canvas: the guide. AFS-155: its walkthrough of a first flow in
@@ -161,7 +163,7 @@ const json = (method: string, url: string, body?: unknown) =>
   }));
 
 /** AFS-416: the canvas menu's host actions the draft editor carries out (see `onMessage`). */
-export const DRAFT_HOST_ACTIONS = ['expandRole', 'insertShared'] as const;
+export const DRAFT_HOST_ACTIONS = ['expandRole', 'insertShared', 'openRole'] as const;
 
 /** Tells the page around the frame (the same origin only). */
 function tellPage(notice: DraftNotice): void {
@@ -592,6 +594,18 @@ export function editDraft(options: {
                 if (!r.ok) return notify(String(r.data?.message ?? answerWords(r.status)));
                 const notes = (r.data?.notes as string[] | undefined) ?? [];
                 if (notes.length) notify(notes.join(' '), 'info');
+              },
+              () => notify('The server does not answer'),
+            );
+            return;
+          case 'openRole':
+            // AFS-404: the server finds the role's folder; the page opens the role's own draft.
+            void json('POST', `${base}/open-role`, { node: asked.node }).then(
+              (r) => {
+                const path = r.data?.path;
+                if (!r.ok || typeof path !== 'string')
+                  return notify(String(r.data?.message ?? answerWords(r.status)));
+                tellPage({ type: 'afs-draft-open-role', path });
               },
               () => notify('The server does not answer'),
             );

@@ -8,30 +8,39 @@ playbooks generated from the flow at the run's Git commit.
 
 ## Operations
 
-![An operation with inputs, Check/Real choice and live What will run summary](images/launch.png)
+![An operation with inputs, Check/Real choice and live What will happen summary](images/launch.png)
 
 A **operation** binds a flow to everything needed to run it repeatedly under a clear
 name. Operators (`operator` or higher) launch it; editors (`rw` on the flow) create and change it on
 the project's **Overview** (**Add an operation**).
+
+**A flow's page** has one **Operations** button. With no operation yet it opens a short sheet
+(inventory, credentials, image) that makes one and opens it, without starting a run; with one, it is
+that operation; with several, it lists them with **Create another**. It never picks the newest one
+for you. Who may not make one goes to the full form of a new operation, or sees _No operation_. A
+playbook or a script on the **Files** tab can become an operation too: see
+[Import playbooks](import-playbooks.md#an-operation-of-a-playbook-or-a-script-without-the-canvas).
 
 **A flow with no operation yet** offers **Check it…** on its page, to people with `rw` on
 the workspace. It asks for the inventory, credentials and image, makes the operation
 "<flow name> (check)" in Check mode and starts a check run. When the flow asks for inputs, its
 launch form opens first. Change the operation later to run for real.
 
-| Setting             | What it sets                                                                                            |
-| ------------------- | ------------------------------------------------------------------------------------------------------- |
-| **Flow**            | Path to `*.flow.yaml` in the project (flows with validation errors cannot launch)                       |
-| **Branch / Commit** | Defaults to the newest commit on the project's branch; optionally pin a branch or commit                |
-| **Inventory**       | Inventory path in the repository (defaults to what `ansible.cfg` configures)                            |
-| **Environment**     | Workspace [execution environment](environments.md) or image (defaults to the server default)            |
-| **Mode**            | **Check** (default) or **Real**                                                                         |
-| **Limit**           | Optional Ansible `--limit` host pattern                                                                 |
-| **Inputs**          | Default values for the flow's inputs (secret-looking inputs are typed at launch, never saved)           |
-| **Credentials**     | Workspace [credentials](credentials.md) mounted for the run (SSH, login, become, vault, env, registry)  |
-| **Notify**          | Users or groups [notified](notifications.md) when a run fails or whenever it ends                       |
-| **Targets**         | Where runs go: a main target and up to four fallbacks (see [Where runs go](#where-runs-go))             |
-| **Scenarios**       | **Real runs need passing scenarios**: a real run waits for the flow's [scenarios](scenarios.md) to pass |
+| Setting             | What it sets                                                                                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Flow**            | Path to `*.flow.yaml` in the project (flows with validation errors cannot launch)                                                                                                                |
+| **Branch / Commit** | Defaults to the newest commit on the project's branch; optionally pin a branch or commit                                                                                                         |
+| **Inventory**       | Inventory path in the repository (defaults to what `ansible.cfg` configures)                                                                                                                     |
+| **Hosts from**      | A [workspace inventory](inventory.md#workspace-inventories) in place of the Inventory path (shown when the workspace has one); each run keeps the version it started with                        |
+| **Environment**     | Workspace [execution environment](environments.md) or image (defaults to the server default)                                                                                                     |
+| **Mode**            | **Check** (default) or **Real**                                                                                                                                                                  |
+| **Limit**           | Optional Ansible `--limit` host pattern                                                                                                                                                          |
+| **Inputs**          | Default values for the flow's inputs (secret-looking inputs are typed at launch, never saved)                                                                                                    |
+| **Credentials**     | Workspace [credentials](credentials.md) mounted for the run (SSH, login, become, vault, env, registry)                                                                                           |
+| **Notify**          | Users or groups [notified](notifications.md) when a run fails or whenever it ends                                                                                                                |
+| **Targets**         | Where runs go: a main target and up to four fallbacks (see [Where runs go](#where-runs-go))                                                                                                      |
+| **Scenarios**       | **Real runs need passing scenarios**: a real run waits for the flow's [scenarios](scenarios.md) to pass                                                                                          |
+| **Controller**      | **Its playbooks may work on the controller**: a [wrapped playbook](import-playbooks.md#a-wrapped-playbook-runs-on-the-devices-you-pick-and-on-no-other)'s plays and tasks on `localhost` may run |
 
 ### Where runs go
 
@@ -66,7 +75,7 @@ under **Worker failover**, which opens by itself for an operation that has fallb
   minutes: a worker tagged `site-a`. Last: server, if the one before is offline for 5 minutes."
   **Workers for network** lists the workers that may run the workspace, their tags and how many
   slots they have free. The lists need `rw` on the workspace; without it, a worker is typed by name.
-- The launch form's **What will run** says the same under **Where**, with each target's workers as
+- The launch form's **What will happen** says the same under **Where**, with each target's workers as
   they stand now: "Runs on fw-01 (1 of 2 slots free). If it is offline or busy for 5 minutes: a
   worker tagged `site-a` (2 of 3 online, 3 of 6 slots free). Last: server". When no worker of the
   main target takes jobs now, it says so before **Launch**, also for an operation without
@@ -126,9 +135,20 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
     and groups; **Type a pattern for … instead** gives the text field back (`edge:!sw-edge-01`),
     and it stays a text field when the inventory finds its hosts only as it runs or its names
     cannot be read.
-- **What will run**: updates live beside the form as you type — showing the flow version and commit,
-  expected step path, matched inventory hosts (with group quick-pick buttons and warnings for
-  unknown hosts or empty limits), image, credentials, upcoming approvals and the last run. Under
+- **What will happen**: updates live beside the form as you type. Four lines come first:
+  - **Devices**: how many and the first names (`2 devices: fw-01 and sw-edge-01`), the whole list
+    under **All … devices**; "The devices are decided when it runs" for an inventory with a
+    dynamic source, never a guessed number.
+  - **Contact**: "It connects to the devices", "It does not connect to any device" (every step
+    runs on the server), or that it is not known, when a wrapped playbook names its own hosts.
+  - **Changes**: a real run "may change the devices"; a check "reports what would change" and
+    names the steps set to run even in a check (`check_mode: false`). Playbook and script steps
+    are named as steps whose changes cannot be known from the flow.
+  - **Approval**: who it waits for, at which step; a check does not wait, its approvals pass by
+    themselves.
+
+  Under **What runs**: the flow version and commit, the expected step path, the inventory, image,
+  credentials and the last run. Under
   each input, a precedence note shows which steps read it and which `group_vars` / `host_vars`
   definitions it overrides.
 - **The inventory is read once**: opening the tab reads the inventory's groups and hosts in the
@@ -136,7 +156,10 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
   image and credentials), so opening the tab again, or typing targets it already read, starts no
   container. Under the groups the form says when a kept answer was read; **Read the inventory
   again** reads it now, for a host a dynamic source has just got. A new commit is always read.
-- Press **Launch check run** or **Launch real run** (`Ctrl+Enter` / `Cmd+Enter` from any field).
+- Press the launch button (`Ctrl+Enter` / `Cmd+Enter` from any field). It says what it does:
+  **Check 4 devices** or **Run on 4 devices** (**Check the devices** while the count is not
+  known). It is off, with the reason under it, while a required input is empty or no device would
+  run. The real-run question names the devices.
   Every question before a real run (here, **Run again ▾**, a published operation's **Run**) starts on **Cancel**,
   so a stray Enter does not start a real change. Use
   **Keep as start values** (`rw`) to save non-secret form edits back to the operation. Launching
@@ -196,10 +219,24 @@ were shown. The MCP tool `run_status` says why a queued run waits
 
 - **Report or workbench**: a run's page shows the run in one of two ways, and **Diagram** or
   **Report** beside **Run again ▾** changes it. The choice is kept in the browser.
-  - **Report**: one page to read down: where the run stands, **Problems**, how each host went,
-    flow outputs, what ran, and the **Output** at the end. **Host** above the output narrows it to
-    one host: its results under their tasks, and its line of the recap. After a run with failed
-    hosts, **Run failed hosts again** stands beside **Run again ▾** for people who may run it.
+  - **Report**: one page to read down, from queued to the end, under one run number:
+    - **The status** while it goes: queued and why it waits; "Step 3 of 7: Save backup · 4
+      devices" while it runs; at an approval, "Waiting for approval at Change approval by Dana
+      Whitfield since 22:41 · if nobody decides by 23:41 the run goes on its timed out path",
+      with **Decide …** for people who may decide it. It never says that the steps before the
+      approval changed nothing.
+    - **Problems**, then **Where the devices ended**: one block per End the devices reached,
+      with how many and that End's [summary](approvals.md#the-summary-a-flow-computes). No single
+      End's text stands for the whole run.
+    - **Devices**: a table with the counts above it, a row per device: outcome, recovery, the
+      step it stopped at, the first error, and one column per flow output. **Show** narrows it to
+      one count (the rolled back, an End). **Export CSV** downloads the same rows, every device,
+      with the run's secret values masked; it is there for everyone who may read the run.
+    - What ran, and the **Output** at the end. **Host** above the output narrows it to one host:
+      its results under their tasks, and its line of the recap.
+
+    After a run with failed hosts, **Run failed hosts again** stands beside **Run again ▾** for
+    people who may run it.
   - **Workbench**: the diagram with the panels described below.
   - Until you choose, people who may edit the flow get the workbench, and people who run, approve
     or only read it get the report. A debug run always opens on the workbench.

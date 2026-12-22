@@ -44,6 +44,15 @@ the operation's **Launch** tab shows first: see [Launching a run](runs.md#launch
   whether **Run** asks to confirm first. Published operations never run step by step. In a real run,
   [approvals](approvals.md) in the flow still wait for authorized approvers as usual; a check run
   passes them by itself, and the form says so.
+  Publishing ends on the operation's form as its runners see it, with one line: _3 people can run
+this now_, or _Nobody but editors can run this yet_, and a link to who may run it and its NetBox and
+  Zabbix links. The count is the people the grants below name, and the members of the groups they
+  name, each once. **Operation's form** says what the published operation runs: _Published · follows
+main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when it starts) or
+  _Published · pinned to 3f2ac91e04b7_. While the flow has an edit that is not saved yet, it adds
+  _Unsaved changes to the flow are not in this operation_. There is no version counter: the commit is
+  the version.
+
 - **Who may run it**: grant the published operation to specific users or groups (workspace `rw`
   editors can grant to users/groups who already have access in the workspace; administrators can
   grant to anyone). **May run** exposes _only_ that operation and the runner's own runs of it —
@@ -89,7 +98,9 @@ becomes a chip with **×** to take it out, and a counter says how many it takes 
 
 ![Step-by-step progress of a run of a published operation](images/action-progress.png)
 
-Progress updates live in plain words (`/operations/runs/<run>`): current step count, approval status,
+Progress updates live in plain words (`/operations/runs/<run>`), in the words the run's Report
+uses ("Step 2 of 4: Save backup · 4 devices"; at an approval, who may decide it, since when and,
+when it has a time limit, when it goes on its timed out path): current step count, approval status,
 and clear error guidance naming the published operation's owner if a step fails, without Ansible's exit codes.
 Once the run ended, it leads with where the hosts ended ("5 hosts: 2 upgraded · 1 rolled back · 2
 skipped", see [Where the hosts ended](runs.md#where-the-hosts-ended)) and one line per host

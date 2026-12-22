@@ -155,3 +155,128 @@ recorded.
 - Over MCP, the `inventory` tool lists a project's inventory (`project`: `network/edge`, and
   optionally `inventory`, `host` or `group`; it refuses any other argument). It does not change it:
   inventories change in git or on this tab. See [REST API and agents](api-and-mcp.md).
+
+## Workspace inventories
+
+A workspace can keep inventories of its own, for the operations of all its projects: **Build ›
+Inventories** in the menu, or the workspace's **Inventories** tab. They are read with `ro` on the
+workspace and changed with `rw`. **Add inventory** asks for a name (letters, digits, spaces, `.`,
+`_`, `-`) and starts it empty.
+
+An inventory's page has three tabs:
+
+- **Hosts and groups**: the same tree, details and change set as a project's Inventory tab. A
+  workspace inventory is one YAML file, so every variable is written in it: there is no
+  `host_vars/` or `group_vars/`, and **Add variable** does not ask where.
+- **YAML**: the whole inventory as text. **Check** says what the text changes (hosts and groups
+  added or removed) or why Ansible refuses it; **Save as a new version** saves it. Values of
+  secret-looking names and vaulted values show as `(hidden: the name looks like a secret)` or
+  `(vaulted)`: leave those lines as they are and the value is kept. A hidden value whose line was
+  changed is refused; set it again on **Hosts and groups** with **Replace**.
+- **Versions**: every save, newest first, with its note, who and when. **Show** gives a version's
+  text (masked), **Restore** saves it again as the newest version.
+
+If someone saved the inventory since you began, your save is refused: **Begin from the newest
+version** keeps your changes and applies them again.
+
+To use one, open an operation's **Settings** and pick it under **Hosts from** (shown when the
+workspace has inventories); the **Inventory** file field is then not used. A launch takes the
+inventory's newest version, and the run keeps that version, shown in its details as "Branch
+offices (workspace inventory, version 4)": saves after the launch do not change it. **Run again**
+takes the newest version. An inventory that an operation uses cannot be deleted: pick another for
+the operation first.
+
+### Credentials on groups and hosts
+
+A group or host of a workspace inventory can name the workspace credentials its hosts connect
+with: an **SSH key**, a **login** (user and password) and a **become** password. Pick them in its
+**Connection** section, **Connect with** and **Become with**, or write them in the YAML:
+
+```yaml
+all:
+  children:
+    branch:
+      vars:
+        afs_credential: [lab-ssh, lab-become]
+      hosts:
+        sw-edge-01: {}
+        fw-01:
+          afs_credential: fw-login
+```
+
+Every operation that uses the inventory then connects to those hosts with them; the operation's
+own credentials apply where no group or host names one. A host takes what Ansible would give it:
+its own, else that of its deepest group (of groups as deep, the last by name). Its own variables
+such as `ansible_user` still win over a named credential.
+
+A save is refused when a name is not a credential of the workspace, is not one of those three
+kinds, or names two to connect (or two to become) with. A credential an inventory names cannot be
+deleted or renamed while the inventory names it: the refusal says which inventory and group. An
+SSH key with a passphrase cannot be named on a group or host yet; give it to the operation.
+Vault passwords, environment variables and registry sign-ins stay on the operation.
+
+The launch form says how the hosts connect: "Connects with **fw-login**: 2 hosts (fw-01,
+sw-edge-02)" and "Connects with the operation's credentials: 1 host". A run writes the values
+into its inventory in its credential folder, never into the run's own folder, and masks them in
+everything it says.
+
+### Dynamic inventories
+
+A dynamic inventory takes its hosts from an inventory plugin, such as NetBox's
+`netbox.netbox.nb_inventory`, `amazon.aws.aws_ec2` or any other the image has, or from an
+inventory script. Choose **From an inventory plugin** when you add the inventory. Its
+**Configuration** tab holds the plugin's configuration (or a script starting with `#!`), saved as
+versions like any inventory:
+
+```yaml
+plugin: netbox.netbox.nb_inventory
+validate_certs: true
+group_by:
+  - device_roles
+  - sites
+```
+
+The server reads it with `ansible-inventory` in a container on its own engine:
+
+- **Read in**: the environment whose image has the plugin's collection; none, the server's default
+  image.
+- **Reads with**: env and NetBox credentials of the workspace. An env credential's variables are
+  given to the plugin as they are; a NetBox credential gives `NETBOX_API` and `NETBOX_TOKEN`. Keep
+  tokens there, not in the configuration.
+- **How often**: every hour by default, from every 15 minutes to every day, or only when asked.
+  **Read now** reads it at once, and a saved change of its configuration or settings is read soon.
+
+The answer is kept: **Hosts and groups** shows it (read-only: change hosts at their source), with
+when it was read. Launches and the launch form use the newest good answer, and a run keeps the
+answer it started with, shown in its details as "NetBox sites (workspace inventory, version 2,
+read 7)". Until a read goes well, launches with it are refused.
+
+A read that fails keeps the last good answer. The inventory says when and why, and the Home inbox
+of whoever may change it shows "The inventory NetBox sites could not be read" until a read goes
+well again. Values of the credentials it read with never show in the error.
+
+For a device just added at the source, open **Another branch or commit, a limit, a fresh read of
+the inventory** on the launch form and tick **Read the inventory again before the run**: the
+launch reads it first and the run uses that answer. If that read fails, the launch is refused;
+launch without it to run with the last good answer.
+
+### Hosts not in the inventory, for one check run
+
+To try a check run on a device no inventory has yet, type its name or address into the targets
+field as usual, for example `192.0.2.50`. The form says it is not in the inventory; with read and
+write access to the workspace and **Check** chosen, tick **Add it to the inventory for this check
+run** and pick the group it joins, so it gets that group's variables (such as
+`ansible_network_os`). It connects with the operation's credentials.
+
+The typed hosts are added to the operation's inventory for that run only: nothing is saved to the
+inventory. The run's details say "and, for this run only, 192.0.2.50 in edge", and the audit log
+names them on the launch. **Run again** takes them again, as a check run, for someone with read
+and write access. At most 20 hosts; an operation that names no inventory (only what `ansible.cfg`
+names) cannot add any.
+
+Creating, changing and deleting an inventory are recorded in the audit log, with the changes by
+their names, never their values. The API: `GET` and `POST /api/v1/workspaces/<key>/inventories`,
+`GET`, `PATCH` and `DELETE /api/v1/inventories/<id>`, `POST /api/v1/inventories/<id>/changes`
+(`base`, the version it was made on, then `ops` or `text`, with `preview: true` to check),
+`GET /api/v1/inventories/<id>/versions`, `POST /api/v1/inventories/<id>/restore`, and for a
+dynamic one `POST /api/v1/inventories/<id>/read`; a launch takes `readInventory: true`.

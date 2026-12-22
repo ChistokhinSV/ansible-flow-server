@@ -19,6 +19,7 @@ import { getDevBundle } from '../launch/dev';
 import {
   type PrepareDeps,
   prepareLaunch,
+  refusedError,
   refusedStatus,
   type StepAsked,
   withoutSecrets,
@@ -346,6 +347,15 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const asConfigured = config.commit
       ? !old.ref && old.commit.startsWith(config.commit.toLowerCase())
       : old.ref === configRef;
+    // AFS-427: hosts typed at its launch go again, as rw's on the workspace, in check mode.
+    if (
+      old.typedHosts &&
+      !(access?.admin === true || atLeast(access?.onWorkspace(project.workspace), 'rw'))
+    )
+      return refuse(
+        403,
+        `Run #${old.number} ran on hosts not in its inventory (${old.typedHosts.hosts.join(', ')}): running it again needs rw on the workspace`,
+      );
     const needsRw = !!dev || (commit === 'same' ? !asConfigured : ownBranch);
     if (needsRw && !rw)
       return refuse(
@@ -380,6 +390,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const {
       environment: _environment,
       inventory: _inventory,
+      inventoryId: _inventoryId,
       eeImage: _eeImage,
       limit: _limit,
       ...fixed
@@ -391,9 +402,17 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
             {
               ...fixed,
               ...(old.inventory ? { inventory: old.inventory } : {}),
+              // AFS-424: its workspace inventory, at the newest version (as its credentials are).
+              ...(old.workspaceInventory ? { inventoryId: old.workspaceInventory.id } : {}),
               ...(old.eeImage ? { eeImage: old.eeImage } : {}),
             },
-            { commit: old.commit, mode, inputs: typed, limit: old.limit ?? '' },
+            {
+              commit: old.commit,
+              mode,
+              inputs: typed,
+              limit: old.limit ?? '',
+              ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
+            },
             false,
           )
         : await prepareLaunch(
@@ -404,13 +423,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
               mode,
               inputs: typed,
               limit: old.limit ?? '',
+              ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
             },
             true,
           );
     if (!prepared.ok)
       return {
         status: refusedStatus(prepared),
-        error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
+        error: refusedError(prepared),
         message: prepared.problems[0]?.message ?? 'The run cannot run again',
       };
     const launch = prepared.launch;
@@ -532,6 +552,8 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       flow: launch.flow,
       mode,
       ...(launch.inventory ? { inventory: launch.inventory } : {}),
+      ...(launch.workspaceInventory ? { workspaceInventory: launch.workspaceInventory } : {}),
+      ...(launch.typedHosts ? { typedHosts: launch.typedHosts } : {}),
       ...(launch.eeImage ? { eeImage: launch.eeImage } : {}),
       ...(launch.limit ? { limit: launch.limit } : {}),
       // AFS-238: the credentials its configuration gives now, not the ones the old run had.

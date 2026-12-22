@@ -62,6 +62,10 @@ export interface LaunchConfig {
   commit?: string;
   /** The inventory in the repository; absent: what the repository's ansible.cfg names. */
   inventory?: string;
+  /** AFS-424: a workspace inventory (its id) the runs get, in place of `inventory`. */
+  inventoryId?: string;
+  /** AFS-424: that inventory's name, for the pages that show the operation. */
+  inventoryName?: string;
   /** The execution environment's image; absent: the server's default. */
   eeImage?: string;
   /** AFS-32: an environment of the workspace: its newest good build's image (before `eeImage`). */
@@ -88,6 +92,11 @@ export interface LaunchConfig {
    * flow passed in Ansible; a flow with no scenarios file does not pass.
    */
   requireScenarios?: true;
+  /**
+   * AFS-422: its wrapped playbooks may run plays on the controller (localhost); without it a
+   * launch whose playbook has such a play is refused.
+   */
+  controllerPlays?: true;
   createdAt: string;
   updatedAt: string;
   /**
@@ -128,6 +137,7 @@ export interface LaunchConfigInput {
   gitRef?: string | null;
   commit?: string | null;
   inventory?: string | null;
+  inventoryId?: string | null;
   eeImage?: string | null;
   environment?: string | null;
   mode?: RunMode;
@@ -142,6 +152,8 @@ export interface LaunchConfigInput {
   lastResort?: 'none' | null;
   /** AFS-45: real runs need passing scenarios; absent on create: the workspace's default. */
   requireScenarios?: boolean;
+  /** AFS-422: its wrapped playbooks may run plays on the controller. */
+  controllerPlays?: boolean;
 }
 
 type Db = Kysely<Schema>;
@@ -235,9 +247,20 @@ export class LaunchConfigs {
 
   /** AFS-330: the workers' names by id, for the targets that name one. */
   private async workerNames(rows: Row[]): Promise<Map<string, string>> {
-    if (!rows.some((r) => r.targets_json)) return new Map();
-    const workers = await this.db.selectFrom('worker').select(['id', 'name']).execute();
-    return new Map(workers.map((w) => [w.id, w.name]));
+    const names = new Map<string, string>();
+    if (rows.some((r) => r.targets_json))
+      for (const w of await this.db.selectFrom('worker').select(['id', 'name']).execute())
+        names.set(w.id, w.name);
+    // AFS-424: the workspace inventories named, in the same map (random UUIDs: they never collide).
+    const inventories = [...new Set(rows.flatMap((r) => (r.inventory_id ? [r.inventory_id] : [])))];
+    if (inventories.length)
+      for (const i of await this.db
+        .selectFrom('workspace_inventory')
+        .select(['id', 'name'])
+        .where('id', 'in', inventories)
+        .execute())
+        names.set(i.id, i.name);
+    return names;
   }
 
   private of(row: Row, credentials: string[], workers = new Map<string, string>()): LaunchConfig {
@@ -251,6 +274,10 @@ export class LaunchConfigs {
       ...(row.git_ref ? { gitRef: row.git_ref } : {}),
       ...(row.commit_id ? { commit: row.commit_id } : {}),
       ...(row.inventory ? { inventory: row.inventory } : {}),
+      ...(row.inventory_id ? { inventoryId: row.inventory_id } : {}),
+      ...(row.inventory_id && workers.has(row.inventory_id)
+        ? { inventoryName: workers.get(row.inventory_id) as string }
+        : {}),
       ...(row.ee_image ? { eeImage: row.ee_image } : {}),
       ...(row.environment_id ? { environment: row.environment_id } : {}),
       mode: row.mode as RunMode,
@@ -268,6 +295,7 @@ export class LaunchConfigs {
         : {}),
       ...(row.last_resort === 'none' ? { lastResort: 'none' as const } : {}),
       ...(row.require_scenarios === 1 ? { requireScenarios: true as const } : {}),
+      ...(row.controller_plays === 1 ? { controllerPlays: true as const } : {}),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -364,6 +392,21 @@ export class LaunchConfigs {
     } else doc = flow.doc;
 
     const inventory = input.inventory?.trim() || undefined;
+    const inventoryId = input.inventoryId || undefined;
+    if (inventory && inventoryId)
+      throw invalid(
+        "Pick a file of the repository or one of the workspace's inventories, not both",
+        'inventory',
+      );
+    if (inventoryId) {
+      const kept = await this.db
+        .selectFrom('workspace_inventory')
+        .select('workspace_id')
+        .where('id', '=', inventoryId)
+        .executeTakeFirst();
+      if (kept?.workspace_id !== project.workspace)
+        throw invalid('No such inventory in this workspace', 'inventoryId');
+    }
     if (inventory) {
       if (pathProblem(inventory)) throw invalid('Not a path inside the repository', 'inventory');
       if (!(await this.git.exists(project.id, at, inventory)))
@@ -483,6 +526,7 @@ export class LaunchConfigs {
       // AFS-140: a short commit is kept as its full id.
       commit_id: commit ? at : null,
       inventory: inventory ?? null,
+      inventory_id: inventoryId ?? null,
       ee_image: eeImage ?? null,
       environment_id: environment ?? null,
       mode,
@@ -492,6 +536,7 @@ export class LaunchConfigs {
       targets_json: targets ? JSON.stringify(targets) : null,
       last_resort: input.lastResort === 'none' ? 'none' : null,
       require_scenarios: input.requireScenarios ? 1 : 0,
+      controller_plays: input.controllerPlays ? 1 : 0,
       credentials,
     };
   }
@@ -613,7 +658,19 @@ export class LaunchConfigs {
       flowFile: change.flowFile ?? current.flowFile,
       gitRef: change.gitRef !== undefined ? change.gitRef : current.gitRef,
       commit: change.commit !== undefined ? change.commit : current.commit,
-      inventory: change.inventory !== undefined ? change.inventory : current.inventory,
+      // AFS-424: naming one kind of inventory lets go of the other.
+      inventory:
+        change.inventory !== undefined
+          ? change.inventory
+          : change.inventoryId
+            ? null
+            : current.inventory,
+      inventoryId:
+        change.inventoryId !== undefined
+          ? change.inventoryId
+          : change.inventory?.trim()
+            ? null
+            : current.inventoryId,
       eeImage: change.eeImage !== undefined ? change.eeImage : current.eeImage,
       environment: change.environment !== undefined ? change.environment : current.environment,
       mode: change.mode ?? current.mode,
@@ -627,6 +684,7 @@ export class LaunchConfigs {
           : current.targets?.map(({ workerName: _name, ...t }) => t),
       lastResort: change.lastResort !== undefined ? change.lastResort : current.lastResort,
       requireScenarios: change.requireScenarios ?? !!current.requireScenarios,
+      controllerPlays: change.controllerPlays ?? !!current.controllerPlays,
     };
     const { credentials, ...columns } = await this.checked(
       project,

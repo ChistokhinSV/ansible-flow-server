@@ -10,7 +10,9 @@ import type { Editor } from './codeEditor';
 import { ask } from './confirm';
 import { FirstCheckButton, useFirstCheckOffer } from './firstCheck';
 import { MissingProject } from './help';
+import { MakeOperationButton } from './makeOperation';
 import { ProjectStatus } from './pages';
+import { ROLE_FOLDER, roleEditAddress } from './roleEdit';
 import { Link, navigate } from './router';
 import { kindOf, type ThemeChoice } from './theme';
 import {
@@ -1217,6 +1219,18 @@ export function FilesPage({
               ) : (
                 canEdit && (
                   <p className="actions">
+                    {/* AFS-404: a role of the project's branch opens as a flow to edit. */}
+                    {ROLE_FOLDER.test(folder) &&
+                    branch === project?.gitRef &&
+                    live.some(
+                      (f) =>
+                        f.path === `${folder}/tasks/main.yml` ||
+                        f.path === `${folder}/tasks/main.yaml`,
+                    ) ? (
+                      <>
+                        <Link to={roleEditAddress(workspace, key, folder)}>Open as flow</Link>{' '}
+                      </>
+                    ) : null}
                     <button type="button" onClick={() => setAsking('move')}>
                       Rename or move
                     </button>{' '}
@@ -1244,12 +1258,21 @@ export function FilesPage({
                 </h2>
                 <p className="actions">
                   {project && !file.state && (
-                    <FirstCheckButton
-                      workspace={workspace}
-                      project={project}
-                      path={file.path}
-                      offer={firstCheck}
-                    />
+                    <>
+                      <FirstCheckButton
+                        workspace={workspace}
+                        project={project}
+                        path={file.path}
+                        offer={firstCheck}
+                      />
+                      {/* AFS-413: an operation of the playbook or script, without the canvas. */}
+                      <MakeOperationButton
+                        workspace={workspace}
+                        project={project}
+                        path={file.path}
+                        offer={firstCheck}
+                      />
+                    </>
                   )}
                   {FLOW.test(file.path) && file.state !== 'new' && (
                     <>

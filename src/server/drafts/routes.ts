@@ -4,6 +4,7 @@
 // back, AFS-172); Save is one commit on the branch; Discard drops the draft.
 //   GET  /api/v1/projects/:id/drafts                     the project's drafts
 //   POST /api/v1/projects/:id/drafts?path=               open (or start) the flow's draft
+//   POST /api/v1/projects/:id/role-drafts?path=          AFS-404: a role (roles/<name>) as a flow
 //   GET  /api/v1/drafts/:id                              the draft and its flow as the designer shows it
 //   GET  /api/v1/drafts/:id/events                       the draft as it changes, and who is there
 //   POST /api/v1/drafts/:id/commands, /undo, /redo, /tidy edits
@@ -20,7 +21,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import type { FlowCommand } from '@ansible-flow/core/flow/commands';
-import type { CatalogRequest, CatalogStatus } from '@ansible-flow/core/protocol';
+import type { CatalogRequest, CatalogStatus, RoleInfo } from '@ansible-flow/core/protocol';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf } from '../access/grants';
@@ -45,6 +46,8 @@ const FLUSH_MS = 3_000;
 /** How often a stream reads the draft's revision (an edit made through another server). */
 const LOOK_MS = 1_500;
 const KEEP_ALIVE_MS = 25_000;
+/** AFS-393: how long the role list waits for an image's collection roles the first time. */
+const ROLES_WAIT_MS = 20_000;
 
 export interface Person {
   login: string;
@@ -104,7 +107,12 @@ export function registerDrafts(
   deps: {
     db: Kysely<Schema>;
     drafts: Drafts;
-    catalog?: { get(image?: string): CatalogState; retry(image?: string): void };
+    catalog?: {
+      get(image?: string): CatalogState;
+      retry(image?: string): void;
+      /** AFS-393: the roles of the image's collections. */
+      roles?(image?: string): Promise<RoleInfo[]>;
+    };
     /** AFD-351: the repository's own roles at a commit (the designer's `roles`). */
     roles?: RepoRoles;
     /** How long a save waits for the others' typing (tests: shorter). */
@@ -251,6 +259,33 @@ export function registerDrafts(
       if (!project) return reply.code(404).send({ error: 'not_found', message: 'No such project' });
       try {
         const draft = await drafts.open(project, request.query.path, editorOf(me));
+        return reply.code(draft.revision === 0 && !draft.editors.length ? 201 : 200).send(draft);
+      } catch (e) {
+        return failed(reply, e);
+      }
+    },
+  );
+
+  // AFS-404: a role folder edited as a flow; Save writes the role's files.
+  app.post<{ Params: { id: string }; Querystring: { path: string } }>(
+    '/api/v1/projects/:id/role-drafts',
+    {
+      schema: {
+        ...ID,
+        querystring: {
+          type: 'object',
+          required: ['path'],
+          properties: { path: { type: 'string', minLength: 1, maxLength: 1000 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      const project = await getProject(deps.db, request.params.id);
+      if (!project) return reply.code(404).send({ error: 'not_found', message: 'No such project' });
+      try {
+        const draft = await drafts.openRole(project, request.query.path, editorOf(me));
         return reply.code(draft.revision === 0 && !draft.editors.length ? 201 : 200).send(draft);
       } catch (e) {
         return failed(reply, e);
@@ -712,6 +747,27 @@ export function registerDrafts(
     },
   );
 
+  /**
+   * AFS-393: the roles of the collections in the flow's image. The first ask for an image starts a
+   * container: the picker gets what is read within ROLES_WAIT_MS and the rest when opened again.
+   * An image that cannot be read gives none, quietly: the repository's roles still list.
+   */
+  async function collectionRoles(projectId: string, file: string): Promise<RoleInfo[]> {
+    if (!deps.catalog?.roles) return [];
+    const read = Promise.resolve()
+      .then(async () => deps.catalog?.roles?.(await imageOf(projectId, file)) ?? [])
+      .catch(() => [] as RoleInfo[]);
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<RoleInfo[]>((resolve) => {
+      timer = setTimeout(() => resolve([]), ROLES_WAIT_MS);
+    });
+    try {
+      return await Promise.race([read, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function catalogAnswer(
     projectId: string,
     file: string,
@@ -720,16 +776,23 @@ export function registerDrafts(
     /** The commit the flow shown is at: its repository's roles are read there. */
     commit?: string,
   ) {
-    // AFD-351: the repository's own roles come from git, not from the image's catalog.
+    // AFD-351: the repository's own roles come from git, not from the image's catalog. AFS-393:
+    // then the roles of the collections in the flow's image, which the probe lists in it.
     if (asked.op === 'roles') {
-      if (!deps.roles || !commit) return { result: [] };
+      const collected = collectionRoles(projectId, file);
+      if (!deps.roles || !commit) return { result: await collected };
+      let repo: RoleInfo[];
       try {
-        return { result: await deps.roles.roles(projectId, commit) };
+        const dir = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '';
+        repo = await deps.roles.roles(projectId, commit, dir);
       } catch {
         return reply
           .code(404)
           .send({ error: 'not_found', message: 'The repository cannot be read now' });
       }
+      // A collection kept in the repository comes before the image's copy, as Ansible finds it.
+      const have = new Set(repo.map((r) => r.name));
+      return { result: [...repo, ...(await collected).filter((r) => !have.has(r.name))] };
     }
     if (!deps.catalog)
       return reply.code(422).send({ error: 'refused', message: 'This server reads no catalogs' });

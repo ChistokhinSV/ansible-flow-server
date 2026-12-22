@@ -33,6 +33,7 @@ import { usePageWorkspace } from './pageWorkspace';
 import { Link, navigate, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
+import { DeviceTable, EndBlocks, StatusBlock } from './runReport';
 import { RunStepBar, waitedFor } from './stepBar';
 import { EndSummaries } from './summaryText';
 import { RunsTabs, RunWhereFacts } from './targets';
@@ -60,6 +61,7 @@ import {
   useFollowEnd,
   useWorkbenchState,
 } from './workbench';
+import { InventoryWords } from './workspaceInventories';
 
 export const ACTIVE = ['queued', 'running', 'waiting'];
 /**
@@ -1920,13 +1922,30 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
               : {})}
         />
       )}
-      {/* AFS-395: what the flow's end said, before how each host went. */}
-      <EndSummaries
-        summaries={(view?.summary as { summaries?: Record<string, string> } | undefined)?.summaries}
-        approvals={view?.approvals}
-      />
-      {/* AFS-213: one plain line per host once the run ended; the step-by-step list while it goes. */}
-      {outcomes?.hosts.length ? (
+      {/* AFS-395: what the flow's end said, before how each host went. AFS-411: one block per End
+          the devices reached; a run read before the ends were counted keeps the summaries. */}
+      {outcomes?.ends?.length ? (
+        <EndBlocks ends={outcomes.ends} summaries={view?.summary?.summaries} />
+      ) : (
+        <EndSummaries
+          summaries={
+            (view?.summary as { summaries?: Record<string, string> } | undefined)?.summaries
+          }
+          approvals={view?.approvals}
+        />
+      )}
+      {/* AFS-213: one plain line per host once the run ended; the step-by-step list while it goes.
+          AFS-411: the Report has them as a table, with the outputs as its columns. */}
+      {report && outcomes?.hosts.length ? (
+        <DeviceTable
+          run={run.id}
+          lines={outcomes.hosts}
+          counts={outcomes.counts}
+          outputs={outcomes.outputs ?? view?.summary?.outputs}
+          total={outcomes.total}
+          exportable
+        />
+      ) : outcomes?.hosts.length ? (
         <HostOutcomes
           data={outcomes}
           onOutput={toHostError}
@@ -1941,7 +1960,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       ) : (
         <Hosts run={run.id} lines={lines} />
       )}
-      {view?.summary?.outputs || view?.summary?.outputsTooLarge ? (
+      {(view?.summary?.outputs || view?.summary?.outputsTooLarge) &&
+      !(report && outcomes?.hosts.length && !view.summary.outputsTooLarge) ? (
         <Outputs summary={view.summary} />
       ) : null}
       <section aria-labelledby="facts">
@@ -2004,7 +2024,16 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
           <dt>Limit</dt>
           <dd data-limit>{limitWords(run) ?? (run.limit ? <code>{run.limit}</code> : 'none')}</dd>
           <dt>Inventory</dt>
-          <dd>{run.inventory ? <code>{run.inventory}</code> : 'what ansible.cfg names'}</dd>
+          <dd>
+            <InventoryWords file={run.inventory} kept={run.workspaceInventory} />
+            {/* AFS-427: hosts typed at launch, added for this run. */}
+            {run.typedHosts && (
+              <div data-typed-hosts>
+                and, for this run only, {run.typedHosts.hosts.join(', ')}
+                {run.typedHosts.group ? ` in ${run.typedHosts.group}` : ''}
+              </div>
+            )}
+          </dd>
           <dt>Environment</dt>
           <dd>
             {run.environment ? (
@@ -2339,9 +2368,16 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
         </div>
       ) : report ? (
         <div className="run-report" ref={body} data-run-report>
-          <p className="run-report-status" data-debug-reason tabIndex={-1}>
-            <RunStatusWords run={run} hosts={hostCount} pause={(step ?? view?.step)?.paused} />
-          </p>
+          {/* AFS-411: the run's number and where it is, from queued through a gate to its end. */}
+          <StatusBlock
+            run={run.id}
+            number={run.number}
+            going={going}
+            changed={`${run.state}|${run.attempts}|${run.pausedBefore ?? ''}|${view?.summary?.running ?? ''}`}
+            fallback={
+              <RunStatusWords run={run} hosts={hostCount} pause={(step ?? view?.step)?.paused} />
+            }
+          />
           {toolbar}
           {problems && (
             <section aria-labelledby="report-problems" data-report-problems>

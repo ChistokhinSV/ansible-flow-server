@@ -23,7 +23,9 @@ import { MissingProject } from './help';
 import { FlowHistory, flowAt } from './history';
 import { launchAddress } from './launch';
 import { InsertFromLibrary, LibraryCopies } from './library';
+import { OperationsButton } from './makeOperation';
 import { decidedOutcomes, quietEndOrigins } from './outputText';
+import { roleEditAddress } from './roleEdit';
 import { Link, navigate, useSearch } from './router';
 import { tellFrame, useFrameAsked, useFrameForward, useRunFeed } from './runFeed';
 import { ACTIVE, hostLines, personOf, RunStatusWords, RunWords, shownState, WhyList } from './runs';
@@ -150,14 +152,9 @@ export function FlowPage({
   }, [project?.id, file, me.login]);
   // As on the project's page: rw on the flow adds a configuration for it.
   const mayAdd = exists && !!access && flowLevel(access, file) === 'rw';
-  // AFS-383: what Check it offers (inventories, credentials, the image), asked only for a flow
-  // that has no configuration; the server gives it to rw on the workspace.
-  const checkOffer = useFirstCheckOffer(
-    project?.id,
-    undefined,
-    mayAdd && configs.data?.length === 0,
-    project?.commit,
-  );
+  // AFS-383: what Check it offers (inventories, credentials, the image); AFS-413: and what a new
+  // operation's sheet does. The server gives it to rw on the workspace.
+  const checkOffer = useFirstCheckOffer(project?.id, undefined, mayAdd, project?.commit);
   // AFS-109: copying and deleting the file is a change of the project's files (rw on the workspace).
   const mayChangeFiles = !!access && (access.admin || access.workspace === 'rw');
   const here = `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(key)}`;
@@ -310,6 +307,9 @@ export function FlowPage({
   const typingSent = useRef(false);
   // AFS-149: a saved draft's commit, as a link to the flow at that commit.
   const commitLink = useRef<(commit: string) => ReactNode>((c) => <code>{c.slice(0, 12)}</code>);
+  // AFS-404: where a role opened from the canvas goes (the listener below is made once).
+  const place = useRef({ workspace, key });
+  place.current = { workspace, key };
   commitLink.current = (c) =>
     project ? (
       <a
@@ -349,6 +349,7 @@ export function FlowPage({
         unsent?: boolean;
         id?: string;
         node?: string;
+        path?: string;
       } | null;
       if (data?.type === 'afs-flow-shown' && data.commit) setShown(data.commit);
       if (data?.type === 'afs-flow-runs') reloadRuns.current();
@@ -411,6 +412,9 @@ export function FlowPage({
         setInserting({ level: data.level ?? 'root', ...(data.at ? { at: data.at } : {}) });
       // AFS-202: Save to Library… on a subflow opens the page's dialog.
       if (data?.type === 'afs-draft-save-to-library' && data.node) setSavingToLibrary(data.node);
+      // AFS-404: Edit Role as Flow on a role step: the role's own page (this draft stays).
+      if (data?.type === 'afs-draft-open-role' && data.path)
+        navigate(roleEditAddress(place.current.workspace, place.current.key, data.path));
     };
     window.addEventListener('message', heard);
     return () => window.removeEventListener('message', heard);
@@ -902,12 +906,20 @@ export function FlowPage({
                 ))}
               </span>
             )}
-            {!gone &&
-              configs.data?.map((c) => (
-                <Link key={c.id} to={`${here}/launch/${encodeURIComponent(c.id)}`}>
-                  Launch: {c.name}
-                </Link>
-              ))}
+            {/* AFS-413: one button, Operations: none opens the sheet, one is that operation,
+                several a list with Create another. */}
+            {!gone && project && configs.data && (
+              <OperationsButton
+                workspace={workspace}
+                project={project}
+                flow={{ file, name: flow?.name ?? file }}
+                configs={configs.data}
+                offer={mayAdd ? checkOffer : undefined}
+                newAddress={
+                  mayAdd ? `${here}/launch/new?flow=${encodeURIComponent(file)}` : undefined
+                }
+              />
+            )}
             {/* AFS-383: a flow with no configuration yet is checked from here in one press. */}
             {configs.data?.length === 0 && mayAdd && !gone && project && flow?.ok && (
               <CheckFlowButton
@@ -917,14 +929,6 @@ export function FlowPage({
                 offer={checkOffer}
               />
             )}
-            {configs.data?.length === 0 &&
-              (mayAdd ? (
-                <Link to={`${here}/launch/new?flow=${encodeURIComponent(file)}`}>
-                  Add an operation
-                </Link>
-              ) : (
-                <span className="muted">No operation</span>
-              ))}
             {!!runs.data?.length && (
               <span>
                 Latest runs:{' '}
@@ -1528,7 +1532,7 @@ function Modal({
  * (the draft's as they are when chosen: a change since asks again). Save is off while the draft
  * changes nothing.
  */
-function DraftBar({
+export function DraftBar({
   draft,
   me,
   myName,
@@ -2075,7 +2079,7 @@ function DraftBar({
  * the pages goes (shared at once, Ctrl+Z, Ctrl+S, runs use saved flows). Closes on a click
  * elsewhere or Escape.
  */
-function DraftInfo({
+export function DraftInfo({
   draft,
   branch,
   link,

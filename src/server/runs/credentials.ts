@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import type { Mount } from '@ansible-flow/core/run/environment';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
+import { runInventory } from '../inventories/credentials';
+import { modelOfText } from '../inventories/store';
 import { type Revealed, reveal } from '../secrets/credentials';
 import { KIND_NAME } from '../secrets/kinds';
 import type { MasterKey } from '../secrets/masterKey';
@@ -30,7 +32,21 @@ export interface RunCredentials {
   notes: string[];
   /** Removes the key file. */
   cleanup(): Promise<void>;
+  /**
+   * AFS-425: the run's inventory, as the container sees it, when its workspace inventory names
+   * credentials: written with their variables into the credential folder, never the run's.
+   */
+  inventoryFile?: string;
 }
+
+/** AFS-425: a run's workspace inventory and the credentials it names, read in full. */
+export interface InventoryCredentials {
+  text: string;
+  bound: Revealed[];
+}
+
+/** AFS-425: the run's inventory with its credentials, in the credential folder. */
+export const RUN_INVENTORY = 'inventory.yml';
 
 export class CredentialProblem extends Error {
   constructor(message: string) {
@@ -187,12 +203,14 @@ export async function runCredentials(
    * ends (Vault tokens are revoked then).
    */
   resolver?: SecretResolver,
+  inventory?: InventoryCredentials,
 ): Promise<RunCredentials> {
   return credentialsFor(
     await revealAll(db, key, ids, resolver),
     secretsDir,
     owner,
     resolver?.hidden() ?? [],
+    inventory,
   );
 }
 
@@ -225,6 +243,7 @@ export async function credentialsFor(
   secretsDir: string,
   owner: { uid: number; gid: number } | undefined,
   external: string[],
+  inventory?: InventoryCredentials,
 ): Promise<RunCredentials> {
   const result: RunCredentials = {
     vars: {},
@@ -315,6 +334,40 @@ export async function credentialsFor(
     // AFS-241: the note names the provider a part came from, never its path.
     if (c.from && result.notes.length > notes)
       result.notes[result.notes.length - 1] += fromWords(c.from);
+  }
+  // AFS-425: the groups and hosts that name a credential connect with it; the operation's own
+  // connection variables go to the inventory's `all`, where those win over them.
+  if (inventory) {
+    let made: Awaited<ReturnType<typeof runInventory>>;
+    try {
+      made = await runInventory(
+        modelOfText,
+        inventory.text,
+        inventory.bound,
+        result.vars,
+        secretsDir,
+        CREDENTIAL_DIR,
+        owner,
+      );
+    } catch (e) {
+      throw new CredentialProblem((e as Error).message);
+    }
+    if (made) {
+      await mkdir(secretsDir, { recursive: true, mode: 0o700 });
+      await chmod(secretsDir, 0o700);
+      if (owner) await chown(secretsDir, owner.uid, owner.gid);
+      const file = join(secretsDir, RUN_INVENTORY);
+      await writeFile(file, made.text, { mode: 0o600 });
+      await chmod(file, 0o600);
+      if (owner) await chown(file, owner.uid, owner.gid);
+      for (const key of made.moved) delete result.vars[key];
+      result.secrets.push(...made.secrets);
+      for (const note of made.notes) result.notes.push(`inventory: ${note}`);
+      if (!result.mounts.some((m) => m.dest === CREDENTIAL_DIR))
+        result.mounts.push({ src: secretsDir, dest: CREDENTIAL_DIR, options: 'ro' });
+      result.cleanup = () => rm(secretsDir, { recursive: true, force: true });
+      result.inventoryFile = `${CREDENTIAL_DIR}/${RUN_INVENTORY}`;
+    }
   }
   // AFS-241: values read from secret providers (and each value inside a JSON one) go to a file
   // of their own in the run's credential folder, named by AFD_EXTERNAL_SECRETS_FILE: the engine

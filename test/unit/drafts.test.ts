@@ -867,6 +867,17 @@ describe("the module catalog of the flow's image", () => {
     ]);
     let ready = false;
     const asked: (string | undefined)[] = [];
+    // AFS-393: the roles of the image's collections, as the probe lists them in it.
+    let imageRoles: () => Promise<unknown[]> = async () => [
+      {
+        name: 'acme.network.baseline',
+        path: '/usr/share/ansible/collections/ansible_collections/acme/network/roles/baseline',
+        entry_points: {},
+        tasks: ['main'],
+        collection: 'acme.network',
+        version: '1.2.0',
+      },
+    ];
     const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
     const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
     const app2 = buildApp({
@@ -882,6 +893,10 @@ describe("the module catalog of the flow's image", () => {
             : { state: 'loading', image: image ?? 'afd-ee:2.19' };
         },
         retry: () => undefined,
+        roles: (image) => {
+          asked.push(image);
+          return imageRoles() as never;
+        },
       },
     });
     await app2.listen({ port: 0, host: '127.0.0.1' });
@@ -906,7 +921,15 @@ describe("the module catalog of the flow's image", () => {
       // AFD-351: the repository's own roles come from git: they do not wait for the catalog.
       const roles = await post(`/drafts/${draft}/catalog`, { request: { op: 'roles' } });
       expect(roles.status).toBe(200);
-      expect(Array.isArray(roles.json.result)).toBe(true);
+      // AFS-393: and the roles of the collections in the flow's image, by full name.
+      expect(roles.json.result).toEqual([
+        expect.objectContaining({ name: 'acme.network.baseline', collection: 'acme.network' }),
+      ]);
+      // An image that cannot be read leaves the repository's roles, without an error.
+      imageRoles = () => Promise.reject(new Error('No container engine answers on this server'));
+      const without = await post(`/drafts/${draft}/catalog`, { request: { op: 'roles' } });
+      expect(without.status).toBe(200);
+      expect(without.json.result).toEqual([]);
       ready = true;
       const found = await post(`/drafts/${draft}/catalog`, search);
       expect(found.json.result.map((h: { fqcn: string }) => h.fqcn)).toEqual([

@@ -16,9 +16,11 @@ import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql } from 'kysely';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
+import { inventoryTextAt } from '../inventories/store';
 import { DRAFT_PREFIX } from '../launch/dev';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
 import { keepStoredInputs, openStoredInputs } from '../launch/storedInputs';
+import type { TypedHosts } from '../launch/typedHosts';
 import { serverMeta } from '../meta';
 import { open, seal } from '../secrets/crypto';
 import type { MasterKey } from '../secrets/masterKey';
@@ -93,6 +95,13 @@ export interface Run {
   flow: { file: string; key: string; name: string; version: number };
   mode: 'check' | 'real';
   inventory?: string;
+  /**
+   * AFS-424: the workspace inventory it runs with: its id, its name then and the version. AFS-426:
+   * of a dynamic one, the version of its configuration and the read (answer) it runs with.
+   */
+  workspaceInventory?: { id: string; name: string; version: number; read?: number };
+  /** AFS-427: hosts typed at launch, not in its inventory: added to it for this check run. */
+  typedHosts?: TypedHosts;
   eeImage?: string;
   limit?: string;
   /** The inputs, with secret-looking values shown as ***. */
@@ -248,6 +257,8 @@ export interface RelaunchPlan {
   flow: Run['flow'];
   mode: Run['mode'];
   inventory?: string;
+  workspaceInventory?: Run['workspaceInventory'];
+  typedHosts?: TypedHosts;
   eeImage?: string;
   limit?: string;
   inputs?: Record<string, unknown>;
@@ -294,6 +305,8 @@ export interface Job {
   inputs: Record<string, unknown>;
   /** AFS-240: the hosts the run is limited to (its limit file), when it is a run again of some. */
   limitHosts?: string[];
+  /** AFS-424: the text of its workspace inventory, at the version it was launched with. */
+  inventoryText?: string;
 }
 
 export interface QueueLimits {
@@ -888,6 +901,17 @@ export class RunQueue {
       },
       mode: row.mode as Run['mode'],
       ...(row.inventory ? { inventory: row.inventory } : {}),
+      ...(row.inventory_id && row.inventory_version !== null
+        ? {
+            workspaceInventory: {
+              id: row.inventory_id,
+              name: row.inventory_name ?? '',
+              version: row.inventory_version,
+              ...(row.inventory_read !== null ? { read: row.inventory_read } : {}),
+            },
+          }
+        : {}),
+      ...(row.typed_hosts ? { typedHosts: JSON.parse(row.typed_hosts) as TypedHosts } : {}),
       ...(row.ee_image ? { eeImage: row.ee_image } : {}),
       ...(row.run_limit ? { limit: row.run_limit } : {}),
       inputs: JSON.parse(row.inputs_shown_json) as Record<string, unknown>,
@@ -1001,6 +1025,11 @@ export class RunQueue {
         flow_version: launch.flow.version,
         mode: launch.mode,
         inventory: launch.inventory ?? null,
+        inventory_id: launch.workspaceInventory?.id ?? null,
+        inventory_name: launch.workspaceInventory?.name ?? null,
+        inventory_version: launch.workspaceInventory?.version ?? null,
+        inventory_read: launch.workspaceInventory?.read ?? null,
+        typed_hosts: launch.typedHosts ? JSON.stringify(launch.typedHosts) : null,
         ee_image: launch.eeImage ?? null,
         ee_default: launch.eeImage ? 0 : null,
         run_limit: launch.limit ?? null,
@@ -1036,7 +1065,8 @@ export class RunQueue {
         step_paused: null,
         step_paused_after: null,
         relaunch_of_json: null,
-        limit_hosts_json: null,
+        // AFS-422: a flow that wraps a playbook runs on exactly its devices.
+        limit_hosts_json: launch.limitHosts?.length ? JSON.stringify(launch.limitHosts) : null,
         ...freshRun(targets, at),
       };
       await trx.insertInto('run').values(row).execute();
@@ -1079,6 +1109,11 @@ export class RunQueue {
         flow_version: spec.flow.version,
         mode: 'check',
         inventory: null,
+        inventory_id: null,
+        inventory_read: null,
+        typed_hosts: null,
+        inventory_name: null,
+        inventory_version: null,
         ee_image: spec.image,
         ee_default: 0,
         run_limit: null,
@@ -1416,6 +1451,13 @@ export class RunQueue {
         .selectAll()
         .where('id', '=', next.id)
         .executeTakeFirst()) as Row;
+      // AFS-424: the inventory as it was at launch, whatever was saved since. A version gone
+      // (older ones are let go) leaves the run without it: the executor says so. AFS-426: of a
+      // dynamic one, the answer it was launched with.
+      const inventoryText =
+        row.inventory_id && row.inventory_version !== null
+          ? await inventoryTextAt(trx, row.inventory_id, row.inventory_version, row.inventory_read)
+          : undefined;
       return {
         run: this.of(row),
         token,
@@ -1427,6 +1469,7 @@ export class RunQueue {
         ...(row.limit_hosts_json
           ? { limitHosts: JSON.parse(row.limit_hosts_json) as string[] }
           : {}),
+        ...(inventoryText !== undefined ? { inventoryText } : {}),
       };
     });
   }
@@ -2091,6 +2134,11 @@ export class RunQueue {
               flow_version: plan.flow.version,
               mode: plan.mode,
               inventory: plan.inventory ?? null,
+              inventory_id: plan.workspaceInventory?.id ?? null,
+              inventory_name: plan.workspaceInventory?.name ?? null,
+              inventory_version: plan.workspaceInventory?.version ?? null,
+              inventory_read: plan.workspaceInventory?.read ?? null,
+              typed_hosts: plan.typedHosts ? JSON.stringify(plan.typedHosts) : null,
               ee_image: plan.eeImage ?? null,
               ee_default: plan.eeImage
                 ? old.ee_image === plan.eeImage

@@ -2,6 +2,7 @@
 // (/healthz), whether it can do its work (/readyz: the database answers), and what it is
 // (/api/v1/meta, which clients read before they talk to it).
 
+import type { RoleInfo } from '@ansible-flow/core/protocol';
 import fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { registerAccess } from './access/routes';
 import { registerActions } from './actions/routes';
@@ -26,6 +27,9 @@ import { registerEnvironments } from './environments/routes';
 import { DEFAULT_EE_IMAGE, serverDefault } from './environments/serverDefault';
 import { registerFirstCheck } from './firstCheck/routes';
 import { registerInbox } from './inbox/routes';
+import type { InventoryReads } from './inventories/reader';
+import { registerWorkspaceInventories } from './inventories/routes';
+import { WorkspaceInventories } from './inventories/store';
 import { registerInventory } from './inventory/routes';
 import { LaunchConfigs } from './launch/configs';
 import { type InventoryReader, registerLaunch } from './launch/routes';
@@ -115,6 +119,8 @@ export interface AppDeps {
   environments?: Environments;
   /** AFS-34: schedules of operations. */
   schedules?: Schedules;
+  /** AFS-426: reads dynamic workspace inventories. */
+  inventoryReads?: InventoryReads;
   /** The server certificate's store, for the certificate page and API (AFS-54). */
   certificate?: CertificateDeps;
   publicUrl?: string;
@@ -130,6 +136,8 @@ export interface AppDeps {
     retry(image?: string): void;
     /** AFS-396: the docs an image's catalog was built from (ready catalogs only). */
     docs?(image: string): { name: string; version: string; path: string }[] | undefined;
+    /** AFS-393: the roles of the image's collections, read in the image once. */
+    roles?(image?: string): Promise<RoleInfo[]>;
   };
   /** AFS-31: tests: the directory a test plays, instead of real LDAP connections. */
   ldapConnect?: Connect;
@@ -269,6 +277,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     registerVars(app, { db: deps.database.db, git: deps.projects.git, vars });
     // AFS-225: the project's inventory, read and changed with the designer's code.
     registerInventory(app, { db: deps.database.db, ...deps.projects });
+    registerWorkspaceInventories(app, {
+      db: deps.database.db,
+      inventories: new WorkspaceInventories(deps.database.db, deps.inventoryReads),
+      ...(deps.inventoryReads ? { reads: deps.inventoryReads } : {}),
+    });
     // AFS-123: the project's history: its commits, one commit's files, a flow at a commit.
     registerHistory(app, { db: deps.database.db, git: deps.projects.git });
     // AFS-45: a flow's scenario checks, per commit; a check asked for by hand.
@@ -310,6 +323,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       ...(deps.runs ? { queue: deps.runs } : {}),
       ...(deps.dev ? { dev: deps.dev } : {}),
       ...(deps.inventory ? { inventory: deps.inventory } : {}),
+      ...(deps.inventoryReads ? { inventoryReads: deps.inventoryReads } : {}),
       scenarios,
       get stepTimeoutMinutes() {
         return deps.stepTimeoutMinutes;

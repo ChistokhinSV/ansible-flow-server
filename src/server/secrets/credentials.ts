@@ -7,6 +7,7 @@ import type { Kysely } from 'kysely';
 import { resealDirectories } from '../auth/ldap/directories';
 import { resealProviders } from '../auth/oidc/providers';
 import type { Schema } from '../db/schema';
+import { inventoryNaming } from '../inventories/store';
 import { resealStoredInputs } from '../launch/storedInputs';
 import { SEALED_SETTINGS, settingContext } from '../notify/settings';
 import { resealHookSecrets } from '../projects/store';
@@ -433,6 +434,16 @@ export async function updateCredential(
   const kind = row.kind as CredentialKind;
   const set: Partial<Row> = { updated_at: now() };
   if (change.name !== undefined) set.name = checkedName(change.name);
+  // AFS-425: a workspace inventory names it by its name.
+  if (set.name !== undefined && set.name !== row.name) {
+    const named = await inventoryNaming(db, row.workspace_id, row.name);
+    if (named)
+      throw new CredentialError(
+        'in_use',
+        `The inventory ${named.inventory} names it on ${named.where}: take it out there, rename it, then name it again`,
+        'name',
+      );
+  }
   if (change.description !== undefined) set.description = change.description?.trim() || null;
   if (change.fields !== undefined || change.secret !== undefined || change.refs !== undefined) {
     // The parts are checked together: what one needs may be in another.
@@ -504,6 +515,18 @@ export async function deleteCredential(db: Db, id: string): Promise<void> {
       throw new CredentialError(
         'in_use',
         `The environment ${environment.name} pushes its images with it: take it out there first`,
+      );
+    // AFS-425: a workspace inventory names it on a group or host.
+    const row = await trx
+      .selectFrom('credential')
+      .select(['workspace_id', 'name'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    const named = row && (await inventoryNaming(trx, row.workspace_id, row.name));
+    if (named)
+      throw new CredentialError(
+        'in_use',
+        `The inventory ${named.inventory} names it on ${named.where}: take it out there first`,
       );
     const done = await trx.deleteFrom('credential').where('id', '=', id).executeTakeFirst();
     if (!done.numDeletedRows) throw new CredentialError('not_found', 'No such credential');

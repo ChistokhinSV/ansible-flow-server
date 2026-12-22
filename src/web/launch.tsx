@@ -39,6 +39,7 @@ import {
 import { ask } from './confirm';
 import { EnvironmentCheck, environmentAddress } from './environments';
 import { SameAsLine, useSameAs } from './firstCheck';
+import { launchHeld } from './heldDevices';
 import { Missing, MissingProject } from './help';
 import { noHostWhy } from './noHost';
 import { Link, navigate, useUnsaved } from './router';
@@ -75,6 +76,7 @@ import {
   useReveal,
   WorkspaceName,
 } from './ui';
+import { InventoryWords, workspaceInventoryApi } from './workspaceInventories';
 
 type LaunchField = LaunchForm['fields'][number];
 /** The kinds of credential a run can be given (a git token is for a repository). */
@@ -648,8 +650,24 @@ function targetsKey(
  * AFS-147: what the inventory says of the targets typed, at their field: those it does not have,
  * or that they match no host at all.
  */
-function TargetsWarning({ reply, name }: { reply: FactsReply; name: string }) {
+function TargetsWarning({
+  reply,
+  name,
+  added,
+}: {
+  reply: FactsReply;
+  name: string;
+  /** AFS-427: the hosts it lacks are added to it for this run. */
+  added?: string | undefined;
+}) {
   const facts = reply.facts;
+  if (facts?.unknown.length && added !== undefined)
+    return (
+      <small className="muted" data-unknown-hosts role="status">
+        Added to the inventory for this check run{added ? `, in ${added}` : ''}:{' '}
+        {facts.unknown.join(', ')}
+      </small>
+    );
   // AFS-191: this list does not read (a broken JSON list): said here, before Launch refuses it.
   if (!facts && reply.factsError && reply.field === name)
     return (
@@ -740,6 +758,24 @@ function InventoryHosts({ hosts, reader }: { hosts: HostsState; reader?: string 
                 {hosts.limited.count > 10 ? ', …' : ''}
               </p>
             ))}
+          {/* AFS-425: how they connect, when the workspace inventory names credentials. */}
+          {hosts.connections && (
+            <ul className="plain" data-connections>
+              {hosts.connections.map((c) => (
+                <li key={c.via.join(',') || '-'}>
+                  {c.via.length ? (
+                    <>
+                      Connects with <strong>{c.via.join(' and ')}</strong>
+                    </>
+                  ) : (
+                    "Connects with the operation's credentials"
+                  )}
+                  : {c.count} host{c.count === 1 ? '' : 's'} ({c.hosts.join(', ')}
+                  {c.count > c.hosts.length ? ', …' : ''})
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       ) : (
         <p className="error-text">{hosts.factsError}</p>
@@ -808,7 +844,9 @@ function WouldRun({
           </>
         )}
         <dt>Inventory</dt>
-        <dd>{form.inventory ? <code>{form.inventory}</code> : 'what ansible.cfg names'}</dd>
+        <dd>
+          <InventoryWords file={form.inventory} kept={form.workspaceInventory} />
+        </dd>
         <dt>Image</dt>
         <dd>{form.eeImage ? <code>{form.eeImage}</code> : "the server's default"}</dd>
         <dt>Credentials</dt>
@@ -835,26 +873,99 @@ function WouldRun({
 }
 
 const hostsWord = (n: number) => `${n} ${n === 1 ? 'host' : 'hosts'}`;
+const devicesWord = (n: number) => `${n} ${n === 1 ? 'device' : 'devices'}`;
+
+/** AFS-410: names in a line: the first few, then how many more ("a, b and 2 more"). */
+export function namesLine(names: readonly string[], count = names.length, shown = 2): string {
+  const first = names.slice(0, shown);
+  const more = count - first.length;
+  if (more <= 0)
+    return first.length < 2
+      ? first.join('')
+      : `${first.slice(0, -1).join(', ')} and ${first.at(-1)}`;
+  return `${first.join(', ')} and ${more} more`;
+}
 
 /**
- * AFS-272: the hosts the targets match as the inventory says now, in a few words. Why none would
- * run, or why the inventory did not answer, is said once, at the targets' field.
+ * AFS-410: what the launch button says: what it does and to how many devices, when the inventory
+ * said (a dynamic inventory decides them when it runs: no number is guessed).
  */
-function hostsNow(reply: FactsReply | undefined, hasTargets: boolean): string {
-  if (!hasTargets) return "the hosts the flow's steps name";
-  if (!reply) return 'reading the inventory…';
-  if (noHostWhy(reply)) return 'no host would run';
+export function launchWord(real: boolean, count: number | undefined): string {
+  if (count === undefined) return real ? 'Run on the devices' : 'Check the devices';
+  return real ? `Run on ${devicesWord(count)}` : `Check ${devicesWord(count)}`;
+}
+
+/**
+ * AFS-410: the devices line of "What will happen": how many and the first names, the whole list
+ * one press away; a dynamic inventory's are decided when the run starts.
+ */
+function DevicesNow({
+  reply,
+  hasTargets,
+  dynamic,
+}: {
+  reply: FactsReply | undefined;
+  hasTargets: boolean;
+  dynamic: boolean;
+}) {
+  if (dynamic) return <>The devices are decided when it runs</>;
+  if (!hasTargets) return <>The devices the flow's steps name</>;
+  if (!reply) return <>Reading the inventory…</>;
+  // Why is said once, at the targets' field.
+  if (noHostWhy(reply)) return <>No device would run</>;
   const facts = reply.facts;
-  if (!facts) return 'not known yet';
-  const shown = (hosts: readonly string[], count: number) =>
-    `${hostsWord(count)}: ${hosts.slice(0, 5).join(', ')}${count > 5 ? ', …' : ''}`;
-  const words = reply.limited
-    ? `${shown(reply.limited.hosts, reply.limited.count)} (the limit leaves ${reply.limited.count} of ${facts.count})`
-    : shown(facts.hosts, facts.count);
+  if (!facts) return <>Not known yet</>;
+  const hosts = reply.limited ? reply.limited.hosts : facts.hosts;
+  const count = reply.limited ? reply.limited.count : facts.count;
   const missing = facts.unknown.length;
-  return missing
-    ? `${words}; ${missing} ${missing === 1 ? 'target is' : 'targets are'} not in the inventory`
-    : words;
+  return (
+    <>
+      {devicesWord(count)}: {namesLine(hosts, count)}
+      {reply.limited ? ` (the limit leaves ${count} of ${facts.count})` : ''}
+      {missing > 0 && `; not in the inventory: ${facts.unknown.join(', ')}`}
+      {count > 2 && hosts.length > 0 && (
+        <details className="all-devices" data-all-devices>
+          <summary>All {devicesWord(count)}</summary>
+          <p>
+            {hosts.join(', ')}
+            {hosts.length < count ? `, and ${count - hosts.length} more` : ''}
+          </p>
+        </details>
+      )}
+    </>
+  );
+}
+
+/** AFS-410: whether the run reaches the devices at all, as the flow's steps say. */
+function contactWords(happens: LaunchForm['happens']): string {
+  if (!happens) return 'Not known';
+  if (happens.contact === 'yes') return 'It connects to the devices';
+  if (happens.contact === 'no') return 'It does not connect to any device';
+  return 'It is not known whether it connects to the devices: a playbook step names its own hosts';
+}
+
+/** AFS-410: what the run may change, in a check or for real. */
+function changeLines(happens: LaunchForm['happens'], real: boolean): string[] {
+  const lines = [real ? 'It may change the devices' : 'It reports what would change'];
+  if (!real && happens?.realInCheck.length)
+    lines.push(`These steps change devices even in a check: ${happens.realInCheck.join(', ')}`);
+  if (happens?.unknowable.length)
+    lines.push(
+      `It cannot be known from the flow whether ${happens.unknowable.join(', ')} ${happens.unknowable.length === 1 ? 'changes' : 'change'} anything`,
+    );
+  return lines;
+}
+
+/** AFS-410: who must approve, or that a check does not wait. */
+function approvalWords(approvals: NonNullable<LaunchForm['approvals']>, real: boolean): string {
+  if (!approvals.length) return 'No approval in this flow';
+  if (!real) return 'No approval wait in a check: its approvals pass by themselves';
+  return approvals
+    .map(
+      (a) =>
+        `It waits for ${a.approvers.length ? a.approvers.join(', ') : 'an approver'} at ${a.title}`,
+    )
+    .join('; ');
 }
 
 /**
@@ -893,7 +1004,27 @@ function WillRun({
   const credentials = c.credentialNames?.length ? c.credentialNames : c.credentials;
   return (
     <aside className="panel will-run" aria-labelledby="will-run" data-will-run>
-      <h2 id="will-run">What will run</h2>
+      <h2 id="will-run">What will happen</h2>
+      {/* AFS-410: four lines, worked out again when a field changes. */}
+      <dl className="facts happens" data-happens>
+        <dt>Devices</dt>
+        <dd data-will-hosts>
+          <DevicesNow reply={reply} hasTargets={hasTargets} dynamic={!!form.dynamic} />
+        </dd>
+        <dt>Contact</dt>
+        <dd data-will-contact>{contactWords(form.happens)}</dd>
+        <dt>Changes</dt>
+        <dd data-will-changes>
+          {changeLines(form.happens, real).map((l) => (
+            <span key={l} className="happens-line">
+              {l}
+            </span>
+          ))}
+        </dd>
+        <dt>Approval</dt>
+        <dd data-will-approvals>{approvalWords(approvals, real)}</dd>
+      </dl>
+      <h3>What runs</h3>
       <dl className="facts">
         <dt>Flow</dt>
         <dd>
@@ -929,10 +1060,14 @@ function WillRun({
           changed={scenariosAsked}
           {...(onScenariosBlock ? { onBlocked: onScenariosBlock } : {})}
         />
-        <dt>Hosts</dt>
-        <dd data-will-hosts>{hostsNow(reply, hasTargets)}</dd>
         <dt>Inventory</dt>
-        <dd>{c.inventory ? <code>{c.inventory}</code> : 'as ansible.cfg names'}</dd>
+        <dd>
+          <InventoryWords
+            file={c.inventory}
+            kept={c.inventoryId ? { name: c.inventoryName } : undefined}
+            none="as ansible.cfg names"
+          />
+        </dd>
         <dt>Image</dt>
         <dd>
           {c.environment ? (
@@ -963,19 +1098,6 @@ function WillRun({
             </dd>
           </>
         )}
-        <dt>Approvals</dt>
-        <dd data-will-approvals>
-          {!approvals.length
-            ? 'none in this flow'
-            : real
-              ? approvals
-                  .map(
-                    (a) =>
-                      `${a.title} waits for a decision${a.approvers.length ? ` (${a.approvers.join(', ')})` : ''}`,
-                  )
-                  .join('; ')
-              : `${approvals.map((a) => a.title).join(', ')}: a check run passes ${approvals.length === 1 ? 'it' : 'them'} by itself`}
-        </dd>
         {c.notify && (
           <>
             <dt>Tells</dt>
@@ -1056,7 +1178,12 @@ function SettingsFacts({
         </>
       )}
       <dt>Inventory</dt>
-      <dd>{c.inventory ? <code>{c.inventory}</code> : 'what ansible.cfg names'}</dd>
+      <dd>
+        <InventoryWords
+          file={c.inventory}
+          kept={c.inventoryId ? { name: c.inventoryName } : undefined}
+        />
+      </dd>
       {c.environment && (
         <>
           <dt>Environment</dt>
@@ -1214,6 +1341,11 @@ export function LaunchConfigPage({
   const [ref, setRef] = useState('');
   const [commit, setCommit] = useState('');
   const [limit, setLimit] = useState<string | undefined>();
+  // AFS-426: read the dynamic inventory again before the run (a device just added at its source).
+  const [readInventory, setReadInventory] = useState(false);
+  // AFS-427: targets the inventory lacks, added to it for this check run (rw), in one group.
+  const [extraAdd, setExtraAdd] = useState(false);
+  const [extraGroup, setExtraGroup] = useState('');
   /** AFS-177: run step by step: pause before each step until Step, Continue or Stop. */
   const [stepped, setStepped] = useState(false);
   /** AFS-205: pause only at this person's pause points (not before every step). */
@@ -1258,6 +1390,8 @@ export function LaunchConfigPage({
             ...(mode ? { mode } : {}),
             ...(at.ref ? { ref: at.ref } : {}),
             ...(at.commit ? { commit: at.commit } : {}),
+            // AFS-404: a role's draft runs a flow of its own: the server reads it from the dev id.
+            ...(draftRun ? { dev: draftRun.dev } : {}),
           })
         : undefined,
     [id, mode, at.ref, at.commit, !!config.data],
@@ -1518,6 +1652,10 @@ export function LaunchConfigPage({
           ...(commit.trim() ? { commit: commit.trim() } : {}),
         }),
     ...(limit !== undefined ? { limit: limit.trim() } : {}),
+    ...(readInventory ? { readInventory: true } : {}),
+    ...(extraNow.length
+      ? { typedHosts: { hosts: extraNow, ...(extraGroup ? { group: extraGroup } : {}) } }
+      : {}),
     inputs: {
       ...Object.fromEntries(
         Object.entries(texts).filter(
@@ -1608,6 +1746,11 @@ export function LaunchConfigPage({
     }
   };
   const launchOnce = async (debug: boolean) => {
+    // AFS-410: Enter in a field launches too: the button's reason stands, nothing starts.
+    if (offWhy) {
+      setError(offWhy);
+      return;
+    }
     // AFS-134: a real run changes the hosts: asked first, with what it runs and where.
     const real = (mode ?? form.data?.mode ?? c.mode) === 'real';
     // AFS-191: what the inventory says of the targets and the limit as they are now; read here
@@ -1620,10 +1763,14 @@ export function LaunchConfigPage({
     }
     const none = noHostWhy(facts);
     const unknown = facts?.facts?.unknown ?? [];
+    // AFS-427: what the inventory lacks as read for this launch, also when the form had not read it.
+    const adding = extraAdd && mayAddHosts && unknown.length > 0;
     const skipped = none
       ? ` No host would run: ${none}.`
       : unknown.length
-        ? ` Not in the inventory, so nothing runs there: ${unknown.join(', ')}.`
+        ? adding
+          ? ` Added to the inventory for this run: ${unknown.join(', ')}.`
+          : ` Not in the inventory, so nothing runs there: ${unknown.join(', ')}.`
         : '';
     if (real && scenariosBlock) {
       // AFS-368 (R3E3-3): a flow with no scenarios is told so, not to run them.
@@ -1645,7 +1792,11 @@ export function LaunchConfigPage({
       const where = limitText.trim() ? ` limited to ${limitText.trim()}` : '';
       // AFS-208: and on how many hosts, when the inventory said.
       const count = none ? undefined : (facts?.limited?.count ?? facts?.facts?.count);
-      const on = count ? ` on ${count} ${count === 1 ? 'host' : 'hosts'}` : '';
+      // AFS-410: and which: the dialog repeats the devices' names.
+      const names = facts?.limited?.hosts ?? facts?.facts?.hosts ?? [];
+      const on = count
+        ? ` on ${devicesWord(count)}${names.length ? ` (${namesLine(names, count, 10)})` : ''}`
+        : '';
       // AFS-205: and that it pauses, step by step.
       const pauses = debug
         ? ' It is a debug run: it pauses at your pause points and where a host fails, and shows the hosts’ variables there.'
@@ -1677,32 +1828,39 @@ export function LaunchConfigPage({
           : undefined;
       const points = mine?.points ?? [];
       const minutes = Number(stepWait);
-      const run = await api.launch(c.id, {
-        ...request(),
-        ...(stepped || debug
-          ? {
-              step: {
-                // AFS-205: before each step, or only at the pause points (when there are some).
-                // AFS-179: a debug run pauses at the pause points (before each step without any)
-                // unless Step by step says before each. AFS-264: or "Pause before the first step".
-                every: debug
-                  ? firstStep || (stepped && !atPoints) || points.length === 0
-                  : !(atPoints && points.length > 0),
-                points,
-                ...(stepWait.trim() && Number.isInteger(minutes) && minutes > 0
-                  ? { timeoutMinutes: minutes }
-                  : {}),
-                ...(debug
-                  ? {
-                      debug: true,
-                      pauseOnFailure: mine?.failures?.failed !== false,
-                      ...(mine?.failures ? { failures: mine.failures } : {}),
-                    }
-                  : {}),
-              },
-            }
-          : {}),
-      });
+      const run = await launchHeld(
+        c.id,
+        {
+          ...request(),
+          ...(adding
+            ? { typedHosts: { hosts: unknown, ...(extraGroup ? { group: extraGroup } : {}) } }
+            : {}),
+          ...(stepped || debug
+            ? {
+                step: {
+                  // AFS-205: before each step, or only at the pause points (when there are some).
+                  // AFS-179: a debug run pauses at the pause points (before each step without any)
+                  // unless Step by step says before each. AFS-264: or "Pause before the first step".
+                  every: debug
+                    ? firstStep || (stepped && !atPoints) || points.length === 0
+                    : !(atPoints && points.length > 0),
+                  points,
+                  ...(stepWait.trim() && Number.isInteger(minutes) && minutes > 0
+                    ? { timeoutMinutes: minutes }
+                    : {}),
+                  ...(debug
+                    ? {
+                        debug: true,
+                        pauseOnFailure: mine?.failures?.failed !== false,
+                        ...(mine?.failures ? { failures: mine.failures } : {}),
+                      }
+                    : {}),
+                },
+              }
+            : {}),
+        },
+        api.launch,
+      );
       release();
       navigate(`/runs/${run.id}`);
     } catch (e) {
@@ -1790,14 +1948,48 @@ export function LaunchConfigPage({
   const liveNow = live && live.key === typedKey ? live.reply : undefined;
   /** AFS-272: the mode chosen now: what the button names, and what the summary and choices say. */
   const chosen = mode ?? form.data?.mode ?? c.mode;
+  // AFS-427: who has rw may add targets the inventory lacks, to a check run, to a named inventory.
+  const mayAddHosts =
+    mayManage && chosen === 'check' && !!(form.data?.inventory || form.data?.workspaceInventory);
+  const addGroups = (hostNames.data?.groups ?? []).filter((g) => g !== 'all' && g !== 'ungrouped');
   /** AFS-272: how many hosts a real run changes, once the inventory said (none: not said). */
   const hostCount = noHostWhy(liveNow)
     ? undefined
     : (liveNow?.limited?.count ?? liveNow?.facts?.count);
+  /**
+   * AFS-410: why the launch button is off: a required field is empty, or the devices typed match
+   * none (a dynamic inventory decides them when it runs: never refused for that).
+   */
+  // The launch form's own word on a field it asks wins over the flow's.
+  const askedFields = new Map((form.data?.launchForm?.fields ?? []).map((a) => [a.name, a]));
+  const emptyRequired = (form.data?.fields ?? []).filter(
+    // A secret may come from the run's credentials: the server says when it is missing.
+    (f) =>
+      (askedFields.get(f.name)?.required ?? f.required) &&
+      !f.stored &&
+      !f.secret &&
+      // Not typed yet: the value the field shows, which is what the launch sends.
+      !(texts[f.name] ?? askedFields.get(f.name)?.text ?? f.text).trim(),
+  );
+  const noDevice = hasTargets && !form.data?.dynamic && liveNow ? noHostWhy(liveNow) : undefined;
+  const offWhy = emptyRequired.length
+    ? `Fill in ${namesLine(
+        emptyRequired.map((f) => f.name),
+        emptyRequired.length,
+        emptyRequired.length,
+      )} first.`
+    : noDevice
+      ? 'No device to run on: see the targets and the limit.'
+      : undefined;
   // The fold opens by itself when something in it has a value, and always when the server points
   // at one of its fields.
+  // AFS-426: an operation whose workspace inventory is a plugin's (a launch takes one of its reads).
+  const dynamicInventory = form.data?.workspaceInventory?.read !== undefined;
+  /** AFS-427: hosts added for this run: what the inventory lacks of the targets, when ticked. */
+  const extraNow = extraAdd && mayAddHosts ? (liveNow?.facts?.unknown ?? []) : [];
   const foldOpen =
-    ['ref', 'commit', 'limit'].some((f) => problemOf(f)) ||
+    ['ref', 'commit', 'limit', 'readInventory'].some((f) => problemOf(f)) ||
+    readInventory ||
     liveNow?.limited?.count === 0 ||
     (folded ?? !!(ref || commit || limitText));
 
@@ -1818,7 +2010,14 @@ export function LaunchConfigPage({
             {c.commit ? 'pinned to ' : ''}
             <Takes config={c} project={project.data} />
           </span>
-          <span>inventory {c.inventory ? <code>{c.inventory}</code> : 'as ansible.cfg names'}</span>
+          <span>
+            inventory{' '}
+            <InventoryWords
+              file={c.inventory}
+              kept={c.inventoryId ? { name: c.inventoryName } : undefined}
+              none="as ansible.cfg names"
+            />
+          </span>
           <span>
             {c.environment ? (
               <EnvironmentWords config={c} workspace={workspace} />
@@ -2019,7 +2218,52 @@ export function LaunchConfigPage({
                       !problemOf(f.name) &&
                       // said once: under the groups already
                       !(groupsWhy && liveNow.factsError === groupsWhy)
-                        ? { warning: <TargetsWarning reply={liveNow} name={f.name} /> }
+                        ? {
+                            warning: (
+                              <>
+                                <TargetsWarning
+                                  reply={liveNow}
+                                  name={f.name}
+                                  added={extraNow.length ? extraGroup : undefined}
+                                />
+                                {/* AFS-427: rw adds what the inventory lacks, for a check run. */}
+                                {mayAddHosts && !!liveNow.facts?.unknown.length && (
+                                  <span className="typed-hosts" data-typed-hosts>
+                                    <label>
+                                      <input
+                                        type="checkbox"
+                                        checked={extraAdd}
+                                        onChange={(e) => setExtraAdd(e.target.checked)}
+                                      />{' '}
+                                      Add {liveNow.facts.unknown.length === 1 ? 'it' : 'them'} to
+                                      the inventory for this check run
+                                    </label>
+                                    {extraAdd && (
+                                      <label>
+                                        In group{' '}
+                                        <select
+                                          value={extraGroup}
+                                          onChange={(e) => setExtraGroup(e.target.value)}
+                                        >
+                                          <option value="">all (no group)</option>
+                                          {addGroups.map((g) => (
+                                            <option key={g} value={g}>
+                                              {g}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </label>
+                                    )}
+                                    {problemOf('typedHosts') && (
+                                      <small className="error-text" role="alert">
+                                        {problemOf('typedHosts')}
+                                      </small>
+                                    )}
+                                  </span>
+                                )}
+                              </>
+                            ),
+                          }
                         : {})}
                     />
                   );
@@ -2078,7 +2322,11 @@ export function LaunchConfigPage({
                 {/* Rarely typed, so folded; AFS-138: above Mode and the buttons, so a limit is seen before
                   Launch. */}
                 <Fold
-                  summary="Another branch or commit, a limit"
+                  summary={
+                    dynamicInventory
+                      ? 'Another branch or commit, a limit, a fresh read of the inventory'
+                      : 'Another branch or commit, a limit'
+                  }
                   open={foldOpen}
                   onToggle={setFolded}
                 >
@@ -2161,6 +2409,25 @@ export function LaunchConfigPage({
                     )}
                   </Labelled>
                   {liveNow?.limited && <LimitWarning limited={liveNow.limited} />}
+                  {dynamicInventory && mayLaunch && (
+                    <div className={`field${problemOf('readInventory') ? ' invalid' : ''}`}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={readInventory}
+                          onChange={(e) => setReadInventory(e.target.checked)}
+                        />{' '}
+                        Read the inventory again before the run
+                      </label>
+                      <p className="muted small">
+                        For a device just added at its source. Off, the run uses its last good
+                        answer, as the hosts above.
+                      </p>
+                      {problemOf('readInventory') && (
+                        <p className="error-text">{problemOf('readInventory')}</p>
+                      )}
+                    </div>
+                  )}
                 </Fold>
                 {/* AFS-206: the mode and step by step are for who may launch; a reader checks the
                   configuration as it is. */}
@@ -2320,16 +2587,15 @@ export function LaunchConfigPage({
                     <button
                       type="submit"
                       className={chosen === 'real' ? 'primary real' : 'primary'}
-                      disabled={!!busy || !form.data}
+                      disabled={!!busy || !form.data || !!offWhy}
                       title="Ctrl+Enter"
                       aria-keyshortcuts="Control+Enter"
+                      {...(offWhy ? { 'aria-describedby': 'launch-off-why' } : {})}
                       data-launch
                     >
                       {busy === 'launch'
                         ? 'Launching…'
-                        : chosen === 'real'
-                          ? 'Launch real run'
-                          : 'Launch check run'}
+                        : launchWord(chosen === 'real', form.data?.dynamic ? undefined : hostCount)}
                     </button>
                   )}
                   {/* AFS-179: Debug beside Launch: a debug run, for rw (or operator where the
@@ -2343,7 +2609,7 @@ export function LaunchConfigPage({
                         data-launch-debug
                         title="A debug run: pauses at your pause points and where a host fails, and shows each host's variables there (F5 Continue, F10 Step)"
                         onClick={() => void launch(true)}
-                        disabled={!!busy || !form.data}
+                        disabled={!!busy || !form.data || !!offWhy}
                       >
                         {busy === 'debug' ? 'Starting…' : 'Debug'}
                       </button>
@@ -2397,6 +2663,11 @@ export function LaunchConfigPage({
                     </button>
                   )}
                 </div>
+                {mayLaunch && offWhy && (
+                  <p className="muted small" id="launch-off-why" data-launch-off-why>
+                    {offWhy}
+                  </p>
+                )}
                 {firstStepWhy && (
                   <p className="muted small" role="status" data-first-step-why>
                     {firstStepWhy}
@@ -2483,6 +2754,7 @@ function ConfigForm({
     [workspace],
   );
   const environments = useLoad(() => api.environments(workspace), [workspace]);
+  const keptInventories = useLoad(() => workspaceInventoryApi.list(workspace), [workspace]);
   const [input, setInput] = useState<LaunchConfigInput>(() =>
     existing
       ? {
@@ -2492,12 +2764,14 @@ function ConfigForm({
           gitRef: existing.gitRef ?? '',
           commit: existing.commit ?? '',
           inventory: existing.inventory ?? '',
+          inventoryId: existing.inventoryId ?? '',
           eeImage: existing.eeImage ?? '',
           environment: existing.environment ?? '',
           mode: existing.mode,
           limit: existing.limit ?? '',
           credentials: existing.credentials,
           requireScenarios: !!existing.requireScenarios,
+          controllerPlays: !!existing.controllerPlays,
         }
       : {
           name: '',
@@ -2585,6 +2859,7 @@ function ConfigForm({
     const next = {
       ...input,
       inventory: sameAs.inventory ?? '',
+      inventoryId: sameAs.inventoryId ?? '',
       credentials: sameAs.credentials,
       environment: sameAs.environment ?? '',
       eeImage: sameAs.eeImage ?? '',
@@ -2598,6 +2873,7 @@ function ConfigForm({
     const next = {
       ...input,
       inventory: onlyInventory ?? '',
+      inventoryId: '',
       credentials: [],
       environment: '',
       eeImage: '',
@@ -2639,7 +2915,9 @@ function ConfigForm({
       flowFile: input.flowFile,
       gitRef: blank(input.gitRef),
       commit: blank(input.commit),
-      inventory: blank(input.inventory),
+      // AFS-424: a workspace inventory or a file, never both.
+      inventory: input.inventoryId ? null : blank(input.inventory),
+      inventoryId: blank(input.inventoryId),
       eeImage: blank(input.eeImage),
       environment: blank(input.environment),
       mode: input.mode ?? 'check',
@@ -2655,6 +2933,7 @@ function ConfigForm({
       targets: inputsOf(targets),
       lastResort: noResort ? 'none' : null,
       ...(input.requireScenarios !== undefined ? { requireScenarios: input.requireScenarios } : {}),
+      ...(input.controllerPlays !== undefined ? { controllerPlays: input.controllerPlays } : {}),
     };
     try {
       const done = existing
@@ -2800,6 +3079,17 @@ function ConfigForm({
           </label>
         ))}
       </fieldset>
+      {/* AFS-422: a wrapped playbook's plays and tasks on the controller (localhost) run only
+          when the operation allows them; never counted as a device. */}
+      <label className="choice" data-controller-plays>
+        <input
+          type="checkbox"
+          checked={!!input.controllerPlays}
+          onChange={(e) => set('controllerPlays', e.target.checked)}
+        />
+        Its playbooks may work on the controller (plays on localhost and tasks delegated to it run;
+        otherwise such a launch is refused)
+      </label>
       {/* AFS-45 (ADR-0041 section 5): real runs refused unless the flow's scenarios passed in
           Ansible at the commit that would run; check runs are never held back. */}
       <label className="choice" data-require-scenarios>
@@ -2855,15 +3145,40 @@ function ConfigForm({
           )}
         </Labelled>
       </div>
+      {/* AFS-424: the workspace's inventories, offered when it has some. */}
+      {!!keptInventories.data?.length && (
+        <Labelled
+          label="Hosts from"
+          hint="A workspace inventory, kept by this server, or an inventory of the repository."
+          problem={at('inventoryId')}
+        >
+          {(props) => (
+            <select
+              {...props}
+              value={input.inventoryId ?? ''}
+              onChange={(e) => set('inventoryId', e.target.value)}
+            >
+              <option value="">the repository</option>
+              {keptInventories.data?.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name} (workspace inventory)
+                </option>
+              ))}
+            </select>
+          )}
+        </Labelled>
+      )}
       <div className="pair">
         <Labelled
           label="Inventory"
           hint={
-            inventories && inventories.length !== 1 && !input.inventory
-              ? inventories.length
-                ? `A file or folder of the repository. It has no ansible.cfg to name one: ${inventories.join(', ')}?`
-                : 'A file or folder of the repository. It has no ansible.cfg to name one, so name it here.'
-              : 'A file or folder of the repository; empty: what its ansible.cfg names.'
+            input.inventoryId
+              ? 'Not used: the runs take the workspace inventory chosen above.'
+              : inventories && inventories.length !== 1 && !input.inventory
+                ? inventories.length
+                  ? `A file or folder of the repository. It has no ansible.cfg to name one: ${inventories.join(', ')}?`
+                  : 'A file or folder of the repository. It has no ansible.cfg to name one, so name it here.'
+                : 'A file or folder of the repository; empty: what its ansible.cfg names.'
           }
           problem={at('inventory')}
         >
@@ -2872,6 +3187,7 @@ function ConfigForm({
               {...props}
               value={input.inventory ?? ''}
               onChange={(e) => set('inventory', e.target.value)}
+              disabled={!!input.inventoryId}
               placeholder="inventory/hosts.yaml"
               spellCheck={false}
             />

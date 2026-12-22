@@ -190,7 +190,13 @@ export function progressOf(p: ProgressInput): ActionProgress {
   const waitingGate = gates.find((g) => g.status === 'waiting');
   const waiting =
     run.state === 'waiting' && waitingGate
-      ? { step: waitingGate.node.title, by: p.deciders, since: waitingGate.createdAt }
+      ? {
+          step: waitingGate.node.title,
+          by: p.deciders,
+          since: waitingGate.createdAt,
+          ...(waitingGate.deadline ? { deadline: waitingGate.deadline } : {}),
+          ...(waitingGate.next?.timeout ? { timeout: waitingGate.next.timeout } : {}),
+        }
       : undefined;
   const decided = gates.find((g) => g.status === 'rejected' || g.status === 'timed out');
 
@@ -209,6 +215,12 @@ export function progressOf(p: ProgressInput): ActionProgress {
     );
 
   const step = steps.findIndex((s) => s.state === 'running');
+  // AFS-411: "Step 3 of 7: Save backup", as the bar counts the steps.
+  const stepAt =
+    run.state === 'running' && step >= 0
+      ? { at: step + 1, of: total, title: steps[step]?.title ?? '' }
+      : undefined;
+  const devices = summary?.hosts?.length;
   const headline = ((): string => {
     switch (run.state) {
       case 'queued':
@@ -263,6 +275,8 @@ export function progressOf(p: ProgressInput): ActionProgress {
     done,
     total,
     ...(waiting ? { waiting } : {}),
+    ...(stepAt ? { stepAt } : {}),
+    ...(devices ? { devices } : {}),
     ...(failed && (run.state === 'failed' || run.state === 'lost') ? { failed } : {}),
     ask: p.ask,
     inputs,

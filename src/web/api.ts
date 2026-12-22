@@ -32,6 +32,7 @@ import type {
   ActionProgress,
   ActionSettings,
   ActionToken,
+  PublishedStanding,
   WorkspaceAction,
   WorkspaceActionGrant,
 } from '../server/actions/types';
@@ -613,6 +614,9 @@ export const api = {
   /** AFS-76: the flow's draft, started from the project's commit when there is none. */
   openDraft: (id: string, path: string) =>
     call<Draft>('POST', `/projects/${id}/drafts?path=${encodeURIComponent(path)}`),
+  /** AFS-404: a role (its folder, roles/<name>) as a flow: the role's draft. */
+  openRoleDraft: (id: string, path: string) =>
+    call<Draft>('POST', `/projects/${id}/role-drafts?path=${encodeURIComponent(path)}`),
   /**
    * AFS-149: `choices` keeps a side per clashing place; `answerConflicts` has clashes answered
    * (`conflicts`, nothing saved) rather than refused.
@@ -863,8 +867,10 @@ export const api = {
   deleteProject: (id: string) => call<void>('DELETE', `/projects/${encodeURIComponent(id)}`),
   deleteWorkspace: (id: string) =>
     call<void>('DELETE', `/workspaces/${encodeURIComponent(id)}`).then(workspacesChanged),
-  launchForm: (id: string, query: { mode?: string; ref?: string; commit?: string } = {}) =>
-    call<LaunchForm>('GET', `/operations/${encodeURIComponent(id)}/form?${queryOf(query)}`),
+  launchForm: (
+    id: string,
+    query: { mode?: string; ref?: string; commit?: string; dev?: string } = {},
+  ) => call<LaunchForm>('GET', `/operations/${encodeURIComponent(id)}/form?${queryOf(query)}`),
   checkLaunch: (id: string, request: LaunchRequest) =>
     call<{ launch: PreparedLaunch; form: LaunchForm }>(
       'POST',
@@ -963,6 +969,8 @@ export const api = {
     from?: { link: true; reply?: string | undefined },
     /** AFS-207: run although the same values ran a moment ago. */
     again?: boolean,
+    /** AFS-422: the devices the person confirmed (a flow that wraps a playbook). */
+    devices?: string[],
   ) =>
     call<{ id: string; number: number; state: string; progress: string }>(
       'POST',
@@ -971,6 +979,7 @@ export const api = {
         inputs,
         ...(from ? { link: true, ...(from.reply ? { reply: from.reply } : {}) } : {}),
         ...(again ? { again: true } : {}),
+        ...(devices ? { devices } : {}),
       },
     ),
   /** AFS-176: what a link to an action gives (its query as the link has it). Nothing runs. */
@@ -994,6 +1003,8 @@ export const api = {
       };
       /** AFS-201: where it is (its workspace, project, configuration), for who may see the flow. */
       place?: ActionPlaceWords;
+      /** AFS-413: for who may change it: what it runs, and how many may run it. */
+      standing?: PublishedStanding;
       mayManage: boolean;
     }>('GET', `/operations/${encodeURIComponent(config)}/publication`),
   setConfigAction: (config: string, settings: ActionSettings) =>
@@ -1338,6 +1349,10 @@ export interface Draft {
   merged?: boolean;
   /** AFS-209: where both changed the same place, the new draft's value stayed: those places. */
   kept?: string[];
+  /** AFS-404: a role edited as a flow: its folder (also `file`). */
+  role?: string;
+  /** AFS-404: a role just opened: what the reading says. */
+  notes?: string[];
 }
 
 /** AFS-123: a commit as the History lists show it. */

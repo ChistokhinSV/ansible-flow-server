@@ -22,6 +22,8 @@ export interface FirstCheckOffer {
   flows: string[];
   /** The project's operation names (AFS-308): the sheet says the free name. */
   operations?: string[];
+  /** AFS-413: the branch's scripts (.py, .sh) an operation can be made of. */
+  scripts?: string[];
 }
 
 export interface FirstCheckDone {
@@ -35,6 +37,138 @@ export interface FirstCheckDone {
 }
 
 const KIND_WORDS: Record<string, string> = { ssh_key: 'SSH key', login: 'login and password' };
+
+/** AFS-413: what a run of the operation made runs with: inventory, credential, image. */
+export interface RunWith {
+  inventory: string;
+  credential: string;
+  environment: string;
+}
+
+/** What the fields start with, from what the repository and the workspace have. */
+export function runWithStart(offer: FirstCheckOffer): RunWith {
+  const onlyEnv = offer.environments.length === 1 ? offer.environments[0] : undefined;
+  return {
+    inventory: inventoryStart(offer).value,
+    credential: offer.credentials[0]?.id ?? '',
+    environment: onlyEnv?.id ?? '',
+  };
+}
+
+/** The inventory, when one must be picked and none is; or the repository has none at all. */
+export const runWithBlocked = (offer: FirstCheckOffer, value: RunWith) =>
+  !!inventoryStart(offer).none ||
+  (!offer.cfgInventory && offer.inventories.length > 1 && !value.inventory);
+
+/** The body fields a run's inventory, credentials and image are sent as. */
+export const runWithBody = (value: RunWith) => ({
+  ...(value.inventory ? { inventory: value.inventory } : {}),
+  credentials: value.credential ? [value.credential] : [],
+  ...(value.environment ? { environment: value.environment } : {}),
+});
+
+/** AFS-413: the inventory, credentials and image fields, shared by the sheets. */
+export function RunWithFields({
+  id,
+  offer,
+  base,
+  value,
+  onChange,
+}: {
+  id: string;
+  offer: FirstCheckOffer;
+  /** The project's address, for its Inventory tab. */
+  base: string;
+  value: RunWith;
+  onChange: (next: RunWith) => void;
+}) {
+  const start = inventoryStart(offer);
+  const onlyEnv = offer.environments.length === 1 ? offer.environments[0] : undefined;
+  return (
+    <>
+      <div className="field">
+        <label htmlFor={`${id}-inv`}>Inventory</label>
+        {start.none ? (
+          <p className="fc-stop" id={`${id}-inv`} role="note">
+            The repository has no inventory yet: add one under{' '}
+            <Link to={`${base}/inventory`}>Inventory › New inventory</Link>, then come back.
+          </p>
+        ) : (
+          <>
+            <select
+              id={`${id}-inv`}
+              value={value.inventory}
+              aria-describedby={`${id}-inv-hint`}
+              onChange={(e) => onChange({ ...value, inventory: e.target.value })}
+            >
+              {offer.cfgInventory ? (
+                <option value="">{`${offer.cfgInventory} (ansible.cfg's)`}</option>
+              ) : offer.inventories.length > 1 ? (
+                <option value="">Pick one</option>
+              ) : null}
+              {offer.inventories
+                .filter((p) => p !== offer.cfgInventory)
+                .map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+            </select>
+            <small id={`${id}-inv-hint`} className="muted">
+              {start.hint}
+            </small>
+          </>
+        )}
+      </div>
+      <div className="field">
+        <label htmlFor={`${id}-cred`}>Credentials</label>
+        <select
+          id={`${id}-cred`}
+          value={value.credential}
+          aria-describedby={`${id}-cred-hint`}
+          onChange={(e) => onChange({ ...value, credential: e.target.value })}
+        >
+          <option value="">None</option>
+          {offer.credentials.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name} ({KIND_WORDS[c.kind] ?? c.kind})
+            </option>
+          ))}
+        </select>
+        <small id={`${id}-cred-hint`} className="muted">
+          None is allowed: hosts that need a password or key will be unreachable.
+        </small>
+      </div>
+      <div className="field">
+        <label htmlFor={`${id}-env`}>Image</label>
+        {offer.environments.length > 1 ? (
+          <select
+            id={`${id}-env`}
+            value={value.environment}
+            onChange={(e) => onChange({ ...value, environment: e.target.value })}
+          >
+            <option value="">{`The server's default (${offer.defaultImage})`}</option>
+            {offer.environments.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            id={`${id}-env`}
+            readOnly
+            value={
+              onlyEnv
+                ? `${onlyEnv.name} (the workspace's environment)`
+                : `${offer.defaultImage} (the server's default)`
+            }
+          />
+        )}
+      </div>
+    </>
+  );
+}
 
 export const firstCheckOffer = (project: string, branch?: string) =>
   call<FirstCheckOffer>(
@@ -89,7 +223,7 @@ export function inventoryStart(offer: Pick<FirstCheckOffer, 'inventories' | 'cfg
 }
 
 /** The sheet: a dialog at the side of the page (the whole width on a phone). */
-function Sheet({
+export function Sheet({
   label,
   onClose,
   children,
@@ -155,11 +289,8 @@ export function FirstCheckSheet({
 }) {
   const id = useId();
   const [name, setName] = useState(() => flow?.name ?? nameOfPlaybook(playbook));
-  const start = inventoryStart(offer);
-  const [inventory, setInventory] = useState(start.value);
-  const [credential, setCredential] = useState(offer.credentials[0]?.id ?? '');
-  const onlyEnv = offer.environments.length === 1 ? offer.environments[0] : undefined;
-  const [environment, setEnvironment] = useState(onlyEnv?.id ?? '');
+  const [runWith, setRunWith] = useState(() => runWithStart(offer));
+  const blocked = runWithBlocked(offer, runWith);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [done, setDone] = useState<FirstCheckDone>();
@@ -169,11 +300,10 @@ export function FirstCheckSheet({
     offer.operations ?? [],
   );
   const base = `/w/${encodeURIComponent(workspace)}/${encodeURIComponent(project.key)}`;
-  const needsPick = !offer.cfgInventory && offer.inventories.length > 1 && !inventory;
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (busy || start.none || needsPick) return;
+    if (busy || blocked) return;
     setBusy(true);
     setProblem(undefined);
     try {
@@ -184,9 +314,7 @@ export function FirstCheckSheet({
           ...(flow
             ? { flow: flow.file }
             : { playbook, name: name.trim() || nameOfPlaybook(playbook) }),
-          ...(inventory ? { inventory } : {}),
-          credentials: credential ? [credential] : [],
-          ...(environment ? { environment } : {}),
+          ...runWithBody(runWith),
           ...(offer.branch !== project.gitRef ? { branch: offer.branch } : {}),
         },
       );
@@ -280,86 +408,13 @@ export function FirstCheckSheet({
                 File: <code data-first-check-file>{file}</code>
               </small>
             </div>
-            <div className="field">
-              <label htmlFor={`${id}-inv`}>Inventory</label>
-              {start.none ? (
-                <p className="fc-stop" id={`${id}-inv`} role="note">
-                  The repository has no inventory yet: add one under{' '}
-                  <Link to={`${base}/inventory`}>Inventory › New inventory</Link>, then come back.
-                </p>
-              ) : (
-                <>
-                  <select
-                    id={`${id}-inv`}
-                    value={inventory}
-                    aria-describedby={`${id}-inv-hint`}
-                    onChange={(e) => setInventory(e.target.value)}
-                  >
-                    {offer.cfgInventory ? (
-                      <option value="">{`${offer.cfgInventory} (ansible.cfg's)`}</option>
-                    ) : offer.inventories.length > 1 ? (
-                      <option value="">Pick one</option>
-                    ) : null}
-                    {offer.inventories
-                      .filter((p) => p !== offer.cfgInventory)
-                      .map((p) => (
-                        <option key={p} value={p}>
-                          {p}
-                        </option>
-                      ))}
-                  </select>
-                  <small id={`${id}-inv-hint`} className="muted">
-                    {start.hint}
-                  </small>
-                </>
-              )}
-            </div>
-            <div className="field">
-              <label htmlFor={`${id}-cred`}>Credentials</label>
-              <select
-                id={`${id}-cred`}
-                value={credential}
-                aria-describedby={`${id}-cred-hint`}
-                onChange={(e) => setCredential(e.target.value)}
-              >
-                <option value="">None</option>
-                {offer.credentials.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({KIND_WORDS[c.kind] ?? c.kind})
-                  </option>
-                ))}
-              </select>
-              <small id={`${id}-cred-hint`} className="muted">
-                None is allowed: hosts that need a password or key will be unreachable.
-              </small>
-            </div>
-            <div className="field">
-              <label htmlFor={`${id}-env`}>Image</label>
-              {offer.environments.length > 1 ? (
-                <select
-                  id={`${id}-env`}
-                  value={environment}
-                  onChange={(e) => setEnvironment(e.target.value)}
-                >
-                  <option value="">{`The server's default (${offer.defaultImage})`}</option>
-                  {offer.environments.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.name}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  id={`${id}-env`}
-                  readOnly
-                  value={
-                    onlyEnv
-                      ? `${onlyEnv.name} (the workspace's environment)`
-                      : `${offer.defaultImage} (the server's default)`
-                  }
-                />
-              )}
-            </div>
+            <RunWithFields
+              id={id}
+              offer={offer}
+              base={base}
+              value={runWith}
+              onChange={setRunWith}
+            />
             {flow ? (
               <p className="fc-note">
                 Makes the operation <strong>{configName}</strong> and starts a{' '}
@@ -386,7 +441,7 @@ export function FirstCheckSheet({
               <button
                 type="submit"
                 className="primary"
-                disabled={busy || !!start.none || needsPick}
+                disabled={busy || blocked}
                 data-first-check-go
               >
                 {flow

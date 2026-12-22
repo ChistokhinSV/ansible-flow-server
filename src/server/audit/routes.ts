@@ -78,6 +78,7 @@ export const ACTIONS: Record<string, Action> = {
   'POST /api/v1/awx-imports/:id/import': { action: 'project.awx-import', id: 'none', self: true },
   // AFS-217: a playbook to a flow, an operation and a check run, in one press.
   'POST /api/v1/projects/:id/first-check': { action: 'project.first-check', id: at() },
+  'POST /api/v1/projects/:id/make-operation': { action: 'project.make-operation', id: at() },
   'POST /api/v1/drafts/:id/save': { action: 'draft.save', id: at() },
   // AFS-403: the draft kept as a commit for a check run: nothing saved, but a commit is made.
   'POST /api/v1/drafts/:id/dev-bundle': { action: 'draft.check', id: at() },
@@ -181,6 +182,19 @@ export const ACTIONS: Record<string, Action> = {
     parent: 'workspace',
   },
   'PATCH /api/v1/environments/:id': { action: 'environment.change', id: at() },
+  // AFS-424: a workspace's inventories; each save is a version of its own as well.
+  'POST /api/v1/workspaces/:id/inventories': {
+    action: 'inventory.create',
+    id: 'reply',
+    parent: 'workspace',
+  },
+  'PATCH /api/v1/inventories/:id': { action: 'inventory.change', id: at() },
+  // A preview changes nothing: the route records its own entry when it saves.
+  'POST /api/v1/inventories/:id/changes': { action: 'inventory.change', id: at(), self: true },
+  'POST /api/v1/inventories/:id/restore': { action: 'inventory.change', id: at() },
+  // AFS-426: a dynamic inventory read now (asked by someone, not the schedule).
+  'POST /api/v1/inventories/:id/read': { action: 'inventory.read', id: at() },
+  'DELETE /api/v1/inventories/:id': { action: 'inventory.delete', id: at() },
   'DELETE /api/v1/environments/:id': { action: 'environment.delete', id: at() },
   'POST /api/v1/environments/:id/builds': { action: 'environment.build', id: at() },
   'PUT /api/v1/default-environment': { action: 'environment.server-default', id: 'none' },
@@ -252,11 +266,13 @@ export const READS = new Set([
   'POST /git/:workspace/:repo/git-upload-pack',
   // AFS-76: edits of a draft are kept with the draft (who, before, after); its save is audited.
   'POST /api/v1/projects/:id/drafts',
+  'POST /api/v1/projects/:id/role-drafts',
   'POST /api/v1/drafts/:id/commands',
   'POST /api/v1/drafts/:id/undo',
   'POST /api/v1/drafts/:id/redo',
   'POST /api/v1/drafts/:id/tidy',
   'POST /api/v1/drafts/:id/expand-role',
+  'POST /api/v1/drafts/:id/open-role',
   'POST /api/v1/drafts/:id/here',
   'POST /api/v1/drafts/:id/flushed',
   // AFS-186: leaving drops only a draft that changes nothing (no edit is lost).
@@ -304,6 +320,7 @@ const REASONED = new Set([
   'operation',
   'schedule',
   'environment',
+  'inventory',
   'run',
   'approval',
   'published-operation',
@@ -420,6 +437,14 @@ async function nameOf(
     case 'environment':
       return one(
         db.selectFrom('environment').select('name as n').where('id', '=', id).executeTakeFirst(),
+      );
+    case 'inventory':
+      return one(
+        db
+          .selectFrom('workspace_inventory')
+          .select('name as n')
+          .where('id', '=', id)
+          .executeTakeFirst(),
       );
     case 'schedule':
       return one(

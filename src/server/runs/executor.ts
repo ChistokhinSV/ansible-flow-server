@@ -6,15 +6,16 @@
 // credentials, start the run, keep the lease alive (and stop when someone cancels, the lease is
 // lost or the run takes too long), say how it ended, clean up.
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { chown, cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { chmod, chown, cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { engineFor } from '@ansible-flow/core/engine/engines';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { durationSeconds } from '@ansible-flow/core/flow/duration';
 import { validateFlow } from '@ansible-flow/core/flow/validate';
-import type { RunView } from '@ansible-flow/core/protocol';
+import type { RoleInfo, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { Environment } from '@ansible-flow/core/run/environment';
 import { REDACTED } from '@ansible-flow/core/run/redact';
@@ -47,9 +48,27 @@ import {
 } from '@ansible-flow/node/run/segments';
 import { runScenarios, type ScenarioRunOptions } from '@ansible-flow/node/scenario/runner';
 import type { Kysely } from 'kysely';
-import { approvedPath } from '../approvals/gates';
+import { approvedPath, rejectedPath } from '../approvals/gates';
+
+/** AFS-412: the rejected way as a gate keeps it. */
+const rejectedWay = (doc: Parameters<typeof rejectedPath>[0], gate: string) => {
+  const way = rejectedPath(doc, gate);
+  return { rejectedAfter: way.steps, ...(way.ends ? { rejectedEnds: true } : {}) };
+};
+
+import { CONTAINER } from '@ansible-flow/core/run/command';
 import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
+import type { SourceRead } from '../inventories/reader';
+import { INVENTORY_FILE, PROBE_INVENTORY } from '../inventories/store';
+import { typedHostsText } from '../launch/typedHosts';
+import {
+  failUnserved,
+  generatedPlayNames,
+  NOTHING_RAN,
+  playbookSteps,
+  servedDevices,
+} from '../launch/wrapped';
 import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import type { Git } from '../projects/git';
@@ -97,6 +116,9 @@ const NO_EVENTS = 'The run produced no events';
  */
 const ERROR_LINE =
   /^(\[?error\]?|\[?fatal\]?|docker:|podman:|Error response)|\b(no such host|not found|denied|unauthorized|manifest unknown)\b/i;
+/** AFS-427: the hosts typed at launch, an inventory source of the run's folder. */
+const TYPED_HOSTS_FILE = 'typed-hosts.yml';
+
 /** A finished view in which no host did anything. */
 const noHostRan = (view: RunView) => view.summary !== undefined && view.summary.hosts.length === 0;
 /** AFS-208: hosts of the run failed (by the outcome play, or lost without a route). */
@@ -106,6 +128,8 @@ const hostsFailed = (view: RunView) =>
 
 /** How often it looks for queued runs. */
 const POLL_MS = 2_000;
+/** AFS-426: a dynamic inventory's read stops after this long. */
+const INVENTORY_READ_MS = 5 * 60_000;
 /** A run's output is kept up to this size. */
 const MAX_OUTPUT = 20 * 1024 * 1024;
 /** AFS-196: how long the end of a run waits for the targets the inventory does not have. */
@@ -444,6 +468,11 @@ export class Executor implements Stepper {
     return this.catalogs.docs(image);
   }
 
+  /** AFS-393: the roles of an image's collections (the server's default image without one). */
+  collectionRoles(image?: string): Promise<RoleInfo[]> {
+    return this.catalogs.collectionRoles(image ?? this.serverImage);
+  }
+
   /** AFS-76: Rebuild in the designer: a catalog that failed is tried again. */
   retryCatalog(image?: string): void {
     this.catalogs.retry(image ?? this.serverImage);
@@ -508,6 +537,72 @@ export class Executor implements Stepper {
   /** AFS-37: the engine runs use now; undefined while none answers (/readyz). */
   get engineName(): string | undefined {
     return this.options.runner ? 'test' : this.engine;
+  }
+
+  /**
+   * AFS-426: a dynamic workspace inventory read in its image: `ansible-inventory --list --export`
+   * over its configuration (or script), mounted read-only, the plugin's variables given by name
+   * from the engine's own environment. Its standard output; its error output when it fails.
+   */
+  async readInventorySource(read: SourceRead): Promise<string> {
+    const engine = this.options.runner ? undefined : this.engine;
+    if (!engine) throw new Error('No container engine answers on this server');
+    const dir = join(this.options.dataDir, 'secrets-tmp', `inventory-${randomUUID()}`);
+    await mkdir(dir, { recursive: true, mode: 0o755 });
+    try {
+      // The image's own user reads it, whoever the server runs as.
+      await chmod(dir, 0o755);
+      await writeFile(join(dir, read.file), read.text, { mode: read.script ? 0o755 : 0o644 });
+      const args = rewriteMounts(
+        [
+          'run',
+          '--rm',
+          '--label',
+          this.label,
+          '-v',
+          `${dir}:/afs-inventory:ro`,
+          ...Object.keys(read.env).flatMap((name) => ['-e', name]),
+          // A source Ansible cannot parse is an error: otherwise it answers an empty inventory with
+          // a warning and exit 0, and that would replace the last good answer.
+          '-e',
+          'ANSIBLE_INVENTORY_UNPARSED_FAILED=True',
+          '-e',
+          'ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=True',
+          '--entrypoint',
+          'ansible-inventory',
+          read.image,
+          '-i',
+          `/afs-inventory/${read.file}`,
+          '--list',
+          '--export',
+        ],
+        this.toHost,
+      );
+      return await new Promise<string>((resolve, reject) => {
+        execFile(
+          engine,
+          args,
+          {
+            env: { ...process.env, ...read.env },
+            maxBuffer: 40 * 1024 * 1024,
+            timeout: INVENTORY_READ_MS,
+            windowsHide: true,
+          },
+          (err, stdout, stderr) => {
+            if (err)
+              reject(
+                new Error(
+                  String(stderr).trim() ||
+                    (err.killed ? 'The read took longer than 5 minutes' : err.message),
+                ),
+              );
+            else resolve(String(stdout));
+          },
+        );
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }
 
   /** Where a run's output is kept. */
@@ -984,6 +1079,8 @@ export class Executor implements Stepper {
     };
     /** The flow's steps, once it is read: a stopped or failed run names its step. */
     let steps: Parameters<typeof titleOf>[0] = [];
+    /** AFS-422: the run's events, read when it ends, to say which devices a wrapped playbook served. */
+    let eventsAtEnd: (() => Promise<string[]>) | undefined;
     const line = (text: string) => {
       const said = hide(stripAnsi(text), hidden).trim();
       const target = skippedTarget(said);
@@ -1091,6 +1188,12 @@ export class Executor implements Stepper {
       const doc = parseFlow(text).doc;
       if (!doc) return await finish('failed', `${r.flow.file} is not a flow at this commit`);
       steps = doc.nodes;
+      // AFS-424: its workspace inventory's version is let go once enough newer ones are saved.
+      if (r.workspaceInventory && job.inventoryText === undefined)
+        return await finish(
+          'failed',
+          `Version ${r.workspaceInventory.version} of the inventory ${r.workspaceInventory.name} is gone: launch it again`,
+        );
       const errors = validateFlow(doc, schemaIssues(doc)).findings.filter(
         (f) => f.severity === 'error',
       );
@@ -1125,9 +1228,15 @@ export class Executor implements Stepper {
         doc,
         inputs: job.inputs,
         ...(r.inventory ? { inventory: r.inventory } : {}),
+        ...(job.inventoryText !== undefined
+          ? { inventory: PROBE_INVENTORY, inventoryText: job.inventoryText }
+          : {}),
         image,
         credentials: r.credentials,
-      }).catch(() => []);
+      })
+        // AFS-427: hosts typed at launch are in its inventory, as a second source.
+        .then((m) => m.filter((h) => !r.typedHosts?.hosts.includes(h)))
+        .catch(() => []);
       // AFS-66: a registry credential signs in and pulls the image first; reading the image's
       // user (below) already needs the image.
       // AFS-241: the parts of its credentials taken from secret providers are read now, as the run
@@ -1188,6 +1297,20 @@ export class Executor implements Stepper {
         );
       }
 
+      // AFS-427: hosts typed at launch are a second inventory source beside the run's own, so
+      // their group takes its variables from it. The designer gives Ansible one `-i`: both go in
+      // ANSIBLE_INVENTORY (sources separated by commas) and the run names none.
+      const mainInventory =
+        creds.inventoryFile ??
+        (job.inventoryText !== undefined ? `${CONTAINER.run}/${INVENTORY_FILE}` : r.inventory);
+      const typedHosts = r.typedHosts && mainInventory ? r.typedHosts : undefined;
+      if (typedHosts) {
+        serverEnv.ANSIBLE_INVENTORY = `${mainInventory},${CONTAINER.run}/${TYPED_HOSTS_FILE}`;
+        line(
+          `Hosts not in the inventory, for this run: ${typedHosts.hosts.join(', ')}${typedHosts.group ? ` (in ${typedHosts.group})` : ''}`,
+        );
+      }
+
       const engine = this.engine as Engine;
       const env: Environment = {
         kind: 'container',
@@ -1232,6 +1355,10 @@ export class Executor implements Stepper {
       const storage = join(this.options.dataDir, 'runs', r.project);
       const folder = (runId: string) => join(runsDir(storage, doc.flow.id), runId);
       const root = workdir.dir;
+      // AFS-424: a workspace inventory is a file of the run's folder, which the container mounts;
+      // AFS-425: one that names credentials is in the credential folder, with their values.
+      const ownInventory = job.inventoryText !== undefined && !creds.inventoryFile;
+      const inventoryArg = typedHosts ? undefined : mainInventory;
       let agentFailure: string | undefined;
       /** Runs one playbook of the flow: the whole flow, or one of its segments (AFS-28). */
       /** AFS-177: a step-by-step run's pause, as the run goes: kept in its record and its output. */
@@ -1276,7 +1403,7 @@ export class Executor implements Stepper {
             probeDir: this.probeDir,
             playbook: playbookPath,
             ...(repoConfig ? { callbacks: repoConfig } : {}),
-            ...(r.inventory ? { inventory: r.inventory } : {}),
+            ...(inventoryArg ? { inventory: inventoryArg } : {}),
             storage,
             keepRuns: 1000,
             inputs: runInputs,
@@ -1337,16 +1464,33 @@ export class Executor implements Stepper {
               };
               // AFS-240: a run again of some hosts is limited by a file in the run's folder.
               const limit = await runLimit(r.limit, job.limitHosts, folder(runId));
-              return startProcess(
+              const inventoryFile = ownInventory ? join(folder(runId), INVENTORY_FILE) : undefined;
+              if (inventoryFile) {
+                await writeFile(inventoryFile, job.inventoryText as string, { mode: 0o600 });
+                if (owner) await chown(inventoryFile, owner.uid, owner.gid);
+              }
+              if (typedHosts) {
+                const typedFile = join(folder(runId), TYPED_HOSTS_FILE);
+                await writeFile(typedFile, typedHostsText(typedHosts), { mode: 0o600 });
+                if (owner) await chown(typedFile, owner.uid, owner.gid);
+              }
+              const started = startProcess(
                 { ...spec, args: withLimit(rewriteMounts(spec.args, this.toHost), limit) },
                 { ...processEnv, ...creds.processEnv, ...serverEnv },
                 said,
               );
+              // It may hold variables of the hosts: not kept in the run's folder after the run.
+              if (!inventoryFile) return started;
+              return {
+                ...started,
+                exit: started.exit.finally(() => rm(inventoryFile, { force: true })),
+              };
             },
           },
         );
       /** How a run that has ended is recorded, from the view of how it went. */
-      const ended = async (view: RunView, whole = false, decided?: string) => {
+      const ended = async (seen: RunView, whole = false, decided?: string) => {
+        let view = seen;
         // AFS-196: a run that reached no host names the targets the inventory does not have.
         await addMissing();
         // AFS-185: Ansible ended by itself, with every host where the flow sent it, before the
@@ -1394,6 +1538,56 @@ export class Executor implements Stepper {
         // AFS-132: a run that reached no host did nothing: not a success.
         if (view.state === 'done' && view.rc === 0 && !view.error && whole && noHostRan(view))
           return await finish('failed', noHostWhy({ ...r, skipped: [...skipped] }), view);
+        // AFS-422: a device counts as done only when a task of the wrapped playbook ran for it.
+        const wrappedSteps = playbookSteps(doc);
+        const devices = (job.limitHosts ?? []).filter(
+          (h) => !['localhost', '127.0.0.1', '::1'].includes(h),
+        );
+        if (
+          view.state === 'done' &&
+          view.summary &&
+          wrappedSteps.length &&
+          devices.length &&
+          eventsAtEnd
+        ) {
+          const summary = view.summary;
+          const { served, added } = servedDevices(
+            await eventsAtEnd(),
+            generatedPlayNames(code.files),
+          );
+          if (added.length)
+            return await finish(
+              'failed',
+              `The playbook added ${added.slice(0, 3).join(', ')} while it ran: a run held to the picked devices does not take hosts added then`,
+              view,
+            );
+          const failedAlready = new Set([
+            ...Object.keys(summary.outcome),
+            ...summary.failures.map((f) => f.host),
+            ...summary.unreachable,
+          ]);
+          const nothing = devices.filter((h) => !served.has(h) && !failedAlready.has(h));
+          if (nothing.length) {
+            // Each at the playbook step it reached, else the first one.
+            const stepOf = (h: string) =>
+              wrappedSteps.find((s) =>
+                Object.values(summary.nodes[s.id] ?? {}).some((list) => list.includes(h)),
+              ) ?? (wrappedSteps[0] as (typeof wrappedSteps)[number]);
+            let marked = summary;
+            for (const step of wrappedSteps) {
+              const here = nothing.filter((h) => stepOf(h) === step);
+              if (here.length) marked = failUnserved(marked, here, doc, step.id, step.title);
+            }
+            view = { ...view, summary: marked };
+            line(`${NOTHING_RAN}: ${nothing.join(', ')}`);
+            if (view.rc === 0 && !view.error)
+              return await finish(
+                'failed',
+                `${NOTHING_RAN}: ${nothing.slice(0, 3).join(', ')}${nothing.length > 3 ? ` and ${nothing.length - 3} more` : ''} (the playbook has no task for ${nothing.length === 1 ? 'it' : 'them'})`,
+                view,
+              );
+          }
+        }
         // AFS-208: Ansible can end with 0 although a host failed (an include error a rescue routed
         // to an open port keeps the host out of the outcome play): the hosts say how it went.
         if (view.state === 'done' && view.rc === 0 && !view.error && hostsFailed(view))
@@ -1445,6 +1639,9 @@ export class Executor implements Stepper {
           return;
         }
         link.state();
+        eventsAtEnd = async () => [
+          await readFile(join(folder(runId), 'events.jsonl'), 'utf8').catch(() => ''),
+        ];
         return await ended(await runOnce(runId, playbook, inputs, (v) => v), true);
       }
 
@@ -1488,6 +1685,7 @@ export class Executor implements Stepper {
       const earlierEvents = await link.earlierEvents();
       const mine: string[] = [];
       const allEvents = async () => [...earlierEvents, ...(await eventsOf(mine))];
+      eventsAtEnd = allEvents;
       while (segment) {
         const current = segment;
         const runId = runName(r, current.name);
@@ -1555,6 +1753,7 @@ export class Executor implements Stepper {
               ...(node?.intent ? { intent: node.intent } : {}),
               next: nextSteps(doc, current.gate),
               after: approvedPath(doc, current.gate),
+              ...rejectedWay(doc, current.gate),
             },
             whole,
             stepRec && control ? control : undefined,

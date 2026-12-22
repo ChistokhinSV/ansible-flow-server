@@ -15,7 +15,7 @@ import {
 } from '../../src/web/launch';
 
 /** AFS-272: Launch names the run it starts. */
-const LAUNCH = /^Launch (check|real) run$/;
+const LAUNCH = /^(Check|Run on) (the devices|\d+ devices?)$/;
 
 const dana = { id: 'u1', login: 'dana', name: 'Dana Whitfield', admin: true, groups: [] };
 const omar = { id: 'u2', login: 'omar', name: 'Omar Haddad', admin: false, groups: [] };
@@ -199,7 +199,8 @@ describe("a flow's draft checked before it is saved (AFS-403)", () => {
     const KEPT = 'b7d1c2a4e5f60718293a4b5c6d7e8f9012345678';
     routes = {
       ...common(dana),
-      [`GET /operations/c1/form?mode=check&commit=${KEPT}`]: () => ({
+      // AFS-404: the form names the kept draft too (a role's draft runs a flow of its own).
+      [`GET /operations/c1/form?mode=check&commit=${KEPT}&dev=b1`]: () => ({
         body: { ...form, commit: KEPT },
       }),
       'POST /operations/c1/launch': () => ({
@@ -220,7 +221,7 @@ describe("a flow's draft checked before it is saved (AFS-403)", () => {
       ['check', true, false],
       ['real', false, true],
     ]);
-    expect(launch.textContent).toBe('Launch check run');
+    expect(launch.textContent).toMatch(/^Check /);
     await screen.findByLabelText(/^devices/);
     await waitFor(() => expect((launch as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(launch);
@@ -266,7 +267,7 @@ describe("an operation's tabs (AFS-85)", () => {
     expect(screen.queryByRole('heading', { name: 'Settings' })).toBeNull();
     expect(document.querySelector('.statusline')).toBeNull();
     const aside = screen
-      .getByRole('heading', { name: 'What will run' })
+      .getByRole('heading', { name: 'What will happen' })
       .closest('aside') as HTMLElement;
     expect(within(aside).getByRole('link', { name: 'Firewall upgrade' }).getAttribute('href')).toBe(
       '/w/net/core/flow/flows/upgrade.flow.yaml',
@@ -826,7 +827,7 @@ describe('the launch form', () => {
     ).toBeTruthy();
   });
 
-  it('a limit emptied runs without one; a launch where no host would run asks; Enter launches (AFS-191)', async () => {
+  it('a limit emptied runs without one; a launch where no device would run is off (AFS-191, AFS-410)', async () => {
     routes = {
       ...common(dana),
       'GET /operations/c1/form?': () => ({ body: { ...form, limit: 'nosuchhost' } }),
@@ -869,12 +870,17 @@ describe('the launch form', () => {
     const limit = (await screen.findByDisplayValue('nosuchhost')) as HTMLInputElement;
     expect(screen.getByText(/Empty: no limit/)).toBeTruthy();
     await screen.findByText(/leaves none of the targets' hosts/, undefined, { timeout: 3000 });
-    // Enter in a field is Launch: asked first, and No keeps the page.
-    fireEvent.submit(limit.closest('form') as HTMLFormElement);
-    await waitFor(() => expect(questions).toHaveLength(1));
-    expect(questions[0]).toMatch(
-      /^Launch the check run\? No host would run: the limit nosuchhost leaves none/,
+    // AFS-410: no device to run on: Launch is off and says why; Enter starts nothing either.
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: LAUNCH }) as HTMLButtonElement).disabled).toBe(
+        true,
+      ),
     );
+    expect(document.querySelector('[data-launch-off-why]')?.textContent).toBe(
+      'No device to run on: see the targets and the limit.',
+    );
+    fireEvent.submit(limit.closest('form') as HTMLFormElement);
+    expect(questions).toHaveLength(0);
     expect(asked.some((a) => a.key === 'POST /operations/c1/launch')).toBe(false);
     // Emptied: no limit, said at the field, and the run is asked for without one.
     fireEvent.change(limit, { target: { value: '' } });
@@ -887,7 +893,7 @@ describe('the launch form', () => {
     yes = true;
     fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
-    expect(questions).toHaveLength(1);
+    expect(questions).toHaveLength(0);
     const launched = asked.find((a) => a.key === 'POST /operations/c1/launch');
     expect(launched?.body).toMatchObject({ limit: '' });
   });
@@ -1453,7 +1459,10 @@ describe('AFS-208: launching says what it is about', () => {
     expect(screen.queryByRole('heading', { name: 'What would run' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: LAUNCH }));
     await waitFor(() => expect(questions).toHaveLength(1));
-    expect(questions[0]).toMatch(/^Run Firewall upgrade for real on 2 hosts\? It changes/);
+    // AFS-410: the question names the devices.
+    expect(questions[0]).toMatch(
+      /^Run Firewall upgrade for real on 2 devices \(fw-edge-01 and fw-edge-02\)\? It changes/,
+    );
   });
 
   it('settings saved read the inventory again on the Launch tab', async () => {
@@ -1541,6 +1550,11 @@ describe('AFS-208: launching says what it is about', () => {
 describe('AFS-272: what will run, and the run Launch starts', () => {
   const steps = ['Pre-checks', 'Backup', 'Change approval', 'Upgrade'];
   const approvals = [{ title: 'Change approval', approvers: ['change-board'] }];
+  const happens = {
+    contact: 'yes',
+    realInCheck: ['Backup'],
+    unknowable: ['Run vendor script'],
+  };
   const facts = {
     facts: {
       sources: ['devices'],
@@ -1572,16 +1586,16 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
           },
         },
       }),
-      'GET /operations/c1/form?': () => ({ body: { ...form, steps, approvals } }),
+      'GET /operations/c1/form?': () => ({ body: { ...form, steps, approvals, happens } }),
       'GET /operations/c1/form?mode=real': () => ({
-        body: { ...form, mode: 'real', steps, approvals },
+        body: { ...form, mode: 'real', steps, approvals, happens },
       }),
       'POST /operations/c1/facts': () => ({ body: facts }),
     };
     window.history.replaceState(null, '', '/w/net/core/launch/c1');
     render(<App />);
     const summary = async () =>
-      (await screen.findByRole('heading', { name: 'What will run' })).closest(
+      (await screen.findByRole('heading', { name: 'What will happen' })).closest(
         'aside',
       ) as HTMLElement;
     const aside = await summary();
@@ -1589,33 +1603,55 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     expect(within(aside).getByText('Pre-checks › Backup › Change approval › Upgrade')).toBeTruthy();
     // The hosts the targets match, as the inventory says them now.
     await waitFor(() =>
-      expect(aside.querySelector('[data-will-hosts]')?.textContent).toBe('2 hosts: fw-01, fw-02'),
+      expect(aside.querySelector('[data-will-hosts]')?.textContent).toBe(
+        '2 devices: fw-01 and fw-02',
+      ),
     );
+    // AFS-410: whether it reaches them, what it changes, who must approve, said for a check.
+    expect(aside.querySelector('[data-will-contact]')?.textContent).toBe(
+      'It connects to the devices',
+    );
+    expect(
+      [...aside.querySelectorAll('[data-will-changes] .happens-line')].map((l) => l.textContent),
+    ).toEqual([
+      'It reports what would change',
+      'These steps change devices even in a check: Backup',
+      'It cannot be known from the flow whether Run vendor script changes anything',
+    ]);
     expect(aside.querySelector('[data-will-approvals]')?.textContent).toBe(
-      'Change approval: a check run passes it by itself',
+      'No approval wait in a check: its approvals pass by themselves',
     );
+    expect(aside.textContent).not.toMatch(/simulat/i);
     expect(within(aside).getByText('fw-ssh')).toBeTruthy();
     expect(within(aside).getByRole('link', { name: /#8/ }).getAttribute('href')).toBe('/runs/r8');
     // The choice says what check means, never that nothing changes.
     expect(
       screen.getByRole('radio', { name: /^check run/i }).closest('label')?.textContent,
     ).toMatch(/Ansible's check mode: .*check_mode: false still runs/);
-    const check = screen.getByRole('button', { name: 'Launch check run' });
+    const check = screen.getByRole('button', { name: 'Check 2 devices' });
     expect(check.className).toBe('primary');
     expect(check.getAttribute('aria-keyshortcuts')).toBe('Control+Enter');
 
     // Real: the button, the choice and the summary say so.
     fireEvent.click(screen.getByRole('radio', { name: /^real run/i }));
-    const real = await screen.findByRole('button', { name: 'Launch real run' });
+    const real = await screen.findByRole('button', { name: 'Run on 2 devices' });
     expect(real.className).toBe('primary real');
     expect(screen.getByRole('radio', { name: /^real run/i }).closest('label')?.textContent).toMatch(
       /It changes the hosts: 2 hosts\. Approvals wait for a decision\./,
     );
     await waitFor(async () =>
       expect((await summary()).querySelector('[data-will-approvals]')?.textContent).toBe(
-        'Change approval waits for a decision (change-board)',
+        'It waits for change-board at Change approval',
       ),
     );
+    expect(
+      [...(await summary()).querySelectorAll('[data-will-changes] .happens-line')].map(
+        (l) => l.textContent,
+      ),
+    ).toEqual([
+      'It may change the devices',
+      'It cannot be known from the flow whether Run vendor script changes anything',
+    ]);
   });
 
   it('a warning about the targets is said once, at the field, not again beside it', async () => {
@@ -1627,12 +1663,37 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     };
     window.history.replaceState(null, '', '/w/net/core/launch/c1');
     render(<App />);
-    const aside = (await screen.findByRole('heading', { name: 'What will run' })).closest(
+    const aside = (await screen.findByRole('heading', { name: 'What will happen' })).closest(
       'aside',
     ) as HTMLElement;
     await waitFor(() =>
-      expect(aside.querySelector('[data-will-hosts]')?.textContent).toBe('no host would run'),
+      expect(aside.querySelector('[data-will-hosts]')?.textContent).toBe('No device would run'),
     );
+  });
+
+  it('AFS-410: an empty required field turns Launch off, saying why; a dynamic inventory decides the devices', async () => {
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?': () => ({ body: { ...form, dynamic: true, happens } }),
+      'POST /operations/c1/facts': () => ({ body: facts }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    const aside = (await screen.findByRole('heading', { name: 'What will happen' })).closest(
+      'aside',
+    ) as HTMLElement;
+    expect(aside.querySelector('[data-will-hosts]')?.textContent).toBe(
+      'The devices are decided when it runs',
+    );
+    // No number is guessed for a dynamic inventory.
+    const launch = await screen.findByRole('button', { name: 'Check the devices' });
+    expect((launch as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(await screen.findByLabelText(/^devices/), { target: { value: ' ' } });
+    await waitFor(() => expect((launch as HTMLButtonElement).disabled).toBe(true));
+    expect(document.querySelector('[data-launch-off-why]')?.textContent).toBe(
+      'Fill in devices first.',
+    );
+    expect(launch.getAttribute('aria-describedby')).toBe('launch-off-why');
   });
 
   it('Ctrl+Enter launches from any field', async () => {
@@ -1691,7 +1752,7 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     const retries = await screen.findByLabelText(/^retries/);
     fireEvent.click(screen.getByRole('radio', { name: /^real run/i }));
     await waitFor(() =>
-      expect(document.querySelector('[data-will-hosts]')?.textContent).toMatch(/^2 hosts/),
+      expect(document.querySelector('[data-will-hosts]')?.textContent).toMatch(/^2 devices/),
     );
     // The second before the first question is answered, and a key repeat.
     fireEvent.keyDown(retries, { key: 'Enter', ctrlKey: true });

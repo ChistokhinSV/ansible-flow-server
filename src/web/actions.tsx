@@ -3,7 +3,13 @@
 // the plain progress view of a run of it. No canvas, no YAML, no Ansible words. And the action's
 // settings, links and grants (AFS-201: on its own page, /operations/<id>/edit).
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import { actionEditAddress } from '../server/actions/types';
+import {
+  actionEditAddress,
+  type PublishedStanding,
+  publishedWords,
+  runnersWords,
+  UNSAVED_WORDS,
+} from '../server/actions/types';
 import { ActionLinks, ValueLink } from './actionLinks';
 import {
   type Action,
@@ -18,9 +24,11 @@ import {
   type LaunchRequest,
 } from './api';
 import { ask } from './confirm';
+import { launchHeld } from './heldDevices';
 import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
 import { holdUnsaved, Link, navigate, useSearch } from './router';
+import { statusWords } from './runReport';
 import { StateBadge, useMarkFailedRead } from './runs';
 import {
   ago,
@@ -753,13 +761,60 @@ function valuesOfAddress(form: ActionFormData): Record<string, string> {
   );
 }
 
+/**
+ * AFS-413: what a published operation runs and who may run it, in one line, and the flow's
+ * unsaved changes when it has some.
+ */
+export function StandingLine({ standing }: { standing: PublishedStanding }) {
+  return (
+    <>
+      <p className="muted" data-published-standing>
+        {publishedWords(standing)} · <span data-runners>{runnersWords(standing.runners)}</span>
+      </p>
+      {standing.unsaved && (
+        <p className="warn-text" data-unsaved-flow>
+          {UNSAVED_WORDS}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * AFS-413: publishing ends here, on the operation's form as its runners see it: one line says
+ * it is published, how many may run it, and leads to who may run it.
+ */
+function JustPublished({ id }: { id: string }) {
+  const state = useLoad(() => api.configAction(id), [id]);
+  const place = state.data?.place;
+  const standing = state.data?.standing;
+  if (!standing) return null;
+  return (
+    <div className="notice ok" role="status" data-just-published>
+      <p>It is published: this is its form as its runners see it.</p>
+      <StandingLine standing={standing} />
+      {place && (
+        <p>
+          <Link
+            to={`/w/${encodeURIComponent(place.workspaceKey)}/${encodeURIComponent(place.projectKey)}/launch/${encodeURIComponent(id)}/settings#launch-form`}
+          >
+            Who may run it, and its NetBox and Zabbix links
+          </Link>
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ActionPage({ id }: { id: string }) {
   const form = useLoad(() => api.action(id), [id]);
+  const [published] = useState(() => window.location.hash === '#published');
   if (form.error) return <ActionRefused message={form.error} />;
   if (!form.data) return <Loading state={form} />;
   return (
     <>
       <PageHead title={form.data.title} lead={form.data.summary} help="actions.md" />
+      {published && <JustPublished id={id} />}
       <ActionFormView key={id} id={id} form={form.data} start={valuesOfAddress(form.data)} />
     </>
   );
@@ -796,14 +851,19 @@ export async function startAction(
   values: Record<string, string>,
   from?: { link: true; reply?: string | undefined },
 ): Promise<string> {
+  // AFS-422: a pick that only partly survives is confirmed first, then run with those devices.
+  const run = (again?: boolean) =>
+    launchHeld(id, {} as { devices?: string[] }, (_id, body) =>
+      api.runAction(id, values, from, again, body.devices),
+    );
   try {
-    return progressAddress((await api.runAction(id, values, from)).id);
+    return progressAddress((await run()).id);
   } catch (e) {
     const twin = e instanceof ApiError && e.code === 'duplicate' ? e.details.run : undefined;
     if (!twin) throw e;
     if (!(await ask(`${messageOf(e)}. Run it again?`, { yes: 'Run again', no: 'Open that run' })))
       return progressAddress(twin.id);
-    return progressAddress((await api.runAction(id, values, from, true)).id);
+    return progressAddress((await run(true)).id);
   }
 }
 
@@ -1078,6 +1138,16 @@ export function ActionRunPage({ run }: { run: string }) {
   useMarkFailedRead(run, p?.run.state, !!p);
   if (!p) return <Loading state={progress} />;
   const ended = !['queued', 'running', 'waiting'].includes(p.run.state);
+  // AFS-411: the same status words as the run's Report: the step of how many and the devices,
+  // the approval with who, since and until when.
+  const status = ended
+    ? undefined
+    : statusWords({
+        state: p.run.state,
+        ...(p.stepAt ? { stepAt: p.stepAt } : {}),
+        ...(p.devices ? { devices: p.devices } : {}),
+        ...(p.waiting ? { waiting: p.waiting } : {}),
+      });
   return (
     <>
       <PageHead
@@ -1101,7 +1171,7 @@ export function ActionRunPage({ run }: { run: string }) {
         )}
         <p className="progress-headline" role="status" aria-live="polite">
           <StateBadge state={p.run.state} />
-          <span>{p.headline}</span>
+          <span data-status-words={status ? true : undefined}>{status ?? p.headline}</span>
         </p>
         {p.total > 0 && (
           <>
@@ -1141,7 +1211,7 @@ export function ActionRunPage({ run }: { run: string }) {
             }}
           />
         ) : null}
-        {p.waiting && (
+        {p.waiting && !status && (
           <p className="notice warn">
             Waiting since {ago(p.waiting.since)} for{' '}
             {p.waiting.by.length ? p.waiting.by.join(' or ') : 'an approver'} to decide{' '}
@@ -1378,6 +1448,11 @@ export function ConfigActionSection({
       await api.setConfigAction(config, { ...settings, asked });
       setSaved(action ? 'The published operation is changed.' : 'It is published now.');
       close();
+      // AFS-413: a first publish ends on the operation's form as its runners see it.
+      if (!action && settings.enabled) {
+        navigate(`/operations/${encodeURIComponent(config)}#published`);
+        return;
+      }
       state.reload();
       onChange?.();
     } catch (e) {
@@ -1408,6 +1483,9 @@ export function ConfigActionSection({
           <p className="notice ok" role="status">
             {saved}
           </p>
+        )}
+        {action && !editing && state.data.standing && (
+          <StandingLine standing={state.data.standing} />
         )}
         {!action && !editing && (
           <p className="muted" data-no-launch-form>

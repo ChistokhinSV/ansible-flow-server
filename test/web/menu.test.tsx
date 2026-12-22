@@ -63,6 +63,8 @@ describe('the side menu', () => {
     // Build is of the workspace its switcher shows; Library is every project's.
     expect(links('Build')).toEqual([
       ['Projects', '/w/net'],
+      // AFS-424: the workspace's inventories.
+      ['Inventories', '/w/net/-/inventories'],
       ['Library', '/library'],
     ]);
     // AFS-409: what keeps the workspace and the server running.

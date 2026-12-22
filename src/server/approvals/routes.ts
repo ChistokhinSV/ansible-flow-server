@@ -95,7 +95,7 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
   ): Promise<Gate> => {
     if (gate.status !== 'waiting') return gate;
     const deciders = await decidersOf(db, gate, place, selfApprove ? undefined : launcher);
-    const evidence = await evidenceOf(db, run);
+    const evidence = await evidenceOf(db, run, (id) => queue.inputsOf(id));
     return { ...gate, deciders, ...(evidence ? { evidence } : {}) };
   };
 

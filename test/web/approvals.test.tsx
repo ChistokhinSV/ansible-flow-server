@@ -240,12 +240,16 @@ describe('approvals', () => {
     );
   });
 
-  it('AFS-271: the card says what each answer lets happen, and what to weigh', async () => {
+  it('AFS-271, AFS-412: the card says both ways out, what this run found and the earlier check compared', async () => {
     const one = {
       ...waiting('r1', true),
       gate: gate({
         next: { approved: 'Upgrade', rejected: 'Not approved' },
         after: ['Upgrade', 'Post-checks', 'Done'],
+        rejectedAfter: ['Not approved', 'Tell the board'],
+        rejectedEnds: true,
+        summary: 'Backups saved on **3** devices',
+        hosts: ['fw-01', 'sw-edge-01', 'sw-edge-02'],
         evidence: {
           checkRun: {
             id: 'r0',
@@ -253,6 +257,13 @@ describe('approvals', () => {
             state: 'succeeded',
             endedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
             sameCommit: true,
+            compared: {
+              commit: { is: 'same' },
+              inputs: { is: 'differs', how: 'a protected input differs' },
+              selection: { is: 'same', how: 'all hosts of the inventory' },
+              devices: { is: 'differs', how: '\u2212sw-edge-03' },
+              inventory: { is: 'same', how: 'same file: inventory/hosts.yml' },
+            },
           },
         },
       }),
@@ -271,22 +282,44 @@ describe('approvals', () => {
     const yours = (await screen.findByRole('heading', { name: 'Yours to decide' })).closest(
       'section',
     ) as HTMLElement;
-    const list = within(yours).getByText('If approved').closest('dl') as HTMLElement;
-    expect(within(list).getByText('The hosts go on: Upgrade › Post-checks › Done')).toBeTruthy();
-    expect(within(list).getByText('The hosts go to "Not approved"')).toBeTruthy();
+    const list = within(yours).getByText('Approve').closest('dl') as HTMLElement;
+    expect(within(list).getByText('The run continues now with Upgrade')).toBeTruthy();
+    expect(
+      within(list).getByText(
+        'The run takes its rejected path: Not approved › Tell the board, then ends',
+      ),
+    ).toBeTruthy();
     // No timeout port: a gate that times out takes the rejected one.
     expect(within(list).getByText(/it times out and the hosts go to "Not approved"/)).toBeTruthy();
-    const evidence = within(list).getByRole('link', { name: 'Check run #6' });
+    // Two labelled parts: what this run found, and the earlier check.
+    const found = yours.querySelector('[data-gate-found]') as HTMLElement;
+    expect(found.textContent).toMatch(/^This run found/);
+    expect(found.textContent).toMatch(/Backups saved on 3 devices/);
+    const earlier = yours.querySelector('[data-gate-evidence]') as HTMLElement;
+    expect(earlier.textContent).toMatch(/^Earlier check/);
+    const evidence = within(earlier).getByRole('link', { name: 'Check run #6' });
     expect(evidence.getAttribute('href')).toBe('/runs/r0');
-    expect(evidence.parentElement?.textContent).toMatch(
-      /^Check run #6 went well, 5 min ago \(same commit\)$/,
-    );
+    expect(evidence.parentElement?.textContent).toBe('Check run #6 went well, 5 min ago');
+    expect(
+      within(earlier)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual([
+      'Commit: same',
+      'Inputs: differ: a protected input differs',
+      'Selection: same (all hosts of the inventory)',
+      'Devices: differ: \u2212sw-edge-03',
+      'Inventory: same file: inventory/hosts.yml',
+    ]);
     // Said before anyone decides, also to who may not decide it.
     const others = screen
       .getByRole('heading', { name: 'Waiting for others' })
       .closest('section') as HTMLElement;
-    expect(within(others).getByText('The hosts go on: Upgrade')).toBeTruthy();
-    expect(within(others).getByText('No prior check run')).toBeTruthy();
+    expect(within(others).getByText('The run continues now with Upgrade')).toBeTruthy();
+    // A gate opened before the rejected path was kept says its rejected step, or that the hosts
+    // stop.
+    expect(within(others).getByText('The hosts do not go on')).toBeTruthy();
+    expect(within(others).getByText('No earlier check of this operation')).toBeTruthy();
   });
 
   it('AFS-211: with nothing waiting, one sentence says so', async () => {

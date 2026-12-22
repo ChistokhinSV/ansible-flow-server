@@ -37,7 +37,14 @@ You need **Edit** (`rw`) access on the workspace or on the flow (administrators 
    existing work instead, see [Import playbooks](import-playbooks.md).
 3. **Bind Ansible modules**: select a step and open **Details** on the right to bind a module from
    the flow's execution environment catalog and fill its parameters. The server indexes the image's
-   plugin docs on first use.
+   plugin docs on first use. To bind a role, pick **Role**: the list has the repository's
+   `roles/<name>` folders, the `roles/` folder beside the flow, the roles of collections kept in
+   the repository (`collections/ansible_collections/<namespace>/<collection>/roles/`) and the roles
+   of the collections installed in the flow's execution environment. Collection roles are listed by
+   full name, such as `acme.network.baseline`, with the collection's version and the role's
+   parameters. The first time an environment's roles are read can take a few seconds; open the
+   list again if they are not there yet. A full name typed into the search box can be used even
+   when it is not listed, as long as the collection is installed where the flow runs.
 4. **Handle failures**: each step has `ok_hosts` and `failed_hosts` ports. An unwired `failed_hosts`
    port highlights in amber and offers one-click failure patterns above the canvas (**Exclude and
    Report**, **Rollback**, **Notify On-Call and Stop**, or **Accept with Reason…**).
@@ -91,6 +98,33 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   **Update Expanded Role** reads the role again after it changed, **Collapse to Role Step** goes
   back to the one step, and `Ctrl+Z` takes each back. A note says which variables the tasks read
   that neither the role nor the step sets (inventory variables are among them).
+
+## Edit a role as a flow
+
+A role of the project's repository can be edited on the canvas and saved back as the role's own
+files. Open it from either place:
+
+- **Files**: select a role folder (`roles/<name>`, with a `tasks/main.yml`) and press **Open as
+  flow**. It is offered on the project's own branch.
+- **A role step**: in a draft, **Edit Role as Flow** in the step's menu opens the role the step
+  runs. A role from a collection is not part of the repository and is refused.
+
+The role opens as a shared draft, like a flow's: its tasks are steps in order, its handlers follow
+them, blocks and included task files are subflows, and its defaults are inputs. Tags, `become`,
+timeouts and retries are the steps' settings. Keys the canvas does not show are kept as they are;
+a note says which.
+
+- **Save** writes only what changed into the role's files, in one commit. Comments, quotes and
+  key order stay as written. If someone changed the role's files on the branch since the draft
+  began, both changes are merged line by line; when both changed the same lines, Save refuses and
+  names the file: discard the draft and open the role again.
+- **What a role cannot hold is refused**, with nothing saved: a decision, an approval or another
+  kind of step that is not a task, for example. Take it out, or edit a flow instead.
+- **Check…** runs the role as edited before you save it: it offers the project's operations, and
+  the one you pick lends its inventory, environment and host picker. The run is a check run of a
+  flow with one step that runs the role, on the commit the draft began from. Nothing reaches the
+  branch.
+- **Stop editing** keeps the draft; **Inbox** and **Open as flow** bring you back to it.
 
 ## Inspect variables and changes
 

@@ -19,6 +19,8 @@ import { heldToForm } from '../actions/form';
 import { actionFields, getAction } from '../actions/store';
 import { signedIn } from '../auth/guards';
 import { environmentImage } from '../environments/image';
+import type { InventoryReads } from '../inventories/reader';
+import { inventoryConnections, inventoryTextAt, PROBE_INVENTORY } from '../inventories/store';
 import { GitError } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
@@ -49,6 +51,7 @@ import {
   type LaunchRequest,
   type PrepareDeps,
   prepareLaunch,
+  refusedError,
   refusedStatus,
   withoutSecrets,
 } from './prepare';
@@ -69,6 +72,8 @@ const CONFIG = {
   gitRef: orNull(200),
   commit: orNull(40),
   inventory: orNull(500),
+  // AFS-424: a workspace inventory, by id; null: none.
+  inventoryId: orNull(64),
   eeImage: orNull(300),
   // AFS-32: an environment of the workspace, by id; null: none.
   environment: orNull(64),
@@ -120,6 +125,8 @@ const CONFIG = {
   lastResort: { anyOf: [{ type: 'string', enum: ['none'] }, { type: 'null' }] },
   // AFS-45: real runs need passing scenarios (on create, absent: the workspace's default).
   requireScenarios: { type: 'boolean' },
+  // AFS-422: its wrapped playbooks may run plays on the controller (localhost).
+  controllerPlays: { type: 'boolean' },
 };
 const REQUEST = {
   type: 'object',
@@ -134,6 +141,20 @@ const REQUEST = {
     environment: text(64, 1),
     inventory: text(500, 1),
     limit: text(500),
+    // AFS-422: the devices a person confirmed for a flow that wraps a playbook.
+    devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
+    // AFS-426: read the dynamic workspace inventory again first.
+    readInventory: { type: 'boolean' },
+    // AFS-427: hosts no inventory has, added to its inventory for this check run (rw only).
+    typedHosts: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['hosts'],
+      properties: {
+        hosts: { type: 'array', maxItems: 100, items: text(253, 1) },
+        group: text(100),
+      },
+    },
     // AFS-177: run step by step: {every: true} pauses before each step, points at those steps.
     step: STEP_SCHEMA,
     inputs: {
@@ -173,7 +194,7 @@ export async function inputOrigins(
   config: { project: string; flowFile: string },
   form: LaunchForm,
   repo: boolean,
-): Promise<Record<string, string> | undefined> {
+): Promise<{ origins: Record<string, string>; dynamic?: boolean } | undefined> {
   const flow = await flowAt(deps.git, config.project, form.commit, config.flowFile).catch(
     () => undefined,
   );
@@ -188,7 +209,11 @@ export async function inputOrigins(
           .catch(() => undefined)
       : undefined;
   const uses = flowInputUses(modelOf(flow.doc), index ? { index } : {});
-  return Object.fromEntries(Object.entries(uses).map(([name, use]) => [name, use.text]));
+  return {
+    origins: Object.fromEntries(Object.entries(uses).map(([name, use]) => [name, use.text])),
+    // AFS-410: the devices of a dynamic source are decided when the run starts.
+    ...(index?.dynamic ? { dynamic: true } : {}),
+  };
 }
 
 export function registerLaunch(
@@ -205,6 +230,8 @@ export function registerLaunch(
     stepTimeoutMinutes?: number;
     /** AFS-402: how long what an inventory said is kept (tests shorten it). */
     factsKeptMs?: number;
+    /** AFS-426: reads dynamic workspace inventories, for a launch that asks for a fresh answer. */
+    inventoryReads?: Pick<InventoryReads, 'read'>;
   },
 ): void {
   const dev = deps.dev ?? { maxBytes: 50 * 1024 * 1024, keepHours: 24 };
@@ -469,7 +496,11 @@ export function registerLaunch(
   );
 
   /** The form of a launch: reads only, and does not ask the source (a page opens fast). */
-  app.get<WithId & { Querystring: { mode?: 'check' | 'real'; ref?: string; commit?: string } }>(
+  app.get<
+    WithId & {
+      Querystring: { mode?: 'check' | 'real'; ref?: string; commit?: string; dev?: string };
+    }
+  >(
     '/api/v1/operations/:id/form',
     {
       schema: {
@@ -477,15 +508,32 @@ export function registerLaunch(
         querystring: {
           type: 'object',
           additionalProperties: false,
-          properties: { mode: CONFIG.mode, ref: text(200, 1), commit: text(40, 7) },
+          properties: {
+            mode: CONFIG.mode,
+            ref: text(200, 1),
+            commit: text(40, 7),
+            // AFS-404: a draft kept for a check run: its commit, and its own flow when it has one.
+            dev: text(80, 1),
+          },
         },
       },
     },
     async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
-      const config = await configs.get(request.params.id);
-      if (!config) return reply.code(404).send(NONE);
-      const prepared = await prepareLaunch(deps, config, request.query, false);
+      const found = await configs.get(request.params.id);
+      if (!found) return reply.code(404).send(NONE);
+      const { dev, ref: _ref, commit: _commit, ...rest } = request.query;
+      let asked: LaunchRequest = request.query;
+      if (dev) {
+        const d = await devRequest(found.project, { ...rest, dev });
+        if ('status' in d) {
+          const { status, ...refusal } = d;
+          return reply.code(status).send(refusal);
+        }
+        asked = d;
+      }
+      const config = asked.flowFile ? { ...found, flowFile: asked.flowFile } : found;
+      const prepared = await prepareLaunch(deps, config, asked, false);
       // A form with empty required inputs is still a form: only what leaves no form is refused.
       if (prepared.form) {
         // AFS-183: where each input goes and what it wins over; the repository's part only for
@@ -493,7 +541,7 @@ export function registerLaunch(
         const project = await getProject(deps.db, config.project);
         const access = await accessOf(deps.db, request);
         const repo = !!project && atLeast(access?.onWorkspace(project.workspace), 'ro');
-        const origins = await inputOrigins(deps, config, prepared.form, repo);
+        const read = await inputOrigins(deps, config, prepared.form, repo);
         // AFS-401 (ADR-0042 §5): its launch form, for the fields the Launch tab shows first.
         const action = await getAction(deps.db, config.id);
         const full =
@@ -502,7 +550,8 @@ export function registerLaunch(
             atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
         return {
           ...prepared.form,
-          ...(origins ? { origins } : {}),
+          ...(read ? { origins: read.origins } : {}),
+          ...(read?.dynamic ? { dynamic: true } : {}),
           ...(action?.enabled
             ? {
                 launchForm: {
@@ -589,8 +638,9 @@ export function registerLaunch(
           "Only a dev run names an environment or an inventory: other runs take the operation's",
         field: asked.environment ? 'environment' : 'inventory',
       };
-    if (!asked.dev) return asked;
-    const bundle = await getDevBundle(deps.db, asked.dev);
+    const { flowFile: _never, ...plain } = asked;
+    if (!plain.dev) return plain;
+    const bundle = await getDevBundle(deps.db, plain.dev);
     if (!bundle || bundle.project !== projectId)
       return {
         status: 404,
@@ -598,14 +648,14 @@ export function registerLaunch(
         message: 'No such dev bundle for this project: it may have expired; send the work again',
         field: 'dev',
       };
-    if (asked.ref || asked.commit)
+    if (plain.ref || plain.commit)
       return {
         status: 400,
         error: 'invalid',
         message: 'A dev run runs its bundle: name no branch or commit',
         field: 'dev',
       };
-    if (asked.mode === 'real')
+    if (plain.mode === 'real')
       return {
         status: 422,
         error: 'not_ready',
@@ -613,8 +663,13 @@ export function registerLaunch(
           "A dev run is a check run: a real run takes a commit of the project's branch (push it first)",
         field: 'mode',
       };
-    const { dev: _dev, ...rest } = asked;
-    return { ...rest, commit: bundle.commit, mode: 'check' };
+    const { dev: _dev, ...rest } = plain;
+    return {
+      ...rest,
+      commit: bundle.commit,
+      mode: 'check',
+      ...(bundle.flowFile ? { flowFile: bundle.flowFile } : {}),
+    };
   };
 
   /**
@@ -639,7 +694,7 @@ export function registerLaunch(
       const prepared = await prepareLaunch(deps, config, asked);
       if (!prepared.ok)
         return reply.code(refusedStatus(prepared)).send({
-          error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
+          error: refusedError(prepared),
           message: prepared.problems[0]?.message ?? 'The launch is not ready',
           problems: prepared.problems,
           ...(prepared.form ? { form: prepared.form } : {}),
@@ -692,7 +747,9 @@ export function registerLaunch(
         // Not a look at the source: the dialog asks often, and the run looks before it starts.
         const prepared = await prepareLaunch(deps, config, asked, false);
         const form = prepared.form;
-        const flow = form && (await flowAt(deps.git, config.project, form.commit, config.flowFile));
+        const flow =
+          form &&
+          (await flowAt(deps.git, config.project, form.commit, asked.flowFile ?? config.flowFile));
         if (!form || !flow || 'problem' in flow) {
           const problems = prepared.ok ? [] : prepared.problems;
           return reply.code(422).send({
@@ -716,6 +773,10 @@ export function registerLaunch(
             form.commit,
             config.flowFile,
             form.inventory ?? '',
+            // AFS-424: another version of a workspace inventory is another place.
+            form.workspaceInventory
+              ? `${form.workspaceInventory.id}@${form.workspaceInventory.version}#${form.workspaceInventory.read ?? ''}`
+              : '',
             form.eeImage ?? '',
             [...config.credentials].sort(),
             // Where its runs go is where it is read: other targets, another reader.
@@ -735,6 +796,10 @@ export function registerLaunch(
         } else {
           // The groups are kept, the typed targets are new: only those are read.
           const groupsKept = groups ? had.groups : undefined;
+          const own = form.workspaceInventory;
+          const ownText = own
+            ? await inventoryTextAt(deps.db, own.id, own.version, own.read)
+            : undefined;
           const read1 = await inventory({
             config: config.id,
             secretInputs: form.fields.filter((f) => f.secret).map((f) => f.name),
@@ -743,6 +808,9 @@ export function registerLaunch(
             doc: flow.doc,
             inputs,
             ...(form.inventory ? { inventory: form.inventory } : {}),
+            ...(ownText !== undefined
+              ? { inventory: PROBE_INVENTORY, inventoryText: ownText }
+              : {}),
             ...(form.eeImage ? { image: form.eeImage } : {}),
             credentials: config.credentials,
             ...(form.limit ? { limit: form.limit } : {}),
@@ -752,9 +820,20 @@ export function registerLaunch(
           answer = { ...read1, ...groupsKept };
         }
         const { facts: _facts, factsError: _why, ...rest } = answer;
+        // AFS-425: the hosts the launch runs on, by the credentials they connect with.
+        const own = form.workspaceInventory;
+        const connections =
+          own && answer.facts?.hosts.length && !('error' in read)
+            ? await inventoryConnections(
+                await inventoryTextAt(deps.db, own.id, own.version, own.read),
+                answer.facts.hosts,
+              )
+            : undefined;
         const replied: FactsReply = {
           ...('error' in read ? { ...rest, factsError: read.error, field: read.field } : answer),
           ...(form.inventory ? { inventory: form.inventory } : {}),
+          ...(form.workspaceInventory ? { workspaceInventory: form.workspaceInventory } : {}),
+          ...(connections ? { connections } : {}),
           commit: form.commit,
           ...(readAt !== undefined ? { readAt: new Date(readAt).toISOString() } : {}),
         };
@@ -796,6 +875,25 @@ export function registerLaunch(
           : 'The project is gone';
         if (why) return reply.code(403).send({ error: 'forbidden', message: why, field: 'step' });
       }
+      // AFS-427: hosts no inventory has are rw's on the workspace; the audit names them.
+      if (body.typedHosts?.hosts.length) {
+        const project = await getProject(deps.db, config.project);
+        const access = await accessOf(deps.db, request);
+        if (
+          !project ||
+          !(access?.admin === true || atLeast(access?.onWorkspace(project.workspace), 'rw'))
+        )
+          return reply.code(403).send({
+            error: 'forbidden',
+            message: 'Hosts not in the inventory need read and write access to the workspace',
+            field: 'typedHosts',
+          });
+        request.auditDetail = {
+          ...request.auditDetail,
+          typedHosts: body.typedHosts.hosts,
+          ...(body.typedHosts.group ? { group: body.typedHosts.group } : {}),
+        };
+      }
       // A dev run (AFS-26) and another branch or commit are rw's.
       if (
         (body.dev ||
@@ -827,10 +925,29 @@ export function registerLaunch(
           asked.inputs = held.inputs;
         }
       }
+      // AFS-426: a fresh answer of its dynamic inventory first, when asked: the run takes it.
+      if (body.readInventory && config.inventoryId && !body.dev) {
+        const inv = await deps.db
+          .selectFrom('workspace_inventory')
+          .select(['kind', 'name'])
+          .where('id', '=', config.inventoryId)
+          .executeTakeFirst();
+        if (inv?.kind === 'dynamic') {
+          const outcome = deps.inventoryReads
+            ? await deps.inventoryReads.read(config.inventoryId)
+            : { ok: false as const, error: 'This server reads no inventories' };
+          if (!outcome.ok)
+            return reply.code(422).send({
+              error: 'not_ready',
+              message: `The inventory ${inv.name} could not be read again: ${outcome.error}. Launch without reading it again to run with its last good answer`,
+              field: 'readInventory',
+            });
+        }
+      }
       const prepared = await prepareLaunch(deps, config, asked);
       if (!prepared.ok)
         return reply.code(refusedStatus(prepared)).send({
-          error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
+          error: refusedError(prepared),
           message: prepared.problems[0]?.message ?? 'The launch is not ready',
           problems: prepared.problems,
           ...(prepared.form ? { form: prepared.form } : {}),

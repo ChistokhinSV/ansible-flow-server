@@ -5688,6 +5688,26 @@ button.rail-item:hover:not(:disabled) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* AFS-412: what this run found and the earlier check, each under its own label. */
+.gate-part {
+  margin: 10px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gate-part-label {
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+.gate-compared {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.gate-compared li[data-is="differs"] {
+  color: var(--warn);
+}
+.gate-compared li[data-is="not verified"] {
+  color: var(--muted);
+}
 @container (max-width: 520px) {
   .gate-next {
     grid-template-columns: minmax(0, 1fr);
@@ -5766,6 +5786,22 @@ button.rail-item:hover:not(:disabled) {
 .will-run dd {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+/* What will happen: each change line on its own line; the run's facts under a small heading. */
+.will-run .happens-line {
+  display: block;
+}
+.will-run h3 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.will-run .all-devices summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.will-run .all-devices p {
+  margin: 4px 0 0;
 }
 /* Check or Real: two choices, each saying what it does. */
 .mode-choice {
@@ -6931,6 +6967,47 @@ button.account-button > .icon {
   flex-wrap: wrap;
   gap: 6px;
 }
+/* AFS-424: a workspace inventory's YAML and its old versions: long lines wrap, never widen the page. */
+.inv-text {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* AFS-427: adding targets the inventory lacks to a check run: the tick and its group, wrapping. */
+.typed-hosts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+.typed-hosts select {
+  width: auto;
+  max-width: 100%;
+}
+/* AFS-425: a group's or host's Connect with and Become with, side by side while there is room. */
+.inv-connects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.inv-connect {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.inv-connect select {
+  max-width: 100%;
+}
+pre.inv-text {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
 .inv-vars {
   width: 100%;
   border-collapse: collapse;
@@ -7420,6 +7497,63 @@ dialog.fc-sheet::backdrop {
   min-height: 28px;
   padding: 0 12px;
   font-size: 13px;
+}
+/* AFS-413: a script's fields and where it runs, on the sheet that makes an operation of it. */
+.mo-fields {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.mo-fields legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+.mo-field {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fc-form .mo-field input {
+  flex: none;
+  width: auto;
+  min-height: 0;
+}
+/* AFS-413: a flow's Operations button with the list of its operations. */
+.ops-menu {
+  position: relative;
+  display: inline-block;
+}
+.ops-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.ops-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.ops-menu > ul {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 200px;
+  max-width: min(320px, 90vw);
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+.ops-menu > ul > li > :is(a, button) {
+  display: block;
+  width: 100%;
+  padding: 3px 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 .fc-done ul {
   margin: 0 0 8px;
@@ -8844,6 +8978,43 @@ a.last-run-ago > .muted {
 }
 .run-report-status:focus {
   outline: none;
+}
+/* AFS-411: the run's number leads its status; the devices table scrolls inside itself. */
+.run-report-status .run-number {
+  color: var(--fg);
+}
+.run-status-block p.small {
+  margin: 4px 0 0;
+}
+.run-ends .run-end {
+  margin-top: 10px;
+}
+.run-ends .run-end h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.run-end-failed h3 {
+  color: var(--bad);
+}
+.device-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 6px 0 8px;
+}
+.device-table .table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.device-rows th,
+.device-rows td {
+  vertical-align: top;
+  text-align: left;
+}
+.device-rows td.mono {
+  max-width: 24ch;
+  overflow-wrap: anywhere;
 }
 .run-report .run-output .output {
   max-height: 70vh;

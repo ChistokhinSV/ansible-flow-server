@@ -1,0 +1,108 @@
+// AFS-404: a role edited as a flow. Opening `roles/<name>` makes a draft whose text is the role read
+// as a flow by the designer (roleAsFlow); the draft keeps how each step maps to its task. Save
+// patches the role's own files as they were at the draft's commit (flowToRole), then, where the
+// branch changed a file since, merges the two changes line by line; a clash refuses the save.
+
+import { parseFlow } from '@ansible-flow/core/flow/document';
+import { createIdFactory } from '@ansible-flow/core/flow/ids';
+import { flowText } from '@ansible-flow/core/flow/text';
+import { roleFiles } from '@ansible-flow/core/import/expandRole';
+import {
+  flowToRole,
+  type RoleFile,
+  type RoleMap,
+  roleAsFlow,
+} from '@ansible-flow/core/role/roleFlow';
+import { wrappedFlowText } from '../firstCheck/wrap';
+import type { Git } from '../projects/git';
+import { repositoryIO } from './startFrom';
+
+/** A role folder of the repository: `roles/<name>`, at the top or in a folder. */
+export const ROLE_DIR = /^(?:[^/]+\/)*roles\/[A-Za-z0-9_.-]+$/;
+
+/** What a role draft keeps besides its text (flow_draft.role_json). */
+export interface RoleDraft {
+  /** The role folder, a repository path. */
+  dir: string;
+  map: RoleMap;
+  /** The flow as first read: what "changes nothing" is measured against. */
+  base: string;
+}
+
+export class RoleRefusal extends Error {}
+
+export function roleName(dir: string): string {
+  return dir.slice(dir.lastIndexOf('/') + 1);
+}
+
+export function readRoleFiles(git: Git, project: string, commit: string, dir: string) {
+  return roleFiles(repositoryIO(git, project, commit), dir);
+}
+
+/** The role at `commit`, as a flow: its text, what the draft keeps, and the reader's notes. */
+export async function openRoleDraft(
+  git: Git,
+  project: string,
+  commit: string,
+  dir: string,
+): Promise<{ text: string; role: RoleDraft; notes: string[] }> {
+  if (!ROLE_DIR.test(dir)) throw new RoleRefusal('Not a role folder (roles/<name>)');
+  const files = await readRoleFiles(git, project, commit, dir);
+  const read = roleAsFlow(roleName(dir), files, createIdFactory());
+  if ('error' in read) throw new RoleRefusal(read.error);
+  const text = flowText(read.doc);
+  return { text, role: { dir, map: read.map, base: text }, notes: read.notes };
+}
+
+/**
+ * The files Save writes for a role draft, onto `head`: each file the draft changes, patched as it
+ * was at `base` and merged with the branch's change to it since. Nothing to write: an empty list.
+ */
+export async function roleWrites(
+  git: Git,
+  project: string,
+  base: string,
+  head: string,
+  role: RoleDraft,
+  text: string,
+): Promise<{ path: string; text: string }[]> {
+  const doc = parseFlow(text).doc;
+  if (!doc) throw new RoleRefusal('The draft cannot be read');
+  const was = await readRoleFiles(git, project, base, role.dir);
+  const saved = flowToRole(doc, role.map, was);
+  if (saved.refused.length)
+    throw new RoleRefusal(`Role ${roleName(role.dir)} is not saved: ${saved.refused.join('; ')}`);
+  const out: { path: string; text: string }[] = [];
+  for (const f of saved.files as RoleFile[]) {
+    const path = `${role.dir}/${f.path}`;
+    const before = was.find((w) => w.path === f.path)?.text;
+    const now = head === base ? before : (await git.read(project, head, path))?.toString('utf8');
+    if (now === before) {
+      out.push({ path, text: f.text });
+      continue;
+    }
+    if (now === undefined)
+      throw new RoleRefusal(`${path} was removed on the branch since the draft began`);
+    const merged = await git.mergeText(before ?? '', f.text, now);
+    if (merged === undefined)
+      throw new RoleRefusal(
+        `${path} was changed on the branch in the same places as the draft: discard the draft and open the role again`,
+      );
+    out.push({ path, text: merged });
+  }
+  return out;
+}
+
+/**
+ * AFS-404: the flow a check run of a role draft runs: one step that runs the role, written beside
+ * the role's roles/ folder (where Ansible finds it), in the check's commit only.
+ */
+export async function roleCheckFlow(dir: string): Promise<{ path: string; text: string }> {
+  const name = roleName(dir);
+  const parent = dir.slice(0, dir.length - `roles/${name}`.length);
+  const key = `check-role-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`.replace(/-+$/, '');
+  return {
+    path: `${parent}${key}.flow.yaml`,
+    text: await wrappedFlowText({ role: name }, `Check role ${name}`, key),
+  };
+}

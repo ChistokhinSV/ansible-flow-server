@@ -198,6 +198,76 @@ describe('the progress of an action run in words (AFS-207)', () => {
     });
     expect(failed.steps.map((s) => s.title)).toContain('Rollback');
   });
+  it('AFS-411: says the step it runs of how many, and how many devices', () => {
+    const view = {
+      summary: {
+        nodes: { a: { ok: ['sw-edge-01', 'sw-edge-02'] } },
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        hosts: ['sw-edge-01', 'sw-edge-02', 'fw-01', 'fw-02'],
+        stoppedEarly: false,
+        running: 'b',
+      },
+    };
+    const p = progressOf({
+      run: {
+        id: 'r1',
+        number: 7,
+        state: 'running',
+        mode: 'real',
+        inputs: {},
+        createdAt: new Date().toISOString(),
+        flow: { name: 'Edge', file: 'edge.flow.yaml' },
+      } as never,
+      doc: doc as never,
+      view: view as never,
+      gates: [],
+      deciders: [],
+      startedBy: 'Dana Whitfield',
+      ask: [],
+    });
+    expect(p.stepAt).toEqual({ at: 2, of: 2, title: 'Apply' });
+    expect(p.devices).toBe(4);
+  });
+  it('AFS-411: an approval that waits says until when and where nobody deciding sends it', () => {
+    const p = progressOf({
+      run: {
+        id: 'r1',
+        number: 7,
+        state: 'waiting',
+        mode: 'real',
+        inputs: {},
+        createdAt: new Date().toISOString(),
+        flow: { name: 'Edge', file: 'edge.flow.yaml' },
+      } as never,
+      doc: doc as never,
+      gates: [
+        {
+          id: 'g1',
+          run: 'r1',
+          node: { id: 'b', key: 'b', title: 'Change approval' },
+          segment: 's',
+          status: 'waiting',
+          approvers: ['change-board'],
+          notify: [],
+          deadline: '2026-12-20T23:41:00.000Z',
+          next: { timeout: 'Notify the board' },
+          createdAt: '2026-12-20T22:41:00.000Z',
+        } as never,
+      ],
+      deciders: ['Dana Whitfield'],
+      startedBy: 'Dana Whitfield',
+      ask: [],
+    });
+    expect(p.waiting).toEqual({
+      step: 'Change approval',
+      by: ['Dana Whitfield'],
+      since: '2026-12-20T22:41:00.000Z',
+      deadline: '2026-12-20T23:41:00.000Z',
+      timeout: 'Notify the board',
+    });
+  });
 });
 
 for (const [name, config] of databases) {

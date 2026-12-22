@@ -25,6 +25,7 @@ import { Environments } from './environments/environments';
 import { type Galaxy, galaxyClient } from './environments/galaxy';
 import { serverDefault } from './environments/serverDefault';
 import { pruneInboxReads } from './inbox/read';
+import { InventoryReads } from './inventories/reader';
 import { flowAt } from './launch/configs';
 import { pruneDevBundles } from './launch/dev';
 import type { Logger } from './log';
@@ -287,6 +288,7 @@ export async function startServer(
   let schedules: Schedules | undefined;
   let directories: DirectorySync | undefined;
   let environments: Environments | undefined;
+  let inventoryReads: InventoryReads | undefined;
   let metrics: Metrics | undefined;
   let retention: NodeJS.Timeout | undefined;
   let stopPruning: () => Promise<unknown> = async () => undefined;
@@ -644,6 +646,21 @@ export async function startServer(
       },
       key: masterKey,
     });
+    // AFS-426: dynamic workspace inventories are read on this server's engine, on a schedule.
+    const envs = environments;
+    inventoryReads = new InventoryReads({
+      db,
+      log,
+      ...(masterKey ? { key: masterKey } : {}),
+      read: (r) =>
+        executor
+          ? executor.readInventorySource(r)
+          : Promise.reject(new Error('This server is still starting')),
+      imageFor: async (environment) =>
+        environment
+          ? envs.imageFor(environment)
+          : { image: (await serverDefault(database.db, config.eeImage)).image },
+    });
     // AFS-331: the job protocol of remote workers: they claim from the same queue.
     const workerJobs = new WorkerJobs({
       db,
@@ -718,6 +735,10 @@ export async function startServer(
             : { state: 'error', image: image ?? '', error: 'This server is still starting' },
         retry: (image) => executor?.retryCatalog(image),
         docs: (image) => executor?.catalogDocs(image),
+        roles: (image) =>
+          executor
+            ? executor.collectionRoles(image)
+            : Promise.reject(new Error('This server is still starting')),
       },
       // AFS-67: the executor reads inventories with the engine it found. AFS-333: where the
       // configuration's runs would run: a remote worker of its targets reads it there.
@@ -739,6 +760,7 @@ export async function startServer(
       streamer: stream,
       schedules,
       environments,
+      inventoryReads,
       certificate: {
         store,
         tls: config.tls,
@@ -829,6 +851,7 @@ export async function startServer(
     await executor.start();
     // AFS-34: schedules fire from here: due ones are looked for every half minute.
     schedules.start();
+    inventoryReads.start();
     // AFS-31: directories bring their people in step on their own schedule (and disable those
     // they no longer have, signed in or not).
     directories = new DirectorySync(
@@ -1000,6 +1023,7 @@ export async function startServer(
           // A fetch that is going is waited for: a mirror is not left half written.
           directories?.stop();
           await schedules?.stop();
+          inventoryReads?.stop();
           await environments?.stop();
           await executor?.stop();
           await projects?.stop();

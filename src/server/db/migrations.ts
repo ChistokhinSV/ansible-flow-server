@@ -9,6 +9,97 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-427 (ADR-0043 stage 3): hosts a person with rw typed at launch, for one check run: added
+  // to its inventory in a group of it, kept on the run (JSON: hosts and the group).
+  '0061_typed_hosts': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('run').addColumn('typed_hosts', 'text').execute();
+    },
+  },
+  // AFS-426 (ADR-0043 stage 2): a dynamic workspace inventory, an inventory plugin's configuration
+  // read on a schedule in an environment's image; each different answer is kept, and a run keeps
+  // the one it ran with.
+  '0060_dynamic_inventory': {
+    async up(db: Kysely<unknown>) {
+      for (const [name, type] of [
+        ['environment_id', 'text'],
+        ['credentials_json', 'text'],
+        ['every_minutes', 'integer'],
+        ['next_read_at', 'text'],
+        ['last_read', 'integer'],
+        ['failed_at', 'text'],
+        ['read_error', 'text'],
+      ] as const)
+        await db.schema.alterTable('workspace_inventory').addColumn(name, type).execute();
+      await db.schema
+        .createTable('workspace_inventory_read')
+        .addColumn('inventory_id', 'text', (c) => c.notNull())
+        .addColumn('number', 'integer', (c) => c.notNull())
+        .addColumn('text', 'text', (c) => c.notNull())
+        .addColumn('hosts', 'integer', (c) => c.notNull())
+        .addColumn('groups', 'integer', (c) => c.notNull())
+        .addColumn('version', 'integer', (c) => c.notNull())
+        .addColumn('first_at', 'text', (c) => c.notNull())
+        .addColumn('last_at', 'text', (c) => c.notNull())
+        .addPrimaryKeyConstraint('workspace_inventory_read_pk', ['inventory_id', 'number'])
+        .execute();
+      await db.schema.alterTable('run').addColumn('inventory_read', 'integer').execute();
+    },
+  },
+  // AFS-424 (ADR-0043 stage 2): a workspace's own inventories, kept on the server. Each save is
+  // a version, kept with who made it; an operation names one in place of a file of its project,
+  // and a run keeps the one it ran with (its id, name and version).
+  '0059_workspace_inventory': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('workspace_inventory')
+        .addColumn('id', 'text', (c) => c.primaryKey())
+        .addColumn('workspace_id', 'text', (c) => c.notNull())
+        .addColumn('name', 'text', (c) => c.notNull())
+        .addColumn('description', 'text')
+        .addColumn('kind', 'text', (c) => c.notNull())
+        .addColumn('text', 'text', (c) => c.notNull())
+        .addColumn('version', 'integer', (c) => c.notNull())
+        .addColumn('created_by', 'text', (c) => c.notNull())
+        .addColumn('created_at', 'text', (c) => c.notNull())
+        .addColumn('updated_by', 'text', (c) => c.notNull())
+        .addColumn('updated_at', 'text', (c) => c.notNull())
+        .addUniqueConstraint('workspace_inventory_name', ['workspace_id', 'name'])
+        .execute();
+      await db.schema
+        .createTable('workspace_inventory_version')
+        .addColumn('inventory_id', 'text', (c) => c.notNull())
+        .addColumn('version', 'integer', (c) => c.notNull())
+        .addColumn('text', 'text', (c) => c.notNull())
+        .addColumn('note', 'text', (c) => c.notNull())
+        .addColumn('by_login', 'text', (c) => c.notNull())
+        .addColumn('at', 'text', (c) => c.notNull())
+        .addPrimaryKeyConstraint('workspace_inventory_version_pk', ['inventory_id', 'version'])
+        .execute();
+      await db.schema.alterTable('launch_config').addColumn('inventory_id', 'text').execute();
+      await db.schema.alterTable('run').addColumn('inventory_id', 'text').execute();
+      await db.schema.alterTable('run').addColumn('inventory_name', 'text').execute();
+      await db.schema.alterTable('run').addColumn('inventory_version', 'integer').execute();
+    },
+  },
+  // AFS-422: an operation whose wrapped playbook may run plays on the controller (localhost).
+  // Off: such a play refuses its launches.
+  // AFS-404: a draft of a role edited as a flow keeps its folder and step map (JSON); a check run
+  // of it runs a flow of its own (the dev bundle names it).
+  '0058_role_draft': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('flow_draft').addColumn('role_json', 'text').execute();
+      await db.schema.alterTable('dev_bundle').addColumn('flow_file', 'text').execute();
+    },
+  },
+  '0057_controller_plays': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .alterTable('launch_config')
+        .addColumn('controller_plays', 'integer', (c) => c.notNull().defaultTo(0))
+        .execute();
+    },
+  },
   // AFS-409: what a person chose for themselves: the page they land on (null: as their rights
   // suggest) and the operations they starred, by id. Kept on the server, so it follows them from
   // device to device; gone with the person.

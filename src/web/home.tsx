@@ -7,6 +7,7 @@ import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState 
 import { launchesAny, useMyAccess } from './access';
 import { api, type InboxItem, type InboxVerb, type Run, type User, type Workspace } from './api';
 import { launchAddress } from './launch';
+import { ROLE_FOLDER, roleEditAddress } from './roleEdit';
 import { Link, useSearch } from './router';
 import { ModeBadge, RunList, StateGlyph } from './runs';
 import { ago, Loading, PageHead, span, useFocusLanding, useLoad, WorkspaceFilter } from './ui';
@@ -123,7 +124,10 @@ export const runAddress = (run: NonNullable<InboxItem['run']>) =>
 
 const draftAddress = (item: InboxItem) =>
   item.workspace && item.project && item.draft
-    ? `/w/${item.workspace.key}/${item.project.key}/flow/${item.draft.file}?edit=1`
+    ? // AFS-404: a role's draft has a page of its own (its file is the role's folder).
+      ROLE_FOLDER.test(item.draft.file)
+      ? roleEditAddress(item.workspace.key, item.project.key, item.draft.file)
+      : `/w/${item.workspace.key}/${item.project.key}/flow/${item.draft.file}?edit=1`
     : '/';
 
 /** The item's shape: a run's state where it is about a run. */
@@ -134,6 +138,8 @@ function KindGlyph({ item }: { item: InboxItem }) {
   // AFS-332: out of contact has the run's own shape; hosts changed twice are a failure's.
   if (item.kind === 'contact') return <StateGlyph state="out-of-contact" />;
   if (item.kind === 'twice') return <StateGlyph state="failed" />;
+  // AFS-426: a failed read of an inventory is a failure.
+  if (item.kind === 'inventory') return <StateGlyph state="failed" />;
   // A draft: a pen; the certificate: a padlock.
   return (
     <svg
@@ -280,6 +286,15 @@ function itemWords(item: InboxItem): { what: ReactNode; facts: string[] } {
           ...(item.certificate?.names.slice(0, 1) ?? []),
           // AFS-200: why a setting saved for the restart was refused.
           ...(item.setting?.refused.map((r) => `${r.label}: ${r.why}`) ?? []),
+          // AFS-426: why the read failed, and what launches use meanwhile.
+          ...(item.inventory
+            ? [
+                item.inventory.error,
+                item.inventory.lastGood
+                  ? `launches use its answer of ${ago(item.inventory.lastGood)}`
+                  : 'it has no good answer yet: launches with it are refused',
+              ]
+            : []),
         ],
       };
   }
@@ -384,10 +399,12 @@ function InboxRow({
           ? '/admin/certificate'
           : item.kind === 'setting'
             ? '/admin/settings'
-            : run
-              ? // Run again opens the run's own Run again menu: its choices and questions live there.
-                `${runAddress(run)}${v === 'runAgain' ? '?again=1' : ''}`
-              : '/';
+            : item.inventory && item.workspace
+              ? `/w/${item.workspace.key}/inventories/${item.inventory.id}`
+              : run
+                ? // Run again opens the run's own Run again menu: its choices and questions live there.
+                  `${runAddress(run)}${v === 'runAgain' ? '?again=1' : ''}`
+                : '/';
     return (
       <Link key={v} to={to} className={className} aria-label={label}>
         {VERB_WORDS[v]}

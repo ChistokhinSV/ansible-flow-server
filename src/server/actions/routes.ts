@@ -31,7 +31,13 @@ import { FailureLimiter } from '../auth/limiter';
 import { preferencesOf } from '../auth/preferences';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
-import { type PrepareDeps, prepareLaunch, refusedStatus, withoutSecrets } from '../launch/prepare';
+import {
+  type PrepareDeps,
+  prepareLaunch,
+  refusedError,
+  refusedStatus,
+  withoutSecrets,
+} from '../launch/prepare';
 import { getProject, getWorkspace } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
@@ -66,6 +72,7 @@ import {
   placeOf,
   removeAction,
   revokeActionToken,
+  runnerCount,
   setAction,
   ungrantAction,
   workspaceActionGrants,
@@ -651,6 +658,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       reply?: string;
       link?: boolean;
       again?: boolean;
+      devices?: string[];
     };
 
     /** JSON with its keys sorted: two inputs that say the same compare the same. */
@@ -722,6 +730,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
               link: { type: 'boolean' },
               // AFS-207: run again although the same values ran a moment ago.
               again: { type: 'boolean' },
+              // AFS-422: the devices the person confirmed (a flow that wraps a playbook).
+              devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
             },
           },
         },
@@ -779,13 +789,16 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             field: 'reply',
             message: `reply is a ${SYSTEM_NAME[system]} ${system === 'netbox' ? 'object (dcim.device:1)' : 'event (event:2048)'}`,
           });
+        // AFS-422: a signed link has nobody to confirm the devices: a partial pick is refused.
+        const devices = signed ? undefined : request.body?.devices;
         const prepared = await prepareLaunch(deps, settled, {
           mode: action.mode,
           inputs: filled.texts,
+          ...(devices ? { devices } : {}),
         });
         if (!prepared.ok)
           return reply.code(refusedStatus(prepared)).send({
-            error: prepared.status ? 'scenarios_not_passed' : 'not_ready',
+            error: refusedError(prepared),
             message: prepared.problems[0]?.message ?? 'It cannot run now',
             problems: prepared.problems.map((p) => ({
               ...p,
@@ -933,6 +946,49 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         : said;
     };
 
+    /**
+     * AFS-411: where any run is now, for the Report's status block: the step it runs of how many,
+     * its devices, the approval it waits at (who, since, until when, where nobody deciding sends
+     * it). The same words as the run-only progress page, from the same reading.
+     */
+    app.get<WithId>('/api/v1/runs/:id/status', { schema: ID }, async (request, reply) => {
+      // ro on the run's flow: checked before (api/catalog.ts).
+      if (!signedIn(request, reply)) return reply;
+      const run = await queue.get(request.params.id);
+      const project = run && (await getProject(db, run.project));
+      if (!run || !project) return reply.code(404).send(NO_RUN);
+      const [gates, flow] = await Promise.all([
+        gatesOf(db, run.id),
+        flowAt(deps.git, run.project, run.commit, run.flow.file).catch(() => undefined),
+      ]);
+      const doc: FlowDocument | undefined = flow && 'doc' in flow ? flow.doc : undefined;
+      const view = (deps.hub?.live(run.id) ?? (await queue.view(run.id))) as RunView | undefined;
+      const waiting = gates.find((g) => g.status === 'waiting');
+      const deciders = waiting
+        ? await decidersOf(
+            db,
+            waiting,
+            { workspace: project.workspace, project: project.id, flowFile: run.flow.file },
+            run.requestedBy,
+          )
+        : [];
+      const said = progressOf({
+        run,
+        ...(doc ? { doc } : {}),
+        ...(view ? { view } : {}),
+        gates,
+        deciders,
+        startedBy: run.requestedBy.login,
+        ask: [],
+      });
+      return {
+        state: run.state,
+        ...(said.stepAt ? { stepAt: said.stepAt } : {}),
+        ...(said.devices ? { devices: said.devices } : {}),
+        ...(said.waiting ? { waiting: { ...said.waiting, gate: waiting?.node.id } } : {}),
+      };
+    });
+
     app.get<WithId>(
       '/api/v1/operations/published/runs/:id',
       { schema: ID },
@@ -1044,9 +1100,35 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       ...(manage ? { people: await workspacePeople(db, place.workspace) } : {}),
       // AFS-176: its signed links, by name (never the tokens).
       ...(manage && action ? { tokens: await actionTokens(db, place.config) } : {}),
+      // AFS-413: what it runs and who may run it, said where it is published.
+      ...(manage ? { standing: await standingOf(place) } : {}),
       mayManage: manage,
     };
   });
+
+  /**
+   * AFS-413: the commit an operation runs (a pin, or its branch's newest), whether the flow has
+   * changes not saved yet (a draft, which no run reads), and how many people may run it.
+   */
+  const standingOf = async (place: NonNullable<Awaited<ReturnType<typeof placeOf>>>) => {
+    const config = await configs.get(place.config);
+    const project = await getProject(db, place.project);
+    const branch = config?.gitRef ?? project?.gitRef ?? '';
+    const now = config?.commit
+      ? undefined
+      : await deps.git.resolve(place.project, branch).catch(() => undefined);
+    const draft = await db
+      .selectFrom('flow_draft')
+      .select('revision')
+      .where('project_id', '=', place.project)
+      .where('file', '=', place.file)
+      .executeTakeFirst();
+    return {
+      ...(config?.commit ? { pinned: config.commit } : { branch, ...(now ? { commit: now } : {}) }),
+      ...(draft && draft.revision > 0 ? { unsaved: true } : {}),
+      runners: await runnerCount(db, place.config),
+    };
+  };
 
   app.put<WithId & { Body: ActionSettings }>(
     '/api/v1/operations/:id/publication',

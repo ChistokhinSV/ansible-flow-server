@@ -141,7 +141,12 @@ describe('archives', () => {
 
 describe('samples', () => {
   it('offers the designer sample projects, laid out as projects', () => {
-    expect(listSamples().map((s) => s.key)).toEqual(['hello', 'edge-baseline', 'firewall-upgrade']);
+    expect(listSamples().map((s) => s.key)).toEqual([
+      'hello',
+      'edge-baseline',
+      'firewall-upgrade',
+      'device-report',
+    ]);
     const hello = sampleFiles('hello');
     expect([...hello.keys()].sort()).toEqual([
       'flows/hello/hello.flow.yaml',
@@ -151,6 +156,10 @@ describe('samples', () => {
     const edge = sampleFiles('edge-baseline');
     expect(edge.has('site.yml')).toBe(true);
     expect(edge.has('roles/push_baseline/tasks/main.yml')).toBe(true);
+    // Designer 1.4.0-rc.10: a sample with script steps brings its scripts along.
+    const report = sampleFiles('device-report');
+    expect(report.has('scripts/device_facts.py')).toBe(true);
+    expect(report.has('scripts/maintenance_window.py')).toBe(true);
     expect(() => sampleFiles('nope')).toThrow('No sample "nope"');
   });
 });

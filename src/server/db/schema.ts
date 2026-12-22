@@ -342,6 +342,8 @@ export interface LaunchConfigTable {
   /** A pinned commit; null: the newest of the branch. */
   commit_id: string | null;
   inventory: string | null;
+  /** AFS-424: a workspace inventory it runs with, in place of `inventory`. */
+  inventory_id: string | null;
   ee_image: string | null;
   /** AFS-32: runs in this environment's newest good build. */
   environment_id: string | null;
@@ -358,6 +360,8 @@ export interface LaunchConfigTable {
   last_resort: string | null;
   /** AFS-45: 1: a real run needs the commit's scenarios passed in Ansible. */
   require_scenarios: Generated<Flag>;
+  /** AFS-422: 1: its wrapped playbooks may run plays on the controller (localhost). */
+  controller_plays: Generated<Flag>;
   created_at: IsoTime;
   updated_at: IsoTime;
   /**
@@ -417,6 +421,14 @@ export interface RunTable {
   flow_version: number;
   mode: string;
   inventory: string | null;
+  /** AFS-424: the workspace inventory it ran with: its id, its name then and the version. */
+  inventory_id: string | null;
+  inventory_name: string | null;
+  inventory_version: number | null;
+  /** AFS-426: of a plugin inventory, the read it ran with (`workspace_inventory_read.number`). */
+  inventory_read: number | null;
+  /** AFS-427: hosts typed at launch for this check run, JSON `{ hosts, group? }`. */
+  typed_hosts: string | null;
   ee_image: string | null;
   /** AFS-170: 1 when ee_image was the server's default as the run started, 0 its own, null unknown. */
   ee_default: Flag | null;
@@ -643,6 +655,64 @@ export interface NotificationTable {
  * AFS-26: someone's unpushed work, taken in as a git bundle: its commit is kept under
  * refs/afs/dev/<id> of the project's repository until it expires. Only check runs take it.
  */
+/** AFS-424: an inventory of a workspace, kept on the server (static: its YAML text). */
+export interface WorkspaceInventoryTable {
+  id: string;
+  workspace_id: string;
+  /** Unique in its workspace. */
+  name: string;
+  description: string | null;
+  /** static, or dynamic (AFS-426: `text` is an inventory plugin's configuration, or a script). */
+  kind: string;
+  text: string;
+  /** Counts its saves: 1, 2, 3… */
+  version: number;
+  created_by: string;
+  created_at: IsoTime;
+  updated_by: string;
+  updated_at: IsoTime;
+  /** AFS-426, dynamic: the environment whose image reads it (null: the server's default image). */
+  environment_id: string | null;
+  /** AFS-426, dynamic: the credentials it is read with (ids, JSON). */
+  credentials_json: string | null;
+  /** AFS-426, dynamic: minutes between reads (0: only on Read now). */
+  every_minutes: number | null;
+  /** AFS-426, dynamic: when it is read next. */
+  next_read_at: IsoTime | null;
+  /** AFS-426, dynamic: the newest good read (`workspace_inventory_read.number`). */
+  last_read: number | null;
+  /** AFS-426, dynamic: when the newest read failed, and why; null once one is good again. */
+  failed_at: IsoTime | null;
+  read_error: string | null;
+}
+
+/**
+ * AFS-426: an answer of a dynamic inventory, as YAML. A read that answers the same as the newest
+ * one only moves its `last_at`; another answer is a new number. A run keeps the number it ran with.
+ */
+export interface WorkspaceInventoryReadTable {
+  inventory_id: string;
+  number: number;
+  text: string;
+  hosts: number;
+  groups: number;
+  /** The version of the configuration it was read with. */
+  version: number;
+  first_at: IsoTime;
+  last_at: IsoTime;
+}
+
+/** AFS-424: one saved version of a workspace inventory. */
+export interface WorkspaceInventoryVersionTable {
+  inventory_id: string;
+  version: number;
+  text: string;
+  /** What the save did, in words ("Added sw-edge-03 to edge."). */
+  note: string;
+  by_login: string;
+  at: IsoTime;
+}
+
 /** AFS-32: an execution environment of a workspace: a spec to build, or a registered image. */
 export interface EnvironmentTable {
   id: string;
@@ -734,6 +804,11 @@ export interface DevBundleTable {
   created_login: string;
   created_at: IsoTime;
   expires_at: IsoTime;
+  /**
+   * AFS-404: the flow a check run of it runs in place of the operation's (a role draft's: one
+   * step that runs the role). Null or absent: the operation's own.
+   */
+  flow_file?: string | null;
 }
 
 /** AFS-177: a person's pause points on one flow (kept by the server, not in the flow file). */
@@ -998,6 +1073,9 @@ export interface Schema {
   dev_bundle: DevBundleTable;
   schedule: ScheduleTable;
   environment: EnvironmentTable;
+  workspace_inventory: WorkspaceInventoryTable;
+  workspace_inventory_version: WorkspaceInventoryVersionTable;
+  workspace_inventory_read: WorkspaceInventoryReadTable;
   environment_build: EnvironmentBuildTable;
   notification: NotificationTable;
   run_gate: RunGateTable;
@@ -1043,6 +1121,11 @@ export interface FlowDraftTable {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  /**
+   * AFS-404: a role edited as a flow (`file` is then the role's folder): its folder, how each step
+   * maps to its task, and the flow as first read (JSON). Null for a flow's draft.
+   */
+  role_json: string | null;
 }
 
 /** AFS-76: one edit of a draft: who made it and the text before and after (undo, marks). */

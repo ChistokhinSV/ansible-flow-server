@@ -12,7 +12,16 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createGrant } from '../../src/server/access/grants';
 import { buildApp } from '../../src/server/app';
-import { approvedPath, gatesOf, PATH_STEPS, timeOutDue } from '../../src/server/approvals/gates';
+import {
+  approvedPath,
+  compareRuns,
+  gatesOf,
+  PATH_STEPS,
+  type RunSide,
+  rejectedPath,
+  timeOutDue,
+} from '../../src/server/approvals/gates';
+import { comparedLines } from '../../src/server/approvals/types';
 import { listAudit } from '../../src/server/audit/store';
 import { createRunToken, createToken, listTokens } from '../../src/server/auth/tokens';
 import { createGroup, createUser, setMembers } from '../../src/server/auth/users';
@@ -31,6 +40,7 @@ import {
 import { ProjectSync } from '../../src/server/projects/sync';
 import { Executor } from '../../src/server/runs/executor';
 import { RunQueue } from '../../src/server/runs/queue';
+import { seal } from '../../src/server/secrets/crypto';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { type TestRepo, testRepo } from './helpers/repo';
 
@@ -680,15 +690,60 @@ describe('a run of a flow with an approval', () => {
     const [mine] = (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json();
     expect(mine.after).toEqual(['Apply the change', 'Done']);
     expect(mine.next).toMatchObject({ approved: 'Apply the change', rejected: 'Notify on-call' });
-    expect(mine.evidence).toEqual({
+    expect(mine.evidence).toMatchObject({
       checkRun: {
         id: earlier.id,
         number: earlier.number,
         state: 'succeeded',
         endedAt,
         sameCommit: true,
+        // AFS-412: compared line by line; the same operation launched alike.
+        compared: {
+          commit: { is: 'same' },
+          inputs: { is: 'same' },
+          selection: { is: 'same' },
+          inventory: { is: 'same' },
+        },
       },
     });
+    // AFS-412: the rejected way, kept as the gate opened.
+    expect(mine.rejectedAfter).toEqual(['Notify on-call']);
+
+    // AFS-412: a check on four devices with a secret input, this run on three chosen ones with
+    // another value of it. Compared from the sealed values: both copies shown read ***.
+    const secret = 'check-only-s3cret';
+    const hosts = (names: string[]) => JSON.stringify({ summary: { hosts: names } });
+    await database.db
+      .updateTable('run')
+      .set({
+        inputs_enc: seal(key, JSON.stringify({ api_token: secret }), `run:${earlier.id}`),
+        inputs_shown_json: JSON.stringify({ api_token: '***' }),
+        view_json: hosts(['fw-01', 'fw-02', 'sw-edge-01', 'sw-edge-02']),
+      })
+      .where('id', '=', earlier.id)
+      .execute();
+    await database.db
+      .updateTable('run')
+      .set({
+        inputs_enc: seal(key, JSON.stringify({ api_token: 'run-only-s3cret' }), `run:${run.id}`),
+        inputs_shown_json: JSON.stringify({ api_token: '***' }),
+        view_json: hosts(['fw-01', 'sw-edge-01', 'sw-edge-02']),
+        limit_hosts_json: JSON.stringify(['fw-01', 'sw-edge-01', 'sw-edge-02']),
+      })
+      .where('id', '=', run.id)
+      .execute();
+    const compared = await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`);
+    expect(compared.json()[0].evidence.checkRun.compared).toMatchObject({
+      inputs: { is: 'differs', how: 'a protected input differs' },
+      selection: {
+        is: 'differs',
+        how: 'all hosts of the inventory then, chosen hosts fw-01, sw-edge-01, sw-edge-02 now',
+      },
+      devices: { is: 'differs', how: '\u2212fw-02' },
+    });
+    // No secret value anywhere, in the page's answer or the inbox's.
+    expect(compared.body).not.toContain('s3cret');
+    expect((await call('omar', 'GET', '/api/v1/approvals')).body).not.toContain('s3cret');
     // The inbox carries the same, for the same gate.
     const listed = (
       (await call('omar', 'GET', '/api/v1/approvals')).json() as {
@@ -835,5 +890,81 @@ describe('AFS-271: the steps an approval lets happen', () => {
     };
     expect(approvedPath(long, 'g')).toHaveLength(PATH_STEPS);
     expect(approvedPath({ nodes: [node('g', 'approval')], edges: [] }, 'g')).toEqual([]);
+  });
+});
+
+describe('AFS-412: an earlier check compared with the run an approval is of', () => {
+  const side = (over: Partial<RunSide> = {}): RunSide => ({
+    commit: 'a'.repeat(40),
+    inventory: 'inventory/hosts.yml',
+    limit: 'edge',
+    chosen: null,
+    hosts: ['fw-01', 'sw-edge-01'],
+    inputs: { region: 'eu', api_token: 'x1' },
+    shown: { region: 'eu', api_token: '***' },
+    ...over,
+  });
+
+  it('says same, differs (and how) or not verified, line by line', () => {
+    expect(comparedLines(compareRuns(side(), side())).map((l) => l.text)).toEqual([
+      'Commit: same',
+      'Inputs: same',
+      'Selection: same (limit "edge")',
+      'Devices: same (2 devices)',
+      // The same file, not the same content.
+      'Inventory: same file: inventory/hosts.yml',
+    ]);
+    // A dynamic group of the same name with other members: same selection, devices differ.
+    const group = compareRuns(side(), side({ hosts: ['fw-01', 'fw-02', 'sw-edge-01'] }));
+    expect(group.selection.is).toBe('same');
+    expect(group.devices).toEqual({ is: 'differs', how: '+fw-02' });
+    // A changed secret is said to differ, never shown; a plain input is named.
+    const changed = compareRuns(
+      side(),
+      side({ inputs: { region: 'us', api_token: 'x2' }, commit: 'b'.repeat(40) }),
+    );
+    expect(changed.inputs).toEqual({ is: 'differs', how: 'region; a protected input differs' });
+    expect(JSON.stringify(changed)).not.toMatch(/x1|x2/);
+    expect(changed.commit).toEqual({ is: 'differs', how: 'aaaaaaa then, bbbbbbb now' });
+    // A snapshot missing on either side: not verified.
+    const missing = compareRuns(side({ hosts: undefined }), side({ inputs: undefined }));
+    expect(missing.devices.is).toBe('not verified');
+    expect(missing.inputs.is).toBe('not verified');
+    // Key order is not a difference.
+    expect(
+      compareRuns(side({ inputs: { a: { x: 1, y: 2 } } }), side({ inputs: { a: { y: 2, x: 1 } } }))
+        .inputs.is,
+    ).toBe('same');
+  });
+
+  it('a relaunch on chosen hosts has a hosts file and no limit', () => {
+    const subset = compareRuns(
+      side({ limit: null }),
+      side({ limit: null, chosen: ['fw-01'], hosts: ['fw-01'] }),
+    );
+    expect(subset.selection).toEqual({
+      is: 'differs',
+      how: 'all hosts of the inventory then, chosen hosts fw-01 now',
+    });
+    expect(subset.devices).toEqual({ is: 'differs', how: '\u2212sw-edge-01' });
+  });
+
+  it('keeps the rejected way: its steps, then whether it ends', () => {
+    const doc = {
+      nodes: [
+        { id: 'g', title: 'Change approval' },
+        { id: 'n', title: 'Notify on-call' },
+        { id: 'e', title: 'Rejected', type: 'end' },
+      ],
+      edges: [
+        { from: { node: 'g', port: 'rejected' }, to: { node: 'n' } },
+        { from: { node: 'n', port: 'ok_hosts' }, to: { node: 'e' } },
+      ],
+    };
+    expect(rejectedPath(doc, 'g')).toEqual({ steps: ['Notify on-call'], ends: true });
+    expect(rejectedPath({ nodes: doc.nodes, edges: [] }, 'g')).toEqual({
+      steps: [],
+      ends: false,
+    });
   });
 });

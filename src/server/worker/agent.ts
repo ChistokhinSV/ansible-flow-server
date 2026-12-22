@@ -707,6 +707,7 @@ export class WorkerAgent {
       leaseUntil: job.leaseUntil,
       inputs: job.inputs,
       ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
+      ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
     };
     void executor
       .runJob(run, link)
