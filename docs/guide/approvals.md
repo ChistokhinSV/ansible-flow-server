@@ -59,6 +59,19 @@ Before you decide, each gate shows what happens next:
   A line whose data one of the runs did not keep (an older run, a run that never got its hosts)
   reads **not verified**. With no such check run, it says "No earlier check of this operation".
   A check proves nothing about what the steps before the approval changed in this run.
+
+  The earlier check is kept with the approval when the run reaches it, and the card says "Kept
+  when the approval opened" with the time. It does not change afterwards: a later check run, or
+  a change to the check run, leaves it as it was. A decided approval shows the same lines on the
+  run's page, so the history says what the decision was made on. Approvals decided before the
+  server kept this say "Evidence not recorded"; nothing is worked out again for them.
+
+  An approval that was already waiting when the server was upgraded to keep it shows the facts
+  as they are now, said as "Read now" with the time. To decide it, review those facts first:
+  Approve and Reject send what the card showed, and if the facts changed in the meantime the
+  decision is refused and the card shows them again. A decision through the API names the
+  evidence it was shown in `evidenceVersion`; when that is not the approval's, it is refused with
+  `409 evidence_changed` and the current evidence, and nothing is decided.
 - **Message**: the step's message, like the summary rendered by the run with its values and shown
   as Markdown and HTML (sanitised the same way, the run's secret values masked). Flows made with a
   designer before 1.4.0-rc.9, and approvals the run had not reached, show the message as written.

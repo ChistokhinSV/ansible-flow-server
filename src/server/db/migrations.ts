@@ -9,6 +9,12 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-431: the evidence an approval was decided on, kept when its gate opens.
+  '0062_gate_evidence': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('run_gate').addColumn('evidence_json', 'text').execute();
+    },
+  },
   // AFS-427 (ADR-0043 stage 3): hosts a person with rw typed at launch, for one check run: added
   // to its inventory in a group of it, kept on the run (JSON: hosts and the group).
   '0061_typed_hosts': {

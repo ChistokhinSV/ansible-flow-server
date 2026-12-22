@@ -8,7 +8,14 @@ import { join } from 'node:path';
 import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Kysely } from 'kysely';
-import { approvalsOf, gatesOf, lastGate, type NewGate, openGate } from '../approvals/gates';
+import {
+  approvalsOf,
+  gateEvidence,
+  gatesOf,
+  lastGate,
+  type NewGate,
+  openGate,
+} from '../approvals/gates';
 import type { Gate } from '../approvals/types';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
 import type { Schema } from '../db/schema';
@@ -32,8 +39,11 @@ export type LastGate = Pick<
   'status' | 'segment' | 'node' | 'decidedBy' | 'decidedByName' | 'comment'
 > & { carried: Record<string, unknown> };
 
-/** An approval the run reached, as the worker says it (the server opens the gate). */
-export type GateSpec = Omit<NewGate, 'run' | 'deadline'> & { deadline?: string };
+/**
+ * An approval the run reached, as the worker says it (the server opens the gate). AFS-431: no
+ * evidence: the server works it out as the gate opens, never takes it from a run.
+ */
+export type GateSpec = Omit<NewGate, 'run' | 'deadline' | 'evidence'> & { deadline?: string };
 
 /** The job's secrets, read once per attempt: never kept past the job. */
 export interface JobSecrets {
@@ -320,10 +330,18 @@ export class LocalLink implements JobLink {
   ) {
     const { db, queue } = this.deps;
     const { deadline, ...rest } = gate;
+    // AFS-431: kept with the gate as it opens, from the view the run has now (not saved yet).
+    const evidence = await gateEvidence(
+      db,
+      this.id,
+      (id) => queue.inputsOf(id),
+      (whole.summary as { hosts?: unknown } | undefined)?.hosts,
+    );
     const opened = await openGate(db, {
       ...rest,
       run: this.id,
       ...(deadline ? { deadline: new Date(deadline) } : {}),
+      ...(evidence ? { evidence } : {}),
     });
     const waiting: RunView = {
       ...whole,

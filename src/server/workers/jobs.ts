@@ -15,7 +15,7 @@ import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Kysely } from 'kysely';
-import { approvalsOf, gatesOf, lastGate, openGate } from '../approvals/gates';
+import { approvalsOf, gateEvidence, gatesOf, lastGate, openGate } from '../approvals/gates';
 import { recordAudit } from '../audit/store';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
 import type { Schema } from '../db/schema';
@@ -635,13 +635,24 @@ export class WorkerJobs {
       return;
     }
     const { deadline, ...rest } = body.gate;
+    const masked = body.view ? JSON.parse(this.mask(id, JSON.stringify(body.view))) : undefined;
+    // AFS-431: kept with the gate as it opens, from the server-masked view the worker sends; a
+    // verdict of the worker's own is never taken, the server compares.
+    const { evidence: _ignored, ...spec } = rest as typeof rest & { evidence?: unknown };
+    const evidence = await gateEvidence(
+      db,
+      id,
+      (run) => queue.inputsOf(run),
+      (masked?.summary as { hosts?: unknown } | undefined)?.hosts,
+    );
     const opened = await openGate(db, {
-      ...rest,
+      ...spec,
       run: id,
       ...(deadline ? { deadline: new Date(deadline) } : {}),
+      ...(evidence ? { evidence } : {}),
     });
     const waiting: RunView = {
-      ...(body.view ? JSON.parse(this.mask(id, JSON.stringify(body.view))) : {}),
+      ...(masked ?? {}),
       state: 'running',
       approvals: approvalsOf(await gatesOf(db, id)),
     } as RunView;

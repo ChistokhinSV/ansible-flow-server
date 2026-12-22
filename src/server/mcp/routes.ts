@@ -18,7 +18,7 @@ import { Server, WebStandardStreamableHTTPServerTransport } from '@modelcontextp
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { Access } from '../access/grants';
-import { comparedLines, type Gate, waysOut } from '../approvals/types';
+import { comparedLines, evidenceWords, type Gate, waysOut } from '../approvals/types';
 import type { Schema } from '../db/schema';
 import type { Inbox, InboxItem, InboxVerb } from '../inbox/types';
 import { INVENTORY_TOOL, listInventory } from '../inventory/mcp';
@@ -352,6 +352,9 @@ export const SERVER_TOOLS: ServerTool[] = [
         node: str("The approval's node key or id"),
         decision: { type: 'string', enum: ['approved', 'rejected'] },
         comment: str('Why, for the record; required to reject'),
+        evidence_version: str(
+          "The evidence version approval_list showed: refused when the approval's evidence is not that one",
+        ),
       },
       ['run', 'node', 'decision'],
     ),
@@ -917,7 +920,10 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                             ? { compared: comparedLines(check.compared).map((l) => l.text) }
                             : {}),
                         }
-                      : 'No earlier check of this operation',
+                      : evidenceWords(gate.evidence),
+                    // AFS-431: whether it was kept when the approval opened, and its version.
+                    ...(gate.evidence.state ? { evidence: evidenceWords(gate.evidence) } : {}),
+                    ...(gate.evidence.version ? { evidenceVersion: gate.evidence.version } : {}),
                   }
                 : {}),
               ...(gate.deadline ? { deadline: gate.deadline } : {}),
@@ -1014,7 +1020,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         const origin = deps.publicUrl ?? `${request.protocol}://${request.host}`;
         return { text: inboxText(r.json as Inbox, origin) };
       },
-      approval_decide: async ({ run, node, decision, comment }) => {
+      approval_decide: async ({ run, node, decision, comment, evidence_version }) => {
         if (!token?.mcpApprovals)
           return {
             text: 'This token may not decide approvals: approvals stay with people. Ask the user to decide it on the Approvals page, or to make a token that allows agents to decide approvals.',
@@ -1024,7 +1030,11 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           authorization,
           'POST',
           `/api/v1/runs/${encodeURIComponent(String(run))}/approvals/${encodeURIComponent(String(node))}`,
-          { decision, ...(comment ? { comment } : {}) },
+          {
+            decision,
+            ...(comment ? { comment } : {}),
+            ...(evidence_version ? { evidenceVersion: String(evidence_version) } : {}),
+          },
         );
         if (r.status !== 200) return refused(r);
         return { text: `The approval is ${decision}; the run goes on` };
