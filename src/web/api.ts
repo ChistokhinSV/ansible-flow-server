@@ -1080,10 +1080,18 @@ export const api = {
       'GET',
       `/runs/${encodeURIComponent(run)}/approvals`,
     ),
-  decide: (run: string, node: string, decision: 'approved' | 'rejected', comment?: string) =>
+  /** AFS-431: `evidenceVersion`, the evidence shown: refused (409) when it is not the gate's. */
+  decide: (
+    run: string,
+    node: string,
+    decision: 'approved' | 'rejected',
+    comment?: string,
+    evidenceVersion?: string,
+  ) =>
     call<Gate>('POST', `/runs/${encodeURIComponent(run)}/approvals/${encodeURIComponent(node)}`, {
       decision,
       ...(comment?.trim() ? { comment: comment.trim() } : {}),
+      ...(evidenceVersion ? { evidenceVersion } : {}),
     }),
   setSelfApprove: (workspace: string, selfApprove: boolean) =>
     call<Workspace>('PATCH', `/workspaces/${encodeURIComponent(workspace)}`, { selfApprove }),

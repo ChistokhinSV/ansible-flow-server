@@ -2,7 +2,7 @@
 // on its page. Who may decide is the server's to say (`mayDecide`, else why not); a decision
 // takes a comment, kept with it and shown to everyone who looks at the run.
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { comparedLines, decidersWords, waysOut } from '../server/approvals/types';
+import { comparedLines, decidersWords, evidenceWords, waysOut } from '../server/approvals/types';
 import { ApiError, api, type Gate } from './api';
 import { Link, navigate, useSearch } from './router';
 import { SummaryText } from './summaryText';
@@ -203,16 +203,24 @@ function Consequences({ gate }: { gate: Gate }) {
           <dd data-gate-no-timeout>It waits until someone decides: it has no time limit</dd>
         )}
       </dl>
-      {gate.evidence && <EarlierCheck check={gate.evidence.checkRun} />}
+      {gate.evidence && <EarlierCheck evidence={gate.evidence} />}
     </>
   );
 }
 
 /** AFS-412: the earlier check of the same operation, compared with this run. */
-function EarlierCheck({ check }: { check?: NonNullable<Gate['evidence']>['checkRun'] }) {
+function EarlierCheck({ evidence }: { evidence: NonNullable<Gate['evidence']> }) {
+  const check = evidence.checkRun;
+  // AFS-431: whether these are the facts kept when the approval opened, or read now.
+  const kept = evidence.state && evidence.state !== 'none' && evidence.state !== 'unverifiable';
   return (
-    <div className="gate-part" data-gate-evidence>
+    <div className="gate-part" data-gate-evidence data-evidence-state={evidence.state}>
       <p className="gate-part-label">Earlier check</p>
+      {kept && (
+        <p className="muted" data-evidence-kept>
+          {evidenceWords(evidence, (t) => new Date(t).toLocaleString())}
+        </p>
+      )}
       {check ? (
         <>
           <p>
@@ -232,8 +240,8 @@ function EarlierCheck({ check }: { check?: NonNullable<Gate['evidence']>['checkR
             </ul>
           )}
         </>
-      ) : (
-        <p>No earlier check of this operation</p>
+      ) : evidence.state === 'legacy' || evidence.state === 'current' ? null : (
+        <p>{evidenceWords(evidence)}</p>
       )}
     </div>
   );
@@ -355,6 +363,8 @@ function GateCard({
         </p>
       )}
       {gate.status === 'waiting' && <Consequences gate={gate} />}
+      {/* AFS-431: a decided one shows the evidence it was decided on, as it was kept. */}
+      {gate.status !== 'waiting' && gate.evidence && <EarlierCheck evidence={gate.evidence} />}
       {gate.status === 'waiting' &&
         (mayDecide ? (
           <DecideForm title={gate.node.title} next={gate.next} of={of} onDecide={onDecide} />
@@ -400,7 +410,13 @@ export function RunApprovals({
           mayDecide={g.mayDecide}
           {...(g.why ? { why: g.why } : {})}
           onDecide={async (decision, comment) => {
-            await api.decide(run, g.node.id, decision, comment);
+            // AFS-431: evidence changed since it was shown: the card shows it as it is now.
+            await api
+              .decide(run, g.node.id, decision, comment, g.evidence?.version)
+              .catch((e: unknown) => {
+                if (e instanceof ApiError && e.status === 409) gates.reload();
+                throw e;
+              });
             gates.reload();
             land(() => heading.current);
           }}
@@ -485,7 +501,12 @@ export function ApprovalsPage() {
         {...(a.why ? { why: a.why } : {})}
         of={`${a.run.flow.name} #${a.run.number}`}
         onDecide={async (decision, comment) => {
-          await api.decide(a.run.id, a.gate.node.id, decision, comment);
+          await api
+            .decide(a.run.id, a.gate.node.id, decision, comment, a.gate.evidence?.version)
+            .catch((e: unknown) => {
+              if (e instanceof ApiError && e.status === 409) list.reload();
+              throw e;
+            });
           setDecided({
             text: `You ${decision} "${a.gate.node.title}" of ${a.run.flow.name} #${a.run.number}.`,
             run: a.run.id,

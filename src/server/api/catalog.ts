@@ -1378,7 +1378,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     R,
   )(
-    'Decide an approval the run waits at: approved or rejected, with a comment; the run goes on',
+    "Decide an approval the run waits at: approved or rejected, with a comment; the run goes on. `evidenceVersion`: the evidence you were shown (409 `evidence_changed` with the current evidence when it is not the gate's); needed for an approval that was waiting before evidence was kept",
     one('Gate'),
   ),
   'GET /api/v1/audit': S(

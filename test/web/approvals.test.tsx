@@ -322,6 +322,166 @@ describe('approvals', () => {
     expect(within(others).getByText('No earlier check of this operation')).toBeTruthy();
   });
 
+  it('AFS-431: says whether the evidence was kept or read now, and decides on the one shown', async () => {
+    const check = {
+      id: 'r0',
+      number: 6,
+      state: 'succeeded',
+      sameCommit: true,
+      compared: {
+        commit: { is: 'same' },
+        inputs: { is: 'same' },
+        selection: { is: 'same', how: 'none, all hosts of the inventory' },
+        devices: { is: 'differs', how: '+sw-edge-08 \u2212sw-edge-07' },
+        inventory: { is: 'same', how: 'same file: inventory/hosts.yml' },
+      },
+    };
+    const shown = {
+      checkRun: check,
+      state: 'current',
+      readAt: '2026-11-13T10:05:00.000Z',
+      version: 'v-then',
+    };
+    const now = {
+      ...shown,
+      checkRun: {
+        ...check,
+        compared: { ...check.compared, devices: { is: 'same', how: '2 devices' } },
+      },
+      version: 'v-now',
+    };
+    let evidence = shown;
+    const item = () => ({
+      ...waiting('r1', true),
+      gate: gate({ id: 'g-r1', run: 'r1', evidence }),
+    });
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      'GET /approvals': () => ({ body: [item()] }),
+      'POST /runs/r1/approvals/N1': (body) => {
+        // The facts changed after they were read: the decision of the old ones is refused.
+        if ((body as { evidenceVersion?: string }).evidenceVersion !== now.version) {
+          evidence = now;
+          return {
+            status: 409,
+            body: {
+              error: 'evidence_changed',
+              message: 'The evidence of this approval is not what you were shown',
+              evidence: now,
+            },
+          };
+        }
+        return { body: gate({ status: 'approved' }) };
+      },
+    };
+    window.history.replaceState(null, '', '/approvals');
+    render(<App />);
+    const yours = (await screen.findByRole('heading', { name: 'Yours to decide' })).closest(
+      'section',
+    ) as HTMLElement;
+    const earlier = yours.querySelector('[data-gate-evidence]') as HTMLElement;
+    expect(earlier.getAttribute('data-evidence-state')).toBe('current');
+    expect(within(earlier).getByText(/^Read now/)).toBeTruthy();
+    expect(within(earlier).getByText('Devices: differ: +sw-edge-08 \u2212sw-edge-07')).toBeTruthy();
+
+    fireEvent.click(within(yours).getByRole('button', { name: /^Approve…/ }));
+    fireEvent.click(within(yours).getByRole('button', { name: /^Approve( for |$)/ }));
+    await waitFor(() =>
+      expect(asked.find((a) => a.key === 'POST /runs/r1/approvals/N1')?.body).toEqual({
+        decision: 'approved',
+        evidenceVersion: 'v-then',
+      }),
+    );
+    // Refused: it says so, and the card shows the facts as they are now, to decide again.
+    expect(await within(yours).findByRole('alert')).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        within(yours.querySelector('[data-gate-evidence]') as HTMLElement).getByText(
+          'Devices: same (2 devices)',
+        ),
+      ).toBeTruthy(),
+    );
+  });
+
+  it('AFS-431: a decided approval shows the evidence kept, or says it was not recorded', async () => {
+    const run = {
+      id: 'r1',
+      number: 7,
+      project: 'p1',
+      commit: '9f2c1e7ab3d45c60e8a1f2b3c4d5e6f708192a3b',
+      flow: {
+        file: 'flows/upgrade.flow.yaml',
+        key: 'upgrade',
+        name: 'Firewall upgrade',
+        version: 1,
+      },
+      mode: 'real',
+      inputs: {},
+      targets: [],
+      credentials: [],
+      state: 'succeeded',
+      requestedBy: { id: 'u1', login: 'dana' },
+      createdAt: '2026-11-13T10:00:00.000Z',
+      attempts: 3,
+      cancelRequested: false,
+    };
+    const decided = (id: string, key: string, evidence: object) => ({
+      ...gate({
+        id,
+        node: { id: `N-${key}`, key, title: `Approve ${key}` },
+        status: 'approved',
+        decidedBy: 'omar',
+        decidedAt: '2026-11-13T10:20:00.000Z',
+        evidence,
+      }),
+      mayDecide: false,
+    });
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      'GET /runs/r1': () => ({ body: run }),
+      'GET /runs/r1/approvals': () => ({
+        body: [
+          decided('g1', 'first', {
+            state: 'recorded',
+            recordedAt: '2026-11-13T10:01:00.000Z',
+            version: 'v1',
+            checkRun: {
+              id: 'r0',
+              number: 6,
+              state: 'succeeded',
+              sameCommit: true,
+              compared: {
+                commit: { is: 'same' },
+                inputs: { is: 'same' },
+                selection: { is: 'same', how: 'none, all hosts of the inventory' },
+                devices: { is: 'differs', how: '+sw-edge-08 \u2212sw-edge-07' },
+                inventory: { is: 'same', how: 'same file: inventory/hosts.yml' },
+              },
+            },
+          }),
+          decided('g2', 'second', { state: 'legacy' }),
+        ],
+      }),
+    };
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    const section = (await screen.findByRole('heading', { name: 'Approvals' })).closest(
+      'section',
+    ) as HTMLElement;
+    const first = section.querySelector('[data-gate="first"] [data-gate-evidence]') as HTMLElement;
+    expect(within(first).getByText(/^Kept when the approval opened/)).toBeTruthy();
+    expect(within(first).getByRole('link', { name: 'Check run #6' })).toBeTruthy();
+    // The basis it was decided on, as it was then.
+    expect(within(first).getByText('Devices: differ: +sw-edge-08 \u2212sw-edge-07')).toBeTruthy();
+    const second = section.querySelector(
+      '[data-gate="second"] [data-gate-evidence]',
+    ) as HTMLElement;
+    expect(
+      within(second).getByText(/^Evidence not recorded: this approval was decided/),
+    ).toBeTruthy();
+    expect(within(second).queryByText('No earlier check of this operation')).toBeNull();
+  });
+
   it('AFS-211: with nothing waiting, one sentence says so', async () => {
     routes = {
       'GET /session': () => ({ body: omar }),

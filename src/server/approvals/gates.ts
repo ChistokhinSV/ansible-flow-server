@@ -8,14 +8,21 @@
 //   - and, when the approval names approvers, being one of them (by login or by a group);
 //     administrators may always decide, as they may do everything;
 //   - not who launched the run, unless the workspace allows it (self_approve).
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ApprovalFields } from '@ansible-flow/core/flow/types';
 import type { RunApproval } from '@ansible-flow/core/protocol';
 import type { Kysely } from 'kysely';
 import type { Access } from '../access/grants';
 import type { Schema } from '../db/schema';
 import { SUMMARY_MAX } from '../runs/summaries';
-import type { CheckRunEvidence, Compared, Comparison, Gate, GateStatus } from './types';
+import type {
+  CheckRunEvidence,
+  Compared,
+  Comparison,
+  Gate,
+  GateEvidence,
+  GateStatus,
+} from './types';
 
 export type { Gate, GateStatus };
 
@@ -54,6 +61,7 @@ const gateOf = (row: Row): Gate => {
     summary?: string;
   };
   const hosts = waitingHosts(row.carried_json, row.node_key);
+  const evidence = keptOf(row.evidence_json);
   return {
     id: row.id,
     run: row.run_id,
@@ -74,9 +82,20 @@ const gateOf = (row: Row): Gate => {
     ...(approval.after?.length ? { after: approval.after } : {}),
     ...(approval.rejectedAfter ? { rejectedAfter: approval.rejectedAfter } : {}),
     ...(approval.rejectedEnds ? { rejectedEnds: true } : {}),
+    ...(evidence ? { evidence } : {}),
     createdAt: row.created_at,
   };
 };
+
+/** AFS-431: SQL null is a gate from before evidence was kept; JSON null, nothing to weigh. */
+function keptOf(json: string | null): GateEvidence | undefined {
+  if (json === null) return { state: 'legacy' };
+  try {
+    return (JSON.parse(json) as GateEvidence | null) ?? undefined;
+  } catch {
+    return { state: 'unverifiable', why: 'The kept evidence cannot be read' };
+  }
+}
 
 export interface NewGate {
   run: string;
@@ -97,6 +116,11 @@ export interface NewGate {
   rejectedEnds?: boolean;
   /** AFS-395: what the flow rendered for the approvers (Markdown, HTML allowed), masked. */
   summary?: string;
+  /**
+   * AFS-431: what the deciders are shown (`gateEvidence`), kept with the gate. Absent: a run of
+   * no operation, nothing to weigh.
+   */
+  evidence?: GateEvidence;
 }
 
 /** A run reached an approval: the gate waits. */
@@ -134,6 +158,7 @@ export async function openGate(db: Db, input: NewGate, now = new Date()): Promis
     decided_at: null,
     comment: null,
     created_at: now.toISOString(),
+    evidence_json: JSON.stringify(input.evidence ?? null),
   };
   await db.insertInto('run_gate').values(row).execute();
   return gateOf(row);
@@ -407,6 +432,11 @@ export async function evidenceOf(
   db: Db,
   run: { id: string; config?: string | undefined; commit: string; createdAt: string },
   open?: (run: string) => Promise<Record<string, unknown> | undefined>,
+  /**
+   * AFS-431: the hosts the run had, from the view it reports now (masked by the server): when
+   * the gate opens, its view is not saved yet.
+   */
+  reported?: string[],
 ): Promise<Gate['evidence']> {
   if (!run.config) return undefined;
   const last = await db
@@ -427,17 +457,96 @@ export async function evidenceOf(
     .select([...COMPARED_COLUMNS])
     .where('id', '=', run.id)
     .executeTakeFirst();
+  let compared: Compared | undefined;
+  if (mine) {
+    const now = await comparedSide(mine, open);
+    if (reported) now.hosts = [...new Set(reported.map(String))];
+    compared = compareRuns(await comparedSide(last, open), now);
+    // AFS-431: what a worker reports is weighed, never trusted: hosts outside the hosts the run
+    // was given cannot have been its devices.
+    const given = now.chosen || now.typed ? [...(now.chosen ?? []), ...(now.typed ?? [])] : null;
+    const outside = given && now.hosts?.filter((h) => !given.includes(h));
+    if (outside?.length)
+      compared.devices = {
+        is: 'not verified',
+        how: `the run reported hosts it was not given: ${outside.sort().join(', ')}`,
+      };
+  }
   const checkRun: CheckRunEvidence = {
     id: last.id,
     number: last.number,
     state: last.state,
     ...(last.ended_at ? { endedAt: last.ended_at } : {}),
     sameCommit: last.commit_id === run.commit,
-    ...(mine
-      ? { compared: compareRuns(await comparedSide(last, open), await comparedSide(mine, open)) }
-      : {}),
+    ...(compared ? { compared } : {}),
   };
   return { checkRun };
+}
+
+/** AFS-431: names what a decider was shown: the same facts, the same version. */
+export function evidenceVersion(e: GateEvidence): string {
+  const facts = { checkRun: e.checkRun ?? null, state: e.state ?? null, why: e.why ?? null };
+  return createHash('sha256').update(stable(facts)).digest('hex').slice(0, 16);
+}
+
+const stamped = (e: GateEvidence): GateEvidence => ({ ...e, version: evidenceVersion(e) });
+
+/**
+ * AFS-431: the evidence of a gate that opens now, to keep with it: from the run's row and the
+ * hosts its incoming (masked) view reports. A comparison that fails is kept as unverifiable, so
+ * the gate still opens, never without its evidence. Undefined: a run of no operation.
+ */
+export async function gateEvidence(
+  db: Db,
+  runId: string,
+  open: ((run: string) => Promise<Record<string, unknown> | undefined>) | undefined,
+  reported: unknown,
+  now = new Date(),
+): Promise<GateEvidence | undefined> {
+  const recordedAt = now.toISOString();
+  try {
+    const run = await db
+      .selectFrom('run')
+      .select(['config_id', 'commit_id', 'created_at'])
+      .where('id', '=', runId)
+      .executeTakeFirst();
+    if (!run?.config_id) return undefined;
+    const hosts = Array.isArray(reported) ? reported.map(String) : undefined;
+    const found = await evidenceOf(
+      db,
+      { id: runId, config: run.config_id, commit: run.commit_id, createdAt: run.created_at },
+      open,
+      hosts,
+    );
+    if (!found) return undefined;
+    return stamped({ ...found, state: found.checkRun ? 'recorded' : 'none', recordedAt });
+  } catch {
+    return stamped({
+      state: 'unverifiable',
+      why: 'The earlier check could not be compared when the approval opened',
+      recordedAt,
+    });
+  }
+}
+
+/**
+ * AFS-431: a gate that was waiting before evidence was kept: the facts as they are now, said as
+ * read now. A decision must name this version: a changed basis is never confirmed unseen.
+ */
+export async function currentEvidence(
+  db: Db,
+  run: { id: string; config?: string | undefined; commit: string; createdAt: string },
+  open?: (run: string) => Promise<Record<string, unknown> | undefined>,
+  now = new Date(),
+): Promise<GateEvidence | undefined> {
+  const found = await evidenceOf(db, run, open).catch(() => undefined);
+  if (!run.config) return undefined;
+  return stamped({
+    ...(found ?? {}),
+    state: 'current',
+    ...(found ? {} : { why: 'The earlier check could not be compared' }),
+    readAt: now.toISOString(),
+  });
 }
 
 export async function gatesOf(db: Db, run: string): Promise<Gate[]> {

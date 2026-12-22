@@ -15,11 +15,11 @@ import type { RunHub } from '../runs/hub';
 import type { RunQueue } from '../runs/queue';
 import {
   approveHolders,
+  currentEvidence,
   DECISIONS,
   type Decision,
   decideGate,
   decidersOf,
-  evidenceOf,
   type Gate,
   gatesOf,
   whyNot,
@@ -93,11 +93,27 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
     selfApprove: boolean,
     run: { id: string; config?: string | undefined; commit: string; createdAt: string },
   ): Promise<Gate> => {
-    if (gate.status !== 'waiting') return gate;
+    // AFS-431: the evidence kept when the gate opened, decided gates too: history shows what a
+    // decision was made on.
+    const evidence = await shownEvidence(gate, run);
+    const { evidence: _kept, ...rest } = gate;
+    const shown = { ...rest, ...(evidence ? { evidence } : {}) };
+    if (gate.status !== 'waiting') return shown;
     const deciders = await decidersOf(db, gate, place, selfApprove ? undefined : launcher);
-    const evidence = await evidenceOf(db, run, (id) => queue.inputsOf(id));
-    return { ...gate, deciders, ...(evidence ? { evidence } : {}) };
+    return { ...shown, deciders };
   };
+
+  /**
+   * AFS-431: what a gate's deciders are shown: what was kept, or for a gate that was waiting
+   * before evidence was kept, the facts read now. A decided one of then stays "not recorded".
+   */
+  const shownEvidence = async (
+    gate: Gate,
+    run: { id: string; config?: string | undefined; commit: string; createdAt: string },
+  ) =>
+    gate.evidence?.state === 'legacy' && gate.status === 'waiting'
+      ? currentEvidence(db, run, (id) => queue.inputsOf(id))
+      : gate.evidence;
 
   /**
    * AFS-224: who an approval of this flow asks when its Approvers is empty: the people and groups
@@ -169,7 +185,7 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
 
   app.post<{
     Params: { id: string; node: string };
-    Body: { decision: Decision; comment?: string };
+    Body: { decision: Decision; comment?: string; evidenceVersion?: string };
   }>(
     '/api/v1/runs/:id/approvals/:node',
     {
@@ -186,6 +202,8 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
           properties: {
             decision: { type: 'string', enum: [...DECISIONS] },
             comment: text(2000, 0),
+            // AFS-431: the evidence the decider was shown; optional before API v2.
+            evidenceVersion: text(64),
           },
         },
       },
@@ -237,7 +255,28 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
           message: deciders ? `${why}. ${decidersWords(deciders)} decides it` : why,
         });
       }
-      const { decision, comment } = request.body;
+      const { decision, comment, evidenceVersion } = request.body;
+      // AFS-431: a decision is of what the decider saw. A version sent that is not the gate's,
+      // or none for a gate whose facts were read now, is refused with the facts as they are.
+      const evidence = await shownEvidence(gate, {
+        id: run.id,
+        config: run.operation?.id,
+        commit: run.commit,
+        createdAt: run.createdAt,
+      });
+      const mustName = evidence?.state === 'current';
+      if (
+        evidence?.version &&
+        (evidenceVersion !== undefined || mustName) &&
+        evidenceVersion !== evidence.version
+      )
+        return reply.code(409).send({
+          error: 'evidence_changed',
+          message: mustName
+            ? 'This approval was waiting before its evidence was kept: review the earlier check as it is now, then decide'
+            : 'The evidence of this approval is not what you were shown: review it again, then decide',
+          evidence,
+        });
       // AFS-146: a rejection says why, whatever asks for it (the pages, the canvas, the API, an
       // agent): the comment is what who launched the run reads.
       if (decision === 'rejected' && !comment?.trim())

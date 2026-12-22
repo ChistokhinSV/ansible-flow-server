@@ -50,12 +50,37 @@ export interface Gate {
   /** AFS-412: the rejected path reaches an end after those steps (the run then ends). */
   rejectedEnds?: boolean;
   /**
-   * AFS-271: what a decider can weigh while it waits: the last check run of the same launch
-   * configuration that had ended when this run was launched (none: an empty object). Absent for a
-   * run of no configuration.
+   * AFS-271: what a decider can weigh: the last check run of the same launch configuration that
+   * had ended when this run was launched (none: no `checkRun`). Absent for a run of no
+   * configuration. AFS-431: kept when the gate opened, so a decided gate shows what it was
+   * decided on.
    */
-  evidence?: { checkRun?: CheckRunEvidence };
+  evidence?: GateEvidence;
   createdAt: string;
+}
+
+/**
+ * AFS-431: how the evidence of a gate stands.
+ * - `recorded`: kept when the gate opened, with the check run compared;
+ * - `none`: kept when the gate opened: no check run of the operation had ended before the launch;
+ * - `unverifiable`: kept when the gate opened, but the comparison could not be made (`why`);
+ * - `legacy`: a decided gate opened before evidence was kept: not recorded, never worked out
+ *   again;
+ * - `current`: a gate that was already waiting when evidence began to be kept: worked out now
+ *   (`readAt`), and a decision must name the `version` it was shown.
+ */
+export type EvidenceState = 'recorded' | 'none' | 'unverifiable' | 'legacy' | 'current';
+export interface GateEvidence {
+  checkRun?: CheckRunEvidence;
+  /** Absent in an older server's answer. */
+  state?: EvidenceState;
+  /** When it was kept (the gate opened), or read (`current`). */
+  recordedAt?: string;
+  readAt?: string;
+  /** Names what was shown: a decision that sends another one is refused (409). */
+  version?: string;
+  /** `unverifiable`: why, in plain words. */
+  why?: string;
 }
 
 /** AFS-271: a check run a decider can weigh: how it went, when, and whether at the same commit. */
@@ -148,6 +173,27 @@ export function waysOut(gate: Gate): { approve: string; reject: string } {
       ? `The run takes its rejected path: ${gate.next.rejected}`
       : 'The hosts do not go on';
   return { approve, reject };
+}
+
+/**
+ * AFS-431: how a gate's evidence stands, in words, for the card and MCP alike: "Kept when the
+ * approval opened, 22.12.2026 09:41".
+ */
+export function evidenceWords(e: GateEvidence, when: (iso: string) => string = (t) => t): string {
+  switch (e.state) {
+    case 'none':
+      return 'No earlier check of this operation';
+    case 'unverifiable':
+      return `Not verified: ${e.why ?? 'the earlier check could not be compared'}`;
+    case 'legacy':
+      return 'Evidence not recorded: this approval was decided before evidence was kept';
+    case 'current':
+      return `Read now${e.readAt ? ` (${when(e.readAt)})` : ''}: this approval was waiting before evidence was kept, so these are the facts as they are now`;
+    case 'recorded':
+      return `Kept when the approval opened${e.recordedAt ? `, ${when(e.recordedAt)}` : ''}`;
+    default:
+      return e.checkRun ? 'As read now' : 'No earlier check of this operation';
+  }
 }
 
 const COMPARED_LABELS: [keyof Compared, string][] = [

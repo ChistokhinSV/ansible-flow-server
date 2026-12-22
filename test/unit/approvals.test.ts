@@ -708,6 +708,47 @@ describe('a run of a flow with an approval', () => {
     });
     // AFS-412: the rejected way, kept as the gate opened.
     expect(mine.rejectedAfter).toEqual(['Notify on-call']);
+    // AFS-431: kept when the gate opened, with a version a decision names.
+    expect(mine.evidence).toMatchObject({ state: 'recorded', version: expect.any(String) });
+    expect(Date.parse(mine.evidence.recordedAt)).not.toBeNaN();
+    const kept = mine.evidence;
+
+    // AFS-431: what happens to the check run later does not change what was kept.
+    const commitThen = (
+      await database.db
+        .selectFrom('run')
+        .select('commit_id')
+        .where('id', '=', earlier.id)
+        .executeTakeFirstOrThrow()
+    ).commit_id;
+    await database.db
+      .updateTable('run')
+      .set({ commit_id: 'f'.repeat(40), state: 'failed' })
+      .where('id', '=', earlier.id)
+      .execute();
+    expect(
+      (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json()[0].evidence,
+    ).toEqual(kept);
+    // A decision naming other evidence than the gate's is refused, with the gate's.
+    const stale = await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+      decision: 'approved',
+      evidenceVersion: 'not-this-one',
+    });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toMatchObject({ error: 'evidence_changed', evidence: kept });
+    await database.db
+      .updateTable('run')
+      .set({ commit_id: commitThen, state: 'succeeded' })
+      .where('id', '=', earlier.id)
+      .execute();
+
+    // AFS-431: a gate that was already waiting when evidence began to be kept (SQL null): its
+    // facts are read now, and change as the runs do.
+    await database.db
+      .updateTable('run_gate')
+      .set({ evidence_json: null })
+      .where('run_id', '=', run.id)
+      .execute();
 
     // AFS-412: a check on four devices with a secret input, this run on three chosen ones with
     // another value of it. Compared from the sealed values: both copies shown read ***.
@@ -780,20 +821,92 @@ describe('a run of a flow with an approval', () => {
       .execute();
     const [again] = (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json();
     expect(again.evidence.checkRun.sameCommit).toBe(false);
+    expect(again.evidence).toMatchObject({ state: 'current', version: expect.any(String) });
+    expect(Date.parse(again.evidence.readAt)).not.toBeNaN();
 
-    // Decided, it says what was decided, not what to weigh.
+    // Such a gate is not decided on facts nobody was shown: the decision names them.
+    const unseen = await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+      decision: 'approved',
+      comment: 'Check run went well',
+    });
+    expect(unseen.statusCode).toBe(409);
+    expect(unseen.json()).toMatchObject({
+      error: 'evidence_changed',
+      evidence: { state: 'current', version: again.evidence.version },
+    });
     expect(
       (
         await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
           decision: 'approved',
           comment: 'Check run went well',
+          evidenceVersion: again.evidence.version,
         })
       ).statusCode,
     ).toBe(200);
     await stateIs(run.id, 'succeeded');
     await ex.stop();
+    // Decided before evidence was kept: said as not recorded, never worked out again.
     const [decided] = (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json();
-    expect(decided.evidence).toBeUndefined();
+    expect(decided.evidence).toEqual({ state: 'legacy' });
+  });
+
+  it('AFS-431: a decided approval keeps the evidence it was decided on', async () => {
+    const pause = () => new Promise((done) => setTimeout(done, 5));
+    const check = await launch();
+    await database.db
+      .updateTable('run')
+      .set({
+        mode: 'check',
+        state: 'succeeded',
+        ended_at: new Date().toISOString(),
+        view_json: JSON.stringify({ summary: { hosts: ['fw-01', 'sw-edge-07'] } }),
+      })
+      .where('id', '=', check.id)
+      .execute();
+    await pause();
+    const ex = executor(join(root, 'data-431'));
+    const run = await launch();
+    await ex.start();
+    await stateIs(run.id, 'waiting');
+    const [shown] = (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json();
+    expect(shown.evidence).toMatchObject({
+      state: 'recorded',
+      checkRun: { id: check.id },
+    });
+    // Nothing of the runs' inputs is kept with the gate, sealed or shown.
+    const row = await database.db
+      .selectFrom('run_gate')
+      .select('evidence_json')
+      .where('run_id', '=', run.id)
+      .executeTakeFirstOrThrow();
+    expect(JSON.parse(row.evidence_json ?? 'null')).toEqual(shown.evidence);
+    expect(row.evidence_json).not.toMatch(/s3cret|inputs_enc/);
+
+    const decided = await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+      decision: 'approved',
+      comment: 'Matches the check',
+      evidenceVersion: shown.evidence.version,
+    });
+    expect(decided.statusCode).toBe(200);
+    await stateIs(run.id, 'succeeded');
+    await ex.stop();
+    // A later check run of the same operation does not change what it was decided on.
+    const later = await launch();
+    await database.db
+      .updateTable('run')
+      .set({ mode: 'check', state: 'failed', ended_at: new Date().toISOString() })
+      .where('id', '=', later.id)
+      .execute();
+    const history = (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json()[0];
+    expect(history.status).toBe('approved');
+    expect(history.evidence).toEqual(shown.evidence);
+    const inbox = (
+      (await call('omar', 'GET', '/api/v1/approvals?decided=1')).json() as {
+        run: { id: string };
+        gate: { evidence?: unknown };
+      }[]
+    ).find((a) => a.run.id === run.id);
+    expect(inbox?.gate.evidence).toEqual(shown.evidence);
   });
 });
 

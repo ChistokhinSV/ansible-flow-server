@@ -575,6 +575,12 @@ export interface RunGateTable {
   decided_at: IsoTime | null;
   comment: string | null;
   created_at: IsoTime;
+  /**
+   * AFS-431: what the deciders were shown, kept once when the gate opened (JSON of
+   * `GateEvidence`). JSON `null`: a run of no operation, nothing to weigh. SQL null: a gate opened
+   * before this was kept (legacy), never worked out again once decided.
+   */
+  evidence_json: string | null;
 }
 
 /** One thing someone did (or tried), as the audit log keeps it. Rows are only added. */

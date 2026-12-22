@@ -164,6 +164,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- An approval keeps the earlier check it was decided on. The comparison is kept when the run reaches the approval, and a decided approval still shows it on the run's page; it was lost once the approval was decided, and could change while the approval waited. Approvals decided before this say the evidence was not recorded. One that was already waiting when the server was upgraded shows the facts as they are now, and is decided only on the facts the card showed: when they changed, the decision is refused and the card shows them again.
 - An approval's comparison with the earlier check compares every host that was picked. It compared the shortened list it shows, so two runs that differed only in a host past the sixth read the same. It now also compares the workspace inventory and its version, and hosts typed at launch. The line that was called Selection is now called Limit filter.
 - The launch form of an operation that uses a workspace inventory offers and checks the hosts of that inventory. It offered the hosts of the repository's inventory file, and a host from there could pass the check. A host outside the inventory or the form's group is now refused before anything runs, also when the launch reads a dynamic inventory again first.
 - A **Run once** step that fails sends every host of the batch to its fail port; only the first host went there and the others went on.
