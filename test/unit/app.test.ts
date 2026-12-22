@@ -75,26 +75,52 @@ describe('the HTTP server', () => {
       expect(reply.json().error).toBe('gone');
       return reply.json().movedTo as string;
     };
-    expect(await gone('/api/v1/projects/p1/launch-configs')).toBe('/api/v1/projects/p1/operations');
+    expect(await gone('/api/v1/projects/p1/launch-configs')).toBe('/api/v2/projects/p1/operations');
     expect(await gone('/api/v1/launch-configs/c1/launch?x=1', 'POST')).toBe(
-      '/api/v1/operations/c1/launch',
+      '/api/v2/operations/c1/launch',
     );
     expect(await gone('/api/v1/launch-configs/c1/action/tokens')).toBe(
-      '/api/v1/operations/c1/publication/tokens',
+      '/api/v2/operations/c1/publication/tokens',
     );
     expect(await gone('/api/v1/actions/c1/run', 'POST')).toBe(
-      '/api/v1/operations/published/c1/run',
+      '/api/v2/operations/published/c1/run',
     );
     expect(await gone('/api/v1/workspaces/w1/actions')).toBe(
-      '/api/v1/workspaces/w1/published-operations',
+      '/api/v2/workspaces/w1/published-operations',
     );
     expect(await gone('/api/v1/groups/g1/action-grants')).toBe(
-      '/api/v1/groups/g1/operation-grants',
+      '/api/v2/groups/g1/operation-grants',
     );
     const message = (await app.inject({ method: 'GET', url: '/api/v1/actions' })).json().message;
-    expect(message).toContain('/api/v1/actions is now /api/v1/operations/published');
+    expect(message).toContain('/api/v1/actions is now /api/v2/operations/published');
     // The old words stay in it: they are what the reader of the message knows.
     expect(message).toMatch(/^Launch configurations and actions are operations since/);
+  });
+
+  it('AFS-435: /api/v2 reaches the routes of /api/v1, and /api/meta names both', async () => {
+    const meta = (await app.inject({ method: 'GET', url: '/api/meta' })).json();
+    expect(Object.keys(meta.apis)).toEqual(['v2', 'v1']);
+    expect(meta.apis.v2.features).toContain('idempotency-keys');
+    expect(meta).toMatchObject({ name: 'Ansible Flow Server', instance: meta.instance });
+    expect(meta.api).toBeUndefined();
+    // A route of v1, at v2: the same answer.
+    const v1 = await app.inject({ method: 'GET', url: '/api/v1/openapi.json' });
+    const v2 = await app.inject({ method: 'GET', url: '/api/v2/openapi.json' });
+    expect(v2.statusCode).toBe(200);
+    expect(v2.json()).toEqual(v1.json());
+    // What a server speaks is read at /api/meta: v1's meta speaks only of v1.
+    expect((await app.inject({ method: 'GET', url: '/api/v2/meta' })).statusCode).toBe(404);
+  });
+
+  it('AFS-435: an unknown API address is a JSON 404 naming the address as sent', async () => {
+    for (const url of ['/api/v2/nothing', '/api/v3/runs', '/api/nothing']) {
+      const reply = await app.inject({ method: 'GET', url });
+      expect(reply.statusCode, url).toBe(404);
+      expect(reply.json(), url).toEqual({ error: 'not_found', message: `Nothing at ${url}` });
+    }
+    // An address that moved in 1.4 was never one of v2: not "gone", nothing.
+    const old = await app.inject({ method: 'GET', url: '/api/v2/actions' });
+    expect(old.statusCode).toBe(404);
   });
 
   it('a failure inside is a 500 that says nothing of what failed', async () => {

@@ -35,6 +35,8 @@ export const FEATURES = [
   'environments',
   // AFS-405: POST /api/v1/library/save, a subflow saved to a library by a client.
   'library-save',
+  // AFS-435 (ADR-0044 §4): an `Idempotency-Key` on a run start: a resend never starts a second run.
+  'idempotency-keys',
 ] as const;
 
 export interface ServerMeta {

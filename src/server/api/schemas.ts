@@ -422,6 +422,28 @@ export const SCHEMAS = {
     {},
     'What the server is',
   ),
+  ApiMeta: obj(
+    {
+      name: str,
+      version: str,
+      designer: obj(
+        { version: str, format: int, formats: listOf(int) },
+        { bundle: str },
+        'The designer the pages carry',
+      ),
+      apis: obj(
+        {
+          v2: obj({ features: strings }, {}, 'What a v2 client may rely on'),
+          v1: obj({ features: strings }, {}, 'What a v1 client may rely on'),
+        },
+        {},
+        'The API versions served, newest first',
+      ),
+      instance: str,
+    },
+    {},
+    'Which API versions the server speaks',
+  ),
   User: obj(
     {
       id: str,

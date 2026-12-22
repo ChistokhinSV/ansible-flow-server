@@ -32,7 +32,7 @@ describe('2.0 contract fixtures', () => {
 
   it('each moved route answers with its stand-in, and the stand-in is served', () => {
     for (const r of moved) {
-      expect(movedTo(`/api/v1${sample(r.v131)}`), r.v131).toBe(`/api/v1${sample(r.now)}`);
+      expect(movedTo(`/api/v1${sample(r.v131)}`), r.v131).toBe(`/api/v2${sample(r.now)}`);
       expect(now.has(`${r.method} ${r.now}`), `${r.method} ${r.now}`).toBe(true);
     }
   });

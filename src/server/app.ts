@@ -7,8 +7,10 @@ import fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { registerAccess } from './access/routes';
 import { registerActions } from './actions/routes';
 import { registerCatalog } from './api/catalog';
+import { registerIdempotency } from './api/idempotency';
 import { plainInvalid } from './api/invalid';
 import { movedReply, movedTo } from './api/moved';
+import { type ApiMeta, apiMeta, routedUrl, versionOf } from './api/versions';
 import { registerApprovals } from './approvals/routes';
 import { registerAudit } from './audit/routes';
 import type { Connect } from './auth/ldap/client';
@@ -180,6 +182,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     // A debugger path item is a name or a list index: with one type only, index 0 arrives as
     // the text "0". Strict mode otherwise warns about such a schema at every start.
     ajv: { customOptions: { removeAdditional: false, allowUnionTypes: true } },
+    // AFS-435: /api/v2 reaches the same routes as /api/v1 (api/versions.ts).
+    rewriteUrl: (request: { url?: string }) => routedUrl(request.url ?? '/'),
     ...(deps.https ? { https: deps.https } : {}),
     ...(deps.trustedProxies?.length ? { trustProxy: deps.trustedProxies } : {}),
     // The type of the instance differs with HTTPS; the rest of the server uses neither's own.
@@ -206,6 +210,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // First: their hooks see every route. The catalog describes and scopes them, the audit log
   // records what they change.
   registerCatalog(app, { db: deps.database.db });
+  // After the catalog: a resent run start is answered only once its rights are checked again.
+  registerIdempotency(app, { db: deps.database.db });
   // AFS-409: a person's home page and starred operations.
   registerPreferences(app, { db: deps.database.db });
   registerAudit(app, {
@@ -517,15 +523,26 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }),
   );
 
+  // AFS-435 (ADR-0044 §1): which API versions this server speaks, at an address of none of them.
+  app.get(
+    '/api/meta',
+    async (): Promise<ApiMeta & { instance: string }> => ({
+      ...apiMeta(),
+      instance: deps.instance,
+    }),
+  );
+
   // Whatever is not the server's own address is the web application's: one of its files, or
   // one of its pages (which are all the same file).
   const web = deps.webDir ? webHandler(deps.webDir, () => deps.summaryHtml ?? 'safe') : undefined;
   if (deps.webDir && !web)
     app.log.warn({ folder: deps.webDir }, 'No built web application: the server has no pages');
   app.setNotFoundHandler((request, reply) => {
-    const path = request.url.split('?')[0] ?? '';
-    // AFS-408: an address of before 1.4 says where it went, before the pages get a say.
-    const now = movedTo(path);
+    // The address as sent: a v2 address was looked up as its v1 twin (AFS-435).
+    const path = request.originalUrl.split('?')[0] ?? '';
+    // AFS-408: an address of before 1.4 says where it went, before the pages get a say. Only v1
+    // had them; under v2 they never were.
+    const now = versionOf(path) === 'v2' ? undefined : movedTo(path);
     if (now) return reply.code(410).send(movedReply(path, now));
     return (
       web?.(request, reply) ??

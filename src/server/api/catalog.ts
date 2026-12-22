@@ -126,6 +126,14 @@ export function headingOf(summary: string): string {
 }
 
 export const ROUTES: Record<string, RouteDoc> = {
+  'GET /api/meta': S(
+    'Server',
+    'anyone',
+    'anyone',
+  )(
+    'AFS-435: the API versions this server serves (`apis`: v2 and v1, each with its features), its version and the designer it carries. A client made for v2 reads it before its first write and does not write when v2 is missing. Every route here is also served at /api/v2',
+    one('ApiMeta'),
+  ),
   'GET /api/v1/meta': S(
     'Server',
     'anyone',
