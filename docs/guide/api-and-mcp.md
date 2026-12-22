@@ -33,6 +33,24 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   the operation is not published). Search results have the kinds `operation` and
   `published-operation`. The names from before 1.4 (`config`, `action`) are gone: a run list asked
   with `?config=` is refused (400) with the new name.
+- **Versions**: every route is served at `/api/v2` as well as `/api/v1`, with the same rights and
+  answers. New scripts should use `/api/v2`; `/api/v1` will later keep only a few routes of 1.3.
+  `GET /api/meta` says which versions the server speaks (`apis.v2`, `apis.v1`) and what each
+  offers. A client written for v2 reads it first and stops before it changes anything when `v2`
+  is missing. An address the server does not know under `/api` answers 404 in JSON.
+- **Sending a run start again**: a launch, a published operation's run or **Run again** may carry
+  an `Idempotency-Key` header, any text up to 255 characters, new for each run. If the answer is
+  lost and the request is sent again with the same key and body within a day, the answer is the
+  first run (header `Idempotent-Replayed: true`); no second run starts. The same key with another
+  body answers 409, and while the first is still being answered, 409 too. A script or system that
+  signs in with a token or a signed link must send the header at `/api/v2` (else 428).
+
+  ```sh
+  curl -X POST -H "Authorization: Bearer $AFS_TOKEN" -H "Idempotency-Key: nightly-2026-12-23" \
+    -H "Content-Type: application/json" -d '{"mode": "check"}' \
+    "https://flows.example.com:8443/api/v2/operations/<id>/launch"
+  ```
+
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.
 - **Live streams**: follow runs (`GET /api/v1/runs/<id>/events`), the progress of a published operation and collaborative
   drafts over Server-Sent Events (`text/event-stream`).

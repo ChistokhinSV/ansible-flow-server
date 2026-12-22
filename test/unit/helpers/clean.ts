@@ -29,6 +29,7 @@ const WORKSPACES = [
 
 /** People and everything that hangs off them, children first. */
 const PEOPLE = [
+  'idempotency_key',
   'inbox_read',
   'user_preference',
   'api_token',

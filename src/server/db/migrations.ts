@@ -9,6 +9,25 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-435: a run start's Idempotency-Key, by caller, endpoint and key (hashed together), with
+  // its body's hash and, once answered, the answer a resend gets. Kept a day.
+  '0063_idempotency_key': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('idempotency_key')
+        .addColumn('id', 'text', (c) => c.primaryKey())
+        .addColumn('body_hash', 'text', (c) => c.notNull())
+        .addColumn('status', 'integer')
+        .addColumn('answer', 'text')
+        .addColumn('created_at', 'text', (c) => c.notNull())
+        .execute();
+      await db.schema
+        .createIndex('idempotency_key_created')
+        .on('idempotency_key')
+        .column('created_at')
+        .execute();
+    },
+  },
   // AFS-431: the evidence an approval was decided on, kept when its gate opens.
   '0062_gate_evidence': {
     async up(db: Kysely<unknown>) {

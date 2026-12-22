@@ -1060,7 +1060,19 @@ export interface UserPreferenceTable {
   updated_at: string;
 }
 
+/** AFS-435: a run start's Idempotency-Key and the answer a resend gets. */
+export interface IdempotencyKeyTable {
+  /** sha256 of caller, endpoint and key: the key itself is not kept. */
+  id: string;
+  body_hash: string;
+  /** Null while the first request is being answered. */
+  status: number | null;
+  answer: string | null;
+  created_at: IsoTime;
+}
+
 export interface Schema {
+  idempotency_key: IdempotencyKeyTable;
   user_preference: UserPreferenceTable;
   scenario_check: ScenarioCheckTable;
   worker: WorkerTable;

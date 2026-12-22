@@ -4,14 +4,17 @@
 // ..." and learn nothing. This says where each old address went. Only the link pasted into other
 // systems (/a/<id>) kept its address.
 
-/** Each old route, as a pattern, with the route that stands in its place. Order matters. */
+/**
+ * Each old route, as a pattern, with the route that stands in its place: at /api/v2, the API a
+ * client should move to (AFS-435). Order matters.
+ */
 const MOVED: [RegExp, string][] = [
-  [/^\/api\/v1\/projects\/([^/]+)\/launch-configs$/, '/api/v1/projects/$1/operations'],
-  [/^\/api\/v1\/launch-configs\/([^/]+)\/action(\/.*)?$/, '/api/v1/operations/$1/publication$2'],
-  [/^\/api\/v1\/launch-configs(\/.*)?$/, '/api/v1/operations$1'],
-  [/^\/api\/v1\/actions(\/.*)?$/, '/api/v1/operations/published$1'],
-  [/^\/api\/v1\/workspaces\/([^/]+)\/actions$/, '/api/v1/workspaces/$1/published-operations'],
-  [/^\/api\/v1\/(workspaces|groups)\/([^/]+)\/action-grants$/, '/api/v1/$1/$2/operation-grants'],
+  [/^\/api\/v1\/projects\/([^/]+)\/launch-configs$/, '/api/v2/projects/$1/operations'],
+  [/^\/api\/v1\/launch-configs\/([^/]+)\/action(\/.*)?$/, '/api/v2/operations/$1/publication$2'],
+  [/^\/api\/v1\/launch-configs(\/.*)?$/, '/api/v2/operations$1'],
+  [/^\/api\/v1\/actions(\/.*)?$/, '/api/v2/operations/published$1'],
+  [/^\/api\/v1\/workspaces\/([^/]+)\/actions$/, '/api/v2/workspaces/$1/published-operations'],
+  [/^\/api\/v1\/(workspaces|groups)\/([^/]+)\/action-grants$/, '/api/v2/$1/$2/operation-grants'],
 ];
 
 /** Where an address of before 1.4 went, or undefined for any other address. */
