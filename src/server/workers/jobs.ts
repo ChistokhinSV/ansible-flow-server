@@ -604,7 +604,7 @@ export class WorkerJobs {
     return hostPlaces(
       view?.summary,
       titlesOf(await eventsOf(queue, id)),
-      run.hostLimit?.hosts ?? [],
+      run.hostLimit ? await queue.limitDevicesOf(id) : [],
       true,
     );
   }

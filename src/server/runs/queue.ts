@@ -235,6 +235,9 @@ export interface Run {
 /** AFS-251: how many host names a run's `hostLimit` says (a run again may take thousands). */
 export const HOST_LIMIT_SHOWN = 20;
 
+/** AFS-432: names of the controller that a limit file may hold beside the devices. */
+export const CONTROLLERS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '::1']);
+
 /** AFS-214: the run a run is again, and which of its hosts. */
 export interface RelaunchOf {
   id: string;
@@ -1207,6 +1210,21 @@ export class RunQueue {
     return row
       ? (JSON.parse(open(this.key, row.inputs_enc, context(id))) as Record<string, unknown>)
       : undefined;
+  }
+
+  /**
+   * AFS-432: the devices of a run's limit file, every one of them (`hostLimit` keeps only the
+   * first 20 for the pages). The controller is left out: it is in the file so a wrapped
+   * playbook's plays on localhost run, and it is not a device.
+   */
+  async limitDevicesOf(id: string): Promise<string[]> {
+    const row = await this.db
+      .selectFrom('run')
+      .select('limit_hosts_json')
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!row?.limit_hosts_json) return [];
+    return (JSON.parse(row.limit_hosts_json) as string[]).filter((h) => !CONTROLLERS.has(h));
   }
 
   /** AFS-185: a person's name by their login, as the pages show people (the login if none). */
@@ -2868,7 +2886,8 @@ export function failedView(view: unknown, state: string, error: string | null): 
 
 /** AFS-251: a run's limit file, as its record says it: how many hosts, the first by name. */
 function hostLimitOf(json: string): { count: number; hosts: string[] } {
-  const hosts = JSON.parse(json) as string[];
+  // AFS-432: devices only; localhost is in the file for a wrapped playbook's controller plays.
+  const hosts = (JSON.parse(json) as string[]).filter((h) => !CONTROLLERS.has(h));
   return { count: hosts.length, hosts: hosts.slice(0, HOST_LIMIT_SHOWN) };
 }
 

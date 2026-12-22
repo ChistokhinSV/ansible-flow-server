@@ -15,8 +15,8 @@
 //   GET /api/v1/runs/:id/hosts?page=   {hosts: [{name, outcome, ok, step?, end?, rolledBack?,
 //                                       recovery?, error?}], counts, total, page, next?}, 500 a page
 //
-// The run's hosts are those its summary names, those a stop left waiting and a Run again's named
-// hosts (when it named few enough to keep them all): a host the run never reached is listed only
+// The run's hosts are those its summary names, those a stop left waiting and every device of its
+// limit file (AFS-432: localhost there is the controller): a host the run never reached is listed only
 // when it was named, since a group in the targets is not a host. Errors are masked with the run's
 // secret inputs, on top of the masking its output had when it was written.
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
@@ -134,12 +134,16 @@ export async function runResults(
   const doc: FlowDocument | undefined = flow && 'doc' in flow ? flow.doc : undefined;
   if (!doc) return undefined;
   const skipped = new Set(run.skippedTargets ?? []);
+  // AFS-432: every device of the limit file, read in full: `hostLimit` keeps 20 names for the
+  // pages, so a 21st host never reached went missing, and localhost (there for a wrapped
+  // playbook's controller plays) counted as a device.
+  const limited = run.hostLimit ? await deps.queue.limitDevicesOf(run.id) : [];
   const hosts = [
     ...new Set([
       ...(v.summary.hosts ?? []),
       ...(v.step?.stopped?.hosts ?? []),
       ...(v.step?.stopped?.failed ?? []),
-      ...(run.hostLimit?.count === run.hostLimit?.hosts.length ? (run.hostLimit?.hosts ?? []) : []),
+      ...limited,
     ]),
   ].filter((h) => h && !skipped.has(h));
   const secrets = await secretInputs(deps.queue, run);
