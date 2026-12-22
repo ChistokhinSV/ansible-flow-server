@@ -49,8 +49,8 @@ A sheet asks only what it cannot guess:
 does, commits the flow (one commit, you its author), makes the operation
 _Site (check)_ in Check mode (_Site (check 2)_ when that name is taken; the sheet says which), starts a check run, and opens the run. If something after the commit
 cannot be done (an input the flow needs a value for, say), the sheet says what was made and what is
-left, with a link to finish it. Check mode changes nothing on the hosts, except tasks marked
-`check_mode: false`.
+left, with a link to finish it. Check mode reports what would change on the hosts; tasks marked
+`check_mode: false` still run.
 
 Runs search the repository's top-level `roles/` and `collections/` folders, so a standard layout
 needs no `ansible.cfg` for them; an `ansible.cfg` that names its own paths still wins.

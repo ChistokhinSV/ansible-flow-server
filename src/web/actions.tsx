@@ -259,7 +259,14 @@ function OperationCard({
           {a.mode === 'real' ? (
             <span className="real-mark">For real · changes hosts</span>
           ) : (
-            <span className="check-mark">Check · changes nothing</span>
+            // AFS-439: never "changes nothing": steps set to run in a check (check_mode: false)
+            // still run, and the approvals a real run waits for pass by themselves.
+            <span
+              className="check-mark"
+              title="Ansible's check mode: it reports what would change. Steps set to run even in a check still run, and approvals pass by themselves."
+            >
+              Check · shows what would change
+            </span>
           )}
           {a.approval && (
             <span className="approval-mark" data-asks-approval>

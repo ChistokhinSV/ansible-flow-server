@@ -419,14 +419,14 @@ export function FirstCheckSheet({
               <p className="fc-note">
                 Makes the operation <strong>{configName}</strong> and starts a{' '}
                 <strong>check run</strong>; when the flow asks for inputs, its launch form opens
-                first. Nothing on the hosts changes, except tasks marked{' '}
-                <code>check_mode: false</code>.
+                first. A check reports what would change; tasks marked{' '}
+                <code>check_mode: false</code> still run.
               </p>
             ) : (
               <p className="fc-note">
                 Makes one commit on <strong>{offer.branch}</strong>, the operation{' '}
-                <strong>{configName}</strong>, and starts a <strong>check run</strong>. Nothing on
-                the hosts changes, except tasks marked <code>check_mode: false</code>.
+                <strong>{configName}</strong>, and starts a <strong>check run</strong>. A check
+                reports what would change; tasks marked <code>check_mode: false</code> still run.
               </p>
             )}
             {problem && (

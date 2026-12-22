@@ -164,6 +164,9 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A check operation no longer promises that it changes nothing: the operations list reads **Check · shows what would change**, and a check that went well says that steps set to run even in a check (`check_mode: false`) ran for real.
+- A device's line in a run's results reads **change reported** or **no change reported**, what the flow's steps told Ansible, in place of "changed" or "not changed". It is no longer read as a checked effect on the device, nor set against Ansible's PLAY RECAP counters, which also count the flow's own tasks between steps.
+
 - With PostgreSQL and more than one server, events waiting to be streamed to Syslog or OpenTelemetry are shared between the servers as they should be. Two servers taking events at the same moment could both reach for the same ones, and one of them then sent nothing that round, though more were waiting. No event was sent twice or lost.
 - A run limited to some hosts counts each of its devices once, alike in its Devices list, its Report and its CSV. A run of more than 20 hosts left out the ones it never reached, and `localhost`, kept in the limit for a playbook's plays on the controller, was counted as a device. Running such a run again on some of its devices keeps those controller plays running.
 - An approval keeps the earlier check it was decided on. The comparison is kept when the run reaches the approval, and a decided approval still shows it on the run's page; it was lost once the approval was decided, and could change while the approval waited. Approvals decided before this say the evidence was not recorded. One that was already waiting when the server was upgraded shows the facts as they are now, and is decided only on the facts the card showed: when they changed, the decision is refused and the card shows them again.

@@ -267,6 +267,10 @@ describe('one line per host (AFS-213)', () => {
     const by = new Map(body.hosts.map((h) => [h.name, h]));
     expect(by.get('sw-edge-01')?.outcome).toBe('changed');
     expect(by.get('sw-edge-02')?.outcome).toBe('not changed');
+    // AFS-439: the API keeps its values; the words say what the steps reported, not a fact about
+    // the device (Ansible's PLAY RECAP counts the flow's own tasks too).
+    expect(outcomeWords(by.get('sw-edge-01') as never)).toBe('sw-edge-01: change reported');
+    expect(outcomeWords(by.get('sw-edge-02') as never)).toBe('sw-edge-02: no change reported');
     expect(by.get('fw-01')?.outcome).toBe('unreachable');
     expect(by.get('fw-01')?.error).toBe('Connection refused on 192.0.2.30:22');
     expect(by.get('sw-edge-01')?.end).toMatchObject({ key: 'done', label: 'upgraded' });
