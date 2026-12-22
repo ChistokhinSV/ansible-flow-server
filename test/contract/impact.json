@@ -1,0 +1,35 @@
+{
+  "about": "The impact model: what a run may do before it runs, and what is known after. Owned by the designer core (AFD 2.0 epic); the server shows it.",
+  "before": [
+    {
+      "code": "may-change",
+      "says": "steps that report what would change"
+    },
+    {
+      "code": "runs-in-check",
+      "says": "steps with check_mode: false: they run for real even in a check"
+    },
+    {
+      "code": "unknown",
+      "says": "opaque code (shell, command, raw, script) whose effect cannot be known"
+    },
+    {
+      "code": "approvals-skipped",
+      "says": "approvals a check passes by itself"
+    }
+  ],
+  "after": [
+    {
+      "code": "ran",
+      "says": "steps that ran on the device"
+    },
+    {
+      "code": "reported",
+      "says": "Ansible's changed count for the flow's steps (not its bookkeeping tasks)"
+    },
+    {
+      "code": "verified",
+      "says": "an effect a verify step checked on the device"
+    }
+  ]
+}

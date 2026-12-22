@@ -1,0 +1,51 @@
+{
+  "about": "Idempotency keys on mutating automation (/api/v2 runs, run again, published runs, approvals). Required on an automated run start in v2; optional for a supported v1 route.",
+  "identity": [
+    "caller (token or user id)",
+    "endpoint (method and route pattern with ids)",
+    "Idempotency-Key header"
+  ],
+  "keptFor": "24 hours",
+  "cases": [
+    {
+      "name": "first request",
+      "given": "new key",
+      "then": "runs; the answer is kept with a hash of the request"
+    },
+    {
+      "name": "transport resend",
+      "given": "same caller, endpoint, key and body",
+      "then": "the earlier answer (same run id), after rights are checked again; no second run"
+    },
+    {
+      "name": "changed body",
+      "given": "same caller, endpoint and key, other body",
+      "then": "409 idempotency_conflict; nothing runs"
+    },
+    {
+      "name": "rights lost",
+      "given": "same key after the caller lost access",
+      "then": "403; the earlier run is not shown"
+    },
+    {
+      "name": "other caller",
+      "given": "another caller with the same key",
+      "then": "independent request"
+    },
+    {
+      "name": "inventory changed",
+      "given": "same key after the inventory changed",
+      "then": "the earlier run; the new inventory is not read"
+    },
+    {
+      "name": "still running",
+      "given": "same key while the first request is unanswered",
+      "then": "409 in_progress; nothing runs"
+    },
+    {
+      "name": "two jobs",
+      "given": "two independent automation jobs",
+      "then": "two keys, two runs"
+    }
+  ]
+}

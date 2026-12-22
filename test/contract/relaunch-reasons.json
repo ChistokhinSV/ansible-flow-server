@@ -1,0 +1,53 @@
+{
+  "about": "Why a device is offered by Run again. 1.4 host sets lump these together (not-ok holds rollbacks, missing approvals, unreachable hosts and stops); 2.0 names each reason, and an automated Run again lists the reasons it takes. An implicit set is never widened to all.",
+  "reasons": [
+    {
+      "code": "failed",
+      "says": "a step failed on the device and no end handled it"
+    },
+    {
+      "code": "unreachable",
+      "says": "Ansible reported the device unreachable (the event, never a guess from text)"
+    },
+    {
+      "code": "stopped",
+      "says": "someone stopped the run before the device finished"
+    },
+    {
+      "code": "not-reached",
+      "says": "the run ended before it came to the device"
+    },
+    {
+      "code": "rolled-back",
+      "says": "a rollback ran; recovery verified"
+    },
+    {
+      "code": "recovery-failed",
+      "says": "a rollback ran and its check failed, or was not verified"
+    },
+    {
+      "code": "not-approved",
+      "says": "an approval was rejected or timed out"
+    },
+    {
+      "code": "handled",
+      "says": "the device reached an end the flow marks as failed"
+    }
+  ],
+  "v14HostSets": {
+    "all": "every device of the run (not a reason: an explicit choice)",
+    "not-ok": [
+      "failed",
+      "unreachable",
+      "stopped",
+      "not-reached",
+      "rolled-back",
+      "recovery-failed",
+      "not-approved"
+    ],
+    "failed": ["failed"],
+    "unreachable": ["unreachable"],
+    "stopped": ["stopped"],
+    "not-finished": ["stopped", "not-reached"]
+  }
+}

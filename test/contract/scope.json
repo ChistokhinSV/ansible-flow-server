@@ -1,0 +1,29 @@
+{
+  "about": "Rules that bound which devices a run may touch. The same rules hold for /api/v1 facade calls.",
+  "rules": [
+    {
+      "code": "operation-scope",
+      "rule": "targets and a Run again list stay inside what the operation may reach"
+    },
+    {
+      "code": "no-widening",
+      "rule": "an empty host list or an unknown host set never widens to all devices"
+    },
+    {
+      "code": "controllers-not-devices",
+      "rule": "localhost, 127.0.0.1 and ::1 run the flow; they are never device outcomes"
+    },
+    {
+      "code": "explicit-list-checked",
+      "rule": "an explicit device list is checked against the plan like any other target"
+    },
+    {
+      "code": "limit-max",
+      "rule": "at most the server limit of named devices per request"
+    },
+    {
+      "code": "hard-scope",
+      "rule": "a device outside the scope is refused before the run, never skipped silently (AFS-437)"
+    }
+  ]
+}
