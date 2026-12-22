@@ -34,7 +34,13 @@ import {
   stepAsked,
   stepsAt,
 } from '../runs/stepping';
-import { flowAt, type LaunchConfigInput, LaunchConfigs, LaunchError } from './configs';
+import {
+  flowAt,
+  type LaunchConfig,
+  type LaunchConfigInput,
+  LaunchConfigs,
+  LaunchError,
+} from './configs';
 import type { FactsReply, InventoryAnswer, InventoryQuestion } from './facts';
 import { FactsCache } from './factsCache';
 
@@ -625,6 +631,48 @@ export function registerLaunch(
    * AFS-26: a launch that names a dev bundle runs the bundle's commit, in check mode only: the
    * request as `prepareLaunch` takes it, or a refusal for the reply.
    */
+  /**
+   * AFS-401 (ADR-0042 §6): who may not change the flow launches within its launch form. Undefined
+   * when the form is off or the person may change the flow. AFS-429: a check of the launch is held
+   * as the launch is, so what it calls ready is what may run.
+   */
+  const formHold = async (request: FastifyRequest, config: LaunchConfig, asked: LaunchRequest) => {
+    const action = await getAction(deps.db, config.id);
+    if (!action?.enabled) return undefined;
+    const project = await getProject(deps.db, config.project);
+    const access = await accessOf(deps.db, request);
+    const full =
+      !!project &&
+      (access?.admin === true ||
+        atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
+    if (full) return undefined;
+    const at = await prepareLaunch(deps, config, { ...asked, inputs: {} }, false);
+    if (!at.form) return undefined;
+    return {
+      action,
+      form: at.form,
+      held: await heldToForm(deps, config, action, at.form, asked.inputs),
+    };
+  };
+
+  /**
+   * AFS-429: the inventory the held inputs were checked against is not the one the launch runs
+   * with (a read or a new version came in between): check them again against that one.
+   */
+  const heldAgain = async (
+    config: LaunchConfig,
+    hold: Awaited<ReturnType<typeof formHold>>,
+    form: LaunchForm,
+    inputs: LaunchRequest['inputs'],
+  ) => {
+    const was = hold?.form.workspaceInventory;
+    const now = form.workspaceInventory;
+    if (!hold || (was?.id === now?.id && was?.version === now?.version && was?.read === now?.read))
+      return undefined;
+    const again = await heldToForm(deps, config, hold.action, form, inputs);
+    return 'refused' in again ? again.refused : undefined;
+  };
+
   const devRequest = async (
     projectId: string,
     given: LaunchRequest,
@@ -691,6 +739,13 @@ export function registerLaunch(
         const { status, ...refusal } = asked;
         return reply.code(status).send(refusal);
       }
+      // AFS-429: who launches within the launch form is checked within it here too.
+      const hold = await formHold(request, config, asked);
+      if (hold) {
+        const { held } = hold;
+        if ('refused' in held) return reply.code(held.refused.status).send(held.refused.body);
+        asked.inputs = held.inputs;
+      }
       const prepared = await prepareLaunch(deps, config, asked);
       if (!prepared.ok)
         return reply.code(refusedStatus(prepared)).send({
@@ -699,6 +754,8 @@ export function registerLaunch(
           problems: prepared.problems,
           ...(prepared.form ? { form: prepared.form } : {}),
         });
+      const moved = await heldAgain(config, hold, prepared.form, asked.inputs);
+      if (moved) return reply.code(moved.status).send(moved.body);
       return {
         launch: {
           ...withoutSecrets(prepared.launch, prepared.form.fields),
@@ -907,25 +964,8 @@ export function registerLaunch(
         const { status, ...refusal } = asked;
         return reply.code(status).send(refusal);
       }
-      // AFS-401 (ADR-0042 §6): who may not change the flow launches within its launch form.
-      const launchForm = await getAction(deps.db, config.id);
-      if (launchForm?.enabled) {
-        const project = await getProject(deps.db, config.project);
-        const access = await accessOf(deps.db, request);
-        const full =
-          !!project &&
-          (access?.admin === true ||
-            atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
-        const at = full
-          ? undefined
-          : await prepareLaunch(deps, config, { ...asked, inputs: {} }, false);
-        if (at?.form) {
-          const held = await heldToForm(deps, config, launchForm, at.form, asked.inputs);
-          if ('refused' in held) return reply.code(held.refused.status).send(held.refused.body);
-          asked.inputs = held.inputs;
-        }
-      }
       // AFS-426: a fresh answer of its dynamic inventory first, when asked: the run takes it.
+      // AFS-429: before the form's checks, so they are of the answer the run takes.
       if (body.readInventory && config.inventoryId && !body.dev) {
         const inv = await deps.db
           .selectFrom('workspace_inventory')
@@ -944,6 +984,13 @@ export function registerLaunch(
             });
         }
       }
+      // AFS-401 (ADR-0042 §6): who may not change the flow launches within its launch form.
+      const hold = await formHold(request, config, asked);
+      if (hold) {
+        const { held } = hold;
+        if ('refused' in held) return reply.code(held.refused.status).send(held.refused.body);
+        asked.inputs = held.inputs;
+      }
       const prepared = await prepareLaunch(deps, config, asked);
       if (!prepared.ok)
         return reply.code(refusedStatus(prepared)).send({
@@ -952,6 +999,8 @@ export function registerLaunch(
           problems: prepared.problems,
           ...(prepared.form ? { form: prepared.form } : {}),
         });
+      const moved = await heldAgain(config, hold, prepared.form, asked.inputs);
+      if (moved) return reply.code(moved.status).send(moved.body);
       // AFS-324: a step's key is its step; a pause point on no step of the flow that runs is
       // refused, naming it (the run would never pause there).
       let stepped = step;

@@ -164,6 +164,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- The launch form of an operation that uses a workspace inventory offers and checks the hosts of that inventory. It offered the hosts of the repository's inventory file, and a host from there could pass the check. A host outside the inventory or the form's group is now refused before anything runs, also when the launch reads a dynamic inventory again first.
 - A **Run once** step that fails sends every host of the batch to its fail port; only the first host went there and the others went on.
 - When you edit a flow in the browser, a step's menu no longer offers **Open in Text Editor**, **Peek Code**, **Paste Here** or the partial runs, which did nothing there.
 - In a debug run, **Variables** and **Watch** open the items of a list: they answered "no such variable" for every list item.
