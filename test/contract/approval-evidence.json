@@ -1,0 +1,64 @@
+{
+  "about": "What an approval keeps when it starts waiting (run_gate.evidence_json, nullable). Masked once, when written; rights are checked again when shown.",
+  "version": 1,
+  "schema": {
+    "type": "object",
+    "required": ["version", "plan", "takenAt"],
+    "properties": {
+      "version": {
+        "const": 1
+      },
+      "check": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          }
+        }
+      },
+      "plan": {
+        "type": "string",
+        "description": "the expect fingerprint of the plan shown"
+      },
+      "facts": {
+        "type": "object"
+      },
+      "diff": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["fact", "change"],
+          "properties": {
+            "fact": {
+              "type": "string"
+            },
+            "change": {
+              "enum": ["added", "removed", "changed", "secret changed"]
+            }
+          }
+        }
+      },
+      "takenAt": {
+        "type": "string"
+      }
+    }
+  },
+  "decide": "a decision names the gate and the evidence plan it was shown; a different plan answers 409 with the current evidence",
+  "missing": {
+    "no-check": "no finished Check before the run",
+    "unreadable": "the facts could not be read",
+    "not-recorded": "an older decision: \"The evidence was not recorded\""
+  }
+}

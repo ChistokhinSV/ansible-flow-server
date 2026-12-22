@@ -1,0 +1,26 @@
+{
+  "about": "The facts of a run plan, compared in full before anything is shortened for show, and the expect fingerprint a caller passes to say \"run what I was shown\".",
+  "facts": [
+    "operation id and revision",
+    "commit",
+    "flow file and its format",
+    "mode (check or real)",
+    "targets as typed, in order",
+    "the devices they resolve to, in order, by inventory name",
+    "inventory id and version (or git path and commit, or dynamic source and read)",
+    "inputs, secret ones as changed or not",
+    "worker or worker target",
+    "approvals the run will ask, and those a check passes by itself",
+    "steps that run even in a check (check_mode: false)"
+  ],
+  "notSignificant": [
+    "the read number of an inventory when its devices are the same",
+    "display text",
+    "times"
+  ],
+  "expect": {
+    "fingerprint": "sha256 of the canonical JSON of the significant facts, keys sorted, as \"sha256:<hex>\"",
+    "onMismatch": "409 plan_changed with the current plan; nothing runs",
+    "required": "on /api/v2 automated real runs; optional elsewhere, and checked when given"
+  }
+}

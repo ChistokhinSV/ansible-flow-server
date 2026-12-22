@@ -1,0 +1,72 @@
+{
+  "about": "Per-device outcome codes of 2.0 and how /api/v1 says them in 1.3.1 terms. The outcome words people read (\"change reported\") are the pages' own; these codes are the API.",
+  "codes": [
+    "changed",
+    "not changed",
+    "went well",
+    "failed",
+    "unreachable",
+    "stopped",
+    "not reached"
+  ],
+  "fields": {
+    "end": "the end the host reached: key, title, label, failed",
+    "rolledBack": "true when a rollback ran for the host",
+    "recovery": ["verified", "failed", "not verified"],
+    "notApproved": ["rejected", "timed out"]
+  },
+  "putBack": [
+    {
+      "given": {
+        "rolledBack": true,
+        "recovery": "verified"
+      },
+      "v1": {
+        "putBack": true
+      }
+    },
+    {
+      "given": {
+        "rolledBack": true,
+        "recovery": "failed"
+      },
+      "v1": {
+        "putBack": false
+      }
+    },
+    {
+      "given": {
+        "rolledBack": true,
+        "recovery": "not verified"
+      },
+      "v1": {
+        "putBack": false
+      }
+    },
+    {
+      "given": {
+        "rolledBack": true
+      },
+      "v1": {
+        "putBack": false
+      }
+    },
+    {
+      "given": {},
+      "v1": {
+        "putBack": false
+      }
+    }
+  ],
+  "unrepresentable": [
+    {
+      "given": {
+        "outcome": "failed",
+        "end": {
+          "failed": false
+        }
+      },
+      "why": "a host that ended on a handled end: 1.3.1 had no handled failure"
+    }
+  ]
+}
