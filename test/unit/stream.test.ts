@@ -731,6 +731,47 @@ for (const [name, config] of databases) {
       }
     });
 
+    it('takes the rows another server holds around, never twice, and gives back the lost ones (AFS-433)', async () => {
+      await clear();
+      const sink = await createSink(db(), key, {
+        name: 'SIEM',
+        type: 'syslog',
+        syslog: { host: 'siem.example.net' },
+      });
+      for (let i = 0; i < 8; i++) await enqueueDeliveries(db(), 'run-end', `r-${i}`);
+      const kinds: ('audit' | 'run-start' | 'run-end')[] = ['run-end'];
+      const names = (rows: { ref: string }[]) => rows.map((r) => r.ref);
+      // One server has taken 5 rows and not committed yet; the other takes the 3 left at once
+      // (it waited for the first, then took nothing, before SKIP LOCKED on PostgreSQL).
+      let second: string[] = [];
+      const first = await db()
+        .transaction()
+        .execute(async (trx) => {
+          const held = await takeDue(trx, sink.id, kinds, 5);
+          if (database.kind === 'postgres') {
+            const other = takeDue(db(), sink.id, kinds, 5).then(names);
+            second = await Promise.race([
+              other,
+              new Promise<string[]>((_, no) =>
+                setTimeout(() => no(new Error('waited for the other server')), 3000),
+              ),
+            ]);
+          }
+          return names(held);
+        });
+      if (database.kind !== 'postgres') second = names(await takeDue(db(), sink.id, kinds, 5));
+      expect(first).toHaveLength(5);
+      expect(second).toHaveLength(3);
+      expect(new Set([...first, ...second]).size).toBe(8);
+      // Nothing is left to take now, and nothing is taken twice.
+      expect(await takeDue(db(), sink.id, kinds, 50)).toEqual([]);
+      // A server that took rows and went away (restart) loses none: they are due again later.
+      const later = new Date(Date.now() + 3 * 60_000);
+      const again = await takeDue(db(), sink.id, kinds, 50, later);
+      expect(names(again).sort()).toEqual([...first, ...second].sort());
+      expect(again.every((t) => t.attempts === 2)).toBe(true);
+    });
+
     it('drops the oldest over the bounds, counts them, and keeps the rest', async () => {
       await clear();
       const s = await createSink(db(), key, {
