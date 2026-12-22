@@ -50,6 +50,7 @@ const CONTROLLER = `${SITE}- name: Write the report
 
 let database: Database;
 let app: FastifyInstance;
+let queue: RunQueue;
 let omar: string;
 let dana: string;
 let project: { id: string };
@@ -81,7 +82,7 @@ beforeAll(async () => {
   const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
   const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
   const sync = new ProjectSync(database.db, git, log);
-  const queue = new RunQueue(database.db, database.kind, key, { maxRuns: 5, perProject: 5 });
+  queue = new RunQueue(database.db, database.kind, key, { maxRuns: 5, perProject: 5 });
   app = buildApp({
     log,
     database,
@@ -173,5 +174,59 @@ describe('a wrapped playbook is held to the picked devices (AFS-422)', () => {
     const runs = await check();
     expect(runs.statusCode, runs.body).toBe(200);
     expect(runs.json().launch.limitHosts).toEqual(['sw-edge-01', 'localhost']);
+  });
+
+  it('runs again on the chosen devices with localhost kept for its controller plays (AFS-432)', async () => {
+    const id = await operationOf('report.yml');
+    expect(
+      (await call('PATCH', `/api/v1/operations/${id}`, { controllerPlays: true })).statusCode,
+    ).toBe(200);
+    const launched = await call('POST', `/api/v1/operations/${id}/launch`, {
+      inputs: { devices: 'firewalls, sw-edge-01' },
+    });
+    expect(launched.statusCode, launched.body).toBe(201);
+    const run = launched.json() as { id: string };
+    // The page says the devices it runs on; localhost is there for the controller, not a device.
+    const page = await call('GET', `/api/v1/runs/${run.id}`);
+    expect(page.json().hostLimit).toEqual({ count: 3, hosts: ['fw-01', 'fw-02', 'sw-edge-01'] });
+    const job = await queue.claim('w');
+    expect(job?.run.id).toBe(run.id);
+    expect(job?.limitHosts).toEqual(['fw-01', 'fw-02', 'sw-edge-01', 'localhost']);
+    // It ended with sw-edge-01 never reached: three devices, none of them localhost.
+    await queue.finish(run.id, job?.token as string, 'failed', 'x', new Date(), {
+      id: run.id,
+      mode: 'real',
+      state: 'done',
+      rc: 2,
+      summary: {
+        hosts: ['fw-01', 'fw-02'],
+        nodes: {},
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        stoppedEarly: false,
+        changed: {},
+        timings: {},
+        problems: {},
+      },
+    });
+    const hosts = await call('GET', `/api/v1/runs/${run.id}/hosts`);
+    expect(hosts.statusCode, hosts.body).toBe(200);
+    expect(hosts.json().total).toBe(3);
+    expect(
+      hosts
+        .json()
+        .hosts.map((h: { name: string }) => h.name)
+        .sort(),
+    ).toEqual(['fw-01', 'fw-02', 'sw-edge-01']);
+    // Run again of one device: the limit file holds it and localhost, so the report play runs.
+    const again = await call('POST', `/api/v1/runs/${run.id}/relaunch`, { hosts: ['fw-02'] });
+    expect(again.statusCode, again.body).toBe(201);
+    expect(again.json().relaunchOf).toMatchObject({ hosts: 'chosen', count: 1 });
+    expect(again.json().hostLimit).toEqual({ count: 1, hosts: ['fw-02'] });
+    const next = await queue.claim('w');
+    expect(next?.run.id).toBe(again.json().id);
+    expect(next?.limitHosts).toEqual(['fw-02', 'localhost']);
+    await queue.finish(next?.run.id as string, next?.token as string, 'failed');
   });
 });

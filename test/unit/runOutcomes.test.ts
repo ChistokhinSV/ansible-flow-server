@@ -304,6 +304,83 @@ describe('one line per host (AFS-213)', () => {
     ]);
   });
 
+  it.each([1, 19, 20, 21])(
+    'counts every device of a limit of %i, never localhost, alike in API, CSV and counts (AFS-432)',
+    async (n) => {
+      const devices = Array.from(
+        { length: n },
+        (_, i) => `sw-edge-${String(i + 1).padStart(2, '0')}`,
+      );
+      // The last device was never reached; the others went to Done.
+      const reached = devices.slice(0, -1);
+      const run = await queue.enqueue(
+        {
+          operation: configId,
+          project: project.id,
+          commit: project.commit as string,
+          ref: 'main',
+          flow: { file: FILE, key: 'hello', name: 'Hello, Ansible', version: 1 },
+          mode: 'real',
+          inputs: { devices },
+          targets: devices,
+          credentials: [],
+          limitHosts: [...devices, 'localhost'],
+        },
+        { devices },
+        { id: userId, login: 'dana' },
+        'Hello',
+      );
+      let job = await queue.claim('w');
+      while (job && job.run.id !== run.id) {
+        await queue.finish(job.run.id, job.token, 'failed');
+        job = await queue.claim('w');
+      }
+      await queue.finish(run.id, job?.token as string, 'failed', 'x', new Date(), {
+        id: run.id,
+        mode: 'real',
+        state: 'done',
+        rc: 2,
+        summary: {
+          hosts: reached,
+          nodes: {
+            [PING]: { ok_hosts: reached },
+            [FACTS]: { ok_hosts: reached },
+            [HELLO]: { ok_hosts: reached },
+            [DONE]: { in: reached },
+          },
+          outcome: {},
+          failures: [],
+          unreachable: [],
+          stoppedEarly: false,
+          changed: {},
+          timings: {},
+          problems: {},
+        },
+      });
+      const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+        hosts: { name: string; outcome: string }[];
+        counts: { count: number }[];
+        total: number;
+      };
+      expect(body.total).toBe(n);
+      expect(body.hosts.map((h) => h.name).sort()).toEqual(devices);
+      expect(body.hosts.find((h) => h.name === devices.at(-1))?.outcome).toBe('not reached');
+      expect(body.counts.reduce((sum, c) => sum + c.count, 0)).toBe(n);
+      const rows = (await (await get(`/api/v1/runs/${run.id}/hosts.csv`)).text())
+        .trim()
+        .split('\n')
+        .slice(1);
+      expect(rows).toHaveLength(n);
+      expect(rows.some((r) => r.startsWith('localhost'))).toBe(false);
+      const page = (await (await get(`/api/v1/runs/${run.id}`)).json()) as {
+        hostLimit: { count: number };
+        counts: { count: number }[];
+      };
+      expect(page.hostLimit.count).toBe(n);
+      expect(page.counts.reduce((sum, c) => sum + c.count, 0)).toBe(n);
+    },
+  );
+
   it('lists the ends reached and exports one row per device, outputs masked (AFS-411)', async () => {
     const base = VIEW as { summary: Record<string, unknown> };
     const run = await ended({

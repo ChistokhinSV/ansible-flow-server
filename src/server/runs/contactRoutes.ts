@@ -40,7 +40,9 @@ export async function lostReportOf(
     | { summary?: SummaryOfPlaces }
     | undefined;
   const titles = titlesOf(await eventsOf(queue, run.id));
-  return hostPlaces(view?.summary, titles, run.hostLimit?.hosts ?? [], true);
+  // AFS-432: every device of the limit, not the 20 the pages show, and never the controller.
+  const limited = run.hostLimit ? await queue.limitDevicesOf(run.id) : [];
+  return hostPlaces(view?.summary, titles, limited, true);
 }
 
 export function registerContact(

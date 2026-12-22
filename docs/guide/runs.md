@@ -360,6 +360,8 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   same (warning first that steps on `localhost` / controller groups are
   skipped unless included, and `run_once`, failure percentages and rolling batches see only the
   limited hosts).
+  A flow that runs a playbook whose plays work on the controller keeps `localhost` in that limit
+  file, so those plays still run; `localhost` is never counted as one of the hosts.
 - **Debug this failure…** (`rw`, or operators when allowed): runs those problem hosts under the
   [debugger](debugging.md), pausing before the step where they failed. Defaults to **Check** mode,
   or choose **Real run** (which asks to confirm, names the hosts, and asks approvals again).

@@ -47,6 +47,7 @@ import { pointsOnSteps } from './pointSteps';
 import {
   ACTIVE,
   stepAsked as askedOf,
+  CONTROLLERS,
   type RelaunchOf,
   type RelaunchPlan,
   type Run,
@@ -540,6 +541,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     if (body.avoidWorker && lostWorker)
       relaunchOf = { ...relaunchOf, avoidWorker: { id: lostWorker.id, name: lostWorker.name } };
 
+    // AFS-432: the hosts chosen are devices; a wrapped playbook whose plays work on the
+    // controller needs localhost in the limit file too, as the launch worked it out at the
+    // commit that runs, or those plays would match nothing.
+    const limitFile = names && [
+      ...names,
+      ...(launch.limitHosts ?? []).filter((h) => CONTROLLERS.has(h) && !names?.includes(h)),
+    ];
+
     const plan: RelaunchPlan = {
       commit: launch.commit,
       ...(commit === 'same'
@@ -566,7 +575,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
           }
         : {}),
       step,
-      ...(names ? { limitHosts: names } : {}),
+      ...(limitFile ? { limitHosts: limitFile } : {}),
       relaunchOf,
     };
     return { plan, ...(names ? { names } : {}) };
