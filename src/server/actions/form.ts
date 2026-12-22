@@ -1,7 +1,12 @@
 // AFS-401 (ADR-0042 §5, §6): a configuration's launch form outside the card view: the names its
 // host lists offer, the checks a value given for it must pass, and a launch by someone who may
 // not change the flow held to it. One set of checks for the card, a link and the Launch tab.
+import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
+import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
 import { inputText, parseInput } from '@ansible-flow/core/run/launch';
+import type { Kysely } from 'kysely';
+import type { Schema } from '../db/schema';
+import { INVENTORY_FILE, inventoryTextAt } from '../inventories/store';
 import type { LaunchConfig } from '../launch/configs';
 import type { LaunchForm } from '../launch/prepare';
 import type { VarIndexes } from '../projects/vars';
@@ -17,18 +22,36 @@ import {
 import type { Action, ActionField, ActionHosts } from './types';
 
 interface FormDeps {
+  db?: Kysely<Schema>;
   vars?: VarIndexes;
 }
 
-/** The inventory's names at a commit; undefined when they cannot be read now. */
+/**
+ * The names of the inventory a launch of this form runs with; undefined when they cannot be read
+ * now. AFS-429: the operation's workspace inventory at the version (and, dynamic, the answer)
+ * the form was prepared with, else the repository's file at the form's commit. The one source
+ * for the host lists' names, their checks and a held launch, so what is offered is what runs.
+ */
 export async function inventoryOf(
   deps: FormDeps,
   config: LaunchConfig,
-  commit: string | undefined,
+  form: Pick<LaunchForm, 'commit' | 'inventory' | 'workspaceInventory'> | undefined,
 ): Promise<InventoryNames | undefined> {
-  if (!commit || !deps.vars) return undefined;
+  if (!form) return undefined;
   try {
-    return await deps.vars.index(config.project, commit, { inventory: config.inventory ?? '' });
+    const kept = form.workspaceInventory;
+    if (kept) {
+      if (!deps.db) return undefined;
+      const text = await inventoryTextAt(deps.db, kept.id, kept.version, kept.read);
+      if (text === undefined) return undefined;
+      return await buildVarIndex(memoryFs({ [INVENTORY_FILE]: text }), {
+        inventory: INVENTORY_FILE,
+      });
+    }
+    if (!deps.vars) return undefined;
+    return await deps.vars.index(config.project, form.commit, {
+      inventory: form.inventory ?? config.inventory ?? '',
+    });
   } catch {
     return undefined;
   }
@@ -78,48 +101,40 @@ export async function hostsAnswer(
   narrowOnly: boolean,
 ): Promise<ActionHosts> {
   const answer: ActionHosts = { hosts: [], groups: [] };
-  if (!form || !deps.vars)
+  const index = await inventoryOf(deps, config, form);
+  if (!form || !index)
     return { ...answer, why: 'The inventory cannot be read now: type the names' };
-  try {
-    const index = await deps.vars.index(config.project, form.commit, {
-      inventory: config.inventory ?? '',
-    });
-    const groups = Object.keys(index.groups)
-      .filter((g) => g !== 'all' && g !== 'ungrouped')
-      .sort();
-    const asked = action?.asked ?? [];
-    // AFS-176: a host list narrowed to a group offers only that group's hosts.
-    const narrowed = [
-      ...new Set(asked.flatMap((a) => (a.group && !a.choices?.length ? [a.group] : []))),
-    ];
-    const picked = asked.filter((a) =>
-      form.fields.some((f) => f.name === a.name && f.type === 'host_list' && !a.choices?.length),
-    );
-    const allNarrowed = narrowOnly && picked.length > 0 && picked.every((a) => a.group);
-    const sizes = groupSizes(index.groups);
-    return {
-      hosts: allNarrowed ? [] : index.hosts,
-      groups: allNarrowed ? [] : groups,
-      sizes: allNarrowed ? Object.fromEntries(narrowed.map((g) => [g, sizes[g] ?? 0])) : sizes,
-      ...(narrowed.length
-        ? {
-            inGroup: Object.fromEntries(
-              narrowed.map((g) => [g, groupHosts(index.groups, g) ?? []]),
-            ),
-          }
-        : {}),
-      ...(index.dynamic ? { dynamic: true } : {}),
-      ...(!index.hosts.length && !groups.length
-        ? {
-            why: index.dynamic
-              ? 'The inventory finds its hosts when it runs: type the names'
-              : 'The inventory names no hosts',
-          }
-        : {}),
-    };
-  } catch {
-    return { ...answer, why: 'The inventory cannot be read now: type the names' };
-  }
+  const groups = Object.keys(index.groups)
+    .filter((g) => g !== 'all' && g !== 'ungrouped')
+    .sort();
+  const asked = action?.asked ?? [];
+  // AFS-176: a host list narrowed to a group offers only that group's hosts.
+  const narrowed = [
+    ...new Set(asked.flatMap((a) => (a.group && !a.choices?.length ? [a.group] : []))),
+  ];
+  const picked = asked.filter((a) =>
+    form.fields.some((f) => f.name === a.name && f.type === 'host_list' && !a.choices?.length),
+  );
+  const allNarrowed = narrowOnly && picked.length > 0 && picked.every((a) => a.group);
+  const sizes = groupSizes(index.groups);
+  return {
+    hosts: allNarrowed ? [] : [...index.hosts],
+    groups: allNarrowed ? [] : groups,
+    sizes: allNarrowed ? Object.fromEntries(narrowed.map((g) => [g, sizes[g] ?? 0])) : sizes,
+    ...(narrowed.length
+      ? {
+          inGroup: Object.fromEntries(narrowed.map((g) => [g, groupHosts(index.groups, g) ?? []])),
+        }
+      : {}),
+    ...(index.dynamic ? { dynamic: true } : {}),
+    ...(!index.hosts.length && !groups.length
+      ? {
+          why: index.dynamic
+            ? 'The inventory finds its hosts when it runs: type the names'
+            : 'The inventory names no hosts',
+        }
+      : {}),
+  };
 }
 
 export type Held =
@@ -188,7 +203,7 @@ export async function heldToForm(
       },
     };
   if (fields.some((f) => f.type === 'host_list')) {
-    const inventory = await inventoryOf(deps, config, form.commit);
+    const inventory = await inventoryOf(deps, config, form);
     if (!inventory && fields.some((f) => f.group || f.max))
       return {
         refused: {

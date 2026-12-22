@@ -32,6 +32,7 @@ import { preferencesOf } from '../auth/preferences';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
 import {
+  type LaunchForm,
   type PrepareDeps,
   prepareLaunch,
   refusedError,
@@ -470,15 +471,15 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       ...(action.runOnOpen ? { runOnOpen: true } : {}),
       ...(action.reply ? { replies: action.reply.system } : {}),
     };
-    return { form, fields, commit: launchForm?.commit };
+    return { form, fields, launchForm };
   };
 
   /**
    * AFS-207: the inventory a host list's value is checked against, read at a commit (AFS-176:
    * a group narrows to its hosts). Undefined when it cannot be read.
    */
-  const inventoryOf = (config: LaunchConfig, commit: string | undefined) =>
-    formInventory(deps, config, commit);
+  const inventoryOf = (config: LaunchConfig, form: LaunchForm | undefined) =>
+    formInventory(deps, config, form);
 
   /** AFS-207: how many hosts each host list's value names, when the inventory says. */
   const countsOf = (
@@ -509,7 +510,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     async (request, reply) => {
       const got = await runnable(request, reply, request.params.id);
       if (!got) return reply;
-      const { form, fields, commit } = await formFor(got);
+      const { form, fields, launchForm } = await formFor(got);
       const given: Record<string, string> = {};
       let refused: string | undefined;
       let replyText: string | undefined;
@@ -531,7 +532,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         fields.map((f) => [f.name, (given[f.name] ?? f.text).trim()]),
       );
       const inventory = fields.some((f) => f.type === 'host_list')
-        ? await inventoryOf(got.config, commit)
+        ? await inventoryOf(got.config, launchForm)
         : undefined;
       const problems = refused ? [] : problemsOf(fields, values, inventory);
       const counts = countsOf(fields, values, inventory);
@@ -769,7 +770,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         // AFS-176: a host list narrowed to a group takes only that group's hosts. AFS-207: and
         // only names of the inventory, as many hosts as the action takes.
         if (fields.some((f) => f.type === 'host_list')) {
-          const inventory = await inventoryOf(config, at.form.commit);
+          const inventory = await inventoryOf(config, at.form);
           if (!inventory && fields.some((f) => f.group || f.max))
             return reply.code(422).send({
               error: 'not_ready',
@@ -1155,7 +1156,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       );
       const chosen = settings.asked.filter((a) => a.choices?.length && hostLists.has(a.name));
       if (chosen.length) {
-        const inventory = await inventoryOf(config, prepared.form.commit);
+        const inventory = await inventoryOf(config, prepared.form);
         if (inventory && !inventory.dynamic && !inventory.cut)
           for (const a of chosen) {
             const unknown = hostsOf((a.choices ?? []).join(', '), inventory).unknown[0];
@@ -1168,7 +1169,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           }
       }
       if (groups.length) {
-        const inventory = await inventoryOf(config, prepared.form.commit);
+        const inventory = await inventoryOf(config, prepared.form);
         const missing = inventory && !inventory.dynamic && groups.find((g) => !inventory.groups[g]);
         if (missing)
           throw new ActionError(

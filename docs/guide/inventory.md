@@ -186,6 +186,13 @@ offices (workspace inventory, version 4)": saves after the launch do not change 
 takes the newest version. An inventory that an operation uses cannot be deleted: pick another for
 the operation first.
 
+The operation's launch form, published or not, offers the hosts and groups of that inventory, not
+those of a file in the repository. A host list narrowed to a group offers that group's hosts in
+the inventory. A host outside them is refused before anything runs: by the form, by a link, by
+**Check** of the launch and by the launch itself. When the inventory gets a new version or a new
+answer between the check and the launch, the launch checks the picked hosts again against the one
+it runs with.
+
 ### Credentials on groups and hosts
 
 A group or host of a workspace inventory can name the workspace credentials its hosts connect
