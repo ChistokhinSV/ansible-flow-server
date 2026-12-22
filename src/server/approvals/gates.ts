@@ -200,6 +200,13 @@ export interface RunSide {
   inputs: Record<string, unknown> | undefined;
   /** Its inputs as shown: secrets as ***. */
   shown: Record<string, unknown>;
+  /**
+   * AFS-430: the workspace inventory it ran with (AFS-424), and of a dynamic one the read
+   * (AFS-426); null or absent: a file of the repository.
+   */
+  workspace?: { id: string; name: string; version: number; read: number | null } | null;
+  /** AFS-430: hosts typed at launch for a check run (AFS-427); null or absent: none. */
+  typed?: string[] | null;
 }
 
 const LISTED = 6;
@@ -214,12 +221,28 @@ const stable = (v: unknown): string =>
       ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => p.localeCompare(q)))
       : x,
   ) ?? 'undefined';
-const selectionWords = (r: RunSide) =>
-  r.chosen
+const sorted = (names: readonly string[] | null | undefined) =>
+  names?.length ? [...new Set(names)].sort() : null;
+const selectionWords = (r: RunSide) => {
+  const asked = r.chosen
     ? `chosen hosts ${list(r.chosen)}`
     : r.limit
-      ? `limit "${r.limit}"`
-      : 'all hosts of the inventory';
+      ? `"${r.limit}"`
+      : 'none, all hosts of the inventory';
+  return r.typed?.length ? `${asked}; typed hosts ${list(r.typed)}` : asked;
+};
+/** "+sw-08 −sw-07": what `now` has that `then` had not, and the other way. */
+const plusMinus = (then: readonly string[], now: readonly string[]) => {
+  const before = new Set(then);
+  const after = new Set(now);
+  const added = now.filter((h) => !before.has(h)).sort();
+  const gone = then.filter((h) => !after.has(h)).sort();
+  return [
+    ...(added.length ? [`+${list(added)}`] : []),
+    // U+2212 MINUS SIGN: a hyphen would read as part of a host name.
+    ...(gone.length ? [`\u2212${list(gone)}`] : []),
+  ].join(' ');
+};
 
 /**
  * AFS-412: an earlier check run compared with this run, line by line. Inputs are compared from
@@ -255,40 +278,68 @@ export function compareRuns(check: RunSide, now: RunSide): Compared {
       : { is: 'same' };
   }
 
-  const was = selectionWords(check);
-  const is = selectionWords(now);
-  const selection: Comparison =
-    was === is ? { is: 'same', how: is } : { is: 'differs', how: `${was} then, ${is} now` };
+  // AFS-430: the full values are compared, never the shortened words: a 7th chosen host that
+  // differs is a difference even when the first six are the same.
+  const asked = (r: RunSide) => ({
+    chosen: sorted(r.chosen),
+    limit: r.chosen ? null : (r.limit ?? null),
+    typed: sorted(r.typed),
+  });
+  const was = asked(check);
+  const is = asked(now);
+  let selection: Comparison;
+  if (stable(was) === stable(is)) selection = { is: 'same', how: selectionWords(now) };
+  else {
+    const how: string[] = [];
+    if (was.chosen && is.chosen && was.limit === is.limit)
+      how.push(`chosen hosts ${plusMinus(was.chosen, is.chosen)}`);
+    else if (stable([was.chosen, was.limit]) !== stable([is.chosen, is.limit]))
+      how.push(
+        `${selectionWords({ ...check, typed: null })} then, ${selectionWords({ ...now, typed: null })} now`,
+      );
+    if (stable(was.typed) !== stable(is.typed))
+      how.push(`typed hosts ${plusMinus(was.typed ?? [], is.typed ?? [])}`);
+    selection = { is: 'differs', how: how.join('; ') };
+  }
 
   let devices: Comparison;
   if (!check.hosts || !now.hosts) devices = { is: 'not verified' };
   else {
-    const before = new Set(check.hosts);
-    const after = new Set(now.hosts);
-    const added = now.hosts.filter((h) => !before.has(h)).sort();
-    const gone = check.hosts.filter((h) => !after.has(h)).sort();
-    devices =
-      added.length || gone.length
-        ? {
-            is: 'differs',
-            how: [
-              ...(added.length ? [`+${list(added)}`] : []),
-              // U+2212 MINUS SIGN: a hyphen would read as part of a host name.
-              ...(gone.length ? [`\u2212${list(gone)}`] : []),
-            ].join(' '),
-          }
-        : {
-            is: 'same',
-            how: `${now.hosts.length} ${now.hosts.length === 1 ? 'device' : 'devices'}`,
-          };
+    const how = plusMinus(check.hosts, now.hosts);
+    devices = how
+      ? { is: 'differs', how }
+      : {
+          is: 'same',
+          how: `${now.hosts.length} ${now.hosts.length === 1 ? 'device' : 'devices'}`,
+        };
   }
 
   // The same file is said as that: its content may have changed between the two runs.
   const file = (r: RunSide) => r.inventory ?? "the project's default inventory";
-  const inventory: Comparison =
-    file(check) === file(now)
-      ? { is: 'same', how: `same file: ${file(now)}` }
-      : { is: 'differs', how: `${file(check)} then, ${file(now)} now` };
+  const where = (r: RunSide) =>
+    r.workspace ? `${r.workspace.name} (workspace inventory)` : file(r);
+  const a = check.workspace;
+  const b = now.workspace;
+  let inventory: Comparison;
+  if (a && b && a.id === b.id) {
+    const read = (r: number | null) => (r === null ? '' : `, read ${r}`);
+    // AFS-430: a new read of a dynamic inventory is not by itself a difference: what it gave
+    // is compared under Devices.
+    inventory =
+      a.version !== b.version
+        ? { is: 'differs', how: `${b.name}: version ${a.version} then, version ${b.version} now` }
+        : a.read === b.read
+          ? { is: 'same', how: `same version: ${b.name}, version ${b.version}${read(b.read)}` }
+          : {
+              is: 'same',
+              how: `same version: ${b.name}, version ${b.version}; read ${a.read ?? 'none'} then, read ${b.read ?? 'none'} now`,
+            };
+  } else if (a || b) inventory = { is: 'differs', how: `${where(check)} then, ${where(now)} now` };
+  else
+    inventory =
+      file(check) === file(now)
+        ? { is: 'same', how: `same file: ${file(now)}` }
+        : { is: 'differs', how: `${file(check)} then, ${file(now)} now` };
 
   return { commit, inputs, selection, devices, inventory };
 }
@@ -301,6 +352,11 @@ const COMPARED_COLUMNS = [
   'limit_hosts_json',
   'view_json',
   'inputs_shown_json',
+  'inventory_id',
+  'inventory_name',
+  'inventory_version',
+  'inventory_read',
+  'typed_hosts',
 ] as const;
 
 const parsed = <T>(json: string | null): T | undefined => {
@@ -318,6 +374,7 @@ async function comparedSide(
 ): Promise<RunSide> {
   const hosts = parsed<{ summary?: { hosts?: unknown } }>(row.view_json)?.summary?.hosts;
   const chosen = parsed<unknown>(row.limit_hosts_json);
+  const typed = parsed<{ hosts?: unknown }>(row.typed_hosts)?.hosts;
   return {
     commit: row.commit_id,
     inventory: row.inventory,
@@ -326,6 +383,16 @@ async function comparedSide(
     hosts: Array.isArray(hosts) ? hosts.map(String) : undefined,
     inputs: open ? await open(row.id).catch(() => undefined) : undefined,
     shown: parsed<Record<string, unknown>>(row.inputs_shown_json) ?? {},
+    workspace:
+      row.inventory_id && row.inventory_version !== null
+        ? {
+            id: row.inventory_id,
+            name: row.inventory_name ?? 'The workspace inventory',
+            version: row.inventory_version,
+            read: row.inventory_read,
+          }
+        : null,
+    typed: Array.isArray(typed) ? typed.map(String) : null,
   };
 }
 

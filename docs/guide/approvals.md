@@ -42,13 +42,19 @@ Before you decide, each gate shows what happens next:
   - **Commit**: the flow's commit.
   - **Inputs**: the values each run was launched with, compared on the server. A plain input that
     differs is named; a secret that differs reads "a protected input differs" and is never shown.
-  - **Selection**: the hosts as asked for: all hosts of the inventory, a limit, or the hosts chosen
-    for a run again on some hosts.
+  - **Limit filter**: the limit the run was launched with ("none, all hosts of the inventory"
+    without one), the hosts chosen for a run again on some hosts, and hosts typed at launch for
+    a check run. Every host is compared, also the ones a long list does not show: when two runs
+    picked other hosts, the line says which, as "chosen hosts +sw-edge-08 −sw-edge-07". The
+    flow's own host inputs are compared under **Inputs**.
   - **Devices**: the hosts each run actually had. A group of the same name with other members
-    reads "Selection: same" and "Devices: differ: +fw-02"; a host the check had and this run
+    reads "Limit filter: same" and "Devices: differ: +fw-02"; a host the check had and this run
     does not is shown as "−sw-edge-03".
-  - **Inventory**: "same file" means the same inventory file. Its content is not compared, and it
-    may have changed between the two runs.
+  - **Inventory**: for a workspace inventory, its name and version: "same version" when both runs
+    used the same version, and the two versions when they did not. A dynamic inventory read again
+    between the runs still reads "same version" and names both reads; what the reads gave is
+    compared under **Devices**. For a file of the repository, "same file" means the same file
+    name: its content is not compared, and it may have changed between the two runs.
 
   A line whose data one of the runs did not keep (an older run, a run that never got its hosts)
   reads **not verified**. With no such check run, it says "No earlier check of this operation".
