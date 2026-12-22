@@ -240,7 +240,8 @@ export function progressOf(p: ProgressInput): ActionProgress {
           : 'Waiting for approval.';
       case 'succeeded':
         return run.mode === 'check'
-          ? 'Done: the check went well. Nothing was changed.'
+          ? // AFS-439: a check reports what would change; steps set to run in a check ran for real.
+            'Done: the check went well. It reports what would change; it did not change the devices, except steps set to run even in a check.'
           : 'Done: it went well.';
       case 'cancelled':
         return sentence(

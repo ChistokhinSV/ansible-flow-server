@@ -145,13 +145,17 @@ describe('the progress of an action run in words (AFS-207)', () => {
       { from: { node: 'b', port: 'failed' }, to: { node: 'rb', port: 'in' } },
     ],
   };
-  const of = (state: string, nodes: Record<string, Record<string, string[]>>) =>
+  const of = (
+    state: string,
+    nodes: Record<string, Record<string, string[]>>,
+    mode: 'real' | 'check' = 'real',
+  ) =>
     progressOf({
       run: {
         id: 'r1',
         number: 1,
         state,
-        mode: 'real',
+        mode,
         inputs: {},
         createdAt: new Date().toISOString(),
         flow: { name: 'Edge', file: 'edge.flow.yaml' },
@@ -183,6 +187,15 @@ describe('the progress of an action run in words (AFS-207)', () => {
       ['Apply', 'not run'],
     ]);
     expect([p.done, p.total]).toEqual([0, 2]);
+  });
+  it('a check that went well never says nothing changed (AFS-439)', () => {
+    const p = of('succeeded', { a: { ok: ['sw1'] }, b: { ok: ['sw1'] }, rb: {} }, 'check');
+    // Steps set to run even in a check (check_mode: false) ran for real.
+    expect(p.headline).not.toMatch(/nothing (was )?changed|changes nothing/i);
+    expect(p.headline).toMatch(/what would change/);
+    expect(of('succeeded', { a: { ok: ['sw1'] }, b: { ok: ['sw1'] }, rb: {} }).headline).toBe(
+      'Done: it went well.',
+    );
   });
   it('a rollback no host was sent to is not shown, nor counted', () => {
     const p = of('succeeded', { a: { ok: ['sw1'] }, b: { ok: ['sw1'] }, rb: { ok: [] } });

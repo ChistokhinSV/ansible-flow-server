@@ -94,8 +94,16 @@ export function outcomeText(line: HostOutcomeLine): string {
   }
   // AFS-362: the designer's words, as the run's header says them: "stopped before Hold the host",
   // not "stopped at" it.
-  return outcomeWords(withId(line));
+  return reportedWords(outcomeWords(withId(line)));
 }
+
+/**
+ * AFS-439: "changed" is what the flow's steps reported to Ansible (in a check, what they would
+ * change), not an effect checked on the device, and Ansible's PLAY RECAP counts the flow's own
+ * tasks too: said as reported. As the server says it (`reportedWords` there).
+ */
+export const reportedWords = (words: string) =>
+  words === 'changed' ? 'change reported' : words === 'not changed' ? 'no change reported' : words;
 
 const BAD = new Set(['failed', 'unreachable', 'stopped']);
 /** AFS-407: the order of the counts that are not an end, after the ends (the designer's). */

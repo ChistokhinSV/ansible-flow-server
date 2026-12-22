@@ -118,9 +118,11 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
 
 - **Check vs Real**:
   - **Check** runs Ansible's `--check` mode (tasks report what they would change; tasks marked
-    `check_mode: false` still execute, so a check run's host can read "changed") and passes
+    `check_mode: false` still execute, so a check run's host can read "change reported") and passes
     [approval gates](approvals.md) automatically. The pages say "shows what would change", never
-    "changes nothing".
+    "changes nothing": the operations list marks a check operation **Check · shows what would
+    change**, and a check that went well reads "It reports what would change; it did not change
+    the devices, except steps set to run even in a check".
   - **Real** applies changes on target hosts and pauses at approval gates for human sign-off.
 - **The fields**: an operation with a [form](actions.md) that is on shows what the form
   asks first, with the form's labels, help, choices and host picker (hosts and groups searched by
@@ -315,8 +317,8 @@ Each host of a run that ended gets one line:
 
 | Line                                                                       | What happened                                                                                                                                                                                          |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sw-edge-01: changed`                                                      | It went well, and a task changed it (in a check run: would change it)                                                                                                                                  |
-| `sw-edge-02: not changed`                                                  | It went well, and nothing changed                                                                                                                                                                      |
+| `sw-edge-01: change reported`                                              | It went well, and a task of its steps reported a change (in a check run: would change it)                                                                                                              |
+| `sw-edge-02: no change reported`                                           | It went well, and no task of its steps reported a change                                                                                                                                               |
 | `sw-edge-04: failed at Apply config, rollback ran · recovery not verified` | It failed at that step, then a rollback step of the flow ran for it; nothing checked the device afterwards                                                                                             |
 | `sw-edge-08: failed at Apply config, rollback ran · recovery verified`     | As above, and a step that verifies the recovery then went well for it (`recovery failed` when that step failed, or the rollback itself did)                                                            |
 | `sw-edge-05: failed at Apply config`                                       | It failed there, and no rollback ran for it                                                                                                                                                            |
@@ -325,6 +327,11 @@ Each host of a run that ended gets one line:
 | `fw-02: not reached`                                                       | The run never got to it (a host named for the run, which ended first)                                                                                                                                  |
 | `sw-edge-06: stopped before Validate`                                      | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
 
+- **Change reported** and **no change reported** are what the flow's steps told Ansible, not an
+  effect checked on the device. Ansible's PLAY RECAP counts more: its `changed=` also counts the
+  flow's own bookkeeping tasks (routing hosts between steps, recording where each ended), so a host
+  can read "no change reported" beside `changed=3`. The API's `outcome` keeps the values `changed`
+  and `not changed`.
 - **Rollback ran** is said when the flow marks a step as a rollback (`purpose: rollback`, or
   `handler: rollback` in older flows) and that step ran for the host, whatever end it reached
   after. A rollback step that went well says nothing about the device, so the line says what is

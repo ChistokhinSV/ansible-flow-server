@@ -205,6 +205,10 @@ describe('actions', () => {
     expect(screen.getByRole('link', { name: /Check the lab switch/ }).textContent).toMatch(
       /Lab · Not run yet/,
     );
+    // AFS-439: a check never promises that nothing changes (check_mode: false steps still run).
+    const check = screen.getByRole('link', { name: /Check the lab switch/ });
+    expect(check.textContent).toMatch(/Check · shows what would change/);
+    expect(check.textContent).not.toMatch(/changes nothing/);
     // An action-only person sees no workspace in /workspaces: the choices are the actions' own.
     const filter = screen.getByRole('combobox', { name: 'Workspace' }) as HTMLSelectElement;
     expect([...filter.options].map((o) => o.textContent)).toEqual([

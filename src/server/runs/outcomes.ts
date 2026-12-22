@@ -450,11 +450,26 @@ export function outcomePhrase(line: HostOutcomeLine): string {
   if (line.notApproved)
     return `${line.notApproved === 'rejected' ? 'not approved' : 'not decided in time'}${line.step ? ` at ${line.step.title}` : ''}`;
   // AFS-362: the designer's words, as the run's header says them ("stopped before Hold the host").
-  return outcomeText({
-    outcome: line.outcome,
-    ...(line.step ? { step: { id: '', ...line.step } } : {}),
-    ...(line.stoppedWhere ? { stoppedWhere: line.stoppedWhere } : {}),
-  });
+  return reportedWords(
+    outcomeText({
+      outcome: line.outcome,
+      ...(line.step ? { step: { id: '', ...line.step } } : {}),
+      ...(line.stoppedWhere ? { stoppedWhere: line.stoppedWhere } : {}),
+    }),
+  );
+}
+
+/**
+ * AFS-439: "changed" and "not changed" are what the flow's steps reported to Ansible (in a check,
+ * what they would change), not an effect checked on the device: said as reported, never as fact.
+ * The API's `outcome` keeps its values.
+ */
+export function reportedWords(words: string): string {
+  return words === 'changed'
+    ? 'change reported'
+    : words === 'not changed'
+      ? 'no change reported'
+      : words;
 }
 
 export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: RunQueue }): void {

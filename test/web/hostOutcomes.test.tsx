@@ -103,7 +103,11 @@ describe('host outcome lines', () => {
 
   it('words a line without the host, and finds the error line in coloured output', () => {
     expect(outcomeText(LINES[1] as HostOutcomeLine)).toBe('failed at Apply config');
-    expect(outcomeText(LINES[0] as HostOutcomeLine)).toBe('changed');
+    // AFS-439: what the steps reported, not an effect checked on the device.
+    expect(outcomeText(LINES[0] as HostOutcomeLine)).toBe('change reported');
+    expect(outcomeText({ name: 'fw-01', outcome: 'not changed', ok: true })).toBe(
+      'no change reported',
+    );
     // AFS-362: a stopped host in the run header's words, not "stopped at" a step it never ran.
     const stopped = (stoppedWhere: 'before' | 'after' | 'at') =>
       outcomeText({
