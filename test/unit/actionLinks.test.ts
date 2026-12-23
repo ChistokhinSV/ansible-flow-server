@@ -614,13 +614,15 @@ describe('links to actions on SQLite', () => {
     ).toEqual(['published-operation.link-create', 'published-operation.link-revoke']);
   });
 
-  it('an action that runs on open says so in its form', async () => {
+  it('AFS-437: a link never runs on opening, whatever an older page set', async () => {
     await call('wanda', 'PUT', `/api/v1/operations/${lb}/publication`, {
       ...SETTINGS,
       runOnOpen: true,
     });
     const form = await call('mia', 'GET', `/api/v1/operations/published/${lb}`);
-    expect(form.body.runOnOpen).toBe(true);
+    expect(form.body.runOnOpen).toBeUndefined();
+    const kept = await call('wanda', 'GET', `/api/v1/operations/${lb}/publication`);
+    expect((kept.body.publication as { runOnOpen: boolean }).runOnOpen).toBe(false);
     const hosts = await call('mia', 'GET', `/api/v1/operations/published/${lb}/hosts`);
     expect(hosts.body.inGroup).toEqual({ edge: ['sw-edge-01', 'sw-edge-02'] });
   });

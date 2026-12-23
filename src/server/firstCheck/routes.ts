@@ -25,6 +25,7 @@
 import { SCRIPT_READ_LIMIT, scriptFields } from '@ansible-flow/core/flow/scriptFields';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Kysely } from 'kysely';
+import { scopeRefusal } from '../actions/scope';
 import { recordAudit } from '../audit/store';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
@@ -562,6 +563,9 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
       return {
         problem: `${prepared.problems[0]?.message ?? 'the launch is not ready'}. Open the operation ${config.name} to finish it`,
       };
+    // AFS-437: every path that starts a run holds it to a scope, this one too.
+    const outside = await scopeRefusal(deps, config, prepared);
+    if (outside) return { problem: outside.body.message };
     const shown = withoutSecrets(prepared.launch, prepared.form.fields).inputs;
     const run = await deps.queue.enqueue(prepared.launch, shown, me, config.name);
     await keepPlan(deps.db, run.id, planOf(prepared.launch, prepared.form));

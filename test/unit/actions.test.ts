@@ -921,7 +921,8 @@ for (const [name, config] of databases) {
           await call('wanda', 'PUT', `/api/v1/operations/${other}/publication`, {
             ...ONE,
             asked: [{ name: 'devices', label: 'Switch', group: 'edge', max: 1 }],
-            runOnOpen: true,
+            // AFS-437: a scope is a change the audit names.
+            scope: { allow: ['edge'], max: 1 },
           })
         ).status,
       ).toBe(200);
@@ -932,7 +933,7 @@ for (const [name, config] of databases) {
         .where('object_id', '=', other)
         .orderBy('at', 'desc')
         .executeTakeFirst();
-      expect(JSON.parse(set?.detail_json ?? '{}').changed).toEqual(['runOnOpen']);
+      expect(JSON.parse(set?.detail_json ?? '{}').changed).toEqual(['scope']);
       await call('wanda', 'DELETE', `/api/v1/operations/${other}/publication`);
     });
 

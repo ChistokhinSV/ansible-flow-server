@@ -17,7 +17,7 @@ import type {
   WorkspaceAction,
   WorkspaceActionGrant,
 } from './types';
-import { ACTION_SYSTEMS } from './types';
+import { ACTION_SYSTEMS, readScope, scopeOfText } from './types';
 
 type Db = Kysely<Schema>;
 
@@ -37,6 +37,7 @@ const FORM = [
   'launch_config.form_reply_json as reply_json',
   'launch_config.form_commit as pin',
   'launch_config.form_follow as follow',
+  'launch_config.form_scope as scope_json',
   'launch_config.form_owner_id as owner_id',
   'launch_config.form_owner_login as owner_login',
   'launch_config.form_updated_at as updated_at',
@@ -53,6 +54,7 @@ interface Row {
   reply_json: string | null;
   pin: string | null;
   follow: number;
+  scope_json: string | null;
   owner_id: string | null;
   owner_login: string | null;
   updated_at: string | null;
@@ -69,6 +71,7 @@ const NO_FORM = {
   form_reply_json: null,
   form_commit: null,
   form_follow: 0,
+  form_scope: null,
   form_owner_id: null,
   form_owner_login: null,
   form_created_at: null,
@@ -126,10 +129,12 @@ function actionOf(row: Row, names: Map<string, string>): Action {
     mode: (row.mode ?? 'check') as ActionMode,
     confirm: row.confirm === 1,
     enabled: row.enabled === 1,
-    runOnOpen: row.run_on_open === 1,
+    // AFS-437: retired: opening a link never starts a run, whatever was stored.
+    runOnOpen: false,
     reply: row.reply_json ? (JSON.parse(row.reply_json) as ActionReply) : null,
     ...(row.pin ? { commit: row.pin } : {}),
     follow: row.follow === 1,
+    scope: scopeOfText(row.scope_json) ?? null,
     ...(row.owner_login
       ? {
           owner: {
@@ -351,10 +356,18 @@ export function checkSettings(
     mode: input.mode,
     confirm: !!input.confirm,
     enabled: input.enabled !== false,
-    runOnOpen: !!input.runOnOpen,
+    runOnOpen: false,
     reply,
     ...(typeof input.follow === 'boolean' ? { follow: input.follow } : {}),
+    ...(input.scope !== undefined ? { scope: checkedScope(input.scope) } : {}),
   };
+}
+
+/** AFS-437: a scope as given, checked; refused at its field. */
+function checkedScope(given: unknown) {
+  const read = readScope(given);
+  if ('error' in read) throw invalid(read.error, read.field);
+  return read.scope;
 }
 
 /** Sets a configuration's action (makes it one, or changes it); who sets it is its owner. */
@@ -381,7 +394,10 @@ export async function setAction(
       form_mode: settings.mode,
       form_confirm: settings.confirm ? 1 : 0,
       form_enabled: settings.enabled ? 1 : 0,
-      form_run_on_open: settings.runOnOpen ? 1 : 0,
+      form_run_on_open: 0,
+      ...(settings.scope !== undefined
+        ? { form_scope: settings.scope ? JSON.stringify(settings.scope) : null }
+        : {}),
       form_reply_json: settings.reply ? JSON.stringify(settings.reply) : null,
       ...(pin ? { form_commit: pin.commit, form_follow: pin.follow ? 1 : 0 } : {}),
       form_owner_id: by.id,

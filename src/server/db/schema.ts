@@ -384,6 +384,8 @@ export interface LaunchConfigTable {
   form_commit: string | null;
   /** AFS-436: 1: it follows the branch by choice (null form_commit). */
   form_follow: Generated<Flag>;
+  /** AFS-437: the publication's hard scope, as JSON; null: none. */
+  form_scope: string | null;
   form_owner_id: string | null;
   form_owner_login: string | null;
   form_created_at: IsoTime | null;

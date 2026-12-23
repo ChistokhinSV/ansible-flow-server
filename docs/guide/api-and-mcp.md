@@ -71,7 +71,15 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   says what an update brings (the commits since, at most 50, and the files they change);
   `POST` the same with `{"to": "<latest>"}` runs that commit from then on (409 `latest_changed` when
   the branch moved since). `GET /api/v2/upgrade-report` (administrators) lists the publications and
-  schedules with real runs that follow a branch, each with the commit it runs now.
+  schedules with real runs that follow a branch, each with the commit it runs now, and in `unscoped`
+  the publications with no device scope.
+- **Device scope**: a publication's `scope` is `{"allow": ["edge", "fw-0?"], "max": 2}` (null: none;
+  left out of a `PUT`, it stays as it is). Every launch of the operation, its check, a published run,
+  **Run again** and a schedule answer 409 `outside_scope` with the `hosts` outside it when the
+  devices they resolve to on the run's inventory leave it, exceed `max`, are none, or cannot be
+  checked. Someone with `rw` on the workspace may send `"engineering": true` on
+  `POST /api/v2/operations/<id>/launch` (or `check`) to run outside it; the audit entry says
+  `engineering`. `runOnOpen` is retired: it reads `false`, and a value sent is ignored.
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.
 - **Live streams**: follow runs (`GET /api/v1/runs/<id>/events`), the progress of a published operation and collaborative
   drafts over Server-Sent Events (`text/event-stream`).

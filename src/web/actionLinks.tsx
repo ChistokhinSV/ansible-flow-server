@@ -42,41 +42,20 @@ export function ActionLinkPage({ id }: { id: string }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [change, setChange] = useState(false);
-  const started = useRef(false);
-
-  const run = async (onOpen: boolean) => {
+  const run = async () => {
     if (!l || busy) return;
     setBusy(true);
     setError(undefined);
     const from = { link: true as const, reply: l.reply };
     try {
-      if (onOpen) {
-        // AFS-207: the link's page gives its place in the history to the run it started, so
-        // Back does not open it again; opened again all the same (from the history, a second
-        // tab), the same values a moment ago open that run, not another.
-        try {
-          const done = await api.runAction(id, l.values, from);
-          navigate(`${progressAddress(done.id)}?started=link`, { replace: true });
-        } catch (e) {
-          const twin = e instanceof ApiError && e.code === 'duplicate' ? e.details.run : undefined;
-          if (!twin) throw e;
-          navigate(`${progressAddress(twin.id)}?started=twin`, { replace: true });
-        }
-      } else navigate(await startAction(id, l.values, from));
+      navigate(await startAction(id, l.values, from));
     } catch (e) {
       setError(messageOf(e));
     } finally {
       setBusy(false);
     }
   };
-  // An action set to run on open: the page starts it (once), never the GET that opened it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the link is read
-  useEffect(() => {
-    if (l?.ready && l.form.runOnOpen && !started.current) {
-      started.current = true;
-      void run(true);
-    }
-  }, [l]);
+  // AFS-437: opening a link never starts a run: the person presses Run.
 
   if (link.error) return <ActionRefused message={link.error} />;
   if (!l) return <Loading state={link} />;
@@ -154,11 +133,7 @@ export function ActionLinkPage({ id }: { id: string }) {
       {head}
       <section className="panel action-form confirm-link" aria-label="Run this operation">
         <p className="lead" role="status" aria-live="polite">
-          {f.runOnOpen
-            ? busy
-              ? 'Starting it now…'
-              : 'This operation runs as its link opens.'
-            : 'The link gives everything it needs. Check the values, then Run.'}
+          The link gives everything it needs. Check the values, then Run.
         </p>
         <dl className="facts">
           {f.fields.map((x) => (
@@ -189,7 +164,7 @@ export function ActionLinkPage({ id }: { id: string }) {
           </p>
         )}
         <div className="actions">
-          <button type="button" className="primary" disabled={busy} onClick={() => run(false)}>
+          <button type="button" className="primary" disabled={busy} onClick={() => run()}>
             {busy ? 'Starting…' : 'Run'}
           </button>
           {f.fields.length > 0 && (
@@ -374,9 +349,7 @@ export function ValueLink({ action }: { action: Action }) {
         : now.link?.problems.length
           ? 'A value is not right: the person would be asked to pick again.'
           : now.link?.ready
-            ? action.runOnOpen
-              ? 'It runs as the link opens: the page starts it and says so.'
-              : 'A confirm page with these values and Run.'
+            ? 'A confirm page with these values and Run.'
             : `The short form, asking only for ${(now.link?.missing.length
                 ? now.link.missing
                 : action.asked.filter((a) => !values[a.name]?.trim()).map((a) => a.name)
