@@ -1,6 +1,6 @@
 # ADR-0044: The 2.0 contract: /api/v2, a frozen /api/v1 facade, idempotent automation
 
-- Status: proposed (2026-12-22, AFS-434); fixtures in `test/contract/`, kept true to the code by
+- Status: accepted (2026-12-23, AFS-434); fixtures in `test/contract/`, kept true to the code by
   `test/unit/contract2.test.ts`
 - Builds on: ADR-0042 (one launch template: operations), ADR-0038 (Run again), ADR-0041 (workers)
 - Epic: AFS-428 (server), AFD-470 (designer). Comes before the designer and server work of 2.0.
@@ -46,8 +46,9 @@ including the worker protocol and administration, not clients.
   a route whose test cannot pass honestly moves to 410 instead.
 - The facade maps onto the same services as v2: the same run plan, scope and policy. A v1 call
   never reaches more devices than its v2 counterpart, and never skips a required approval.
-- Every answer carries `Deprecation`, and `Sunset` once the owner names a date. Use is counted per
-  route and caller, without bodies or secrets.
+- Every answer carries `Deprecation`. The facade is removed in 2.1 (owner, 2026-12-23); `Sunset`
+  carries that release's date once it is set. Use is counted per route and caller, without
+  bodies or secrets.
 - A write whose meaning changed answers 410 with the v2 route and how to move. It never runs and
   never redirects. An unknown filter value is refused, never widened to every run.
 - `putBack` is always present (1.3.1 made it required): true only when the host rolled back and
@@ -112,5 +113,6 @@ the contract the 2.0 work implements; each implementing ticket turns its part in
   proves. Release notes name them and the exceptions; there is no claim of full v1 support.
 - The server and designer RCs build against these files. A change to one is a contract change,
   reviewed as such, and the designer's side follows before a release moves the pin.
-- Not decided here: the Sunset date, and whether more v1 routes join the facade after real use
-  is counted.
+- The facade lives through 2.0.x only and goes in 2.1; idempotency keys are kept 24 hours (owner,
+  2026-12-23).
+- Not decided here: whether more v1 routes join the facade in 2.0.x after real use is counted.

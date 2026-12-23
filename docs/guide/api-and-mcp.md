@@ -34,7 +34,8 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   `published-operation`. The names from before 1.4 (`config`, `action`) are gone: a run list asked
   with `?config=` is refused (400) with the new name.
 - **Versions**: every route is served at `/api/v2` as well as `/api/v1`, with the same rights and
-  answers. New scripts should use `/api/v2`; `/api/v1` will later keep only a few routes of 1.3.
+  answers. New scripts should use `/api/v2`; `/api/v1` will later keep only a few routes of 1.3, and is
+  removed in 2.1.
   `GET /api/meta` says which versions the server speaks (`apis.v2`, `apis.v1`) and what each
   offers. A client written for v2 reads it first and stops before it changes anything when `v2`
   is missing. An address the server does not know under `/api` answers 404 in JSON.
