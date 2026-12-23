@@ -496,3 +496,71 @@ describe('Run again ▾ of real runs', () => {
     );
   });
 });
+
+// AFS-438: a server that says why each host is offered: Run again by reason, failures ticked.
+describe('Run again by reason', () => {
+  const at = (host: string) => ({ host, node: APPLY, title: 'Apply config' });
+  const reasoned: RelaunchOffer = {
+    ...offer,
+    reasons: [
+      { code: 'failed', hosts: [at('sw-01')], preselected: true },
+      { code: 'rolled-back', hosts: [at('sw-02'), at('sw-03')], preselected: false },
+      { code: 'not-approved', hosts: [{ host: 'sw-04' }], preselected: false },
+    ],
+  };
+  const open = async () => {
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    fireEvent.click(within(await openMenu()).getByRole('menuitem', { name: /by reason/ }));
+    return screen.getByRole('dialog', { name: 'Run again by reason' });
+  };
+
+  it('case 5: ticks only the failed host; rolled-back hosts need a tick of their own', async () => {
+    routes['GET /runs/r1/relaunch'] = () => ({ body: reasoned });
+    const dialog = await open();
+    expect(dialog.querySelector('[data-reason-preview]')?.textContent).toMatch(
+      /^Runs 1 host for real: sw-01 · commit 3f9c2a1d0b4e/,
+    );
+    expect((within(dialog).getByLabelText(/^Rolled back/) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(within(dialog).getByLabelText(/^Rolled back/));
+    expect(dialog.querySelector('[data-reason-preview]')?.textContent).toMatch(
+      /^Runs 3 hosts for real: sw-01, sw-02, sw-03/,
+    );
+    expect(dialog.querySelector('[data-reason-warning]')?.textContent).toContain(
+      'applies it again',
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Run for real' }));
+    await waitFor(() => expect(posted).toEqual([{ reasons: ['failed', 'rolled-back'] }]));
+  });
+
+  it('case 2: nothing to retry by itself: no tick, no run, no button beside the menu', async () => {
+    routes['GET /runs/r1/relaunch'] = () => ({
+      body: { ...reasoned, reasons: reasoned.reasons?.slice(1) },
+    });
+    const dialog = await open();
+    expect(
+      within(dialog)
+        .getAllByRole('checkbox')
+        .filter((c) => (c as HTMLInputElement).checked),
+    ).toEqual([]);
+    expect(
+      (within(dialog).getByRole('button', { name: 'Run for real' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(dialog.querySelector('[data-reason-preview]')?.textContent).toBe(
+      'Tick a reason: no host is picked.',
+    );
+    expect(document.querySelector('[data-run-failed-again]')).toBeNull();
+  });
+
+  it('says what a run again by reason was of', () => {
+    expect(
+      relaunchWords({
+        id: 'r1',
+        number: 41,
+        hosts: 'reasons',
+        count: 3,
+        reasons: ['failed', 'rolled-back'],
+      }),
+    ).toBe('Run again of #41 on 3 hosts: failed, rolled back');
+  });
+});

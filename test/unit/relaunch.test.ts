@@ -364,6 +364,36 @@ describe('run again', () => {
     );
   });
 
+  it('AFS-438: offers the hosts by reason, preselecting only failures, and runs the reasons named', async () => {
+    const run = await ended();
+    const offer = (await (
+      await fetch(`${url}/api/v1/runs/${run.id}/relaunch`, {
+        headers: { authorization: `Bearer ${tokens.omar}` },
+      })
+    ).json()) as { reasons: { code: string; hosts: { host: string }[]; preselected: boolean }[] };
+    expect(offer.reasons.map((r) => ({ ...r, hosts: r.hosts.map((h) => h.host) }))).toEqual([
+      { code: 'failed', hosts: ['fw-a'], preselected: true },
+      { code: 'unreachable', hosts: ['fw-b'], preselected: true },
+    ]);
+    const failed = await post(run.id, { reasons: ['failed'], mode: 'check' });
+    expect(failed.status).toBe(201);
+    const again = (await failed.json()) as { id: string };
+    expect(again).toMatchObject({
+      relaunchOf: { hosts: 'reasons', count: 1, reasons: ['failed'] },
+    });
+    expect((await jobOf(again.id))?.limitHosts).toEqual(['fw-a']);
+    const entry = (await listAudit(db(), { action: 'run.relaunch' })).entries.find(
+      (e) => (e.detail as { run?: string }).run === again.id,
+    );
+    expect(entry?.detail).toMatchObject({ hosts: 'reasons', reasons: ['failed'], names: ['fw-a'] });
+    // A reason the run has no host for is refused, never widened to all.
+    const none = await post(run.id, { reasons: ['rolled-back'] });
+    expect(none.status).toBe(422);
+    expect(((await none.json()) as { field: string }).field).toBe('reasons');
+    expect((await post(run.id, { reasons: ['failed'], hosts: 'not-ok' })).status).toBe(422);
+    expect((await post(run.id, { reasons: [] })).status).toBe(400);
+  });
+
   it('refuses an empty set, a run that reached no host, and a run still going', async () => {
     const run = await ended();
     const none = await post(run.id, { hosts: 'stopped' });

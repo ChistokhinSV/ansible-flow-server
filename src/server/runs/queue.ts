@@ -242,8 +242,18 @@ export const CONTROLLERS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1
 export interface RelaunchOf {
   id: string;
   number: number;
-  hosts: 'all' | 'not-ok' | 'failed' | 'unreachable' | 'stopped' | 'chosen' | 'not-finished';
+  hosts:
+    | 'all'
+    | 'not-ok'
+    | 'failed'
+    | 'unreachable'
+    | 'stopped'
+    | 'chosen'
+    | 'not-finished'
+    | 'reasons';
   count?: number;
+  /** AFS-438: the reasons the hosts were picked by (`hosts: 'reasons'`). */
+  reasons?: string[];
   /** AFS-332: a run again of a lost run on another worker: not on this one. */
   avoidWorker?: { id: string; name: string };
 }

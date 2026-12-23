@@ -81,7 +81,14 @@ import type { LibraryProject, LibrarySubflow } from '../server/projects/library'
 import type { Project, Push, Workspace } from '../server/projects/store';
 import type { LastRun } from '../server/runs/cursor';
 import type { DebugPause } from '../server/runs/debugStore';
-import type { HostAt, HostSets, RelaunchBody, RelaunchOffer } from '../server/runs/hostSets';
+import type {
+  HostAt,
+  HostReason,
+  HostSets,
+  ReasonCode,
+  RelaunchBody,
+  RelaunchOffer,
+} from '../server/runs/hostSets';
 import type { Run } from '../server/runs/queue';
 import type { ScenarioCheck, Verdict } from '../server/scenarios/checks';
 import type { Schedule, ScheduleInput } from '../server/schedules/types';
@@ -134,6 +141,7 @@ export type {
   Group,
   GroupGrant,
   HostAt,
+  HostReason,
   HostSets,
   Inbox,
   InboxItem,
@@ -152,6 +160,7 @@ export type {
   Project,
   Push,
   ReachedAction,
+  ReasonCode,
   RelaunchBody,
   RelaunchOffer,
   Run,
