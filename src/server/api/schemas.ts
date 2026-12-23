@@ -122,10 +122,12 @@ const HOST_OUTCOME = obj(
     recovery: of('verified', 'failed', 'not verified'),
     error: str,
     notApproved: of('rejected', 'timed out'),
+    // AFS-439: what is known of the effect on the device, apart from what Ansible reported.
+    effect: of('verified', 'none expected', 'unknown'),
     // AFS-438: one masked line: what the task reported, or the generic line to the output.
     reason: obj({ kind: of('reported', 'generic'), text: str }),
   },
-  'How one host of the run went: `outcome` is a stable code; `rolledBack`, `recovery` and `notApproved` are separate facts; `reason` is one masked line (never stderr)',
+  'How one host of the run went: `outcome` is a stable code (what its steps reported to Ansible); `effect` is what is known of the device (verified, none expected, unknown); `rolledBack`, `recovery` and `notApproved` are separate facts; `reason` is one masked line (never stderr)',
 );
 const INBOX_KINDS = [
   'approval',

@@ -31,6 +31,11 @@ export interface HostOutcomeLine {
   /** AFS-407: what is known of the device after its rollback. */
   recovery?: 'verified' | 'failed' | 'not verified';
   error?: string;
+  /**
+   * AFS-439: what is known of the device itself, apart from what its steps reported to Ansible.
+   * Servers before 2.0 do not say it.
+   */
+  effect?: 'verified' | 'none expected' | 'unknown';
   /** AFS-305: its approval let it go no further (rejected, or nobody decided in time). */
   notApproved?: 'rejected' | 'timed out';
   /** AFS-438: one masked line: what the task reported, or the generic line to the output. */
@@ -107,6 +112,21 @@ export function outcomeText(line: HostOutcomeLine): string {
 export const reportedWords = (words: string) =>
   words === 'changed' ? 'change reported' : words === 'not changed' ? 'no change reported' : words;
 
+/** AFS-439: the effect in words, as the server's `effectText` says it. */
+export const effectText = (effect: NonNullable<HostOutcomeLine['effect']>): string =>
+  effect === 'verified'
+    ? 'effect verified'
+    : effect === 'none expected'
+      ? 'no effect expected'
+      : 'effect unknown';
+
+const EFFECT_TITLE: Record<NonNullable<HostOutcomeLine['effect']>, string> = {
+  verified: 'A step that verifies the device went well for it',
+  'none expected': 'No step that ran for it could have changed the device',
+  unknown:
+    'A step whose effect the flow cannot show ran, a change went unchecked, or a step failed or was stopped',
+};
+
 const BAD = new Set(['failed', 'unreachable', 'stopped']);
 /** AFS-407: the order of the counts that are not an end, after the ends (the designer's). */
 const FIXED = ['rolled back', 'failed', 'unreachable', 'stopped', 'not reached', 'unknown'];
@@ -178,6 +198,13 @@ function OutcomeRow({
           <span className="muted" data-end={line.end.key}>
             {' '}
             · {line.end.label}
+          </span>
+        )}
+        {/* AFS-439: the device's effect, apart from what Ansible reported. */}
+        {line.effect && (
+          <span className="muted" data-effect={line.effect} title={EFFECT_TITLE[line.effect]}>
+            {' '}
+            · {effectText(line.effect)}
           </span>
         )}
       </span>

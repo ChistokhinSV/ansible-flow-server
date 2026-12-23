@@ -234,7 +234,7 @@ were shown. The MCP tool `run_status` says why a queued run waits
     - **Problems**, then **Where the devices ended**: one block per End the devices reached,
       with how many and that End's [summary](approvals.md#the-summary-a-flow-computes). No single
       End's text stands for the whole run.
-    - **Devices**: a table with the counts above it, a row per device: outcome, recovery, the
+    - **Devices**: a table with the counts above it, a row per device: outcome, effect, recovery, the
       step it stopped at, the first error, and one column per flow output. **Show** narrows it to
       one count (the rolled back, an End). **Export CSV** downloads the same rows, every device,
       with the run's secret values masked; it is there for everyone who may read the run.
@@ -336,6 +336,20 @@ Each host of a run that ended gets one line:
   flow's own bookkeeping tasks (routing hosts between steps, recording where each ended), so a host
   can read "no change reported" beside `changed=3`. The API's `outcome` keeps the values `changed`
   and `not changed`.
+- **The effect on the device** follows the line, apart from what Ansible reported:
+  - **effect verified**: a step that verifies the recovery went well for it after its rollback
+    (the only check a flow can mark today);
+  - **no effect expected**: no step that ran for it could have changed the device. In a check
+    run, a module or role step only reports what it would change; in a real run, it reported no
+    change. So a check run's host can read "change reported · no effect expected";
+  - **effect unknown**: anything else. A shell, command, raw, script or playbook step ran for it
+    (the flow cannot show what those do, so they never read "no effect expected", even when they
+    reported no change), a step that runs for real reported a change that nothing verified, a
+    step failed or the run was stopped inside one, a rollback ran without a verified recovery, or
+    the run was recorded before the server said what changed.
+
+  The API gives it as `effect` (`verified`, `none expected`, `unknown`); the CSV has it in its own
+  column.
 - **Rollback ran** is said when the flow marks a step as a rollback (`purpose: rollback`, or
   `handler: rollback` in older flows) and that step ran for the host, whatever end it reached
   after. A rollback step that went well says nothing about the device, so the line says what is

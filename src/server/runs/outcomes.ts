@@ -33,6 +33,7 @@ import { signedIn } from '../auth/guards';
 import { flowAt } from '../launch/configs';
 import type { Git } from '../projects/git';
 import { countsText, type OutcomeCount } from './counts';
+import { type Effect, effectsOf } from './effect';
 import { hide } from './executor';
 import {
   droppedUnreachable,
@@ -70,6 +71,11 @@ export interface HostOutcomeLine {
   recovery?: 'verified' | 'failed' | 'not verified';
   /** The first failed task's message, masked, at most 300 characters. */
   error?: string;
+  /**
+   * AFS-439: what is known of its effect on the device, apart from what its steps reported to
+   * Ansible (`outcome` changed or not changed): verified, none expected or unknown.
+   */
+  effect?: Effect;
   /** AFS-305: it failed because its approval let it go no further. */
   notApproved?: 'rejected' | 'timed out';
   /**
@@ -214,8 +220,9 @@ export async function runResults(
     ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
     secrets,
   });
+  const effect = effectsOf(doc, summary, run.mode);
   const lines = outcomes
-    .map(lineOf)
+    .map((o) => ({ ...lineOf(o), effect: effect(o) }))
     .map(notApproved)
     .map((line) => {
       const reason = reasonOf(line);
@@ -287,12 +294,13 @@ export function hostsCsv(results: RunResults): string {
   const names = [
     ...new Set(Object.values(results.outputs ?? {}).flatMap((values) => Object.keys(values))),
   ].sort();
-  const head = ['device', 'outcome', 'end', 'recovery', 'step', 'first error', ...names];
+  const head = ['device', 'outcome', 'effect', 'end', 'recovery', 'step', 'first error', ...names];
   const rows = results.lines.map((line) => {
     const values = results.outputs?.[line.name] ?? {};
     return [
       line.name,
       outcomePhrase(line),
+      line.effect ?? '',
       line.end?.label ?? '',
       line.recovery ? recoveryText(line) : '',
       line.step?.title ?? '',

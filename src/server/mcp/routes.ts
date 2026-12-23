@@ -224,7 +224,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_status',
     title: 'Run status',
     description:
-      'How a run stands: its state, why a queued run waits and where it may go (waits), the worker it ran on, whether that worker is out of contact or the run was lost with it and how far each host got then (contact), why it failed, its approvals, once it ended its hosts counted once each by where they ended (results: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped", by the end\'s result label) and how each host went (change reported or no change reported: what its steps told Ansible, not a checked effect on the device; failed at a step, unreachable, not reached, the end it reached, after a rollback whether its recovery was verified, failed or not verified, with the first error), hosts per step, and what it gave back (the flow\'s outputs, per host)',
+      'How a run stands: its state, why a queued run waits and where it may go (waits), the worker it ran on, whether that worker is out of contact or the run was lost with it and how far each host got then (contact), why it failed, its approvals, once it ended its hosts counted once each by where they ended (results: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped", by the end\'s result label) and how each host went (change reported or no change reported: what its steps told Ansible, not a checked effect on the device; effect: verified, none expected or unknown, what is known of the device itself: none expected only where no step that ran could have changed it, unknown where a shell, command, raw, script or playbook step ran or a real change went unchecked; failed at a step, unreachable, not reached, the end it reached, after a rollback whether its recovery was verified, failed or not verified, with the first error), hosts per step, and what it gave back (the flow\'s outputs, per host)',
     readOnly: true,
     inputSchema: object({ run: str('The run id') }, ['run']),
   },
@@ -850,6 +850,8 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                   // AFS-407: the end it reached and what a rollback left known of it.
                   ...(l.end ? { end: l.end.label } : {}),
                   ...(l.recovery ? { recovery: l.recovery } : {}),
+                  // AFS-439: what is known of the device, apart from what Ansible reported.
+                  ...(l.effect ? { effect: l.effect } : {}),
                   ...(l.notApproved ? { notApproved: l.notApproved } : {}),
                   ...(l.rolledBack ? { rolledBack: true } : {}),
                   // AFS-438: the reason line (masked, never stderr); the raw first error as 1.x.

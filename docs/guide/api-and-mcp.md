@@ -93,7 +93,10 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
 - **Host outcomes**: in `GET /api/v2/runs/<id>/hosts` a host's `outcome` is one of the stable codes
   `changed`, `not changed`, `went well`, `failed`, `unreachable` (only when Ansible itself said so),
   `stopped` and `not reached`. A rollback (`rolledBack`), what is known after it (`recovery`) and a
-  missing approval (`notApproved`) are separate fields. `reason` is one masked line,
+  missing approval (`notApproved`) are separate fields. `effect` says what is known of the device
+  itself, apart from what its steps reported to Ansible: `verified`, `none expected` or `unknown`
+  (see [How each host went](runs.md#how-each-host-went)); MCP's `run_status` says it too, and
+  `/api/v1` leaves it out. `reason` is one masked line,
   `{"kind": "reported", "text": ...}` from the failing task, or `{"kind": "generic", "text": "The
   step failed; see its output"}` where Ansible gave no cause. stderr is never in it, nor in the CSV
   or MCP's `run_status`, which says the same `reason`.

@@ -5,7 +5,13 @@
 import { recoveryText } from '@ansible-flow/core/run/outcome';
 import { type ReactNode, useState } from 'react';
 import { api, call } from './api';
-import { countOf, type HostOutcomeLine, type OutcomeCount, outcomeText } from './hostOutcomes';
+import {
+  countOf,
+  effectText,
+  type HostOutcomeLine,
+  type OutcomeCount,
+  outcomeText,
+} from './hostOutcomes';
 import { SummaryText } from './summaryText';
 import { useLoad } from './ui';
 
@@ -173,7 +179,7 @@ const cellText = (v: unknown) => {
 };
 
 /**
- * The devices as a table: outcome, recovery, the step it stopped at, the first error, one column
+ * The devices as a table: outcome, effect (AFS-439), recovery, the step it stopped at, the first error, one column
  * per flow output; filtered by where they ended (the counts), exported as CSV.
  */
 export function DeviceTable({
@@ -242,6 +248,7 @@ export function DeviceTable({
             <tr>
               <th scope="col">Device</th>
               <th scope="col">Outcome</th>
+              <th scope="col">Effect</th>
               <th scope="col">Recovery</th>
               <th scope="col">Step</th>
               <th scope="col">First error</th>
@@ -267,6 +274,7 @@ export function DeviceTable({
                       <span className="muted"> · {line.end.label}</span>
                     )}
                   </td>
+                  <td data-effect={line.effect}>{line.effect ? effectText(line.effect) : ''}</td>
                   <td>{line.recovery ? recoveryText(line) : ''}</td>
                   <td>{line.step?.title ?? ''}</td>
                   <td>{line.error ? <q className="oc-error">{line.error}</q> : ''}</td>
