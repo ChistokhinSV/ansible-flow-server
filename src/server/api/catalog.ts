@@ -964,12 +964,20 @@ export const ROUTES: Record<string, RouteDoc> = {
     "The inventory's hosts and groups by name, for a host list the published operation asks",
     json(ANSWERS.publishedHosts),
   ),
+  'POST /api/v1/operations/published/:id/check': S(
+    'Published operations',
+    'may run the published operation',
+    C,
+  )(
+    'AFS-436: what a run with these values would run (the same body as `run`): `plan`, the facts it would run with, without the credentials, and `expect`, their fingerprint, to send with the run. Nothing runs',
+    json(ANSWERS.planCheck),
+  ),
   'POST /api/v1/operations/published/:id/run': S(
     'Published operations',
     'may run the published operation',
     C,
   )(
-    'Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only',
+    "`expect` (from `check` with the same body) runs only that plan: 409 `plan_changed` with the plan now when it moved; a real run by a person's token at /api/v2 must send it (428), a signed link need not. Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only",
     json(ANSWERS.publishedRunStarted, 201),
   ),
   'GET /api/v1/operations/published/runs/:id': S(
@@ -1290,12 +1298,20 @@ export const ROUTES: Record<string, RouteDoc> = {
     "Where a run is now, for its report's status: `stepAt` the step it runs ({at, of, title}, counted as the progress bar counts them), `devices` how many it has, `waiting` the approval it waits at (step, who may decide it by name, since, `deadline` until when, `timeout` the step its hosts go to when nobody decides by then, `gate` the approval's node id)",
     json(ANSWERS.runStatus),
   ),
+  'POST /api/v1/runs/:id/relaunch/check': S(
+    'Runs',
+    'administrators',
+    R,
+  )(
+    'AFS-436: what Run again with this body would run (the same body as Run again): `plan`, the facts it would run with and `again` (the run, and the hosts it is limited to, in order), and `expect`, their fingerprint, to send with it. Nothing runs',
+    json(ANSWERS.planCheck),
+  ),
   'POST /api/v1/runs/:id/relaunch': S(
     'Runs',
     'administrators',
     R,
   )(
-    "The run again, as a new run, through the launch's checks (its operation's credentials now; approvals are asked again). Body, every field optional: `hosts` all (default), not-ok, failed, unreachable, stopped, not-finished (a run lost with its worker: the hosts in progress or not reached when contact was lost), or names of its hosts (at most 5000; they go to a limit file); `includeHandled` adds hosts whose failure the flow handled; `mode` check or real; `step` {every, points, timeoutMinutes, debug, pauseOnFailure, failures} or null (a debug run needs rw on the flow, or operator where the workspace lets operators debug); `commit` same (default) or newest; `avoidWorker` true: not on the worker a lost run was lost with. 409 while the run goes; 422 for an empty set, a run that reached no host, a host not of the run, a pause point not in the flow",
+    "`expect` (from `relaunch/check` with the same body) runs only that plan: 409 `plan_changed` with the plan now when it moved; a real run by a token at /api/v2 must send it (428). The run again, as a new run, through the launch's checks (its operation's credentials now; approvals are asked again). Body, every field optional: `hosts` all (default), not-ok, failed, unreachable, stopped, not-finished (a run lost with its worker: the hosts in progress or not reached when contact was lost), or names of its hosts (at most 5000; they go to a limit file); `includeHandled` adds hosts whose failure the flow handled; `mode` check or real; `step` {every, points, timeoutMinutes, debug, pauseOnFailure, failures} or null (a debug run needs rw on the flow, or operator where the workspace lets operators debug); `commit` same (default) or newest; `avoidWorker` true: not on the worker a lost run was lost with. 409 while the run goes; 422 for an empty set, a run that reached no host, a host not of the run, a pause point not in the flow",
     one('Run', 201),
   ),
 
@@ -2366,6 +2382,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/projects/:id/script-fields': 'rw on the workspace',
   // AFS-240: another branch or commit than its configuration names, a dev run, and a debug run
   // need rw on the flow: checked by the handler.
+  'POST /api/v1/runs/:id/relaunch/check': 'operator',
   'POST /api/v1/runs/:id/relaunch': 'operator',
   // An approver sees what they decide: approve counts as ro; deciding is checked by the handler
   // (the approve grant, the approval's approvers, self-approval).

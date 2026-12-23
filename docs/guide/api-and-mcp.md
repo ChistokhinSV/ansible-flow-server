@@ -58,6 +58,11 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   if any of those facts changed in between, the launch answers 409 `plan_changed` with the plan as
   it is now, and nothing runs. A secret input shows only as `given` or `stored`. A real run started
   with a token at `/api/v2` must send `expect` (else 428 `plan_expected`); the run keeps its plan.
+  **Run again** works the same with `POST /api/v2/runs/<id>/relaunch/check` (its plan also names the
+  run and the hosts it is limited to), and a published operation with
+  `POST /api/v2/operations/published/<id>/check` (its runner sees the plan without the credentials;
+  a signed link runs what its publication allows and need not send `expect`). Scheduled runs keep
+  their plan too.
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.
 - **Live streams**: follow runs (`GET /api/v1/runs/<id>/events`), the progress of a published operation and collaborative
   drafts over Server-Sent Events (`text/event-stream`).

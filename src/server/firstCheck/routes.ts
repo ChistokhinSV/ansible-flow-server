@@ -32,6 +32,7 @@ import { playbooksIn, StartFromError } from '../drafts/startFrom';
 import { summarizeFlow } from '../flows';
 import { usedInventories } from '../inventory/found';
 import { type LaunchConfig, LaunchConfigs, LaunchError } from '../launch/configs';
+import { keepPlan, planOf } from '../launch/plan';
 import { prepareLaunch, withoutSecrets } from '../launch/prepare';
 import { FilesRefused } from '../projects/files';
 import { type Git, GitError } from '../projects/git';
@@ -563,6 +564,7 @@ export function registerFirstCheck(app: FastifyInstance, deps: FirstCheckDeps): 
       };
     const shown = withoutSecrets(prepared.launch, prepared.form.fields).inputs;
     const run = await deps.queue.enqueue(prepared.launch, shown, me, config.name);
+    await keepPlan(deps.db, run.id, planOf(prepared.launch, prepared.form));
     return { id: run.id, number: run.number };
   };
 }

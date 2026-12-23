@@ -13,9 +13,11 @@
 import { inputText } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
+import { versionOf } from '../api/versions';
 import { signedIn } from '../auth/guards';
 import { flowAt, LaunchConfigs } from '../launch/configs';
 import { getDevBundle } from '../launch/dev';
+import { fingerprintOf, keepPlan, planOf, planRefusal, type RunPlan } from '../launch/plan';
 import {
   type PrepareDeps,
   prepareLaunch,
@@ -73,6 +75,8 @@ export const RELAUNCH_BODY = {
     step: { anyOf: [STEP_SCHEMA, { type: 'null' }] },
     commit: { type: 'string', enum: ['same', 'newest'] },
     avoidWorker: { type: 'boolean' },
+    // AFS-436: the fingerprint of the plan the caller was shown: run only that.
+    expect: { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' },
   },
 };
 
@@ -297,7 +301,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     request: FastifyRequest,
     id: string,
     body: RelaunchBody,
-  ): Promise<{ plan: RelaunchPlan; names?: string[] } | Refusal | undefined> => {
+  ): Promise<{ plan: RelaunchPlan; runPlan: RunPlan; names?: string[] } | Refusal | undefined> => {
     const old = await queue.get(id);
     if (!old) return undefined;
     if (ACTIVE.includes(old.state))
@@ -578,8 +582,37 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       ...(limitFile ? { limitHosts: limitFile } : {}),
       relaunchOf,
     };
-    return { plan, ...(names ? { names } : {}) };
+    // AFS-436: the facts it runs with, the hosts it is limited to among them.
+    const runPlan: RunPlan = {
+      ...planOf(launch, prepared.form),
+      again: { run: old.id, ...(names ? { hosts: names } : {}) },
+    };
+    return { plan, runPlan, ...(names ? { names } : {}) };
   };
+
+  /**
+   * AFS-436: what Run again with this body would run, as a plan and its fingerprint, to send back
+   * with it. Nothing runs.
+   */
+  app.post<{ Params: { id: string }; Body: RelaunchBody | undefined }>(
+    '/api/v1/runs/:id/relaunch/check',
+    {
+      schema: { ...ID, body: RELAUNCH_BODY },
+      preValidation: async (request) => {
+        request.body ??= {};
+      },
+    },
+    async (request, reply: FastifyReply) => {
+      if (!signedIn(request, reply)) return reply;
+      const settled = await settle(request, request.params.id, request.body ?? {});
+      if (!settled) return reply.code(404).send(NONE);
+      if ('status' in settled) {
+        const { status, ...refusal } = settled;
+        return reply.code(status).send(refusal);
+      }
+      return { plan: settled.runPlan, expect: fingerprintOf(settled.runPlan) };
+    },
+  );
 
   app.post<{ Params: { id: string }; Body: RelaunchBody | undefined }>(
     '/api/v1/runs/:id/relaunch',
@@ -601,7 +634,15 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         const { status, ...refusal } = settled;
         return reply.code(status).send(refusal);
       }
-      const { plan, names } = settled;
+      const { plan, runPlan, names } = settled;
+      // AFS-436: run again only what the caller was shown.
+      const refused = planRefusal({
+        plan: runPlan,
+        expect: body.expect,
+        required: !!me.token && plan.mode === 'real' && versionOf(request.originalUrl) === 'v2',
+        checkAt: 'POST /api/v2/runs/<id>/relaunch/check',
+      });
+      if (refused) return reply.code(refused.status).send(refused.body);
       // The audit entry says which hosts (the set, how many, the first names) and how it runs.
       request.auditDetail = {
         hosts: plan.relaunchOf.hosts,
@@ -621,6 +662,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       };
       const run = await queue.relaunch(request.params.id, me, plan);
       if (!run) return reply.code(404).send(NONE);
+      await keepPlan(deps.db, run.id, runPlan);
       request.log.info(
         {
           by: me.login,
