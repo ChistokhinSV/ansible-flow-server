@@ -43,7 +43,7 @@ const MAX_TEXT = 40_000;
 
 const INSTRUCTIONS = `Tools of an Ansible Flow Server: the flows of its projects (read-only) and their runs.
 Flows are named <workspace>/<project>/<file> (flow_list); read one with flow_describe. Flows change in git, not here.
-A run is launched from an operation (operation_list): run_check says what a launch would run (commit, inputs, hosts) or what is in the way; run_launch queues it. Follow it with run_status and run_output; run_stop stops it.
+A run is launched from an operation (operation_list): run_check says what a launch would run (commit, inputs, hosts) or what is in the way; run_launch queues it. A real run needs run_check's expect: show the user its plan and get their go-ahead first. Follow it with run_status and run_output; run_stop stops it.
 run_relaunch runs a run again: the same commit, inputs and credentials, all its hosts or only those that did not go well (hosts: "not-ok"), in check mode if asked; its approvals are asked again. run_status says how each host went.
 A run launched with step: true pauses before each step until someone says Step, Continue or Stop on its page; run_step says it for an agent, and run_inspect reads a paused debug run's variables and evaluates expressions there, only with a token made to allow run control and when the user has told you to.
 A run of a flow with approvals waits at each until a person decides (approval_list). Approvals stay with people: approval_decide works only with a token made to allow it, and only for someone allowed to decide.
@@ -89,6 +89,15 @@ const LAUNCH = {
     description:
       'AFS-177: run step by step: the run pauses before each step until someone says Step, Continue or Stop (its page, or run_step)',
   },
+  expect: str(
+    "AFS-436: run_check's expect for the same arguments: the launch runs only the plan the user was shown, else it is refused with the plan now. A real run needs it",
+  ),
+};
+
+/** AFS-436: a real run asked of an agent without the plan the user was shown. */
+const NEEDS_EXPECT = {
+  text: 'A real run changes devices: show the user the plan first (run_check, or run_relaunch with check: true), get their go-ahead, and pass its expect',
+  isError: true,
 };
 
 export const SERVER_TOOLS: ServerTool[] = [
@@ -119,7 +128,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_check',
     title: 'Check a launch',
     description:
-      'What a launch would run (commit, inputs as the flow gets them, hosts) or everything in its way; nothing is run',
+      'What a launch would run (commit, inputs as the flow gets them, hosts) or everything in its way; nothing is run. `plan` is the facts it would run with and `expect` their fingerprint: show the plan to the user and pass expect to run_launch',
     readOnly: true,
     inputSchema: object(LAUNCH, ['operation']),
   },
@@ -127,7 +136,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_launch',
     title: 'Launch a run',
     description:
-      "Queues a run of an operation (operator on the flow). The run waits in the queue for a worker of the operation's targets (its main target, then its fallbacks and the server's last resort, each after its condition held for its wait); the answer says where it may go, and run_status why it waits. A launch no worker of any target could ever take is refused. A real run changes devices: say what will run and get the user's go-ahead first (run_check)",
+      "Queues a run of an operation (operator on the flow). The run waits in the queue for a worker of the operation's targets (its main target, then its fallbacks and the server's last resort, each after its condition held for its wait); the answer says where it may go, and run_status why it waits. A launch no worker of any target could ever take is refused. A real run changes devices: show the user run_check's plan, get their go-ahead, and pass its expect (a real run without it is refused)",
     readOnly: false,
     inputSchema: object(LAUNCH, ['operation']),
   },
@@ -135,7 +144,7 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_relaunch',
     title: 'Run a run again',
     description:
-      "Runs a run again as a new run (operator on the flow), through the launch's checks: the same commit (or the newest), inputs and credentials of its operation; approvals are asked again. hosts: all, or only the hosts that did not go well (not-ok: failed, unreachable, stopped), or a set, or names; a lost run: not-finished (the hosts that did not finish), with avoidWorker to keep it off the worker it was lost with. A real run changes devices: say what will run and get the user's go-ahead first",
+      "Runs a run again as a new run (operator on the flow), through the launch's checks: the same commit (or the newest), inputs and credentials of its operation; approvals are asked again. hosts: all, or only the hosts that did not go well (not-ok: failed, unreachable, stopped), or a set, or names; a lost run: not-finished (the hosts that did not finish), with avoidWorker to keep it off the worker it was lost with. A real run changes devices: call it with check: true first, show the user the plan, get their go-ahead, and pass its expect (a real run without it is refused)",
     readOnly: false,
     inputSchema: object(
       {
@@ -180,6 +189,14 @@ export const SERVER_TOOLS: ServerTool[] = [
           description:
             'Step by step, pausing only before these steps (node ids, as run_status shows them, or a step key when only one step has it)',
         },
+        check: {
+          type: 'boolean',
+          description:
+            'AFS-436: say what it would run (plan, and expect to pass back) without running it',
+        },
+        expect: str(
+          'AFS-436: the expect of check: true with the same arguments: it runs only that plan. A real run needs it',
+        ),
       },
       ['run'],
     ),
@@ -646,11 +663,23 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           launchBody(input),
         );
         if (r.status !== 200) return refused(r);
-        return json((r.json as { launch: unknown }).launch);
+        const checked = r.json as { launch: object; plan: unknown; expect: string };
+        return json({ ...checked.launch, plan: checked.plan, expect: checked.expect });
       },
       run_launch: async (input) => {
         const id = await configId(String(input.operation));
         if (!id) return { text: `No operation ${input.operation}`, isError: true };
+        // AFS-436: an agent runs for real only the plan the user was shown.
+        if (!input.expect) {
+          const c = await api(
+            authorization,
+            'POST',
+            `/api/v1/operations/${id}/check`,
+            launchBody(input),
+          );
+          if (c.status !== 200) return refused(c);
+          if ((c.json as { plan: { mode?: string } }).plan.mode === 'real') return NEEDS_EXPECT;
+        }
         const r = await api(
           authorization,
           'POST',
@@ -674,7 +703,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           ...(run.workerTargets?.length ? { where: targetsWords(run.workerTargets) } : {}),
         });
       },
-      run_relaunch: async ({ run, step, points, ...rest }) => {
+      run_relaunch: async ({ run, step, points, check, ...rest }) => {
         // AFS-251: step and points are turned into the API's own; a wrong type is refused here,
         // never dropped (the API checks the other arguments itself).
         if (step !== undefined && typeof step !== 'boolean')
@@ -694,12 +723,16 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               : step === false
                 ? { step: null }
                 : {};
-        const r = await api(
-          authorization,
-          'POST',
-          `/api/v1/runs/${encodeURIComponent(String(run))}/relaunch`,
-          { ...rest, ...stepBody },
-        );
+        const at = `/api/v1/runs/${encodeURIComponent(String(run))}/relaunch`;
+        // AFS-436: what it would run; and a real run only of the plan the user was shown.
+        if (check === true || !rest.expect) {
+          const { expect: _expect, ...asked } = rest;
+          const c = await api(authorization, 'POST', `${at}/check`, { ...asked, ...stepBody });
+          if (c.status !== 200) return refused(c);
+          if (check === true) return json(c.json);
+          if ((c.json as { plan: { mode?: string } }).plan.mode === 'real') return NEEDS_EXPECT;
+        }
+        const r = await api(authorization, 'POST', at, { ...rest, ...stepBody });
         if (r.status !== 201) return refused(r);
         const again = r.json as {
           id: string;

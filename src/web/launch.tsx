@@ -42,6 +42,7 @@ import { SameAsLine, useSameAs } from './firstCheck';
 import { launchHeld } from './heldDevices';
 import { Missing, MissingProject } from './help';
 import { noHostWhy } from './noHost';
+import { planChangedWords } from './planWords';
 import { Link, navigate, useUnsaved } from './router';
 import { ModeBadge, OlderRuns, RunList, RunWords, useRunPages } from './runs';
 import { LaunchScenarios, runCheck, scenariosAddress } from './scenarios';
@@ -1788,6 +1789,15 @@ export function LaunchConfigPage({
       setError(why);
       return;
     }
+    // AFS-436: the plan this person is shown (the devices, the commit, the inventory): the launch
+    // runs it or nothing. A check the server cannot answer now leaves it to the launch to say why.
+    const asked = {
+      ...request(),
+      ...(adding
+        ? { typedHosts: { hosts: unknown, ...(extraGroup ? { group: extraGroup } : {}) } }
+        : {}),
+    };
+    let shown = await api.checkLaunch(c.id, asked).catch(() => undefined);
     if (real) {
       const where = limitText.trim() ? ` limited to ${limitText.trim()}` : '';
       // AFS-208: and on how many hosts, when the inventory said.
@@ -1828,13 +1838,24 @@ export function LaunchConfigPage({
           : undefined;
       const points = mine?.points ?? [];
       const minutes = Number(stepWait);
+      // The first launch runs the plan asked about above; one after a devices question is checked
+      // again (it runs on the devices just confirmed).
+      let first = shown?.expect;
+      const planned = async (id: string, body: Parameters<typeof api.launch>[1]) => {
+        // A devices question is the launch's to ask; any other refusal the launch says itself.
+        if (!first)
+          shown = await api.checkLaunch(id, body).catch((e: unknown) => {
+            if (e instanceof ApiError && e.code === 'confirm_devices') throw e;
+            return undefined;
+          });
+        const expect = first ?? shown?.expect;
+        first = undefined;
+        return api.launch(id, { ...body, ...(expect ? { expect } : {}) });
+      };
       const run = await launchHeld(
         c.id,
         {
-          ...request(),
-          ...(adding
-            ? { typedHosts: { hosts: unknown, ...(extraGroup ? { group: extraGroup } : {}) } }
-            : {}),
+          ...asked,
           ...(stepped || debug
             ? {
                 step: {
@@ -1859,12 +1880,14 @@ export function LaunchConfigPage({
               }
             : {}),
         },
-        api.launch,
+        planned,
       );
       release();
       navigate(`/runs/${run.id}`);
     } catch (e) {
-      refused(e);
+      if (e instanceof ApiError && e.code === 'plan_changed')
+        setError(planChangedWords(shown?.plan, e.details.plan));
+      else refused(e);
       setBusy(undefined);
       // AFS-368 (R3E3-2): Launch was disabled while it asked: the focus goes back to it (as a
       // scenarios refusal leaves it), not to the page's body; the refusal is said above it.

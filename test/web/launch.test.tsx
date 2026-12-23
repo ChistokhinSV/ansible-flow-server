@@ -1992,3 +1992,48 @@ describe('AFS-401: the Launch tab uses the launch form', () => {
     expect(screen.queryByLabelText(/^Search the hosts and groups/)).toBeNull();
   });
 });
+
+// AFS-436: the launch runs the plan its check showed, or nothing.
+describe('a launch runs the plan it was shown', () => {
+  const EXPECT = `sha256:${'a'.repeat(64)}`;
+  const PLAN = { commit: 'c'.repeat(40), targets: ['fw-01'], inputs: { site: 'berlin' } };
+  const launchWith = async (launch: () => { status?: number; body?: unknown }) => {
+    routes = {
+      ...common(dana),
+      'POST /operations/c1/check': () => ({
+        body: { launch: {}, form, plan: PLAN, expect: EXPECT },
+      }),
+      'POST /operations/c1/launch': launch,
+      'GET /runs/r9': () => ({ status: 404, body: { error: 'not_found', message: 'gone' } }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/api_password/), {
+      target: { value: 's3cret-value' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^(Launch|Check)/ }));
+  };
+
+  it('sends the fingerprint of the plan its check answered', async () => {
+    await launchWith(() => ({ status: 201, body: { id: 'r9', number: 9, state: 'queued' } }));
+    await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));
+    const sent = asked.find((a) => a.key === 'POST /operations/c1/launch')?.body;
+    expect(sent).toMatchObject({ expect: EXPECT });
+  });
+
+  it('a plan that changed since: nothing ran, and it says what changed', async () => {
+    await launchWith(() => ({
+      status: 409,
+      body: {
+        error: 'plan_changed',
+        message: 'changed',
+        plan: { ...PLAN, targets: ['fw-01', 'sw-edge-01'] },
+        expect: `sha256:${'b'.repeat(64)}`,
+      },
+    }));
+    expect(
+      await screen.findByText(/Nothing ran: the devices changed since you confirmed/),
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe('/w/net/core/launch/c1');
+  });
+});

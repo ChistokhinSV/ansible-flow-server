@@ -62,7 +62,9 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   run and the hosts it is limited to), and a published operation with
   `POST /api/v2/operations/published/<id>/check` (its runner sees the plan without the credentials;
   a signed link runs what its publication allows and need not send `expect`). Scheduled runs keep
-  their plan too.
+  their plan too. Over MCP, `run_check` answers the `plan` and `expect` too, and `run_relaunch`
+  answers them with `check: true`; a real `run_launch` or `run_relaunch` needs that `expect`, so an
+  agent shows the person the plan before it changes devices.
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.
 - **Live streams**: follow runs (`GET /api/v1/runs/<id>/events`), the progress of a published operation and collaborative
   drafts over Server-Sent Events (`text/event-stream`).

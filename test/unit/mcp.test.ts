@@ -298,6 +298,44 @@ for (const [name, config] of databases) {
       expect(entry?.detail).toMatchObject({ mode: expect.stringMatching(/^(real|check)$/) });
     });
 
+    // AFS-436: an agent runs for real only the plan run_check showed.
+    it('a real launch needs the expect of run_check', async () => {
+      const omar = await agent(tokens.omar as string);
+      const asked = { operation: configId, mode: 'real' };
+      const bare = await call(omar, 'run_launch', asked);
+      expect(bare).toMatchObject({ isError: true });
+      expect(bare.text).toMatch(/show the user the plan first/);
+      const check = await json(omar, 'run_check', asked);
+      expect(check.plan).toMatchObject({ mode: 'real' });
+      expect(check.expect).toMatch(/^sha256:[0-9a-f]{64}$/);
+      // A plan other than the one shown runs nothing.
+      const other = await call(omar, 'run_launch', {
+        ...asked,
+        expect: `sha256:${'0'.repeat(64)}`,
+      });
+      expect(other).toMatchObject({ isError: true });
+      expect(other.text).toMatch(/409/);
+      const launched = await json(omar, 'run_launch', { ...asked, expect: check.expect });
+      expect(launched).toMatchObject({ state: 'queued' });
+      const kept = await db()
+        .selectFrom('run')
+        .select('plan_json')
+        .where('id', '=', launched.run)
+        .executeTakeFirstOrThrow();
+      expect(JSON.parse(String(kept.plan_json))).toMatchObject({ mode: 'real' });
+      // Run again (of an ended run): check: true says what it would run; for real, only with its
+      // expect.
+      await call(omar, 'run_stop', { run: launched.run });
+      const again = await json(omar, 'run_relaunch', { run: launched.run, check: true });
+      expect(again.plan).toMatchObject({ again: { run: launched.run } });
+      expect((await call(omar, 'run_relaunch', { run: launched.run })).text).toMatch(
+        /show the user the plan first/,
+      );
+      const second = await json(omar, 'run_relaunch', { run: launched.run, expect: again.expect });
+      expect(second).toMatchObject({ mode: 'real' });
+      await call(omar, 'run_stop', { run: second.run });
+    });
+
     it('approvals stay with people unless the token allows deciding them', async () => {
       // dana's run waits at its approval.
       const dana = await agent(tokens.dana as string);
