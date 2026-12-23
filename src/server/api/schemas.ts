@@ -436,7 +436,11 @@ export const SCHEMAS = {
       apis: obj(
         {
           v2: obj({ features: strings }, {}, 'What a v2 client may rely on'),
-          v1: obj({ features: strings }, {}, 'What a v1 client may rely on'),
+          v1: obj(
+            { features: strings },
+            { deprecated: bool, routes: strings },
+            'What a v1 client may rely on: its 1.3 facade, deprecated, with its routes',
+          ),
         },
         {},
         'The API versions served, newest first',
@@ -2047,8 +2051,11 @@ export const ANSWERS = {
       publications: listOf(values),
       schedules: listOf(values),
     },
-    { unscoped: listOf(values) },
-    'Publications and schedules with real runs that follow a branch, each with the commit it runs now (`runs`); `unscoped`: publications with no device scope, with their owners',
+    {
+      unscoped: listOf(values),
+      v1Use: listOf(obj({ route: str, caller: str, count: int, lastAt: time })),
+    },
+    'Publications and schedules with real runs that follow a branch, each with the commit it runs now (`runs`); `unscoped`: publications with no device scope, with their owners; `v1Use`: calls to /api/v1 by route and caller (a token by its name and owner), newest first',
   ),
   launchCheck: obj(
     {

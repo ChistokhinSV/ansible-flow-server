@@ -1525,7 +1525,54 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       title: r.title,
       ...(r.owner ? { owner: r.owner } : {}),
     }));
-    return { publications, schedules, unscoped };
+    // AFS-435: who still calls /api/v1, by route: a token by its name and owner, a person by
+    // login, a signed link by its hash. 2.1 removes v1.
+    await app.flushV1Use();
+    const use = await db
+      .selectFrom('api_v1_use')
+      .selectAll()
+      .orderBy('last_at', 'desc')
+      .limit(500)
+      .execute();
+    const ids = (prefix: string) =>
+      use.filter((u) => u.caller.startsWith(prefix)).map((u) => u.caller.slice(prefix.length));
+    const tokenIds = ids('token:');
+    const userIds = ids('user:');
+    const tokens = new Map(
+      (tokenIds.length
+        ? await db
+            .selectFrom('api_token')
+            .innerJoin('user_account', 'user_account.id', 'api_token.user_id')
+            .select(['api_token.id as id', 'api_token.name as name', 'user_account.login as login'])
+            .where('api_token.id', 'in', tokenIds)
+            .execute()
+        : []
+      ).map((t) => [t.id, `token ${t.name} of ${t.login}`]),
+    );
+    const people = new Map(
+      (userIds.length
+        ? await db
+            .selectFrom('user_account')
+            .select(['id', 'login'])
+            .where('id', 'in', userIds)
+            .execute()
+        : []
+      ).map((u) => [u.id, u.login]),
+    );
+    const callerName = (caller: string) => {
+      const [kind, id = ''] = caller.split(':');
+      if (kind === 'token') return tokens.get(id) ?? 'a deleted token';
+      if (kind === 'user') return people.get(id) ?? 'a deleted person';
+      if (kind === 'link') return 'a signed link';
+      return 'not signed in';
+    };
+    const v1Use = use.map((u) => ({
+      route: u.route,
+      caller: callerName(u.caller),
+      count: u.count,
+      lastAt: u.last_at,
+    }));
+    return { publications, schedules, unscoped, v1Use };
   });
 
   app.delete<WithId>(

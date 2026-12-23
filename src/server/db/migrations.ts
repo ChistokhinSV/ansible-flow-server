@@ -9,6 +9,20 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-435 (ADR-0044 §2): calls to /api/v1, counted by route and caller (a token, a person, a
+  // signed link by hash), so an administrator sees who still calls it before 2.1 removes it.
+  '0067_api_v1_use': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('api_v1_use')
+        .addColumn('route', 'text', (c) => c.notNull())
+        .addColumn('caller', 'text', (c) => c.notNull())
+        .addColumn('count', 'integer', (c) => c.notNull())
+        .addColumn('last_at', 'text', (c) => c.notNull())
+        .addPrimaryKeyConstraint('api_v1_use_pk', ['route', 'caller'])
+        .execute();
+    },
+  },
   // AFS-437: a publication's hard scope (JSON: allowed groups, hosts or patterns, and the most
   // devices); null: none. Checked on every path that starts a run of the operation.
   '0066_publication_scope': {

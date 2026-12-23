@@ -2,7 +2,7 @@
 // AFS-437: and the publications with no device scope.
 // They keep working; a publication's own Settings pins it ("Run only ..."), a schedule's its
 // commit.
-import { api, type Unscoped, type UpgradeItem } from './api';
+import { api, type Unscoped, type UpgradeItem, type V1Use } from './api';
 import { Link } from './router';
 import { Loading, PageHead, Scroll, useLoad } from './ui';
 
@@ -88,6 +88,42 @@ function UnscopedRows({ items }: { items: Unscoped[] }) {
   );
 }
 
+/** AFS-435: who still calls /api/v1, which 2.1 removes. */
+function V1Rows({ items }: { items: V1Use[] }) {
+  if (!items.length)
+    return (
+      <p className="muted" data-upgrade-none="v1">
+        Nothing has called /api/v1 since this server was upgraded.
+      </p>
+    );
+  return (
+    <Scroll>
+      <table data-upgrade="v1">
+        <thead>
+          <tr>
+            <th scope="col">Route</th>
+            <th scope="col">Caller</th>
+            <th scope="col">Calls</th>
+            <th scope="col">Last</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((i) => (
+            <tr key={`${i.route} ${i.caller}`}>
+              <td>
+                <code>{i.route}</code>
+              </td>
+              <td>{i.caller}</td>
+              <td>{i.count}</td>
+              <td>{new Date(i.lastAt).toLocaleString()}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Scroll>
+  );
+}
+
 export function UpgradeReportPage() {
   const report = useLoad(api.upgradeReport, []);
   return (
@@ -117,6 +153,16 @@ export function UpgradeReportPage() {
                 device scope in the operation's Settings.
               </p>
               <UnscopedRows items={report.data.unscoped} />
+            </section>
+          )}
+          {report.data.v1Use && (
+            <section className="panel" aria-labelledby="upgrade-v1">
+              <h2 id="upgrade-v1">Calls to /api/v1</h2>
+              <p className="hint">
+                Since 2.0, /api/v1 answers only what 1.3 clients need; 2.1 removes it. Move each
+                caller to /api/v2.
+              </p>
+              <V1Rows items={report.data.v1Use} />
             </section>
           )}
         </>

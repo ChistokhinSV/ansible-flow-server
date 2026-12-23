@@ -10,6 +10,7 @@ import { registerCatalog } from './api/catalog';
 import { registerIdempotency } from './api/idempotency';
 import { plainInvalid } from './api/invalid';
 import { movedReply, movedTo } from './api/moved';
+import { registerV1Gate } from './api/v1gate';
 import { type ApiMeta, apiMeta, routedUrl, versionOf } from './api/versions';
 import { registerApprovals } from './approvals/routes';
 import { registerAudit } from './audit/routes';
@@ -209,6 +210,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   // First: their hooks see every route. The catalog describes and scopes them, the audit log
   // records what they change.
+  // AFS-435: before the catalog, so a route gone from v1 says where it went, not a refusal.
+  registerV1Gate(app, { db: deps.database.db });
   registerCatalog(app, { db: deps.database.db });
   // After the catalog: a resent run start is answered only once its rights are checked again.
   registerIdempotency(app, { db: deps.database.db });
