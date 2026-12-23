@@ -2,7 +2,8 @@
 // web app, the designer and MCP speak /api/v2; at /api/v1 only these answer:
 //   - the protocols that carry their own version (workers, git push hooks, the identity
 //     provider's callback registered with it, the sign-in methods), and v1's own meta;
-//   - the facade: the routes ADR-0044 keeps for 1.3.1 clients (test/contract/v1-facade.json).
+//   - the facade: the routes ADR-0044 keeps for 1.3.1 clients, in their 1.3.1 shapes
+//     (api/v1facade.ts).
 // Every other v1 route answers 410 with its /api/v2 address: a 1.x client learns where to go
 // instead of reading a meaning that changed under it. Every v1 answer says it is deprecated, and
 // each call is counted by route and caller (never a body or a secret), so an administrator sees
@@ -12,6 +13,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { type Kysely, sql } from 'kysely';
 import type { Schema } from '../db/schema';
 import { viaMcp } from '../mcp/mark';
+import { facadeOf, markFacade } from './v1facade';
 import { versionOf } from './versions';
 
 /** Routes of the protocols with their own version, and v1's meta: never gone at v1. */
@@ -24,24 +26,9 @@ const PROTOCOL = [
   /^\/api\/v1\/auth\/oidc\/:key\/(start|callback)$/,
 ];
 
-/**
- * The facade routes that kept their address in 1.4 (ADR-0044 §2). The facade's moved routes
- * (launch-configs, actions) have no route at v1 and answer where they went.
- */
-export const FACADE_ROUTES = new Set([
-  'GET /api/v1/workspaces/:id/projects',
-  'GET /api/v1/runs',
-  'GET /api/v1/runs/:id',
-  'GET /api/v1/runs/:id/view',
-  'GET /api/v1/runs/:id/approvals',
-  'GET /api/v1/runs/:id/output',
-  'GET /api/v1/runs/:id/events',
-  'GET /api/v1/runs/:id/hosts',
-]);
-
-/** Whether a route (method and pattern) still answers at /api/v1. */
+/** Whether a route (method and pattern, as 1.3.1 named it) still answers at /api/v1. */
 export function servedAtV1(method: string, route: string): boolean {
-  return FACADE_ROUTES.has(`${method} ${route}`) || PROTOCOL.some((p) => p.test(route));
+  return PROTOCOL.some((p) => p.test(route)) || !!facadeOf(method, route.replace(/:\w+/g, 'x'));
 }
 
 /** What a 1.x client on a route that left v1 is told. */
@@ -102,7 +89,14 @@ export function registerV1Gate(app: FastifyInstance, deps: { db: Kysely<Schema> 
     const route = request.routeOptions.url;
     if (!route) return;
     reply.header('deprecation', 'true');
-    const key = `${request.method} ${route}`;
+    // A stream writes its own head: it carries the header too.
+    reply.raw.setHeader('deprecation', 'true');
+    const facade = facadeOf(request.method, request.originalUrl.split('?')[0] ?? '');
+    if (facade) markFacade(request, facade);
+    // Counted by the address 1.3.1 asked, not the route that answers it now.
+    const key = facade
+      ? `${facade.method} /api/v1${facade.key.slice(facade.method.length + 1)}`
+      : `${request.method} ${route}`;
     const caller = callerOf(request);
     const at = new Date().toISOString();
     const counted = counts.get(`${key}\0${caller}`);
@@ -110,7 +104,7 @@ export function registerV1Gate(app: FastifyInstance, deps: { db: Kysely<Schema> 
       counted.count += 1;
       counted.at = at;
     } else counts.set(`${key}\0${caller}`, { route: key, caller, count: 1, at });
-    if (servedAtV1(request.method, route)) return;
+    if (facade || PROTOCOL.some((p) => p.test(route))) return;
     return reply.code(410).send(goneReply(request.originalUrl.split('?')[0] ?? ''));
   });
 }
