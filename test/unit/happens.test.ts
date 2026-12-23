@@ -21,15 +21,15 @@ const flow = (...nodes: object[]) =>
 describe('AFS-410: what will happen', () => {
   it('names the steps that change devices even in a check', () => {
     const doc = flow(
-      step('show-version', { kind: 'module', name: 'cisco.ios.ios_command' }),
+      step('show-version', { kind: 'module', ref: 'cisco.ios.ios_command' }),
       step('backup', {
         kind: 'module',
-        name: 'cisco.ios.ios_config',
+        ref: 'cisco.ios.ios_config',
         keywords: { check_mode: false },
       }),
       step('verify', {
         kind: 'module',
-        name: 'cisco.ios.ios_command',
+        ref: 'cisco.ios.ios_command',
         keywords: { check_mode: true },
       }),
     );
@@ -41,7 +41,11 @@ describe('AFS-410: what will happen', () => {
 
   it('a wrapped playbook cannot be known, nor whether it reaches the devices', () => {
     const said = happensOf(flow(step('vendor-upgrade', { kind: 'playbook', path: 'upgrade.yml' })));
-    expect(said).toEqual({ contact: 'unknown', realInCheck: [], unknowable: ['vendor upgrade'] });
+    expect(said).toMatchObject({
+      contact: 'unknown',
+      realInCheck: [],
+      unknowable: ['vendor upgrade'],
+    });
   });
 
   it('steps on the server do not connect to any device', () => {
@@ -49,12 +53,12 @@ describe('AFS-410: what will happen', () => {
       flow(
         step('render', {
           kind: 'module',
-          name: 'ansible.builtin.template',
+          ref: 'ansible.builtin.template',
           keywords: { delegate_to: 'localhost' },
         }),
         step('notify', {
           kind: 'module',
-          name: 'ansible.builtin.uri',
+          ref: 'ansible.builtin.uri',
           keywords: { connection: 'local' },
         }),
         step('report', { kind: 'script', params: { run_on: 'controller' } }),
@@ -67,5 +71,36 @@ describe('AFS-410: what will happen', () => {
 
   it('a script on the targets connects to them', () => {
     expect(happensOf(flow(step('collect', { kind: 'script', params: {} }))).contact).toBe('yes');
+  });
+
+  // AFS-439: the designer's impact, so the form, the action pages, the API and MCP say what the
+  // editor says, and a check never says it changes nothing.
+  it("words a check and a real run in the designer's words", () => {
+    const said = happensOf(
+      flow(
+        step('set-ntp', { kind: 'module', ref: 'cisco.ios.ios_ntp_global' }),
+        step('save', {
+          kind: 'module',
+          ref: 'cisco.ios.ios_command',
+          keywords: { check_mode: false },
+        }),
+        step('tidy', { kind: 'module', ref: 'ansible.builtin.shell' }),
+      ),
+    );
+    expect(said.unknowable).toEqual(['tidy']);
+    expect(said.codes.check).toEqual(['may-change', 'runs-in-check', 'unknown']);
+    expect(said.lines.check).toEqual([
+      'It reports what would change',
+      'These steps change devices even in a check: save',
+      'It cannot be known from the flow whether tidy changes anything',
+    ]);
+    expect(said.lines.real[0]).toBe('It may change the devices');
+    expect(said.codes.real).not.toContain('runs-in-check');
+    for (const line of [...said.lines.check, ...said.lines.real])
+      expect(line).not.toMatch(/changes nothing/);
+  });
+
+  it('a flow bound to no code says so', () => {
+    expect(happensOf(flow(step('draft'))).lines.check[0]).toMatch(/No step is bound to code yet/);
   });
 });

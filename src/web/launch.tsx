@@ -945,8 +945,11 @@ function contactWords(happens: LaunchForm['happens']): string {
   return 'It is not known whether it connects to the devices: a playbook step names its own hosts';
 }
 
-/** AFS-410: what the run may change, in a check or for real. */
+/** AFS-410, AFS-439: what the run may change, in a check or for real, in the designer's words. */
 function changeLines(happens: LaunchForm['happens'], real: boolean): string[] {
+  const said = happens?.lines?.[real ? 'real' : 'check'];
+  // The approvals line says the check's approvals itself.
+  if (said?.length) return said.filter((l) => l !== CHECK_PASSES_APPROVALS);
   const lines = [real ? 'It may change the devices' : 'It reports what would change'];
   if (!real && happens?.realInCheck.length)
     lines.push(`These steps change devices even in a check: ${happens.realInCheck.join(', ')}`);
@@ -957,10 +960,12 @@ function changeLines(happens: LaunchForm['happens'], real: boolean): string[] {
   return lines;
 }
 
+const CHECK_PASSES_APPROVALS = 'No approval wait in a check: its approvals pass by themselves';
+
 /** AFS-410: who must approve, or that a check does not wait. */
 function approvalWords(approvals: NonNullable<LaunchForm['approvals']>, real: boolean): string {
   if (!approvals.length) return 'No approval in this flow';
-  if (!real) return 'No approval wait in a check: its approvals pass by themselves';
+  if (!real) return CHECK_PASSES_APPROVALS;
   return approvals
     .map(
       (a) =>

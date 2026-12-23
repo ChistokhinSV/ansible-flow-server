@@ -41,7 +41,13 @@ interface Contract {
   };
   exchanges: {
     name: string;
-    request: { method: string; path: string; token?: string; body?: unknown };
+    request: {
+      method: string;
+      path: string;
+      token?: string;
+      body?: unknown;
+      headers?: Record<string, string>;
+    };
     response: { status: number; body?: unknown };
     capture?: Record<string, string>;
   }[];
@@ -72,8 +78,8 @@ const databases: [string, Config['database'] | undefined][] = [
 
 describe('the contract', () => {
   it('is one this test reads, and meta says what it promises', () => {
-    // Version 2 (AFS-408): operations in place of operations, and `$includes`.
-    expect(contract.version).toBe(2);
+    // Version 3 (AFS-435): every route under /api/v2, /api/meta first, launch headers.
+    expect(contract.version).toBe(3);
     const meta = serverMeta();
     expect(meta.designer.formats).toContain(meta.designer.format);
     expect(meta.features).toEqual([...FEATURES]);
@@ -159,6 +165,7 @@ for (const [name, config] of databases) {
           headers: {
             ...(token ? { authorization: `Bearer ${token}` } : {}),
             ...(request.body !== undefined ? { 'content-type': 'application/json' } : {}),
+            ...request.headers,
           },
           ...(request.body !== undefined ? { payload: JSON.stringify(request.body) } : {}),
         });

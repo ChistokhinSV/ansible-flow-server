@@ -97,6 +97,7 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- What a run may change is said in the same words on the launch form, a published operation's form, the API's check, MCP's `run_check` and the editor. Shell, command and raw steps are named as steps whose changes cannot be known from the flow, like playbooks and scripts, and a flow with no step bound to code says so. The API's launch form also gives these lines and their codes for a check and a real run.
 - A failed host's line on the run page and in the devices CSV no longer says only "non-zero return code": where Ansible gave no cause it says "The step failed; see its output", with **Show in the output**. The task's error output is never quoted there or over MCP.
 - **Run failed hosts again** on a run's report takes only the hosts that failed or could not be reached. Rolled-back hosts, hosts an approval did not let on and stopped hosts are run again only when ticked in **Choose hosts by reason…**.
 - Opening a published operation's link never starts a run; a complete link opens its confirmation page with **Run**. The setting to run as a link opens is gone.
