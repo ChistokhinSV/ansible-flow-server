@@ -81,8 +81,15 @@ for (const [name, config] of databases) {
         .set({ next_at: new Date(Date.now() - minutes * 60_000 - 1000).toISOString() })
         .where('id', '=', id)
         .execute();
+    // In run order: PostgreSQL returns rows in no set order (an updated row moves), and the tests
+    // read the newest with .at(-1).
     const runsOf = (schedule: string) =>
-      db().selectFrom('run').selectAll().where('schedule_id', '=', schedule).execute();
+      db()
+        .selectFrom('run')
+        .selectAll()
+        .where('schedule_id', '=', schedule)
+        .orderBy('number')
+        .execute();
 
     beforeAll(async () => {
       if (!config) return;
