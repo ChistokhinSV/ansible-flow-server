@@ -193,6 +193,8 @@ export class ApiError extends Error {
       errors?: FlowError[];
       /** AFS-207: the run a refused action run would repeat (the same values a moment ago). */
       run?: { id: string; number: number; progress: string };
+      /** AFS-436: the plan as it is now, when the one shown changed (`plan_changed`). */
+      plan?: Record<string, unknown>;
     } = {},
   ) {
     super(message);
@@ -256,6 +258,7 @@ export async function call<T>(
       ...(typeof data?.head === 'string' ? { head: data.head } : {}),
       ...(Array.isArray(data?.errors) ? { errors: data.errors } : {}),
       ...(typeof data?.run?.id === 'string' ? { run: data.run } : {}),
+      ...(data?.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
     },
   );
 }
@@ -872,11 +875,13 @@ export const api = {
     query: { mode?: string; ref?: string; commit?: string; dev?: string } = {},
   ) => call<LaunchForm>('GET', `/operations/${encodeURIComponent(id)}/form?${queryOf(query)}`),
   checkLaunch: (id: string, request: LaunchRequest) =>
-    call<{ launch: PreparedLaunch; form: LaunchForm }>(
-      'POST',
-      `/operations/${encodeURIComponent(id)}/check`,
-      request,
-    ),
+    call<{
+      launch: PreparedLaunch;
+      form: LaunchForm;
+      /** AFS-436: the facts it would run with, and their fingerprint to launch with. */
+      plan: Record<string, unknown>;
+      expect: string;
+    }>('POST', `/operations/${encodeURIComponent(id)}/check`, request),
   // AFS-67: the hosts a launch would touch, read from the inventory in its image.
   launchFacts: (id: string, request: LaunchRequest) =>
     call<FactsReply>('POST', `/operations/${encodeURIComponent(id)}/facts`, request),
@@ -951,7 +956,7 @@ export const api = {
       'GET',
       `/schedule-times?${queryOf({ cron, timezone, check: '1' })}`,
     ),
-  launch: (id: string, request: LaunchRequest & { step?: StepRequest }) =>
+  launch: (id: string, request: LaunchRequest & { step?: StepRequest; expect?: string }) =>
     call<Run>('POST', `/operations/${encodeURIComponent(id)}/launch`, request),
 
   // AFS-175: actions, for whoever may run them.
