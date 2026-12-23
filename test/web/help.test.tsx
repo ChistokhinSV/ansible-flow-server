@@ -27,7 +27,7 @@ beforeEach(() => {
   window.localStorage.clear();
   window.scrollTo = () => undefined;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     const answer = routes[key]?.() ?? {
       status: 404,
       body: { error: 'not_found', message: 'No such workspace' },

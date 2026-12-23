@@ -191,7 +191,7 @@ describe('flows in the pages', () => {
   it('AFS-150: Delete names the schedules that fire it and turns them off with it', async () => {
     const asked: { key: string; body?: unknown }[] = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-      const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+      const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
       asked.push({ key, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
       const body =
         key === 'GET /operations/c1'

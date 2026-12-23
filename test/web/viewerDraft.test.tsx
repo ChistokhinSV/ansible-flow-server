@@ -62,7 +62,7 @@ describe("the draft's frame", () => {
     document.body.append(root);
     editDraft({ root, draft: 'd1', me: 'dana', theme: 'dark', stateKey: 'k', tab: 'tab-b' });
     const source = FakeSource.last as FakeSource;
-    expect(source.url).toBe('/api/v1/drafts/d1/events?tab=tab-b');
+    expect(source.url).toBe('/api/v2/drafts/d1/events?tab=tab-b');
     expect(calls.find((c) => c.key.endsWith('/here'))?.body).toEqual({ tab: 'tab-b' });
     // A field being typed in commits when it is left: the designer sends its command then.
     const field = document.createElement('input');
@@ -83,8 +83,8 @@ describe("the draft's frame", () => {
     commandDone();
     await vi.waitFor(() => expect(calls.some((c) => c.key.endsWith('/flushed'))).toBe(true));
     const keys = calls.map((c) => c.key);
-    expect(keys.indexOf('POST /api/v1/drafts/d1/commands')).toBeLessThan(
-      keys.indexOf('POST /api/v1/drafts/d1/flushed'),
+    expect(keys.indexOf('POST /api/v2/drafts/d1/commands')).toBeLessThan(
+      keys.indexOf('POST /api/v2/drafts/d1/flushed'),
     );
     expect(calls.find((c) => c.key.endsWith('/flushed'))?.body).toEqual({
       flush: 'f1',
@@ -178,9 +178,9 @@ describe("the draft's frame", () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Z', ctrlKey: true, shiftKey: true }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true }));
     expect(sent().filter((k) => /\/(undo|redo)$/.test(k))).toEqual([
-      'POST /api/v1/drafts/d9/redo',
-      'POST /api/v1/drafts/d9/redo',
-      'POST /api/v1/drafts/d9/undo',
+      'POST /api/v2/drafts/d9/redo',
+      'POST /api/v2/drafts/d9/redo',
+      'POST /api/v2/drafts/d9/undo',
     ]);
   });
 
@@ -204,7 +204,7 @@ describe("the draft's frame", () => {
       document.body.append(root);
       editDraft({ root, draft: 'd5', me: 'dana', theme: 'dark', stateKey: 'k', tab: 't' });
       const source = FakeSource.last as FakeSource;
-      const beats = () => calls.filter((c) => c.key === 'POST /api/v1/drafts/d5/here').length;
+      const beats = () => calls.filter((c) => c.key === 'POST /api/v2/drafts/d5/here').length;
       expect(beats()).toBe(1);
       await vi.advanceTimersByTimeAsync(20_000);
       expect(beats()).toBe(2);
@@ -345,7 +345,7 @@ describe("the draft's frame", () => {
     await vi.waitFor(() =>
       expect(told).toContainEqual({ type: 'afs-draft-open-role', path: 'roles/edge_baseline' }),
     );
-    expect(asked).toEqual([{ url: '/api/v1/drafts/d1/open-role', body: { node: 'n4' } }]);
+    expect(asked).toEqual([{ url: '/api/v2/drafts/d1/open-role', body: { node: 'n4' } }]);
     answer(422, { message: 'The role acme.net.base is not in this repository' });
     transport?.post({ type: 'openRole', node: 'n5' });
     await vi.waitFor(() =>

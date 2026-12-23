@@ -1112,7 +1112,7 @@ function useProgress(run: string) {
     setLive(undefined);
     if (typeof EventSource === 'undefined') return;
     const events = new EventSource(
-      `/api/v1/operations/published/runs/${encodeURIComponent(run)}/events`,
+      `/api/v2/operations/published/runs/${encodeURIComponent(run)}/events`,
     );
     events.addEventListener('progress', (e) => {
       try {

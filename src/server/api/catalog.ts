@@ -10,6 +10,7 @@ import type { Schema } from '../db/schema';
 import { type McpToolDoc, mcpTools } from '../mcp/routes';
 import { serverMeta } from '../meta';
 import { ANSWERS, type Answer, EMPTY, EVENTS, json, list, one, SCHEMAS } from './schemas';
+import { type ApiVersion, versionOf } from './versions';
 
 /** Who may call a route. */
 export type Who =
@@ -2682,7 +2683,7 @@ export function answered(answer: Answer): Record<string, unknown> {
 }
 
 /** A route's parameters, `:id` as OpenAPI writes it (`{id}`). */
-const openPath = (url: string) => url.replace(/:([A-Za-z_]+)/g, '{$1}');
+const pathOf = (url: string) => url.replace(/:([A-Za-z_]+)/g, '{$1}');
 
 /** A text as one line of a Markdown list: a line end would end the item. */
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, ' ');
@@ -2732,11 +2733,16 @@ export function mcpSection(tools: McpToolDoc[] = mcpTools()): {
 }
 
 /** The OpenAPI 3.1 document of the routes the server has. */
-export function openApi(routes: Seen[]): Record<string, unknown> {
+export function openApi(routes: Seen[], version: ApiVersion = 'v1'): Record<string, unknown> {
   const paths: Record<string, Record<string, unknown>> = {};
+  // AFS-435: asked at /api/v2, the document names the v2 addresses, so the reference page and
+  // generated clients speak v2. /api/v1/meta has no v2 twin: /api/meta says what a server speaks.
+  const openPath = (url: string) =>
+    pathOf(version === 'v2' ? url.replace(/^\/api\/v1(?=\/)/, '/api/v2') : url);
   for (const route of routes) {
     const doc = ROUTES[`${route.method} ${route.url}`];
     if (!doc) continue;
+    if (version === 'v2' && route.url === '/api/v1/meta') continue;
     const schema = (route.schema ?? {}) as Record<string, Record<string, unknown> | undefined>;
     const parameters: Record<string, unknown>[] = [];
     for (const [where, part] of [
@@ -2972,5 +2978,7 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
     });
   });
 
-  app.get('/api/v1/openapi.json', async () => openApi(seen));
+  app.get('/api/v1/openapi.json', async (request) =>
+    openApi(seen, versionOf(request.originalUrl) ?? 'v1'),
+  );
 }

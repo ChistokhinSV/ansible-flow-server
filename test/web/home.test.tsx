@@ -148,7 +148,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     // The inbox is asked from the start of the browser's day, a time the test does not fix.
     const path = url
-      .replace('/api/v1', '')
+      .replace('/api/v2', '')
       .replace(/([?&])since=[^&]*&?/, '$1')
       .replace(/[?&]$/, '');
     const key = `${init.method ?? 'GET'} ${path}`;

@@ -168,12 +168,16 @@ For Zabbix trigger actions or NetBox webhooks with no person to sign in, open **
 links**, enter a name and click **Make a signed link**:
 
 - The `afsl_…` token is **shown once** — store it in the calling system.
-- It is accepted **only in the `Authorization: Bearer` header** of `POST /api/v1/operations/published/<operation
-  id>/run` — **never in a URL**, and no other endpoint accepts it:
+- It is accepted **only in the `Authorization: Bearer` header** of `POST /api/v2/operations/published/<operation
+  id>/run` — **never in a URL**, and no other endpoint accepts it.
+- Each call sends an `Idempotency-Key` header: new for each run, the same when the call is sent
+  again, so a resend never starts a second run (a Zabbix event's id fits). The link's sheet shows a
+  call with it:
 
 ```sh
-curl -X POST https://flows.example.com:8443/api/v1/operations/published/<operation id>/run \
-  -H 'Authorization: Bearer afsl_…' -H 'Content-Type: application/json' \
+curl -X POST https://flows.example.com:8443/api/v2/operations/published/<operation id>/run \
+  -H 'Authorization: Bearer afsl_…' -H 'Idempotency-Key: zabbix-{EVENT.ID}' \
+  -H 'Content-Type: application/json' \
   -d '{"inputs": {"devices": "{HOST.HOST}"}, "reply": "event:{EVENT.ID}"}'
 ```
 

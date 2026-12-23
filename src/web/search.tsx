@@ -1,5 +1,5 @@
 // The search field in the top bar (AFS-69): results as you type, from the server
-// (GET /api/v1/search) and from the pages themselves (the settings and other fixed pages).
+// (GET /api/v2/search) and from the pages themselves (the settings and other fixed pages).
 // `/` or Ctrl+K (Cmd+K) puts the cursor in it; arrows move, Enter opens, Esc empties it. A combobox
 // with a list of options, as a screen reader expects one.
 import { useEffect, useId, useRef, useState } from 'react';

@@ -143,7 +143,7 @@ describe('the AWX import steps', () => {
     };
     window.scrollTo = () => undefined;
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-      const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+      const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
       const body = routes[key]?.();
       const status = body === undefined ? 404 : 200;
       return {

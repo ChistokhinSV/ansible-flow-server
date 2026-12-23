@@ -43,7 +43,7 @@ beforeEach(() => {
   window.scrollTo = () => undefined;
   vi.stubGlobal('confirm', () => true);
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     asked.push({ key, body });
     const answer = routes[key]?.(body) ?? {
@@ -338,7 +338,7 @@ describe('the push hook (AFS-61)', () => {
           status: 201,
           body: {
             token: 'fictional-hook-token',
-            url: '/api/v1/hooks/projects/p1/push',
+            url: '/api/v2/hooks/projects/p1/push',
             headers: ['X-Gitlab-Token', 'X-AFS-Token', 'Authorization: Bearer'],
             signature: 'X-Hub-Signature-256',
           },
@@ -353,7 +353,7 @@ describe('the push hook (AFS-61)', () => {
     fireEvent.click(within(panel).getByRole('button', { name: 'Set up a hook' }));
     await within(panel).findByText('fictional-hook-token');
     expect(
-      within(panel).getByText(`${window.location.origin}/api/v1/hooks/projects/p1/push`),
+      within(panel).getByText(`${window.location.origin}/api/v2/hooks/projects/p1/push`),
     ).toBeTruthy();
     expect(panel.textContent).toContain('the token as Secret');
     await within(panel).findByRole('button', { name: 'Remove the hook' });

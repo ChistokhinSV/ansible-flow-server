@@ -49,7 +49,7 @@ beforeEach(() => {
   window.scrollTo = () => undefined;
   vi.stubGlobal('confirm', () => true);
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     asked.push({ key, body });
     const answer = routes[key]?.(body) ?? {
@@ -244,7 +244,7 @@ describe('execution environments', () => {
     fireEvent.click(await screen.findByRole('link', { name: 'Save and get ansible-builder file' }));
     await waitFor(() => expect(clicked).toHaveLength(1));
     expect(new URL(clicked[0] ?? '', 'http://x').pathname).toBe(
-      '/api/v1/environments/e1/execution-environment.yml',
+      '/api/v2/environments/e1/execution-environment.yml',
     );
     expect(sent('PATCH /environments/e1')).toHaveLength(1);
     expect(await screen.findByRole('link', { name: 'ansible-builder file' })).toBeTruthy();

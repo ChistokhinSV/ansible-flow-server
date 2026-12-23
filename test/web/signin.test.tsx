@@ -25,7 +25,7 @@ const keycloak = {
   ],
   createdAt: '2026-11-14T09:00:00.000Z',
   updatedAt: '2026-11-14T09:00:00.000Z',
-  redirectUri: 'https://flows.example.net/api/v1/auth/oidc/keycloak/callback',
+  redirectUri: 'https://flows.example.net/api/v2/auth/oidc/keycloak/callback',
 };
 
 let asked: { key: string; body?: unknown }[];
@@ -35,7 +35,7 @@ beforeEach(() => {
   window.scrollTo = () => undefined;
   vi.stubGlobal('confirm', () => true);
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     asked.push({ key, body });
     const answer = routes[key]?.(body) ?? {
@@ -66,7 +66,7 @@ describe('sign-in with a provider', () => {
     window.history.replaceState(null, '', '/signin?error=This%20sign-in%20has%20expired');
     render(<App />);
     const go = await screen.findByRole('link', { name: 'Sign in with Keycloak' });
-    expect(go.getAttribute('href')).toBe('/api/v1/auth/oidc/keycloak/start?return=%2F');
+    expect(go.getAttribute('href')).toBe('/api/v2/auth/oidc/keycloak/start?return=%2F');
     expect(screen.getByRole('alert').textContent).toContain('This sign-in has expired');
     expect(screen.getByText(/password is for administrators only/)).toBeTruthy();
   });

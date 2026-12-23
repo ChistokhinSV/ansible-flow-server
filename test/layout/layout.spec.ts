@@ -729,7 +729,7 @@ for (const [width, height] of [
 async function seededInbox(page: Page, fresh = false) {
   // Answered here, not fetched and changed: two browsers fetching through their routes at once
   // stalled for a minute on this machine.
-  await page.route('**/api/v1/inbox?*', async (route) => {
+  await page.route('**/api/v2/inbox?*', async (route) => {
     const at = new Date(Date.now() - 3_600_000).toISOString();
     const place = {
       workspace: { id: 'w', key: 'network', name: 'Network' },
@@ -982,7 +982,7 @@ for (const width of [390, 1024] as const)
 for (const [width, height] of SIZES)
   test(`workers: the Register dialog at ${width} x ${height}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height });
-    await page.route('**/api/v1/admin/workers', (route) =>
+    await page.route('**/api/v2/admin/workers', (route) =>
       route.request().method() === 'POST'
         ? route.fulfill({
             status: 201,
@@ -1109,7 +1109,7 @@ const CREDENTIALS = [
 for (const width of [1024, 1280, 1440] as const)
   test(`credentials: the table fits its box at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.route('**/api/v1/workspaces/*/credentials', (route) =>
+    await page.route('**/api/v2/workspaces/*/credentials', (route) =>
       route.fulfill({ json: CREDENTIALS }),
     );
     await page.goto(`${stack.base}${stack.pages.credentials}`);
@@ -1215,7 +1215,7 @@ for (const [width, height] of SIZES)
     page,
   }) => {
     await page.setViewportSize({ width, height });
-    await page.route('**/api/v1/runs/*/hosts', (route) =>
+    await page.route('**/api/v2/runs/*/hosts', (route) =>
       route.fulfill({ json: { hosts: OUTCOMES, counts: COUNTS, total: OUTCOMES.length, page: 1 } }),
     );
     await page.goto(stack.base + (stack.pages?.checkRun ?? '/runs'));
@@ -1244,7 +1244,7 @@ for (const [width, height] of SIZES)
         window.localStorage.setItem('afs.run.view', 'report');
       } catch {}
     });
-    await page.route('**/api/v1/runs/*/hosts', (route) =>
+    await page.route('**/api/v2/runs/*/hosts', (route) =>
       route.fulfill({ json: { hosts: OUTCOMES, counts: COUNTS, total: OUTCOMES.length, page: 1 } }),
     );
     await page.goto(stack.base + (stack.pages?.checkRun ?? '/runs'));
@@ -1392,17 +1392,17 @@ for (const [width, height] of SIZES)
     page,
   }) => {
     await page.setViewportSize({ width, height });
-    await page.route('**/api/v1/workspaces/*/credentials', (route) =>
+    await page.route('**/api/v2/workspaces/*/credentials', (route) =>
       route.fulfill({
         json: [
           { id: 'awx1', name: 'Lab AWX', kind: 'awx', fields: { url: 'https://awx.example.com' } },
         ],
       }),
     );
-    await page.route('**/api/v1/projects/*/awx/templates*', (route) =>
+    await page.route('**/api/v2/projects/*/awx/templates*', (route) =>
       route.fulfill({ json: AWX_TEMPLATES }),
     );
-    await page.route('**/api/v1/projects/*/awx/previews', (route) =>
+    await page.route('**/api/v2/projects/*/awx/previews', (route) =>
       route.fulfill({
         status: 201,
         json: {
@@ -1419,7 +1419,7 @@ for (const [width, height] of SIZES)
         },
       }),
     );
-    await page.route('**/api/v1/awx-imports/*/import', (route) =>
+    await page.route('**/api/v2/awx-imports/*/import', (route) =>
       route.fulfill({
         status: 201,
         json: {

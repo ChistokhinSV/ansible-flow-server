@@ -228,7 +228,7 @@ export async function call<T>(
 ): Promise<T> {
   let reply: Response;
   try {
-    reply = await fetch(`/api/v1${path}`, {
+    reply = await fetch(`/api/v2${path}`, {
       method,
       credentials: 'same-origin',
       // AFS-58: a file (an archive) goes as it is, typed by its name.
@@ -304,7 +304,7 @@ const queryOf = (filter: object) =>
 
 /** Where the audit log is taken away from, with a filter, as CSV or JSON. */
 export const auditExport = (filter: AuditFilter & { format: 'csv' | 'json' }) =>
-  `/api/v1/audit/export?${queryOf(filter)}`;
+  `/api/v2/audit/export?${queryOf(filter)}`;
 
 /** AFS-45: a flow's scenarios at a commit (GET /projects/:id/scenarios). */
 export interface FlowScenarios {
@@ -615,7 +615,7 @@ export const api = {
   /** AFS-109: a file's text at a commit (a flow to copy). */
   fileText: async (id: string, path: string, commit: string): Promise<string> => {
     const reply = await fetch(
-      `/api/v1/projects/${encodeURIComponent(id)}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
+      `/api/v2/projects/${encodeURIComponent(id)}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
       { credentials: 'same-origin' },
     );
     if (!reply.ok) throw new Error(`The file could not be read (${reply.status})`);
@@ -911,7 +911,7 @@ export const api = {
   /** A build's log, as text. */
   buildLog: async (id: string, build: string) => {
     const reply = await fetch(
-      `/api/v1/environments/${encodeURIComponent(id)}/builds/${encodeURIComponent(build)}/log`,
+      `/api/v2/environments/${encodeURIComponent(id)}/builds/${encodeURIComponent(build)}/log`,
       { credentials: 'same-origin' },
     );
     return reply.ok ? reply.text() : '';

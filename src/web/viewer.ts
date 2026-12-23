@@ -252,7 +252,7 @@ async function start(): Promise<void> {
   // AFS-76: editing the flow's draft, with everyone else editing it.
   const draft = params.get('draft');
   if (draft) {
-    const me = await get('/api/v1/session').catch(() => undefined);
+    const me = await get('/api/v2/session').catch(() => undefined);
     if (!me?.ok) return say('Sign in to edit this flow.');
     editDraft({
       root,
@@ -271,13 +271,13 @@ async function start(): Promise<void> {
   // AFS-123: the flow as a commit left it, in the Changes lens against the version before.
   if (params.get('history') === '1' && /^[0-9a-f]{40}$/.test(commit)) return startPast();
   // AFS-105: what the person may do here, asked beside the flow: the canvas offers only that.
-  const accessAsked = get(`/api/v1/projects/${encodeURIComponent(project)}/access`).catch(
+  const accessAsked = get(`/api/v2/projects/${encodeURIComponent(project)}/access`).catch(
     () => undefined,
   );
   let flow: Awaited<ReturnType<typeof get>>;
   try {
     flow = await get(
-      `/api/v1/projects/${encodeURIComponent(project)}/flows/view?path=${encodeURIComponent(path)}${
+      `/api/v2/projects/${encodeURIComponent(project)}/flows/view?path=${encodeURIComponent(path)}${
         commit ? `&commit=${encodeURIComponent(commit)}` : ''
       }`,
     );
@@ -318,8 +318,8 @@ async function start(): Promise<void> {
   const driverAsked: Promise<void> =
     stepping && runId
       ? Promise.all([
-          get(`/api/v1/runs/${encodeURIComponent(runId)}`),
-          get('/api/v1/session'),
+          get(`/api/v2/runs/${encodeURIComponent(runId)}`),
+          get('/api/v2/session'),
         ]).then(
           ([run, me]) => {
             if (!run.ok || !run.data?.step?.debug) return;
@@ -347,7 +347,7 @@ async function start(): Promise<void> {
   /** AFS-293: who signed in, for the flow's page: their own run's points are the run's. */
   const meAsked: Promise<{ login: string; admin: boolean } | undefined> =
     stepping && !runId
-      ? get('/api/v1/session').then(
+      ? get('/api/v2/session').then(
           (r) =>
             r.ok && typeof r.data?.login === 'string'
               ? { login: r.data.login as string, admin: !!r.data.admin }
@@ -385,10 +385,10 @@ async function start(): Promise<void> {
     readsFiles: !(access?.ok && (access.data as { flowOnly?: boolean } | undefined)?.flowOnly),
     inventory: async () => {
       if (runId) {
-        const run = await get(`/api/v1/runs/${encodeURIComponent(runId)}`);
+        const run = await get(`/api/v2/runs/${encodeURIComponent(runId)}`);
         return run.ok ? String(run.data?.inventory ?? '') : '';
       }
-      const configs = await get(`/api/v1/projects/${encodeURIComponent(project)}/operations`);
+      const configs = await get(`/api/v2/projects/${encodeURIComponent(project)}/operations`);
       return configs.ok ? flowInventory(configs.data ?? [], path) : '';
     },
     send: tell,
@@ -536,7 +536,7 @@ async function start(): Promise<void> {
       tellPage({ type: 'afs-watch-run', id });
       return;
     }
-    const events = new EventSource(`/api/v1/runs/${encodeURIComponent(id)}/events`);
+    const events = new EventSource(`/api/v2/runs/${encodeURIComponent(id)}/events`);
     stream = events;
     events.addEventListener('run', (event) => onRun(JSON.parse((event as MessageEvent).data)));
     events.addEventListener('view', (event) => onView(JSON.parse((event as MessageEvent).data)));
@@ -557,7 +557,7 @@ async function start(): Promise<void> {
     const approvals = view.approvals;
     if (!approvals || !Object.values(approvals).some((a) => a.status === 'waiting'))
       return approvals;
-    const gates = await get(`/api/v1/runs/${encodeURIComponent(id)}/approvals`).catch(
+    const gates = await get(`/api/v2/runs/${encodeURIComponent(id)}/approvals`).catch(
       () => undefined,
     );
     if (!gates?.ok) return approvals;
@@ -594,7 +594,7 @@ async function start(): Promise<void> {
 
   const runs = async () => {
     const list = await get(
-      `/api/v1/runs?project=${encodeURIComponent(project)}&flow=${encodeURIComponent(path)}&limit=50`,
+      `/api/v2/runs?project=${encodeURIComponent(project)}&flow=${encodeURIComponent(path)}&limit=50`,
     ).catch(() => undefined);
     if (!list?.ok) return;
     known = list.data as RunRecord[];
@@ -608,7 +608,7 @@ async function start(): Promise<void> {
   const showLatest = async () => {
     await runs();
     // AFS-205: your own run that still goes before someone else's newer one.
-    const me = await get('/api/v1/session').catch(() => undefined);
+    const me = await get('/api/v2/session').catch(() => undefined);
     const latest = runToShow(known, me?.ok ? (me.data?.login as string | undefined) : undefined);
     if (latest && !shown) showRun(latest.id, !going(latest.state));
   };
@@ -616,7 +616,7 @@ async function start(): Promise<void> {
   /** AFS-177: this person's own pause points on the flow, as the server keeps them. */
   function ownPoints(): void {
     void get(
-      `/api/v1/projects/${encodeURIComponent(project)}/pause-points?path=${encodeURIComponent(path)}`,
+      `/api/v2/projects/${encodeURIComponent(project)}/pause-points?path=${encodeURIComponent(path)}`,
     ).then(
       (reply) => {
         // AFS-293: not over the points of a run shown since it was asked.
@@ -708,7 +708,7 @@ async function start(): Promise<void> {
   const readScenarios = async () => {
     clearTimeout(scenariosTimer);
     const reply = await get(
-      `/api/v1/projects/${encodeURIComponent(project)}/scenarios?path=${encodeURIComponent(path)}&commit=${encodeURIComponent(flow.data.commit)}&text=true`,
+      `/api/v2/projects/${encodeURIComponent(project)}/scenarios?path=${encodeURIComponent(path)}&commit=${encodeURIComponent(flow.data.commit)}&text=true`,
     ).catch(() => undefined);
     if (!reply?.ok) return;
     const data = reply.data as FlowScenarios;
@@ -735,7 +735,7 @@ async function start(): Promise<void> {
       tellPage({ type: 'afs-run-scenarios', ...(names?.length ? { names } : {}) });
       return;
     }
-    const reply = await fetch(`/api/v1/projects/${encodeURIComponent(project)}/scenarios/checks`, {
+    const reply = await fetch(`/api/v2/projects/${encodeURIComponent(project)}/scenarios/checks`, {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
@@ -842,7 +842,7 @@ async function start(): Promise<void> {
     tellPage({ type: 'afs-canvas-ready' });
     watchDialogs();
     void get(
-      `/api/v1/projects/${encodeURIComponent(project)}/approvers?path=${encodeURIComponent(path)}`,
+      `/api/v2/projects/${encodeURIComponent(project)}/approvers?path=${encodeURIComponent(path)}`,
     ).then(
       (r) => {
         if (!r.ok || !Array.isArray(r.data?.approvers)) return;
@@ -851,7 +851,7 @@ async function start(): Promise<void> {
       },
       () => undefined,
     );
-    void get('/api/v1/meta').then(
+    void get('/api/v2/meta').then(
       (r) => {
         if (r.data?.summaryHtml !== 'trusted') return;
         summaryLevel = 'trusted';
@@ -862,7 +862,7 @@ async function start(): Promise<void> {
     // AFS-205: on a run's page, the run's own pause points (as its launcher left them);
     // on the flow's page, yours.
     if (stepping && runId)
-      void get(`/api/v1/runs/${encodeURIComponent(runId)}`).then(
+      void get(`/api/v2/runs/${encodeURIComponent(runId)}`).then(
         (reply) => {
           if (!reply.ok) return;
           if (reply.data?.step) {
@@ -923,7 +923,7 @@ async function start(): Promise<void> {
       send({ type: 'notify', level: 'error', text });
     };
     const toRun = (id: string) =>
-      fetch(`/api/v1/runs/${encodeURIComponent(id)}/step`, {
+      fetch(`/api/v2/runs/${encodeURIComponent(id)}/step`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
@@ -943,7 +943,7 @@ async function start(): Promise<void> {
       return;
     }
     void fetch(
-      `/api/v1/projects/${encodeURIComponent(project)}/pause-points?path=${encodeURIComponent(path)}`,
+      `/api/v2/projects/${encodeURIComponent(project)}/pause-points?path=${encodeURIComponent(path)}`,
       {
         method: 'PUT',
         credentials: 'same-origin',
@@ -973,7 +973,7 @@ async function start(): Promise<void> {
   const stopShown = canvasStopper({
     record: (id) => (heard?.id === id ? heard.record : undefined) ?? known.find((r) => r.id === id),
     read: async (id) => {
-      const fresh = await get(`/api/v1/runs/${encodeURIComponent(id)}`);
+      const fresh = await get(`/api/v2/runs/${encodeURIComponent(id)}`);
       return fresh.ok ? (fresh.data as RunRecord) : undefined;
     },
     me: () => meAsked,
@@ -986,7 +986,7 @@ async function start(): Promise<void> {
     focusAsked: () =>
       document.querySelector<HTMLButtonElement>('.afs-ask .afd-modal-actions button')?.focus(),
     cancel: async (id) => {
-      const reply = await fetch(`/api/v1/runs/${encodeURIComponent(id)}/cancel`, {
+      const reply = await fetch(`/api/v2/runs/${encodeURIComponent(id)}/cancel`, {
         method: 'POST',
         credentials: 'same-origin',
       });
@@ -1056,7 +1056,7 @@ async function start(): Promise<void> {
             // AFS-177: Step, Continue, Pause, Stop of the step-by-step run on the canvas.
             const id = shown;
             if (!id) return;
-            void fetch(`/api/v1/runs/${encodeURIComponent(id)}/step`, {
+            void fetch(`/api/v2/runs/${encodeURIComponent(id)}/step`, {
               method: 'POST',
               credentials: 'same-origin',
               headers: { 'content-type': 'application/json' },
@@ -1164,7 +1164,7 @@ async function start(): Promise<void> {
             if (!shown) return;
             const { node, decision, comment } = message;
             void fetch(
-              `/api/v1/runs/${encodeURIComponent(shown)}/approvals/${encodeURIComponent(node)}`,
+              `/api/v2/runs/${encodeURIComponent(shown)}/approvals/${encodeURIComponent(node)}`,
               {
                 method: 'POST',
                 credentials: 'same-origin',
@@ -1194,7 +1194,7 @@ async function start(): Promise<void> {
               return;
             }
             void get(
-              `/api/v1/runs/${encodeURIComponent(shown)}/hosts/${encodeURIComponent(message.node)}/${encodeURIComponent(message.host)}`,
+              `/api/v2/runs/${encodeURIComponent(shown)}/hosts/${encodeURIComponent(message.node)}/${encodeURIComponent(message.host)}`,
             ).then(
               (reply) =>
                 send(
@@ -1253,7 +1253,7 @@ async function startPast(): Promise<void> {
   const f = encodeURIComponent(path);
   let facts: Awaited<ReturnType<typeof get>>;
   try {
-    facts = await get(`/api/v1/projects/${p}/flows/commit?path=${f}&commit=${commit}`);
+    facts = await get(`/api/v2/projects/${p}/flows/commit?path=${f}&commit=${commit}`);
   } catch {
     return say('The server does not answer.');
   }
@@ -1269,9 +1269,9 @@ async function startPast(): Promise<void> {
   if (told.change === 'removed')
     return say(`Commit ${commit.slice(0, 12)} removed the flow ${path}: it has no version here.`);
   const [shown, before] = await Promise.all([
-    get(`/api/v1/projects/${p}/flows/view?path=${f}&commit=${commit}`).catch(() => undefined),
+    get(`/api/v2/projects/${p}/flows/view?path=${f}&commit=${commit}`).catch(() => undefined),
     told.before
-      ? get(`/api/v1/projects/${p}/flows/view?path=${f}&commit=${told.before}`).catch(
+      ? get(`/api/v2/projects/${p}/flows/view?path=${f}&commit=${told.before}`).catch(
           () => undefined,
         )
       : undefined,

@@ -93,7 +93,7 @@ beforeEach(() => {
   window.scrollTo = () => undefined;
   vi.stubGlobal('EventSource', FakeStream);
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     const answer = routes[key]?.() ?? {
       status: 404,
       body: { error: 'not_found', message: `Nothing at ${key}` },
@@ -432,7 +432,7 @@ describe('a run', () => {
     render(<App />);
     await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
     const stream = FakeStream.last as FakeStream;
-    expect(stream.url).toBe('/api/v1/runs/r1/events');
+    expect(stream.url).toBe('/api/v2/runs/r1/events');
     // Someone who is not an administrator sees no Stop.
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
     const frame = (await screen.findByTitle('Run 7 on the canvas')) as HTMLIFrameElement;
@@ -1047,7 +1047,7 @@ describe('a run', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
     expect(screen.getByRole('menuitem', { name: 'All runs' }).getAttribute('href')).toBe('/runs');
     expect(screen.getByRole('menuitem', { name: 'The output as text' }).getAttribute('href')).toBe(
-      '/api/v1/runs/r1/output',
+      '/api/v2/runs/r1/output',
     );
     const terminal = screen.getByRole('heading', { name: 'Terminal output' }).closest('section');
     // The Terminal is a tab of the panel under the canvas; another tab is open.
@@ -1310,7 +1310,7 @@ describe('AFS-398: a run as a report', () => {
     fireEvent.change(within(table).getByRole('combobox'), { target: { value: 'rolled back' } });
     expect(rows()).toEqual(['fw-01']);
     expect(within(table).getByRole('link', { name: 'Export CSV' }).getAttribute('href')).toBe(
-      '/api/v1/runs/r1/hosts.csv',
+      '/api/v2/runs/r1/hosts.csv',
     );
     // One block per End the devices reached, with how many.
     const ends = screen
@@ -2073,7 +2073,7 @@ describe('a failed run opened', () => {
   it('marks its inbox item read once, only for its own failed or lost run', async () => {
     const posted: string[] = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-      posted.push(`${init.method} ${url.replace('/api/v1', '')} ${String(init.body)}`);
+      posted.push(`${init.method} ${url.replace('/api/v2', '')} ${String(init.body)}`);
       return { ok: true, status: 200, json: async () => ({ read: 1, ignored: 0 }) } as Response;
     });
     const told = vi.fn();

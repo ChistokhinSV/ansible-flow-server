@@ -56,7 +56,7 @@ describe('a summary the flow rendered', () => {
         '<p onclick="window.hit = 2" style="position:fixed" class="primary" id="app">words stay</p>',
         '<img src="https://example.com/track.png" onerror="window.hit = 3">',
         '<iframe src="https://example.com/"></iframe>',
-        '<form action="/api/v1/session"><input name="password"><button>Sign in</button></form>',
+        '<form action="/api/v2/session"><input name="password"><button>Sign in</button></form>',
         '<a href="javascript:window.hit = 4" title="said">run</a> <a href="/w/network">inside</a>',
         '<svg><a href="https://example.com"><circle r="4"/></a></svg>',
         '<style>body { display: none }</style>',

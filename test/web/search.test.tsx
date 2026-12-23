@@ -39,7 +39,7 @@ beforeEach(() => {
     },
   );
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     asked.push(key);
     const answer = routes[key]?.() ?? { status: 404, body: { error: 'not_found', message: key } };
     const status = answer.status ?? 200;

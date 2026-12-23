@@ -42,7 +42,7 @@ export function ProviderButtons({ methods }: { methods: { data?: SignInMethods }
             <a
               key={p.key}
               className="button primary"
-              href={`/api/v1/auth/oidc/${encodeURIComponent(p.key)}/start?return=${encodeURIComponent(back)}`}
+              href={`/api/v2/auth/oidc/${encodeURIComponent(p.key)}/start?return=${encodeURIComponent(back)}`}
             >
               Sign in with {p.name}
             </a>
@@ -231,7 +231,7 @@ function ProviderForm({
           <div className="field">
             <span>Redirect address</span>
             <Copyable
-              text={`${window.location.origin}/api/v1/auth/oidc/${encodeURIComponent(d.key ?? '')}/callback`}
+              text={`${window.location.origin}/api/v2/auth/oidc/${encodeURIComponent(d.key ?? '')}/callback`}
               label="the redirect address"
             />
             <small className="muted">

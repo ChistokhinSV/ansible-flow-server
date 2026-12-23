@@ -103,11 +103,19 @@ describe('the HTTP server', () => {
     expect(meta.apis.v2.features).toContain('idempotency-keys');
     expect(meta).toMatchObject({ name: 'Ansible Flow Server', instance: meta.instance });
     expect(meta.api).toBeUndefined();
-    // A route of v1, at v2: the same answer.
-    const v1 = await app.inject({ method: 'GET', url: '/api/v1/openapi.json' });
+    // A route of v1, at v2: the same route. Its document names the addresses of the version
+    // asked, so the reference page and generated clients speak v2 (and v2 has no meta of its own).
+    const v1 = (await app.inject({ method: 'GET', url: '/api/v1/openapi.json' })).json();
     const v2 = await app.inject({ method: 'GET', url: '/api/v2/openapi.json' });
     expect(v2.statusCode).toBe(200);
-    expect(v2.json()).toEqual(v1.json());
+    const v1Paths = Object.keys(v1.paths);
+    const v2Paths = Object.keys(v2.json().paths);
+    expect(v1Paths).toContain('/api/v1/openapi.json');
+    expect(v2Paths).toContain('/api/v2/openapi.json');
+    expect(v2Paths.filter((path) => path.startsWith('/api/v1/'))).toEqual([]);
+    expect(v2Paths).not.toContain('/api/v2/meta');
+    expect(v2Paths).toContain('/api/meta');
+    expect(v2Paths.length).toBe(v1Paths.length - 1);
     // What a server speaks is read at /api/meta: v1's meta speaks only of v1.
     expect((await app.inject({ method: 'GET', url: '/api/v2/meta' })).statusCode).toBe(404);
   });

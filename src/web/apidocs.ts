@@ -32,7 +32,7 @@ const kind = () => kindOf(wanted, !!light?.matches);
 
 const config = () =>
   ({
-    url: '/api/v1/openapi.json',
+    url: '/api/v2/openapi.json',
     // AFS-255: the document says "/" (wherever it is reached); Scalar joins that to each path as
     // "origin//api/...". This page's origin, without the slash, is the same server.
     servers: [{ url: window.location.origin, description: 'This server' }] as {

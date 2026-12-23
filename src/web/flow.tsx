@@ -563,7 +563,7 @@ export function FlowPage({
     setOutside(undefined);
     if (!editing || !project || typeof EventSource === 'undefined') return;
     const base = editing.baseCommit;
-    const events = new EventSource(`/api/v1/projects/${encodeURIComponent(project.id)}/events`);
+    const events = new EventSource(`/api/v2/projects/${encodeURIComponent(project.id)}/events`);
     const moved = (to?: string) => {
       if (!to || to === base) return;
       void api

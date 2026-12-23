@@ -22,7 +22,7 @@ describe('the API reference page', () => {
   beforeEach(() => {
     window.scrollTo = () => undefined;
     vi.stubGlobal('fetch', async (url: string) => {
-      const body = url === '/api/v1/session' ? omar : undefined;
+      const body = url === '/api/v2/session' ? omar : undefined;
       return { ok: !!body, status: body ? 200 : 404, json: async () => body } as Response;
     });
   });
@@ -40,7 +40,7 @@ describe('the API reference page', () => {
     expect(new URL(frame.src).pathname).toBe('/apidocs.html');
     expect(new URL(frame.src).searchParams.get('theme')).toBe('dark');
     expect(screen.getByRole('link', { name: 'OpenAPI document' }).getAttribute('href')).toBe(
-      '/api/v1/openapi.json',
+      '/api/v2/openapi.json',
     );
     const sent: unknown[] = [];
     vi.spyOn(frame.contentWindow as Window, 'postMessage').mockImplementation((m) => {
@@ -106,7 +106,7 @@ describe('Try it', () => {
 
   it('reads with the session, without asking', async () => {
     const { send, sent, asked } = setup();
-    await send(`${origin}/api/v1/runs?limit=5`);
+    await send(`${origin}/api/v2/runs?limit=5`);
     expect(asked).toEqual([]);
     expect(sent[0]?.credentials).toBe('same-origin');
     expect(sent[0]?.headers.has('authorization')).toBe(false);
@@ -114,26 +114,26 @@ describe('Try it', () => {
 
   it('with a pasted token, sends no cookie: the server would answer as the session', async () => {
     const { send, sent } = setup();
-    await send(`${origin}/api/v1/tokens`, { headers: { Authorization: 'Bearer afs_example' } });
+    await send(`${origin}/api/v2/tokens`, { headers: { Authorization: 'Bearer afs_example' } });
     expect(sent[0]?.credentials).toBe('omit');
     expect(sent[0]?.headers.get('authorization')).toBe('Bearer afs_example');
   });
 
   it('an empty bearer is no token: the session is used', async () => {
     const { send, sent } = setup();
-    await send(`${origin}/api/v1/tokens`, { headers: { Authorization: 'Bearer ' } });
+    await send(`${origin}/api/v2/tokens`, { headers: { Authorization: 'Bearer ' } });
     expect(sent[0]?.credentials).toBe('same-origin');
     expect(sent[0]?.headers.has('authorization')).toBe(false);
   });
 
   it('asks before anything but a read; no is not sent', async () => {
     const yes = setup(true);
-    await yes.send(`${origin}/api/v1/runs/r1/cancel`, { method: 'POST', body: '{}' });
-    expect(yes.asked[0]).toMatch(/^Send POST \/api\/v1\/runs\/r1\/cancel\? .* as you/);
+    await yes.send(`${origin}/api/v2/runs/r1/cancel`, { method: 'POST', body: '{}' });
+    expect(yes.asked[0]).toMatch(/^Send POST \/api\/v2\/runs\/r1\/cancel\? .* as you/);
     expect(yes.sent).toHaveLength(1);
     const no = setup(false);
     await expect(
-      no.send(`${origin}/api/v1/tokens/t1`, {
+      no.send(`${origin}/api/v2/tokens/t1`, {
         method: 'DELETE',
         headers: { Authorization: 'Bearer afs_example' },
       }),
@@ -161,13 +161,13 @@ describe('Try it', () => {
       hold: () => held.hold(),
     });
     const start = clock.now();
-    await send(`${origin}/api/v1/runs/r1/cancel`, { method: 'POST', body: '{}' });
+    await send(`${origin}/api/v2/runs/r1/cancel`, { method: 'POST', body: '{}' });
     expect(clock.now() - start).toBe(40);
   });
 
   it('sends to this server only', async () => {
     const { send, sent } = setup();
-    await expect(send('https://elsewhere.example.test/api/v1/runs')).rejects.toThrow(
+    await expect(send('https://elsewhere.example.test/api/v2/runs')).rejects.toThrow(
       /this server only/,
     );
     expect(sent).toEqual([]);
@@ -188,7 +188,7 @@ describe('the frame around Scalar (AFS-255)', () => {
     };
     quietConsole(target);
     target.warn("We're trying to add a Cookie header, but browsers often omit them");
-    target.error(new NotSent('POST', '/api/v1/runs/r1/cancel'));
+    target.error(new NotSent('POST', '/api/v2/runs/r1/cancel'));
     target.warn('something else');
     expect(said).toEqual([['something else']]);
     expect(quiet([new Error('boom')])).toBe(false);
@@ -196,25 +196,25 @@ describe('the frame around Scalar (AFS-255)', () => {
 
   it('a link to an operation opens it in the frame; the frame keeps it in the address', async () => {
     vi.stubGlobal('fetch', async (url: string) => {
-      const body = url === '/api/v1/session' ? omar : undefined;
+      const body = url === '/api/v2/session' ? omar : undefined;
       return { ok: !!body, status: body ? 200 : 404, json: async () => body } as Response;
     });
-    window.history.replaceState(null, '', '/docs/api#tag/runs/GET/api/v1/runs');
+    window.history.replaceState(null, '', '/docs/api#tag/runs/GET/api/v2/runs');
     render(<App />);
     await screen.findByRole('heading', { name: 'API reference' });
     const frame = document.querySelector('iframe.api-frame') as HTMLIFrameElement;
-    expect(new URL(frame.src).hash).toBe('#tag/runs/GET/api/v1/runs');
+    expect(new URL(frame.src).hash).toBe('#tag/runs/GET/api/v2/runs');
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
           origin: window.location.origin,
           source: frame.contentWindow,
-          data: { type: HASH_MESSAGE, hash: '#tag/runs/POST/api/v1/runs/{id}/cancel' },
+          data: { type: HASH_MESSAGE, hash: '#tag/runs/POST/api/v2/runs/{id}/cancel' },
         }),
       );
     });
     expect(window.location.pathname + window.location.hash).toBe(
-      '/docs/api#tag/runs/POST/api/v1/runs/{id}/cancel',
+      '/docs/api#tag/runs/POST/api/v2/runs/{id}/cancel',
     );
     expect(placeOf('#tag/x"><script>')).toBe('');
   });

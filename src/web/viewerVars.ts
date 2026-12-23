@@ -1,5 +1,5 @@
 // AFS-183: where a value comes from, on the pages' canvas (designer AFD-342). The page reads the
-// repository's variables at the commit it shows (POST /api/v1/projects/:id/vars, vars.ts on the
+// repository's variables at the commit it shows (POST /api/v2/projects/:id/vars, vars.ts on the
 // server) for the steps of the flow, and hands them to the designer (`varIndex`): tooltips and
 // Details then say where the repository sets a name, with its file and line. The snapshot's
 // findings get the repository's part too (a name the repository sets is not unknown; an input
@@ -44,7 +44,7 @@ export type VarsReader = (project: string, ask: VarsAsk) => Promise<VarIndex | u
 
 /** The server's route; a refusal is no index, never an error on the page. */
 export const readVars: VarsReader = async (project, ask) => {
-  const reply = await fetch(`/api/v1/projects/${encodeURIComponent(project)}/vars`, {
+  const reply = await fetch(`/api/v2/projects/${encodeURIComponent(project)}/vars`, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
@@ -171,9 +171,9 @@ export async function projectKeys(
     const reply = await fetch(url, { credentials: 'same-origin' }).catch(() => undefined);
     return reply?.ok ? ((await reply.json()) as { key?: string; workspace?: string }) : undefined;
   };
-  const p = await read(`/api/v1/projects/${encodeURIComponent(project)}`);
+  const p = await read(`/api/v2/projects/${encodeURIComponent(project)}`);
   const w = p?.workspace
-    ? await read(`/api/v1/workspaces/${encodeURIComponent(p.workspace)}`)
+    ? await read(`/api/v2/workspaces/${encodeURIComponent(p.workspace)}`)
     : undefined;
   return p?.key && w?.key ? { workspace: w.key, project: p.key } : undefined;
 }

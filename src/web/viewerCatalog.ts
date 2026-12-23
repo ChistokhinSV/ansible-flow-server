@@ -12,7 +12,7 @@ export function answerCatalog(
 ): void {
   const reqId = message.reqId;
   void fetch(
-    `/api/v1/projects/${encodeURIComponent(project)}/flows/catalog?path=${encodeURIComponent(path)}`,
+    `/api/v2/projects/${encodeURIComponent(project)}/flows/catalog?path=${encodeURIComponent(path)}`,
     {
       method: 'POST',
       credentials: 'same-origin',

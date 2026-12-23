@@ -81,7 +81,7 @@ export function followFlow(options: {
 
   const viewAt = (commit: string) =>
     get<{ commit: string; snapshot: Snapshot }>(
-      `/api/v1/projects/${p}/flows/view?path=${f}&commit=${commit}`,
+      `/api/v2/projects/${p}/flows/view?path=${f}&commit=${commit}`,
     );
 
   const show = (text: string, buttons: [string, () => void][]) => {
@@ -112,7 +112,7 @@ export function followFlow(options: {
   const refsOf = async (): Promise<CompareRef[]> => {
     const history =
       (await get<HistoryEntry[]>(
-        `/api/v1/projects/${p}/flows/history?path=${f}&commit=${shown.commit}`,
+        `/api/v2/projects/${p}/flows/history?path=${f}&commit=${shown.commit}`,
       )) ?? [];
     return history
       .filter((h) => h.commit !== shown.commit)
@@ -185,7 +185,7 @@ export function followFlow(options: {
   const moved = async (to: string) => {
     if (to === shown.commit || to === waiting?.commit) return;
     const changes = await get<{ flows: Changed[] }>(
-      `/api/v1/projects/${p}/changes?from=${shown.commit}&to=${to}`,
+      `/api/v2/projects/${p}/changes?from=${shown.commit}&to=${to}`,
     );
     if (!changes) return;
     const mine = changes.flows.find((c) => c.file === path);
@@ -212,7 +212,7 @@ export function followFlow(options: {
   };
 
   if (options.live && typeof EventSource !== 'undefined') {
-    const events = new EventSource(`/api/v1/projects/${p}/events`);
+    const events = new EventSource(`/api/v2/projects/${p}/events`);
     // `commit` comes at once and after each reconnect: the branch may have moved meanwhile.
     for (const kind of ['commit', 'moved'])
       events.addEventListener(kind, (event) => {

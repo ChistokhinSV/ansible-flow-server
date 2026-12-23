@@ -45,7 +45,7 @@ beforeEach(() => {
   asked = [];
   window.history.replaceState(null, '', '/');
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     asked.push(key);
     const answer = routes[key]?.() ?? {
       status: 404,
@@ -121,10 +121,10 @@ describe("a project's History tab", () => {
     expect(within(list).getByRole('link', { name: 'Old checks' })).toBeTruthy();
     // AFS-190: every other file opens as the commit left it; a removed one as it was before.
     expect(within(list).getByRole('link', { name: 'README.md' }).getAttribute('href')).toBe(
-      `/api/v1/projects/p1/files/content?commit=${C2}&path=README.md`,
+      `/api/v2/projects/p1/files/content?commit=${C2}&path=README.md`,
     );
     expect(within(list).getByRole('link', { name: 'roles/ntp/old.yml' }).getAttribute('href')).toBe(
-      `/api/v1/projects/p1/files/content?commit=${C3}&path=roles%2Fntp%2Fold.yml`,
+      `/api/v2/projects/p1/files/content?commit=${C3}&path=roles%2Fntp%2Fold.yml`,
     );
     // A file moved is one line, with the path it had.
     expect(within(list).getByText('hosts/lab.ini').closest('li')?.textContent).toContain(
