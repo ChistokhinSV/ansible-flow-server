@@ -1,93 +1,64 @@
 // AFS-439: what is known of each device's effect after a run, apart from what Ansible reported.
+// The rule is the designer's (AFD-476); its contract's cases hold for the pinned designer, so the
+// server's host lines say what the designer says.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { contractDir } from '@ansible-flow/assets';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { EFFECTS, type Effect, effectText, hostEffects } from '@ansible-flow/core/run/effect';
 import type { RunSummary } from '@ansible-flow/core/run/events';
 import type { HostOutcome } from '@ansible-flow/core/run/outcome';
 import { describe, expect, it } from 'vitest';
-import { effectsOf } from '../../src/server/runs/effect';
+import { parse } from 'yaml';
 
-type Doc = Parameters<typeof effectsOf>[0];
-const step = (id: string, impl: object) => ({ id, key: id, title: id, type: 'task', impl });
-const doc = {
-  format: 2,
-  flow: { name: 'NTP change', version: 1 },
-  nodes: [
-    { id: 'start', key: 'start', title: 'Start', type: 'start' },
-    step('set-ntp', { kind: 'module', ref: 'cisco.ios.ios_ntp_global' }),
-    step('save', {
-      kind: 'module',
-      ref: 'cisco.ios.ios_command',
-      keywords: { check_mode: false },
-    }),
-    step('tidy', { kind: 'module', ref: 'ansible.builtin.shell' }),
-  ],
-  edges: [],
-} as unknown as Doc;
+const contract = JSON.parse(readFileSync(join(contractDir, 'effect.json'), 'utf8')) as {
+  codes: { code: string; says: string }[];
+  flow: string;
+  cases: {
+    name: string;
+    mode: 'check' | 'real';
+    summary: Record<string, Record<string, unknown> | undefined>;
+    host: { outcome: HostOutcome['outcome']; step?: string } & Partial<HostOutcome>;
+    effect: Effect;
+  }[];
+};
+const doc = parse(readFileSync(join(contractDir, contract.flow), 'utf8')) as FlowDocument;
+const id = (key: string) => {
+  const node = doc.nodes.find((n) => n.key === key);
+  if (!node) throw new Error(`no step ${key}`);
+  return node.id;
+};
+const byId = (byKey: Record<string, unknown> | undefined) =>
+  byKey && Object.fromEntries(Object.entries(byKey).map(([k, v]) => [id(k), v]));
 
-const summary = (s: Partial<RunSummary>): RunSummary => ({
-  nodes: {},
-  outcome: {},
-  failures: [],
-  unreachable: [],
-  hosts: ['fw-01'],
-  stoppedEarly: false,
-  changed: {},
-  ...s,
-});
-const host = (o: Partial<HostOutcome> = {}): HostOutcome => ({
-  name: 'fw-01',
-  outcome: 'not changed',
-  ok: true,
-  putBack: false,
-  ...o,
-});
-const passed = (...ids: string[]) =>
-  Object.fromEntries(ids.map((id) => [id, { ok_hosts: ['fw-01'] }]));
-
-describe('AFS-439: effect on the device', () => {
-  it('a check whose module step reported a change expects no effect (case #1)', () => {
-    const s = summary({ nodes: passed('set-ntp'), changed: { 'set-ntp': ['fw-01'] } });
-    expect(effectsOf(doc, s, 'check')(host({ outcome: 'changed' }))).toBe('none expected');
-  });
-
-  it('a real change nothing verified is unknown; no change reported is none expected', () => {
-    const changed = summary({ nodes: passed('set-ntp'), changed: { 'set-ntp': ['fw-01'] } });
-    expect(effectsOf(doc, changed, 'real')(host({ outcome: 'changed' }))).toBe('unknown');
-    const same = summary({ nodes: passed('set-ntp') });
-    expect(effectsOf(doc, same, 'real')(host())).toBe('none expected');
-  });
-
-  it('a step that runs for real in a check counts its reported change', () => {
-    const s = summary({ nodes: passed('save'), changed: { save: ['fw-01'] } });
-    expect(effectsOf(doc, s, 'check')(host({ outcome: 'changed' }))).toBe('unknown');
-    expect(effectsOf(doc, summary({ nodes: passed('save') }), 'check')(host())).toBe(
-      'none expected',
+describe('AFS-439: the effect on each device (the designer contract, effect.json)', () => {
+  it('has the codes and words the API and the pages use', () => {
+    expect(contract.codes.map((c) => c.code)).toEqual([...EFFECTS]);
+    expect(contract.codes.map((c) => effectText(c.code as Effect))).toEqual(
+      contract.codes.map((c) => c.says),
     );
   });
 
-  it('a shell step is unknown even with no change reported, unless it was skipped', () => {
-    const ran = summary({ nodes: passed('tidy') });
-    expect(effectsOf(doc, ran, 'check')(host())).toBe('unknown');
-    const skipped = summary({ nodes: passed('tidy'), skipped: { tidy: ['fw-01'] } });
-    expect(effectsOf(doc, skipped, 'real')(host())).toBe('none expected');
-  });
-
-  it('a run that does not say what changed never reads none expected for a real step', () => {
-    const s = summary({ nodes: passed('set-ntp'), changed: undefined });
-    expect(effectsOf(doc, s, 'real')(host({ outcome: 'went well' }))).toBe('unknown');
-  });
-
-  it('a failure or a stop inside a real step is unknown; unreachable there is not', () => {
-    const s = summary({ nodes: {} });
-    const at = { id: 'set-ntp', key: 'set-ntp', title: 'set-ntp' };
-    const effect = effectsOf(doc, s, 'real');
-    expect(effect(host({ outcome: 'failed', ok: false, step: at }))).toBe('unknown');
-    expect(effect(host({ outcome: 'stopped', ok: false, step: at }))).toBe('unknown');
-    expect(effect(host({ outcome: 'unreachable', ok: false, step: at }))).toBe('none expected');
-    expect(effect(host({ outcome: 'not reached', ok: false }))).toBe('none expected');
-  });
-
-  it('a verified recovery is verified; any other rollback is unknown', () => {
-    const effect = effectsOf(doc, summary({}), 'real');
-    expect(effect(host({ rolledBack: true, recovery: 'verified' }))).toBe('verified');
-    expect(effect(host({ rolledBack: true, recovery: 'not verified' }))).toBe('unknown');
-  });
+  for (const c of contract.cases)
+    it(c.name, () => {
+      const s = c.summary;
+      const summary = {
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        hosts: ['fw-01'],
+        stoppedEarly: false,
+        nodes: byId(s.nodes) ?? {},
+        ...(s.changed ? { changed: byId(s.changed) } : {}),
+        ...(s.skipped ? { skipped: byId(s.skipped) } : {}),
+        ...(s.timings ? { timings: byId(s.timings) } : {}),
+      } as RunSummary;
+      const { step, ...rest } = c.host;
+      const host = {
+        name: 'fw-01',
+        ...rest,
+        ...(step ? { step: { id: id(step), key: step, title: step } } : {}),
+      };
+      expect(hostEffects(doc, summary, c.mode)(host)).toBe(c.effect);
+    });
 });

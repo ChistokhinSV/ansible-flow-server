@@ -20,6 +20,7 @@
 // when it was named, since a group in the targets is not a host. Errors are masked with the run's
 // secret inputs, on top of the masking its output had when it was written.
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { type Effect, hostEffects } from '@ansible-flow/core/run/effect';
 import type { RunSummary } from '@ansible-flow/core/run/events';
 import {
   type HostOutcome,
@@ -33,7 +34,6 @@ import { signedIn } from '../auth/guards';
 import { flowAt } from '../launch/configs';
 import type { Git } from '../projects/git';
 import { countsText, type OutcomeCount } from './counts';
-import { type Effect, effectsOf } from './effect';
 import { hide } from './executor';
 import {
   droppedUnreachable,
@@ -220,7 +220,8 @@ export async function runResults(
     ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
     secrets,
   });
-  const effect = effectsOf(doc, summary, run.mode);
+  // AFS-439: the designer's effect model (AFD-476), so the server and the designer say it alike.
+  const effect = hostEffects(doc, summary, run.mode);
   const lines = outcomes
     .map((o) => ({ ...lineOf(o), effect: effect(o) }))
     .map(notApproved)

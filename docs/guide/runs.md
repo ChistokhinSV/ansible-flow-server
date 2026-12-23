@@ -337,8 +337,10 @@ Each host of a run that ended gets one line:
   can read "no change reported" beside `changed=3`. The API's `outcome` keeps the values `changed`
   and `not changed`.
 - **The effect on the device** follows the line, apart from what Ansible reported:
-  - **effect verified**: a step that verifies the recovery went well for it after its rollback
-    (the only check a flow can mark today);
+  - **effect verified**: it passed a step the flow marks as verifying the change (**Verifies the
+    change** in the designer, `verifies_change`) after every step that may have changed it, or a
+    step that verifies the recovery went well for it after its rollback. A verifying step that
+    ran before the change, failed or was skipped for it verifies nothing;
   - **no effect expected**: no step that ran for it could have changed the device. In a check
     run, a module or role step only reports what it would change; in a real run, it reported no
     change. So a check run's host can read "change reported · no effect expected";
@@ -346,7 +348,8 @@ Each host of a run that ended gets one line:
     (the flow cannot show what those do, so they never read "no effect expected", even when they
     reported no change), a step that runs for real reported a change that nothing verified, a
     step failed or the run was stopped inside one, a rollback ran without a verified recovery, or
-    the run was recorded before the server said what changed.
+    the run was recorded before the server said what changed. A later passed step that verifies
+    the change turns any of these but a stop and a rollback into **effect verified**.
 
   The API gives it as `effect` (`verified`, `none expected`, `unknown`); the CSV has it in its own
   column.
