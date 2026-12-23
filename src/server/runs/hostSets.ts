@@ -425,6 +425,76 @@ export function chosenHosts(
   return [...new Set([...base, ...(includeHandled ? names(sets.handled) : [])])];
 }
 
+/**
+ * AFS-438 (test/contract/relaunch-reasons.json): why a host is offered by Run again, one reason a
+ * host. `not-ok` lumps them together; a person picks reasons, and sees the hosts each one takes.
+ */
+export const REASON_CODES = [
+  'failed',
+  'unreachable',
+  'stopped',
+  'not-reached',
+  'rolled-back',
+  'recovery-failed',
+  'not-approved',
+  'handled',
+] as const;
+export type ReasonCode = (typeof REASON_CODES)[number];
+
+/**
+ * Taken unless someone unticks them: a step failed on the host, or Ansible could not reach it.
+ * A rollback, a missing approval, a stop or a host the run never came to needs a new decision.
+ */
+export const PRESELECTED: readonly ReasonCode[] = ['failed', 'unreachable'];
+
+export interface HostReason {
+  code: ReasonCode;
+  hosts: HostAt[];
+  preselected: boolean;
+}
+
+/**
+ * Each host of a run's sets under one reason. `back`: the hosts a rollback ran for, with what is
+ * known of their recovery; `notReached`: a lost run's hosts that had not finished when contact
+ * was lost (its late report, or the last word of its worker). Reasons with no host are left out.
+ */
+export function reasonsOf(
+  sets: HostSets,
+  back: ReadonlyMap<string, 'verified' | 'failed' | 'not verified' | undefined>,
+  notReached: readonly string[] = [],
+): HostReason[] {
+  const by = new Map<ReasonCode, HostAt[]>();
+  const seen = new Set<string>();
+  const put = (code: ReasonCode, h: HostAt) => {
+    if (seen.has(h.host)) return;
+    seen.add(h.host);
+    by.set(code, [...(by.get(code) ?? []), h]);
+  };
+  // Only Ansible's own word makes a host unreachable; it is said first.
+  for (const h of sets.unreachable) put('unreachable', h);
+  for (const h of sets.failed) if (h.notApproved) put('not-approved', h);
+  for (const h of [...sets.failed, ...sets.stopped, ...sets.handled])
+    if (back.has(h.host))
+      put(back.get(h.host) === 'verified' ? 'rolled-back' : 'recovery-failed', h);
+  for (const name of notReached) put('not-reached', { host: name });
+  for (const h of sets.failed) put('failed', h);
+  for (const h of sets.stopped) put('stopped', h);
+  for (const h of sets.handled) put('handled', h);
+  return REASON_CODES.flatMap((code) => {
+    const hosts = by.get(code);
+    return hosts?.length ? [{ code, hosts, preselected: PRESELECTED.includes(code) }] : [];
+  });
+}
+
+/** The hosts the reasons take, each once, in the order of the reasons. */
+export function hostsOfReasons(reasons: readonly HostReason[], codes: readonly string[]): string[] {
+  return [
+    ...new Set(
+      reasons.filter((r) => codes.includes(r.code)).flatMap((r) => r.hosts.map((h) => h.host)),
+    ),
+  ];
+}
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Where a stopped host stopped, as a word before the step: after, at (an approval), before. */
@@ -525,6 +595,11 @@ export interface RelaunchBody {
   avoidWorker?: boolean;
   /** Add the hosts whose failure the flow handled through a wired fail port. */
   includeHandled?: boolean;
+  /**
+   * AFS-438: the hosts of these reasons (the offer's `reasons`), in place of `hosts`. None that
+   * the run has: refused, never all.
+   */
+  reasons?: ReasonCode[];
   /** Default: the run's mode. */
   mode?: 'check' | 'real';
   /** null: not step by step; absent: as the run was asked. */
@@ -541,6 +616,8 @@ export interface RelaunchOffer {
   sets?: HostSets;
   /** "3 of 40 hosts did not go well: 2 failed at Apply config, 1 unreachable". */
   line?: string;
+  /** AFS-438: the hosts by why they are offered; `preselected` ones are ticked to start with. */
+  reasons?: HostReason[];
   /** What a host limit changes in this flow (steps on other hosts, run_once, percentages). */
   risks: string[];
   /** The flow's approvals, by title: a run again asks each again. */

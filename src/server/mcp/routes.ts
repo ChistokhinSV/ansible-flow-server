@@ -44,7 +44,7 @@ const MAX_TEXT = 40_000;
 const INSTRUCTIONS = `Tools of an Ansible Flow Server: the flows of its projects (read-only) and their runs.
 Flows are named <workspace>/<project>/<file> (flow_list); read one with flow_describe. Flows change in git, not here.
 A run is launched from an operation (operation_list): run_check says what a launch would run (commit, inputs, hosts) or what is in the way; run_launch queues it. A real run needs run_check's expect: show the user its plan and get their go-ahead first. Follow it with run_status and run_output; run_stop stops it.
-run_relaunch runs a run again: the same commit, inputs and credentials, all its hosts or only those that did not go well (hosts: "not-ok"), in check mode if asked; its approvals are asked again. run_status says how each host went.
+run_relaunch runs a run again: the same commit, inputs and credentials, all its hosts or those of the reasons named (reasons: ["failed", "unreachable"]; a rollback or a missing approval only when the user says so), in check mode if asked; its approvals are asked again. run_status says how each host went.
 A run launched with step: true pauses before each step until someone says Step, Continue or Stop on its page; run_step says it for an agent, and run_inspect reads a paused debug run's variables and evaluates expressions there, only with a token made to allow run control and when the user has told you to.
 A run of a flow with approvals waits at each until a person decides (approval_list). Approvals stay with people: approval_decide works only with a token made to allow it, and only for someone allowed to decide.
 inventory lists a project's inventory as its files have it (read-only: inventories change in git).
@@ -144,14 +144,14 @@ export const SERVER_TOOLS: ServerTool[] = [
     name: 'run_relaunch',
     title: 'Run a run again',
     description:
-      "Runs a run again as a new run (operator on the flow), through the launch's checks: the same commit (or the newest), inputs and credentials of its operation; approvals are asked again. hosts: all, or only the hosts that did not go well (not-ok: failed, unreachable, stopped), or a set, or names; a lost run: not-finished (the hosts that did not finish), with avoidWorker to keep it off the worker it was lost with. A real run changes devices: call it with check: true first, show the user the plan, get their go-ahead, and pass its expect (a real run without it is refused)",
+      "Runs a run again as a new run (operator on the flow), through the launch's checks: the same commit (or the newest), inputs and credentials of its operation; approvals are asked again. reasons: the hosts of these reasons only (failed, unreachable, stopped, not-reached, rolled-back, recovery-failed, not-approved, handled): name each one meant, a rollback or a missing approval is never taken by itself; or hosts: all, a set, or names (not-ok also takes rollbacks, missing approvals and stops); a lost run: not-finished (the hosts that did not finish), with avoidWorker to keep it off the worker it was lost with. A real run changes devices: call it with check: true first, show the user the plan, get their go-ahead, and pass its expect (a real run without it is refused)",
     readOnly: false,
     inputSchema: object(
       {
         run: str('The run id'),
         hosts: {
           description:
-            'all (default); not-ok (failed, unreachable and stopped); failed; unreachable; stopped; not-finished (a lost run: the hosts that did not finish); or a list of host names of the run',
+            'all (default); not-ok (every host that did not go well: failures, unreachable, stops, rollbacks and missing approvals); failed; unreachable; stopped; not-finished (a lost run: the hosts that did not finish); or a list of host names of the run. Prefer reasons',
           anyOf: [
             {
               type: 'string',
@@ -159,6 +159,25 @@ export const SERVER_TOOLS: ServerTool[] = [
             },
             { type: 'array', items: { type: 'string' }, minItems: 1 },
           ],
+        },
+        reasons: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'string',
+            enum: [
+              'failed',
+              'unreachable',
+              'stopped',
+              'not-reached',
+              'rolled-back',
+              'recovery-failed',
+              'not-approved',
+              'handled',
+            ],
+          },
+          description:
+            'The hosts of these reasons, in place of hosts: failed and unreachable are the usual retry; rolled-back, recovery-failed, not-approved, stopped and not-reached need the user to say so',
         },
         includeHandled: {
           type: 'boolean',

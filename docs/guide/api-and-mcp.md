@@ -73,6 +73,14 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   the branch moved since). `GET /api/v2/upgrade-report` (administrators) lists the publications and
   schedules with real runs that follow a branch, each with the commit it runs now, and in `unscoped`
   the publications with no device scope.
+- **Run again by reason**: `GET /api/v2/runs/<id>/relaunch` answers `reasons`, each host of the
+  run under one `code` (`failed`, `unreachable`, `stopped`, `not-reached`, `rolled-back`,
+  `recovery-failed`, `not-approved`, `handled`) with its hosts and whether it is `preselected`
+  (only `failed` and `unreachable`). `POST .../relaunch` (and `.../relaunch/check`) with
+  `{"reasons": ["failed"]}` runs those hosts only; a reason with no host is refused with 422, and
+  `reasons` with a `hosts` set is refused too. `hosts: "not-ok"` still works and takes every host
+  that did not go well, rollbacks and missing approvals included. MCP's `run_relaunch` takes
+  `reasons` too.
 - **Device scope**: a publication's `scope` is `{"allow": ["edge", "fw-0?"], "max": 2}` (null: none;
   left out of a `PUT`, it stays as it is). Every launch of the operation, its check, a published run,
   **Run again** and a schedule answer 409 `outside_scope` with the `hosts` outside it when the

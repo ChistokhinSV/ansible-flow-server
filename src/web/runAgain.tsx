@@ -4,7 +4,15 @@
 // when a host fails). The run's offer (GET /runs/:id/relaunch) says the host sets, the risks of a
 // host limit and the flow's approvals.
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import type { HostAt, HostSets, RelaunchBody, RelaunchOffer, Run } from './api';
+import type {
+  HostAt,
+  HostReason,
+  HostSets,
+  ReasonCode,
+  RelaunchBody,
+  RelaunchOffer,
+  Run,
+} from './api';
 import { ask } from './confirm';
 
 const list = (names: readonly string[], max = 5) =>
@@ -98,6 +106,46 @@ export function namedSets(sets: HostSets, max = 5): string {
   });
   return `${named.join(', ')}${bad.length > max ? ` and ${bad.length - max} more` : ''}`;
 }
+
+/** AFS-438: each reason in words, and what to weigh before taking its hosts again. */
+export const REASON_WORDS: Record<ReasonCode, { label: string; note?: string }> = {
+  failed: { label: 'Failed' },
+  unreachable: { label: 'Unreachable', note: 'Ansible could not reach them' },
+  stopped: { label: 'Stopped before the end', note: 'The run was stopped before they finished' },
+  'not-reached': {
+    label: 'Not finished when contact was lost',
+    note: 'They may have changed: check them first',
+  },
+  'rolled-back': {
+    label: 'Rolled back',
+    note: 'The change was undone on them: a run again applies it again',
+  },
+  'recovery-failed': {
+    label: 'Rolled back, recovery failed or not verified',
+    note: 'Check these devices before running them again',
+  },
+  'not-approved': {
+    label: 'Not approved',
+    note: 'An approval did not let them on: a run again asks it again',
+  },
+  handled: { label: 'Failure handled by the flow', note: 'A fail port took them to an end' },
+};
+
+/** The hosts the ticked reasons take, each once, in the order of the reasons. */
+export function reasonHosts(
+  reasons: readonly HostReason[],
+  picked: readonly ReasonCode[],
+): string[] {
+  return [
+    ...new Set(
+      reasons.filter((r) => picked.includes(r.code)).flatMap((r) => r.hosts.map((h) => h.host)),
+    ),
+  ];
+}
+
+/** The reasons ticked to start with: a failure or Ansible's unreachable; nothing else. */
+export const preselected = (reasons: readonly HostReason[]): ReasonCode[] =>
+  reasons.filter((r) => r.preselected).map((r) => r.code);
 
 /** A modal dialog of the page's own (Escape closes it), focus back where it was. */
 function Dialog({
@@ -226,6 +274,99 @@ export function DebugDialog({
   );
 }
 
+/**
+ * AFS-438: Run again by reason: a box per reason with its hosts, failures ticked to start with,
+ * the hosts the ticks take said before anything runs. No tick, no run.
+ */
+export function ReasonsDialog({
+  run,
+  offer,
+  onStart,
+  onClose,
+}: {
+  run: Run;
+  offer: RelaunchOffer & { reasons: HostReason[] };
+  onStart(body: RelaunchBody): void;
+  onClose(): void;
+}) {
+  const [picked, setPicked] = useState<ReasonCode[]>(() => preselected(offer.reasons));
+  const uid = useId();
+  const hosts = reasonHosts(offer.reasons, picked);
+  const real = run.mode === 'real';
+  const risky = offer.reasons.filter((r) => !r.preselected && picked.includes(r.code));
+  return (
+    <Dialog label="Run again by reason" onClose={onClose}>
+      <h2>Run again by reason</h2>
+      <fieldset className="run-again-reasons">
+        <legend>Which hosts</legend>
+        {offer.reasons.map((r) => {
+          const words = REASON_WORDS[r.code] ?? { label: r.code };
+          const id = `${uid}${r.code}`;
+          return (
+            <div key={r.code} className="run-again-reason" data-reason={r.code}>
+              <label htmlFor={id}>
+                <input
+                  id={id}
+                  type="checkbox"
+                  checked={picked.includes(r.code)}
+                  aria-describedby={`${id}-hosts`}
+                  onChange={(e) =>
+                    setPicked(
+                      e.target.checked
+                        ? offer.reasons
+                            .map((x) => x.code)
+                            .filter((c) => c === r.code || picked.includes(c))
+                        : picked.filter((c) => c !== r.code),
+                    )
+                  }
+                />{' '}
+                {words.label} ({r.hosts.length})
+              </label>
+              <small id={`${id}-hosts`} className="menu-note">
+                {list(r.hosts.map((h) => h.host))}
+                {words.note && !r.preselected ? ` · ${words.note}` : ''}
+              </small>
+            </div>
+          );
+        })}
+      </fieldset>
+      <p data-reason-preview aria-live="polite">
+        {hosts.length
+          ? `Runs ${hostsWord(hosts.length)}${real ? ' for real' : ' as a check run'}: ${list(hosts, 8)} · commit ${run.commit.slice(0, 12)}, the same inputs.`
+          : 'Tick a reason: no host is picked.'}
+      </p>
+      {risky.length > 0 && (
+        <p className="warn-text" data-reason-warning>
+          {risky.map((r) => REASON_WORDS[r.code]?.note ?? r.code).join('. ')}.
+        </p>
+      )}
+      {real && offer.approvals.length > 0 && (
+        <p className="muted">Approvals are asked again: {list(offer.approvals, 3)}.</p>
+      )}
+      {offer.risks.length > 0 && (
+        <ul className="run-again-risks">
+          {offer.risks.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      )}
+      <div className="actions confirm-actions">
+        <button
+          type="button"
+          className={real ? 'danger' : 'primary'}
+          disabled={!hosts.length}
+          onClick={() => onStart({ reasons: picked })}
+        >
+          {real ? 'Run for real' : 'Run again'}
+        </button>
+        <button type="button" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 const items = (box: HTMLElement | null) => [
   ...(box?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
 ];
@@ -262,6 +403,7 @@ export function RunAgainMenu({
 }) {
   const [open, setOpen] = useState(openAtStart);
   const [debugging, setDebugging] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   // AFS-251: an item is named by its label; the line under it describes it.
   const uid = useId();
   const named = (item: string) => ({
@@ -290,7 +432,10 @@ export function RunAgainMenu({
   }, [open]);
   const sets = offer?.sets;
   const bad = sets?.notOk.length ?? 0;
-  const pick = async (what: 'again' | 'change' | 'only' | 'debug') => {
+  // AFS-438: a server that says why each host is offered: hosts are picked by reason.
+  const reasons = offer?.reasons;
+  const ticked = reasons ? reasonHosts(reasons, preselected(reasons)) : [];
+  const pick = async (what: 'again' | 'change' | 'only' | 'debug' | 'failed') => {
     // AFS-305: the item goes with the menu: the question gives the focus back to Run again ▾, not
     // to the page's body (Escape on Only the N hosts' question left it there).
     button.current?.focus();
@@ -306,7 +451,21 @@ export function RunAgainMenu({
         return;
       onAgain();
     } else if (what === 'change' && change) onChange(change);
-    else if (what === 'only' && offer) {
+    else if (what === 'only' && reasons) setChoosing(true);
+    else if (what === 'failed' && reasons) {
+      const real = run.mode === 'real' ? ' for real' : ' as a check run';
+      if (
+        !(await ask(
+          `Run #${run.number} again${real} on the ${hostsWord(ticked.length)} that failed or could not be reached: ${list(ticked)} (commit ${run.commit.slice(0, 12)}, the same inputs)?${run.mode === 'real' ? ' It changes the hosts it reaches.' : ''}${steppedWords(run)}${offer?.approvals.length ? ' Approvals are asked again.' : ''}`,
+          {
+            yes: run.mode === 'real' ? 'Run for real' : 'Run again',
+            cancelFirst: run.mode === 'real',
+          },
+        ))
+      )
+        return;
+      onAgain({ reasons: preselected(reasons) });
+    } else if (what === 'only' && offer) {
       if (
         !(await ask(onlyQuestion(run, offer), {
           yes: run.mode === 'real' ? 'Run for real' : 'Run again',
@@ -322,7 +481,16 @@ export function RunAgainMenu({
   const may = offer?.may ?? { again: true, change: true, debug: true };
   const showChange = !!change && may.change;
   // AFS-309: when no host went well, Only the N hosts is Run again: not offered twice.
-  const showOnly = bad > 0 && bad < (sets?.total ?? Number.POSITIVE_INFINITY) && may.again;
+  const showOnly = reasons
+    ? reasons.length > 0 &&
+      may.again &&
+      (bad < (sets?.total ?? Number.POSITIVE_INFINITY) || reasons.some((r) => !r.preselected))
+    : bad > 0 && bad < (sets?.total ?? Number.POSITIVE_INFINITY) && may.again;
+  // AFS-438: the button beside the menu takes only failures; a rollback or a missing approval
+  // needs a new decision, made in the dialog.
+  const showFailed = reasons
+    ? ticked.length > 0 && ticked.length < (sets?.total ?? Number.POSITIVE_INFINITY) && may.again
+    : showOnly;
   const showDebug = !!sets && debuggable(sets).length > 0 && mayDebug && may.debug;
   if (!may.again && !showChange && !showDebug)
     return (
@@ -342,14 +510,18 @@ export function RunAgainMenu({
     : again.confirm;
   return (
     <div className="more-menu run-again" ref={box}>
-      {upFront && showOnly && (
+      {upFront && showFailed && (
         <button
           type="button"
           className="primary"
           disabled={busy}
-          title={`Only ${notOkNames}: the same commit and inputs`}
+          title={
+            reasons
+              ? `Only ${list(ticked)}: the same commit and inputs`
+              : `Only ${notOkNames}: the same commit and inputs`
+          }
           data-run-failed-again
-          onClick={() => pick('only')}
+          onClick={() => pick(reasons ? 'failed' : 'only')}
         >
           Run failed hosts again
         </button>
@@ -440,10 +612,19 @@ export function RunAgainMenu({
               onClick={() => pick('only')}
             >
               <span id={`${uid}only`}>
-                Only the {bad === 1 ? 'host' : `${bad} hosts`} that did not go well
+                {reasons
+                  ? 'Choose hosts by reason…'
+                  : `Only the ${bad === 1 ? 'host' : `${bad} hosts`} that did not go well`}
               </span>
               <small id={`${uid}only-note`} className="menu-note" data-not-ok-hosts>
-                {notOkNames}
+                {reasons
+                  ? reasons
+                      .map(
+                        (r) =>
+                          `${r.hosts.length} ${(REASON_WORDS[r.code]?.label ?? r.code).toLowerCase()}`,
+                      )
+                      .join(', ')
+                  : notOkNames}
               </small>
             </button>
           )}
@@ -462,6 +643,17 @@ export function RunAgainMenu({
             </button>
           )}
         </div>
+      )}
+      {choosing && offer && reasons && (
+        <ReasonsDialog
+          run={run}
+          offer={{ ...offer, reasons }}
+          onClose={() => setChoosing(false)}
+          onStart={(body) => {
+            setChoosing(false);
+            onAgain(body);
+          }}
+        />
       )}
       {debugging && offer?.sets && (
         <DebugDialog
@@ -485,10 +677,12 @@ export function relaunchWords(of: NonNullable<Run['relaunchOf']>): string {
       ? ''
       : of.hosts === 'not-ok'
         ? ` on the ${hostsWord(of.count)} that did not go well`
-        : of.hosts === 'not-finished'
-          ? ` on the ${hostsWord(of.count)} that did not finish`
-          : of.hosts === 'chosen'
-            ? ` on ${hostsWord(of.count)}`
-            : ` on the ${hostsWord(of.count)} that ${of.hosts === 'failed' ? 'failed' : of.hosts === 'unreachable' ? 'could not be reached' : 'stopped before the end'}`;
+        : of.hosts === 'reasons'
+          ? ` on ${hostsWord(of.count)}: ${(of.reasons ?? []).map((r) => (REASON_WORDS[r as ReasonCode]?.label ?? r).toLowerCase()).join(', ')}`
+          : of.hosts === 'not-finished'
+            ? ` on the ${hostsWord(of.count)} that did not finish`
+            : of.hosts === 'chosen'
+              ? ` on ${hostsWord(of.count)}`
+              : ` on the ${hostsWord(of.count)} that ${of.hosts === 'failed' ? 'failed' : of.hosts === 'unreachable' ? 'could not be reached' : 'stopped before the end'}`;
   return `Run again of #${of.number}${which}`;
 }

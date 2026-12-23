@@ -39,11 +39,14 @@ import {
   HOST_CHOICES,
   type HostChoice,
   hostSets,
+  hostsOfReasons,
   MAX_LIMIT_HOSTS,
   outcomeLine,
+  REASON_CODES,
   type RelaunchBody,
   type RelaunchMay,
   type RelaunchOffer,
+  reasonsOf,
   type ViewOfHosts,
 } from './hostSets';
 import { countsText, runResults } from './outcomes';
@@ -73,6 +76,14 @@ export const RELAUNCH_BODY = {
       ],
     },
     includeHandled: { type: 'boolean' },
+    // AFS-438: the hosts of these reasons (GET's `reasons`).
+    reasons: {
+      type: 'array',
+      minItems: 1,
+      maxItems: REASON_CODES.length,
+      uniqueItems: true,
+      items: { type: 'string', enum: [...REASON_CODES] },
+    },
     mode: { type: 'string', enum: ['check', 'real'] },
     step: { anyOf: [STEP_SCHEMA, { type: 'null' }] },
     commit: { type: 'string', enum: ['same', 'newest'] },
@@ -212,7 +223,10 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const results = view?.summary
       ? await runResults(deps, run, view).catch(() => undefined)
       : undefined;
-    const back = new Set(results?.lines.filter((l) => l.rolledBack).map((l) => l.name));
+    const rolled = new Map(
+      (results?.lines ?? []).filter((l) => l.rolledBack).map((l) => [l.name, l.recovery] as const),
+    );
+    const back = new Set(rolled.keys());
     const late = sets.handled.filter((h) => back.has(h.host));
     const withBack = late.length
       ? {
@@ -221,7 +235,22 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
           notOk: [...sets.notOk, ...late.map((h) => h.host)],
         }
       : sets;
-    return { sets: withBack, counts: results?.counts };
+    // AFS-438: a run lost with its worker is reconciled first: the hosts that had not finished
+    // when contact was lost, by its late report or its worker's last word, are said as such.
+    let notReached: string[] = [];
+    if (run.state === 'lost' && run.lost && run.ranOn) {
+      const record = await queue.contactRecord(run.id);
+      const report = record.late?.hosts
+        ? { hosts: record.late.hosts }
+        : await lostReportOf(queue, run);
+      notReached = notFinished(report).filter(aHost);
+    }
+    // The reasons read the sets as the run reported them: a rollback is its own reason.
+    return {
+      sets: withBack,
+      counts: results?.counts,
+      reasons: reasonsOf(sets, rolled, notReached),
+    };
   };
 
   app.get<{ Params: { id: string } }>(
@@ -242,12 +271,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
           ? await setsOf(run, view, nodes)
           : undefined;
       const sets = got?.sets;
+      const reasons = got?.reasons;
       // AFS-407: the hosts counted by where they ended, adding up to the total; the sets' line
       // where they cannot be counted (the flow cannot be read).
       const line = countsText(got?.counts) ?? (sets && outcomeLine(sets));
       const offer: RelaunchOffer = {
         ...(sets ? { sets } : {}),
         ...(line ? { line } : {}),
+        ...(reasons?.length ? { reasons } : {}),
         risks: limitRisks(nodes),
         approvals: approvalTitles(nodes),
         may: await mayOf(request, run),
@@ -460,6 +491,31 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const choice = body.hosts ?? 'all';
     let relaunchOf: RelaunchOf = { id: old.id, number: old.number, hosts: 'all' };
     let names: string[] | undefined;
+    // AFS-438: hosts by explicit reasons; a set of hosts and reasons do not go together.
+    if (body.reasons) {
+      if (body.hosts !== undefined && body.hosts !== 'all')
+        return refuse(422, 'Name reasons or hosts, not both', 'reasons');
+      const view = (await queue.view(id)) as ViewOfHosts | undefined;
+      const { reasons } = await setsOf(old, view, nodes);
+      names = hostsOfReasons(reasons, body.reasons);
+      if (!names.length)
+        return refuse(
+          422,
+          `Run #${old.number} has no hosts for ${body.reasons.join(', ')}: pick a reason it has`,
+          'reasons',
+        );
+      if (names.length > MAX_LIMIT_HOSTS)
+        return refuse(422, `A run again takes at most ${MAX_LIMIT_HOSTS} hosts`, 'reasons');
+      if (names.some((n) => !aHost(n) || /[\n\r\0]/.test(n)))
+        return refuse(422, 'A host name of this run cannot be put in a limit', 'reasons');
+      relaunchOf = {
+        id: old.id,
+        number: old.number,
+        hosts: 'reasons',
+        count: names.length,
+        reasons: [...body.reasons],
+      };
+    }
     // AFS-332 (ADR-0041 §3): a run lost with its worker, again on another worker.
     const lostWorker = old.state === 'lost' && old.lost && old.ranOn ? old.ranOn : undefined;
     if (body.avoidWorker && !lostWorker)
@@ -468,7 +524,9 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         `Run #${old.number} was not lost with a worker: it runs again where its targets say`,
         'avoidWorker',
       );
-    if (choice === 'not-finished') {
+    if (body.reasons) {
+      // settled above
+    } else if (choice === 'not-finished') {
       if (!lostWorker)
         return refuse(
           422,
@@ -656,6 +714,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       // The audit entry says which hosts (the set, how many, the first names) and how it runs.
       request.auditDetail = {
         hosts: plan.relaunchOf.hosts,
+        ...(plan.relaunchOf.reasons ? { reasons: plan.relaunchOf.reasons } : {}),
         ...(plan.relaunchOf.avoidWorker ? { notOn: plan.relaunchOf.avoidWorker.name } : {}),
         ...(names
           ? {

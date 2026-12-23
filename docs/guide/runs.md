@@ -341,8 +341,8 @@ Each host of a run that ended gets one line:
   the host after its rollback and went well; **recovery failed** when that step or the rollback
   failed; otherwise **recovery not verified** (also when the verifying step was skipped for it).
 - **A rolled-back host did not go well**, even when the rollback led to an end that is not a
-  failure: the change did not land. It is one of the hosts **Only the N hosts that did not go
-  well** runs again, whatever its recovery.
+  failure: the change did not land. **Choose hosts by reason…** lists it under **Rolled back**
+  (or **Rolled back, recovery failed or not verified**), never ticked by itself.
 - **The end it reached** follows the line when it says more than the outcome (`changed ·
   upgraded`). Flows made with a designer older than 1.4 have no result labels and no verifying
   steps: every end counts by its title, and every rollback reads "recovery not verified".
@@ -363,10 +363,17 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   again).
 - **Change and run…**: opens the **Launch** tab pre-filled from this run (re-enter any secret
   inputs).
-- **Only the N hosts that did not go well**: re-runs only `failed` (a host its approval did not
-  let on, "not approved", is one of them: its approval is asked again), rolled back,
-  `unreachable` and `stopped` hosts via a per-host limit file. It is not offered when no host went well: **Run again** does the
-  same (warning first that steps on `localhost` / controller groups are
+- **Choose hosts by reason…**: each host of the run under one reason, with a box per reason:
+  **Failed**, **Unreachable** (only when Ansible itself said so), **Stopped before the end**,
+  **Not finished when contact was lost** (a run lost with its worker), **Rolled back**, **Rolled
+  back, recovery failed or not verified**, **Not approved** and **Failure handled by the flow**.
+  Only **Failed** and **Unreachable** are ticked to start with: a rollback, a missing approval, a
+  stop or a lost contact needs a tick of its own, and the dialog says what to weigh first. Under
+  the boxes it says the hosts the ticks take, the commit and the mode before anything runs; with
+  no tick nothing runs. The hosts run through a per-host limit file. A finished run's report has
+  **Run failed hosts again** beside the menu: the ticked reasons only, asked first, and absent
+  when no host failed or was unreachable. Servers before 2.0 offered **Only the N hosts that did
+  not go well** here, which took all of these at once (warning first that steps on `localhost` / controller groups are
   skipped unless included, and `run_once`, failure percentages and rolling batches see only the
   limited hosts).
   A flow that runs a playbook whose plays work on the controller keeps `localhost` in that limit

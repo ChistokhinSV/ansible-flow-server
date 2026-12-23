@@ -695,9 +695,18 @@ export const SCHEMAS = {
         {
           id: str,
           number: int,
-          hosts: of('all', 'not-ok', 'failed', 'unreachable', 'stopped', 'chosen', 'not-finished'),
+          hosts: of(
+            'all',
+            'not-ok',
+            'failed',
+            'unreachable',
+            'stopped',
+            'chosen',
+            'not-finished',
+            'reasons',
+          ),
         },
-        { count: int, avoidWorker: obj({ id: str, name: str }) },
+        { count: int, avoidWorker: obj({ id: str, name: str }), reasons: strings },
       ),
       hostLimit: obj({ count: int, hosts: strings }),
       pausedBefore: {
@@ -2318,9 +2327,10 @@ export const ANSWERS = {
         notOk: strings,
       }),
       line: str,
+      reasons: listOf(obj({ code: str, hosts: listOf(HOST_AT), preselected: bool })),
       may: obj({ again: bool, change: bool, debug: bool }, { why: str }),
     },
-    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals',
+    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals and stops',
   ),
   repositoryCheck: obj(
     { ok: bool },

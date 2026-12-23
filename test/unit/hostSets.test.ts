@@ -9,10 +9,15 @@ import {
   droppedUnreachable,
   type FlowEdge,
   type FlowStep,
+  type HostAt,
+  type HostSets,
   hostSets,
+  hostsOfReasons,
   limitFile,
   limitLine,
   outcomeLine,
+  PRESELECTED,
+  reasonsOf,
   stepIds,
   type ViewOfHosts,
 } from '../../src/server/runs/hostSets';
@@ -332,6 +337,48 @@ describe('host sets', () => {
     const bad = hostSets({ summary: { hosts: ['a'], outcome: {}, unreachable: ['a'] } }, NODES);
     expect(outcomeLine(bad)).toBe('The host did not go well: 1 unreachable');
     expect(outcomeLine(hostSets(undefined))).toBeUndefined();
+  });
+});
+
+// AFS-438 (test/contract/relaunch-reasons.json): one reason a host; only failures are ticked.
+describe('reasons to run a host again', () => {
+  const sets: HostSets = {
+    total: 6,
+    failed: [
+      { host: 'sw-01', node: 'apply', title: 'Apply config' },
+      { host: 'sw-02', node: 'apply', title: 'Apply config' },
+      { host: 'sw-03', node: 'gate', notApproved: 'rejected' },
+    ],
+    unreachable: [{ host: 'sw-04' }],
+    stopped: [{ host: 'sw-05', node: 'verify' }],
+    handled: [{ host: 'sw-06', node: 'apply' }],
+    notOk: ['sw-01', 'sw-02', 'sw-03', 'sw-04', 'sw-05'],
+  };
+  const codes = (r: ReturnType<typeof reasonsOf>) =>
+    Object.fromEntries(r.map((x) => [x.code, [x.preselected, x.hosts.map((h) => h.host)]]));
+
+  it('case 5: a failed host among rolled-back ones is the only one offered ticked', () => {
+    const back = new Map([
+      ['sw-02', 'verified' as const],
+      ['sw-06', 'not verified' as const],
+    ]);
+    expect(codes(reasonsOf(sets, back))).toEqual({
+      failed: [true, ['sw-01']],
+      unreachable: [true, ['sw-04']],
+      stopped: [false, ['sw-05']],
+      'rolled-back': [false, ['sw-02']],
+      'recovery-failed': [false, ['sw-06']],
+      'not-approved': [false, ['sw-03']],
+    });
+  });
+
+  it('case 2: rejected, rolled back and stopped hosts preselect nothing; a lost run says who did not finish', () => {
+    const only: HostSets = { ...sets, failed: [sets.failed[2] as HostAt], unreachable: [] };
+    const reasons = reasonsOf(only, new Map([['sw-06', 'verified' as const]]), ['sw-07']);
+    expect(reasons.filter((r) => r.preselected)).toEqual([]);
+    expect(hostsOfReasons(reasons, PRESELECTED)).toEqual([]);
+    expect(codes(reasons)['not-reached']).toEqual([false, ['sw-07']]);
+    expect(hostsOfReasons(reasons, ['not-approved', 'rolled-back'])).toEqual(['sw-06', 'sw-03']);
   });
 });
 
