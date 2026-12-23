@@ -17,6 +17,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
 import { heldToForm } from '../actions/form';
 import { actionFields, getAction } from '../actions/store';
+import { versionOf } from '../api/versions';
 import { signedIn } from '../auth/guards';
 import { environmentImage } from '../environments/image';
 import type { InventoryReads } from '../inventories/reader';
@@ -43,6 +44,7 @@ import {
 } from './configs';
 import type { FactsReply, InventoryAnswer, InventoryQuestion } from './facts';
 import { FactsCache } from './factsCache';
+import { fingerprintOf, planOf } from './plan';
 
 /** Reads a launch's inventory; the image is this server's when the launch names none. */
 export type InventoryReader = (
@@ -163,6 +165,8 @@ const REQUEST = {
     },
     // AFS-177: run step by step: {every: true} pauses before each step, points at those steps.
     step: STEP_SCHEMA,
+    // AFS-436: the fingerprint of the plan the caller was shown (`check`): run only that.
+    expect: { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' },
     inputs: {
       type: 'object',
       maxProperties: 200,
@@ -756,7 +760,11 @@ export function registerLaunch(
         });
       const moved = await heldAgain(config, hold, prepared.form, asked.inputs);
       if (moved) return reply.code(moved.status).send(moved.body);
+      // AFS-436: the plan as facts, and its fingerprint to launch it with (`expect`).
+      const plan = planOf(prepared.launch, prepared.form);
       return {
+        plan,
+        expect: fingerprintOf(plan),
         launch: {
           ...withoutSecrets(prepared.launch, prepared.form.fields),
           ...(request.body?.dev ? { dev: request.body.dev } : {}),
@@ -901,7 +909,7 @@ export function registerLaunch(
   const queue = deps.queue;
   if (!queue) return;
   /** Settles a launch as `check` does, and puts the run in the queue. */
-  app.post<WithId & { Body: LaunchRequest & { step?: StepRequest } }>(
+  app.post<WithId & { Body: LaunchRequest & { step?: StepRequest; expect?: string } }>(
     '/api/v1/operations/:id/launch',
     { schema: { ...ID, body: REQUEST } },
     async (request, reply) => {
@@ -911,7 +919,7 @@ export function registerLaunch(
       if (!me) return reply;
       const config = await configs.get(request.params.id);
       if (!config) return reply.code(404).send(NONE);
-      const { step: stepBody, ...body } = request.body ?? {};
+      const { step: stepBody, expect, ...body } = request.body ?? {};
       // AFS-177: step by step, as long as a pause may wait here.
       const step = stepAsked(stepBody, deps.stepTimeoutMinutes ?? STEP_TIMEOUT_MINUTES);
       if (step && 'error' in step)
@@ -1001,6 +1009,31 @@ export function registerLaunch(
         });
       const moved = await heldAgain(config, hold, prepared.form, asked.inputs);
       if (moved) return reply.code(moved.status).send(moved.body);
+      // AFS-436: run what the caller was shown, or nothing. A program's real run at v2 says what
+      // it expects; a person's page and v1 may leave it out, and it is checked when given.
+      const plan = planOf(prepared.launch, prepared.form);
+      const fingerprint = fingerprintOf(plan);
+      if (expect && expect !== fingerprint)
+        return reply.code(409).send({
+          error: 'plan_changed',
+          message:
+            'What this launch would run changed since it was shown (the commit, the inventory, the devices or an input): look at the plan again and launch with its expect',
+          plan,
+          expect: fingerprint,
+        });
+      if (
+        !expect &&
+        me.token &&
+        prepared.launch.mode === 'real' &&
+        versionOf(request.originalUrl) === 'v2'
+      )
+        return reply.code(428).send({
+          error: 'plan_expected',
+          message:
+            'A real run started by a program at /api/v2 says which plan it runs: send the expect of POST /api/v2/operations/<id>/check with the same body',
+          plan,
+          expect: fingerprint,
+        });
       // AFS-324: a step's key is its step; a pause point on no step of the flow that runs is
       // refused, naming it (the run would never pause there).
       let stepped = step;
@@ -1027,6 +1060,11 @@ export function registerLaunch(
         me,
         config.name,
       );
+      await deps.db
+        .updateTable('run')
+        .set({ plan_json: JSON.stringify(plan) })
+        .where('id', '=', run.id)
+        .execute();
       // AFS-232: a run launched by a run of the same project that holds its only place says why it
       // waits (the collection's `run` with wait: true fails at once with these words).
       const held = me.token?.run ? await queue.heldByLauncher(run, me.token.run) : undefined;

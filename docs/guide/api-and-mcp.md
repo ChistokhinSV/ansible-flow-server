@@ -51,6 +51,13 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
     "https://flows.example.com:8443/api/v2/operations/<id>/launch"
   ```
 
+- **Run what you were shown**: `POST /api/v2/operations/<id>/check` answers what a launch with the
+  same body would run, as `plan` (the commit, the flow, the mode, the targets and devices in order,
+  the inventory and its version, the inputs, credentials, image, approvals, and the steps that
+  change devices even in a check) and `expect`, a fingerprint of it. Send `expect` with the launch:
+  if any of those facts changed in between, the launch answers 409 `plan_changed` with the plan as
+  it is now, and nothing runs. A secret input shows only as `given` or `stored`. A real run started
+  with a token at `/api/v2` must send `expect` (else 428 `plan_expected`); the run keeps its plan.
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.
 - **Live streams**: follow runs (`GET /api/v1/runs/<id>/events`), the progress of a published operation and collaborative
   drafts over Server-Sent Events (`text/event-stream`).

@@ -2006,7 +2006,11 @@ export const ANSWERS = {
       launch: open(obj({ commit: str, flow: anything, mode, inputs: values, targets: strings })),
       form: ref('LaunchForm'),
     },
-    {},
+    {
+      // AFS-436: the facts it would run with (launch/plan.ts) and their fingerprint.
+      plan: values,
+      expect: str,
+    },
     'What a launch would run; nothing runs',
   ),
   facts: obj(

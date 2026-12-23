@@ -9,6 +9,12 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-436: the run plan a run was launched with: the facts it runs with, kept with it.
+  '0064_run_plan': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('run').addColumn('plan_json', 'text').execute();
+    },
+  },
   // AFS-435: a run start's Idempotency-Key, by caller, endpoint and key (hashed together), with
   // its body's hash and, once answered, the answer a resend gets. Kept a day.
   '0063_idempotency_key': {

@@ -429,6 +429,8 @@ export interface RunTable {
   inventory_read: number | null;
   /** AFS-427: hosts typed at launch for this check run, JSON `{ hosts, group? }`. */
   typed_hosts: string | null;
+  /** AFS-436: the run plan it was launched with (launch/plan.ts), JSON; null before 2.0. */
+  plan_json: string | null;
   ee_image: string | null;
   /** AFS-170: 1 when ee_image was the server's default as the run started, 0 its own, null unknown. */
   ee_default: Flag | null;
