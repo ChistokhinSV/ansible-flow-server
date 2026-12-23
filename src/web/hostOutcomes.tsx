@@ -33,6 +33,8 @@ export interface HostOutcomeLine {
   error?: string;
   /** AFS-305: its approval let it go no further (rejected, or nobody decided in time). */
   notApproved?: 'rejected' | 'timed out';
+  /** AFS-438: one masked line: what the task reported, or the generic line to the output. */
+  reason?: { kind: 'reported' | 'generic'; text: string };
 }
 
 /** AFS-407: how many of the run's hosts ended in one place (an end of the flow, or a word). */
@@ -179,16 +181,27 @@ function OutcomeRow({
           </span>
         )}
       </span>
-      {line.error && (
-        <span className="oc-why">
-          <q className="oc-error">{line.error}</q>
+      {/* AFS-438: the reason line: what the task reported, or the generic line to the output
+          where Ansible said only that a command failed. Servers before 2.0: the first error. */}
+      {line.reason?.kind === 'generic' ? (
+        <span className="oc-why" data-reason="generic">
+          <span className="muted">{line.reason.text}</span>
           {onOutput && (
             <button type="button" className="link small" onClick={() => onOutput(line.name)}>
               Show in the output
             </button>
           )}
         </span>
-      )}
+      ) : (line.reason?.text ?? line.error) ? (
+        <span className="oc-why" data-reason="reported">
+          <q className="oc-error">{line.reason?.text ?? line.error}</q>
+          {onOutput && (
+            <button type="button" className="link small" onClick={() => onOutput(line.name)}>
+              Show in the output
+            </button>
+          )}
+        </span>
+      ) : null}
       {open && more && <div className="oc-more">{more(line.name)}</div>}
     </li>
   );

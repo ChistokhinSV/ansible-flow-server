@@ -780,7 +780,11 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         const hosts = await get(`/api/v1/runs/${id}/hosts`);
         const got =
           hosts.status === 200
-            ? (hosts.json as { hosts: HostOutcomeLine[]; counts?: OutcomeCount[] })
+            ? (hosts.json as {
+                hosts: HostOutcomeLine[];
+                counts?: OutcomeCount[];
+                outputs?: Record<string, Record<string, unknown>>;
+              })
             : undefined;
         const lines = got?.hosts ?? [];
         // AFS-407: the hosts counted by where they ended, in words; "unknown" for a run that ended
@@ -846,13 +850,23 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                   // AFS-407: the end it reached and what a rollback left known of it.
                   ...(l.end ? { end: l.end.label } : {}),
                   ...(l.recovery ? { recovery: l.recovery } : {}),
-                  ...(l.error ? { error: l.error } : {}),
+                  ...(l.notApproved ? { notApproved: l.notApproved } : {}),
+                  ...(l.rolledBack ? { rolledBack: true } : {}),
+                  // AFS-438: the reason line (masked, never stderr); the raw first error as 1.x.
+                  ...(l.reason ? { reason: l.reason.text } : l.error ? { error: l.error } : {}),
                 })),
               }
             : {}),
           ...(summary?.nodes ? { steps: summary.nodes } : {}),
           // AFS-117: what the run gave back (its flow's outputs), per host.
-          ...(summary?.outputs ? { outputs: summary.outputs } : {}),
+          // AFS-438: as the hosts API gives them, the run's secret inputs masked.
+          ...(got?.counts
+            ? got.outputs
+              ? { outputs: got.outputs }
+              : {}
+            : summary?.outputs
+              ? { outputs: summary.outputs }
+              : {}),
           // AFS-395: what the flow's approvals and ends said, by step id, as text.
           ...(said && Object.keys(said).length
             ? {

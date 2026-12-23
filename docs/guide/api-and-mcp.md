@@ -73,6 +73,13 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   the branch moved since). `GET /api/v2/upgrade-report` (administrators) lists the publications and
   schedules with real runs that follow a branch, each with the commit it runs now, and in `unscoped`
   the publications with no device scope.
+- **Host outcomes**: in `GET /api/v2/runs/<id>/hosts` a host's `outcome` is one of the stable codes
+  `changed`, `not changed`, `went well`, `failed`, `unreachable` (only when Ansible itself said so),
+  `stopped` and `not reached`. A rollback (`rolledBack`), what is known after it (`recovery`) and a
+  missing approval (`notApproved`) are separate fields. `reason` is one masked line,
+  `{"kind": "reported", "text": ...}` from the failing task, or `{"kind": "generic", "text": "The
+  step failed; see its output"}` where Ansible gave no cause. stderr is never in it, nor in the CSV
+  or MCP's `run_status`, which says the same `reason`.
 - **Run again by reason**: `GET /api/v2/runs/<id>/relaunch` answers `reasons`, each host of the
   run under one `code` (`failed`, `unreachable`, `stopped`, `not-reached`, `rolled-back`,
   `recovery-failed`, `not-approved`, `handled`) with its hosts and whether it is `preselected`

@@ -52,6 +52,40 @@ describe('host outcome lines', () => {
     expect(onOutput).toHaveBeenCalledWith('sw-edge-04');
   });
 
+  it('AFS-438: says the reason line; a generic one points at the output, never quoted as an error', () => {
+    const onOutput = vi.fn();
+    const lines: HostOutcomeLine[] = [
+      {
+        name: 'sw-01',
+        outcome: 'failed',
+        ok: false,
+        step: APPLY,
+        error: 'non-zero return code',
+        reason: { kind: 'generic', text: 'The step failed; see its output' },
+      },
+      {
+        name: 'fw-01',
+        outcome: 'unreachable',
+        ok: false,
+        reason: { kind: 'reported', text: 'Connection refused on 192.0.2.30:22' },
+      },
+    ];
+    const { container } = render(
+      <HostOutcomes data={{ hosts: lines, total: 2, page: 1 }} onOutput={onOutput} />,
+    );
+    expect(container.textContent).not.toContain('non-zero return code');
+    expect(container.querySelector('[data-reason="generic"]')?.textContent).toBe(
+      'The step failed; see its outputShow in the output',
+    );
+    expect(container.querySelector('[data-reason="reported"] q')?.textContent).toBe(
+      'Connection refused on 192.0.2.30:22',
+    );
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Show in the output' })[0] as HTMLElement,
+    );
+    expect(onOutput).toHaveBeenCalledWith('sw-01');
+  });
+
   it('groups past 20 hosts as they are counted, by where they ended, the first that needs a look open', () => {
     const DONE = { key: 'done', title: 'Done', label: 'upgraded', failed: false };
     const SKIP = { key: 'skip', title: 'Nothing to do', label: 'skipped', failed: false };
