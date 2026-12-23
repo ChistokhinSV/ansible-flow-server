@@ -81,7 +81,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: `${login} Whitfield`, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -89,21 +89,21 @@ beforeAll(async () => {
   dana = await signIn('dana', true);
   omar = await signIn('omar', false);
   lina = await signIn('lina', false);
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'omar', 'rw');
   await grant(database.db, 'net', 'lina', 'operator');
   project = (
-    await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'edge',
       name: 'Edge',
       sample: 'hello',
     })
   ).json();
-  const saved = await call(omar, 'POST', `/api/v1/projects/${project.id}/files`, {
+  const saved = await call(omar, 'POST', `/api/v2/projects/${project.id}/files`, {
     changes: [{ op: 'write', path: FILE, text: FLOW }],
   });
   expect(saved.statusCode, saved.body).toBe(201);
-  const made = await call(omar, 'POST', `/api/v1/projects/${project.id}/operations`, {
+  const made = await call(omar, 'POST', `/api/v2/projects/${project.id}/operations`, {
     name: 'Token',
     flowFile: FILE,
     mode: 'check',
@@ -118,7 +118,7 @@ afterAll(async () => {
   await database.close();
 });
 
-const at = () => `/api/v1/operations/${config}`;
+const at = () => `/api/v2/operations/${config}`;
 const field = async (name: string) =>
   ((await call(omar, 'GET', `${at()}/form`)).json().fields as { name: string }[]).find(
     (f) => f.name === name,
@@ -150,7 +150,7 @@ describe('stored secret inputs of an operation (AFS-400)', () => {
       kept.body,
       (await call(omar, 'GET', at())).body,
       (await call(omar, 'GET', `${at()}/form`)).body,
-      (await call(omar, 'GET', `/api/v1/projects/${project.id}/operations`)).body,
+      (await call(omar, 'GET', `/api/v2/projects/${project.id}/operations`)).body,
     ])
       expect(text).not.toContain(VALUE);
     expect(await field('api_token')).toMatchObject({ secret: true, stored: true, text: '' });
@@ -177,7 +177,7 @@ describe('stored secret inputs of an operation (AFS-400)', () => {
     expect(run.statusCode, run.body).toBe(201);
     expect(run.body).not.toContain(VALUE);
     expect((await queue.inputsOf(run.json().id))?.api_token).toBe(VALUE);
-    expect((await call(lina, 'GET', `/api/v1/runs/${run.json().id}`)).body).not.toContain(VALUE);
+    expect((await call(lina, 'GET', `/api/v2/runs/${run.json().id}`)).body).not.toContain(VALUE);
 
     // One typed at launch wins for that run.
     const own = await call(lina, 'POST', `${at()}/launch`, { inputs: { api_token: 'typed-once' } });

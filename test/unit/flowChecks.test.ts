@@ -79,7 +79,7 @@ for (const [name, config] of databases) {
     const call = (who: string, method: 'GET' | 'POST', url: string, body?: object) =>
       app.inject({
         method,
-        url: `/api/v1${url}`,
+        url: `/api/v2${url}`,
         headers: {
           authorization: `Bearer ${tokens[who]}`,
           ...(body ? { 'content-type': 'application/json' } : {}),

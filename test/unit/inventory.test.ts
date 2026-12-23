@@ -53,7 +53,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: login, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -61,17 +61,17 @@ beforeAll(async () => {
   dana = await signIn('dana', true);
   omar = await signIn('omar', false);
   lina = await signIn('lina', false);
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'omar', 'rw');
   await grant(database.db, 'net', 'lina', 'ro');
   const made = (
-    await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'edge',
       name: 'Edge',
       sample: 'hello',
     })
   ).json();
-  const saved = await call(dana, 'POST', `/api/v1/projects/${made.id}/files`, {
+  const saved = await call(dana, 'POST', `/api/v2/projects/${made.id}/files`, {
     base: made.commit,
     message: 'Add the lab inventory',
     changes: [
@@ -108,9 +108,9 @@ afterAll(async () => {
 });
 
 const read = (who: string, query = '') =>
-  call(who, 'GET', `/api/v1/projects/${project.id}/inventory${query}`);
+  call(who, 'GET', `/api/v2/projects/${project.id}/inventory${query}`);
 const change = (who: string, body: Record<string, unknown>) =>
-  call(who, 'POST', `/api/v1/projects/${project.id}/inventory/changes`, {
+  call(who, 'POST', `/api/v2/projects/${project.id}/inventory/changes`, {
     inventory: 'inventories/lab.yml',
     ...body,
   });
@@ -397,7 +397,7 @@ describe('masking a whole file', () => {
 describe('secrets over several lines through the routes', () => {
   it('never answers them: not in the model, not in a preview', async () => {
     const head = (await read(lina)).json().commit;
-    const written = await call(dana, 'POST', `/api/v1/projects/${project.id}/files`, {
+    const written = await call(dana, 'POST', `/api/v2/projects/${project.id}/files`, {
       base: head,
       message: 'fw-01 variables',
       changes: [
@@ -451,8 +451,9 @@ describe("the MCP list's values", () => {
 
 // AFS-319: the server's tool is read-only: it neither points to an edit it lacks nor ignores one.
 describe("the MCP tool's answer", () => {
+  // MCP asks the server's own routes at /api/v1 from inside it (mark.ts); a test asks /api/v2.
   const get = async (url: string) => {
-    const r = await call(lina, 'GET', url);
+    const r = await call(lina, 'GET', url.replace(/^\/api\/v1\//, '/api/v2/'));
     return { status: r.statusCode, json: r.json(), text: r.body };
   };
 
@@ -474,7 +475,7 @@ describe("the MCP tool's answer", () => {
 describe('inventories not named like one (AFS-308)', () => {
   it('lists root INI and YAML inventories and those operations use, not playbooks', async () => {
     const head = (await read(lina)).json().commit;
-    const written = await call(dana, 'POST', `/api/v1/projects/${project.id}/files`, {
+    const written = await call(dana, 'POST', `/api/v2/projects/${project.id}/files`, {
       base: head,
       message: 'Root files',
       changes: [

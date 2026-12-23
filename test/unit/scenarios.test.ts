@@ -33,6 +33,7 @@ import { ScenarioChecks } from '../../src/server/scenarios/checks';
 import { Schedules } from '../../src/server/schedules/schedules';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { emptyPeople, emptyWorkspaces } from './helpers/clean';
+import { withExpect } from './helpers/expect';
 import { type TestRepo, testRepo } from './helpers/repo';
 
 const bytes = newKey();
@@ -95,16 +96,32 @@ for (const [name, config] of databases) {
     const tokens: Record<string, string> = {};
     const ids: Record<string, string> = {};
     const db = () => database.db;
-    const call = (who: string, method: 'GET' | 'POST', url: string, body?: object) =>
+    const ask = (who: string, method: 'GET' | 'POST', url: string, body?: object) =>
       app.inject({
         method,
-        url: `/api/v1${url}`,
+        url: `/api/v2${url}`,
         headers: {
           authorization: `Bearer ${tokens[who]}`,
           ...(body ? { 'content-type': 'application/json' } : {}),
         },
         ...(body ? { payload: JSON.stringify(body) } : {}),
       });
+    const call = async (who: string, method: 'GET' | 'POST', url: string, body?: object) =>
+      ask(
+        who,
+        method,
+        url,
+        method === 'POST'
+          ? await withExpect(
+              async (u, p) => {
+                const r = await ask(who, 'POST', u, p);
+                return { status: r.statusCode, body: r.body ? r.json() : undefined };
+              },
+              url,
+              body,
+            )
+          : body,
+      );
     const FLOW = 'flows/hello.flow.yaml';
     const checks = () => db().selectFrom('scenario_check').selectAll().execute();
     /** The job of a check ends as its worker would end it. */

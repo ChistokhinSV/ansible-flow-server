@@ -193,7 +193,7 @@ describe('starting a hosted project over the API', () => {
       });
       const reply = await app.inject({
         method: 'POST',
-        url: '/api/v1/session',
+        url: '/api/v2/session',
         payload: { login, password: 'correct horse battery staple' },
       });
       return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -203,7 +203,7 @@ describe('starting a hosted project over the API', () => {
     lina = await signIn('lina', false);
     await app.inject({
       method: 'POST',
-      url: '/api/v1/workspaces',
+      url: '/api/v2/workspaces',
       headers: { cookie: dana },
       payload: { key: 'net', name: 'Network' },
     });
@@ -234,11 +234,11 @@ describe('starting a hosted project over the API', () => {
     });
 
   it('makes a project from a sample: one commit by its maker, its flows listed, a push recorded', async () => {
-    expect((await call(omar, 'GET', '/api/v1/samples')).json()[0]).toMatchObject({
+    expect((await call(omar, 'GET', '/api/v2/samples')).json()[0]).toMatchObject({
       key: 'hello',
       name: 'Hello, Ansible',
     });
-    const wrong = await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    const wrong = await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'nope',
       name: 'Nope',
       sample: 'nope',
@@ -246,9 +246,9 @@ describe('starting a hosted project over the API', () => {
     expect(wrong.statusCode).toBe(400);
     expect(wrong.json().message).toBe('No sample "nope"');
     // A wrong sample made nothing.
-    expect((await call(dana, 'GET', '/api/v1/workspaces/net/projects')).json()).toEqual([]);
+    expect((await call(dana, 'GET', '/api/v2/workspaces/net/projects')).json()).toEqual([]);
 
-    const made = await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    const made = await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'hello',
       name: 'Hello',
       sample: 'hello',
@@ -257,7 +257,7 @@ describe('starting a hosted project over the API', () => {
     const project = made.json();
     expect(project).toMatchObject({ hosted: true, sync: { state: 'ok' } });
     expect(project.commit).toMatch(/^[0-9a-f]{40}$/);
-    const flows = await call(dana, 'GET', `/api/v1/projects/${project.id}/flows`);
+    const flows = await call(dana, 'GET', `/api/v2/projects/${project.id}/flows`);
     expect(flows.json().flows.map((f: { file: string }) => f.file)).toEqual([
       'flows/hello/hello.flow.yaml',
     ]);
@@ -274,7 +274,7 @@ describe('starting a hosted project over the API', () => {
     ]);
     // AFS-124: the sample's operations come with it, so the flow runs at once.
     const wanted = sampleLaunches('hello');
-    const configs = (await call(dana, 'GET', `/api/v1/projects/${project.id}/operations`)).json();
+    const configs = (await call(dana, 'GET', `/api/v2/projects/${project.id}/operations`)).json();
     expect(
       configs.map((c: { name: string; flowFile: string; inputs: unknown; mode: string }) => [
         c.name,
@@ -285,7 +285,7 @@ describe('starting a hosted project over the API', () => {
     ).toEqual(wanted.map((c) => [c.name, c.flowFile, c.inputs ?? {}, c.mode ?? 'check']));
 
     // Only while empty.
-    const again = await call(dana, 'POST', `/api/v1/projects/${project.id}/start`, {
+    const again = await call(dana, 'POST', `/api/v2/projects/${project.id}/start`, {
       sample: 'hello',
     });
     expect(again.statusCode).toBe(409);
@@ -294,7 +294,7 @@ describe('starting a hosted project over the API', () => {
 
   it('starts an empty project from an archive, by someone with rw on the workspace', async () => {
     const project = (
-      await call(dana, 'POST', '/api/v1/workspaces/net/projects', { key: 'ops', name: 'Ops' })
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', { key: 'ops', name: 'Ops' })
     ).json();
     const archive = await tarGz([
       { name: 'ops/flows/hello/hello.flow.yaml', text: sampleText('hello') },
@@ -302,7 +302,7 @@ describe('starting a hosted project over the API', () => {
       { name: 'ops/.gitignore', text: '*.retry\n' },
       { name: 'ops/site.retry', text: 'ignored by .gitignore, still sent' },
     ]);
-    const url = `/api/v1/projects/${project.id}/start`;
+    const url = `/api/v2/projects/${project.id}/start`;
     await grant(database.db, 'net', 'lina', 'ro');
     expect((await call(lina, 'POST', url, archive, 'application/gzip')).statusCode).toBe(403);
     await grant(database.db, 'net', 'omar', 'rw');
@@ -330,18 +330,18 @@ describe('starting a hosted project over the API', () => {
     const source = join(root, 'source.git');
     execFileSync('git', ['init', '--bare', '-q', source]);
     const external = (
-      await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
         key: 'ext',
         name: 'Ext',
         gitUrl: source,
       })
     ).json();
-    const refused = await call(dana, 'POST', `/api/v1/projects/${external.id}/start`, {
+    const refused = await call(dana, 'POST', `/api/v2/projects/${external.id}/start`, {
       sample: 'hello',
     });
     expect(refused.statusCode).toBe(400);
     expect(refused.json().message).toMatch(/source of its own/);
-    const bothAsked = await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    const bothAsked = await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'both',
       name: 'Both',
       gitUrl: source,
@@ -349,9 +349,9 @@ describe('starting a hosted project over the API', () => {
     });
     expect(bothAsked.statusCode).toBe(400);
     const empty = (
-      await call(dana, 'POST', '/api/v1/workspaces/net/projects', { key: 'e', name: 'E' })
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', { key: 'e', name: 'E' })
     ).json();
-    expect((await call(dana, 'POST', `/api/v1/projects/${empty.id}/start`, {})).statusCode).toBe(
+    expect((await call(dana, 'POST', `/api/v2/projects/${empty.id}/start`, {})).statusCode).toBe(
       400,
     );
   });

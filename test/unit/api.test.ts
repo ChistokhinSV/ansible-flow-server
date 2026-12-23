@@ -93,7 +93,7 @@ for (const [name, config] of databases) {
         inventory: async () => ({ environment: 'test' }),
       });
       await createUser(db(), { login: 'dana', name: 'Dana', password: PASSWORD, admin: true });
-      const reply = await call('POST', '/api/v1/session', undefined, {
+      const reply = await call('POST', '/api/v2/session', undefined, {
         login: 'dana',
         password: PASSWORD,
       });
@@ -105,11 +105,11 @@ for (const [name, config] of databases) {
     });
 
     it('describes itself as OpenAPI, to anyone, every route with what it does and who may', async () => {
-      const reply = await call('GET', '/api/v1/openapi.json');
+      const reply = await call('GET', '/api/v2/openapi.json');
       expect(reply.statusCode).toBe(200);
       const doc = reply.json();
       expect(doc.openapi).toBe('3.1.0');
-      const events = doc.paths['/api/v1/runs/{id}/events'].get;
+      const events = doc.paths['/api/v2/runs/{id}/events'].get;
       expect(events.summary).toMatch(/server-sent events/);
       expect(events.tags).toEqual(['Runs']);
       expect(events.parameters).toEqual(
@@ -117,7 +117,7 @@ for (const [name, config] of databases) {
           expect.objectContaining({ name: 'id', in: 'path', required: true }),
         ]),
       );
-      const token = doc.paths['/api/v1/tokens'].post;
+      const token = doc.paths['/api/v2/tokens'].post;
       // AFS-255: a short heading; the whole text and who may, below.
       expect(token.summary).toBe('Make an access token');
       expect(token.description).toBe(
@@ -131,10 +131,10 @@ for (const [name, config] of databases) {
         'mcpRunControl',
         'workspace',
       ]);
-      expect(doc.paths['/api/v1/meta'].get.security).toEqual([]);
+      expect(doc.paths['/api/meta'].get.security).toEqual([]);
       // The filters of a list are its parameters.
       expect(
-        doc.paths['/api/v1/runs'].get.parameters.map((p: { name: string }) => p.name).sort(),
+        doc.paths['/api/v2/runs'].get.parameters.map((p: { name: string }) => p.name).sort(),
       ).toEqual([
         'before',
         'by',
@@ -148,17 +148,19 @@ for (const [name, config] of databases) {
         'worker',
         'workspace',
       ]);
-      expect(doc.paths['/api/v1/users/{id}/access'].get.description).toMatch(
+      expect(doc.paths['/api/v2/users/{id}/access'].get.description).toMatch(
         /Who: administrators.$/,
       );
-      expect(doc.paths['/api/v1/groups/{id}/grants'].get.description).toMatch(
+      expect(doc.paths['/api/v2/groups/{id}/grants'].get.description).toMatch(
         /Who: administrators.$/,
       );
       // Each described route is one the server has, and the other way round.
       let count = 0;
       for (const route of Object.keys(ROUTES)) {
         const [method, url] = route.split(' ') as [string, string];
-        const path = url.replace(/:([A-Za-z_]+)/g, '{$1}');
+        // Asked at v2: the v2 addresses; v1's meta has no twin there (/api/meta says it).
+        if (url === '/api/v1/meta') continue;
+        const path = url.replace(/^\/api\/v1\//, '/api/v2/').replace(/:([A-Za-z_]+)/g, '{$1}');
         expect(doc.paths[path]?.[method.toLowerCase()], route).toBeTruthy();
         count++;
       }
@@ -172,13 +174,13 @@ for (const [name, config] of databases) {
     });
 
     it('service accounts: no password, tokens made for them by an administrator', async () => {
-      const refused = await call('POST', '/api/v1/users', admin, {
+      const refused = await call('POST', '/api/v2/users', admin, {
         login: 'ci-bot',
         service: true,
         password: PASSWORD,
       });
       expect(refused.statusCode).toBe(400);
-      const made = await call('POST', '/api/v1/users', admin, {
+      const made = await call('POST', '/api/v2/users', admin, {
         login: 'ci-bot',
         name: 'CI pipeline',
         service: true,
@@ -187,38 +189,38 @@ for (const [name, config] of databases) {
       const bot = made.json();
       expect(bot).toMatchObject({ login: 'ci-bot', service: true, admin: false });
       expect(
-        (await call('PUT', `/api/v1/users/${bot.id}/password`, admin, { password: PASSWORD }))
+        (await call('PUT', `/api/v2/users/${bot.id}/password`, admin, { password: PASSWORD }))
           .statusCode,
       ).toBe(400);
       // It cannot sign in: there is no password to sign in with.
       expect(
-        (await call('POST', '/api/v1/session', undefined, { login: 'ci-bot', password: PASSWORD }))
+        (await call('POST', '/api/v2/session', undefined, { login: 'ci-bot', password: PASSWORD }))
           .statusCode,
       ).toBe(401);
 
-      const token = await call('POST', `/api/v1/users/${bot.id}/tokens`, admin, {
+      const token = await call('POST', `/api/v2/users/${bot.id}/tokens`, admin, {
         name: 'pipeline',
         readOnly: true,
       });
       expect(token.statusCode).toBe(201);
       const secret = token.json().token as string;
-      expect((await call('GET', '/api/v1/session', secret)).json()).toMatchObject({
+      expect((await call('GET', '/api/v2/session', secret)).json()).toMatchObject({
         login: 'ci-bot',
       });
       // Not for a person (they make their own), and not by a token.
-      const person = (await call('GET', '/api/v1/users', admin))
+      const person = (await call('GET', '/api/v2/users', admin))
         .json()
         .find((u: { login: string }) => u.login === 'dana');
       expect(
-        (await call('POST', `/api/v1/users/${person.id}/tokens`, admin, { name: 'x' })).statusCode,
+        (await call('POST', `/api/v2/users/${person.id}/tokens`, admin, { name: 'x' })).statusCode,
       ).toBe(400);
       expect(
-        (await call('POST', `/api/v1/users/${bot.id}/tokens`, secret, { name: 'x' })).statusCode,
+        (await call('POST', `/api/v2/users/${bot.id}/tokens`, secret, { name: 'x' })).statusCode,
       ).toBe(403);
       // AFS-195: opening a draft is a write: refused before its form is checked (no ?path).
       const draft = await call(
         'POST',
-        '/api/v1/projects/00000000-0000-4000-8000-000000000000/drafts',
+        '/api/v2/projects/00000000-0000-4000-8000-000000000000/drafts',
         secret,
       );
       expect(draft.statusCode).toBe(403);
@@ -227,22 +229,22 @@ for (const [name, config] of databases) {
 
     it('a token for one workspace reaches that workspace and nothing else', async () => {
       const net = (
-        await call('POST', '/api/v1/workspaces', admin, { key: 'net', name: 'Network' })
+        await call('POST', '/api/v2/workspaces', admin, { key: 'net', name: 'Network' })
       ).json();
       const lab = (
-        await call('POST', '/api/v1/workspaces', admin, { key: 'lab', name: 'Lab' })
+        await call('POST', '/api/v2/workspaces', admin, { key: 'lab', name: 'Lab' })
       ).json();
       const core = (
-        await call('POST', '/api/v1/workspaces/net/projects', admin, { key: 'core', name: 'Core' })
+        await call('POST', '/api/v2/workspaces/net/projects', admin, { key: 'core', name: 'Core' })
       ).json();
       const toys = (
-        await call('POST', '/api/v1/workspaces/lab/projects', admin, { key: 'toys', name: 'Toys' })
+        await call('POST', '/api/v2/workspaces/lab/projects', admin, { key: 'toys', name: 'Toys' })
       ).json();
       expect(
-        (await call('POST', '/api/v1/tokens', admin, { name: 'x', workspace: 'nowhere' }))
+        (await call('POST', '/api/v2/tokens', admin, { name: 'x', workspace: 'nowhere' }))
           .statusCode,
       ).toBe(400);
-      const made = await call('POST', '/api/v1/tokens', admin, {
+      const made = await call('POST', '/api/v2/tokens', admin, {
         name: 'net only',
         workspace: 'net',
       });
@@ -251,34 +253,34 @@ for (const [name, config] of databases) {
 
       const status = async (method: string, url: string) =>
         (await call(method, url, token)).statusCode;
-      expect(await status('GET', '/api/v1/session')).toBe(200);
-      expect(await status('GET', '/api/v1/workspaces/net')).toBe(200);
-      expect(await status('GET', `/api/v1/projects/${core.id}`)).toBe(200);
-      expect(await status('GET', `/api/v1/runs?project=${core.id}`)).toBe(200);
-      expect(await status('GET', '/api/v1/workspaces/lab')).toBe(403);
-      expect(await status('GET', `/api/v1/workspaces/${lab.id}/projects`)).toBe(403);
-      expect(await status('GET', `/api/v1/projects/${toys.id}`)).toBe(403);
-      expect(await status('GET', `/api/v1/runs?project=${toys.id}`)).toBe(403);
+      expect(await status('GET', '/api/v2/session')).toBe(200);
+      expect(await status('GET', '/api/v2/workspaces/net')).toBe(200);
+      expect(await status('GET', `/api/v2/projects/${core.id}`)).toBe(200);
+      expect(await status('GET', `/api/v2/runs?project=${core.id}`)).toBe(200);
+      expect(await status('GET', '/api/v2/workspaces/lab')).toBe(403);
+      expect(await status('GET', `/api/v2/workspaces/${lab.id}/projects`)).toBe(403);
+      expect(await status('GET', `/api/v2/projects/${toys.id}`)).toBe(403);
+      expect(await status('GET', `/api/v2/runs?project=${toys.id}`)).toBe(403);
       // AFS-274: its own workspace's runs by the workspace's key, not another's.
-      expect(await status('GET', '/api/v1/runs?workspace=net')).toBe(200);
-      expect(await status('GET', '/api/v1/runs?workspace=lab')).toBe(403);
+      expect(await status('GET', '/api/v2/runs?workspace=net')).toBe(200);
+      expect(await status('GET', '/api/v2/runs?workspace=lab')).toBe(403);
       // The approvals list spans workspaces and narrows itself to the token's, as the inbox does.
-      expect(await status('GET', '/api/v1/approvals')).toBe(200);
-      expect(await status('GET', '/api/v1/approvals?workspace=net')).toBe(200);
-      expect(await status('GET', '/api/v1/approvals?workspace=lab')).toBe(403);
+      expect(await status('GET', '/api/v2/approvals')).toBe(200);
+      expect(await status('GET', '/api/v2/approvals?workspace=net')).toBe(200);
+      expect(await status('GET', '/api/v2/approvals?workspace=lab')).toBe(403);
       // What spans workspaces is out of its reach.
-      expect(await status('GET', '/api/v1/workspaces')).toBe(403);
-      expect(await status('GET', '/api/v1/runs')).toBe(403);
-      expect(await status('GET', '/api/v1/users')).toBe(403);
-      expect(await status('GET', '/api/v1/audit')).toBe(403);
-      const refused = await call('GET', '/api/v1/workspaces/lab', token);
+      expect(await status('GET', '/api/v2/workspaces')).toBe(403);
+      expect(await status('GET', '/api/v2/runs')).toBe(403);
+      expect(await status('GET', '/api/v2/users')).toBe(403);
+      expect(await status('GET', '/api/v2/audit')).toBe(403);
+      const refused = await call('GET', '/api/v2/workspaces/lab', token);
       expect(refused.json()).toMatchObject({ error: 'out_of_scope' });
       // And git: the project of its workspace, not the other's.
       expect(await status('GET', '/git/net/core.git/info/refs?service=git-upload-pack')).toBe(200);
       expect(await status('GET', '/git/lab/toys.git/info/refs?service=git-upload-pack')).toBe(403);
       // A token for all workspaces still reaches them all.
-      const all = (await call('POST', '/api/v1/tokens', admin, { name: 'all' })).json().token;
-      expect((await call('GET', '/api/v1/workspaces/lab', all)).statusCode).toBe(200);
+      const all = (await call('POST', '/api/v2/tokens', admin, { name: 'all' })).json().token;
+      expect((await call('GET', '/api/v2/workspaces/lab', all)).statusCode).toBe(200);
     });
 
     it('the user commands add a service account and make a token for one workspace', async () => {
@@ -300,8 +302,8 @@ for (const [name, config] of databases) {
       expect(await run('token', 'deploy-bot', '--workspace', 'net', '--name', 'deploy')).toBe(0);
       const token = out.at(-1) as string;
       await grant(db(), 'net', 'deploy-bot');
-      expect((await call('GET', '/api/v1/workspaces/net', token)).statusCode).toBe(200);
-      expect((await call('GET', '/api/v1/workspaces/lab', token)).statusCode).toBe(403);
+      expect((await call('GET', '/api/v2/workspaces/net', token)).statusCode).toBe(200);
+      expect((await call('GET', '/api/v2/workspaces/lab', token)).statusCode).toBe(403);
       expect(await run('token', 'deploy-bot', '--workspace', 'nowhere')).toBe(1);
     });
   });

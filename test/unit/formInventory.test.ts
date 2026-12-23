@@ -45,7 +45,7 @@ describe('a launch form reads the operation’s workspace inventory (AFS-429)', 
   const call = async (who: string, method: string, url: string, payload?: object) => {
     const reply = await app.inject({
       method: method as 'GET',
-      url: `/api/v1${url}`,
+      url: `/api/v2${url}`,
       headers: { authorization: `Bearer ${tokens[who]}` },
       ...(payload ? { payload } : {}),
     });

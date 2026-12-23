@@ -84,7 +84,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: `${login} Whitfield`, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -93,18 +93,18 @@ beforeAll(async () => {
   omar = await signIn('omar', false);
   lina = await signIn('lina', false);
   await signIn('mia', false);
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'omar', 'rw');
   await grant(database.db, 'net', 'lina', 'ro');
   await grant(database.db, 'net', 'mia', 'ro');
   project = (
-    await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'edge',
       name: 'Edge',
       sample: 'hello',
     })
   ).json();
-  const saved = await call(omar, 'POST', `/api/v1/projects/${project.id}/files`, {
+  const saved = await call(omar, 'POST', `/api/v2/projects/${project.id}/files`, {
     changes: [
       { op: 'write', path: 'site.yml', text: SITE },
       { op: 'write', path: 'scripts/check_bgp.py', text: CHECK_BGP },
@@ -120,12 +120,12 @@ afterAll(async () => {
 
 describe('an operation made without the canvas (AFS-413)', () => {
   it('offers the branch scripts, and reads a script fields from its text', async () => {
-    const offer = (await call(omar, 'GET', `/api/v1/projects/${project.id}/first-check`)).json();
+    const offer = (await call(omar, 'GET', `/api/v2/projects/${project.id}/first-check`)).json();
     expect(offer.scripts).toEqual(['scripts/check_bgp.py', 'scripts/plain.sh']);
     const r = await call(
       omar,
       'GET',
-      `/api/v1/projects/${project.id}/script-fields?path=scripts/check_bgp.py`,
+      `/api/v2/projects/${project.id}/script-fields?path=scripts/check_bgp.py`,
     );
     expect(r.statusCode, r.body).toBe(200);
     expect(r.json().fields.map((f: { name: string }) => f.name)).toEqual([
@@ -136,7 +136,7 @@ describe('an operation made without the canvas (AFS-413)', () => {
     const none = await call(
       omar,
       'GET',
-      `/api/v1/projects/${project.id}/script-fields?path=scripts/plain.sh`,
+      `/api/v2/projects/${project.id}/script-fields?path=scripts/plain.sh`,
     );
     expect(none.json().fields).toEqual([]);
     expect(
@@ -144,14 +144,14 @@ describe('an operation made without the canvas (AFS-413)', () => {
         await call(
           lina,
           'GET',
-          `/api/v1/projects/${project.id}/script-fields?path=scripts/plain.sh`,
+          `/api/v2/projects/${project.id}/script-fields?path=scripts/plain.sh`,
         )
       ).statusCode,
     ).toBe(403);
   });
 
   it('from a playbook: one commit of a flow of one step bound to it, the operation, no run', async () => {
-    const r = await call(omar, 'POST', `/api/v1/projects/${project.id}/make-operation`, {
+    const r = await call(omar, 'POST', `/api/v2/projects/${project.id}/make-operation`, {
       playbook: 'site.yml',
       inventory: 'inventory.ini',
     });
@@ -168,7 +168,7 @@ describe('an operation made without the canvas (AFS-413)', () => {
     expect(runs).toEqual([]);
     // Again: the name and the key are free ones.
     const again = (
-      await call(omar, 'POST', `/api/v1/projects/${project.id}/make-operation`, {
+      await call(omar, 'POST', `/api/v2/projects/${project.id}/make-operation`, {
         playbook: 'site.yml',
       })
     ).json();
@@ -177,7 +177,7 @@ describe('an operation made without the canvas (AFS-413)', () => {
   });
 
   it('from a script: only the confirmed fields are asked; once on the controller with the list', async () => {
-    const r = await call(omar, 'POST', `/api/v1/projects/${project.id}/make-operation`, {
+    const r = await call(omar, 'POST', `/api/v2/projects/${project.id}/make-operation`, {
       script: 'scripts/check_bgp.py',
       name: 'Check BGP',
       fields: ['site', 'strict'],
@@ -197,7 +197,7 @@ describe('an operation made without the canvas (AFS-413)', () => {
     expect(step.inputs.run_hosts.default).toBe('{{ ansible_play_hosts_all }}');
     expect(step.inputs.site.from).toBe('flow.site');
     // On each device: the script is copied there; no list of devices.
-    const each = await call(omar, 'POST', `/api/v1/projects/${project.id}/make-operation`, {
+    const each = await call(omar, 'POST', `/api/v2/projects/${project.id}/make-operation`, {
       script: 'scripts/check_bgp.py',
       name: 'Check BGP each',
       fields: [],
@@ -212,20 +212,20 @@ describe('an operation made without the canvas (AFS-413)', () => {
   });
 
   it('refuses a field the script does not take, two sources, and ro', async () => {
-    const wrong = await call(omar, 'POST', `/api/v1/projects/${project.id}/make-operation`, {
+    const wrong = await call(omar, 'POST', `/api/v2/projects/${project.id}/make-operation`, {
       script: 'scripts/check_bgp.py',
       fields: ['vrf'],
     });
     expect(wrong.statusCode).toBe(422);
     expect(wrong.json().message).toContain('does not take vrf');
-    const both = await call(omar, 'POST', `/api/v1/projects/${project.id}/make-operation`, {
+    const both = await call(omar, 'POST', `/api/v2/projects/${project.id}/make-operation`, {
       playbook: 'site.yml',
       script: 'scripts/plain.sh',
     });
     expect(both.statusCode).toBe(422);
     expect(
       (
-        await call(lina, 'POST', `/api/v1/projects/${project.id}/make-operation`, {
+        await call(lina, 'POST', `/api/v2/projects/${project.id}/make-operation`, {
           playbook: 'site.yml',
         })
       ).statusCode,
@@ -234,7 +234,7 @@ describe('an operation made without the canvas (AFS-413)', () => {
 
   it('from a flow: no commit, the operation only', async () => {
     const before = await git.resolve(project.id, 'main');
-    const r = await call(omar, 'POST', `/api/v1/projects/${project.id}/make-operation`, {
+    const r = await call(omar, 'POST', `/api/v2/projects/${project.id}/make-operation`, {
       flow: 'flows/site/site.flow.yaml',
       name: 'Site nightly',
     });
@@ -245,12 +245,12 @@ describe('an operation made without the canvas (AFS-413)', () => {
 
   it('published, it says what it runs and how many may run it', async () => {
     const op = (
-      await call(omar, 'POST', `/api/v1/projects/${project.id}/make-operation`, {
+      await call(omar, 'POST', `/api/v2/projects/${project.id}/make-operation`, {
         flow: 'flows/site/site.flow.yaml',
         name: 'Site published',
       })
     ).json().operation.id;
-    const put = await call(dana, 'PUT', `/api/v1/operations/${op}/publication`, {
+    const put = await call(dana, 'PUT', `/api/v2/operations/${op}/publication`, {
       title: 'Edge baseline',
       summary: 'Sets the edge baseline.',
       asked: [],
@@ -260,7 +260,7 @@ describe('an operation made without the canvas (AFS-413)', () => {
     });
     expect(put.statusCode, put.body).toBe(200);
     const read = async () =>
-      (await call(dana, 'GET', `/api/v1/operations/${op}/publication`)).json().standing;
+      (await call(dana, 'GET', `/api/v2/operations/${op}/publication`)).json().standing;
     let standing = await read();
     expect(standing.runners).toBe(0);
     expect(runnersWords(standing.runners)).toBe('Nobody but editors can run this yet');
@@ -270,8 +270,8 @@ describe('an operation made without the canvas (AFS-413)', () => {
       `Published · follows main, now at ${standing.commit.slice(0, 12)}`,
     );
     // A person and a group with them in it: each person once.
-    await call(dana, 'POST', `/api/v1/operations/${op}/publication/grants`, { user: 'lina' });
-    const group = (await call(dana, 'POST', '/api/v1/groups', { name: 'nightshift' })).json();
+    await call(dana, 'POST', `/api/v2/operations/${op}/publication/grants`, { user: 'lina' });
+    const group = (await call(dana, 'POST', '/api/v2/groups', { name: 'nightshift' })).json();
     const ids = (
       await database.db
         .selectFrom('user_account')
@@ -280,9 +280,9 @@ describe('an operation made without the canvas (AFS-413)', () => {
         .execute()
     ).map((u) => u.id);
     expect(
-      (await call(dana, 'PUT', `/api/v1/groups/${group.id}/members`, { users: ids })).statusCode,
+      (await call(dana, 'PUT', `/api/v2/groups/${group.id}/members`, { users: ids })).statusCode,
     ).toBe(200);
-    await call(dana, 'POST', `/api/v1/operations/${op}/publication/grants`, {
+    await call(dana, 'POST', `/api/v2/operations/${op}/publication/grants`, {
       group: 'nightshift',
     });
     standing = await read();
@@ -290,7 +290,7 @@ describe('an operation made without the canvas (AFS-413)', () => {
     expect(runnersWords(standing.runners)).toBe('2 people can run this now');
     // Who may not change it is not told.
     expect(
-      (await call(lina, 'GET', `/api/v1/operations/${op}/publication`)).json().standing,
+      (await call(lina, 'GET', `/api/v2/operations/${op}/publication`)).json().standing,
     ).toBeUndefined();
   });
 

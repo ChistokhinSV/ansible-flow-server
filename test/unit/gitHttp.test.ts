@@ -261,7 +261,7 @@ describe('who may use the git address', () => {
     expect(asked.headers['www-authenticate']).toMatch(/^Basic realm=/);
     const signIn = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login: 'dana', password: PASSWORD },
     });
     const cookie = /afs_session=[^;]*/.exec([signIn.headers['set-cookie']].flat().join(';'))?.[0];

@@ -105,7 +105,7 @@ async function seed(
   let cookie = '';
   // biome-ignore lint/suspicious/noExplicitAny: the answers are read by the few fields used here
   const call = async (method: string, path: string, body?: unknown): Promise<any> => {
-    const res = await fetch(`${base}/api/v1${path}`, {
+    const res = await fetch(`${base}/api/v2${path}`, {
       method,
       headers: {
         ...(cookie ? { cookie } : {}),
@@ -227,7 +227,7 @@ async function seed(
   const fileAt = async (commit: string, path: string) =>
     (
       await fetch(
-        `${base}/api/v1/projects/${hello.id}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
+        `${base}/api/v2/projects/${hello.id}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
         { headers: { cookie } },
       )
     ).text();
@@ -609,7 +609,7 @@ scenarios:
     flow,
   });
   // AFS-289: a refused sign-in, so the audit log has a result with its status ("refused 401").
-  await fetch(`${base}/api/v1/session`, {
+  await fetch(`${base}/api/v2/session`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ login: 'mia', password: 'not-her-password' }),

@@ -64,7 +64,7 @@ beforeAll(async () => {
   await grant(database.db, 'net', 'omar');
   const signIn = await app.inject({
     method: 'POST',
-    url: '/api/v1/session',
+    url: '/api/v2/session',
     payload: { login: 'omar', password: PASSWORD },
   });
   cookie = /afs_session=[^;]*/.exec([signIn.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -179,7 +179,7 @@ describe('repository findings (AFS-246)', () => {
       );
       const lab = (await sync.sync(made.id)) as Project;
       const codes = async (file: string) => {
-        const view = await get(`/api/v1/projects/${lab.id}/flows/view?path=${file}`);
+        const view = await get(`/api/v2/projects/${lab.id}/flows/view?path=${file}`);
         expect(view.statusCode).toBe(200);
         return (view.json().snapshot.findings as { code: string }[]).map((f) => f.code);
       };
@@ -196,18 +196,18 @@ describe('repository findings (AFS-246)', () => {
 
 describe('flows over the API', () => {
   it('everyone signed in lists and reads them; nobody else', async () => {
-    expect((await get(`/api/v1/projects/${project.id}/flows`, false)).statusCode).toBe(401);
+    expect((await get(`/api/v2/projects/${project.id}/flows`, false)).statusCode).toBe(401);
     expect(
-      (await get(`/api/v1/projects/${project.id}/flows/view?path=hello.flow.yaml`, false))
+      (await get(`/api/v2/projects/${project.id}/flows/view?path=hello.flow.yaml`, false))
         .statusCode,
     ).toBe(401);
-    const list = await get(`/api/v1/projects/${project.id}/flows`);
+    const list = await get(`/api/v2/projects/${project.id}/flows`);
     expect(list.statusCode).toBe(200);
     expect(list.json().commit).toBe(project.commit);
     expect(list.json().flows.map((f: { file: string }) => f.file)).toContain('hello.flow.yaml');
 
     const view = await get(
-      `/api/v1/projects/${project.id}/flows/view?path=${encodeURIComponent('flows/firewall-upgrade.flow.yaml')}`,
+      `/api/v2/projects/${project.id}/flows/view?path=${encodeURIComponent('flows/firewall-upgrade.flow.yaml')}`,
     );
     expect(view.statusCode).toBe(200);
     expect(view.json().snapshot.doc.flow.key).toBeTruthy();
@@ -216,7 +216,7 @@ describe('flows over the API', () => {
 
   it('answers with the reason when there is nothing to show', async () => {
     const view = (path: string) =>
-      get(`/api/v1/projects/${project.id}/flows/view?path=${encodeURIComponent(path)}`);
+      get(`/api/v2/projects/${project.id}/flows/view?path=${encodeURIComponent(path)}`);
     expect((await view('nothing.flow.yaml')).statusCode).toBe(404);
     const broken = await view('broken.flow.yaml');
     expect(broken.statusCode).toBe(422);
@@ -224,11 +224,11 @@ describe('flows over the API', () => {
     const newer = await view('newer.flow.yaml');
     expect(newer.statusCode).toBe(422);
     expect(newer.json().message).toMatch(/Upgrade the server/);
-    expect((await get(`/api/v1/projects/${project.id}/flows/view`)).statusCode).toBe(400);
-    expect((await get('/api/v1/projects/nothing/flows')).statusCode).toBe(404);
+    expect((await get(`/api/v2/projects/${project.id}/flows/view`)).statusCode).toBe(400);
+    expect((await get('/api/v2/projects/nothing/flows')).statusCode).toBe(404);
     // A hosted project nobody pushed to: no flows, and nothing to view.
-    expect((await get(`/api/v1/projects/${empty.id}/flows`)).json()).toEqual({ flows: [] });
-    const none = await get(`/api/v1/projects/${empty.id}/flows/view?path=hello.flow.yaml`);
+    expect((await get(`/api/v2/projects/${empty.id}/flows`)).json()).toEqual({ flows: [] });
+    const none = await get(`/api/v2/projects/${empty.id}/flows/view?path=hello.flow.yaml`);
     expect(none.statusCode).toBe(404);
     expect(none.json().message).toMatch(/no commit yet/);
   });

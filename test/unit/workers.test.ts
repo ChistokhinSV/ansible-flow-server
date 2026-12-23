@@ -71,7 +71,7 @@ for (const [name, config] of databases) {
       });
     /** Registers a worker over the API and starts it: its id and worker token. */
     const started = async (workerName: string, slots = 2) => {
-      const made = await call('POST', '/api/v1/admin/workers', admin, {
+      const made = await call('POST', '/api/v2/admin/workers', admin, {
         name: workerName,
         tags: ['dc-east'],
         slots,
@@ -108,7 +108,7 @@ for (const [name, config] of databases) {
         });
         const reply = await app.inject({
           method: 'POST',
-          url: '/api/v1/session',
+          url: '/api/v2/session',
           headers: { 'sec-fetch-site': 'same-origin' },
           payload: { login, password: PASSWORD },
         });
@@ -130,7 +130,7 @@ for (const [name, config] of databases) {
     });
 
     it('has the built-in worker from the start, first, online, with AFS_MAX_RUNS slots', async () => {
-      const list = await call('GET', '/api/v1/admin/workers', admin);
+      const list = await call('GET', '/api/v2/admin/workers', admin);
       expect(list.statusCode).toBe(200);
       const [first] = list.json() as WorkerInfo[];
       expect(first).toMatchObject({
@@ -146,10 +146,10 @@ for (const [name, config] of databases) {
       });
       // It is the server's own: not changed, drained, revoked or removed here.
       for (const [method, url] of [
-        ['PATCH', '/api/v1/admin/workers/server'],
-        ['POST', '/api/v1/admin/workers/server/drain'],
-        ['POST', '/api/v1/admin/workers/server/revoke'],
-        ['DELETE', '/api/v1/admin/workers/server'],
+        ['PATCH', '/api/v2/admin/workers/server'],
+        ['POST', '/api/v2/admin/workers/server/drain'],
+        ['POST', '/api/v2/admin/workers/server/revoke'],
+        ['DELETE', '/api/v2/admin/workers/server'],
       ] as const) {
         const r = await call(method, url, admin, method === 'PATCH' ? { slots: 8 } : undefined);
         expect(r.statusCode, url).toBe(409);
@@ -160,18 +160,18 @@ for (const [name, config] of databases) {
         result: 'refused',
         object: { type: 'worker', id: 'server', name: 'server' },
       });
-      const named = await call('POST', '/api/v1/admin/workers', admin, { name: 'server' });
+      const named = await call('POST', '/api/v2/admin/workers', admin, { name: 'server' });
       expect(named.statusCode).toBe(400);
     });
 
     it('only administrators see workers; registering needs a session, not a token', async () => {
-      expect((await call('GET', '/api/v1/admin/workers', member)).statusCode).toBe(403);
+      expect((await call('GET', '/api/v2/admin/workers', member)).statusCode).toBe(403);
       expect(
-        (await call('POST', '/api/v1/admin/workers', member, { name: 'fw-lab' })).statusCode,
+        (await call('POST', '/api/v2/admin/workers', member, { name: 'fw-lab' })).statusCode,
       ).toBe(403);
       const byToken = await app.inject({
         method: 'POST',
-        url: '/api/v1/admin/workers',
+        url: '/api/v2/admin/workers',
         headers: { authorization: `Bearer ${adminToken}` },
         payload: { name: 'fw-lab' },
       });
@@ -187,10 +187,10 @@ for (const [name, config] of databases) {
         { name: 'dc-x', tags: ['not a tag'] },
         { name: 'dc-x', workspaces: ['nowhere'] },
       ]) {
-        const r = await call('POST', '/api/v1/admin/workers', admin, body);
+        const r = await call('POST', '/api/v2/admin/workers', admin, body);
         expect(r.statusCode, JSON.stringify(body)).toBe(400);
       }
-      const made = await call('POST', '/api/v1/admin/workers', admin, {
+      const made = await call('POST', '/api/v2/admin/workers', admin, {
         name: 'dc-west-1',
         tags: ['DC-West', 'linux'],
         workspaces: ['edge'],
@@ -212,17 +212,17 @@ for (const [name, config] of databases) {
         url: 'https://flows.example.com:8443',
         runUrl: 'https://flows.example.com:8443',
       });
-      const again = await call('POST', `/api/v1/admin/workers/${worker.id}/registration`, admin);
+      const again = await call('POST', `/api/v2/admin/workers/${worker.id}/registration`, admin);
       expect(again.json().server?.url).toBe('https://flows.example.com:8443');
-      const twice = await call('POST', '/api/v1/admin/workers', admin, { name: 'dc-west-1' });
+      const twice = await call('POST', '/api/v2/admin/workers', admin, { name: 'dc-west-1' });
       expect(twice.statusCode).toBe(409);
     });
 
     it('spends a registration once; a token past its hour or replaced by a new one is refused', async () => {
-      const made = await call('POST', '/api/v1/admin/workers', admin, { name: 'dc-east-1' });
+      const made = await call('POST', '/api/v2/admin/workers', admin, { name: 'dc-east-1' });
       const { worker, registration } = made.json();
       // A new registration ends the one before it.
-      const again = await call('POST', `/api/v1/admin/workers/${worker.id}/registration`, admin);
+      const again = await call('POST', `/api/v2/admin/workers/${worker.id}/registration`, admin);
       expect(again.statusCode).toBe(201);
       expect((await registerAs(registration.token)).statusCode).toBe(401);
       const fresh = again.json().registration.token as string;
@@ -240,9 +240,9 @@ for (const [name, config] of databases) {
       expect(spent.json().token).toMatch(/^afsw_[A-Za-z0-9_-]{43}$/);
       expect((await registerAs(fresh)).statusCode).toBe(401);
       // Started: no registration for it any more.
-      const late = await call('POST', `/api/v1/admin/workers/${worker.id}/registration`, admin);
+      const late = await call('POST', `/api/v2/admin/workers/${worker.id}/registration`, admin);
       expect(late.statusCode).toBe(409);
-      const one = (await call('GET', `/api/v1/admin/workers/${worker.id}`, admin)).json();
+      const one = (await call('GET', `/api/v2/admin/workers/${worker.id}`, admin)).json();
       // AFS-329: the worker's page says where it calls from.
       expect(one).toMatchObject({
         state: 'online',
@@ -272,7 +272,7 @@ for (const [name, config] of databases) {
         settings: { heartbeatSec: 15, leaseSec: 60 },
       });
       expect(beat.json().token).toBeUndefined();
-      const one = (await call('GET', `/api/v1/admin/workers/${id}`, admin)).json() as WorkerInfo;
+      const one = (await call('GET', `/api/v2/admin/workers/${id}`, admin)).json() as WorkerInfo;
       expect(one).toMatchObject({ state: 'online', used: 3, diskFreeMb: 5000, imageCount: 1 });
       expect(one.images).toEqual([{ name: 'registry.example.com/ee:2', digest: 'sha256:abc' }]);
       // Another version: update needed.
@@ -288,29 +288,29 @@ for (const [name, config] of databases) {
       const health = { unsent: 2, spoolMb: 12, spoolMaxMb: 1024, cacheMb: 40, cacheMaxMb: 2048 };
       // The first heartbeat after a start says so; without a queue nothing more is to do.
       expect((await heartbeat(token, { free: 2, health, restarted: true })).statusCode).toBe(200);
-      const one = (await call('GET', `/api/v1/admin/workers/${id}`, admin)).json() as WorkerInfo;
+      const one = (await call('GET', `/api/v2/admin/workers/${id}`, admin)).json() as WorkerInfo;
       expect(one.health).toEqual(health);
       // Kept until the next heartbeat that says it: one without leaves it.
       await heartbeat(token, { free: 2 });
       expect((await registry.get(id))?.health).toEqual(health);
-      const jobs = await call('GET', `/api/v1/admin/workers/${id}/jobs`, admin);
+      const jobs = await call('GET', `/api/v2/admin/workers/${id}/jobs`, admin);
       expect(jobs.statusCode, jobs.body).toBe(200);
       expect(jobs.json()).toEqual({ running: [], recent: [] });
-      expect((await call('GET', `/api/v1/admin/workers/${id}/jobs`, member)).statusCode).toBe(403);
-      expect((await call('GET', '/api/v1/admin/workers/nobody/jobs', admin)).statusCode).toBe(404);
+      expect((await call('GET', `/api/v2/admin/workers/${id}/jobs`, member)).statusCode).toBe(403);
+      expect((await call('GET', '/api/v2/admin/workers/nobody/jobs', admin)).statusCode).toBe(404);
     });
 
     it('drains (drained once it holds nothing), resumes, and lowers slots without stopping jobs', async () => {
       const { id, token } = await started('dc-south-1', 2);
       await heartbeat(token, { free: 1 });
-      const drained = await call('POST', `/api/v1/admin/workers/${id}/drain`, admin);
+      const drained = await call('POST', `/api/v2/admin/workers/${id}/drain`, admin);
       expect(drained.json()).toMatchObject({ state: 'draining', draining: true });
       expect((await heartbeat(token, { free: 2 })).json().drain).toBe(true);
       expect((await registry.get(id))?.state).toBe('drained');
-      const resumed = await call('POST', `/api/v1/admin/workers/${id}/resume`, admin);
+      const resumed = await call('POST', `/api/v2/admin/workers/${id}/resume`, admin);
       expect(resumed.json()).toMatchObject({ state: 'online', draining: false });
       expect((await heartbeat(token, { free: 2 })).json().drain).toBe(false);
-      const changed = await call('PATCH', `/api/v1/admin/workers/${id}`, admin, { slots: 1 });
+      const changed = await call('PATCH', `/api/v2/admin/workers/${id}`, admin, { slots: 1 });
       expect(changed.json()).toMatchObject({ slots: 1 });
       const entry = (await listAudit(db(), { action: 'worker.change' })).entries[0];
       expect(entry?.detail).toMatchObject({
@@ -345,7 +345,7 @@ for (const [name, config] of databases) {
       ).toBeUndefined();
       // An administrator's rotate: the next heartbeat carries a new token.
       expect(
-        (await call('POST', `/api/v1/admin/workers/${id}/rotate`, admin)).json(),
+        (await call('POST', `/api/v2/admin/workers/${id}/rotate`, admin)).json(),
       ).toMatchObject({ rotationDue: true });
       const asked = await heartbeat(third);
       expect(asked.json().token).toMatch(/^afsw_/);
@@ -355,18 +355,18 @@ for (const [name, config] of databases) {
     it('revokes at once (preview changes nothing), then removes; an online worker is not removed', async () => {
       const { id, token } = await started('dc-gone-1');
       await heartbeat(token);
-      expect((await call('DELETE', `/api/v1/admin/workers/${id}`, admin)).statusCode).toBe(409);
-      const preview = await call('POST', `/api/v1/admin/workers/${id}/revoke?preview=true`, admin);
+      expect((await call('DELETE', `/api/v2/admin/workers/${id}`, admin)).statusCode).toBe(409);
+      const preview = await call('POST', `/api/v2/admin/workers/${id}/revoke?preview=true`, admin);
       expect(preview.json()).toMatchObject({ worker: { state: 'online' }, runs: [] });
       expect((await heartbeat(token)).statusCode).toBe(200);
-      const revoked = await call('POST', `/api/v1/admin/workers/${id}/revoke`, admin);
+      const revoked = await call('POST', `/api/v2/admin/workers/${id}/revoke`, admin);
       expect(revoked.json()).toMatchObject({ worker: { state: 'revoked' }, runs: [] });
       expect((await heartbeat(token)).statusCode).toBe(401);
-      expect((await call('POST', `/api/v1/admin/workers/${id}/resume`, admin)).statusCode).toBe(
+      expect((await call('POST', `/api/v2/admin/workers/${id}/resume`, admin)).statusCode).toBe(
         409,
       );
-      expect((await call('DELETE', `/api/v1/admin/workers/${id}`, admin)).statusCode).toBe(204);
-      expect((await call('GET', `/api/v1/admin/workers/${id}`, admin)).statusCode).toBe(404);
+      expect((await call('DELETE', `/api/v2/admin/workers/${id}`, admin)).statusCode).toBe(204);
+      expect((await call('GET', `/api/v2/admin/workers/${id}`, admin)).statusCode).toBe(404);
       const removed = (await listAudit(db(), { action: 'worker.remove' })).entries[0];
       expect(removed?.object).toMatchObject({ type: 'worker', id, name: 'dc-gone-1' });
       const revokes = (await listAudit(db(), { action: 'worker.revoke' })).entries;

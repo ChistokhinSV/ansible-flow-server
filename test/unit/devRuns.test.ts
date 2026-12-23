@@ -82,14 +82,14 @@ for (const [name, config] of databases) {
     ) =>
       target.inject({
         method: 'POST',
-        url: `/api/v1/projects/${project}/dev-bundles`,
+        url: `/api/v2/projects/${project}/dev-bundles`,
         headers: { authorization: `Bearer ${tokens[who]}`, 'content-type': type },
         payload: body,
       });
     const launch = (who: string, body: object, path = 'launch') =>
       app.inject({
         method: 'POST',
-        url: `/api/v1/operations/${configId}/${path}`,
+        url: `/api/v2/operations/${configId}/${path}`,
         headers: { authorization: `Bearer ${tokens[who]}`, 'content-type': 'application/json' },
         payload: JSON.stringify(body),
       });
@@ -208,7 +208,7 @@ for (const [name, config] of databases) {
       expect(
         (
           await app.inject({
-            url: `/api/v1/runs/${run.json().id}`,
+            url: `/api/v2/runs/${run.json().id}`,
             headers: { authorization: `Bearer ${tokens.rita}` },
           })
         ).json(),
@@ -235,7 +235,7 @@ for (const [name, config] of databases) {
       const as = (who: string, method: 'GET' | 'POST', url: string, body?: unknown) =>
         app.inject({
           method,
-          url: `/api/v1${url}`,
+          url: `/api/v2${url}`,
           headers: {
             authorization: `Bearer ${tokens[who]}`,
             ...(body !== undefined ? { 'content-type': 'application/json' } : {}),

@@ -66,7 +66,7 @@ for (const [name, config] of databases) {
     const db = () => database.db;
     const find = async (who: string, q: string) => {
       const reply = await app.inject({
-        url: `/api/v1/search?q=${encodeURIComponent(q)}`,
+        url: `/api/v2/search?q=${encodeURIComponent(q)}`,
         headers: { authorization: `Bearer ${tokens[who]}` },
       });
       expect(reply.statusCode).toBe(200);

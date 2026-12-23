@@ -66,7 +66,7 @@ describe('hosts typed at launch', () => {
   const db = () => database.db;
 
   const call = async (method: string, path: string, body?: unknown, who = 'dana') => {
-    const reply = await fetch(`${url}/api/v1${path}`, {
+    const reply = await fetch(`${url}/api/v2${path}`, {
       method,
       headers: {
         authorization: `Bearer ${tokens[who]}`,

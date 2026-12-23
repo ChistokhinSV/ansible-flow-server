@@ -47,7 +47,7 @@ function call(cookie: string, method: 'GET' | 'POST' | 'PATCH', url: string, bod
   });
 }
 const save = (body: Record<string, unknown>, who = omar) =>
-  call(who, 'POST', `/api/v1/drafts/${draft}/save-to-library`, {
+  call(who, 'POST', `/api/v2/drafts/${draft}/save-to-library`, {
     library: 'platform/patterns',
     ...body,
   });
@@ -63,7 +63,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: login, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -71,22 +71,22 @@ beforeAll(async () => {
   dana = await signIn('dana', true);
   omar = await signIn('omar', false);
   lina = await signIn('lina', false);
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'platform', name: 'Platform' });
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'platform', name: 'Platform' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'omar', 'rw');
   await grant(database.db, 'platform', 'omar', 'rw');
   await grant(database.db, 'net', 'lina', 'rw');
   await grant(database.db, 'platform', 'lina', 'ro');
   library = (
-    await call(dana, 'POST', '/api/v1/workspaces/platform/projects', {
+    await call(dana, 'POST', '/api/v2/workspaces/platform/projects', {
       key: 'patterns',
       name: 'Patterns',
       sample: 'hello',
     })
   ).json();
-  await call(dana, 'PATCH', `/api/v1/projects/${library.id}`, { library: true });
+  await call(dana, 'PATCH', `/api/v2/projects/${library.id}`, { library: true });
   edge = (
-    await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'edge',
       name: 'Edge',
       sample: 'firewall-upgrade',
@@ -95,7 +95,7 @@ beforeAll(async () => {
   const text = (await git.read(edge.id, edge.commit, FILE))?.toString('utf8') ?? '';
   const doc = parseFlow(text).doc;
   for (const s of subflowsOf(doc as never)) ids[s.path] = s.node.id;
-  draft = (await call(omar, 'POST', `/api/v1/projects/${edge.id}/drafts?path=${FILE}`)).json().id;
+  draft = (await call(omar, 'POST', `/api/v2/projects/${edge.id}/drafts?path=${FILE}`)).json().id;
 });
 afterAll(async () => {
   await app.close();
@@ -104,7 +104,7 @@ afterAll(async () => {
 
 describe('save a subflow to the library', () => {
   it('lists where you may write, and refuses a library you may only read', async () => {
-    const listed = (await call(lina, 'GET', '/api/v1/library/subflows')).json();
+    const listed = (await call(lina, 'GET', '/api/v2/library/subflows')).json();
     expect(listed.projects).toEqual([
       { workspace: 'platform', project: 'patterns', name: 'Patterns', mayWrite: false },
     ]);
@@ -130,7 +130,7 @@ describe('save a subflow to the library', () => {
     expect(preview.taken).toBeUndefined();
     expect(preview.contract.inputs).toContain('devices');
     expect(preview.reads.map((r: { name: string }) => r.name)).toContain('target_version');
-    expect((await call(omar, 'GET', '/api/v1/library/subflows')).json().subflows).toEqual([]);
+    expect((await call(omar, 'GET', '/api/v2/library/subflows')).json().subflows).toEqual([]);
     expect((await save({ node: ids.precheck, key: 'Not A Key', preview: true })).statusCode).toBe(
       422,
     );
@@ -153,12 +153,12 @@ describe('save a subflow to the library', () => {
     const text = (await git.read(library.id, commit, SAVED))?.toString('utf8') ?? '';
     expect(parseFlow(text).doc?.flow).toMatchObject({ key: 'pre-checks', version: 1 });
     // The library offers it at once.
-    const offered = (await call(omar, 'GET', '/api/v1/library/subflows')).json().subflows;
+    const offered = (await call(omar, 'GET', '/api/v2/library/subflows')).json().subflows;
     expect(offered.map((s: { from: string }) => s.from)).toContain(from);
     // AFS-313: listed by the Name given, not the subflow's title in the flow it came from.
     expect(offered.find((s: { from: string }) => s.from === from)?.title).toBe('Pre checks');
     // The draft's step is the copy, pinned to that version and commit; the draft is not saved.
-    const shown = (await call(omar, 'GET', `/api/v1/drafts/${draft}`)).json();
+    const shown = (await call(omar, 'GET', `/api/v2/drafts/${draft}`)).json();
     expect(JSON.stringify(shown)).toContain(from);
     expect(JSON.stringify(shown)).toContain(commit);
     const audit = await listAudit(database.db, { action: 'library.save' });
@@ -250,7 +250,7 @@ describe('save a subflow with the roles and files it needs', () => {
   ].join('\n');
   let own: string;
   const ask = (body: Record<string, unknown>) =>
-    call(omar, 'POST', `/api/v1/drafts/${own}/save-to-library`, {
+    call(omar, 'POST', `/api/v2/drafts/${own}/save-to-library`, {
       library: 'platform/patterns',
       node: id(3),
       link: false,
@@ -258,7 +258,7 @@ describe('save a subflow with the roles and files it needs', () => {
     });
 
   beforeAll(async () => {
-    const wrote = await call(omar, 'POST', `/api/v1/projects/${edge.id}/files`, {
+    const wrote = await call(omar, 'POST', `/api/v2/projects/${edge.id}/files`, {
       message: 'Banner flow with its role',
       changes: [
         { op: 'write', path: NEEDS, text: FLOW },
@@ -272,7 +272,7 @@ describe('save a subflow with the roles and files it needs', () => {
       ],
     });
     expect(wrote.statusCode, wrote.body).toBe(201);
-    const opened = await call(omar, 'POST', `/api/v1/projects/${edge.id}/drafts?path=${NEEDS}`);
+    const opened = await call(omar, 'POST', `/api/v2/projects/${edge.id}/drafts?path=${NEEDS}`);
     expect(opened.statusCode, opened.body).toBeLessThan(300);
     own = opened.json().id;
   });
@@ -343,7 +343,7 @@ describe('save a subflow with the roles and files it needs', () => {
   describe('from a flow a client sends', () => {
     const b64 = (text: string) => Buffer.from(text).toString('base64');
     const sendFlow = (body: Record<string, unknown>, who = omar) =>
-      call(who, 'POST', '/api/v1/library/save', {
+      call(who, 'POST', '/api/v2/library/save', {
         library: 'platform/patterns',
         flow: FLOW,
         file: NEEDS,
@@ -374,13 +374,13 @@ describe('save a subflow with the roles and files it needs', () => {
     it('saves with the files sent for what the library lacks, and nothing else', async () => {
       // A library of its own, without the role and the file.
       const fresh = (
-        await call(dana, 'POST', '/api/v1/workspaces/platform/projects', {
+        await call(dana, 'POST', '/api/v2/workspaces/platform/projects', {
           key: 'fresh',
           name: 'Fresh',
           sample: 'hello',
         })
       ).json();
-      await call(dana, 'PATCH', `/api/v1/projects/${fresh.id}`, { library: true });
+      await call(dana, 'PATCH', `/api/v2/projects/${fresh.id}`, { library: true });
       const preview = (
         await sendFlow({ library: 'platform/fresh', key: 'sent', preview: true, files })
       ).json();

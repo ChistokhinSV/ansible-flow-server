@@ -91,7 +91,7 @@ export async function freshWorld(): Promise<World> {
     passwords[login] = `e2e-${randomBytes(9).toString('base64url')}`;
 
   const admin = new Api(base);
-  await admin.ok('POST', '/api/v1/setup', {
+  await admin.ok('POST', '/api/v2/setup', {
     code: setup,
     login: 'admin',
     password: passwords.admin,
@@ -100,7 +100,7 @@ export async function freshWorld(): Promise<World> {
   const users: Record<string, string> = {};
   for (const [login, who] of Object.entries(people)) {
     if (login === 'admin') continue;
-    const user = await admin.post('/api/v1/users', {
+    const user = await admin.post('/api/v2/users', {
       login,
       name: who.name,
       password: passwords[login],
@@ -109,39 +109,39 @@ export async function freshWorld(): Promise<World> {
     users[login] = user.id;
   }
   // The change board is told on its webhook; its members are not told one by one.
-  const group = await admin.post('/api/v1/groups', {
+  const group = await admin.post('/api/v2/groups', {
     name: 'change-board',
     webhookUrl: 'http://catcher:8080/change-board',
   });
-  await admin.put(`/api/v1/groups/${group.id}/members`, { users: [users.andre] });
-  await admin.put('/api/v1/notifications/smtp', {
+  await admin.put(`/api/v2/groups/${group.id}/members`, { users: [users.andre] });
+  await admin.put('/api/v2/notifications/smtp', {
     host: 'mailpit',
     port: 1025,
     security: 'none',
     from: 'flows@example.net',
   });
 
-  const ws = await admin.post('/api/v1/workspaces', { key: 'lab', name: 'Lab' });
-  await admin.post(`/api/v1/workspaces/${ws.id}/grants`, { user: 'olga', level: 'operator' });
-  await admin.post(`/api/v1/workspaces/${ws.id}/grants`, { user: 'nina', level: 'ro' });
-  await admin.post(`/api/v1/workspaces/${ws.id}/grants`, {
+  const ws = await admin.post('/api/v2/workspaces', { key: 'lab', name: 'Lab' });
+  await admin.post(`/api/v2/workspaces/${ws.id}/grants`, { user: 'olga', level: 'operator' });
+  await admin.post(`/api/v2/workspaces/${ws.id}/grants`, { user: 'nina', level: 'ro' });
+  await admin.post(`/api/v2/workspaces/${ws.id}/grants`, {
     group: 'change-board',
     level: 'approve',
   });
-  const project = await admin.post(`/api/v1/workspaces/${ws.id}/projects`, {
+  const project = await admin.post(`/api/v2/workspaces/${ws.id}/projects`, {
     key: 'infra',
     name: 'Infrastructure',
   });
   await pushRepo(admin, project.gitPath);
-  await admin.post(`/api/v1/projects/${project.id}/sync`);
+  await admin.post(`/api/v2/projects/${project.id}/sync`);
 
-  const credential = await admin.post(`/api/v1/workspaces/${ws.id}/credentials`, {
+  const credential = await admin.post(`/api/v2/workspaces/${ws.id}/credentials`, {
     name: 'lab root key',
     kind: 'ssh_key',
     fields: { username: 'root' },
     secret: { privateKey: readFileSync(settings.labKey, 'utf8') },
   });
-  const envCredential = await admin.post(`/api/v1/workspaces/${ws.id}/credentials`, {
+  const envCredential = await admin.post(`/api/v2/workspaces/${ws.id}/credentials`, {
     name: 'lab ansible settings',
     kind: 'env',
     secret: { ANSIBLE_TIMEOUT: '10' },
@@ -156,15 +156,15 @@ export async function freshWorld(): Promise<World> {
     notify: { when: 'ended', to: ['olga'] },
   });
   const routing = await admin.post(
-    `/api/v1/projects/${project.id}/operations`,
+    `/api/v2/projects/${project.id}/operations`,
     configBody('Route by role', 'flows/lab-routing.flow.yaml'),
   );
-  const approval = await admin.post(`/api/v1/projects/${project.id}/operations`, {
+  const approval = await admin.post(`/api/v2/projects/${project.id}/operations`, {
     ...configBody('Change after approval', 'flows/lab-approval.flow.yaml'),
     inputs: { devices: ['web'] },
   });
   // The web hosts only: every host reachable, so the run goes well (and quickly).
-  const quick = await admin.post(`/api/v1/projects/${project.id}/operations`, {
+  const quick = await admin.post(`/api/v2/projects/${project.id}/operations`, {
     ...configBody('Web hosts only', 'flows/lab-routing.flow.yaml'),
     inputs: { devices: ['web'] },
     notify: null,
@@ -186,7 +186,7 @@ export async function freshWorld(): Promise<World> {
 
 /** Pushes test/e2e/repo as the first commit of a hosted project, with a token of the administrator. */
 async function pushRepo(admin: Api, gitPath: string): Promise<void> {
-  const token = await admin.post('/api/v1/tokens', { name: 'e2e push', expiresInDays: 1 });
+  const token = await admin.post('/api/v2/tokens', { name: 'e2e push', expiresInDays: 1 });
   const work = mkdtempSync(join(tmpdir(), 'afs-e2e-repo-'));
   try {
     cpSync(repoSource, work, { recursive: true });

@@ -101,7 +101,7 @@ for (const [name, config] of databases) {
     const read = async (who: string, items: { kind: string; id: string }[]) => {
       const reply = await app.inject({
         method: 'POST',
-        url: '/api/v1/inbox/read',
+        url: '/api/v2/inbox/read',
         headers: { authorization: `Bearer ${tokens[who]}` },
         payload: { items },
       });
@@ -110,7 +110,7 @@ for (const [name, config] of databases) {
     const inbox = async (who: string, query = '') => {
       const reply = await app.inject({
         method: 'GET',
-        url: `/api/v1/inbox${query}`,
+        url: `/api/v2/inbox${query}`,
         headers: { authorization: `Bearer ${tokens[who]}` },
       });
       return { status: reply.statusCode, body: reply.json() as Inbox & { error?: string } };
@@ -610,7 +610,7 @@ for (const [name, config] of databases) {
       // AFS-305: Undo: her item is unread again, in her inbox, and only hers.
       const undo = await app.inject({
         method: 'POST',
-        url: '/api/v1/inbox/unread',
+        url: '/api/v2/inbox/unread',
         headers: { authorization: `Bearer ${tokens.rita}` },
         payload: { items: [{ kind: 'failed', id: mine.id }] },
       });
@@ -624,7 +624,7 @@ for (const [name, config] of databases) {
         (
           await app.inject({
             method: 'POST',
-            url: '/api/v1/inbox/read',
+            url: '/api/v2/inbox/read',
             payload: { items: [] },
           })
         ).statusCode,

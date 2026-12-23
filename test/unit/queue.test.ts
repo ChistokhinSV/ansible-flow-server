@@ -548,7 +548,7 @@ describe('launching over HTTP', () => {
       const user = await createUser(db, { login, name: login, password: PASSWORD, admin: isAdmin });
       const reply = await app.inject({
         method: 'POST',
-        url: '/api/v1/session',
+        url: '/api/v2/session',
         payload: { login, password: PASSWORD },
       });
       return {
@@ -585,7 +585,7 @@ describe('launching over HTTP', () => {
     });
 
   it('administrators launch; the run is queued, its secret inputs are kept and not shown', async () => {
-    const url = `/api/v1/operations/${configId}/launch`;
+    const url = `/api/v2/operations/${configId}/launch`;
     const body = { inputs: { api_password: 'S3CR3T-at-launch' } };
     expect((await call('POST', url, { body })).statusCode).toBe(401);
     expect((await call('POST', url, { cookie: member, body })).statusCode).toBe(403);
@@ -614,10 +614,10 @@ describe('launching over HTTP', () => {
     expect(JSON.stringify(row)).not.toContain('S3CR3T');
 
     // Everyone signed in sees runs.
-    const list = await call('GET', '/api/v1/runs?state=queued', { cookie: member });
+    const list = await call('GET', '/api/v2/runs?state=queued', { cookie: member });
     expect(list.json().map((r: { id: string }) => r.id)).toEqual([run.id]);
     const one = (
-      await call('GET', `/api/v1/runs/${run.id}`, { auth: `Bearer ${readOnly}` })
+      await call('GET', `/api/v2/runs/${run.id}`, { auth: `Bearer ${readOnly}` })
     ).json();
     expect(one).toMatchObject({ id: run.id });
     // AFS-358 (R1E3-2): a queued run says it waits, and why, in the queue's words.
@@ -625,28 +625,28 @@ describe('launching over HTTP', () => {
     expect(one.waits?.since).toEqual(expect.any(String));
     // AFS-356 (R1E1-7): runs made since a time (Home's "Today" links count from one).
     const since = (at: string) =>
-      call('GET', `/api/v1/runs?since=${encodeURIComponent(at)}`, { cookie: member });
+      call('GET', `/api/v2/runs?since=${encodeURIComponent(at)}`, { cookie: member });
     expect((await since(new Date(Date.now() - 60_000).toISOString())).json()).toHaveLength(1);
     expect((await since(new Date(Date.now() + 60_000).toISOString())).json()).toEqual([]);
     expect((await since('yesterday')).statusCode).toBe(400);
-    expect((await call('GET', '/api/v1/runs/nothing', { cookie: member })).statusCode).toBe(404);
-    expect((await call('GET', '/api/v1/runs?state=sleeping', { cookie: member })).statusCode).toBe(
+    expect((await call('GET', '/api/v2/runs/nothing', { cookie: member })).statusCode).toBe(404);
+    expect((await call('GET', '/api/v2/runs?state=sleeping', { cookie: member })).statusCode).toBe(
       400,
     );
-    expect((await call('GET', '/api/v1/runs')).statusCode).toBe(401);
+    expect((await call('GET', '/api/v2/runs')).statusCode).toBe(401);
 
     // Administrators cancel.
     expect(
-      (await call('POST', `/api/v1/runs/${run.id}/cancel`, { cookie: member })).statusCode,
+      (await call('POST', `/api/v2/runs/${run.id}/cancel`, { cookie: member })).statusCode,
     ).toBe(403);
-    const cancelled = await call('POST', `/api/v1/runs/${run.id}/cancel`, { cookie: admin });
+    const cancelled = await call('POST', `/api/v2/runs/${run.id}/cancel`, { cookie: admin });
     expect(cancelled.statusCode).toBe(202);
     expect(cancelled.json()).toMatchObject({ state: 'cancelled', cancelledBy: 'dana' });
     // AFS-251: a run that has ended is not stopped again: refused, not "accepted".
-    const again = await call('POST', `/api/v1/runs/${run.id}/cancel`, { cookie: admin });
+    const again = await call('POST', `/api/v2/runs/${run.id}/cancel`, { cookie: admin });
     expect(again.statusCode).toBe(409);
     expect(again.json().message).toContain('has already ended');
-    expect((await call('POST', '/api/v1/runs/nothing/cancel', { cookie: admin })).statusCode).toBe(
+    expect((await call('POST', '/api/v2/runs/nothing/cancel', { cookie: admin })).statusCode).toBe(
       404,
     );
     expect((await call('POST', url, { cookie: admin, body })).json().number).toBe(2);

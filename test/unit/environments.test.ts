@@ -106,7 +106,7 @@ for (const [name, config] of databases) {
     ) =>
       app.inject({
         method,
-        url: `/api/v1${url}`,
+        url: `/api/v2${url}`,
         headers: {
           authorization: `Bearer ${tokens[who]}`,
           ...(body ? { 'content-type': 'application/json' } : {}),
@@ -427,7 +427,7 @@ for (const [name, config] of databases) {
       const put = (who: string, environment: string | null) =>
         app.inject({
           method: 'PUT',
-          url: '/api/v1/default-environment',
+          url: '/api/v2/default-environment',
           headers: { authorization: `Bearer ${tokens[who]}`, 'content-type': 'application/json' },
           payload: JSON.stringify({ environment }),
         });

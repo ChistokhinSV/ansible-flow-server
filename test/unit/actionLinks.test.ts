@@ -203,7 +203,7 @@ describe('links to actions on SQLite', () => {
     ).id;
     const signIn = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login: 'wanda', password: PASSWORD },
     });
     wandaCookie =
@@ -257,18 +257,18 @@ describe('links to actions on SQLite', () => {
   };
 
   it('sets the link options: run on open, a group, the result back with a credential of its kind', async () => {
-    const wrongKind = await call('wanda', 'PUT', `/api/v1/operations/${lb}/publication`, {
+    const wrongKind = await call('wanda', 'PUT', `/api/v2/operations/${lb}/publication`, {
       ...SETTINGS,
       reply: { system: 'netbox', credential: zabbixCred, when: 'ended' },
     });
     expect(wrongKind.status).toBe(400);
     expect(wrongKind.body.message).toMatch(/not a NetBox token/);
-    const notList = await call('wanda', 'PUT', `/api/v1/operations/${lb}/publication`, {
+    const notList = await call('wanda', 'PUT', `/api/v2/operations/${lb}/publication`, {
       ...SETTINGS,
       asked: [{ name: 'device', label: 'Device', group: 'edge' }],
     });
     expect(notList.status).toBe(400);
-    const set = await call('wanda', 'PUT', `/api/v1/operations/${lb}/publication`, {
+    const set = await call('wanda', 'PUT', `/api/v2/operations/${lb}/publication`, {
       ...SETTINGS,
       reply: { system: 'netbox', credential: netboxCred, when: 'ended' },
     });
@@ -279,7 +279,7 @@ describe('links to actions on SQLite', () => {
     });
     expect(
       // AFS-206: mia's first grant here comes from an administrator (rw names who reach it).
-      (await call('dana', 'POST', `/api/v1/operations/${lb}/publication/grants`, { user: 'mia' }))
+      (await call('dana', 'POST', `/api/v2/operations/${lb}/publication/grants`, { user: 'mia' }))
         .status,
     ).toBe(201);
   });
@@ -288,7 +288,7 @@ describe('links to actions on SQLite', () => {
     const ready = await call(
       'mia',
       'GET',
-      `/api/v1/operations/published/${lb}/link?device=bigip-edge-01&devices=sw-edge-02&_reply=dcim.device:1`,
+      `/api/v2/operations/published/${lb}/link?device=bigip-edge-01&devices=sw-edge-02&_reply=dcim.device:1`,
     );
     expect(ready.status).toBe(200);
     expect(ready.body).toMatchObject({
@@ -306,11 +306,11 @@ describe('links to actions on SQLite', () => {
     const form = await call(
       'mia',
       'GET',
-      `/api/v1/operations/published/${lb}/link?devices=sw-edge-01`,
+      `/api/v2/operations/published/${lb}/link?devices=sw-edge-01`,
     );
     expect(form.body).toMatchObject({ ready: false, missing: ['device'] });
     // AFS-201: a link with no values yet (the action's page asks so first): everything missing.
-    const bare = await call('mia', 'GET', `/api/v1/operations/published/${lb}/link`);
+    const bare = await call('mia', 'GET', `/api/v2/operations/published/${lb}/link`);
     expect(bare.status).toBe(200);
     expect(bare.body).toMatchObject({ ready: false, given: [] });
     // AFS-260: an empty value (NetBox's for a device without an address) gives nothing: the
@@ -318,7 +318,7 @@ describe('links to actions on SQLite', () => {
     const empty = await call(
       'mia',
       'GET',
-      `/api/v1/operations/published/${lb}/link?device=&count=&devices=sw-edge-01`,
+      `/api/v2/operations/published/${lb}/link?device=&count=&devices=sw-edge-01`,
     );
     expect(empty.status).toBe(200);
     expect(empty.body).toMatchObject({
@@ -331,7 +331,7 @@ describe('links to actions on SQLite', () => {
     const wrong = await call(
       'mia',
       'GET',
-      `/api/v1/operations/published/${lb}/link?device=x&count=many&devices=sw-core-01&_reply=nope`,
+      `/api/v2/operations/published/${lb}/link?device=x&count=many&devices=sw-core-01&_reply=nope`,
     );
     expect(wrong.body.ready).toBe(false);
     expect((wrong.body.problems as { field: string }[]).map((p) => p.field).sort()).toEqual([
@@ -343,7 +343,7 @@ describe('links to actions on SQLite', () => {
     const unknown = await call(
       'mia',
       'GET',
-      `/api/v1/operations/published/${lb}/link?device=x&retries=9`,
+      `/api/v2/operations/published/${lb}/link?device=x&retries=9`,
     );
     expect(unknown.body.ready).toBe(false);
     expect(unknown.body.refused).toMatch(
@@ -351,22 +351,22 @@ describe('links to actions on SQLite', () => {
     );
     // Who may not run it learns nothing.
     expect(
-      (await call('nobody', 'GET', `/api/v1/operations/published/${lb}/link?device=x`)).status,
+      (await call('nobody', 'GET', `/api/v2/operations/published/${lb}/link?device=x`)).status,
     ).toBe(404);
     expect(
-      (await call('none', 'GET', `/api/v1/operations/published/${lb}/link?device=x`)).status,
+      (await call('none', 'GET', `/api/v2/operations/published/${lb}/link?device=x`)).status,
     ).toBe(401);
   });
 
   it('a GET never runs: only the page’s POST does', async () => {
     const before = await db().selectFrom('run').select('id').execute();
-    await call('mia', 'GET', `/api/v1/operations/published/${lb}/link?device=x&devices=sw-edge-01`);
-    expect((await call('mia', 'GET', `/api/v1/operations/published/${lb}/run`)).status).toBe(404);
+    await call('mia', 'GET', `/api/v2/operations/published/${lb}/link?device=x&devices=sw-edge-01`);
+    expect((await call('mia', 'GET', `/api/v2/operations/published/${lb}/run`)).status).toBe(404);
     expect(await db().selectFrom('run').select('id').execute()).toHaveLength(before.length);
     // The page's POST from another site is refused (as every change is).
     const cross = await app.inject({
       method: 'POST',
-      url: `/api/v1/operations/published/${lb}/run`,
+      url: `/api/v2/operations/published/${lb}/run`,
       headers: { cookie: wandaCookie, origin: 'https://evil.example', host: 'localhost' },
       payload: { inputs: { device: 'x' } },
     });
@@ -375,12 +375,12 @@ describe('links to actions on SQLite', () => {
 
   let run: string;
   it('runs from the link: the group is kept, the reply noted, the audit says it came by a link', async () => {
-    const outside = await call('mia', 'POST', `/api/v1/operations/published/${lb}/run`, {
+    const outside = await call('mia', 'POST', `/api/v2/operations/published/${lb}/run`, {
       inputs: { device: 'bigip-edge-01', devices: 'sw-core-01' },
     });
     expect(outside.status).toBe(400);
     expect(outside.body.field).toBe('devices');
-    const ran = await call('mia', 'POST', `/api/v1/operations/published/${lb}/run`, {
+    const ran = await call('mia', 'POST', `/api/v2/operations/published/${lb}/run`, {
       inputs: { device: 'bigip-edge-01', devices: 'sw-edge-02' },
       reply: 'dcim.device:1',
       link: true,
@@ -443,17 +443,17 @@ describe('links to actions on SQLite', () => {
     // Zabbix: a message on the problem; a refusal is said in its words and not tried again.
     expect(
       (
-        await call('wanda', 'PUT', `/api/v1/operations/${lb}/publication`, {
+        await call('wanda', 'PUT', `/api/v2/operations/${lb}/publication`, {
           ...SETTINGS,
           reply: { system: 'zabbix', credential: zabbixCred, when: 'ended' },
         })
       ).status,
     ).toBe(200);
-    const zrun = await call('mia', 'POST', `/api/v1/operations/published/${lb}/run`, {
+    const zrun = await call('mia', 'POST', `/api/v2/operations/published/${lb}/run`, {
       inputs: { device: 'bigip-edge-01', devices: 'sw-edge-01' },
       reply: 'event:2048',
     });
-    const bad = await call('mia', 'POST', `/api/v1/operations/published/${lb}/run`, {
+    const bad = await call('mia', 'POST', `/api/v2/operations/published/${lb}/run`, {
       inputs: { device: 'bigip-edge-01', devices: 'sw-edge-01' },
       reply: 'event:404',
     });
@@ -492,23 +492,23 @@ describe('links to actions on SQLite', () => {
   it('a signed link is made in a session only, shown once, listed by name', async () => {
     expect(
       (
-        await call('wanda', 'POST', `/api/v1/operations/${lb}/publication/tokens`, {
+        await call('wanda', 'POST', `/api/v2/operations/${lb}/publication/tokens`, {
           name: 'zabbix',
         })
       ).status,
     ).toBe(403);
     expect(
-      (await call('mia', 'POST', `/api/v1/operations/${lb}/publication/tokens`, { name: 'zabbix' }))
+      (await call('mia', 'POST', `/api/v2/operations/${lb}/publication/tokens`, { name: 'zabbix' }))
         .status,
     ).toBe(404);
-    const made = await withCookie('POST', `/api/v1/operations/${lb}/publication/tokens`, {
+    const made = await withCookie('POST', `/api/v2/operations/${lb}/publication/tokens`, {
       name: 'Zabbix action',
     });
     expect(made.status).toBe(201);
     signed = made.body.token;
     signedId = made.body.id;
     expect(signed).toMatch(/^afsl_/);
-    const listed = await call('wanda', 'GET', `/api/v1/operations/${lb}/publication`);
+    const listed = await call('wanda', 'GET', `/api/v2/operations/${lb}/publication`);
     expect(listed.body.tokens).toEqual([
       expect.objectContaining({
         name: 'Zabbix action',
@@ -524,7 +524,7 @@ describe('links to actions on SQLite', () => {
     const ran = await call(
       'none',
       'POST',
-      `/api/v1/operations/published/${lb}/run`,
+      `/api/v2/operations/published/${lb}/run`,
       { inputs: { device: 'bigip-edge-01', devices: 'sw-edge-01' } },
       auth,
     );
@@ -541,21 +541,21 @@ describe('links to actions on SQLite', () => {
         await call(
           'none',
           'POST',
-          `/api/v1/operations/published/${other}/run`,
+          `/api/v2/operations/published/${other}/run`,
           { inputs: {} },
           auth,
         )
       ).status,
     ).toBe(401);
     expect(
-      (await call('none', 'GET', `/api/v1/operations/published/${lb}`, undefined, auth)).status,
+      (await call('none', 'GET', `/api/v2/operations/published/${lb}`, undefined, auth)).status,
     ).toBe(401);
     expect(
       (
         await call(
           'none',
           'GET',
-          `/api/v1/operations/published/${lb}/link?device=x`,
+          `/api/v2/operations/published/${lb}/link?device=x`,
           undefined,
           auth,
         )
@@ -563,7 +563,7 @@ describe('links to actions on SQLite', () => {
     ).toBe(401);
     expect(
       (
-        await call('none', 'POST', `/api/v1/operations/published/${lb}/run?token=${signed}`, {
+        await call('none', 'POST', `/api/v2/operations/published/${lb}/run?token=${signed}`, {
           inputs: {},
         })
       ).status,
@@ -585,7 +585,7 @@ describe('links to actions on SQLite', () => {
 
   it('a revoked signed link stops at once; making and revoking are audited', async () => {
     expect(
-      (await call('wanda', 'DELETE', `/api/v1/operations/${lb}/publication/tokens/${signedId}`))
+      (await call('wanda', 'DELETE', `/api/v2/operations/${lb}/publication/tokens/${signedId}`))
         .status,
     ).toBe(204);
     expect(
@@ -593,7 +593,7 @@ describe('links to actions on SQLite', () => {
         await call(
           'none',
           'POST',
-          `/api/v1/operations/published/${lb}/run`,
+          `/api/v2/operations/published/${lb}/run`,
           { inputs: { device: 'x', devices: 'sw-edge-01' } },
           {
             authorization: `Bearer ${signed}`,
@@ -615,15 +615,15 @@ describe('links to actions on SQLite', () => {
   });
 
   it('AFS-437: a link never runs on opening, whatever an older page set', async () => {
-    await call('wanda', 'PUT', `/api/v1/operations/${lb}/publication`, {
+    await call('wanda', 'PUT', `/api/v2/operations/${lb}/publication`, {
       ...SETTINGS,
       runOnOpen: true,
     });
-    const form = await call('mia', 'GET', `/api/v1/operations/published/${lb}`);
+    const form = await call('mia', 'GET', `/api/v2/operations/published/${lb}`);
     expect(form.body.runOnOpen).toBeUndefined();
-    const kept = await call('wanda', 'GET', `/api/v1/operations/${lb}/publication`);
+    const kept = await call('wanda', 'GET', `/api/v2/operations/${lb}/publication`);
     expect((kept.body.publication as { runOnOpen: boolean }).runOnOpen).toBe(false);
-    const hosts = await call('mia', 'GET', `/api/v1/operations/published/${lb}/hosts`);
+    const hosts = await call('mia', 'GET', `/api/v2/operations/published/${lb}/hosts`);
     expect(hosts.body.inGroup).toEqual({ edge: ['sw-edge-01', 'sw-edge-02'] });
   });
 });

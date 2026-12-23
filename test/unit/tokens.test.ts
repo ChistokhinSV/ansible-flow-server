@@ -206,29 +206,29 @@ describe('tokens over HTTP', () => {
     });
   async function person(login: string, admin = false) {
     const user = await createUser(database.db, { login, name: login, password: PASSWORD, admin });
-    const reply = await call('POST', '/api/v1/session', { body: { login, password: PASSWORD } });
+    const reply = await call('POST', '/api/v2/session', { body: { login, password: PASSWORD } });
     const set = [reply.headers['set-cookie']].flat().join('; ');
     return { id: user.id, cookie: /afs_session=[^;]*/.exec(set)?.[0] ?? '' };
   }
   const made = async (cookie: string, body: Record<string, unknown>) => {
-    const reply = await call('POST', '/api/v1/tokens', { cookie, body });
+    const reply = await call('POST', '/api/v2/tokens', { cookie, body });
     expect(reply.statusCode).toBe(201);
     return reply.json() as { id: string; token: string; hint: string; readOnly: boolean };
   };
 
   it('is made in a session, shown once, and signs a program in', async () => {
     const dana = await person('dana');
-    expect((await call('POST', '/api/v1/tokens', { body: { name: 'x' } })).statusCode).toBe(401);
+    expect((await call('POST', '/api/v2/tokens', { body: { name: 'x' } })).statusCode).toBe(401);
     const token = await made(dana.cookie, { name: 'laptop git', expiresInDays: 30 });
     expect(looksLikeToken(token.token)).toBe(true);
 
-    const list = (await call('GET', '/api/v1/tokens', { cookie: dana.cookie })).json();
+    const list = (await call('GET', '/api/v2/tokens', { cookie: dana.cookie })).json();
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ id: token.id, name: 'laptop git', hint: token.hint });
     expect(JSON.stringify(list)).not.toContain(token.token);
 
     for (const auth of [`Bearer ${token.token}`, basic('anything', token.token)]) {
-      const me = await call('GET', '/api/v1/session', { auth });
+      const me = await call('GET', '/api/v2/session', { auth });
       expect(me.statusCode).toBe(200);
       expect(me.json().login).toBe('dana');
       // A token sign-in starts no session.
@@ -248,34 +248,34 @@ describe('tokens over HTTP', () => {
       expect(reply.statusCode, `${method} ${url}`).toBe(403);
       expect(reply.json().error).toBe('session_needed');
     };
-    await needs('POST', '/api/v1/tokens', { name: 'successor' });
-    await needs('DELETE', `/api/v1/tokens/${token.id}`);
-    await needs('PUT', '/api/v1/session/password', { current: PASSWORD, password: `${PASSWORD}!` });
-    await needs('PUT', `/api/v1/users/${admin.id}/password`, { password: `${PASSWORD}!` });
+    await needs('POST', '/api/v2/tokens', { name: 'successor' });
+    await needs('DELETE', `/api/v2/tokens/${token.id}`);
+    await needs('PUT', '/api/v2/session/password', { current: PASSWORD, password: `${PASSWORD}!` });
+    await needs('PUT', `/api/v2/users/${admin.id}/password`, { password: `${PASSWORD}!` });
     // What an administrator's token may do, it does.
-    expect((await call('GET', '/api/v1/users', { auth })).statusCode).toBe(200);
+    expect((await call('GET', '/api/v2/users', { auth })).statusCode).toBe(200);
   });
 
   it('a read-only token reads and changes nothing', async () => {
     const admin = await person('root', true);
     const token = await made(admin.cookie, { name: 'dashboard', readOnly: true });
     const auth = `Bearer ${token.token}`;
-    expect((await call('GET', '/api/v1/users', { auth })).statusCode).toBe(200);
-    const write = await call('POST', '/api/v1/groups', { auth, body: { name: 'ops' } });
+    expect((await call('GET', '/api/v2/users', { auth })).statusCode).toBe(200);
+    const write = await call('POST', '/api/v2/groups', { auth, body: { name: 'ops' } });
     expect(write.statusCode).toBe(403);
     expect(write.json().error).toBe('read_only_token');
-    expect((await call('GET', '/api/v1/groups', { auth })).json()).toEqual([]);
+    expect((await call('GET', '/api/v2/groups', { auth })).json()).toEqual([]);
   });
 
   it('a wrong token is refused even where no sign-in is needed, and guessing is limited', async () => {
     const wrong = `Bearer afs_${'x'.repeat(43)}`;
-    const reply = await call('GET', '/api/v1/setup', { auth: wrong });
+    const reply = await call('GET', '/api/v2/setup', { auth: wrong });
     expect(reply.statusCode).toBe(401);
     expect(reply.json().message).toMatch(/not valid/);
     // Something that is no token of ours is not looked at.
-    expect((await call('GET', '/api/v1/setup', { auth: 'Bearer other' })).statusCode).toBe(200);
-    for (let i = 0; i < 29; i++) await call('GET', '/api/v1/setup', { auth: wrong });
-    const limited = await call('GET', '/api/v1/setup', { auth: wrong });
+    expect((await call('GET', '/api/v2/setup', { auth: 'Bearer other' })).statusCode).toBe(200);
+    for (let i = 0; i < 29; i++) await call('GET', '/api/v2/setup', { auth: wrong });
+    const limited = await call('GET', '/api/v2/setup', { auth: wrong });
     expect(limited.statusCode).toBe(429);
     expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
   });
@@ -288,31 +288,31 @@ describe('tokens over HTTP', () => {
     const two = await made(dana.cookie, { name: 'two' });
 
     // Someone else neither sees nor revokes it.
-    expect((await call('GET', '/api/v1/tokens', { cookie: omar.cookie })).json()).toEqual([]);
+    expect((await call('GET', '/api/v2/tokens', { cookie: omar.cookie })).json()).toEqual([]);
     expect(
-      (await call('DELETE', `/api/v1/tokens/${one.id}`, { cookie: omar.cookie })).statusCode,
+      (await call('DELETE', `/api/v2/tokens/${one.id}`, { cookie: omar.cookie })).statusCode,
     ).toBe(404);
     expect(
-      (await call('GET', `/api/v1/users/${dana.id}/tokens`, { cookie: omar.cookie })).statusCode,
+      (await call('GET', `/api/v2/users/${dana.id}/tokens`, { cookie: omar.cookie })).statusCode,
     ).toBe(403);
 
     expect(
-      (await call('DELETE', `/api/v1/tokens/${one.id}`, { cookie: dana.cookie })).statusCode,
+      (await call('DELETE', `/api/v2/tokens/${one.id}`, { cookie: dana.cookie })).statusCode,
     ).toBe(204);
-    expect((await call('GET', '/api/v1/session', { auth: `Bearer ${one.token}` })).statusCode).toBe(
+    expect((await call('GET', '/api/v2/session', { auth: `Bearer ${one.token}` })).statusCode).toBe(
       401,
     );
 
-    const seen = await call('GET', `/api/v1/users/${dana.id}/tokens`, { cookie: admin.cookie });
+    const seen = await call('GET', `/api/v2/users/${dana.id}/tokens`, { cookie: admin.cookie });
     expect(seen.json().map((t: { name: string }) => t.name)).toEqual(['two']);
     expect(
       (
-        await call('DELETE', `/api/v1/users/${dana.id}/tokens/${two.id}`, {
+        await call('DELETE', `/api/v2/users/${dana.id}/tokens/${two.id}`, {
           cookie: admin.cookie,
         })
       ).statusCode,
     ).toBe(204);
-    expect((await call('GET', '/api/v1/session', { auth: `Bearer ${two.token}` })).statusCode).toBe(
+    expect((await call('GET', '/api/v2/session', { auth: `Bearer ${two.token}` })).statusCode).toBe(
       401,
     );
   });
@@ -325,7 +325,7 @@ describe('tokens over HTTP', () => {
       { name: '' },
       {},
     ]) {
-      const reply = await call('POST', '/api/v1/tokens', { cookie: dana.cookie, body });
+      const reply = await call('POST', '/api/v2/tokens', { cookie: dana.cookie, body });
       expect(reply.statusCode, JSON.stringify(body)).toBe(400);
     }
   });

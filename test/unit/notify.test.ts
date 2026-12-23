@@ -680,7 +680,7 @@ for (const [name, config] of databases) {
         const signIn = async (login: string) => {
           const reply = await app.inject({
             method: 'POST',
-            url: '/api/v1/session',
+            url: '/api/v2/session',
             payload: { login, password: PASSWORD },
           });
           return (
@@ -694,12 +694,12 @@ for (const [name, config] of databases) {
 
       it('administrators only: the settings never show the password; changing them needs a session', async () => {
         expect(
-          (await app.inject({ url: '/api/v1/notifications', headers: { cookie: member } }))
+          (await app.inject({ url: '/api/v2/notifications', headers: { cookie: member } }))
             .statusCode,
         ).toBe(403);
         const set = await app.inject({
           method: 'PUT',
-          url: '/api/v1/notifications/smtp',
+          url: '/api/v2/notifications/smtp',
           headers: { cookie: admin },
           payload: {
             host: '127.0.0.1',
@@ -720,7 +720,7 @@ for (const [name, config] of databases) {
           (
             await app.inject({
               method: 'PUT',
-              url: '/api/v1/notifications/smtp',
+              url: '/api/v2/notifications/smtp',
               headers: { authorization: `Bearer ${adminToken}` },
               payload: { host: 'mail.example.net', from: 'flows@example.net' },
             })
@@ -728,7 +728,7 @@ for (const [name, config] of databases) {
         ).toBe(403);
         const bad = await app.inject({
           method: 'PUT',
-          url: '/api/v1/notifications/smtp',
+          url: '/api/v2/notifications/smtp',
           headers: { cookie: admin },
           payload: { host: 'mail.example.net', from: 'not an address' },
         });
@@ -738,14 +738,14 @@ for (const [name, config] of databases) {
       it('anyone changes their own email address; a webhook only an administrator; not with a token', async () => {
         const mine = await app.inject({
           method: 'PATCH',
-          url: '/api/v1/session',
+          url: '/api/v2/session',
           headers: { cookie: member },
           payload: { email: 'omar.haddad@example.net' },
         });
         expect(mine.json()).toMatchObject({ login: 'omar', email: 'omar.haddad@example.net' });
         const hook = await app.inject({
           method: 'PATCH',
-          url: '/api/v1/session',
+          url: '/api/v2/session',
           headers: { cookie: member },
           payload: { webhookUrl: 'https://hooks.example.net/mine' },
         });
@@ -754,7 +754,7 @@ for (const [name, config] of databases) {
           (
             await app.inject({
               method: 'PATCH',
-              url: '/api/v1/session',
+              url: '/api/v2/session',
               headers: { authorization: `Bearer ${adminToken}` },
               payload: { email: 'elsewhere@example.net' },
             })
@@ -764,7 +764,7 @@ for (const [name, config] of databases) {
           (
             await app.inject({
               method: 'PATCH',
-              url: '/api/v1/session',
+              url: '/api/v2/session',
               headers: { cookie: member },
               payload: { email: 'not an address' },
             })
@@ -772,7 +772,7 @@ for (const [name, config] of databases) {
         ).toBe(400);
         const admins = await app.inject({
           method: 'PATCH',
-          url: '/api/v1/session',
+          url: '/api/v2/session',
           headers: { cookie: admin },
           payload: { webhookUrl: `${receiver.url}/ok/dana-secret` },
         });
@@ -786,13 +786,13 @@ for (const [name, config] of databases) {
         // Put back as the other tests expect.
         await app.inject({
           method: 'PATCH',
-          url: '/api/v1/session',
+          url: '/api/v2/session',
           headers: { cookie: member },
           payload: { email: 'omar@example.net' },
         });
         await app.inject({
           method: 'PATCH',
-          url: '/api/v1/session',
+          url: '/api/v2/session',
           headers: { cookie: admin },
           payload: { webhookUrl: null },
         });
@@ -801,14 +801,14 @@ for (const [name, config] of databases) {
       it('a webhook key is shown once; a test goes out at once and says how it went', async () => {
         const made = await app.inject({
           method: 'POST',
-          url: '/api/v1/notifications/webhook-key',
+          url: '/api/v2/notifications/webhook-key',
           headers: { cookie: admin },
         });
         expect(made.statusCode).toBe(201);
         const shared = made.json().key as string;
         expect(shared).toMatch(/^afs_whk_/);
         const settings = await app.inject({
-          url: '/api/v1/notifications/settings',
+          url: '/api/v2/notifications/settings',
           headers: { cookie: admin },
         });
         expect(settings.json()).toMatchObject({ webhookKey: true });
@@ -817,7 +817,7 @@ for (const [name, config] of databases) {
         const calls = receiver.got.length;
         const test = await app.inject({
           method: 'POST',
-          url: '/api/v1/notifications/test',
+          url: '/api/v2/notifications/test',
           headers: { cookie: admin },
           payload: { channel: 'webhook', to: `${receiver.url}/ok/test-secret` },
         });
@@ -834,7 +834,7 @@ for (const [name, config] of databases) {
         const mails = smtp.received.length;
         const mine = await app.inject({
           method: 'POST',
-          url: '/api/v1/notifications/test',
+          url: '/api/v2/notifications/test',
           headers: { cookie: admin },
           payload: { channel: 'email' },
         });
@@ -842,7 +842,7 @@ for (const [name, config] of databases) {
         expect(sentTo(mails)).toEqual(['dana@example.net']);
 
         const log = await app.inject({
-          url: '/api/v1/notifications?event=test',
+          url: '/api/v2/notifications?event=test',
           headers: { cookie: admin },
         });
         expect(log.json().length).toBeGreaterThanOrEqual(2);

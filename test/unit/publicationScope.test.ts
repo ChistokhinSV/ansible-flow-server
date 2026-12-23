@@ -144,29 +144,29 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: `${login} Whitfield`, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     cookies[login] =
       /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
   }
-  await call('dana', 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call('dana', 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'lina', 'operator');
   const project = (
-    await call('dana', 'POST', '/api/v1/workspaces/net/projects', {
+    await call('dana', 'POST', '/api/v2/workspaces/net/projects', {
       key: 'edge',
       name: 'Edge',
       sample: 'hello',
     })
   ).json();
-  const saved = await call('dana', 'POST', `/api/v1/projects/${project.id}/files`, {
+  const saved = await call('dana', 'POST', `/api/v2/projects/${project.id}/files`, {
     changes: [
       { op: 'write', path: FILE, text: FLOW },
       { op: 'write', path: 'scope.ini', text: INI },
     ],
   });
   expect(saved.statusCode, saved.body).toBe(201);
-  const made = await call('dana', 'POST', `/api/v1/projects/${project.id}/operations`, {
+  const made = await call('dana', 'POST', `/api/v2/projects/${project.id}/operations`, {
     name: 'Scoped',
     flowFile: FILE,
     mode: 'check',
@@ -175,7 +175,7 @@ beforeAll(async () => {
   });
   expect(made.statusCode, made.body).toBe(201);
   config = made.json().id;
-  const published = await call('dana', 'PUT', `/api/v1/operations/${config}/publication`, {
+  const published = await call('dana', 'PUT', `/api/v2/operations/${config}/publication`, {
     title: 'Reload a firewall',
     summary: 'Reloads one edge firewall.',
     asked: [{ name: 'devices', label: 'Firewall' }],
@@ -185,7 +185,7 @@ beforeAll(async () => {
     scope: SCOPE,
   });
   expect(published.statusCode, published.body).toBe(200);
-  const granted = await call('dana', 'POST', `/api/v1/operations/${config}/publication/grants`, {
+  const granted = await call('dana', 'POST', `/api/v2/operations/${config}/publication/grants`, {
     user: 'omar',
   });
   expect(granted.statusCode, granted.body).toBe(201);
@@ -195,8 +195,8 @@ afterAll(async () => {
   await database.close();
 });
 
-const published = () => `/api/v1/operations/published/${config}`;
-const op = () => `/api/v1/operations/${config}`;
+const published = () => `/api/v2/operations/published/${config}`;
+const op = () => `/api/v2/operations/${config}`;
 
 describe('a publication with a scope (AFS-437)', () => {
   it('keeps its scope and never runs a link on opening', async () => {
@@ -258,14 +258,14 @@ describe('a publication with a scope (AFS-437)', () => {
   it('runs a run again only inside the scope it has now', async () => {
     const first = await call('lina', 'POST', `${op()}/launch`, { inputs: { devices: 'fw-01' } });
     expect(first.statusCode, first.body).toBe(201);
-    const stopped = await call('lina', 'POST', `/api/v1/runs/${first.json().id}/cancel`, {});
+    const stopped = await call('lina', 'POST', `/api/v2/runs/${first.json().id}/cancel`, {});
     expect(stopped.statusCode, stopped.body).toBeLessThan(300);
     await database.db
       .updateTable('launch_config')
       .set({ form_scope: JSON.stringify({ allow: ['core'], max: 1 }) })
       .where('id', '=', config)
       .execute();
-    const again = await call('lina', 'POST', `/api/v1/runs/${first.json().id}/relaunch`, {});
+    const again = await call('lina', 'POST', `/api/v2/runs/${first.json().id}/relaunch`, {});
     expect(again.statusCode, again.body).toBe(409);
     expect(again.json()).toMatchObject({ error: 'outside_scope', hosts: ['fw-01'] });
     await database.db
@@ -320,7 +320,7 @@ describe('a publication with a scope (AFS-437)', () => {
   });
 
   it('lists the publications with no scope for an administrator', async () => {
-    const report = (await call('dana', 'GET', '/api/v1/upgrade-report')).json();
+    const report = (await call('dana', 'GET', '/api/v2/upgrade-report')).json();
     expect(report.unscoped).toEqual([]);
     await call('dana', 'PUT', `${op()}/publication`, {
       title: 'Reload a firewall',
@@ -329,7 +329,7 @@ describe('a publication with a scope (AFS-437)', () => {
       mode: 'check',
       scope: null,
     });
-    const after = (await call('dana', 'GET', '/api/v1/upgrade-report')).json();
+    const after = (await call('dana', 'GET', '/api/v2/upgrade-report')).json();
     expect(after.unscoped).toEqual([
       expect.objectContaining({ operation: config, title: 'Reload a firewall', owner: 'dana' }),
     ]);

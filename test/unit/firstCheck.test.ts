@@ -71,7 +71,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: `${login} Whitfield`, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -79,18 +79,18 @@ beforeAll(async () => {
   dana = await signIn('dana', true);
   omar = await signIn('omar', false);
   lina = await signIn('lina', false);
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'omar', 'rw');
   await grant(database.db, 'net', 'lina', 'ro');
   project = (
-    await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'edge',
       name: 'Edge',
       sample: 'hello',
     })
   ).json();
   // A playbook, and a flow whose key the playbook's name would take.
-  const saved = await call(omar, 'POST', `/api/v1/projects/${project.id}/files`, {
+  const saved = await call(omar, 'POST', `/api/v2/projects/${project.id}/files`, {
     changes: [
       { op: 'write', path: 'site.yml', text: SITE },
       { op: 'write', path: 'flows/site/site.flow.yaml', text: 'not a flow yet\n' },
@@ -98,7 +98,7 @@ beforeAll(async () => {
   });
   expect(saved.statusCode).toBe(201);
   credential = (
-    await call(dana, 'POST', '/api/v1/workspaces/net/credentials', {
+    await call(dana, 'POST', '/api/v2/workspaces/net/credentials', {
       name: 'edge-ssh',
       kind: 'ssh_key',
       secret: {
@@ -114,10 +114,10 @@ afterAll(async () => {
 
 describe('the first check run of a playbook (AFS-217)', () => {
   it('offers the playbooks, inventories and machine credentials to rw only', async () => {
-    expect((await call(lina, 'GET', `/api/v1/projects/${project.id}/first-check`)).statusCode).toBe(
+    expect((await call(lina, 'GET', `/api/v2/projects/${project.id}/first-check`)).statusCode).toBe(
       403,
     );
-    const r = await call(omar, 'GET', `/api/v1/projects/${project.id}/first-check`);
+    const r = await call(omar, 'GET', `/api/v2/projects/${project.id}/first-check`);
     expect(r.statusCode).toBe(200);
     const offer = r.json();
     expect(offer.branch).toBe('main');
@@ -129,7 +129,7 @@ describe('the first check run of a playbook (AFS-217)', () => {
   });
 
   it('commits the flow, makes "<name> (check)" and queues a check run', async () => {
-    const r = await call(omar, 'POST', `/api/v1/projects/${project.id}/first-check`, {
+    const r = await call(omar, 'POST', `/api/v2/projects/${project.id}/first-check`, {
       playbook: 'site.yml',
       inventory: 'inventory.ini',
       credentials: [credential],
@@ -142,11 +142,11 @@ describe('the first check run of a playbook (AFS-217)', () => {
     expect(done.operation.name).toBe('Site (check)');
     expect(done.left).toBeUndefined();
     expect(done.noCredential).toBeUndefined();
-    const run = (await call(omar, 'GET', `/api/v1/runs/${done.run.id}`)).json();
+    const run = (await call(omar, 'GET', `/api/v2/runs/${done.run.id}`)).json();
     expect(run.mode).toBe('check');
     expect(run.state).toBe('queued');
     expect(run.operation.id).toBe(done.operation.id);
-    const config = (await call(omar, 'GET', `/api/v1/operations/${done.operation.id}`)).json();
+    const config = (await call(omar, 'GET', `/api/v2/operations/${done.operation.id}`)).json();
     expect(config).toMatchObject({
       flowFile: 'flows/site-2/site-2.flow.yaml',
       mode: 'check',
@@ -157,11 +157,11 @@ describe('the first check run of a playbook (AFS-217)', () => {
     const file = await call(
       omar,
       'GET',
-      `/api/v1/projects/${project.id}/files/content?commit=${done.commit}&path=${encodeURIComponent(done.flow.file)}`,
+      `/api/v2/projects/${project.id}/files/content?commit=${done.commit}&path=${encodeURIComponent(done.flow.file)}`,
     );
     expect(file.body).toMatch(/imported_from/);
     const one = (
-      await call(omar, 'GET', `/api/v1/projects/${project.id}/commits/${done.commit}`)
+      await call(omar, 'GET', `/api/v2/projects/${project.id}/commits/${done.commit}`)
     ).json();
     expect(JSON.stringify(one)).toContain('omar Whitfield');
     const audit = await listAudit(database.db, { action: 'project.first-check' });
@@ -176,7 +176,7 @@ describe('the first check run of a playbook (AFS-217)', () => {
   });
 
   it('runs without a credential, says so, and names the next configuration apart', async () => {
-    const r = await call(omar, 'POST', `/api/v1/projects/${project.id}/first-check`, {
+    const r = await call(omar, 'POST', `/api/v2/projects/${project.id}/first-check`, {
       playbook: 'site.yml',
     });
     expect(r.statusCode, r.body).toBe(201);
@@ -187,20 +187,20 @@ describe('the first check run of a playbook (AFS-217)', () => {
   });
 
   it('refuses a file that is not a playbook, and ro', async () => {
-    const not = await call(omar, 'POST', `/api/v1/projects/${project.id}/first-check`, {
+    const not = await call(omar, 'POST', `/api/v2/projects/${project.id}/first-check`, {
       playbook: 'inventory.ini',
     });
     expect(not.statusCode).toBe(404);
-    const ro = await call(lina, 'POST', `/api/v1/projects/${project.id}/first-check`, {
+    const ro = await call(lina, 'POST', `/api/v2/projects/${project.id}/first-check`, {
       playbook: 'site.yml',
     });
     expect(ro.statusCode).toBe(403);
   });
 
   it('AFS-383: checks a flow that is there: no commit, a configuration of its own, a queued check run', async () => {
-    const offer = (await call(omar, 'GET', `/api/v1/projects/${project.id}/first-check`)).json();
+    const offer = (await call(omar, 'GET', `/api/v2/projects/${project.id}/first-check`)).json();
     const post = (who: string, body: unknown) =>
-      call(who, 'POST', `/api/v1/projects/${project.id}/first-check`, body);
+      call(who, 'POST', `/api/v2/projects/${project.id}/first-check`, body);
     // A flow that asks nothing (the one the first test made of site.yml) starts at once.
     const flow = 'flows/site-2/site-2.flow.yaml';
     expect(offer.flows).toContain(flow);
@@ -212,9 +212,9 @@ describe('the first check run of a playbook (AFS-217)', () => {
     expect(done.flow).toMatchObject({ file: flow, name: 'Site' });
     expect(done.operation.name).toBe('Site (check 3)');
     expect(done.left, JSON.stringify(done.left)).toBeUndefined();
-    const run = (await call(omar, 'GET', `/api/v1/runs/${done.run.id}`)).json();
+    const run = (await call(omar, 'GET', `/api/v2/runs/${done.run.id}`)).json();
     expect(run).toMatchObject({ mode: 'check', state: 'queued', commit: offer.commit });
-    const config = (await call(omar, 'GET', `/api/v1/operations/${done.operation.id}`)).json();
+    const config = (await call(omar, 'GET', `/api/v2/operations/${done.operation.id}`)).json();
     expect(config).toMatchObject({ flowFile: flow, mode: 'check', inventory: 'inventory.ini' });
     const audit = await listAudit(database.db, { action: 'project.first-check' });
     expect(audit.entries[0]?.detail).toMatchObject({ flow, run: done.run.id });

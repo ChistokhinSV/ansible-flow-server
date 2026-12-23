@@ -66,7 +66,7 @@ for (const [name, config] of databases) {
     ) =>
       app.inject({
         method,
-        url: `/api/v1${url}`,
+        url: `/api/v2${url}`,
         headers: {
           authorization: `Bearer ${tokens[who]}`,
           ...(body ? { 'content-type': 'application/json' } : {}),

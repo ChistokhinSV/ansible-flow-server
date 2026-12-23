@@ -340,7 +340,7 @@ describe('workspaces and projects over HTTP', () => {
     });
   const signIn = async (login: string, isAdmin: boolean) => {
     await createUser(database.db, { login, name: login, password: PASSWORD, admin: isAdmin });
-    const reply: Reply = await call('POST', '/api/v1/session', {
+    const reply: Reply = await call('POST', '/api/v2/session', {
       body: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec(String(reply.headers['set-cookie']))?.[0] ?? '';
@@ -372,62 +372,62 @@ describe('workspaces and projects over HTTP', () => {
 
   /** The member (omar) gets ro on the workspace: access levels came with AFS-27. */
   const grantMember = async (level = 'ro') =>
-    call('POST', '/api/v1/workspaces/network/grants', {
+    call('POST', '/api/v2/workspaces/network/grants', {
       cookie: admin,
       body: { user: 'omar', level },
     });
 
   it('everyone signed in reads; only administrators change', async () => {
-    expect((await call('GET', '/api/v1/workspaces')).statusCode).toBe(401);
-    expect((await call('GET', '/api/v1/workspaces', { cookie: member })).json()).toEqual([]);
+    expect((await call('GET', '/api/v2/workspaces')).statusCode).toBe(401);
+    expect((await call('GET', '/api/v2/workspaces', { cookie: member })).json()).toEqual([]);
     const body = { key: 'network', name: 'Network team' };
-    expect((await call('POST', '/api/v1/workspaces', { cookie: member, body })).statusCode).toBe(
+    expect((await call('POST', '/api/v2/workspaces', { cookie: member, body })).statusCode).toBe(
       403,
     );
-    const made = await call('POST', '/api/v1/workspaces', { cookie: admin, body });
+    const made = await call('POST', '/api/v2/workspaces', { cookie: admin, body });
     expect(made.statusCode).toBe(201);
     // A member sees no workspace until given a level on it, and is not told it is there.
-    expect((await call('GET', '/api/v1/workspaces/network', { cookie: member })).statusCode).toBe(
+    expect((await call('GET', '/api/v2/workspaces/network', { cookie: member })).statusCode).toBe(
       404,
     );
     expect((await grantMember()).statusCode).toBe(201);
     expect(
-      (await call('GET', '/api/v1/workspaces', { cookie: member }))
+      (await call('GET', '/api/v2/workspaces', { cookie: member }))
         .json()
         .map((w: { key: string }) => w.key),
     ).toEqual(['network']);
     // By id or by key.
     const id = (made.json() as { id: string }).id;
     expect(
-      (await call('GET', `/api/v1/workspaces/${id}`, { cookie: member })).json(),
+      (await call('GET', `/api/v2/workspaces/${id}`, { cookie: member })).json(),
     ).toMatchObject({ key: 'network' });
-    expect((await call('GET', '/api/v1/workspaces/network', { cookie: member })).statusCode).toBe(
+    expect((await call('GET', '/api/v2/workspaces/network', { cookie: member })).statusCode).toBe(
       200,
     );
-    expect((await call('GET', '/api/v1/workspaces/nope', { cookie: member })).statusCode).toBe(404);
-    expect((await call('POST', '/api/v1/workspaces', { cookie: admin, body })).statusCode).toBe(
+    expect((await call('GET', '/api/v2/workspaces/nope', { cookie: member })).statusCode).toBe(404);
+    expect((await call('POST', '/api/v2/workspaces', { cookie: admin, body })).statusCode).toBe(
       409,
     );
     expect(
       (
-        await call('PATCH', '/api/v1/workspaces/network', {
+        await call('PATCH', '/api/v2/workspaces/network', {
           cookie: admin,
           body: { description: 'Switches and routers' },
         })
       ).json(),
     ).toMatchObject({ description: 'Switches and routers' });
     expect(
-      (await call('DELETE', '/api/v1/workspaces/network', { cookie: member })).statusCode,
+      (await call('DELETE', '/api/v2/workspaces/network', { cookie: member })).statusCode,
     ).toBe(403);
   });
 
   it('adding a project looks at its source at once and says how it went', async () => {
-    await call('POST', '/api/v1/workspaces', {
+    await call('POST', '/api/v2/workspaces', {
       cookie: admin,
       body: { key: 'network', name: 'N' },
     });
     await grantMember();
-    const made = await call('POST', '/api/v1/workspaces/network/projects', {
+    const made = await call('POST', '/api/v2/workspaces/network/projects', {
       cookie: admin,
       body: { key: 'flows', name: 'Edge flows', gitUrl: repo.dir },
     });
@@ -437,14 +437,14 @@ describe('workspaces and projects over HTTP', () => {
     expect(project.commit).toMatch(/^[0-9a-f]{40}$/);
 
     // A source that is not there: the project is made, and says so.
-    const broken = await call('POST', '/api/v1/workspaces/network/projects', {
+    const broken = await call('POST', '/api/v2/workspaces/network/projects', {
       cookie: admin,
       body: { key: 'broken', name: 'Broken', gitUrl: join(root, 'no-such-repo') },
     });
     expect(broken.statusCode).toBe(201);
     expect(broken.json()).toMatchObject({ sync: { state: 'error' } });
 
-    const refused = await call('POST', '/api/v1/workspaces/network/projects', {
+    const refused = await call('POST', '/api/v2/workspaces/network/projects', {
       cookie: admin,
       body: { key: 'bad', name: 'Bad', gitUrl: 'https://dana:s3cret@git.example.net/x.git' },
     });
@@ -453,22 +453,22 @@ describe('workspaces and projects over HTTP', () => {
     expect(lines.join('\n')).not.toContain('s3cret');
 
     const list = (
-      await call('GET', '/api/v1/workspaces/network/projects', { cookie: member })
+      await call('GET', '/api/v2/workspaces/network/projects', { cookie: member })
     ).json();
     expect((list as { key: string }[]).map((p) => p.key)).toEqual(['broken', 'flows']);
     expect(
-      (await call('GET', `/api/v1/projects/${project.id}/branches`, { cookie: member })).json(),
+      (await call('GET', `/api/v2/projects/${project.id}/branches`, { cookie: member })).json(),
     ).toMatchObject({ branches: ['main'], details: [{ name: 'main', project: true, ahead: 0 }] });
   });
 
   it("reads a repository's address before adding it, keeping nothing (AFS-171)", async () => {
-    await call('POST', '/api/v1/workspaces', {
+    await call('POST', '/api/v2/workspaces', {
       cookie: admin,
       body: { key: 'network', name: 'N' },
     });
     await grantMember('rw');
     const check = (body: object, cookie = admin) =>
-      call('POST', '/api/v1/workspaces/network/projects/check', { cookie, body });
+      call('POST', '/api/v2/workspaces/network/projects/check', { cookie, body });
     expect((await check({ gitUrl: repo.dir }, member)).statusCode).toBe(403);
     expect((await check({ gitUrl: repo.dir })).json()).toEqual({ ok: true, branches: ['main'] });
     // Another branch than the repository has, a source that is not there: why, not a refusal.
@@ -487,18 +487,18 @@ describe('workspaces and projects over HTTP', () => {
     expect(lines.join('\n')).not.toContain('s3cret');
     // Nothing was made.
     expect(
-      (await call('GET', '/api/v1/workspaces/network/projects', { cookie: admin })).json(),
+      (await call('GET', '/api/v2/workspaces/network/projects', { cookie: admin })).json(),
     ).toEqual([]);
   });
 
   it('sync on request, a change of branch, and delete', async () => {
-    await call('POST', '/api/v1/workspaces', {
+    await call('POST', '/api/v2/workspaces', {
       cookie: admin,
       body: { key: 'network', name: 'N' },
     });
     await grantMember();
     const project = (
-      await call('POST', '/api/v1/workspaces/network/projects', {
+      await call('POST', '/api/v2/workspaces/network/projects', {
         cookie: admin,
         body: { key: 'flows', name: 'Flows', gitUrl: repo.dir, pollSeconds: 0 },
       })
@@ -506,39 +506,39 @@ describe('workspaces and projects over HTTP', () => {
 
     const next = repo.commit({ 'README.md': 'more\n' });
     expect(
-      (await call('POST', `/api/v1/projects/${project.id}/sync`, { cookie: member })).statusCode,
+      (await call('POST', `/api/v2/projects/${project.id}/sync`, { cookie: member })).statusCode,
     ).toBe(403);
     expect(
-      (await call('POST', `/api/v1/projects/${project.id}/sync`, { cookie: admin })).json(),
+      (await call('POST', `/api/v2/projects/${project.id}/sync`, { cookie: admin })).json(),
     ).toMatchObject({ commit: next });
 
     repo.branch('release');
     const released = repo.commit({ RELEASE: '1\n' });
-    const moved = await call('PATCH', `/api/v1/projects/${project.id}`, {
+    const moved = await call('PATCH', `/api/v2/projects/${project.id}`, {
       cookie: admin,
       body: { gitRef: 'release' },
     });
     expect(moved.json()).toMatchObject({ gitRef: 'release', commit: released });
 
     expect(
-      (await call('DELETE', `/api/v1/projects/${project.id}`, { cookie: admin })).statusCode,
+      (await call('DELETE', `/api/v2/projects/${project.id}`, { cookie: admin })).statusCode,
     ).toBe(204);
     expect(
-      (await call('GET', `/api/v1/projects/${project.id}`, { cookie: admin })).statusCode,
+      (await call('GET', `/api/v2/projects/${project.id}`, { cookie: admin })).statusCode,
     ).toBe(404);
-    expect((await call('DELETE', '/api/v1/workspaces/network', { cookie: admin })).statusCode).toBe(
+    expect((await call('DELETE', '/api/v2/workspaces/network', { cookie: admin })).statusCode).toBe(
       204,
     );
   });
 
   it('the push hook brings the project up to date for whoever shows its token', async () => {
-    await call('POST', '/api/v1/workspaces', {
+    await call('POST', '/api/v2/workspaces', {
       cookie: admin,
       body: { key: 'network', name: 'N' },
     });
     await grantMember();
     const project = (
-      await call('POST', '/api/v1/workspaces/network/projects', {
+      await call('POST', '/api/v2/workspaces/network/projects', {
         cookie: admin,
         body: { key: 'flows', name: 'Flows', gitUrl: repo.dir, pollSeconds: 0 },
       })
@@ -550,9 +550,9 @@ describe('workspaces and projects over HTTP', () => {
       401,
     );
     expect(
-      (await call('POST', `/api/v1/projects/${project.id}/hook`, { cookie: member })).statusCode,
+      (await call('POST', `/api/v2/projects/${project.id}/hook`, { cookie: member })).statusCode,
     ).toBe(403);
-    const hook = await call('POST', `/api/v1/projects/${project.id}/hook`, { cookie: admin });
+    const hook = await call('POST', `/api/v2/projects/${project.id}/hook`, { cookie: admin });
     expect(hook.statusCode).toBe(201);
     const { token, url } = hook.json() as { token: string; url: string };
     expect(url).toBe(push);
@@ -573,7 +573,7 @@ describe('workspaces and projects over HTTP', () => {
     let now: { commit?: string } = {};
     for (let i = 0; i < 50 && now.commit !== commit; i++) {
       await new Promise((resolve) => setTimeout(resolve, 100));
-      now = (await call('GET', `/api/v1/projects/${project.id}`, { cookie: member })).json();
+      now = (await call('GET', `/api/v2/projects/${project.id}`, { cookie: member })).json();
     }
     expect(now.commit).toBe(commit);
 
@@ -588,7 +588,7 @@ describe('workspaces and projects over HTTP', () => {
         })
       ).statusCode,
     ).toBe(401);
-    await call('DELETE', `/api/v1/projects/${project.id}/hook`, { cookie: admin });
+    await call('DELETE', `/api/v2/projects/${project.id}/hook`, { cookie: admin });
     expect((await call('POST', push, { headers: { 'x-gitlab-token': token } })).statusCode).toBe(
       401,
     );

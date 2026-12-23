@@ -256,7 +256,7 @@ describe("a run's own token (AFS-116)", () => {
     expect(await listTokens(database.db, ids.dana as string)).not.toContainEqual(
       expect.objectContaining({ name: `Run ${run.number}` }),
     );
-    expect((await call('dana', 'POST', `/api/v1/runs/${run.id}/cancel`)).statusCode).toBe(202);
+    expect((await call('dana', 'POST', `/api/v2/runs/${run.id}/cancel`)).statusCode).toBe(202);
   });
 
   it('decides no approval, even for someone who may', async () => {
@@ -273,14 +273,14 @@ describe("a run's own token (AFS-116)", () => {
     );
     const reply = await app.inject({
       method: 'POST',
-      url: `/api/v1/runs/${run.id}/approvals/${GATE}`,
+      url: `/api/v2/runs/${run.id}/approvals/${GATE}`,
       headers: { authorization: `Bearer ${token}` },
       payload: { decision: 'approved', comment: 'from a flow' },
     });
     expect(reply.statusCode).toBe(403);
     expect(reply.json().message).toContain("A run's token does not decide approvals");
     expect((await gatesOf(database.db, run.id))[0]?.status).toBe('waiting');
-    expect((await call('dana', 'POST', `/api/v1/runs/${run.id}/cancel`)).statusCode).toBe(202);
+    expect((await call('dana', 'POST', `/api/v2/runs/${run.id}/cancel`)).statusCode).toBe(202);
   });
 });
 
@@ -327,7 +327,7 @@ describe('a run of a flow with an approval', () => {
 
     // Who may decide it.
     const mine = async (who: string) =>
-      (await call(who, 'GET', `/api/v1/runs/${run.id}/approvals`)).json()[0];
+      (await call(who, 'GET', `/api/v2/runs/${run.id}/approvals`)).json()[0];
     expect(await mine('omar')).toMatchObject({ mayDecide: true });
     expect(await mine('gary')).toMatchObject({
       mayDecide: false,
@@ -339,7 +339,7 @@ describe('a run of a flow with an approval', () => {
       why: 'You launched this run, so others decide its approvals (only an administrator can change that)',
     });
     const decide = (who: string, decision: string, comment?: string) =>
-      call(who, 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+      call(who, 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, {
         decision,
         ...(comment ? { comment } : {}),
       });
@@ -347,7 +347,7 @@ describe('a run of a flow with an approval', () => {
     expect((await decide('gary', 'approved')).statusCode).toBe(403);
     expect((await decide('dana', 'approved')).statusCode).toBe(403);
     // The inbox: omar's to decide, gary sees it and why not.
-    const inbox = (await call('omar', 'GET', '/api/v1/approvals')).json();
+    const inbox = (await call('omar', 'GET', '/api/v2/approvals')).json();
     expect(inbox).toHaveLength(1);
     expect(inbox[0]).toMatchObject({
       // AFS-274: it names its workspace.
@@ -360,12 +360,12 @@ describe('a run of a flow with an approval', () => {
       mayDecide: true,
       gate: { node: { key: 'gate' }, hosts: ['fw-edge-01'] },
     });
-    expect((await call('gary', 'GET', '/api/v1/approvals')).json()[0]).toMatchObject({
+    expect((await call('gary', 'GET', '/api/v2/approvals')).json()[0]).toMatchObject({
       mayDecide: false,
     });
     // AFS-274: of one workspace when asked; one the person may not see is not there.
-    expect((await call('omar', 'GET', '/api/v1/approvals?workspace=net')).json()).toHaveLength(1);
-    expect((await call('omar', 'GET', '/api/v1/approvals?workspace=nowhere')).statusCode).toBe(404);
+    expect((await call('omar', 'GET', '/api/v2/approvals?workspace=net')).json()).toHaveLength(1);
+    expect((await call('omar', 'GET', '/api/v2/approvals?workspace=nowhere')).statusCode).toBe(404);
 
     const decided = await decide('omar', 'approved', 'Window confirmed with the NOC');
     expect(decided.statusCode).toBe(200);
@@ -392,9 +392,9 @@ describe('a run of a flow with an approval', () => {
         comment: 'Window confirmed with the NOC',
       },
     });
-    expect((await call('omar', 'GET', '/api/v1/approvals')).json()).toEqual([]);
+    expect((await call('omar', 'GET', '/api/v2/approvals')).json()).toEqual([]);
     // AFS-133: decided ones are listed apart, newest first, with who and why.
-    const history = (await call('gary', 'GET', '/api/v1/approvals?decided=1')).json();
+    const history = (await call('gary', 'GET', '/api/v2/approvals?decided=1')).json();
     expect(history[0]).toMatchObject({
       run: { id: run.id, workspace: { key: 'net', name: 'Network' } },
       mayDecide: false,
@@ -420,7 +420,7 @@ describe('a run of a flow with an approval', () => {
       await stateIs(run.id, 'waiting');
       // Whatever asks (the pages, the canvas, the API): no comment, no rejection.
       for (const comment of [undefined, '   ']) {
-        const refused = await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+        const refused = await call('omar', 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, {
           decision: 'rejected',
           ...(comment !== undefined ? { comment } : {}),
         });
@@ -438,7 +438,7 @@ describe('a run of a flow with an approval', () => {
       const odd = await call(
         'omar',
         'POST',
-        `/api/v1/runs/${run.id}/approvals/${encodeURIComponent(String({}))}`,
+        `/api/v2/runs/${run.id}/approvals/${encodeURIComponent(String({}))}`,
         {
           decision: 'approved',
         },
@@ -452,9 +452,9 @@ describe('a run of a flow with an approval', () => {
       expect(refusedEntry?.object.name).toBe(`Engine test · approval segments #${run.number}`);
 
       // Who may decide, by name; what the approver needs; who launched it, by name.
-      const [mine] = (await call('dana', 'GET', `/api/v1/runs/${run.id}/approvals`)).json();
+      const [mine] = (await call('dana', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
       expect(mine.deciders).toEqual(['change-board']);
-      const [inbox] = (await call('omar', 'GET', '/api/v1/approvals')).json();
+      const [inbox] = (await call('omar', 'GET', '/api/v2/approvals')).json();
       expect(inbox).toMatchObject({
         requestedBy: 'dana',
         requestedByName: 'Dana Ruiz',
@@ -462,7 +462,7 @@ describe('a run of a flow with an approval', () => {
         gate: { deciders: ['change-board'] },
       });
 
-      const rejected = await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+      const rejected = await call('omar', 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, {
         decision: 'rejected',
         comment: 'Window not confirmed',
       });
@@ -475,7 +475,7 @@ describe('a run of a flow with an approval', () => {
         by: 'Omar Haddad',
       });
       // AFS-193: the host's own output has the approval it waited at and how it was decided.
-      const host = (await call('rita', 'GET', `/api/v1/runs/${run.id}/hosts/fw-edge-01`)).json();
+      const host = (await call('rita', 'GET', `/api/v2/runs/${run.id}/hosts/fw-edge-01`)).json();
       expect(host.steps).toContainEqual({
         node: GATE,
         step: 'Approve the change',
@@ -488,7 +488,7 @@ describe('a run of a flow with an approval', () => {
         .where('id', '=', run.id)
         .execute();
       const listed = async (state: string) =>
-        ((await call('dana', 'GET', `/api/v1/runs?state=${state}`)).json() as { id: string }[]).map(
+        ((await call('dana', 'GET', `/api/v2/runs?state=${state}`)).json() as { id: string }[]).map(
           (r) => r.id,
         );
       expect(await listed('rejected')).toContain(run.id);
@@ -541,7 +541,7 @@ describe('a run of a flow with an approval', () => {
     await ex.start();
     await stateIs(run.id, 'waiting');
     await ex.stop();
-    expect((await call('dana', 'POST', `/api/v1/runs/${run.id}/cancel`)).statusCode).toBe(202);
+    expect((await call('dana', 'POST', `/api/v2/runs/${run.id}/cancel`)).statusCode).toBe(202);
     expect((await gatesOf(database.db, run.id))[0]?.status).toBe('cancelled');
     // AFS-110: what the canvas shows ends too: no longer waiting, said who stopped it.
     const view = (await queue.view(run.id)) as RunView;
@@ -557,8 +557,8 @@ describe('a run of a flow with an approval', () => {
       .executeTakeFirst();
     expect(gate?.decided_by).toBe('dana');
     expect(view.approvals?.[GATE]).toBeUndefined();
-    expect((await call('omar', 'GET', '/api/v1/approvals')).json()).toEqual([]);
-    const late = await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+    expect((await call('omar', 'GET', '/api/v2/approvals')).json()).toEqual([]);
+    const late = await call('omar', 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, {
       decision: 'approved',
     });
     expect(late.statusCode).toBe(409);
@@ -571,7 +571,7 @@ describe('a run of a flow with an approval', () => {
     await stateIs(run.id, 'waiting');
     // (This app has no workspace routes: the switch is set as PATCH /workspaces/:id sets it.)
     await updateWorkspace(database.db, project.workspace, { selfApprove: true });
-    const decided = await call('dana', 'POST', `/api/v1/runs/${run.id}/approvals/gate`, {
+    const decided = await call('dana', 'POST', `/api/v2/runs/${run.id}/approvals/gate`, {
       decision: 'rejected',
       comment: 'Not this week',
     });
@@ -593,9 +593,9 @@ describe('a run of a flow with an approval', () => {
       const run = await launch(config, 'omar');
       await ex.start();
       await stateIs(run.id, 'waiting');
-      const [mine] = (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json();
+      const [mine] = (await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
       expect(mine).toMatchObject({ mayDecide: false, deciders: ['gary (change-board)'] });
-      const refused = await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+      const refused = await call('omar', 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, {
         decision: 'approved',
       });
       expect(refused.statusCode).toBe(403);
@@ -603,11 +603,11 @@ describe('a run of a flow with an approval', () => {
         'You launched this run, so others decide its approvals (only an administrator can change that). gary (change-board) decides it',
       );
       // The same names for everyone: the launcher does not decide it, whoever reads.
-      const [theirs] = (await call('gary', 'GET', `/api/v1/runs/${run.id}/approvals`)).json();
+      const [theirs] = (await call('gary', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
       expect(theirs).toMatchObject({ mayDecide: true, deciders: ['gary (change-board)'] });
       expect(
         (
-          await call('gary', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+          await call('gary', 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, {
             decision: 'approved',
           })
         ).statusCode,
@@ -623,11 +623,11 @@ describe('a run of a flow with an approval', () => {
     const asked = await call(
       'rita',
       'GET',
-      `/api/v1/projects/${project.id}/approvers?path=flows/change.flow.yaml`,
+      `/api/v2/projects/${project.id}/approvers?path=flows/change.flow.yaml`,
     );
     expect(asked.statusCode).toBe(200);
     expect(asked.json()).toEqual({ approvers: ['change-board', 'gary'], selfApprove: false });
-    expect((await call('rita', 'GET', `/api/v1/projects/${project.id}/approvers`)).statusCode).toBe(
+    expect((await call('rita', 'GET', `/api/v2/projects/${project.id}/approvers`)).statusCode).toBe(
       400,
     );
   });
@@ -687,7 +687,7 @@ describe('a run of a flow with an approval', () => {
     const run = await launch();
     await ex.start();
     await stateIs(run.id, 'waiting');
-    const [mine] = (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json();
+    const [mine] = (await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
     expect(mine.after).toEqual(['Apply the change', 'Done']);
     expect(mine.next).toMatchObject({ approved: 'Apply the change', rejected: 'Notify on-call' });
     expect(mine.evidence).toMatchObject({
@@ -727,10 +727,10 @@ describe('a run of a flow with an approval', () => {
       .where('id', '=', earlier.id)
       .execute();
     expect(
-      (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json()[0].evidence,
+      (await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`)).json()[0].evidence,
     ).toEqual(kept);
     // A decision naming other evidence than the gate's is refused, with the gate's.
-    const stale = await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+    const stale = await call('omar', 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, {
       decision: 'approved',
       evidenceVersion: 'not-this-one',
     });
@@ -778,7 +778,7 @@ describe('a run of a flow with an approval', () => {
       })
       .where('id', '=', run.id)
       .execute();
-    const compared = await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`);
+    const compared = await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`);
     expect(compared.json()[0].evidence.checkRun.compared).toMatchObject({
       inputs: { is: 'differs', how: 'a protected input differs' },
       selection: {
@@ -793,10 +793,10 @@ describe('a run of a flow with an approval', () => {
     });
     // No secret value anywhere, in the page's answer or the inbox's.
     expect(compared.body).not.toContain('s3cret');
-    expect((await call('omar', 'GET', '/api/v1/approvals')).body).not.toContain('s3cret');
+    expect((await call('omar', 'GET', '/api/v2/approvals')).body).not.toContain('s3cret');
     // The inbox carries the same, for the same gate.
     const listed = (
-      (await call('omar', 'GET', '/api/v1/approvals')).json() as {
+      (await call('omar', 'GET', '/api/v2/approvals')).json() as {
         run: { id: string };
         gate: { evidence?: unknown; after?: string[] };
       }[]
@@ -819,13 +819,13 @@ describe('a run of a flow with an approval', () => {
       .set({ commit_id: '0'.repeat(40) })
       .where('id', '=', earlier.id)
       .execute();
-    const [again] = (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json();
+    const [again] = (await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
     expect(again.evidence.checkRun.sameCommit).toBe(false);
     expect(again.evidence).toMatchObject({ state: 'current', version: expect.any(String) });
     expect(Date.parse(again.evidence.readAt)).not.toBeNaN();
 
     // Such a gate is not decided on facts nobody was shown: the decision names them.
-    const unseen = await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+    const unseen = await call('omar', 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, {
       decision: 'approved',
       comment: 'Check run went well',
     });
@@ -836,7 +836,7 @@ describe('a run of a flow with an approval', () => {
     });
     expect(
       (
-        await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+        await call('omar', 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, {
           decision: 'approved',
           comment: 'Check run went well',
           evidenceVersion: again.evidence.version,
@@ -846,7 +846,7 @@ describe('a run of a flow with an approval', () => {
     await stateIs(run.id, 'succeeded');
     await ex.stop();
     // Decided before evidence was kept: said as not recorded, never worked out again.
-    const [decided] = (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json();
+    const [decided] = (await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
     expect(decided.evidence).toEqual({ state: 'legacy' });
   });
 
@@ -868,7 +868,7 @@ describe('a run of a flow with an approval', () => {
     const run = await launch();
     await ex.start();
     await stateIs(run.id, 'waiting');
-    const [shown] = (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json();
+    const [shown] = (await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
     expect(shown.evidence).toMatchObject({
       state: 'recorded',
       checkRun: { id: check.id },
@@ -882,7 +882,7 @@ describe('a run of a flow with an approval', () => {
     expect(JSON.parse(row.evidence_json ?? 'null')).toEqual(shown.evidence);
     expect(row.evidence_json).not.toMatch(/s3cret|inputs_enc/);
 
-    const decided = await call('omar', 'POST', `/api/v1/runs/${run.id}/approvals/${GATE}`, {
+    const decided = await call('omar', 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, {
       decision: 'approved',
       comment: 'Matches the check',
       evidenceVersion: shown.evidence.version,
@@ -897,11 +897,11 @@ describe('a run of a flow with an approval', () => {
       .set({ mode: 'check', state: 'failed', ended_at: new Date().toISOString() })
       .where('id', '=', later.id)
       .execute();
-    const history = (await call('omar', 'GET', `/api/v1/runs/${run.id}/approvals`)).json()[0];
+    const history = (await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`)).json()[0];
     expect(history.status).toBe('approved');
     expect(history.evidence).toEqual(shown.evidence);
     const inbox = (
-      (await call('omar', 'GET', '/api/v1/approvals?decided=1')).json() as {
+      (await call('omar', 'GET', '/api/v2/approvals?decided=1')).json() as {
         run: { id: string };
         gate: { evidence?: unknown };
       }[]
@@ -914,7 +914,7 @@ describe('AFS-275: the decided approvals someone may see', () => {
   it('are not lost behind the newest 200 of workspaces they do not see', async () => {
     const db = database.db;
     // What rita (ro on Network) may see: the gates decided above.
-    const before = (await call('rita', 'GET', '/api/v1/approvals?decided=1')).json() as {
+    const before = (await call('rita', 'GET', '/api/v2/approvals?decided=1')).json() as {
       gate: { id: string };
     }[];
     expect(before.length).toBeGreaterThan(0);
@@ -956,14 +956,14 @@ describe('AFS-275: the decided approvals someone may see', () => {
         .execute();
     }
     // Rita still sees hers, and none of Lab's.
-    const after = (await call('rita', 'GET', '/api/v1/approvals?decided=1')).json() as {
+    const after = (await call('rita', 'GET', '/api/v2/approvals?decided=1')).json() as {
       gate: { id: string };
       run: { workspace: { key: string } };
     }[];
     expect(after.map((a) => a.gate.id)).toEqual(before.map((a) => a.gate.id));
     expect(after.every((a) => a.run.workspace.key === 'net')).toBe(true);
     // An administrator sees everything: Lab's newest, 50 of them.
-    const all = (await call('dana', 'GET', '/api/v1/approvals?decided=1')).json() as {
+    const all = (await call('dana', 'GET', '/api/v2/approvals?decided=1')).json() as {
       run: { workspace: { key: string } };
     }[];
     expect(all).toHaveLength(50);

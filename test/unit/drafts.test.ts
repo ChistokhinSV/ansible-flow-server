@@ -81,7 +81,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const api = () => `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/v1`;
+const api = () => `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/v2`;
 const call = async (who: string, method: string, path: string, body?: unknown) => {
   const reply = await fetch(`${api()}${path}`, {
     method,
@@ -901,7 +901,7 @@ describe("the module catalog of the flow's image", () => {
     });
     await app2.listen({ port: 0, host: '127.0.0.1' });
     try {
-      const url = `http://127.0.0.1:${(app2.server.address() as AddressInfo).port}/api/v1`;
+      const url = `http://127.0.0.1:${(app2.server.address() as AddressInfo).port}/api/v2`;
       const post = async (path: string, body?: unknown) => {
         const reply = await fetch(`${url}${path}`, {
           method: 'POST',

@@ -68,7 +68,7 @@ function call(method: 'GET' | 'POST' | 'PATCH', url: string, body?: unknown, coo
 }
 
 const operationOf = async (playbook: string): Promise<string> => {
-  const r = await call('POST', `/api/v1/projects/${project.id}/make-operation`, {
+  const r = await call('POST', `/api/v2/projects/${project.id}/make-operation`, {
     playbook,
     inventory: 'hosts.yml',
   });
@@ -95,7 +95,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: `${login} Whitfield`, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -104,7 +104,7 @@ beforeAll(async () => {
   omar = await signIn('omar', false);
   await app.inject({
     method: 'POST',
-    url: '/api/v1/workspaces',
+    url: '/api/v2/workspaces',
     headers: { cookie: dana, 'content-type': 'application/json' },
     payload: JSON.stringify({ key: 'net', name: 'Network' }),
   });
@@ -112,7 +112,7 @@ beforeAll(async () => {
   project = (
     await call(
       'POST',
-      '/api/v1/workspaces/net/projects',
+      '/api/v2/workspaces/net/projects',
       {
         key: 'edge',
         name: 'Edge',
@@ -121,7 +121,7 @@ beforeAll(async () => {
       dana,
     )
   ).json();
-  const saved = await call('POST', `/api/v1/projects/${project.id}/files`, {
+  const saved = await call('POST', `/api/v2/projects/${project.id}/files`, {
     changes: [
       { op: 'write', path: 'hosts.yml', text: HOSTS },
       { op: 'write', path: 'site.yml', text: SITE },
@@ -138,7 +138,7 @@ afterAll(async () => {
 describe('a wrapped playbook is held to the picked devices (AFS-422)', () => {
   it('asks to confirm a partial pick, and takes exactly the devices that remain', async () => {
     const id = await operationOf('site.yml');
-    const check = (body: unknown) => call('POST', `/api/v1/operations/${id}/check`, body);
+    const check = (body: unknown) => call('POST', `/api/v2/operations/${id}/check`, body);
     const partial = await check({ inputs: { devices: 'fw-01, fw-07' } });
     expect(partial.statusCode, partial.body).toBe(422);
     expect(partial.json().error).toBe('confirm_devices');
@@ -164,11 +164,11 @@ describe('a wrapped playbook is held to the picked devices (AFS-422)', () => {
   it('refuses a play on the controller until the operation allows it', async () => {
     const id = await operationOf('report.yml');
     const check = () =>
-      call('POST', `/api/v1/operations/${id}/check`, { inputs: { devices: 'sw-edge-01' } });
+      call('POST', `/api/v2/operations/${id}/check`, { inputs: { devices: 'sw-edge-01' } });
     const refused = await check();
     expect(refused.statusCode).toBe(422);
     expect(refused.json().message).toContain('report.yml:8: a play on localhost');
-    const allowed = await call('PATCH', `/api/v1/operations/${id}`, { controllerPlays: true });
+    const allowed = await call('PATCH', `/api/v2/operations/${id}`, { controllerPlays: true });
     expect(allowed.statusCode, allowed.body).toBe(200);
     expect(allowed.json().controllerPlays).toBe(true);
     const runs = await check();
@@ -179,15 +179,15 @@ describe('a wrapped playbook is held to the picked devices (AFS-422)', () => {
   it('runs again on the chosen devices with localhost kept for its controller plays (AFS-432)', async () => {
     const id = await operationOf('report.yml');
     expect(
-      (await call('PATCH', `/api/v1/operations/${id}`, { controllerPlays: true })).statusCode,
+      (await call('PATCH', `/api/v2/operations/${id}`, { controllerPlays: true })).statusCode,
     ).toBe(200);
-    const launched = await call('POST', `/api/v1/operations/${id}/launch`, {
+    const launched = await call('POST', `/api/v2/operations/${id}/launch`, {
       inputs: { devices: 'firewalls, sw-edge-01' },
     });
     expect(launched.statusCode, launched.body).toBe(201);
     const run = launched.json() as { id: string };
     // The page says the devices it runs on; localhost is there for the controller, not a device.
-    const page = await call('GET', `/api/v1/runs/${run.id}`);
+    const page = await call('GET', `/api/v2/runs/${run.id}`);
     expect(page.json().hostLimit).toEqual({ count: 3, hosts: ['fw-01', 'fw-02', 'sw-edge-01'] });
     const job = await queue.claim('w');
     expect(job?.run.id).toBe(run.id);
@@ -210,7 +210,7 @@ describe('a wrapped playbook is held to the picked devices (AFS-422)', () => {
         problems: {},
       },
     });
-    const hosts = await call('GET', `/api/v1/runs/${run.id}/hosts`);
+    const hosts = await call('GET', `/api/v2/runs/${run.id}/hosts`);
     expect(hosts.statusCode, hosts.body).toBe(200);
     expect(hosts.json().total).toBe(3);
     expect(
@@ -220,7 +220,7 @@ describe('a wrapped playbook is held to the picked devices (AFS-422)', () => {
         .sort(),
     ).toEqual(['fw-01', 'fw-02', 'sw-edge-01']);
     // Run again of one device: the limit file holds it and localhost, so the report play runs.
-    const again = await call('POST', `/api/v1/runs/${run.id}/relaunch`, { hosts: ['fw-02'] });
+    const again = await call('POST', `/api/v2/runs/${run.id}/relaunch`, { hosts: ['fw-02'] });
     expect(again.statusCode, again.body).toBe(201);
     expect(again.json().relaunchOf).toMatchObject({ hosts: 'chosen', count: 1 });
     expect(again.json().hostLimit).toEqual({ count: 1, hosts: ['fw-02'] });

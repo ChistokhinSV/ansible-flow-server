@@ -118,8 +118,8 @@ describe('run again', () => {
     await queue.finish(run.id, job?.token as string, outcome, 'x', new Date(), view);
     return run;
   };
-  const post = (id: string, body: unknown, token = tokens.omar) =>
-    fetch(`${url}/api/v1/runs/${id}/relaunch`, {
+  const send = (path: string, body: unknown, token: string | undefined) =>
+    fetch(`${url}/api/v2/runs/${path}`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${token}`,
@@ -127,6 +127,16 @@ describe('run again', () => {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+  /** Run again as a v2 client does: it asks the plan first and runs only that one (AFS-436). */
+  const post = async (id: string, body: unknown, token = tokens.omar) => {
+    const check = await send(`${id}/relaunch/check`, body ?? {}, token);
+    const expect = check.ok ? ((await check.json()) as { expect?: string }).expect : undefined;
+    return send(
+      `${id}/relaunch`,
+      expect ? { ...((body as object | undefined) ?? {}), expect } : body,
+      token,
+    );
+  };
   /** Claims the next run and gives its job; the others queued before it are ended. */
   const jobOf = async (id: string) => {
     let job = await queue.claim('w');
@@ -211,7 +221,7 @@ describe('run again', () => {
   it('offers the host sets, the outcome line and what a limit changes', async () => {
     const run = await ended();
     const offer = (await (
-      await fetch(`${url}/api/v1/runs/${run.id}/relaunch`, {
+      await fetch(`${url}/api/v2/runs/${run.id}/relaunch`, {
         headers: { authorization: `Bearer ${tokens.omar}` },
       })
     ).json()) as { line: string; sets: { notOk: string[]; failed: { title: string }[] } };
@@ -225,7 +235,7 @@ describe('run again', () => {
   it('AFS-247: a run whose hosts reached Done went well; a stopped run counts its hosts', async () => {
     const offerOf = async (id: string) =>
       (await (
-        await fetch(`${url}/api/v1/runs/${id}/relaunch`, {
+        await fetch(`${url}/api/v2/runs/${id}/relaunch`, {
           headers: { authorization: `Bearer ${tokens.omar}` },
         })
       ).json()) as { line?: string; sets?: { notOk: string[]; stopped: { host: string }[] } };
@@ -333,7 +343,7 @@ describe('run again', () => {
     expect(again.limit).toBeUndefined();
     // AFS-251: its page says the hosts it is limited to, not "Limit none".
     const page = (await (
-      await fetch(`${url}/api/v1/runs/${again.id}`, {
+      await fetch(`${url}/api/v2/runs/${again.id}`, {
         headers: { authorization: `Bearer ${tokens.omar}` },
       })
     ).json()) as { hostLimit?: unknown };
@@ -367,7 +377,7 @@ describe('run again', () => {
   it('AFS-438: offers the hosts by reason, preselecting only failures, and runs the reasons named', async () => {
     const run = await ended();
     const offer = (await (
-      await fetch(`${url}/api/v1/runs/${run.id}/relaunch`, {
+      await fetch(`${url}/api/v2/runs/${run.id}/relaunch`, {
         headers: { authorization: `Bearer ${tokens.omar}` },
       })
     ).json()) as { reasons: { code: string; hosts: { host: string }[]; preselected: boolean }[] };
@@ -446,7 +456,7 @@ describe('run again', () => {
       },
     } as never);
     const may = (await (
-      await fetch(`${url}/api/v1/runs/${debugRun.id}/relaunch`, {
+      await fetch(`${url}/api/v2/runs/${debugRun.id}/relaunch`, {
         headers: { authorization: `Bearer ${tokens.omar}` },
       })
     ).json()) as { may: { again: boolean; why?: string } };
@@ -495,7 +505,7 @@ describe('run again', () => {
     const mayOf = async (id: string, token = tokens.omar) =>
       (
         (await (
-          await fetch(`${url}/api/v1/runs/${id}/relaunch`, {
+          await fetch(`${url}/api/v2/runs/${id}/relaunch`, {
             headers: { authorization: `Bearer ${token}` },
           })
         ).json()) as { may: unknown }

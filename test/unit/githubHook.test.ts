@@ -66,27 +66,27 @@ beforeAll(async () => {
   await createUser(database.db, { login: 'dana', name: 'Dana', password: PASSWORD, admin: true });
   const reply = await app.inject({
     method: 'POST',
-    url: '/api/v1/session',
+    url: '/api/v2/session',
     payload: { login: 'dana', password: PASSWORD },
   });
   cookie = /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
   await app.inject({
     method: 'POST',
-    url: '/api/v1/workspaces',
+    url: '/api/v2/workspaces',
     headers: { cookie },
     payload: { key: 'net', name: 'Network' },
   });
   projectId = (
     await app.inject({
       method: 'POST',
-      url: '/api/v1/workspaces/net/projects',
+      url: '/api/v2/workspaces/net/projects',
       headers: { cookie },
       payload: { key: 'flows', name: 'Flows' },
     })
   ).json().id;
   const made = await app.inject({
     method: 'POST',
-    url: `/api/v1/projects/${projectId}/hook`,
+    url: `/api/v2/projects/${projectId}/hook`,
     headers: { cookie },
   });
   expect(made.json()).toMatchObject({ signature: 'X-Hub-Signature-256' });
@@ -158,7 +158,7 @@ describe('GitHub push hooks', () => {
     ).toBe(false);
     await app.inject({
       method: 'DELETE',
-      url: `/api/v1/projects/${projectId}/hook`,
+      url: `/api/v2/projects/${projectId}/hook`,
       headers: { cookie },
     });
     expect(await getProject(database.db, projectId)).toMatchObject({
