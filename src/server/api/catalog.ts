@@ -1012,6 +1012,30 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Publish an operation, or change its publication: title, sentence, the inputs it asks, mode, confirm, on or off',
     one('Publication'),
   ),
+  'GET /api/v1/operations/:id/publication/update': S(
+    'Published operations',
+    'administrators',
+    C,
+  )(
+    'What "Update to latest" brings a pinned publication: the commits since its commit (at most 50) and the files they change. Nothing changes',
+    json(ANSWERS.publicationUpdate),
+  ),
+  'POST /api/v1/operations/:id/publication/update': S(
+    'Published operations',
+    'administrators',
+    C,
+  )(
+    'Update to latest: the publication runs `to` from now on, the commit the update answered (409 `latest_changed` when the branch moved since)',
+    one('Publication'),
+  ),
+  'GET /api/v1/upgrade-report': S(
+    'Published operations',
+    'administrators',
+    'server',
+  )(
+    'Publications and schedules with real runs that follow a branch, each with the commit it runs now. They keep working; pin them to run one commit',
+    json(ANSWERS.upgradeReport),
+  ),
   'DELETE /api/v1/operations/:id/publication': S(
     'Published operations',
     'administrators',
@@ -2332,6 +2356,8 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/runs/:id': 'ro',
   // AFS-175: who sets up actions and gives them: rw on the workspace (ADR-0036).
   'GET /api/v1/operations/:id/publication': 'ro',
+  'GET /api/v1/operations/:id/publication/update': 'rw on the workspace',
+  'POST /api/v1/operations/:id/publication/update': 'rw on the workspace',
   'PUT /api/v1/operations/:id/publication': 'rw on the workspace',
   'DELETE /api/v1/operations/:id/publication': 'rw on the workspace',
   'POST /api/v1/operations/:id/publication/grants': 'rw on the workspace',

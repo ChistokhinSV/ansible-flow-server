@@ -723,6 +723,8 @@ scenarios:
     // AFS-305: the certificate page, whose "Or a file:" broke letter by letter on a phone.
     certificate: '/admin/certificate',
     streams: '/admin/streams',
+    // AFS-436: what follows a branch, for pinning.
+    upgradeReport: '/admin/upgrade-report',
     secretProviders: '/admin/secret-providers',
     // AFS-162: settings that end with a danger zone.
     projectSettings: '/w/network/hello/settings',

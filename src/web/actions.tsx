@@ -1285,6 +1285,127 @@ interface AskedRow {
   max: string;
 }
 
+/**
+ * AFS-436: the commit a publication with real runs runs, and what "Update to latest" brings:
+ * the commits and files since, read first, then the one commit looked at.
+ */
+function PublicationCommit({
+  config,
+  action,
+  onChange,
+}: {
+  config: string;
+  action: Action;
+  onChange: () => void;
+}) {
+  const state = useLoad(() => api.publicationUpdate(config), [config, action.commit]);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const data = state.data;
+  if (!data) return null;
+  const pinTo = async (to: string) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api.updatePublication(config, to);
+      setOpen(false);
+      onChange();
+    } catch (e) {
+      setError(messageOf(e));
+      state.reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const short = (c: string) => c.slice(0, 12);
+  if (!data.pinned)
+    return (
+      <div className="publication-commit" data-publication-commit="follows">
+        <p className="muted">
+          {action.follow
+            ? `Real runs use the newest commit of ${data.branch ?? 'its branch'}, as chosen.`
+            : `Real runs use the newest commit of ${data.branch ?? 'its branch'}: it was published before publications ran one commit.`}
+        </p>
+        {data.latest && (
+          <button type="button" disabled={busy} onClick={() => pinTo(data.latest as string)}>
+            Run only {short(data.latest)}
+          </button>
+        )}
+        {error && (
+          <p className="notice warn" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  const behind = data.latest && data.latest !== data.pinned;
+  return (
+    <div className="publication-commit" data-publication-commit="pinned">
+      <p className="muted">
+        {behind
+          ? `${data.branch ?? 'Its branch'} has moved on to ${short(data.latest as string)}${
+              data.commits.length
+                ? ` (${data.commits.length}${data.more ? '+' : ''} newer commit${data.commits.length === 1 && !data.more ? '' : 's'})`
+                : ''
+            }.`
+          : `It runs the newest commit of ${data.branch ?? 'its branch'}.`}
+      </p>
+      {behind && !open && (
+        <button type="button" onClick={() => setOpen(true)} data-update-latest>
+          Update to latest
+        </button>
+      )}
+      {behind && open && (
+        <div className="update-latest" data-update-preview>
+          {data.onBranch === false && (
+            <p className="warn-text">
+              The commit it runs is no longer on {data.branch ?? 'its branch'}: the branch was
+              rewritten.
+            </p>
+          )}
+          {data.commits.length > 0 && (
+            <ul className="plain" aria-label="Commits it brings">
+              {data.commits.map((c) => (
+                <li key={c.commit}>
+                  <code>{c.commit.slice(0, 7)}</code> {c.subject}{' '}
+                  <span className="muted">· {c.author}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {data.more && <p className="muted">And older ones.</p>}
+          <p>
+            {data.files.length
+              ? `Files it changes: ${data.files.map((f) => `${f.file} (${f.change})`).join(', ')}${
+                  data.moreFiles ? `, and ${data.moreFiles} more` : ''
+                }.`
+              : 'It changes no files.'}
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => pinTo(data.latest as string)}
+            >
+              Update to {short(data.latest as string)}
+            </button>
+            <button type="button" disabled={busy} onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {error && (
+        <p className="notice warn" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 const NEW: ActionSettings = {
   title: '',
   summary: '',
@@ -1380,6 +1501,8 @@ export function ConfigActionSection({
             enabled: a.enabled,
             runOnOpen: !!a.runOnOpen,
             reply: a.reply ?? null,
+            // AFS-436: as it is; one made before pins keeps following until this is changed.
+            ...(a.commit ? { follow: false } : a.follow ? { follow: true } : {}),
           }
         : { ...NEW, title: name },
     );
@@ -1493,6 +1616,9 @@ export function ConfigActionSection({
         )}
         {action && !editing && state.data.standing && (
           <StandingLine standing={state.data.standing} />
+        )}
+        {action && !editing && manage && action.mode === 'real' && (
+          <PublicationCommit config={config} action={action} onChange={state.reload} />
         )}
         {!action && !editing && (
           <p className="muted" data-no-launch-form>
@@ -1765,6 +1891,18 @@ export function ConfigActionSection({
                 </label>
               ))}
             </fieldset>
+            {settings.mode === 'real' && (
+              <label className="choice">
+                <input
+                  type="checkbox"
+                  data-follow-branch
+                  checked={settings.follow ?? (!!action && !action.commit)}
+                  onChange={(e) => setSettings({ ...settings, follow: e.target.checked })}
+                />
+                Follow its branch: real runs use its newest commit (off: they run the commit it runs
+                now, until you choose Update to latest)
+              </label>
+            )}
             <label className="choice">
               <input
                 type="checkbox"

@@ -411,6 +411,22 @@ describe('Settings: the parts with their own page', () => {
       }),
       'GET /notifications/settings': () => ({ body: { webhookKey: true, smtp: { host: 'x' } } }),
       'GET /admin/streams': () => ({ body: [] }),
+      'GET /upgrade-report': () => ({
+        body: {
+          publications: [
+            {
+              operation: 'c1',
+              operationName: 'Upgrade',
+              workspaceKey: 'net',
+              projectKey: 'core',
+              branch: 'main',
+              title: 'Upgrade a switch',
+              chosen: false,
+            },
+          ],
+          schedules: [],
+        },
+      }),
       'GET /default-environment': () => ({
         body: {
           image: 'registry.example.com/ee:1',
@@ -448,6 +464,7 @@ describe('Settings: the parts with their own page', () => {
       ['Notifications', '/admin/notifications', 'email on, webhooks signed'],
       ['Event streaming', '/admin/streams', 'no streams'],
       ['Default image', '/w/net/environments/e1', 'net-tools: registry.example.com/ee:1'],
+      ['Upgrade report', '/admin/upgrade-report', '1 publication, no schedules to pin'],
     ]);
   });
 

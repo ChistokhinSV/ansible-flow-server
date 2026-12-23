@@ -52,6 +52,19 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   _Published · pinned to 3f2ac91e04b7_. While the flow has an edit that is not saved yet, it adds
   _Unsaved changes to the flow are not in this operation_. There is no version counter: the commit is
   the version.
+- **The commit it runs**: a published operation with real runs runs one commit, the one it was
+  published at (or turned to real runs at), so a change pushed to its branch never reaches its
+  runners unseen. When the branch moves on, its Settings say so (_main has moved on to
+  4b81c07d9a2e (2 newer commits)_). **Update to latest** lists those commits and the files they
+  change; **Update to 4b81c07d9a2e** then runs that commit, and only that one: if the branch
+  moved again in between, nothing changes and the list is read again. The audit log records each
+  update. To run the branch's newest commit instead, tick **Follow its branch** in the form: that
+  is a choice you make. A published operation made before this keeps following its branch until
+  someone chooses; its Settings offer **Run only** the commit it runs now. Check-only published
+  operations follow their branch as before.
+- **Upgrade report** (administrators, **Govern › Settings › Upgrade report**): every published
+  operation and schedule with real runs that still follows a branch, each with the commit it runs
+  now. They keep working; pin each from its Settings.
 
 - **Who may run it**: grant the published operation to specific users or groups (workspace `rw`
   editors can grant to users/groups who already have access in the workspace; administrators can

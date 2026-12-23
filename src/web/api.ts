@@ -1016,6 +1016,28 @@ export const api = {
     call<Action>('PUT', `/operations/${encodeURIComponent(config)}/publication`, settings),
   removeConfigAction: (config: string) =>
     call<void>('DELETE', `/operations/${encodeURIComponent(config)}/publication`),
+  /** AFS-436: what Update to latest brings a pinned publication; nothing changes. */
+  publicationUpdate: (config: string) =>
+    call<{
+      pinned?: string;
+      follows?: boolean;
+      branch?: string;
+      latest?: string;
+      onBranch?: boolean;
+      more?: boolean;
+      moreFiles?: number;
+      commits: { commit: string; subject: string; author: string; date: string }[];
+      files: { file: string; change: 'added' | 'changed' | 'removed' }[];
+    }>('GET', `/operations/${encodeURIComponent(config)}/publication/update`),
+  /** AFS-436: the publication runs `to` from now on (the commit the update answered). */
+  updatePublication: (config: string, to: string) =>
+    call<Action>('POST', `/operations/${encodeURIComponent(config)}/publication/update`, { to }),
+  /** AFS-436: publications and schedules with real runs that follow a branch (administrators). */
+  upgradeReport: () =>
+    call<{
+      publications: UpgradeItem[];
+      schedules: UpgradeItem[];
+    }>('GET', '/upgrade-report'),
   grantAction: (config: string, who: { user: string } | { group: string }) =>
     call<ActionGrant>('POST', `/operations/${encodeURIComponent(config)}/publication/grants`, who),
   ungrantAction: (config: string, grant: string) =>
@@ -1414,3 +1436,21 @@ export interface FlowAtCommit extends CommitSummary {
 
 /** Calls the server's API, for pages that keep their own routes beside `api` (AFS-225, AFS-202). */
 export { call as apiCall };
+
+/** AFS-436: one publication or schedule of the upgrade report. */
+export interface UpgradeItem {
+  operation: string;
+  operationName: string;
+  workspaceKey: string;
+  projectKey: string;
+  branch: string;
+  /** The commit it runs now. */
+  runs?: string;
+  /** A publication: its title, and true when following was chosen. */
+  title?: string;
+  chosen?: boolean;
+  /** A schedule: its id, name and whether it is on. */
+  schedule?: string;
+  name?: string;
+  enabled?: boolean;
+}

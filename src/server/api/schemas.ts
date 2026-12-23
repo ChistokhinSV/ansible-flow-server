@@ -1191,8 +1191,10 @@ export const SCHEMAS = {
         ],
       },
       owner: obj({ login: str, name: str }),
+      commit: str,
+      follow: bool,
     },
-    'A published operation: an operation offered in plain words to the people who may run it',
+    "A published operation: an operation offered in plain words to the people who may run it; `commit`: the commit it runs when pinned, `follow`: it runs its branch's newest by choice",
   ),
   PublishedOperation: obj(
     {
@@ -2003,6 +2005,30 @@ export const ANSWERS = {
   ),
   // AFS-436: a plan (launch/plan.ts) and its fingerprint.
   planCheck: obj({ plan: values, expect: str }, {}, 'What it would run; nothing runs'),
+  publicationUpdate: obj(
+    {
+      commits: listOf(obj({ commit: str, subject: str, author: str, date: str })),
+      files: listOf(obj({ file: str, change: of('added', 'changed', 'removed') })),
+    },
+    {
+      pinned: str,
+      follows: bool,
+      branch: str,
+      latest: str,
+      onBranch: bool,
+      more: bool,
+      moreFiles: int,
+    },
+    'What "Update to latest" brings: the commits since the pinned one (at most 50) and the files they change',
+  ),
+  upgradeReport: obj(
+    {
+      publications: listOf(values),
+      schedules: listOf(values),
+    },
+    {},
+    'Publications and schedules with real runs that follow a branch, each with the commit it runs now (`runs`)',
+  ),
   launchCheck: obj(
     {
       launch: open(obj({ commit: str, flow: anything, mode, inputs: values, targets: strings })),

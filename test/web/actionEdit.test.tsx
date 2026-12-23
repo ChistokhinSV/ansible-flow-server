@@ -353,6 +353,60 @@ describe("an action's launch form", () => {
   });
 });
 
+// AFS-436: a publication with real runs runs one commit; Update to latest shows what it brings.
+describe('a pinned publication', () => {
+  const PINNED = 'a'.repeat(40);
+  const LATEST = 'b'.repeat(40);
+  it('says the branch moved on, shows the commits and files, and updates to the one looked at', async () => {
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/c1/publication': () => ({
+        body: {
+          publication: { ...action, commit: PINNED, follow: false },
+          place,
+          mayManage: true,
+          grants: [],
+          tokens: [],
+          people: { users: [], groups: [] },
+        },
+      }),
+      'GET /operations/c1/publication/update': () => ({
+        body: {
+          pinned: PINNED,
+          branch: 'main',
+          latest: LATEST,
+          onBranch: true,
+          commits: [
+            {
+              commit: LATEST,
+              subject: 'Wait longer for sw-edge-01',
+              author: 'Dana Whitfield',
+              date: '2026-12-20T10:00:00Z',
+            },
+          ],
+          files: [{ file: 'restart.flow.yaml', change: 'changed' }],
+        },
+      }),
+      'POST /operations/c1/publication/update': () => ({
+        body: { ...action, commit: LATEST, follow: false },
+      }),
+    };
+    section();
+    expect(
+      await screen.findByText(/main has moved on to bbbbbbbbbbbb \(1 newer commit\)/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Update to latest' }));
+    expect(screen.getByText(/Wait longer for sw-edge-01/)).toBeTruthy();
+    expect(screen.getByText(/Files it changes: restart\.flow\.yaml \(changed\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Update to bbbbbbbbbbbb' }));
+    await waitFor(() =>
+      expect(asked.find((a) => a.key === 'POST /operations/c1/publication/update')?.body).toEqual({
+        to: LATEST,
+      }),
+    );
+  });
+});
+
 describe("an operation's Settings", () => {
   it('offer to make it an action, for who may', async () => {
     routes = {

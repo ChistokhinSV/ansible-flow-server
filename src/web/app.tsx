@@ -59,6 +59,7 @@ import { StreamsPage } from './streams';
 import { QueuePage } from './targets';
 import { applyTheme, nextTheme, storedTheme, type ThemeChoice } from './theme';
 import { BarSlot, Icon, type IconName, keepFold, keptFold, useFocusLanding, useLoad } from './ui';
+import { UpgradeReportPage } from './upgradeReport';
 import { WorkerPage, WorkersPage } from './workers';
 import { WorkspaceInventoryPage } from './workspaceInventories';
 
@@ -165,6 +166,8 @@ function Page({
   // AFS-241: where credentials may read their secrets from.
   if (path === '/admin/secret-providers') return me.admin ? <SecretProvidersPage /> : <AdminOnly />;
   if (path === '/admin/streams') return me.admin ? <StreamsPage /> : <AdminOnly />;
+  // AFS-436: what follows a branch, for pinning.
+  if (path === '/admin/upgrade-report') return me.admin ? <UpgradeReportPage /> : <AdminOnly />;
   // AFS-200: Govern's Settings, which took the Server page's place (its old address opens it).
   if (path === '/admin/settings' || path === '/admin/server')
     return me.admin ? <SettingsPage /> : <AdminOnly />;
@@ -580,6 +583,7 @@ const SERVER_PAGES = [
   '/admin/certificate',
   '/admin/notifications',
   '/admin/streams',
+  '/admin/upgrade-report',
 ];
 
 /** A link of the menu: where it goes, its icon, and a count where there is one. */
