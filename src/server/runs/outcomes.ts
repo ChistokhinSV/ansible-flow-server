@@ -72,6 +72,33 @@ export interface HostOutcomeLine {
   error?: string;
   /** AFS-305: it failed because its approval let it go no further. */
   notApproved?: 'rejected' | 'timed out';
+  /**
+   * AFS-438: why it did not go well, in one masked line: what the failing task reported
+   * (`reported`), or, where Ansible said only that a command failed, the honest `generic` line
+   * pointing at the step's output. Never stderr.
+   */
+  reason?: { kind: 'reported' | 'generic'; text: string };
+}
+
+/**
+ * AFS-438: what Ansible says when a task failed without saying why: the cause is in the task's
+ * output (stdout, stderr), which a reason line never carries.
+ */
+const GENERIC =
+  /non-zero return code|^MODULE FAILURE|see stdout\/stderr|^failed$|^Ansible ended before the host reached an end/i;
+export const GENERIC_REASON = 'The step failed; see its output';
+export const UNREACHABLE_REASON = "Ansible could not reach it; see the step's output";
+
+/** The reason line of a host that did not go well; none for one that did, or that stopped. */
+export function reasonOf(line: HostOutcomeLine): HostOutcomeLine['reason'] {
+  if (line.notApproved) return undefined;
+  if (line.outcome !== 'failed' && line.outcome !== 'unreachable') return undefined;
+  const said = line.error?.trim();
+  if (said && !GENERIC.test(said)) return { kind: 'reported', text: said };
+  return {
+    kind: 'generic',
+    text: line.outcome === 'unreachable' ? UNREACHABLE_REASON : GENERIC_REASON,
+  };
 }
 
 /** What `runResults` reads: each host's line and the counts. */
@@ -187,7 +214,13 @@ export async function runResults(
     ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
     secrets,
   });
-  const lines = outcomes.map(lineOf).map(notApproved);
+  const lines = outcomes
+    .map(lineOf)
+    .map(notApproved)
+    .map((line) => {
+      const reason = reasonOf(line);
+      return reason ? { ...line, reason } : line;
+    });
   const counts = countsOf(doc, outcomes);
   if (!sameCounts(run.counts, counts)) await deps.queue.setCounts(run.id, counts).catch(() => {});
   const byKey = new Map(doc.nodes.filter((n) => n.type === 'end').map((n) => [`end:${n.key}`, n]));
@@ -263,7 +296,8 @@ export function hostsCsv(results: RunResults): string {
       line.end?.label ?? '',
       line.recovery ? recoveryText(line) : '',
       line.step?.title ?? '',
-      line.error ?? '',
+      // AFS-438: the reason line, never a bare "non-zero return code".
+      line.reason?.text ?? line.error ?? '',
       ...names.map((n) => values[n]),
     ]
       .map(cell)

@@ -426,6 +426,50 @@ describe('one line per host (AFS-213)', () => {
     expect(rows.find((r) => r.startsWith('sw-edge-02,'))).toMatch(/,'=1\+1$/);
   });
 
+  it('AFS-438: one masked reason line a host; a bare non-zero return code says to see the output, never stderr', async () => {
+    const base = VIEW as { summary: { problems: Record<string, Record<string, object>> } };
+    const run = await ended({
+      ...base,
+      summary: {
+        ...base.summary,
+        problems: {
+          ...base.summary.problems,
+          [PING]: {
+            ...base.summary.problems[PING],
+            'sw-edge-05': {
+              task: '[cli] Show version',
+              status: 'failed',
+              msg: 'non-zero return code',
+              stderr: 'sw-edge-05 does not answer; key S3CR3T-VALUE',
+            },
+          },
+        },
+      },
+    });
+    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string; reason?: { kind: string; text: string } }[];
+    };
+    const by = new Map(body.hosts.map((h) => [h.name, h.reason]));
+    expect(by.get('sw-edge-05')).toEqual({
+      kind: 'generic',
+      text: 'The step failed; see its output',
+    });
+    expect(by.get('fw-01')).toEqual({
+      kind: 'reported',
+      text: 'Connection refused on 192.0.2.30:22',
+    });
+    expect(by.get('sw-edge-04')?.text).toMatch(/^VLAN 120 is used by port-channel 4/);
+    expect(by.get('sw-edge-01')).toBeUndefined();
+    const csv = await (await get(`/api/v1/runs/${run.id}/hosts.csv`)).text();
+    for (const text of [JSON.stringify(body), csv]) {
+      expect(text).not.toContain('S3CR3T-VALUE');
+      expect(text).not.toContain('does not answer');
+    }
+    expect(csv.split('\r\n').find((r) => r.startsWith('sw-edge-05,'))).toContain(
+      'The step failed; see its output',
+    );
+  });
+
   it('counts a run when it ends, and keeps no count for a run it cannot count (AFS-407)', async () => {
     const run = await ended(VIEW);
     expect((await queue.get(run.id))?.counts).toBeUndefined();

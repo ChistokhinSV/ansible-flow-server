@@ -346,9 +346,11 @@ Each host of a run that ended gets one line:
 - **The end it reached** follows the line when it says more than the outcome (`changed ·
   upgraded`). Flows made with a designer older than 1.4 have no result labels and no verifying
   steps: every end counts by its title, and every rollback reads "recovery not verified".
-- **The first error** in plain words follows a failed or unreachable host's line (secrets masked,
-  at most 300 characters), with **Show in the output**, which opens the Terminal at that host's
-  error. A host's name opens what it did, step by step.
+- **Why**, in one line, follows a failed or unreachable host's line: what the failing task
+  reported (secrets masked, at most 300 characters). Where Ansible said only that a command
+  failed ("non-zero return code"), the line says **The step failed; see its output** instead, since
+  the cause is in the step's output, which this line never quotes. **Show in the output** opens the
+  Terminal at that host's error. The CSV's `first error` column says the same line. A host's name opens what it did, step by step.
 - Runs recorded before 1.3 do not say what changed: their good hosts read `went well`.
 - Past 20 hosts the lines are grouped by outcome, with counts; the group that needs a look first is
   open, and each group opens.
