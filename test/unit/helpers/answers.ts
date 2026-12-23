@@ -48,7 +48,8 @@ export const problems: string[] = [];
 export function checkAnswers(app: FastifyInstance): void {
   app.addHook('onSend', async (request, reply, payload) => {
     const route = request.routeOptions.url;
-    if (!route) return payload;
+    // AFS-435: a 1.3.1 facade answer is in its 1.3.1 shape, checked by its own test.
+    if (!route || request.facade) return payload;
     const key = `${request.method} ${route}`;
     const answer = ROUTES[key]?.returns;
     const status = reply.statusCode;

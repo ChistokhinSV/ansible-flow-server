@@ -3,7 +3,7 @@
 // rights, scope and audit are those of the route. At /api/v1 only the facade and the protocols
 // with their own version answer (api/v1gate.ts); the rest is gone.
 import { FEATURES, type ServerMeta, serverMeta } from '../meta';
-import { FACADE_ROUTES } from './v1gate';
+import { FACADE, facadeUrl } from './v1facade';
 
 export const API_VERSIONS = ['v2', 'v1'] as const;
 export type ApiVersion = (typeof API_VERSIONS)[number];
@@ -14,7 +14,9 @@ const V2 = /^\/api\/v2(?=\/|\?|$)/;
  * The address the router looks up: a v2 address as its v1 twin. `/api/v2/meta` is not one: what
  * a server speaks is read at the version-free /api/meta, and v1's meta says only v1.
  */
-export function routedUrl(url: string): string {
+export function routedUrl(url: string, method = 'GET'): string {
+  // AFS-435: a 1.3.1 facade address is looked up as the route that answers it now.
+  if (/^\/api\/v1\//.test(url)) return facadeUrl(method, url);
   if (!V2.test(url) || /^\/api\/v2\/meta(?=\?|$)/.test(url)) return url;
   return url.replace(V2, '/api/v1');
 }
@@ -48,7 +50,7 @@ export function apiMeta(): ApiMeta {
       v1: {
         features: [],
         deprecated: true,
-        routes: [...FACADE_ROUTES].map((r) => r.replace(' /api/v1/', ' /')),
+        routes: FACADE.map((r) => r.key),
       },
     },
   };

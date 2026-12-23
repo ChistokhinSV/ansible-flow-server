@@ -1,0 +1,913 @@
+{
+  "about": "The answers of the /api/v1 facade routes as Ansible Flow Server 1.3.1 described them (src/server/api/schemas.ts at the v1.3.1 tag), frozen: the facade answers in these shapes (ADR-0044 section 2). Generated once; never edited.",
+  "ref": "v1.3.1",
+  "schemas": {
+    "Run": {
+      "type": "object",
+      "required": [
+        "id",
+        "number",
+        "project",
+        "commit",
+        "flow",
+        "mode",
+        "inputs",
+        "targets",
+        "credentials",
+        "state",
+        "requestedBy",
+        "createdAt",
+        "attempts",
+        "cancelRequested"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "project": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "flow": {
+          "type": "object",
+          "required": ["file", "key", "name", "version"],
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            }
+          }
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["check", "real"]
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "credentials": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "state": {
+          "type": "string",
+          "enum": ["queued", "running", "waiting", "succeeded", "failed", "cancelled", "lost"]
+        },
+        "requestedBy": {
+          "type": "object",
+          "required": ["id", "login"],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "login": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "attempts": {
+          "type": "integer"
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        },
+        "config": {
+          "type": "object",
+          "required": ["id", "name"],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "ref": {
+          "type": "string"
+        },
+        "inventory": {
+          "type": "string"
+        },
+        "eeImage": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "string"
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "cancelledBy": {
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "object",
+          "required": ["total", "failed"],
+          "properties": {
+            "total": {
+              "type": "integer"
+            },
+            "failed": {
+              "type": "integer"
+            },
+            "unreachable": {
+              "type": "integer"
+            }
+          }
+        },
+        "dev": {
+          "const": true
+        },
+        "schedule": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "decidedAgainst": {
+          "type": "string",
+          "enum": ["rejected", "timed out"]
+        },
+        "credentialNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "environment": {
+          "type": "object",
+          "required": ["id", "name", "workspace"],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "workspace": {
+              "type": "string"
+            }
+          }
+        },
+        "skippedTargets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "serverDefault": {
+          "const": true
+        },
+        "step": {
+          "type": "object",
+          "required": ["every", "points", "timeoutS"],
+          "properties": {
+            "every": {
+              "type": "boolean"
+            },
+            "points": {
+              "type": "array"
+            },
+            "timeoutS": {
+              "type": "integer"
+            },
+            "pointsBy": {
+              "type": "string"
+            },
+            "debug": {
+              "type": "boolean"
+            },
+            "pauseOnFailure": {
+              "type": "boolean"
+            },
+            "failures": {
+              "type": "object",
+              "required": [],
+              "properties": {
+                "failed": {
+                  "type": "boolean"
+                },
+                "unreachable": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        },
+        "relaunchOf": {
+          "type": "object",
+          "required": ["id", "number", "hosts"],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "number": {
+              "type": "integer"
+            },
+            "hosts": {
+              "type": "string",
+              "enum": ["all", "not-ok", "failed", "unreachable", "stopped", "chosen"]
+            },
+            "count": {
+              "type": "integer"
+            }
+          }
+        },
+        "hostLimit": {
+          "type": "object",
+          "required": ["count", "hosts"],
+          "properties": {
+            "count": {
+              "type": "integer"
+            },
+            "hosts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "pausedBefore": {
+          "type": "string"
+        },
+        "pausedAfter": {
+          "type": "string"
+        },
+        "sent": {
+          "type": "string",
+          "enum": ["step", "continue", "pause", "stop", "retry"]
+        }
+      }
+    },
+    "LaunchConfig": {
+      "type": "object",
+      "required": [
+        "id",
+        "project",
+        "name",
+        "flowFile",
+        "mode",
+        "inputs",
+        "credentials",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "flowFile": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["check", "real"]
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "credentials": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "gitRef": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "inventory": {
+          "type": "string"
+        },
+        "eeImage": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "string"
+        },
+        "notify": {
+          "type": "object",
+          "required": ["when", "to"],
+          "properties": {
+            "when": {
+              "type": "string",
+              "enum": ["failed", "ended"]
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "lastRun": {
+          "type": "object",
+          "required": ["id", "number", "state", "createdAt"],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "number": {
+              "type": "integer"
+            },
+            "state": {
+              "type": "string"
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "endedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "credentialNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "environmentInfo": {
+          "type": "object",
+          "required": ["name"],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "image": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          }
+        },
+        "flowGone": {
+          "type": "string"
+        }
+      }
+    },
+    "Project": {
+      "type": "object",
+      "required": [
+        "id",
+        "workspace",
+        "key",
+        "name",
+        "hosted",
+        "gitPath",
+        "gitRef",
+        "sync",
+        "pollSeconds",
+        "hook",
+        "hookSigned",
+        "library"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "workspace": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "hosted": {
+          "type": "boolean"
+        },
+        "gitPath": {
+          "type": "string"
+        },
+        "gitRef": {
+          "type": "string"
+        },
+        "sync": {
+          "type": "object",
+          "required": ["state"],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": ["never", "ok", "error"]
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "error": {
+              "type": "string"
+            }
+          }
+        },
+        "pollSeconds": {
+          "type": "integer"
+        },
+        "hook": {
+          "type": "boolean"
+        },
+        "hookSigned": {
+          "type": "boolean"
+        },
+        "library": {
+          "type": "boolean"
+        },
+        "gitUrl": {
+          "type": "string"
+        },
+        "gitCredential": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        }
+      }
+    },
+    "Gate": {
+      "type": "object",
+      "required": ["id", "run", "node", "segment", "status", "approvers", "notify", "createdAt"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "run": {
+          "type": "string"
+        },
+        "node": {
+          "type": "object",
+          "required": ["id", "key", "title"],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          }
+        },
+        "segment": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "approved", "rejected", "timed out", "cancelled"]
+        },
+        "approvers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notify": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "deadline": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "message": {
+          "type": "string"
+        },
+        "intent": {
+          "type": "string"
+        },
+        "decidedBy": {
+          "type": "string"
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "comment": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "decidedByName": {
+          "type": "string"
+        },
+        "deciders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "next": {
+          "type": "object",
+          "required": [],
+          "properties": {
+            "approved": {
+              "type": "string"
+            },
+            "rejected": {
+              "type": "string"
+            },
+            "timeout": {
+              "type": "string"
+            }
+          }
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "evidence": {
+          "type": "object",
+          "required": [],
+          "properties": {
+            "checkRun": {
+              "type": "object",
+              "required": ["id", "number", "state", "sameCommit"],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": "integer"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "sameCommit": {
+                  "type": "boolean"
+                },
+                "endedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        },
+        "mayDecide": {
+          "type": "boolean"
+        },
+        "why": {
+          "type": "string"
+        }
+      }
+    },
+    "ActionProgress": {
+      "type": "object",
+      "required": ["action", "run", "headline", "steps", "done", "total", "ask", "inputs"],
+      "properties": {
+        "action": {
+          "type": "object",
+          "required": ["id", "title"],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          }
+        },
+        "run": {
+          "type": "object",
+          "required": ["id", "number", "state", "createdAt", "words", "mode", "startedBy"],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "number": {
+              "type": "integer"
+            },
+            "state": {
+              "type": "string"
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "words": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string",
+              "enum": ["check", "real"]
+            },
+            "startedBy": {
+              "type": "string"
+            },
+            "endedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "startedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "headline": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "state"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": ["done", "running", "waiting", "failed", "not run", "to do"]
+              }
+            }
+          }
+        },
+        "done": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "ask": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "value"],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "waiting": {
+          "type": "object",
+          "required": ["step", "by", "since"],
+          "properties": {
+            "step": {
+              "type": "string"
+            },
+            "by": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "since": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "failed": {
+          "type": "string"
+        },
+        "runPage": {
+          "type": "string"
+        },
+        "again": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "outcome", "ok", "putBack"],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "changed",
+                  "not changed",
+                  "went well",
+                  "failed",
+                  "unreachable",
+                  "stopped",
+                  "not reached"
+                ]
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "putBack": {
+                "type": "boolean"
+              },
+              "step": {
+                "type": "object",
+                "required": ["key", "title"],
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                }
+              },
+              "error": {
+                "type": "string"
+              },
+              "notApproved": {
+                "type": "string",
+                "enum": ["rejected", "timed out"]
+              }
+            }
+          }
+        },
+        "hostsMore": {
+          "type": "integer"
+        }
+      }
+    },
+    "actionRunStarted": {
+      "type": "object",
+      "required": ["id", "number", "state", "progress"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string"
+        },
+        "progress": {
+          "type": "string"
+        }
+      }
+    },
+    "runHosts": {
+      "type": "object",
+      "required": ["hosts", "total", "page"],
+      "properties": {
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "outcome", "ok", "putBack"],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "changed",
+                  "not changed",
+                  "went well",
+                  "failed",
+                  "unreachable",
+                  "stopped",
+                  "not reached"
+                ]
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "putBack": {
+                "type": "boolean"
+              },
+              "step": {
+                "type": "object",
+                "required": ["key", "title"],
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                }
+              },
+              "error": {
+                "type": "string"
+              },
+              "notApproved": {
+                "type": "string",
+                "enum": ["rejected", "timed out"]
+              }
+            }
+          }
+        },
+        "total": {
+          "type": "integer"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "next": {
+          "type": "integer"
+        },
+        "going": {
+          "type": "boolean"
+        }
+      }
+    },
+    "runView": {
+      "type": "object",
+      "required": [],
+      "properties": {},
+      "additionalProperties": true
+    }
+  }
+}
