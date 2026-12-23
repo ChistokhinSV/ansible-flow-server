@@ -617,7 +617,7 @@ scenarios:
   // AFS-329: workers: one started with images (its page), one with a long name waiting to
   // start, one draining with many tags. A started one spends its registration and heartbeats
   // as a worker does (it shows offline once the suite runs past 45 s: the page is the same size).
-  const { version } = await call('GET', '/meta');
+  const { version } = (await (await fetch(`${base}/api/meta`)).json()) as { version: string };
   const startWorker = async (input: object, images: { name: string; digest?: string }[] = []) => {
     const made = await call('POST', '/admin/workers', input);
     const started = await fetch(`${base}/api/v1/workers/register`, {
