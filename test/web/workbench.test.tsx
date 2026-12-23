@@ -732,7 +732,7 @@ describe("a debug run on the flow's page", () => {
       'GET /projects/p1/watches?path=flows%2Fedge-baseline.flow.yaml': { exprs: [] },
     };
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-      const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+      const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
       const body = key.startsWith('GET /runs?') ? [] : routes[key];
       return {
         ok: body !== undefined,
@@ -767,7 +767,7 @@ describe("a debug run on the flow's page", () => {
     fromCanvas({ type: 'afs-watch-run', id: 'r1' });
     await waitFor(() => expect(FakeStream.all).toHaveLength(1));
     const stream = FakeStream.all[0] as FakeStream;
-    expect(stream.url).toBe('/api/v1/runs/r1/events');
+    expect(stream.url).toBe('/api/v2/runs/r1/events');
     act(() => {
       stream.emit('run', run);
       stream.emit('view', { state: 'running', step: paused });
@@ -817,7 +817,7 @@ describe("a debug run on the flow's page", () => {
     const urls: string[] = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
       urls.push(url);
-      const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+      const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
       const body = key.startsWith('GET /runs?') ? [] : routes[key];
       return {
         ok: body !== undefined,
@@ -892,7 +892,7 @@ describe("a debug run on the flow's page", () => {
       },
     };
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-      const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+      const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
       const body = key.startsWith('GET /runs?') ? [] : routes[key];
       return {
         ok: body !== undefined,
@@ -959,7 +959,7 @@ describe("a debug run on the flow's page", () => {
       'GET /projects/p1/watches?path=flows%2Fedge-baseline.flow.yaml': { exprs: [] },
     };
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-      const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+      const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
       const body = key.startsWith('GET /runs?') ? [] : routes[key];
       return {
         ok: body !== undefined,
@@ -1038,7 +1038,7 @@ describe("a debug run on the flow's page", () => {
     };
     const opened: string[] = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-      const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+      const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
       if (key.startsWith('POST /projects/p1/drafts')) opened.push(key);
       const body = key.startsWith('GET /runs?') ? [] : routes[key];
       return {

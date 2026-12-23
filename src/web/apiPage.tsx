@@ -1,4 +1,4 @@
-// The API reference (AFS-199): the server's own OpenAPI document (/api/v1/openapi.json), read and
+// The API reference (AFS-199): the server's own OpenAPI document (/api/v2/openapi.json), read and
 // tried in Scalar. Scalar is a page of its own (apidocs.html, its own policy), shown here in a
 // frame under the application's bar, as the designer is; it is loaded on this page only.
 import { useEffect, useRef } from 'react';
@@ -13,7 +13,7 @@ export function ApiDocs({ theme }: { theme: ThemeChoice }) {
   const frame = useRef<HTMLIFrameElement>(null);
   // The first theme is in the address; a change is a message, so the page and a pasted token stay.
   const first = useRef(asked(theme)).current;
-  // AFS-255: a link to an operation (/docs/api#tag/runs/GET/api/v1/runs) opens it in the frame,
+  // AFS-255: a link to an operation (/docs/api#tag/runs/GET/api/v2/runs) opens it in the frame,
   // and the operation shown is kept in this page's address.
   const place = useRef(placeOf(window.location.hash)).current;
   useEffect(() => {
@@ -38,7 +38,7 @@ export function ApiDocs({ theme }: { theme: ThemeChoice }) {
   return (
     <div className="api-page">
       <PageHead title="API reference">
-        <a className="button" href="/api/v1/openapi.json">
+        <a className="button" href="/api/v2/openapi.json">
           OpenAPI document
         </a>
         <HelpButton page="api-and-mcp.md" about="API reference" />

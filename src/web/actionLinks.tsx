@@ -615,8 +615,10 @@ function SignedLinks({
   const inputs = Object.fromEntries(action.asked.map((a) => [a.name, `<${a.label}>`]));
   const example = (token: string) =>
     [
-      `curl -X POST ${window.location.origin}/api/v1/operations/published/${action.id}/run \\`,
+      `curl -X POST ${window.location.origin}/api/v2/operations/published/${action.id}/run \\`,
       `  -H 'Authorization: Bearer ${token}' \\`,
+      // AFS-435: /api/v2 asks a program for a key per run, the same one when it resends.
+      `  -H 'Idempotency-Key: <a new id per run, the same when resent>' \\`,
       `  -H 'Content-Type: application/json' \\`,
       `  -d '${JSON.stringify({ inputs, ...(action.reply?.system === 'zabbix' ? { reply: 'event:{EVENT.ID}' } : {}) })}'`,
     ].join('\n');

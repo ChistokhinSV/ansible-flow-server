@@ -860,7 +860,7 @@ export function EnvironmentPage({
         {env.kind === 'spec' && (
           <a
             className="button"
-            href={`/api/v1/environments/${encodeURIComponent(env.id)}/execution-environment.yml`}
+            href={`/api/v2/environments/${encodeURIComponent(env.id)}/execution-environment.yml`}
             download
             onClick={async (e) => {
               // The file is made from the saved spec: changes still in the form are saved first.

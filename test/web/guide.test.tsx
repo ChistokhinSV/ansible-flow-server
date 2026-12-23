@@ -19,7 +19,7 @@ beforeEach(() => {
   window.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
   vi.stubGlobal('fetch', async (url: string) => {
-    const key = url.replace('/api/v1', '');
+    const key = url.replace('/api/v2', '');
     const body =
       key === '/session'
         ? dana

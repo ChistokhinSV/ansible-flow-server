@@ -27,7 +27,7 @@ beforeEach(() => {
   window.localStorage.clear();
   window.scrollTo = () => undefined;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     asked.push(key);
     const answer = routes[key]?.() ?? {
       status: 404,
@@ -122,7 +122,7 @@ describe('the audit log', () => {
     fireEvent.change(screen.getByLabelText(/Result/), { target: { value: 'refused' } });
     await waitFor(() => expect(asked).toContain('GET /audit?result=refused&limit=100'));
     expect(screen.getByRole('link', { name: 'Export CSV' }).getAttribute('href')).toBe(
-      '/api/v1/audit/export?result=refused&format=csv',
+      '/api/v2/audit/export?result=refused&format=csv',
     );
   });
 

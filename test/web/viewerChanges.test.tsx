@@ -23,7 +23,7 @@ let streams: { url: string; on: Record<string, (e: MessageEvent) => void> }[];
 beforeEach(() => {
   streams = [];
   vi.stubGlobal('fetch', async (url: string) => {
-    const key = url.replace('/api/v1', '');
+    const key = url.replace('/api/v2', '');
     const answer = routes[key];
     return { ok: !!answer, status: answer ? 200 : 404, json: async () => answer?.() } as Response;
   });
@@ -78,7 +78,7 @@ describe('the viewer follows its flow on the branch', () => {
       bar,
       live: true,
     });
-    expect(streams[0]?.url).toBe('/api/v1/projects/p1/events');
+    expect(streams[0]?.url).toBe('/api/v2/projects/p1/events');
     // At once the branch is where the page is: nothing to say.
     streams[0]?.on.commit?.({ data: JSON.stringify({ commit: A }) } as MessageEvent);
     await tick();

@@ -139,7 +139,7 @@ beforeEach(() => {
   delete document.documentElement.dataset.theme;
   window.scrollTo = () => undefined;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     calls.push(key);
     const handler = routes[key];
     const answer = handler
@@ -268,7 +268,7 @@ describe('before anyone is signed in', () => {
 
   it('AFS-397: who has Manage on the workspace adds projects and credentials there', async () => {
     const fetch = vi.fn(async (url: string) => {
-      const path = url.replace('/api/v1', '');
+      const path = url.replace('/api/v2', '');
       const body =
         path === '/session'
           ? { id: 'u2', login: 'omar', name: 'Omar Haddad', admin: false, groups: [] }
@@ -831,7 +831,7 @@ describe('signed in', () => {
     window.history.replaceState(null, '', '/w/network/edge');
     render(<App />);
     await screen.findByRole('link', { name: /OS upgrade/ });
-    const stream = streams.find((s) => s.url === '/api/v1/projects/p1/events');
+    const stream = streams.find((s) => s.url === '/api/v2/projects/p1/events');
     expect(stream).toBeTruthy();
     stream?.on.moved?.({ data: JSON.stringify({ from: edge.commit, to: next }) } as MessageEvent);
     const news = await screen.findByText(/Changed on the branch just now/);

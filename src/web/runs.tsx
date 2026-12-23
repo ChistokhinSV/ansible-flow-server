@@ -1528,7 +1528,7 @@ function RunMoreMenu({ id }: { id: string }) {
           </Link>
           <a
             role="menuitem"
-            href={`/api/v1/runs/${encodeURIComponent(id)}/output`}
+            href={`/api/v2/runs/${encodeURIComponent(id)}/output`}
             target="_blank"
             rel="noreferrer"
             onClick={() => setOpen(false)}

@@ -228,7 +228,7 @@ export function DeviceTable({
         {exportable && (
           <a
             className="button"
-            href={`/api/v1/runs/${encodeURIComponent(run)}/hosts.csv`}
+            href={`/api/v2/runs/${encodeURIComponent(run)}/hosts.csv`}
             download
             data-device-export
           >

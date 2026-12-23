@@ -569,7 +569,7 @@ export function CertificatePage() {
                   {state.tls === 'on' && (
                     <p>
                       <a
-                        href="/api/v1/certificate.pem"
+                        href="/api/v2/certificate.pem"
                         download="server-certificate.pem"
                         data-current-pem
                       >
@@ -633,7 +633,7 @@ export function CertificatePage() {
             <div className="notice" role="status">
               <p>
                 A request waits for its signed certificate.{' '}
-                <a href="/api/v1/admin/certificate/request.pem" download>
+                <a href="/api/v2/admin/certificate/request.pem" download>
                   Download the request
                 </a>
               </p>

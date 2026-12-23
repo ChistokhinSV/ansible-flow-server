@@ -45,7 +45,7 @@ let routes: Record<string, (body?: Record<string, unknown>) => { status?: number
 beforeEach(() => {
   asked = [];
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     asked.push({ key, body });
     const answer = routes[key]?.(body) ?? { status: 404, body: { message: key } };

@@ -80,7 +80,7 @@ beforeEach(() => {
   window.scrollTo = () => undefined;
   vi.stubGlobal('EventSource', FakeStream);
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     if (key === 'POST /runs/r1/relaunch')
       posted.push(init.body === undefined ? undefined : JSON.parse(String(init.body)));
     const answer = routes[key]?.() ?? {

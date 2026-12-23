@@ -21,7 +21,7 @@ export class Feed {
   closed = false;
 
   constructor(readonly id: string) {
-    this.source = new EventSource(`/api/v1/runs/${encodeURIComponent(id)}/events`);
+    this.source = new EventSource(`/api/v2/runs/${encodeURIComponent(id)}/events`);
     for (const kind of ['run', 'view', 'output', 'end'] as const)
       this.source.addEventListener(kind, (event) => {
         const data = JSON.parse((event as MessageEvent).data || 'null') as unknown;

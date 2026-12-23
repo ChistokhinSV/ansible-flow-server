@@ -21,7 +21,7 @@ beforeEach(() => {
   window.localStorage.clear();
   window.scrollTo = () => undefined;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '').replace(/\?since=[^&]*$/, '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '').replace(/\?since=[^&]*$/, '')}`;
     const answer = (await routes[key]?.()) ?? {
       status: 404,
       body: { error: 'not_found', message: `Nothing at ${key}` },

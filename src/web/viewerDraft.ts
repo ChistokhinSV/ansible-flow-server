@@ -183,7 +183,7 @@ export function editDraft(options: {
 }): void {
   const { root, draft, me } = options;
   const tab = options.tab ?? (crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`);
-  const base = `/api/v1/drafts/${encodeURIComponent(draft)}`;
+  const base = `/api/v2/drafts/${encodeURIComponent(draft)}`;
   const listeners = new Set<(message: HostMessage) => void>();
   const send = (message: HostMessage) =>
     setTimeout(() => {
@@ -257,7 +257,7 @@ export function editDraft(options: {
     message.type === 'snapshot'
       ? { ...message, snapshot: withFileFindings(message.snapshot as Snapshot, repoFiles) }
       : message;
-  void json('GET', '/api/v1/library/subflows').then(
+  void json('GET', '/api/v2/library/subflows').then(
     (r) => {
       const projects = (r.data?.projects ?? []) as { mayWrite?: boolean }[];
       if (!r.ok || !projects.some((p) => p.mayWrite)) return;
@@ -296,7 +296,7 @@ export function editDraft(options: {
         inventory: async () => {
           const r = await json(
             'GET',
-            `/api/v1/projects/${encodeURIComponent(d.project)}/operations`,
+            `/api/v2/projects/${encodeURIComponent(d.project)}/operations`,
           );
           return r.ok && Array.isArray(r.data) ? flowInventory(r.data, d.file) : '';
         },
@@ -305,7 +305,7 @@ export function editDraft(options: {
       });
       void json(
         'GET',
-        `/api/v1/projects/${encodeURIComponent(d.project)}/scenarios?path=${encodeURIComponent(d.file)}&commit=${encodeURIComponent(d.baseCommit)}&text=true`,
+        `/api/v2/projects/${encodeURIComponent(d.project)}/scenarios?path=${encodeURIComponent(d.file)}&commit=${encodeURIComponent(d.baseCommit)}&text=true`,
       ).then(
         (r) => {
           if (!r.ok) return;
@@ -315,7 +315,7 @@ export function editDraft(options: {
         () => undefined,
       );
       // Someone with a grant on some flows only may not list the files: no warnings then.
-      void json('GET', `/api/v1/projects/${encodeURIComponent(d.project)}/files`).then(
+      void json('GET', `/api/v2/projects/${encodeURIComponent(d.project)}/files`).then(
         (r) => {
           const files = (r.data?.files ?? []) as { path?: unknown }[];
           if (!r.ok || !Array.isArray(files)) return;
@@ -330,7 +330,7 @@ export function editDraft(options: {
       });
       void json(
         'GET',
-        `/api/v1/projects/${encodeURIComponent(d.project)}/approvers?path=${encodeURIComponent(d.file)}`,
+        `/api/v2/projects/${encodeURIComponent(d.project)}/approvers?path=${encodeURIComponent(d.file)}`,
       ).then((r) => {
         if (!r.ok || !Array.isArray(r.data?.approvers)) return;
         implied = (r.data.approvers as unknown[]).filter((a): a is string => typeof a === 'string');

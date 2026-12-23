@@ -29,7 +29,7 @@ beforeEach(() => {
   window.scrollTo = () => undefined;
   vi.stubGlobal('confirm', () => true);
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     asked.push({ key, body });
     const answer = routes[key]?.(body) ?? {
@@ -101,7 +101,7 @@ describe('the Server certificate page', () => {
     // AFS-305: the certificate in use downloads from where clients get it.
     expect(
       within(inUse).getByRole('link', { name: 'Download the certificate' }).getAttribute('href'),
-    ).toBe('/api/v1/certificate.pem');
+    ).toBe('/api/v2/certificate.pem');
     // No banner on this page, and none with 200 days left.
     expect(screen.queryByText(/The server certificate ends/)).toBeNull();
 
@@ -132,7 +132,7 @@ describe('the Server certificate page', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Make the request' }));
     const link = await screen.findByRole('link', { name: 'Download the request' });
-    expect(link.getAttribute('href')).toBe('/api/v1/admin/certificate/request.pem');
+    expect(link.getAttribute('href')).toBe('/api/v2/admin/certificate/request.pem');
     expect(sent('POST /admin/certificate/request')).toEqual([
       { names: ['flows.example.net'], organization: 'Example Networks' },
     ]);

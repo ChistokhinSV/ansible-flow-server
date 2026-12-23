@@ -925,7 +925,7 @@ export function CloneHelp({ project }: { project: Project }) {
           <summary>git says the certificate is not trusted?</summary>
           <p className="muted">
             While the server uses a self-signed certificate, git does not trust it. Save{' '}
-            <a href="/api/v1/certificate.pem" download>
+            <a href="/api/v2/certificate.pem" download>
               the server's certificate
             </a>{' '}
             and clone with it; git keeps the setting for the clone. On Windows, add{' '}
@@ -1618,7 +1618,7 @@ export function ProjectPage({
   // changed and who changed them.
   useEffect(() => {
     if (!id || typeof EventSource === 'undefined') return;
-    const events = new EventSource(`/api/v1/projects/${encodeURIComponent(id)}/events`);
+    const events = new EventSource(`/api/v2/projects/${encodeURIComponent(id)}/events`);
     events.addEventListener('moved', (event) => {
       const move = JSON.parse((event as MessageEvent).data) as { from?: string; to: string };
       found.reload();

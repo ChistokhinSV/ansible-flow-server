@@ -733,7 +733,7 @@ export function FilesPage({
     if (!id || !commit || !file || !original || pending || file.state === 'new') return undefined;
     if (file.size > EDIT_MAX || file.link) return { binary: true };
     const reply = await fetch(
-      `/api/v1/projects/${encodeURIComponent(id)}/files/content?commit=${commit}&path=${encodeURIComponent(original)}`,
+      `/api/v2/projects/${encodeURIComponent(id)}/files/content?commit=${commit}&path=${encodeURIComponent(original)}`,
       { credentials: 'same-origin' },
     );
     if (!reply.ok) throw new ApiError(reply.status, 'error', 'The file cannot be read now');
@@ -1285,7 +1285,7 @@ export function FilesPage({
                     <>
                       <a
                         className="button"
-                        href={`/api/v1/projects/${encodeURIComponent(project.id)}/files/content?commit=${commit}&path=${encodeURIComponent(original)}&download=true`}
+                        href={`/api/v2/projects/${encodeURIComponent(project.id)}/files/content?commit=${commit}&path=${encodeURIComponent(original)}&download=true`}
                         download
                       >
                         Download

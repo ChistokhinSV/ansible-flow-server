@@ -43,7 +43,7 @@ let routes: Record<string, (body: unknown) => { status?: number; body?: unknown 
 beforeEach(() => {
   bodies = {};
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    const key = `${init.method ?? 'GET'} ${url.replace('/api/v1', '')}`;
+    const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     bodies[key] = [...(bodies[key] ?? []), body];
     const answer = routes[key]?.(body) ?? {

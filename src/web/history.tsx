@@ -35,7 +35,7 @@ const CHANGE_TAG = {
 
 /** AFS-190: a file's text as a commit left it, on a page of its own. */
 const fileAt = (project: string, commit: string, file: string) =>
-  `/api/v1/projects/${encodeURIComponent(project)}/files/content?commit=${commit}&path=${encodeURIComponent(file)}`;
+  `/api/v2/projects/${encodeURIComponent(project)}/files/content?commit=${commit}&path=${encodeURIComponent(file)}`;
 
 /** A list of commits read a page at a time: the first page anew when `key` changes. */
 function useCommitPages(
