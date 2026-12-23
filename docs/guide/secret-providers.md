@@ -47,5 +47,5 @@ private key, token, or environment variable):
   every read or test is recorded in the [audit log](audit.md) (`secret-provider.read`).
 
 A provider cannot be deleted, change its key or remove a workspace while a credential references it.
-The [API reference](/docs/api) lists every `/api/v1/admin/secret-providers` and `/secret-refs/test`
+The [API reference](/docs/api) lists every `/api/v2/admin/secret-providers` and `/secret-refs/test`
 call and who may make it.

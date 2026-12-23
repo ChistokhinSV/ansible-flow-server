@@ -97,10 +97,10 @@ Next: [Edit flows](edit-flows.md), [Import playbooks](import-playbooks.md), and
 
 Ansible Flow Server embeds the packages (`@ansible-flow/*`) and canvas of
 [Ansible Flow Designer](https://github.com/ChistokhinSV/ansible-flow-designer). Major versions match
-(`1.x` server runs `1.x` designer flows), and clients inspect `GET /api/v1/meta` for the API
+(`1.x` server runs `1.x` designer flows), and clients inspect `GET /api/meta` for the API
 version, supported flow format versions (`designer.formats`), bundled canvas version and enabled
 `features`. Flows written in a newer format show _Upgrade the server_ and are not run.
 
 To validate flow files offline without starting the server, run `node dist/server.js check
-path/to/flow.flow.yaml` (exits `1` if unreadable). The [API reference](/docs/api) lists `/api/v1/meta`,
-`/api/v1/setup` and who may call every endpoint.
+path/to/flow.flow.yaml` (exits `1` if unreadable). The [API reference](/docs/api) lists `/api/meta`,
+`/api/v2/setup` and who may call every endpoint.

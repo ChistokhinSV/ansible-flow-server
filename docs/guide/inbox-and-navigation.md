@@ -142,5 +142,5 @@ items leave **Needs you** and the menu's count at once, on every device you sign
 | `Ctrl+B` / `Ctrl+J` | Toggle left side bar / bottom panel on run and debug pages          |
 | `Esc`               | Close open menu, dialog or full-screen canvas                       |
 
-The [API reference](/docs/api) lists `/api/v1/inbox`, `/api/v1/inbox/read`, `/api/v1/search` and
+The [API reference](/docs/api) lists `/api/v2/inbox`, `/api/v2/inbox/read`, `/api/v2/search` and
 every other call with who may make it.

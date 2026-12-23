@@ -46,4 +46,4 @@ The server sends notifications by **email** and **webhook** whenever action or a
   `408`/`429`/`5xx` or SMTP `4xx` errors retry from the database outbox after 1, 5 and 15 minutes,
   then 1 and 3 hours; permanent `4xx` / SMTP `5xx` refusals do not retry.
 
-The [API reference](/docs/api) lists every `/api/v1/notifications` endpoint and who may call it.
+The [API reference](/docs/api) lists every `/api/v2/notifications` endpoint and who may call it.

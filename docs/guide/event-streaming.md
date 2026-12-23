@@ -40,4 +40,4 @@ by default) and drain in order in batches of `500` with exponential retry (5 s u
 Administrators are [notified](notifications.md) after 15 minutes of continuous failure, and backlog
 metrics are exposed on `/metrics` (see [Operations](operations.md)).
 
-The [API reference](/docs/api) lists every `/api/v1/admin/streams` call and who may make it.
+The [API reference](/docs/api) lists every `/api/v2/admin/streams` call and who may make it.

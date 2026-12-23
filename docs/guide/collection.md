@@ -45,7 +45,7 @@ configured). A flow step can therefore orchestrate child flows with zero connect
 Flows that define **Run outputs** in
 [Ansible Flow Designer](https://github.com/ChistokhinSV/ansible-flow-designer) record up to 256 KB
 of structured per-host output on the run: visible under **Details › Outputs** on the run page, and
-returned in `outputs` by `run` (`wait: true`), `run_relaunch`, `run_info`, `GET /api/v1/runs/<id>/view`
+returned in `outputs` by `run` (`wait: true`), `run_relaunch`, `run_info`, `GET /api/v2/runs/<id>/view`
 and MCP `run_status`.
 
 Full module reference:

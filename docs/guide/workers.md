@@ -103,7 +103,7 @@ The built-in worker's page says what it is, with **Turn off** or **Turn on**: it
 Only administrators register workers, from a signed-in session (a personal access token may not):
 
 ```sh
-curl -X POST https://flows.example.com:8443/api/v1/admin/workers \
+curl -X POST https://flows.example.com:8443/api/v2/admin/workers \
   -H 'Content-Type: application/json' -b "afs_session=..." \
   -d '{"name": "dc-east-1", "tags": ["dc-east", "linux"], "workspaces": ["network"], "slots": 2}'
 ```
@@ -120,7 +120,7 @@ once, and, when the server has a public address, `server.url` (the address for `
 `server.runUrl` (the address runs call for the Ansible collection). It works once, for one hour. The worker spends it at its first start
 (`POST /api/v1/workers/register`) and gets its own **worker token** (`afsw_…`), which it keeps in its
 data folder. A registration not spent in time stops working: make another with
-`POST /api/v1/admin/workers/<id>/registration` (the ones before it stop working).
+`POST /api/v2/admin/workers/<id>/registration` (the ones before it stop working).
 
 The server keeps only hashes of both tokens and never writes either to its log or the audit log.
 
@@ -257,9 +257,9 @@ that cannot reach the server.
   setting.
 - **Rotation:** every 30 days the answer to a heartbeat carries a new token. The old one keeps
   working for 10 minutes, so a worker that misses that answer is not locked out: it gets another
-  new token at its next heartbeat. `POST /api/v1/admin/workers/<id>/rotate` (from a session) asks
+  new token at its next heartbeat. `POST /api/v2/admin/workers/<id>/rotate` (from a session) asks
   for one at the next heartbeat.
-- **Revoke** (`POST /api/v1/admin/workers/<id>/revoke`): the token stops working at once, the one
+- **Revoke** (`POST /api/v2/admin/workers/<id>/revoke`): the token stops working at once, the one
   before a rotation too. `?preview=true` changes nothing and names the runs a revoke would lose.
 
 ## States
@@ -277,11 +277,11 @@ its free disk space, version and engine.
 | `drained`       | Draining and holding no job: ready for an update or removal         |
 | `revoked`       | Its token stopped working                                           |
 
-- **Drain** and **Resume**: `POST /api/v1/admin/workers/<id>/drain` and `/resume`.
-- **Change** name, tags, workspaces or slots: `PATCH /api/v1/admin/workers/<id>`. Lowering the
+- **Drain** and **Resume**: `POST /api/v2/admin/workers/<id>/drain` and `/resume`.
+- **Change** name, tags, workspaces or slots: `PATCH /api/v2/admin/workers/<id>`. Lowering the
   slots stops no running job.
 - **Remove** a revoked or drained worker, or one that never started:
-  `DELETE /api/v1/admin/workers/<id>`. Its runs keep its name.
+  `DELETE /api/v2/admin/workers/<id>`. Its runs keep its name.
 - The built-in worker is set by the server (`AFS_MAX_RUNS`), not by these routes.
 
 ## Alerts, metrics and the audit log

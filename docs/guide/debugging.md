@@ -147,6 +147,6 @@ points for a run going, Run again) a step's key, such as `facts`, is taken as th
 other step of the flow has the same key. A point that names no step of the flow is refused (`422`,
 naming the point) instead of being kept where the run would never pause.
 
-The [API reference](/docs/api) lists `/api/v1/runs/:id/inspect`, `/debug`, `/step`, `/pause-points`
+The [API reference](/docs/api) lists `/api/v2/runs/:id/inspect`, `/debug`, `/step`, `/pause-points`
 and `/watches` and who may call each (for MCP `run_inspect`, see
 [REST API and agents](api-and-mcp.md)).

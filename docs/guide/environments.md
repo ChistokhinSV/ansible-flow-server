@@ -73,5 +73,5 @@ An operation checks the collections required by its flow's steps (and the reposi
   the first reading of a large image takes a few minutes.
 
 Environments used by an operation (or set as the server default) cannot be deleted until
-detached. The [API reference](/docs/api) lists every `/api/v1/environments`, `/default-environment`
+detached. The [API reference](/docs/api) lists every `/api/v2/environments`, `/default-environment`
 and `/galaxy/search` call and who may make it.

@@ -5,8 +5,7 @@
 ## The API
 
 Every feature in the web UI is backed by `/api/v2` and documented in the server's OpenAPI 3.1
-specification (`GET /api/v2/openapi.json`, which names the `/api/v2` addresses;
-`GET /api/v1/openapi.json` names the same routes at `/api/v1`).
+specification (`GET /api/v2/openapi.json`).
 
 Open **Help › API reference** ([/docs/api](/docs/api)) for interactive documentation served locally
 by the server:
@@ -24,19 +23,28 @@ by the server:
 
 ```sh
 curl -H "Authorization: Bearer $AFS_TOKEN" \
-  "https://flows.example.com:8443/api/v1/runs?workspace=network&state=failed&limit=20"
+  "https://flows.example.com:8443/api/v2/runs?workspace=network&state=failed&limit=20"
 ```
 
 - **Names**: fields are named as the pages name things. An operation is `operation` everywhere: a
   run's `operation` (`{"id", "name"}`), a schedule's `operation` (its id) and the run filter
-  `GET /api/v1/runs?operation=<id>`. A run started through a published operation has its title in
-  `published`, and `GET /api/v1/operations/<id>/publication` answers `publication` (`null` when
+  `GET /api/v2/runs?operation=<id>`. A run started through a published operation has its title in
+  `published`, and `GET /api/v2/operations/<id>/publication` answers `publication` (`null` when
   the operation is not published). Search results have the kinds `operation` and
   `published-operation`. The names from before 1.4 (`config`, `action`) are gone: a run list asked
   with `?config=` is refused (400) with the new name.
-- **Versions**: every route is served at `/api/v2` as well as `/api/v1`, with the same rights and
-  answers. The web pages and the API reference use `/api/v2`, and so should new scripts; `/api/v1` will later keep only a few routes of 1.3, and is
-  removed in 2.1.
+- **Versions**: the API is `/api/v2`. `/api/v1` keeps only what 1.3 clients and older parts of
+  the system still need, and is removed in 2.1:
+  - the runs and a workspace's projects as 1.3 read them: `GET /api/v1/runs`, `/runs/<id>` with
+    its `/view`, `/approvals`, `/output`, `/events` and `/hosts`, and
+    `/workspaces/<id>/projects`;
+  - the worker protocol, git push hooks, the sign-in methods and the identity provider's
+    callback, and `GET /api/v1/meta`.
+
+  Every other `/api/v1` address answers 410 with `movedTo`, its `/api/v2` address; nothing runs.
+  Every `/api/v1` answer carries `Deprecation: true`. **Govern › Settings › Upgrade report** lists
+  who still calls `/api/v1`: each route and caller (a token by its name and owner), how often and
+  when last.
   `GET /api/meta` says which versions the server speaks (`apis.v2`, `apis.v1`) and what each
   offers. A client written for v2 reads it first and stops before it changes anything when `v2`
   is missing. An address the server does not know under `/api` answers 404 in JSON.
@@ -97,11 +105,11 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   `POST /api/v2/operations/<id>/launch` (or `check`) to run outside it; the audit entry says
   `engineering`. `runOnOpen` is retired: it reads `false`, and a value sent is ignored.
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.
-- **Live streams**: follow runs (`GET /api/v1/runs/<id>/events`), the progress of a published operation and collaborative
+- **Live streams**: follow runs (`GET /api/v2/runs/<id>/events`), the progress of a published operation and collaborative
   drafts over Server-Sent Events (`text/event-stream`).
-- **Inbox**: `GET /api/v1/inbox` returns everything needing attention across visible workspaces,
+- **Inbox**: `GET /api/v2/inbox` returns everything needing attention across visible workspaces,
   without the items you marked read (`?read=1` lists them too, marked `read`). Each item has a
-  `kind` and an `id`; `POST /api/v1/inbox/read` with `{"items": [{"kind": "failed", "id": "<run>"}]}`
+  `kind` and an `id`; `POST /api/v2/inbox/read` with `{"items": [{"kind": "failed", "id": "<run>"}]}`
   marks failed or lost runs, drafts and the certificate notice read. Approvals and paused runs
   leave when they are decided or continued.
 

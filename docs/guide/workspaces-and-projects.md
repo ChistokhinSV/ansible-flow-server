@@ -71,7 +71,7 @@ git clone https://flows.example.com:8443/git/network/edge.git
 git push origin main
 ```
 
-If the server uses its initial self-signed certificate, download `/api/v1/certificate.pem` (linked
+If the server uses its initial self-signed certificate, download `/api/v2/certificate.pem` (linked
 on **Settings**) and pass it on clone:
 
 ```sh

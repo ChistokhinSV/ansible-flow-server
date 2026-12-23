@@ -112,5 +112,5 @@ stops for a value saved on the page, so a wrong value cannot lock everyone out. 
 **environment** value still halts startup. A value saved on the page that a variable set later
 overrides is shown as "saved here, not used: the environment sets it".
 
-The same settings are read and changed over the API (`GET` and `PATCH /api/v1/admin/settings`,
+The same settings are read and changed over the API (`GET` and `PATCH /api/v2/admin/settings`,
 administrators only); the [API reference](/docs/api) lists every call and who may make it.

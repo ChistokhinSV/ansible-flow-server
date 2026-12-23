@@ -186,5 +186,5 @@ curl -X POST https://flows.example.com:8443/api/v2/operations/published/<operati
 - **Revoke** stops the signed link immediately; switching off or unpublishing the operation, or disabling/deleting
   your account stops it too.
 
-The [API reference](/docs/api) lists every `/api/v1/operations/published` and `/operations/:id/publication` call
+The [API reference](/docs/api) lists every `/api/v2/operations/published` and `/operations/:id/publication` call
 and who may make it.

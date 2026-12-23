@@ -67,7 +67,7 @@ simulation's (**simulated only**), else **not checked**.
   is checked. Administrators turn this off with `AFS_SCENARIOS_ON_PUSH=off`
   ([Configuration](configuration.md)).
 - **By hand**: whoever may launch the flow (`operator`, or `rw`) asks for a check of a commit
-  (`POST /api/v1/projects/{id}/scenarios/checks`, or the MCP tool below).
+  (`POST /api/v2/projects/{id}/scenarios/checks`, or the MCP tool below).
 
 A commit that changed nothing the scenarios read (a README, another flow, a step's message) gets
 the verdict of the commit before it at once, "same as" that commit: the server compares the flow's
@@ -113,17 +113,17 @@ never held back.
 The option is off by default. It is in an operation's **Settings**, under the mode. A
 workspace can make it the default of its new operations: an administrator ticks **New
 operations start with "Real runs need passing scenarios"** on the workspace's **Access**
-tab (`requireScenarios` on `PATCH /api/v1/workspaces/{id}`). Operations already there keep their
+tab (`requireScenarios` on `PATCH /api/v2/workspaces/{id}`). Operations already there keep their
 own choice.
 
 ## API and MCP
 
 | Route                                          | What it answers                                                                                                              |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/projects/{id}/scenarios?path=`    | A flow's verdict at a commit (`commit`, `branch`), and each scenario's hosts; `text=true` adds the scenarios file as written |
-| `GET /api/v1/projects/{id}/scenarios/history`  | The commits that changed the flow or its scenarios, newest first, each with a verdict                                        |
-| `GET /api/v1/projects/{id}/scenarios/verdicts` | The verdicts of the flows checked at some commits (the History page's marks)                                                 |
-| `POST /api/v1/projects/{id}/scenarios/checks`  | Checks a flow's scenarios now (`operator` on the flow), audited as `scenarios.check`                                         |
+| `GET /api/v2/projects/{id}/scenarios?path=`    | A flow's verdict at a commit (`commit`, `branch`), and each scenario's hosts; `text=true` adds the scenarios file as written |
+| `GET /api/v2/projects/{id}/scenarios/history`  | The commits that changed the flow or its scenarios, newest first, each with a verdict                                        |
+| `GET /api/v2/projects/{id}/scenarios/verdicts` | The verdicts of the flows checked at some commits (the History page's marks)                                                 |
+| `POST /api/v2/projects/{id}/scenarios/checks`  | Checks a flow's scenarios now (`operator` on the flow), audited as `scenarios.check`                                         |
 
 Reading needs `ro` on the flow. The MCP tool **`scenarios`** reads the same, for an agent: a flow's
 verdict at a commit, or with `history: true` the verdict of each of its commits. `check: true` asks

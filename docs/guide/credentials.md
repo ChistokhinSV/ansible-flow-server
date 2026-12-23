@@ -92,5 +92,5 @@ encrypted with a 32-byte **master key** kept outside the database:
 | `secrets status` | Verify which master key is active and that stored credentials decrypt cleanly             |
 | `secrets rotate` | Generate a new master key and re-seal all stored secrets (stop the server before running) |
 
-The [API reference](/docs/api) lists every `/api/v1/workspaces/:id/credentials` and
+The [API reference](/docs/api) lists every `/api/v2/workspaces/:id/credentials` and
 `/credentials/:id` call and who may make it.
