@@ -34,6 +34,7 @@ const PART_WORDS: Record<string, string> = {
   Notifications: 'notifications email smtp webhooks approvals',
   'Event streaming': 'event streaming audit log syslog otlp',
   'Default image': 'default image environment ee AFS_EE_IMAGE',
+  'Upgrade report': 'upgrade report publications schedules pin commit branch',
 };
 
 /** The parts whose name or words have every word of `query` (all for none). */
@@ -52,6 +53,7 @@ export function ServerParts({ query = '' }: { query?: string } = {}) {
   const notify = useLoad(api.notifySettings, []);
   const streams = useLoad(api.streams, []);
   const image = useLoad(api.defaultEnvironment, []);
+  const upgrade = useLoad(api.upgradeReport, []);
 
   const rows: { to: string; part: string; does: string; now: ReactNode }[] = [
     {
@@ -122,6 +124,16 @@ export function ServerParts({ query = '' }: { query?: string } = {}) {
             </span>
           </>
         ),
+      ),
+    },
+    {
+      to: '/admin/upgrade-report',
+      part: 'Upgrade report',
+      does: 'Published operations and schedules with real runs that follow a branch',
+      now: stateOf(upgrade, (u) =>
+        u.publications.length + u.schedules.length
+          ? `${count(u.publications.length, 'publication', 'publications')}, ${count(u.schedules.length, 'schedule', 'schedules')} to pin`
+          : 'nothing follows a branch',
       ),
     },
   ];

@@ -115,6 +115,11 @@ export const ACTIONS: Record<string, Action> = {
   // AFS-175: actions, who may run them, and their runs.
   'PUT /api/v1/operations/:id/publication': { action: 'published-operation.set', id: at() },
   'DELETE /api/v1/operations/:id/publication': { action: 'published-operation.remove', id: at() },
+  // AFS-436: Update to latest: the commit a pinned publication runs.
+  'POST /api/v1/operations/:id/publication/update': {
+    action: 'published-operation.update',
+    id: at(),
+  },
   'POST /api/v1/operations/:id/publication/grants': {
     action: 'published-operation.grant',
     id: at(),

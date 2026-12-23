@@ -50,6 +50,7 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'published-operation.remove': 'unpublished an operation',
   'published-operation.run': 'ran a published operation',
   'published-operation.set': 'set up a published operation',
+  'published-operation.update': "updated a published operation to its branch's newest commit",
   'approval.decide': 'decided an approval',
   'audit.export': 'exported the audit log',
   'certificate.install': 'installed a certificate',

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { pinChoice } from '../../src/server/actions/routes';
 import { buildApp } from '../../src/server/app';
 import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
@@ -41,6 +42,7 @@ let dana: string;
 let lina: string;
 let linaToken: string;
 let config: string;
+let projectId: string;
 
 function call(
   who: { cookie?: string; token?: string },
@@ -105,6 +107,7 @@ beforeAll(async () => {
       sample: 'hello',
     })
   ).json();
+  projectId = project.id;
   const saved = await call({ cookie: dana }, 'POST', `/api/v1/projects/${project.id}/files`, {
     changes: [{ op: 'write', path: FILE, text: FLOW }],
   });
@@ -332,5 +335,111 @@ describe('the run plan of Run again and of a published operation (AFS-436)', () 
       .where('id', '=', run.json().id)
       .executeTakeFirstOrThrow();
     expect(JSON.parse(row.plan_json ?? 'null')).toMatchObject({ inputs: { site: 'berlin' } });
+  });
+});
+
+// AFS-436: a new publication with real runs runs one commit until "Update to latest".
+describe('a pinned publication', () => {
+  it('runs the commit it was published at, says what an update brings, and follows only by choice', async () => {
+    const made = await call({ cookie: dana }, 'POST', `/api/v1/projects/${projectId}/operations`, {
+      name: 'Pinned',
+      flowFile: FILE,
+      mode: 'check',
+      inventory: 'inventory.ini',
+      inputs: { devices: ['localhost'] },
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const op = `/api/v1/operations/${made.json().id}`;
+    const settings = {
+      title: 'Say hello for real',
+      summary: 'Says hello to the lab.',
+      asked: [{ name: 'site', label: 'Site' }],
+      mode: 'real',
+    };
+    const published = await call({ cookie: dana }, 'PUT', `${op}/publication`, settings);
+    expect(published.statusCode, published.body).toBe(200);
+    const first = published.json().commit as string;
+    expect(first).toMatch(/^[0-9a-f]{40}$/);
+    expect(published.json().follow).toBe(false);
+
+    // The branch moves on; the publication does not.
+    const saved = await call({ cookie: dana }, 'POST', `/api/v1/projects/${projectId}/files`, {
+      changes: [{ op: 'write', path: 'notes/change.txt', text: 'A later change\n' }],
+      message: 'Add a note',
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const runAt = `/api/v1/operations/published/${made.json().id}`;
+    const check = await call({ cookie: dana }, 'POST', `${runAt}/check`, {
+      inputs: { site: 'berlin' },
+    });
+    expect(check.statusCode, check.body).toBe(200);
+    expect(check.json().plan.commit).toBe(first);
+
+    const update = await call({ cookie: dana }, 'GET', `${op}/publication/update`);
+    expect(update.statusCode, update.body).toBe(200);
+    const latest = update.json().latest as string;
+    expect(latest).not.toBe(first);
+    expect(update.json()).toMatchObject({ pinned: first, onBranch: true });
+    expect(update.json().commits).toHaveLength(1);
+    expect(update.json().files).toEqual([{ file: 'notes/change.txt', change: 'added' }]);
+    // Only the commit the person looked at.
+    const stale = await call({ cookie: dana }, 'POST', `${op}/publication/update`, {
+      to: first,
+    });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toMatchObject({ error: 'latest_changed', latest });
+    const updated = await call({ cookie: dana }, 'POST', `${op}/publication/update`, {
+      to: latest,
+    });
+    expect(updated.statusCode, updated.body).toBe(200);
+    expect(updated.json().commit).toBe(latest);
+    // Changing its words keeps its commit.
+    const again = await call({ cookie: dana }, 'PUT', `${op}/publication`, {
+      ...settings,
+      summary: 'Says hello to the lab, again.',
+    });
+    expect(again.json().commit).toBe(latest);
+
+    // Not in the report while pinned; listed once it follows the branch by choice.
+    const before = await call({ cookie: dana }, 'GET', '/api/v1/upgrade-report');
+    expect(before.statusCode, before.body).toBe(200);
+    expect(before.json().publications).toEqual([]);
+    const follows = await call({ cookie: dana }, 'PUT', `${op}/publication`, {
+      ...settings,
+      follow: true,
+    });
+    expect(follows.json().commit).toBeUndefined();
+    expect(follows.json().follow).toBe(true);
+    const report = await call({ cookie: dana }, 'GET', '/api/v1/upgrade-report');
+    expect(report.json().publications).toEqual([
+      expect.objectContaining({
+        operationName: 'Pinned',
+        title: 'Say hello for real',
+        chosen: true,
+        runs: latest,
+      }),
+    ]);
+    // Only administrators read the report.
+    expect((await call({ cookie: lina }, 'GET', '/api/v1/upgrade-report')).statusCode).toBe(403);
+  });
+});
+
+describe('which commit a publication runs once kept', () => {
+  const C = 'a'.repeat(40);
+  it('one made before pins existed keeps following its branch until someone chooses', () => {
+    expect(pinChoice({ mode: 'real' }, { mode: 'real' }, C)).toBeUndefined();
+    expect(pinChoice({ mode: 'real' }, { mode: 'real', follow: false }, C)).toEqual({
+      commit: C,
+      follow: false,
+    });
+  });
+  it('a new one with real runs, or one turned to real runs, is pinned; check runs are not', () => {
+    expect(pinChoice(undefined, { mode: 'real' }, C)).toEqual({ commit: C, follow: false });
+    expect(pinChoice({ mode: 'check' }, { mode: 'real' }, C)).toEqual({ commit: C, follow: false });
+    expect(pinChoice(undefined, { mode: 'check' }, C)).toBeUndefined();
+    expect(pinChoice(undefined, { mode: 'real', follow: true }, C)).toEqual({
+      commit: null,
+      follow: true,
+    });
   });
 });

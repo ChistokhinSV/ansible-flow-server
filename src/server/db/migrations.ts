@@ -9,6 +9,17 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-436: the commit a published operation runs (null: its operation's), and 1 when following
+  // the branch was chosen. Publications made before keep following until someone chooses.
+  '0065_publication_pin': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('launch_config').addColumn('form_commit', 'text').execute();
+      await db.schema
+        .alterTable('launch_config')
+        .addColumn('form_follow', 'integer', (c) => c.notNull().defaultTo(0))
+        .execute();
+    },
+  },
   // AFS-436: the run plan a run was launched with: the facts it runs with, kept with it.
   '0064_run_plan': {
     async up(db: Kysely<unknown>) {

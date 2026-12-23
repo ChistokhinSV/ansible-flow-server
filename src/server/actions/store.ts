@@ -35,6 +35,8 @@ const FORM = [
   'launch_config.form_enabled as enabled',
   'launch_config.form_run_on_open as run_on_open',
   'launch_config.form_reply_json as reply_json',
+  'launch_config.form_commit as pin',
+  'launch_config.form_follow as follow',
   'launch_config.form_owner_id as owner_id',
   'launch_config.form_owner_login as owner_login',
   'launch_config.form_updated_at as updated_at',
@@ -49,6 +51,8 @@ interface Row {
   enabled: number;
   run_on_open: number;
   reply_json: string | null;
+  pin: string | null;
+  follow: number;
   owner_id: string | null;
   owner_login: string | null;
   updated_at: string | null;
@@ -63,6 +67,8 @@ const NO_FORM = {
   form_enabled: 0,
   form_run_on_open: 0,
   form_reply_json: null,
+  form_commit: null,
+  form_follow: 0,
   form_owner_id: null,
   form_owner_login: null,
   form_created_at: null,
@@ -122,6 +128,8 @@ function actionOf(row: Row, names: Map<string, string>): Action {
     enabled: row.enabled === 1,
     runOnOpen: row.run_on_open === 1,
     reply: row.reply_json ? (JSON.parse(row.reply_json) as ActionReply) : null,
+    ...(row.pin ? { commit: row.pin } : {}),
+    follow: row.follow === 1,
     ...(row.owner_login
       ? {
           owner: {
@@ -345,6 +353,7 @@ export function checkSettings(
     enabled: input.enabled !== false,
     runOnOpen: !!input.runOnOpen,
     reply,
+    ...(typeof input.follow === 'boolean' ? { follow: input.follow } : {}),
   };
 }
 
@@ -354,6 +363,8 @@ export async function setAction(
   config: string,
   settings: ActionSettings,
   by: { id: string; login: string },
+  /** AFS-436: the commit it runs from now on (null: its operation's); absent: as it was. */
+  pin?: { commit: string | null; follow: boolean },
 ): Promise<Action> {
   const at = now();
   const had = await db
@@ -372,6 +383,7 @@ export async function setAction(
       form_enabled: settings.enabled ? 1 : 0,
       form_run_on_open: settings.runOnOpen ? 1 : 0,
       form_reply_json: settings.reply ? JSON.stringify(settings.reply) : null,
+      ...(pin ? { form_commit: pin.commit, form_follow: pin.follow ? 1 : 0 } : {}),
       form_owner_id: by.id,
       form_owner_login: by.login,
       form_updated_at: at,
@@ -1110,5 +1122,14 @@ export async function noteReply(
       object: reply.object,
       created_at: now(),
     })
+    .execute();
+}
+
+/** AFS-436: a published operation now runs this commit (Update to latest). */
+export async function pinAction(db: Db, config: string, commit: string): Promise<void> {
+  await db
+    .updateTable('launch_config')
+    .set({ form_commit: commit, form_follow: 0, form_updated_at: now() })
+    .where('id', '=', config)
     .execute();
 }

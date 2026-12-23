@@ -86,12 +86,20 @@ export interface ActionSettings {
   runOnOpen?: boolean;
   /** AFS-176: where a run started from a link tells how it ended; none when absent. */
   reply?: ActionReply | null;
+  /**
+   * AFS-436: true: it runs the branch's newest commit; false: it runs one commit (the one it
+   * runs now, when it ran the newest) until "Update to latest". Absent: as it was (a new
+   * publication with real runs is pinned).
+   */
+  follow?: boolean;
 }
 
 /** An action's settings as read: with its owner (who set it last) and when. */
 export interface Action extends ActionSettings {
   /** The operation's id: one configuration, one action. */
   id: string;
+  /** AFS-436: the commit it runs, when pinned; absent: its operation's. */
+  commit?: string;
   owner?: { login: string; name: string };
   updatedAt: string;
 }

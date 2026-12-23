@@ -72,6 +72,7 @@ import {
   mayRun,
   noteReply,
   outsideGroup,
+  pinAction,
   placeOf,
   removeAction,
   revokeActionToken,
@@ -141,6 +142,8 @@ const SETTINGS = {
     confirm: { type: 'boolean' },
     enabled: { type: 'boolean' },
     runOnOpen: { type: 'boolean' },
+    // AFS-436: true: it runs the branch's newest commit; false: one commit until updated.
+    follow: { type: 'boolean' },
     reply: {
       anyOf: [
         { type: 'null' },
@@ -167,6 +170,33 @@ const actionBearer = (request: FastifyRequest): string | undefined => {
   const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? '')?.[1];
   return bearer?.startsWith('afsl_') ? bearer : undefined;
 };
+
+/**
+ * AFS-436: an operation as its publication runs it: in the publication's mode, and at its pinned
+ * commit when it has one (else as the operation runs: its pin, or its branch's newest).
+ */
+const atPin = <C extends { commit?: string | undefined; mode: string }>(
+  config: C,
+  action: { mode: string; commit?: string | undefined },
+): C => ({ ...config, mode: action.mode, ...(action.commit ? { commit: action.commit } : {}) });
+
+/**
+ * AFS-436: the commit a publication runs once its settings are kept. Following the branch is a
+ * choice (`follow`); a new publication with real runs, or one turned to real runs, runs the commit
+ * it was checked at; one made before pins existed keeps following until someone chooses.
+ * Undefined: as it was.
+ */
+export function pinChoice(
+  before: { mode: string; commit?: string; follow?: boolean } | undefined,
+  settings: { mode: string; follow?: boolean },
+  current: string,
+): { commit: string | null; follow: boolean } | undefined {
+  if (settings.follow === true) return { commit: null, follow: true };
+  if (settings.follow === false) return { commit: before?.commit ?? current, follow: false };
+  const turnsReal = settings.mode === 'real' && (!before || before.mode !== 'real');
+  if (turnsReal && !before?.commit && !before?.follow) return { commit: current, follow: false };
+  return undefined;
+}
 
 export interface ActionDeps extends PrepareDeps {
   queue?: RunQueue;
@@ -391,7 +421,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
 
   /** An action's form, the launch form's fields under it, and the commit it reads. */
   const formFor = async ({ action, place, config, access, user }: Got) => {
-    const prepared = await prepareLaunch(deps, { ...config, mode: action.mode }, {}, false);
+    const prepared = await prepareLaunch(deps, atPin(config, action), {}, false);
     const launchForm = prepared.form;
     const fields = launchForm ? actionFields(action, launchForm.fields) : [];
     const flow = launchForm
@@ -593,7 +623,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const got = await runnable(request, reply, request.params.id);
       if (!got) return reply;
       const { config, action } = got;
-      const prepared = await prepareLaunch(deps, { ...config, mode: action.mode }, {}, false);
+      const prepared = await prepareLaunch(deps, atPin(config, action), {}, false);
       return hostsAnswer(deps, config, prepared.form, action, true);
     },
   );
@@ -731,7 +761,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const got = await runnable(request, reply, request.params.id);
       if (!got) return undefined;
       const { user, action, config } = got;
-      const settled = { ...config, mode: action.mode };
+      const settled = atPin(config, action);
       const at = await prepareLaunch(deps, settled, {}, false);
       if (!at.form)
         return void reply.code(422).send({
@@ -1153,7 +1183,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       // AFS-176: its signed links, by name (never the tokens).
       ...(manage && action ? { tokens: await actionTokens(db, place.config) } : {}),
       // AFS-413: what it runs and who may run it, said where it is published.
-      ...(manage ? { standing: await standingOf(place) } : {}),
+      ...(manage ? { standing: await standingOf(place, action?.commit) } : {}),
       mayManage: manage,
     };
   });
@@ -1162,13 +1192,18 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
    * AFS-413: the commit an operation runs (a pin, or its branch's newest), whether the flow has
    * changes not saved yet (a draft, which no run reads), and how many people may run it.
    */
-  const standingOf = async (place: NonNullable<Awaited<ReturnType<typeof placeOf>>>) => {
+  const standingOf = async (
+    place: NonNullable<Awaited<ReturnType<typeof placeOf>>>,
+    /** AFS-436: the commit its publication runs, when pinned. */
+    pin?: string,
+  ) => {
     const config = await configs.get(place.config);
     const project = await getProject(db, place.project);
     const branch = config?.gitRef ?? project?.gitRef ?? '';
-    const now = config?.commit
-      ? undefined
-      : await deps.git.resolve(place.project, branch).catch(() => undefined);
+    const now =
+      (pin ?? config?.commit)
+        ? undefined
+        : await deps.git.resolve(place.project, branch).catch(() => undefined);
     const draft = await db
       .selectFrom('flow_draft')
       .select('revision')
@@ -1176,7 +1211,9 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       .where('file', '=', place.file)
       .executeTakeFirst();
     return {
-      ...(config?.commit ? { pinned: config.commit } : { branch, ...(now ? { commit: now } : {}) }),
+      ...((pin ?? config?.commit)
+        ? { pinned: (pin ?? config?.commit) as string }
+        : { branch, ...(now ? { commit: now } : {}) }),
       ...(draft && draft.revision > 0 ? { unsaved: true } : {}),
       runners: await runnerCount(db, place.config),
     };
@@ -1191,7 +1228,13 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const config = await configs.get(request.params.id);
       if (!config)
         return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
-      const prepared = await prepareLaunch(deps, { ...config, mode: request.body.mode }, {}, false);
+      const before = await getAction(db, config.id);
+      const prepared = await prepareLaunch(
+        deps,
+        atPin(config, { mode: request.body.mode, commit: before?.commit }),
+        {},
+        false,
+      );
       if (!prepared.form)
         throw new ActionError(
           'invalid',
@@ -1250,18 +1293,182 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             'reply',
           );
       }
-      const before = await getAction(db, config.id);
-      const action = await setAction(db, config.id, settings, me);
+      const pin = pinChoice(before, settings, prepared.form.commit);
+      const action = await setAction(db, config.id, settings, me, pin);
       request.auditDetail = {
         title: action.title,
         asked: action.asked.map((a) => a.name),
         mode: action.mode,
+        // AFS-436: the commit it runs, when that was set now.
+        ...(pin ? (pin.follow || !pin.commit ? { follow: true } : { commit: pin.commit }) : {}),
         // AFS-207: the fields it really changed, not every field the form sent.
         ...(before ? { changed: changedKeys(request.body, before, action) } : { made: true }),
       };
       return action;
     }),
   );
+
+  /** AFS-436: the commit an operation's branch is at now (its own pin, when it has one). */
+  const latestOf = async (config: LaunchConfig): Promise<{ branch?: string; latest?: string }> => {
+    if (config.commit) return { latest: config.commit };
+    const project = await getProject(db, config.project);
+    const branch = config.gitRef ?? project?.gitRef ?? '';
+    const latest = await deps.git.resolve(config.project, branch).catch(() => undefined);
+    return { branch, ...(latest ? { latest } : {}) };
+  };
+
+  // AFS-436: what "Update to latest" brings a pinned publication: the commits and files since.
+  app.get<WithId>(
+    '/api/v1/operations/:id/publication/update',
+    { schema: ID },
+    async (request, reply) => {
+      if (!signedIn(request, reply)) return reply;
+      const config = await configs.get(request.params.id);
+      const action = config && (await getAction(db, config.id));
+      if (!config || !action)
+        return reply.code(404).send({ error: 'not_found', message: 'It is not published' });
+      const { branch, latest } = await latestOf(config);
+      const pinned = action.commit;
+      const base = {
+        ...(pinned ? { pinned } : { follows: true }),
+        ...(branch ? { branch } : {}),
+        ...(latest ? { latest } : {}),
+      };
+      if (!pinned || !latest || pinned === latest) return { ...base, commits: [], files: [] };
+      const onBranch = await deps.git.isAncestor(config.project, pinned, latest).catch(() => false);
+      const log = onBranch
+        ? await deps.git.log(config.project, latest, { limit: 50 }).catch(() => ({ commits: [] }))
+        : { commits: [] };
+      const since = log.commits.findIndex((c) => c.hash === pinned);
+      const commits = (since < 0 ? log.commits : log.commits.slice(0, since)).map((c) => ({
+        commit: c.hash,
+        subject: c.subject,
+        author: c.author,
+        date: c.date,
+      }));
+      const files = await deps.git.changedFiles(config.project, pinned, latest).catch(() => []);
+      return {
+        ...base,
+        onBranch,
+        commits,
+        // At most 50 commits are listed; `more` says there are others.
+        ...(onBranch && since < 0 ? { more: true } : {}),
+        files: files.slice(0, 200),
+        ...(files.length > 200 ? { moreFiles: files.length - 200 } : {}),
+      };
+    },
+  );
+
+  app.post<WithId & { Body: { to: string } }>(
+    '/api/v1/operations/:id/publication/update',
+    {
+      schema: {
+        ...ID,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['to'],
+          properties: { to: { type: 'string', pattern: '^[0-9a-f]{40}$' } },
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!signedIn(request, reply)) return reply;
+      const config = await configs.get(request.params.id);
+      const action = config && (await getAction(db, config.id));
+      if (!config || !action)
+        return reply.code(404).send({ error: 'not_found', message: 'It is not published' });
+      const { latest } = await latestOf(config);
+      // The commit the person looked at, or nothing: the branch may have moved since.
+      if (!latest || latest !== request.body.to)
+        return reply.code(409).send({
+          error: 'latest_changed',
+          message: 'The branch has moved since: look at what it brings again',
+          ...(latest ? { latest } : {}),
+        });
+      await pinAction(db, config.id, latest);
+      request.auditDetail = { title: action.title, from: action.commit ?? 'branch', to: latest };
+      return (await getAction(db, config.id)) as Action;
+    },
+  );
+
+  /**
+   * AFS-436: publications and schedules with real runs that follow a branch: what each runs now.
+   * They keep working; this says which to pin.
+   */
+  app.get('/api/v1/upgrade-report', async (request, reply) => {
+    if (!administrator(request, reply)) return reply;
+    const rows = await db
+      .selectFrom('launch_config')
+      .innerJoin('project', 'project.id', 'launch_config.project_id')
+      .innerJoin('workspace', 'workspace.id', 'project.workspace_id')
+      .select([
+        'launch_config.id as id',
+        'launch_config.name as name',
+        'launch_config.mode as mode',
+        'launch_config.git_ref as git_ref',
+        'launch_config.form_title as title',
+        'launch_config.form_mode as form_mode',
+        'launch_config.form_follow as follow',
+        'launch_config.form_commit as pin',
+        'project.id as project',
+        'project.key as project_key',
+        'project.git_ref as project_ref',
+        'workspace.key as workspace_key',
+      ])
+      .where('launch_config.commit_id', 'is', null)
+      .execute();
+    const heads = new Map<string, Promise<string | undefined>>();
+    const head = (project: string, branch: string) => {
+      const key = `${project}\0${branch}`;
+      let got = heads.get(key);
+      if (!got) {
+        got = deps.git.resolve(project, branch).catch(() => undefined);
+        heads.set(key, got);
+      }
+      return got;
+    };
+    const where = async (r: (typeof rows)[number]) => {
+      const branch = r.git_ref ?? r.project_ref;
+      const runs = await head(r.project, branch);
+      return {
+        operation: r.id,
+        operationName: r.name,
+        workspaceKey: r.workspace_key,
+        projectKey: r.project_key,
+        branch,
+        ...(runs ? { runs } : {}),
+      };
+    };
+    const publications = [];
+    for (const r of rows.filter((r) => r.title !== null && r.form_mode === 'real' && !r.pin))
+      publications.push({ ...(await where(r)), title: r.title, chosen: r.follow === 1 });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const scheduled = rows.length
+      ? await db
+          .selectFrom('schedule')
+          .select(['id', 'name', 'config_id', 'mode', 'enabled'])
+          .where('commit_id', 'is', null)
+          .where(
+            'config_id',
+            'in',
+            rows.map((r) => r.id),
+          )
+          .execute()
+      : [];
+    const schedules = [];
+    for (const s of scheduled) {
+      const r = byId.get(s.config_id);
+      if (!r || (s.mode ?? r.mode) !== 'real') continue;
+      schedules.push({
+        ...(await where(r)),
+        schedule: s.id,
+        name: s.name,
+        enabled: s.enabled === 1,
+      });
+    }
+    return { publications, schedules };
+  });
 
   app.delete<WithId>(
     '/api/v1/operations/:id/publication',

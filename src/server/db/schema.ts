@@ -380,6 +380,10 @@ export interface LaunchConfigTable {
   form_run_on_open: Generated<Flag>;
   /** AFS-176: where a run started from a link tells how it ended ({system, credential, when}). */
   form_reply_json: string | null;
+  /** AFS-436: the commit it runs; null: its operation's (a pin, or the branch's newest). */
+  form_commit: string | null;
+  /** AFS-436: 1: it follows the branch by choice (null form_commit). */
+  form_follow: Generated<Flag>;
   form_owner_id: string | null;
   form_owner_login: string | null;
   form_created_at: IsoTime | null;
