@@ -16,6 +16,7 @@ import { checkInputs } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
 import { heldToForm } from '../actions/form';
+import { scopeRefusal } from '../actions/scope';
 import { actionFields, getAction } from '../actions/store';
 import { versionOf } from '../api/versions';
 import { signedIn } from '../auth/guards';
@@ -167,6 +168,8 @@ const REQUEST = {
     step: STEP_SCHEMA,
     // AFS-436: the fingerprint of the plan the caller was shown (`check`): run only that.
     expect: { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' },
+    // AFS-437: run outside the publication's scope: someone who may change the operation, audited.
+    engineering: { type: 'boolean' },
     inputs: {
       type: 'object',
       maxProperties: 200,
@@ -285,6 +288,28 @@ export function registerLaunch(
     if (project && access && atLeast(access.onFlow(project.workspace, project.id, file), 'rw'))
       return true;
     reply.code(403).send({ error: 'forbidden', message: `This needs rw on ${file}` });
+    return false;
+  };
+  /**
+   * AFS-437: a prepared launch held to its publication's scope. True when it answered (refused).
+   * `engineering`: someone who may change the operation runs outside the scope on purpose; the
+   * audit says so. Without it no one, the operation's editors included, gets past the scope.
+   */
+  const heldToScope = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    config: LaunchConfig,
+    prepared: Parameters<typeof scopeRefusal>[2],
+    engineering: boolean | undefined,
+  ): Promise<boolean> => {
+    const refused = await scopeRefusal(deps, config, prepared);
+    if (!refused) return false;
+    if (!engineering) {
+      reply.code(refused.status).send(refused.body);
+      return true;
+    }
+    if (!(await mayManage(request, reply, config.project, config.flowFile))) return true;
+    request.auditDetail = { ...request.auditDetail, engineering: true };
     return false;
   };
 
@@ -760,6 +785,8 @@ export function registerLaunch(
         });
       const moved = await heldAgain(config, hold, prepared.form, asked.inputs);
       if (moved) return reply.code(moved.status).send(moved.body);
+      if (await heldToScope(request, reply, config, prepared, request.body?.engineering))
+        return reply;
       // AFS-436: the plan as facts, and its fingerprint to launch it with (`expect`).
       const plan = planOf(prepared.launch, prepared.form);
       return {
@@ -919,7 +946,7 @@ export function registerLaunch(
       if (!me) return reply;
       const config = await configs.get(request.params.id);
       if (!config) return reply.code(404).send(NONE);
-      const { step: stepBody, expect, ...body } = request.body ?? {};
+      const { step: stepBody, expect, engineering, ...body } = request.body ?? {};
       // AFS-177: step by step, as long as a pause may wait here.
       const step = stepAsked(stepBody, deps.stepTimeoutMinutes ?? STEP_TIMEOUT_MINUTES);
       if (step && 'error' in step)
@@ -1009,6 +1036,7 @@ export function registerLaunch(
         });
       const moved = await heldAgain(config, hold, prepared.form, asked.inputs);
       if (moved) return reply.code(moved.status).send(moved.body);
+      if (await heldToScope(request, reply, config, prepared, engineering)) return reply;
       // AFS-436: run what the caller was shown, or nothing. A program's real run at v2 says what
       // it expects; a person's page and v1 may leave it out, and it is checked when given.
       const plan = planOf(prepared.launch, prepared.form);

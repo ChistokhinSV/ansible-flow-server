@@ -1413,7 +1413,6 @@ const NEW: ActionSettings = {
   mode: 'check',
   confirm: true,
   enabled: true,
-  runOnOpen: false,
   reply: null,
 };
 
@@ -1484,6 +1483,8 @@ export function ConfigActionSection({
     [config, askGroups],
   );
   const [settings, setSettings] = useState<ActionSettings>(NEW);
+  const [scopeAllow, setScopeAllow] = useState('');
+  const [scopeMax, setScopeMax] = useState('');
   const [rows, setRows] = useState<Record<string, AskedRow>>({});
   const [saved, setSaved] = useState<string>();
   const [error, setError] = useState<string>();
@@ -1499,13 +1500,15 @@ export function ConfigActionSection({
             mode: a.mode,
             confirm: a.confirm,
             enabled: a.enabled,
-            runOnOpen: !!a.runOnOpen,
             reply: a.reply ?? null,
             // AFS-436: as it is; one made before pins keeps following until this is changed.
             ...(a.commit ? { follow: false } : a.follow ? { follow: true } : {}),
           }
         : { ...NEW, title: name },
     );
+    // AFS-437: the scope as typed: its groups or hosts, and how many at most.
+    setScopeAllow(a?.scope?.allow.join(', ') ?? '');
+    setScopeMax(a?.scope ? String(a.scope.max) : '');
     setSaved(undefined);
     setRows(
       Object.fromEntries(
@@ -1561,6 +1564,18 @@ export function ConfigActionSection({
       );
       return;
     }
+    // AFS-437: a scope bounds something, or there is none: never half of one.
+    const allow = names(scopeAllow);
+    const max = Number(scopeMax);
+    if (allow.length && !(Number.isInteger(max) && max >= 1)) {
+      setError('Device scope: say how many devices one run may reach at most (1 or more).');
+      return;
+    }
+    if (!allow.length && scopeMax.trim()) {
+      setError('Device scope: name the groups or hosts it may run on, or clear the count.');
+      return;
+    }
+    const scope = allow.length ? { allow, max } : null;
     setBusy(true);
     try {
       const hostList = (n: string) => inputs.find((i) => i.name === n)?.type === 'host_list';
@@ -1575,7 +1590,7 @@ export function ConfigActionSection({
           ...(hostList(n) && r.start.trim() ? { start: names(r.start).join(', ') } : {}),
           ...(hostList(n) && Number(r.max) > 0 ? { max: Number(r.max) } : {}),
         }));
-      await api.setConfigAction(config, { ...settings, asked });
+      await api.setConfigAction(config, { ...settings, asked, scope });
       setSaved(action ? 'The published operation is changed.' : 'It is published now.');
       close();
       // AFS-413: a first publish ends on the operation's form as its runners see it.
@@ -1657,7 +1672,6 @@ export function ConfigActionSection({
               <dd>
                 {action.mode === 'real' ? 'for real' : 'as a check'}
                 {action.confirm ? ', asks to confirm' : ''}
-                {action.runOnOpen ? '; a link with every value runs as it opens' : ''}
               </dd>
             </div>
             {action.asked.some((a) => hostLine(a)) && (
@@ -1675,6 +1689,14 @@ export function ConfigActionSection({
                 </dd>
               </div>
             )}
+            <div>
+              <dt>Device scope</dt>
+              <dd data-scope-line>
+                {action.scope
+                  ? `${action.scope.allow.join(', ')}, at most ${action.scope.max === 1 ? 'one device' : `${action.scope.max} devices`} a run`
+                  : 'none: a run reaches any device its form lets a runner pick'}
+              </dd>
+            </div>
             <div>
               <dt>Result back</dt>
               <dd>
@@ -1911,15 +1933,33 @@ export function ConfigActionSection({
               />
               Run asks to confirm first
             </label>
-            <label className="choice">
-              <input
-                type="checkbox"
-                checked={!!settings.runOnOpen}
-                onChange={(e) => setSettings({ ...settings, runOnOpen: e.target.checked })}
-              />
-              Run as soon as a complete link opens, without a confirm page (off: opening the link
-              never runs it by itself)
-            </label>
+            <fieldset className="scope-fields">
+              <legend>Device scope</legend>
+              <p className="hint">
+                Every run of this operation stays inside it: this form, links, the API, schedules,
+                Run again. A launch outside it is refused before it starts. Empty: no scope.
+              </p>
+              <label>
+                Groups, hosts or patterns it may run on
+                <input
+                  data-scope-allow
+                  value={scopeAllow}
+                  placeholder="edge, fw-0?"
+                  onChange={(e) => setScopeAllow(e.target.value)}
+                />
+              </label>
+              <label>
+                At most this many devices in one run
+                <input
+                  data-scope-max
+                  type="number"
+                  min={1}
+                  max={1000}
+                  value={scopeMax}
+                  onChange={(e) => setScopeMax(e.target.value)}
+                />
+              </label>
+            </fieldset>
             <ReplyFields
               workspace={workspace}
               reply={settings.reply ?? null}

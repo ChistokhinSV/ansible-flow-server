@@ -407,6 +407,42 @@ describe('a pinned publication', () => {
   });
 });
 
+describe('a device scope (AFS-437)', () => {
+  it('is said in the summary, refused half given, and saved as groups and a count', async () => {
+    let saved = action;
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/c1/publication': () => ({
+        body: { publication: saved, place, mayManage: true, grants: [], tokens: [] },
+      }),
+      'PUT /operations/c1/publication': (body) => {
+        saved = { ...action, ...(body as object) };
+        return { body: saved };
+      },
+    };
+    section();
+    expect((await screen.findByText(/none: a run reaches any device/)).textContent).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Change the form' }));
+    expect(screen.queryByText(/Run as soon as a complete link opens/)).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: /Groups, hosts or patterns/ }), {
+      target: { value: 'edge, fw-0?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save the form' }));
+    expect(await screen.findByText(/say how many devices one run may reach/)).toBeTruthy();
+    expect(asked.some((a) => a.key === 'PUT /operations/c1/publication')).toBe(false);
+    fireEvent.change(screen.getByRole('spinbutton', { name: /At most this many devices/ }), {
+      target: { value: '2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save the form' }));
+    await waitFor(() =>
+      expect(asked.find((a) => a.key === 'PUT /operations/c1/publication')?.body).toMatchObject({
+        scope: { allow: ['edge', 'fw-0?'], max: 2 },
+      }),
+    );
+    expect(await screen.findByText('edge, fw-0?, at most 2 devices a run')).toBeTruthy();
+  });
+});
+
 describe("an operation's Settings", () => {
   it('offer to make it an action, for who may', async () => {
     routes = {

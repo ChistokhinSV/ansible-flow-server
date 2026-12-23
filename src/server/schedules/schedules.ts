@@ -8,10 +8,12 @@
 //   While its last run has not ended: skip this fire, or queue another behind it (`overlap`).
 //   The commit: the newest on the configuration's branch when it fires, or a pinned one.
 // What every fire did is kept on the schedule (its last result) and in the audit log.
+
 import { randomUUID } from 'node:crypto';
 import { Cron } from 'croner';
 import type { Kysely } from 'kysely';
 import { Access, atLeast } from '../access/grants';
+import { scopeRefusal } from '../actions/scope';
 import { recordAudit } from '../audit/store';
 import { getUser } from '../auth/users';
 import type { ScheduleTable, Schema } from '../db/schema';
@@ -444,6 +446,11 @@ export class Schedules {
         : prepared.problems.find((p) => own(p.field) !== undefined);
       if (first) throw invalid(first.message ?? 'The launch is not ready', own(first.field));
     }
+    // AFS-437: a schedule outside the publication's scope is refused when it is set, too.
+    if (strict && prepared.ok) {
+      const outside = await scopeRefusal(this.deps, config, prepared);
+      if (outside) throw invalid(outside.body.message, 'inputs');
+    }
     const secret = fields.filter((f) => f.secret).map((f) => f.name);
     const named = Object.keys(s.inputs).find((k) => secret.includes(k));
     if (named)
@@ -755,6 +762,9 @@ export class Schedules {
       // AFS-170: the flow's errors are kept, for the page to link each to its step.
       return this.settle(row, now, 'failed', why, undefined, prepared.problems[0]?.errors);
     }
+    // AFS-437: each fire is held to the scope on the inventory it runs with then.
+    const outside = await scopeRefusal(this.deps, config, prepared);
+    if (outside) return this.settle(row, now, 'refused', outside.body.message);
     const shown = withoutSecrets(prepared.launch, prepared.form.fields).inputs;
     const run = await this.deps.queue.enqueue(
       { ...prepared.launch, schedule: row.id },

@@ -48,6 +48,7 @@ import { runResults } from '../runs/outcomes';
 import { ACTIVE, type Run, type RunQueue, type RunState } from '../runs/queue';
 import { inventoryOf as formInventory, hostsAnswer, problemsOf } from './form';
 import { flowSteps, progressOf, runLine } from './progress';
+import { scopeRefusal } from './scope';
 import {
   ActionError,
   type ActionPlace,
@@ -141,7 +142,23 @@ const SETTINGS = {
     mode: { type: 'string', enum: ['check', 'real'] },
     confirm: { type: 'boolean' },
     enabled: { type: 'boolean' },
+    // AFS-437: retired (opening a link never runs); still taken, and ignored, from older pages.
     runOnOpen: { type: 'boolean' },
+    // AFS-437: the devices any run may touch; null clears it.
+    scope: {
+      anyOf: [
+        { type: 'null' },
+        {
+          type: 'object',
+          additionalProperties: false,
+          required: ['allow', 'max'],
+          properties: {
+            allow: { type: 'array', maxItems: 20, items: text(200, 1) },
+            max: { type: 'integer', minimum: 1, maximum: 1000 },
+          },
+        },
+      ],
+    },
     // AFS-436: true: it runs the branch's newest commit; false: one commit until updated.
     follow: { type: 'boolean' },
     reply: {
@@ -500,7 +517,6 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       ...(atLeast(access.onWorkspace(place.workspace), 'rw')
         ? { editPage: actionEditAddress(place.config) }
         : {}),
-      ...(action.runOnOpen ? { runOnOpen: true } : {}),
       ...(action.reply ? { replies: action.reply.system } : {}),
     };
     return { form, fields, launchForm };
@@ -826,6 +842,10 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
               : {}),
           })),
         });
+      // AFS-437: the devices it resolved to, held to the publication's scope: no answer of the
+      // runner, no confirmation and no link reaches past it.
+      const outside = await scopeRefusal(deps, settled, prepared);
+      if (outside) return void reply.code(outside.status).send(outside.body);
       return { user, action, config, prepared, signed, replyTo, system };
     };
     const runSchema = {
@@ -1467,7 +1487,34 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         enabled: s.enabled === 1,
       });
     }
-    return { publications, schedules };
+    // AFS-437: publications with no device scope: their runs reach what their form lets a
+    // runner pick. Listed with their owners, to set one.
+    const unscoped = (
+      await db
+        .selectFrom('launch_config')
+        .innerJoin('project', 'project.id', 'launch_config.project_id')
+        .innerJoin('workspace', 'workspace.id', 'project.workspace_id')
+        .select([
+          'launch_config.id as id',
+          'launch_config.name as name',
+          'launch_config.form_title as title',
+          'launch_config.form_owner_login as owner',
+          'project.key as project_key',
+          'workspace.key as workspace_key',
+        ])
+        .where('launch_config.form_title', 'is not', null)
+        .where('launch_config.form_scope', 'is', null)
+        .orderBy('launch_config.form_title')
+        .execute()
+    ).map((r) => ({
+      operation: r.id,
+      operationName: r.name,
+      workspaceKey: r.workspace_key,
+      projectKey: r.project_key,
+      title: r.title,
+      ...(r.owner ? { owner: r.owner } : {}),
+    }));
+    return { publications, schedules, unscoped };
   });
 
   app.delete<WithId>(

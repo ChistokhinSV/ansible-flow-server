@@ -34,7 +34,7 @@ const PART_WORDS: Record<string, string> = {
   Notifications: 'notifications email smtp webhooks approvals',
   'Event streaming': 'event streaming audit log syslog otlp',
   'Default image': 'default image environment ee AFS_EE_IMAGE',
-  'Upgrade report': 'upgrade report publications schedules pin commit branch',
+  'Upgrade report': 'upgrade report publications schedules pin commit branch scope devices',
 };
 
 /** The parts whose name or words have every word of `query` (all for none). */
@@ -129,11 +129,16 @@ export function ServerParts({ query = '' }: { query?: string } = {}) {
     {
       to: '/admin/upgrade-report',
       part: 'Upgrade report',
-      does: 'Published operations and schedules with real runs that follow a branch',
-      now: stateOf(upgrade, (u) =>
-        u.publications.length + u.schedules.length
-          ? `${count(u.publications.length, 'publication', 'publications')}, ${count(u.schedules.length, 'schedule', 'schedules')} to pin`
-          : 'nothing follows a branch',
+      does: 'Published operations and schedules with real runs that follow a branch, and publications with no device scope',
+      now: stateOf(
+        upgrade,
+        (u) =>
+          (u.publications.length + u.schedules.length
+            ? `${count(u.publications.length, 'publication', 'publications')}, ${count(u.schedules.length, 'schedule', 'schedules')} to pin`
+            : 'nothing follows a branch') +
+          (u.unscoped?.length
+            ? `; ${count(u.unscoped.length, 'publication', 'publications')} with no device scope`
+            : ''),
       ),
     },
   ];

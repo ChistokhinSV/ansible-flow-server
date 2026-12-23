@@ -71,6 +71,55 @@ export interface ActionInput {
   max?: number;
 }
 
+/** AFS-437: a publication's hard scope: the devices any run of its operation may touch. */
+export interface PublicationScope {
+  /** Groups, host names or host patterns (`sw-*`, `fw-0?`): a device must match one. */
+  allow: string[];
+  /** At most this many devices in one run. */
+  max: number;
+}
+
+export const SCOPE_ENTRIES_MAX = 20;
+export const SCOPE_COUNT_MAX = 1000;
+const ENTRY = /^[A-Za-z0-9_.*?-]{1,200}$/;
+
+/** A scope as given to the settings: checked; null clears it. */
+export function readScope(
+  given: unknown,
+): { scope: PublicationScope | null } | { error: string; field: string } {
+  if (given === null || given === undefined) return { scope: null };
+  if (typeof given !== 'object' || Array.isArray(given))
+    return { error: 'A scope names allowed devices and a count', field: 'scope' };
+  const { allow, max } = given as { allow?: unknown; max?: unknown };
+  const list = Array.isArray(allow)
+    ? [...new Set(allow.map((a) => (typeof a === 'string' ? a.trim() : '')).filter(Boolean))]
+    : [];
+  // An empty scope would read as "all" somewhere: it is refused, never stored.
+  if (!list.length)
+    return { error: 'Name at least one group or host the operation may run on', field: 'scope' };
+  if (list.length > SCOPE_ENTRIES_MAX)
+    return { error: `At most ${SCOPE_ENTRIES_MAX} groups or hosts in a scope`, field: 'scope' };
+  const bad = list.find((a) => !ENTRY.test(a) || a === 'all' || /^\*+$/.test(a));
+  if (bad !== undefined)
+    return {
+      error: `${bad.slice(0, 60)} is not a group, host or pattern a scope can hold (not all, not *)`,
+      field: 'scope',
+    };
+  if (typeof max !== 'number' || !Number.isInteger(max) || max < 1 || max > SCOPE_COUNT_MAX)
+    return { error: `The most devices is a whole number, 1 to ${SCOPE_COUNT_MAX}`, field: 'scope' };
+  return { scope: { allow: list, max } };
+}
+
+export const scopeOfText = (text: string | null | undefined): PublicationScope | undefined => {
+  if (!text) return undefined;
+  try {
+    const read = readScope(JSON.parse(text));
+    return 'scope' in read && read.scope ? read.scope : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 /** An action's settings, as its own page sets them (AFS-201: `/operations/<id>/edit`). */
 export interface ActionSettings {
   title: string;
@@ -80,8 +129,8 @@ export interface ActionSettings {
   confirm: boolean;
   enabled: boolean;
   /**
-   * AFS-176: a link with every value runs when its page opens (by the page's own POST; a GET
-   * never runs anything). Off by default.
+   * AFS-176: retired by AFS-437: opening a link never starts a run. Always false when read; a
+   * value given is ignored.
    */
   runOnOpen?: boolean;
   /** AFS-176: where a run started from a link tells how it ended; none when absent. */
@@ -92,6 +141,11 @@ export interface ActionSettings {
    * publication with real runs is pinned).
    */
   follow?: boolean;
+  /**
+   * AFS-437: the devices any run of its operation may touch; null: none. Absent when set: as it
+   * was (a page that does not know scopes never clears one).
+   */
+  scope?: PublicationScope | null;
 }
 
 /** An action's settings as read: with its owner (who set it last) and when. */

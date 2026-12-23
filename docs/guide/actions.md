@@ -64,7 +64,19 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   operations follow their branch as before.
 - **Upgrade report** (administrators, **Govern › Settings › Upgrade report**): every published
   operation and schedule with real runs that still follows a branch, each with the commit it runs
-  now. They keep working; pin each from its Settings.
+  now. They keep working; pin each from its Settings. It also lists the published operations with
+  no device scope, with who set each up.
+- **Device scope**: the groups, hosts or patterns (`edge`, `fw-0?`) every run of the operation may
+  reach, and how many devices one run may reach at most. It holds every way a run starts: this
+  form, links, the operation's **Launch** tab, the API and MCP, schedules and **Run again**. The
+  devices a launch picks are worked out on the inventory the run would use, and a launch that
+  reaches a device outside the scope, more devices than the count, no device at all, or a name or
+  pattern that cannot be checked against the inventory is refused before it starts, naming the
+  devices. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
+  it (after the scope changed) is refused and says why. Someone who may change the operation can
+  still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
+  marks that run. Leave the fields empty for no scope. An operation's limit is where it starts,
+  never what it may reach.
 
 - **Who may run it**: grant the published operation to specific users or groups (workspace `rw`
   editors can grant to users/groups who already have access in the workspace; administrators can
@@ -128,9 +140,9 @@ Under **Links** on `/operations/<id>/edit`, you can generate pre-filled URLs
 
 - **A link with values**: pre-fill some or all asked inputs to share in tickets, chat or runbooks
   (runners also have **Copy a link with these values** on the form; where the browser does not let
-  the page copy, the link is shown under it to copy by hand). Opening a `GET` link never
-  starts a run by itself unless **Run as soon as a complete link opens** is enabled; otherwise a
-  complete link opens a confirmation page and an incomplete one asks only for the missing fields.
+  the page copy, the link is shown under it to copy by hand). Opening a link never starts a run:
+  a complete link opens a confirmation page with **Run**, and an incomplete one asks only for the
+  missing fields.
 - **Copy link for NetBox / Zabbix**: generates ready-to-paste templates:
   - **NetBox**: add under **Customization › Custom Links** on _DCIM › Device_ using Jinja macros
     such as `{{ object.name|string|urlencode }}` (or `POST /api/extras/custom-links/`).

@@ -1193,8 +1193,11 @@ export const SCHEMAS = {
       owner: obj({ login: str, name: str }),
       commit: str,
       follow: bool,
+      scope: {
+        oneOf: [{ type: 'null' }, obj({ allow: strings, max: int })],
+      },
     },
-    "A published operation: an operation offered in plain words to the people who may run it; `commit`: the commit it runs when pinned, `follow`: it runs its branch's newest by choice",
+    "A published operation: an operation offered in plain words to the people who may run it; `commit`: the commit it runs when pinned, `follow`: it runs its branch's newest by choice; `scope`: the devices any run of the operation may touch (groups, hosts or patterns, and the most at once), null: none; `runOnOpen` is always false (opening a link never runs)",
   ),
   PublishedOperation: obj(
     {
@@ -2026,8 +2029,8 @@ export const ANSWERS = {
       publications: listOf(values),
       schedules: listOf(values),
     },
-    {},
-    'Publications and schedules with real runs that follow a branch, each with the commit it runs now (`runs`)',
+    { unscoped: listOf(values) },
+    'Publications and schedules with real runs that follow a branch, each with the commit it runs now (`runs`); `unscoped`: publications with no device scope, with their owners',
   ),
   launchCheck: obj(
     {

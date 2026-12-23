@@ -9,6 +9,13 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-437: a publication's hard scope (JSON: allowed groups, hosts or patterns, and the most
+  // devices); null: none. Checked on every path that starts a run of the operation.
+  '0066_publication_scope': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('launch_config').addColumn('form_scope', 'text').execute();
+    },
+  },
   // AFS-436: the commit a published operation runs (null: its operation's), and 1 when following
   // the branch was chosen. Publications made before keep following until someone chooses.
   '0065_publication_pin': {

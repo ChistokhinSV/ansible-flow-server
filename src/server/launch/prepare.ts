@@ -56,6 +56,11 @@ export interface LaunchRequest {
   inputs?: Record<string, string>;
   limit?: string;
   /**
+   * AFS-437: run outside the publication's scope (the routes check who may, and audit it);
+   * the launch itself does not read it.
+   */
+  engineering?: boolean;
+  /**
    * AFS-396: a dev run only: the environment (its id) and the inventory (a path in the commit) it
    * runs in, in place of the configuration's.
    */
@@ -257,6 +262,16 @@ export interface PrepareDeps {
 
 /** AFS-422: the inventory reader of callers that bring none, one per repository store. */
 const ownVars = new WeakMap<Git, VarIndexes>();
+
+/** The inventory reader of these deps: theirs, else the one of their repository store. */
+export function varsFor(deps: Pick<PrepareDeps, 'git' | 'vars'>): VarIndexes {
+  let vars = deps.vars ?? ownVars.get(deps.git);
+  if (!vars) {
+    vars = new VarIndexes(deps.git);
+    ownVars.set(deps.git, vars);
+  }
+  return vars;
+}
 
 /** How far `stepsOf` lists: enough to see what a run does, short enough to read beside a form. */
 export const STEPS_SHOWN = 12;
@@ -516,11 +531,7 @@ export async function prepareLaunch(
         readPlaybook(readText, ref),
       ),
     );
-    let vars = deps.vars ?? ownVars.get(deps.git);
-    if (!vars) {
-      vars = new VarIndexes(deps.git);
-      ownVars.set(deps.git, vars);
-    }
+    const vars = varsFor(deps);
     const names = await (kept
       ? buildVarIndex(memoryFs({ [INVENTORY_FILE]: kept.text }), { inventory: INVENTORY_FILE })
       : vars.index(project.id, commit, { inventory: inventory ?? '' })

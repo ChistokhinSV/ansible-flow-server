@@ -10,9 +10,11 @@
 // credentials it gives its operators now, its flow, its environment), rw for another branch or
 // commit than the configuration names or for a dev run, and its inputs read again as the flow's
 // types. Approvals are asked again: a run's approvals are its own. `{}` is 1.1's Run again.
+
 import { inputText } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
+import { scopeRefusal } from '../actions/scope';
 import { versionOf } from '../api/versions';
 import { signedIn } from '../auth/guards';
 import { flowAt, LaunchConfigs } from '../launch/configs';
@@ -544,6 +546,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
 
     if (body.avoidWorker && lostWorker)
       relaunchOf = { ...relaunchOf, avoidWorker: { id: lostWorker.id, name: lostWorker.name } };
+
+    // AFS-437: what runs again stays inside the publication's scope, as at launch: the hosts
+    // chosen, on the inventory it runs with now.
+    const outside = await scopeRefusal(deps, config, {
+      launch: names ? { ...launch, limit: names.join(',') } : launch,
+      form: prepared.form,
+    });
+    if (outside) return { status: outside.status, ...outside.body };
 
     // AFS-432: the hosts chosen are devices; a wrapped playbook whose plays work on the
     // controller needs localhost in the limit file too, as the launch worked it out at the

@@ -202,7 +202,7 @@ describe('a link to an action', () => {
     expect(screen.queryByText(/Questions about it/)).toBeNull();
   });
 
-  it('an action that runs on open: the page starts it once and the progress says so', async () => {
+  it('AFS-437: opening a link never starts a run, even when an older server says to', async () => {
     routes = {
       ...base(),
       [`GET /operations/published/c1/link${QUERY}`]: () => ({
@@ -211,44 +211,10 @@ describe('a link to an action', () => {
     };
     window.history.replaceState(null, '', `/a/c1${QUERY}`);
     render(<App />);
-    expect(await screen.findByText(/The link started Provision the load balancer/)).toBeTruthy();
-    expect(window.location.pathname).toBe('/operations/runs/r1');
-    expect(runs()).toHaveLength(1);
-  });
-
-  it('AFS-207: run on open takes the link page out of the history; opened again, it opens that run', async () => {
-    routes = {
-      ...base(),
-      [`GET /operations/published/c1/link${QUERY}`]: () => ({
-        body: link({ form: { ...form, runOnOpen: true } }),
-      }),
-    };
-    window.history.replaceState(null, '', '/operations');
-    window.history.pushState(null, '', `/a/c1${QUERY}`);
-    const length = window.history.length;
-    render(<App />);
-    expect(await screen.findByText(/The link started/)).toBeTruthy();
-    // Replaced, not pushed: Back goes where the person came from, not to the link.
-    expect(window.history.length).toBe(length);
-    cleanup();
-
-    // Opened again (Back in another tab, the history): the server names the run of a moment ago.
-    routes = {
-      ...routes,
-      'POST /operations/published/c1/run': () => ({
-        status: 409,
-        body: {
-          error: 'duplicate',
-          message:
-            'You started "Provision the load balancer" with the same values 4 s ago (run #3)',
-          run: { id: 'r1', number: 3, progress: '/operations/runs/r1' },
-        },
-      }),
-    };
-    window.history.replaceState(null, '', `/a/c1${QUERY}`);
-    render(<App />);
-    expect(await screen.findByText(/it did not start another run/)).toBeTruthy();
-    expect(window.location.pathname).toBe('/operations/runs/r1');
+    expect(await screen.findByText(/Check the values, then Run/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Run' })).toBeTruthy();
+    expect(runs()).toHaveLength(0);
+    expect(window.location.pathname).toBe('/a/c1');
   });
 
   it("AFS-207: an action that is off or not one's own says so, with the way back", async () => {
