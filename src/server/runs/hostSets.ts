@@ -529,6 +529,8 @@ export interface RelaunchBody {
   mode?: 'check' | 'real';
   /** null: not step by step; absent: as the run was asked. */
   step?: StepRequest | null;
+  /** AFS-436: the fingerprint of the plan the caller was shown (`relaunch/check`). */
+  expect?: string;
   /** The run's commit (default), or the newest of its branch. */
   commit?: 'same' | 'newest';
 }

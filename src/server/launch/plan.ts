@@ -8,6 +8,8 @@
 // a secret says only whether it is given or stored, so a short password is never hashed into a
 // value people see.
 import { createHash } from 'node:crypto';
+import type { Kysely } from 'kysely';
+import type { Schema } from '../db/schema';
 import type { LaunchForm, PreparedLaunch } from './prepare';
 
 export const PLAN_VERSION = 1;
@@ -37,6 +39,11 @@ export interface RunPlan {
   approvals: { title: string; approvers: string[] }[];
   /** Steps that change devices even in a check. */
   realInCheck: string[];
+  /**
+   * Run again: the run it runs again, and the hosts it is limited to, in order (none: all of
+   * them, as the launch's targets say).
+   */
+  again?: { run: string; hosts?: string[] };
 }
 
 /** The plan of a prepared launch. */
@@ -96,3 +103,65 @@ export function canonical(value: unknown): string {
 /** What a caller sends back as `expect`: `sha256:<hex>` of the plan's canonical JSON. */
 export const fingerprintOf = (plan: RunPlan): string =>
   `sha256:${createHash('sha256').update(canonical(plan)).digest('hex')}`;
+
+/** What a refused launch answers: its status and body. */
+export interface PlanRefusal {
+  status: 409 | 428;
+  body: { error: string; message: string; plan: unknown; expect: string };
+}
+
+/**
+ * Whether a launch may go with the plan it would run: refused when the caller expected another
+ * plan, or when it must say which plan and did not. `shown` is the plan as this caller may see
+ * it (a published operation's runner does not see its credentials); the fingerprint is always of
+ * the whole plan.
+ */
+export function planRefusal(opts: {
+  plan: RunPlan;
+  expect: string | undefined;
+  /** A real run by a program at /api/v2: it must send `expect`. */
+  required: boolean;
+  /** Where the caller gets a plan to expect, for the words of a 428. */
+  checkAt: string;
+  shown?: unknown;
+}): PlanRefusal | undefined {
+  const fingerprint = fingerprintOf(opts.plan);
+  const plan = opts.shown ?? opts.plan;
+  if (opts.expect && opts.expect !== fingerprint)
+    return {
+      status: 409,
+      body: {
+        error: 'plan_changed',
+        message:
+          'What this would run changed since it was shown (the commit, the inventory, the devices or an input): look at the plan again and send its expect',
+        plan,
+        expect: fingerprint,
+      },
+    };
+  if (!opts.expect && opts.required)
+    return {
+      status: 428,
+      body: {
+        error: 'plan_expected',
+        message: `A real run started by a program at /api/v2 says which plan it runs: send the expect of ${opts.checkAt} with the same body`,
+        plan,
+        expect: fingerprint,
+      },
+    };
+  return undefined;
+}
+
+/** A published operation's runner sees the plan without the credentials it runs with. */
+export function runnerPlan(plan: RunPlan): Omit<RunPlan, 'credentials'> {
+  const { credentials: _credentials, ...rest } = plan;
+  return rest;
+}
+
+/** Keeps the plan with the run it started (`run.plan_json`). */
+export async function keepPlan(db: Kysely<Schema>, run: string, plan: RunPlan): Promise<void> {
+  await db
+    .updateTable('run')
+    .set({ plan_json: JSON.stringify(plan) })
+    .where('id', '=', run)
+    .execute();
+}

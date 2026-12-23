@@ -258,6 +258,9 @@ export const ACTIONS: Record<string, Action> = {
 /** Routes that are POSTs but change nothing. */
 export const READS = new Set([
   'POST /api/v1/operations/:id/check',
+  // AFS-436: what a published run or a Run again would run; nothing runs.
+  'POST /api/v1/operations/published/:id/check',
+  'POST /api/v1/runs/:id/relaunch/check',
   'POST /api/v1/operations/:id/facts',
   'POST /api/v1/admin/oidc-providers/:id/test',
   'POST /api/v1/admin/ldap-directories/:id/test',

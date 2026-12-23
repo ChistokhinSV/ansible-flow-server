@@ -44,7 +44,7 @@ let config: string;
 
 function call(
   who: { cookie?: string; token?: string },
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PUT',
   url: string,
   body?: unknown,
 ) {
@@ -230,5 +230,107 @@ describe('the fingerprint', () => {
     expect(fingerprintOf({ ...plan, targets: ['sw-edge-01', 'fw-01'] })).not.toBe(
       fingerprintOf(plan),
     );
+  });
+});
+
+describe('the run plan of Run again and of a published operation (AFS-436)', () => {
+  const ended = async () => {
+    const run = await call({ cookie: lina }, 'POST', `${at()}/launch`, BODY);
+    expect(run.statusCode, run.body).toBe(201);
+    await database.db
+      .updateTable('run')
+      .set({ state: 'succeeded' })
+      .where('id', '=', run.json().id)
+      .execute();
+    return run.json().id as string;
+  };
+
+  it('Run again: its check names the run it runs again; it runs only the plan shown', async () => {
+    const old = await ended();
+    const check = await call({ cookie: lina }, 'POST', `/api/v1/runs/${old}/relaunch/check`, {});
+    expect(check.statusCode, check.body).toBe(200);
+    const { plan, expect: fingerprint } = check.json();
+    expect(plan).toMatchObject({ again: { run: old }, mode: 'check', targets: ['localhost'] });
+    expect(check.body).not.toContain(SECRET);
+    // Shown a check, sent as a real run: another plan, refused, nothing runs.
+    const other = await call({ cookie: lina }, 'POST', `/api/v1/runs/${old}/relaunch`, {
+      mode: 'real',
+      expect: fingerprint,
+    });
+    expect(other.statusCode).toBe(409);
+    expect(other.json()).toMatchObject({ error: 'plan_changed', plan: { mode: 'real' } });
+    const again = await call({ cookie: lina }, 'POST', `/api/v1/runs/${old}/relaunch`, {
+      expect: fingerprint,
+    });
+    expect(again.statusCode, again.body).toBe(201);
+    const row = await database.db
+      .selectFrom('run')
+      .select('plan_json')
+      .where('id', '=', again.json().id)
+      .executeTakeFirstOrThrow();
+    expect(JSON.parse(row.plan_json ?? 'null')).toEqual(plan);
+    // A real run again by a token at v2 says what it expects.
+    const bare = await call({ token: linaToken }, 'POST', `/api/v2/runs/${old}/relaunch`, {
+      mode: 'real',
+    });
+    expect(bare.statusCode, bare.body).toBe(428);
+  });
+
+  it('a published operation: its runner sees the plan without credentials, and runs only it', async () => {
+    const published = await call({ cookie: dana }, 'PUT', `${at()}/publication`, {
+      title: 'Say hello',
+      summary: 'Says hello to the lab.',
+      asked: [{ name: 'site', label: 'Site' }],
+      mode: 'check',
+    });
+    expect(published.statusCode, published.body).toBe(200);
+    await createUser(database.db, {
+      login: 'omar',
+      name: 'Omar Whitfield',
+      password: PASSWORD,
+      admin: false,
+    });
+    const omar = /afs_session=[^;]*/.exec(
+      [
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/api/v1/session',
+            payload: { login: 'omar', password: PASSWORD },
+          })
+        ).headers['set-cookie'],
+      ]
+        .flat()
+        .join(';'),
+    )?.[0] as string;
+    const granted = await call({ cookie: dana }, 'POST', `${at()}/publication/grants`, {
+      user: 'omar',
+    });
+    expect(granted.statusCode, granted.body).toBe(201);
+    const runAt = `/api/v1/operations/published/${config}`;
+    const check = await call({ cookie: omar }, 'POST', `${runAt}/check`, {
+      inputs: { site: 'berlin' },
+    });
+    expect(check.statusCode, check.body).toBe(200);
+    expect(check.json().plan).toMatchObject({ inputs: { site: 'berlin' }, mode: 'check' });
+    expect(check.json().plan.credentials).toBeUndefined();
+    const moved = await call({ cookie: omar }, 'POST', `${runAt}/run`, {
+      inputs: { site: 'paris' },
+      expect: check.json().expect,
+    });
+    expect(moved.statusCode).toBe(409);
+    expect(moved.json().error).toBe('plan_changed');
+    expect(moved.json().plan.credentials).toBeUndefined();
+    const run = await call({ cookie: omar }, 'POST', `${runAt}/run`, {
+      inputs: { site: 'berlin' },
+      expect: check.json().expect,
+    });
+    expect(run.statusCode, run.body).toBe(201);
+    const row = await database.db
+      .selectFrom('run')
+      .select('plan_json')
+      .where('id', '=', run.json().id)
+      .executeTakeFirstOrThrow();
+    expect(JSON.parse(row.plan_json ?? 'null')).toMatchObject({ inputs: { site: 'berlin' } });
   });
 });

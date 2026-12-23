@@ -2001,6 +2001,8 @@ export const ANSWERS = {
     {},
     "What a debug run's pauses showed (scopes, scopes opened and watches, masked), kept with the run",
   ),
+  // AFS-436: a plan (launch/plan.ts) and its fingerprint.
+  planCheck: obj({ plan: values, expect: str }, {}, 'What it would run; nothing runs'),
   launchCheck: obj(
     {
       launch: open(obj({ commit: str, flow: anything, mode, inputs: values, targets: strings })),

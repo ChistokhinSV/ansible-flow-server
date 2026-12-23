@@ -44,7 +44,7 @@ import {
 } from './configs';
 import type { FactsReply, InventoryAnswer, InventoryQuestion } from './facts';
 import { FactsCache } from './factsCache';
-import { fingerprintOf, planOf } from './plan';
+import { fingerprintOf, keepPlan, planOf, planRefusal } from './plan';
 
 /** Reads a launch's inventory; the image is this server's when the launch names none. */
 export type InventoryReader = (
@@ -1012,28 +1012,14 @@ export function registerLaunch(
       // AFS-436: run what the caller was shown, or nothing. A program's real run at v2 says what
       // it expects; a person's page and v1 may leave it out, and it is checked when given.
       const plan = planOf(prepared.launch, prepared.form);
-      const fingerprint = fingerprintOf(plan);
-      if (expect && expect !== fingerprint)
-        return reply.code(409).send({
-          error: 'plan_changed',
-          message:
-            'What this launch would run changed since it was shown (the commit, the inventory, the devices or an input): look at the plan again and launch with its expect',
-          plan,
-          expect: fingerprint,
-        });
-      if (
-        !expect &&
-        me.token &&
-        prepared.launch.mode === 'real' &&
-        versionOf(request.originalUrl) === 'v2'
-      )
-        return reply.code(428).send({
-          error: 'plan_expected',
-          message:
-            'A real run started by a program at /api/v2 says which plan it runs: send the expect of POST /api/v2/operations/<id>/check with the same body',
-          plan,
-          expect: fingerprint,
-        });
+      const refused = planRefusal({
+        plan,
+        expect,
+        required:
+          !!me.token && prepared.launch.mode === 'real' && versionOf(request.originalUrl) === 'v2',
+        checkAt: 'POST /api/v2/operations/<id>/check',
+      });
+      if (refused) return reply.code(refused.status).send(refused.body);
       // AFS-324: a step's key is its step; a pause point on no step of the flow that runs is
       // refused, naming it (the run would never pause there).
       let stepped = step;
@@ -1060,11 +1046,7 @@ export function registerLaunch(
         me,
         config.name,
       );
-      await deps.db
-        .updateTable('run')
-        .set({ plan_json: JSON.stringify(plan) })
-        .where('id', '=', run.id)
-        .execute();
+      await keepPlan(deps.db, run.id, plan);
       // AFS-232: a run launched by a run of the same project that holds its only place says why it
       // waits (the collection's `run` with wait: true fails at once with these words).
       const held = me.token?.run ? await queue.heldByLauncher(run, me.token.run) : undefined;

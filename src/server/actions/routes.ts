@@ -24,6 +24,7 @@ import type { RunView } from '@ansible-flow/core/protocol';
 import { inputText, parseInput } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
+import { versionOf } from '../api/versions';
 import { approveHolders, decidersOf, gatesOf } from '../approvals/gates';
 import { changedKeys } from '../audit/changes';
 import { administrator, inSession, signedIn } from '../auth/guards';
@@ -31,6 +32,7 @@ import { FailureLimiter } from '../auth/limiter';
 import { preferencesOf } from '../auth/preferences';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
+import { fingerprintOf, keepPlan, planOf, planRefusal, runnerPlan } from '../launch/plan';
 import {
   type LaunchForm,
   type PrepareDeps,
@@ -660,6 +662,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       link?: boolean;
       again?: boolean;
       devices?: string[];
+      expect?: string;
     };
 
     /** JSON with its keys sorted: two inputs that say the same compare the same. */
@@ -712,103 +715,150 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         }
       });
     };
-    app.post<WithId & { Body: RunBody }>(
-      '/api/v1/operations/published/:id/run',
-      {
-        schema: {
-          ...ID,
-          body: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              inputs: {
-                type: 'object',
-                maxProperties: 50,
-                additionalProperties: { type: 'string', maxLength: 10_000 },
-              },
-              // AFS-176: where the result goes back (a link's _reply), and that it came by a link.
-              reply: text(200, 1),
-              link: { type: 'boolean' },
-              // AFS-207: run again although the same values ran a moment ago.
-              again: { type: 'boolean' },
-              // AFS-422: the devices the person confirmed (a flow that wraps a playbook).
-              devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
+    /**
+     * Everything a run of a published operation settles before it starts (who, the values asked,
+     * the hosts, the launch's checks): the run and its check share it. Undefined when it has
+     * answered already (a refusal).
+     */
+    const settleRun = async (
+      request: FastifyRequest<WithId & { Body: RunBody }>,
+      reply: FastifyReply,
+    ) => {
+      // AFS-176: no session and no person's token: a signed link's, in the header only.
+      const signed = request.user ? undefined : actionBearer(request);
+      if (signed && !(await signedLink(request, reply, request.params.id, signed)))
+        return undefined;
+      const got = await runnable(request, reply, request.params.id);
+      if (!got) return undefined;
+      const { user, action, config } = got;
+      const settled = { ...config, mode: action.mode };
+      const at = await prepareLaunch(deps, settled, {}, false);
+      if (!at.form)
+        return void reply.code(422).send({
+          error: 'not_ready',
+          message: `It cannot run now: ${at.ok ? '' : (at.problems[0]?.message ?? 'the flow cannot be read')}`,
+        });
+      const fields = actionFields(action, at.form.fields);
+      const filled = fillAction(fields, request.body?.inputs ?? {});
+      if ('error' in filled)
+        return void reply
+          .code(400)
+          .send({ error: 'invalid', message: filled.error, field: filled.field });
+      const label = (name: string) => fields.find((f) => f.name === name)?.label ?? name;
+      if (filled.missing.length)
+        return void reply.code(422).send({
+          error: 'not_ready',
+          message: `${label(filled.missing[0] as string)} is needed`,
+          problems: filled.missing.map((name) => ({
+            field: name,
+            message: `${label(name)} is needed`,
+          })),
+        });
+      // AFS-176: a host list narrowed to a group takes only that group's hosts. AFS-207: and
+      // only names of the inventory, as many hosts as the action takes.
+      if (fields.some((f) => f.type === 'host_list')) {
+        const inventory = await inventoryOf(config, at.form);
+        if (!inventory && fields.some((f) => f.group || f.max))
+          return void reply.code(422).send({
+            error: 'not_ready',
+            message: 'The inventory cannot be read now: try again in a moment',
+          });
+        const wrong = problemsOf(fields, filled.texts, inventory).filter((p) =>
+          fields.some((f) => f.name === p.field && f.type === 'host_list'),
+        );
+        if (wrong[0])
+          return void reply.code(400).send({ error: 'invalid', ...wrong[0], problems: wrong });
+      }
+      const system = action.reply?.system;
+      const replyTo = request.body?.reply?.trim();
+      if (replyTo && system && !replyObject(system, replyTo))
+        return void reply.code(400).send({
+          error: 'invalid',
+          field: 'reply',
+          message: `reply is a ${SYSTEM_NAME[system]} ${system === 'netbox' ? 'object (dcim.device:1)' : 'event (event:2048)'}`,
+        });
+      // AFS-422: a signed link has nobody to confirm the devices: a partial pick is refused.
+      const devices = signed ? undefined : request.body?.devices;
+      const prepared = await prepareLaunch(deps, settled, {
+        mode: action.mode,
+        inputs: filled.texts,
+        ...(devices ? { devices } : {}),
+      });
+      if (!prepared.ok)
+        return void reply.code(refusedStatus(prepared)).send({
+          error: refusedError(prepared),
+          message: prepared.problems[0]?.message ?? 'It cannot run now',
+          problems: prepared.problems.map((p) => ({
+            ...p,
+            // A problem with a value the action asks, in its words.
+            ...(p.field && fields.some((f) => f.name === p.field)
+              ? { message: p.message.replace(p.field, label(p.field)) }
+              : {}),
+          })),
+        });
+      return { user, action, config, prepared, signed, replyTo, system };
+    };
+    const runSchema = {
+      schema: {
+        ...ID,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            inputs: {
+              type: 'object',
+              maxProperties: 50,
+              additionalProperties: { type: 'string', maxLength: 10_000 },
             },
+            // AFS-176: where the result goes back (a link's _reply), and that it came by a link.
+            reply: text(200, 1),
+            link: { type: 'boolean' },
+            // AFS-207: run again although the same values ran a moment ago.
+            again: { type: 'boolean' },
+            // AFS-422: the devices the person confirmed (a flow that wraps a playbook).
+            devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
+            // AFS-436: the fingerprint of the plan the runner was shown (`check`).
+            expect: { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' },
           },
         },
       },
+    };
+
+    /**
+     * AFS-436: what a run with these values would run, as its runner may see it, and the
+     * fingerprint to send with the run. Nothing runs.
+     */
+    app.post<WithId & { Body: RunBody }>(
+      '/api/v1/operations/published/:id/check',
+      runSchema,
       async (request, reply) => {
-        // AFS-176: no session and no person's token: a signed link's, in the header only.
-        const signed = request.user ? undefined : actionBearer(request);
-        if (signed && !(await signedLink(request, reply, request.params.id, signed))) return reply;
-        const got = await runnable(request, reply, request.params.id);
+        const got = await settleRun(request, reply);
         if (!got) return reply;
-        const { user, action, config } = got;
-        const settled = { ...config, mode: action.mode };
-        const at = await prepareLaunch(deps, settled, {}, false);
-        if (!at.form)
-          return reply.code(422).send({
-            error: 'not_ready',
-            message: `It cannot run now: ${at.ok ? '' : (at.problems[0]?.message ?? 'the flow cannot be read')}`,
-          });
-        const fields = actionFields(action, at.form.fields);
-        const filled = fillAction(fields, request.body?.inputs ?? {});
-        if ('error' in filled)
-          return reply
-            .code(400)
-            .send({ error: 'invalid', message: filled.error, field: filled.field });
-        const label = (name: string) => fields.find((f) => f.name === name)?.label ?? name;
-        if (filled.missing.length)
-          return reply.code(422).send({
-            error: 'not_ready',
-            message: `${label(filled.missing[0] as string)} is needed`,
-            problems: filled.missing.map((name) => ({
-              field: name,
-              message: `${label(name)} is needed`,
-            })),
-          });
-        // AFS-176: a host list narrowed to a group takes only that group's hosts. AFS-207: and
-        // only names of the inventory, as many hosts as the action takes.
-        if (fields.some((f) => f.type === 'host_list')) {
-          const inventory = await inventoryOf(config, at.form);
-          if (!inventory && fields.some((f) => f.group || f.max))
-            return reply.code(422).send({
-              error: 'not_ready',
-              message: 'The inventory cannot be read now: try again in a moment',
-            });
-          const wrong = problemsOf(fields, filled.texts, inventory).filter((p) =>
-            fields.some((f) => f.name === p.field && f.type === 'host_list'),
-          );
-          if (wrong[0])
-            return reply.code(400).send({ error: 'invalid', ...wrong[0], problems: wrong });
-        }
-        const system = action.reply?.system;
-        const replyTo = request.body?.reply?.trim();
-        if (replyTo && system && !replyObject(system, replyTo))
-          return reply.code(400).send({
-            error: 'invalid',
-            field: 'reply',
-            message: `reply is a ${SYSTEM_NAME[system]} ${system === 'netbox' ? 'object (dcim.device:1)' : 'event (event:2048)'}`,
-          });
-        // AFS-422: a signed link has nobody to confirm the devices: a partial pick is refused.
-        const devices = signed ? undefined : request.body?.devices;
-        const prepared = await prepareLaunch(deps, settled, {
-          mode: action.mode,
-          inputs: filled.texts,
-          ...(devices ? { devices } : {}),
+        const plan = planOf(got.prepared.launch, got.prepared.form);
+        return { plan: runnerPlan(plan), expect: fingerprintOf(plan) };
+      },
+    );
+    app.post<WithId & { Body: RunBody }>(
+      '/api/v1/operations/published/:id/run',
+      runSchema,
+      async (request, reply) => {
+        const got = await settleRun(request, reply);
+        if (!got) return reply;
+        const { user, action, config, prepared, signed, replyTo, system } = got;
+        // AFS-436: run only what the runner was shown. A person's token at /api/v2 says what it
+        // expects for a real run; a signed link runs what its publication allows.
+        const plan = planOf(prepared.launch, prepared.form);
+        const refused = planRefusal({
+          plan,
+          expect: request.body?.expect,
+          required:
+            !!request.user?.token &&
+            prepared.launch.mode === 'real' &&
+            versionOf(request.originalUrl) === 'v2',
+          checkAt: 'POST /api/v2/operations/published/<id>/check',
+          shown: runnerPlan(plan),
         });
-        if (!prepared.ok)
-          return reply.code(refusedStatus(prepared)).send({
-            error: refusedError(prepared),
-            message: prepared.problems[0]?.message ?? 'It cannot run now',
-            problems: prepared.problems.map((p) => ({
-              ...p,
-              // A problem with a value the action asks, in its words.
-              ...(p.field && fields.some((f) => f.name === p.field)
-                ? { message: p.message.replace(p.field, label(p.field)) }
-                : {}),
-            })),
-          });
+        if (refused) return reply.code(refused.status).send(refused.body);
         const shown = withoutSecrets(prepared.launch, prepared.form.fields).inputs;
         // AFS-207: a system with a signed link keeps its own count of what it started.
         const twin =
@@ -832,6 +882,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           user,
           config.name,
         );
+        await keepPlan(db, run.id, plan);
         if (replyTo && system)
           await noteReply(db, { run: run.id, config: config.id, system, object: replyTo });
         request.auditDetail = {

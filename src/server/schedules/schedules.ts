@@ -17,6 +17,7 @@ import { getUser } from '../auth/users';
 import type { ScheduleTable, Schema } from '../db/schema';
 import type { FlowError } from '../flowErrors';
 import { type LaunchConfig, LaunchConfigs } from '../launch/configs';
+import { keepPlan, planOf } from '../launch/plan';
 import {
   type LaunchRequest,
   type PrepareDeps,
@@ -762,6 +763,8 @@ export class Schedules {
       config.name,
       now,
     );
+    // AFS-436: a scheduled run keeps the plan it ran with, as a launched one does.
+    await keepPlan(this.db, run.id, planOf(prepared.launch, prepared.form));
     this.deps.log.info(
       {
         schedule: row.name,
