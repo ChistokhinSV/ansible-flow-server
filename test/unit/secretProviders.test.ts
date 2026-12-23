@@ -598,7 +598,7 @@ describe('secret providers over the API', () => {
       });
       const reply = await app.inject({
         method: 'POST',
-        url: '/api/v1/session',
+        url: '/api/v2/session',
         payload: { login, password: 'pw-fictional-123' },
       });
       return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -629,7 +629,7 @@ describe('secret providers over the API', () => {
     });
 
   it('administrators keep the list; the key never comes back; tests and Test read say no value', async () => {
-    const made = await call('POST', '/api/v1/admin/secret-providers', admin, {
+    const made = await call('POST', '/api/v2/admin/secret-providers', admin, {
       key: 'conjur-lab',
       name: 'Conjur lab',
       kind: 'conjur',
@@ -639,17 +639,17 @@ describe('secret providers over the API', () => {
     });
     expect(made.json()).toMatchObject({ key: 'conjur-lab', has: ['apiKey'] });
     const id = made.json().id;
-    expect((await call('GET', '/api/v1/admin/secret-providers', member)).statusCode).toBe(403);
-    const test = await call('POST', `/api/v1/admin/secret-providers/${id}/test`, admin, {});
+    expect((await call('GET', '/api/v2/admin/secret-providers', member)).statusCode).toBe(403);
+    const test = await call('POST', `/api/v2/admin/secret-providers/${id}/test`, admin, {});
     expect(test.json()).toEqual({ ok: true, message: 'Signed in as host/afs' });
-    const read = await call('POST', `/api/v1/admin/secret-providers/${id}/test`, admin, {
+    const read = await call('POST', `/api/v2/admin/secret-providers/${id}/test`, admin, {
       ref: { variable: 'network/switches' },
     });
     expect(read.json().ok).toBe(true);
-    expect((await call('GET', '/api/v1/workspaces/net/secret-providers', admin)).json()).toEqual([
+    expect((await call('GET', '/api/v2/workspaces/net/secret-providers', admin)).json()).toEqual([
       { key: 'conjur-lab', name: 'Conjur lab', kind: 'conjur' },
     ]);
-    const tried = await call('POST', '/api/v1/workspaces/net/secret-refs/test', admin, {
+    const tried = await call('POST', '/api/v2/workspaces/net/secret-refs/test', admin, {
       ref: { provider: 'conjur-lab', variable: 'secret/elsewhere' },
     });
     expect(tried.json()).toEqual({
@@ -659,7 +659,7 @@ describe('secret providers over the API', () => {
     });
     expect(
       (
-        await call('POST', '/api/v1/workspaces/net/secret-refs/test', admin, {
+        await call('POST', '/api/v2/workspaces/net/secret-refs/test', admin, {
           ref: { provider: 'conjur-lab', variable: 'network/switches' },
         })
       ).json(),
@@ -667,7 +667,7 @@ describe('secret providers over the API', () => {
       ok: true,
       message: 'Read from CyberArk Conjur "Conjur lab" (the value is not shown)',
     });
-    const cred = await call('POST', '/api/v1/workspaces/net/credentials', admin, {
+    const cred = await call('POST', '/api/v2/workspaces/net/credentials', admin, {
       name: 'Switches',
       kind: 'login',
       fields: { username: 'netops' },
@@ -676,9 +676,9 @@ describe('secret providers over the API', () => {
     });
     expect(cred.statusCode).toBe(201);
     // The workspace's administrator sees the path; a member sees which provider only.
-    const asNetAdmin = (await call('GET', '/api/v1/workspaces/net/credentials', netAdmin)).json();
+    const asNetAdmin = (await call('GET', '/api/v2/workspaces/net/credentials', netAdmin)).json();
     expect(asNetAdmin[0].refs.password.path).toEqual({ variable: 'network/switches' });
-    const asMember = (await call('GET', '/api/v1/workspaces/net/credentials', member)).json();
+    const asMember = (await call('GET', '/api/v2/workspaces/net/credentials', member)).json();
     expect(asMember[0].refs.password).toEqual({
       provider: 'conjur-lab',
       providerName: 'Conjur lab',
@@ -687,7 +687,7 @@ describe('secret providers over the API', () => {
     // A credential's use outside a run (as git would) reads through a resolver of its own.
     const revealed = await reveal(database.db, key, cred.json().id);
     expect(revealed?.secret.password).toBe(VALUE);
-    expect((await call('DELETE', `/api/v1/admin/secret-providers/${id}`, admin)).statusCode).toBe(
+    expect((await call('DELETE', `/api/v2/admin/secret-providers/${id}`, admin)).statusCode).toBe(
       409,
     );
     const all = lines.join('\n');
@@ -700,7 +700,7 @@ describe('secret providers over the API', () => {
   });
 
   it('a change is audited with what differs; a refused add names it; a token sign-in drops AppRole', async () => {
-    const made = await call('POST', '/api/v1/admin/secret-providers', admin, {
+    const made = await call('POST', '/api/v2/admin/secret-providers', admin, {
       key: 'vault-switch',
       name: 'Vault switch',
       kind: 'vault',
@@ -710,7 +710,7 @@ describe('secret providers over the API', () => {
     });
     const p = made.json();
     // The form sends every part back; only the address is new.
-    const changed = await call('PATCH', `/api/v1/admin/secret-providers/${p.id}`, admin, {
+    const changed = await call('PATCH', `/api/v2/admin/secret-providers/${p.id}`, admin, {
       key: p.key,
       name: p.name,
       settings: { ...p.settings, address: 'https://vault2.example.net:8200' },
@@ -722,7 +722,7 @@ describe('secret providers over the API', () => {
       changed: ['settings'],
     });
     // Switched to a token: the token is asked, the AppRole parts and mount are not kept.
-    const token = await call('PATCH', `/api/v1/admin/secret-providers/${p.id}`, admin, {
+    const token = await call('PATCH', `/api/v2/admin/secret-providers/${p.id}`, admin, {
       settings: { address: 'https://vault2.example.net:8200', auth: 'token', authMount: 'ar' },
       secret: { token: 'hvs.fictional-token' },
     });
@@ -730,7 +730,7 @@ describe('secret providers over the API', () => {
     expect(token.json()).toMatchObject({ has: ['token'], settings: { auth: 'token' } });
     expect(token.json().settings.authMount).toBeUndefined();
     // A refused add is named by what it was adding.
-    const refused = await call('POST', '/api/v1/admin/secret-providers', admin, {
+    const refused = await call('POST', '/api/v2/admin/secret-providers', admin, {
       key: 'vault-switch',
       name: 'Vault again',
       kind: 'vault',
@@ -740,11 +740,11 @@ describe('secret providers over the API', () => {
     expect(refused.statusCode).toBe(409);
     const adds = await listAudit(database.db, { action: 'secret-provider.create' } as never);
     expect(adds.entries.find((e) => e.result === 'refused')?.object.name).toBe('Vault again');
-    await call('DELETE', `/api/v1/admin/secret-providers/${p.id}`, admin);
+    await call('DELETE', `/api/v2/admin/secret-providers/${p.id}`, admin);
   });
 
   it('a failed test and a failed Test read are audited as failed, with why', async () => {
-    const made = await call('POST', '/api/v1/admin/secret-providers', admin, {
+    const made = await call('POST', '/api/v2/admin/secret-providers', admin, {
       key: 'conjur-gone',
       name: 'Conjur gone',
       kind: 'conjur',
@@ -754,7 +754,7 @@ describe('secret providers over the API', () => {
       workspaces: [net],
     });
     const id = made.json().id;
-    const test = await call('POST', `/api/v1/admin/secret-providers/${id}/test`, admin, {});
+    const test = await call('POST', `/api/v2/admin/secret-providers/${id}/test`, admin, {});
     expect(test.statusCode).toBe(200);
     expect(test.json().ok).toBe(false);
     const tests = await listAudit(database.db, { action: 'secret-provider.test' } as never);
@@ -765,6 +765,6 @@ describe('secret providers over the API', () => {
     const results = reads.entries.map((e) => [e.result, e.detail?.read, e.detail?.outcome]);
     expect(results).toContainEqual(['failed', false, 'not_found']);
     expect(results).toContainEqual(['ok', true, undefined]);
-    await call('DELETE', `/api/v1/admin/secret-providers/${id}`, admin);
+    await call('DELETE', `/api/v2/admin/secret-providers/${id}`, admin);
   });
 });

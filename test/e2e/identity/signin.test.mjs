@@ -103,7 +103,7 @@ async function oidcSignIn(login) {
 }
 
 async function ldapSignIn(login) {
-  const r = await fetch(`${BASE}/api/v1/session`, {
+  const r = await fetch(`${BASE}/api/v2/session`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ login, password: people[login] }),
@@ -116,43 +116,43 @@ async function ldapSignIn(login) {
 }
 
 async function me(cookie) {
-  const r = await fetch(`${BASE}/api/v1/session`, { headers: { cookie } });
+  const r = await fetch(`${BASE}/api/v2/session`, { headers: { cookie } });
   assert.equal(r.status, 200);
   return r.json();
 }
 
 const made = { groups: {}, provider: undefined, directory: undefined, users: new Set() };
 const userId = async (login) => {
-  const u = items(await api('GET', '/api/v1/users')).find((x) => x.login === login);
+  const u = items(await api('GET', '/api/v2/users')).find((x) => x.login === login);
   if (u) made.users.add(u.id);
   return u?.id;
 };
 
 before(async () => {
   // A run that stopped half way leaves these: start clean.
-  for (const p of items(await api('GET', '/api/v1/admin/oidc-providers')))
-    if (p.key === KEY) await api('DELETE', `/api/v1/admin/oidc-providers/${p.id}`);
-  for (const d of items(await api('GET', '/api/v1/admin/ldap-directories')))
-    if (d.key === 'e2e-openldap') await api('DELETE', `/api/v1/admin/ldap-directories/${d.id}`);
-  for (const g of items(await api('GET', '/api/v1/groups')))
-    if (g.name.startsWith('e2e-')) await api('DELETE', `/api/v1/groups/${g.id}`);
-  for (const u of items(await api('GET', '/api/v1/users')))
-    if (u.login in people) await api('DELETE', `/api/v1/users/${u.id}`);
+  for (const p of items(await api('GET', '/api/v2/admin/oidc-providers')))
+    if (p.key === KEY) await api('DELETE', `/api/v2/admin/oidc-providers/${p.id}`);
+  for (const d of items(await api('GET', '/api/v2/admin/ldap-directories')))
+    if (d.key === 'e2e-openldap') await api('DELETE', `/api/v2/admin/ldap-directories/${d.id}`);
+  for (const g of items(await api('GET', '/api/v2/groups')))
+    if (g.name.startsWith('e2e-')) await api('DELETE', `/api/v2/groups/${g.id}`);
+  for (const u of items(await api('GET', '/api/v2/users')))
+    if (u.login in people) await api('DELETE', `/api/v2/users/${u.id}`);
   for (const name of ['e2e-net-ops', 'e2e-change-board', 'e2e-by-hand'])
-    made.groups[name] = (await api('POST', '/api/v1/groups', { name })).id;
+    made.groups[name] = (await api('POST', '/api/v2/groups', { name })).id;
 });
 
 after(async () => {
   const quiet = (p) => p.catch(() => undefined);
-  if (made.provider) await quiet(api('DELETE', `/api/v1/admin/oidc-providers/${made.provider}`));
+  if (made.provider) await quiet(api('DELETE', `/api/v2/admin/oidc-providers/${made.provider}`));
   if (made.directory)
-    await quiet(api('DELETE', `/api/v1/admin/ldap-directories/${made.directory}`));
-  for (const id of made.users) await quiet(api('DELETE', `/api/v1/users/${id}`));
-  for (const id of Object.values(made.groups)) await quiet(api('DELETE', `/api/v1/groups/${id}`));
+    await quiet(api('DELETE', `/api/v2/admin/ldap-directories/${made.directory}`));
+  for (const id of made.users) await quiet(api('DELETE', `/api/v2/users/${id}`));
+  for (const id of Object.values(made.groups)) await quiet(api('DELETE', `/api/v2/groups/${id}`));
 });
 
 test('OIDC: the provider test finds Keycloak, with PKCE', async () => {
-  const p = await api('POST', '/api/v1/admin/oidc-providers', {
+  const p = await api('POST', '/api/v2/admin/oidc-providers', {
     key: KEY,
     name: 'Lab Keycloak',
     issuer: `https://${HOST}:18843/realms/afs-lab`,
@@ -167,7 +167,7 @@ test('OIDC: the provider test finds Keycloak, with PKCE', async () => {
     ],
   });
   made.provider = p.id;
-  const t = await api('POST', `/api/v1/admin/oidc-providers/${p.id}/test`);
+  const t = await api('POST', `/api/v2/admin/oidc-providers/${p.id}/test`);
   assert.equal(t.ok, true, t.message);
   assert.equal(t.pkce, true);
   const methods = await (await fetch(`${BASE}/api/v1/auth/methods`)).json();
@@ -190,12 +190,12 @@ test('OIDC: sign-in gives the mapped groups and administrator', async () => {
 test('OIDC: a group added by hand stays; what the provider stops saying is taken back', async () => {
   const sam = await userId('sam.reyes');
   const lee = await userId('lee.okafor');
-  await api('PUT', `/api/v1/groups/${made.groups['e2e-by-hand']}/members`, { users: [sam] });
+  await api('PUT', `/api/v2/groups/${made.groups['e2e-by-hand']}/members`, { users: [sam] });
   // AFS-283: saving a mapped group's members by hand keeps them the provider's, so the provider
   // can still take them back below.
-  await api('PUT', `/api/v1/groups/${made.groups['e2e-net-ops']}/members`, { users: [sam, lee] });
-  const p = await api('GET', `/api/v1/admin/oidc-providers/${made.provider}`);
-  await api('PATCH', `/api/v1/admin/oidc-providers/${made.provider}`, {
+  await api('PUT', `/api/v2/groups/${made.groups['e2e-net-ops']}/members`, { users: [sam, lee] });
+  const p = await api('GET', `/api/v2/admin/oidc-providers/${made.provider}`);
+  await api('PATCH', `/api/v2/admin/oidc-providers/${made.provider}`, {
     mappings: p.mappings.filter((m) => m.value !== 'net-ops'),
   });
   const again = await me(await oidcSignIn('sam.reyes'));
@@ -203,7 +203,7 @@ test('OIDC: a group added by hand stays; what the provider stops saying is taken
 });
 
 test('LDAP: ldaps:// and StartTLS directories test ok', async () => {
-  const d = await api('POST', '/api/v1/admin/ldap-directories', {
+  const d = await api('POST', '/api/v2/admin/ldap-directories', {
     key: 'e2e-openldap',
     name: 'Lab OpenLDAP',
     url: `ldaps://${HOST}:10636`,
@@ -227,15 +227,15 @@ test('LDAP: ldaps:// and StartTLS directories test ok', async () => {
     ],
   });
   made.directory = d.id;
-  const t = await api('POST', `/api/v1/admin/ldap-directories/${d.id}/test`, {
+  const t = await api('POST', `/api/v2/admin/ldap-directories/${d.id}/test`, {
     login: 'nora.lind',
   });
   assert.equal(t.ok, true, t.message);
-  await api('PATCH', `/api/v1/admin/ldap-directories/${d.id}`, {
+  await api('PATCH', `/api/v2/admin/ldap-directories/${d.id}`, {
     url: `ldap://${HOST}:10389`,
     startTls: true,
   });
-  const s = await api('POST', `/api/v1/admin/ldap-directories/${d.id}/test`, {
+  const s = await api('POST', `/api/v2/admin/ldap-directories/${d.id}/test`, {
     login: 'nora.lind',
   });
   assert.equal(s.ok, true, s.message);
@@ -248,7 +248,7 @@ test('LDAP: sign-in gives the mapped groups, mapped by DN', async () => {
   assert.deepEqual(nora.groups, ['e2e-change-board']);
   assert.equal(nora.admin, false);
   await userId('nora.lind');
-  const wrong = await fetch(`${BASE}/api/v1/session`, {
+  const wrong = await fetch(`${BASE}/api/v2/session`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ login: 'nora.lind', password: `${people['nora.lind']}x` }),

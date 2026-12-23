@@ -288,7 +288,7 @@ const api = async (method: string, url: string, login = 'dana', body?: unknown) 
   });
   return { status: r.statusCode, json: r.json() as Run & Record<string, unknown> };
 };
-const runOf = async (id: string) => (await api('GET', `/api/v1/runs/${id}`)).json;
+const runOf = async (id: string) => (await api('GET', `/api/v2/runs/${id}`)).json;
 const outputOf = (id: string) => {
   const file = join(root, 'server', 'output', `${id}.log`);
   return existsSync(file) ? readFileSync(file, 'utf8') : '';
@@ -352,7 +352,7 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
     expect(
       (out.lostReport?.hosts ?? []).filter((h) => h.place === 'in').map((h) => h.host),
     ).toEqual(['sw-edge-01', 'sw-edge-02']);
-    const listed = await api('GET', '/api/v1/runs?state=out-of-contact');
+    const listed = await api('GET', '/api/v2/runs?state=out-of-contact');
     expect((listed.json as unknown as Run[]).map((r) => r.id)).toEqual([run.id]);
 
     // Past its contact limit: lost, with how far each host got.
@@ -373,7 +373,7 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
     });
 
     // Run again on another worker: the hosts not finished, never on dc-east-2.
-    const made = await api('POST', `/api/v1/runs/${run.id}/relaunch`, 'omar', {
+    const made = await api('POST', `/api/v2/runs/${run.id}/relaunch`, 'omar', {
       hosts: 'not-finished',
       avoidWorker: true,
     });
@@ -435,7 +435,7 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
     expect(
       (await listAudit(database.db, { action: 'run.changed-twice' })).entries[0],
     ).toMatchObject({ detail: { hosts: ['sw-edge-01'] } });
-    const inbox = (await api('GET', '/api/v1/inbox?read=1')).json as unknown as {
+    const inbox = (await api('GET', '/api/v2/inbox?read=1')).json as unknown as {
       items: { kind: string; id: string; failure?: { partWay?: string[]; later?: true } }[];
     };
     expect(
@@ -451,7 +451,7 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
     });
     // Read, it leaves.
     expect(
-      (await api('POST', '/api/v1/inbox/read', 'dana', { items: [{ kind: 'twice', id: run.id }] }))
+      (await api('POST', '/api/v2/inbox/read', 'dana', { items: [{ kind: 'twice', id: run.id }] }))
         .json,
     ).toMatchObject({ read: 1 });
 
@@ -482,7 +482,7 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
     // The steps' titles come with the events file the worker sends every few seconds.
     await until(async () => (await eventsOf(queue, run.id)).includes('Read a few facts'));
     // In contact: nothing to give up on.
-    expect((await api('POST', `/api/v1/runs/${run.id}/give-up`, 'omar')).status).toBe(409);
+    expect((await api('POST', `/api/v2/runs/${run.id}/give-up`, 'omar')).status).toBe(409);
     await relay.cut();
     await queue.expire(new Date(Date.now() + 5 * 60_000));
     expect((await queue.get(run.id))?.contact).toBeDefined();
@@ -494,15 +494,15 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
       .where('id', '=', run.id)
       .execute();
     // Reading the flow is not enough.
-    expect((await api('POST', `/api/v1/runs/${run.id}/give-up`, 'rita')).status).toBe(403);
-    const given = await api('POST', `/api/v1/runs/${run.id}/give-up`, 'omar');
+    expect((await api('POST', `/api/v2/runs/${run.id}/give-up`, 'rita')).status).toBe(403);
+    const given = await api('POST', `/api/v2/runs/${run.id}/give-up`, 'omar');
     expect(given.status).toBe(200);
     expect(given.json.state).toBe('lost');
     expect(given.json.lost).toMatchObject({ reason: 'given-up', by: 'Omar Haddad' });
     expect(given.json.error).toContain('Omar Haddad gave up on it');
     expect(given.json.lost?.paused).toEqual({ step: 'Read a few facts' });
     expect(given.json.pausedBefore).toBeUndefined();
-    expect((await api('POST', `/api/v1/runs/${run.id}/give-up`, 'omar')).status).toBe(409);
+    expect((await api('POST', `/api/v2/runs/${run.id}/give-up`, 'omar')).status).toBe(409);
     const audited = (await listAudit(database.db, { action: 'run.give-up' })).entries;
     expect(audited.find((e) => e.result === 'ok')).toMatchObject({
       object: { id: run.id },
@@ -551,7 +551,7 @@ describe('a late report of a run stopped short (AFS-362)', () => {
     await until(async () => (await eventsOf(queue, run.id)).includes('Read a few facts'));
     await relay.cut();
     await queue.expire(new Date(Date.now() + 5 * 60_000));
-    expect((await api('POST', `/api/v1/runs/${run.id}/give-up`, 'omar')).status).toBe(200);
+    expect((await api('POST', `/api/v2/runs/${run.id}/give-up`, 'omar')).status).toBe(200);
     await relay.open();
     await until(async () => !!(await runOf(run.id)).lateReport?.endedAt);
     const late = (await runOf(run.id)).lateReport as { hosts?: HostPlace[] };

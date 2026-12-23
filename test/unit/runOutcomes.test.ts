@@ -241,7 +241,7 @@ describe('one line per host (AFS-213)', () => {
 
   it('says each host in plain words and counts each once by where it ended (AFS-407)', async () => {
     const run = await ended(VIEW);
-    const r = await get(`/api/v1/runs/${run.id}/hosts`);
+    const r = await get(`/api/v2/runs/${run.id}/hosts`);
     expect(r.status).toBe(200);
     const body = (await r.json()) as {
       hosts: {
@@ -292,12 +292,12 @@ describe('one line per host (AFS-213)', () => {
     expect(by.get('sw-edge-05')?.rolledBack).toBeUndefined();
 
     // The run page's header says the same counts, adding up to the total.
-    const offer = (await (await get(`/api/v1/runs/${run.id}/relaunch`)).json()) as {
+    const offer = (await (await get(`/api/v2/runs/${run.id}/relaunch`)).json()) as {
       line: string;
     };
     expect(offer.line).toBe('5 hosts: 2 upgraded · 1 Stopped · 1 rolled back · 1 unreachable');
     // They are kept with the run, for the lists and notifications.
-    const kept = (await (await get(`/api/v1/runs/${run.id}`)).json()) as {
+    const kept = (await (await get(`/api/v2/runs/${run.id}`)).json()) as {
       counts?: { label: string; count: number }[];
     };
     expect(kept.counts?.map((c) => `${c.count} ${c.label}`)).toEqual([
@@ -361,7 +361,7 @@ describe('one line per host (AFS-213)', () => {
           problems: {},
         },
       });
-      const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+      const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
         hosts: { name: string; outcome: string }[];
         counts: { count: number }[];
         total: number;
@@ -370,13 +370,13 @@ describe('one line per host (AFS-213)', () => {
       expect(body.hosts.map((h) => h.name).sort()).toEqual(devices);
       expect(body.hosts.find((h) => h.name === devices.at(-1))?.outcome).toBe('not reached');
       expect(body.counts.reduce((sum, c) => sum + c.count, 0)).toBe(n);
-      const rows = (await (await get(`/api/v1/runs/${run.id}/hosts.csv`)).text())
+      const rows = (await (await get(`/api/v2/runs/${run.id}/hosts.csv`)).text())
         .trim()
         .split('\n')
         .slice(1);
       expect(rows).toHaveLength(n);
       expect(rows.some((r) => r.startsWith('localhost'))).toBe(false);
-      const page = (await (await get(`/api/v1/runs/${run.id}`)).json()) as {
+      const page = (await (await get(`/api/v2/runs/${run.id}`)).json()) as {
         hostLimit: { count: number };
         counts: { count: number }[];
       };
@@ -397,7 +397,7 @@ describe('one line per host (AFS-213)', () => {
         },
       },
     });
-    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
       ends: { key: string; title: string; label: string; count: number; failed?: boolean }[];
       outputs: Record<string, Record<string, unknown>>;
     };
@@ -409,7 +409,7 @@ describe('one line per host (AFS-213)', () => {
     ]);
     expect(JSON.stringify(body.outputs)).not.toContain('S3CR3T-VALUE');
 
-    const csv = await get(`/api/v1/runs/${run.id}/hosts.csv`);
+    const csv = await get(`/api/v2/runs/${run.id}/hosts.csv`);
     expect(csv.status).toBe(200);
     expect(csv.headers.get('content-type')).toMatch(/^text\/csv/);
     const text = await csv.text();
@@ -446,7 +446,7 @@ describe('one line per host (AFS-213)', () => {
         },
       },
     });
-    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
       hosts: { name: string; reason?: { kind: string; text: string } }[];
     };
     const by = new Map(body.hosts.map((h) => [h.name, h.reason]));
@@ -460,7 +460,7 @@ describe('one line per host (AFS-213)', () => {
     });
     expect(by.get('sw-edge-04')?.text).toMatch(/^VLAN 120 is used by port-channel 4/);
     expect(by.get('sw-edge-01')).toBeUndefined();
-    const csv = await (await get(`/api/v1/runs/${run.id}/hosts.csv`)).text();
+    const csv = await (await get(`/api/v2/runs/${run.id}/hosts.csv`)).text();
     for (const text of [JSON.stringify(body), csv]) {
       expect(text).not.toContain('S3CR3T-VALUE');
       expect(text).not.toContain('does not answer');
@@ -514,7 +514,7 @@ describe('one line per host (AFS-213)', () => {
       name: 'Hello, Ansible',
       version: 1,
     });
-    const offer = (await (await get(`/api/v1/runs/${run.id}/relaunch`)).json()) as {
+    const offer = (await (await get(`/api/v2/runs/${run.id}/relaunch`)).json()) as {
       line: string;
       sets: { notOk: string[]; handled: { host: string }[] };
     };
@@ -545,7 +545,7 @@ describe('one line per host (AFS-213)', () => {
       'failed',
       { file: GATED, key: 'approval-segments', name: 'Gated', version: 1 },
     );
-    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
       hosts: { name: string; outcome: string; notApproved?: string; step?: { key: string } }[];
     };
     const line = body.hosts.find((h) => h.name === 'sw-edge-01');
@@ -573,7 +573,7 @@ describe('one line per host (AFS-213)', () => {
       'cancelled',
       { file: GATED, key: 'approval-segments', name: 'Gated', version: 1 },
     );
-    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
       hosts: { name: string; outcome: string; step?: { key: string; title: string } }[];
     };
     const line = body.hosts.find((h) => h.name === 'sw-edge-01');
@@ -602,7 +602,7 @@ describe('one line per host (AFS-213)', () => {
     );
     // Lost with its worker: the view is what the server heard last.
     await db().updateTable('run').set({ state: 'lost' }).where('id', '=', run.id).execute();
-    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
       hosts: { name: string; outcome: string; ok: boolean }[];
     };
     expect(body.hosts.find((h) => h.name === 'sw-edge-01')).toMatchObject({
@@ -649,7 +649,7 @@ describe('one line per host (AFS-213)', () => {
       },
       'cancelled',
     );
-    const body = (await (await get(`/api/v1/runs/${run.id}/hosts`)).json()) as {
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
       hosts: { name: string; outcome: string; step?: { key: string }; error?: string }[];
     };
     const by = new Map(body.hosts.map((h) => [h.name, h]));
@@ -666,7 +666,7 @@ describe('one line per host (AFS-213)', () => {
   });
 
   it('is empty while the run goes, and 404 for no run', async () => {
-    const r = await get('/api/v1/runs/nope/hosts');
+    const r = await get('/api/v2/runs/nope/hosts');
     expect(r.status).toBe(404);
   });
 

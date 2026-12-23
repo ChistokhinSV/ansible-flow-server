@@ -102,7 +102,7 @@ describe('sign-in with an LDAP directory', () => {
       ...(body !== undefined ? { payload: JSON.stringify(body) } : {}),
     });
   const signIn = (login: string, password: string) =>
-    call('POST', '/api/v1/session', undefined, { login, password });
+    call('POST', '/api/v2/session', undefined, { login, password });
   const MIA = 'uid=mia,ou=people,dc=example,dc=net';
 
   beforeAll(async () => {
@@ -139,7 +139,7 @@ describe('sign-in with an LDAP directory', () => {
   });
 
   it('an administrator adds a directory; a test finds a person and what they are here', async () => {
-    const made = await call('POST', '/api/v1/admin/ldap-directories', admin, {
+    const made = await call('POST', '/api/v2/admin/ldap-directories', admin, {
       key: 'corp',
       name: 'Corp LDAP',
       url: 'ldaps://ldap.example.net:636',
@@ -160,7 +160,7 @@ describe('sign-in with an LDAP directory', () => {
     expect(made.body).not.toContain(SERVICE.password);
     dirId = made.json().id;
     // Passwords never in clear over the network: ldap:// needs StartTLS.
-    const clear = await call('POST', '/api/v1/admin/ldap-directories', admin, {
+    const clear = await call('POST', '/api/v2/admin/ldap-directories', admin, {
       key: 'clear',
       name: 'Clear',
       url: 'ldap://ldap.example.net:389',
@@ -168,7 +168,7 @@ describe('sign-in with an LDAP directory', () => {
     });
     expect(clear.json()).toMatchObject({ error: 'invalid', field: 'url' });
 
-    const test = await call('POST', `/api/v1/admin/ldap-directories/${dirId}/test`, admin, {
+    const test = await call('POST', `/api/v2/admin/ldap-directories/${dirId}/test`, admin, {
       login: 'mia',
     });
     expect(test.json()).toMatchObject({
@@ -200,47 +200,47 @@ describe('sign-in with an LDAP directory', () => {
 
   it('the sync disables who left (their session stops), and enables them when they are back', async () => {
     const mia = cookieOf((await signIn('mia', 'mia-directory-pw')).headers['set-cookie']);
-    expect((await call('GET', '/api/v1/session', mia)).statusCode).toBe(200);
+    expect((await call('GET', '/api/v2/session', mia)).statusCode).toBe(200);
     const kept = ldap.entries.get(MIA) as Record<string, string[]>;
     ldap.entries.delete(MIA);
-    const sync = await call('POST', `/api/v1/admin/ldap-directories/${dirId}/sync`, admin);
+    const sync = await call('POST', `/api/v2/admin/ldap-directories/${dirId}/sync`, admin);
     expect(sync.json()).toMatchObject({ checked: 1, disabled: 1 });
     // Signed in or not: the next request is refused.
-    expect((await call('GET', '/api/v1/session', mia)).statusCode).toBe(401);
+    expect((await call('GET', '/api/v2/session', mia)).statusCode).toBe(401);
 
     ldap.entries.set(MIA, kept);
-    await call('POST', `/api/v1/admin/ldap-directories/${dirId}/sync`, admin);
+    await call('POST', `/api/v2/admin/ldap-directories/${dirId}/sync`, admin);
     const back = await signIn('mia', 'mia-directory-pw');
     expect(back.statusCode).toBe(200);
 
     // Disabled here by hand: neither the sync nor a sign-in undoes that.
     await updateUser(database.db, back.json().id, { disabled: true });
-    await call('POST', `/api/v1/admin/ldap-directories/${dirId}/sync`, admin);
+    await call('POST', `/api/v2/admin/ldap-directories/${dirId}/sync`, admin);
     expect((await signIn('mia', 'mia-directory-pw')).statusCode).toBe(401);
     await updateUser(database.db, back.json().id, { disabled: false });
 
     // A directory that does not answer disables nobody.
     ldap.state.down = true;
-    const down = await call('POST', `/api/v1/admin/ldap-directories/${dirId}/sync`, admin);
+    const down = await call('POST', `/api/v2/admin/ldap-directories/${dirId}/sync`, admin);
     expect(down.json()).toMatchObject({
       disabled: 0,
       message: expect.stringMatching(/did not answer/),
     });
     ldap.state.down = false;
     expect((await signIn('mia', 'mia-directory-pw')).statusCode).toBe(200);
-    const list = (await call('GET', '/api/v1/admin/ldap-directories', admin)).json();
+    const list = (await call('GET', '/api/v2/admin/ldap-directories', admin)).json();
     expect(list[0].lastSyncResult).toMatch(/did not answer/);
   });
 
   it('AFS-307: a base that is not there is said so by Test and by a sync, which disables nobody', async () => {
     ldap.state.missing.add('ou=people,dc=example,dc=net');
     try {
-      const test = await call('POST', `/api/v1/admin/ldap-directories/${dirId}/test`, admin, {});
+      const test = await call('POST', `/api/v2/admin/ldap-directories/${dirId}/test`, admin, {});
       expect(test.json()).toEqual({
         ok: false,
         message: 'There is no ou=people,dc=example,dc=net: check Where people are',
       });
-      const sync = await call('POST', `/api/v1/admin/ldap-directories/${dirId}/sync`, admin);
+      const sync = await call('POST', `/api/v2/admin/ldap-directories/${dirId}/sync`, admin);
       expect(sync.json()).toEqual({
         checked: 0,
         disabled: 0,
@@ -263,7 +263,7 @@ describe('sign-in with an LDAP directory', () => {
       useraccountcontrol: ['514'],
     });
     ldap.passwords.set(BOB, 'bob-pw');
-    const ad = await call('POST', '/api/v1/admin/ldap-directories', admin, {
+    const ad = await call('POST', '/api/v2/admin/ldap-directories', admin, {
       key: 'ad',
       name: 'Corp AD',
       url: 'ldaps://dc1.corp.example.net',
@@ -283,7 +283,7 @@ describe('sign-in with an LDAP directory', () => {
     const ok = await signIn('bob', 'bob-pw');
     expect(ok.json()).toMatchObject({ login: 'bob', name: 'Bob Lane' });
     // Found again by objectGUID (a binary id) at the next sync.
-    const sync = await call('POST', `/api/v1/admin/ldap-directories/${ad.json().id}/sync`, admin);
+    const sync = await call('POST', `/api/v2/admin/ldap-directories/${ad.json().id}/sync`, admin);
     expect(sync.json()).toMatchObject({ checked: 1, disabled: 0 });
   });
 });

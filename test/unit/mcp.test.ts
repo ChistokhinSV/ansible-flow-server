@@ -380,7 +380,7 @@ for (const [name, config] of databases) {
       expect(entry).toMatchObject({ source: 'mcp', actor: { login: 'omar' } });
     });
 
-    // AFS-276 (ADR-0040 §6): what needs the token's owner, as GET /api/v1/inbox says it.
+    // AFS-276 (ADR-0040 §6): what needs the token's owner, as GET /api/v2/inbox says it.
     it('inbox: what needs each person, with links and what they may do, within the token’s workspace', async () => {
       const names = (t: { tools: { name: string; annotations?: { readOnlyHint?: boolean } }[] }) =>
         t.tools.find((x) => x.name === 'inbox');
@@ -451,7 +451,7 @@ for (const [name, config] of databases) {
       expect(failed).toContain(`${url}/runs/mcp-rita-failed`);
       expect(failed).toMatch(/You may: open it\.$/m);
       // Marked read, it is left out; asked for, it is said as read.
-      await fetch(`${url}/api/v1/inbox/read`, {
+      await fetch(`${url}/api/v2/inbox/read`, {
         method: 'POST',
         headers: { authorization: `Bearer ${tokens.rita}`, 'content-type': 'application/json' },
         body: JSON.stringify({ items: [{ kind: 'failed', id: 'mcp-rita-failed' }] }),
@@ -520,14 +520,14 @@ for (const [name, config] of databases) {
     });
 
     it('a request from outside cannot pass for the MCP tools', async () => {
-      await fetch(`${url}/api/v1/runs?limit=1`, {
+      await fetch(`${url}/api/v2/runs?limit=1`, {
         headers: { authorization: `Bearer ${tokens.dana}`, 'x-afs-mcp': 'guessed' },
       });
       const sources = (await listAudit(db(), {})).entries.map((e) => e.source);
       expect(sources).not.toContain(undefined);
       const r = await app.inject({
         method: 'POST',
-        url: `/api/v1/runs/nothing/cancel`,
+        url: `/api/v2/runs/nothing/cancel`,
         headers: { authorization: `Bearer ${tokens.dana}`, 'x-afs-mcp': 'guessed' },
       });
       expect(r.statusCode).toBe(404);

@@ -1138,10 +1138,10 @@ for (const width of [390, 1024, 1440] as const)
       timeout: 45_000,
     });
     await page.evaluate(async () => {
-      const listed = await (await fetch('/api/v1/library/subflows')).json();
+      const listed = await (await fetch('/api/v2/library/subflows')).json();
       const from = listed.subflows.find((s: { path: string }) => s.path === 'precheck').from;
       const one = await (
-        await fetch(`/api/v1/library/subflow?from=${encodeURIComponent(from)}`)
+        await fetch(`/api/v2/library/subflow?from=${encodeURIComponent(from)}`)
       ).json();
       window.postMessage({ type: 'afs-draft-save-to-library', node: one.node.id }, location.origin);
     });

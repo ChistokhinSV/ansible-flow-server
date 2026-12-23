@@ -86,7 +86,7 @@ type History = { commit: string; author: string; subject: string }[];
 const json = async <T>(reply: Response | Promise<Response>) => (await (await reply).json()) as T;
 
 const get = (path: string, token = omar) =>
-  fetch(`${base}/api/v1${path}`, { headers: { authorization: `Bearer ${token}` } });
+  fetch(`${base}/api/v2${path}`, { headers: { authorization: `Bearer ${token}` } });
 
 /** Reads a server-sent event stream until `until` says enough. */
 async function watch(

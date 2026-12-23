@@ -400,7 +400,7 @@ describe('the settings over HTTP and at start', () => {
     const log = createLogger({ level: 'info', format: 'text', write: (l) => lines.push(l) });
     const server = await startServer(config(), log, { env: ENV });
     const ask = (token: string, method = 'GET', body?: unknown) =>
-      fetch(`${server.url}/api/v1/admin/settings`, {
+      fetch(`${server.url}/api/v2/admin/settings`, {
         method,
         headers: {
           authorization: `Bearer ${token}`,
@@ -446,7 +446,7 @@ describe('the settings over HTTP and at start', () => {
       };
       expect(ready.restartNeeded).toEqual(['Listen port']);
       const audit = await fetch(
-        `${server.url}/api/v1/audit?action=server.setting-change&result=ok`,
+        `${server.url}/api/v2/audit?action=server.setting-change&result=ok`,
         {
           headers: { authorization: `Bearer ${admin}` },
         },
@@ -464,7 +464,7 @@ describe('the settings over HTTP and at start', () => {
       expect(find(after, 'AFS_LOG_LEVEL')).toMatchObject({ source: 'default' });
       expect(find(after, 'AFS_METRICS_TOKEN')).toMatchObject({ running: 'not set' });
       const resets = await fetch(
-        `${server.url}/api/v1/audit?action=server.setting-change&result=ok`,
+        `${server.url}/api/v2/audit?action=server.setting-change&result=ok`,
         { headers: { authorization: `Bearer ${admin}` } },
       );
       const newest = ((await resets.json()) as { entries: { detail?: object }[] }).entries;

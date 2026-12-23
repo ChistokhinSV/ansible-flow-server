@@ -1048,6 +1048,8 @@ export const api = {
       schedules: UpgradeItem[];
       /** AFS-437: publications with no device scope, with their owners (absent: an older server). */
       unscoped?: Unscoped[];
+      /** AFS-435: calls to /api/v1 by route and caller (absent: an older server). */
+      v1Use?: V1Use[];
     }>('GET', '/upgrade-report'),
   grantAction: (config: string, who: { user: string } | { group: string }) =>
     call<ActionGrant>('POST', `/operations/${encodeURIComponent(config)}/publication/grants`, who),
@@ -1449,6 +1451,14 @@ export interface FlowAtCommit extends CommitSummary {
 export { call as apiCall };
 
 /** AFS-436: one publication or schedule of the upgrade report. */
+/** AFS-435: calls to one /api/v1 route by one caller. */
+export interface V1Use {
+  route: string;
+  caller: string;
+  count: number;
+  lastAt: string;
+}
+
 /** AFS-437: a publication with no device scope, and who set it up. */
 export interface Unscoped {
   operation: string;

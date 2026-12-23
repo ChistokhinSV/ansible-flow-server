@@ -1079,7 +1079,17 @@ export interface IdempotencyKeyTable {
   created_at: IsoTime;
 }
 
+/** AFS-435: calls to /api/v1 by route ("GET /api/v1/runs/:id") and caller. */
+export interface ApiV1UseTable {
+  route: string;
+  /** `token:<id>`, `user:<id>`, `link:<hash>` or `anonymous`. */
+  caller: string;
+  count: number;
+  last_at: IsoTime;
+}
+
 export interface Schema {
+  api_v1_use: ApiV1UseTable;
   idempotency_key: IdempotencyKeyTable;
   user_preference: UserPreferenceTable;
   scenario_check: ScenarioCheckTable;

@@ -1,5 +1,5 @@
 // AFS-183: where a value comes from, on the pages: the designer's variable index of a project's
-// repository at a commit (POST /api/v1/projects/:id/vars), kept per commit, read with the access
+// repository at a commit (POST /api/v2/projects/:id/vars), kept per commit, read with the access
 // of the Files tab and never holding a secret value; and the launch form's line per input (which
 // steps read it, its default, what it wins over).
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -73,7 +73,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: login, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -82,10 +82,10 @@ beforeAll(async () => {
   lina = await signIn('lina', false);
   finn = await signIn('finn', false);
   nobody = await signIn('nobody', false);
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'lina', 'ro');
   project = (
-    await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'flows',
       name: 'Flows',
       sample: 'hello',
@@ -96,7 +96,7 @@ beforeAll(async () => {
     project: project.id,
     file: 'flows/ntp.flow.yaml',
   });
-  const saved = await call(dana, 'POST', `/api/v1/projects/${project.id}/files`, {
+  const saved = await call(dana, 'POST', `/api/v2/projects/${project.id}/files`, {
     base: project.commit,
     message: 'Inventory and the NTP flow',
     changes: Object.entries(REPO).map(([path, text]) => ({ op: 'write', path, text })),
@@ -118,7 +118,7 @@ function call(cookie: string, method: 'GET' | 'POST', url: string, body?: unknow
   });
 }
 const vars = (who: string, body: Record<string, unknown>) =>
-  call(who, 'POST', `/api/v1/projects/${project.id}/vars`, { commit, ...body });
+  call(who, 'POST', `/api/v2/projects/${project.id}/vars`, { commit, ...body });
 
 describe('the repository’s variables for the canvas', () => {
   it('reads the inventory ansible.cfg names, with file, line and rank, never a secret value', async () => {
@@ -157,7 +157,7 @@ describe('the repository’s variables for the canvas', () => {
       call(
         who,
         'GET',
-        `/api/v1/projects/${project.id}/files/content?commit=${commit}&path=ansible.cfg`,
+        `/api/v2/projects/${project.id}/files/content?commit=${commit}&path=ansible.cfg`,
       );
     for (const who of [nobody, finn]) {
       const status = (await vars(who, {})).statusCode;
@@ -166,7 +166,7 @@ describe('the repository’s variables for the canvas', () => {
     }
     expect((await filesOf(lina)).statusCode).toBe(200);
     expect(
-      (await call(lina, 'POST', `/api/v1/projects/${project.id}/vars`, { commit: 'f'.repeat(40) }))
+      (await call(lina, 'POST', `/api/v2/projects/${project.id}/vars`, { commit: 'f'.repeat(40) }))
         .statusCode,
     ).toBe(404);
   });
@@ -177,7 +177,7 @@ describe('the repository’s variables for the canvas', () => {
     const { token } = await createToken(database.db, user.id, { name: 'ro', readOnly: true });
     const reply = await app.inject({
       method: 'POST',
-      url: `/api/v1/projects/${project.id}/vars`,
+      url: `/api/v2/projects/${project.id}/vars`,
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       payload: JSON.stringify({ commit }),
     });
@@ -209,7 +209,7 @@ describe('the repository’s variables for the canvas', () => {
 describe('the launch form says where each input goes', () => {
   let config: string;
   beforeAll(async () => {
-    const made = await call(dana, 'POST', `/api/v1/projects/${project.id}/operations`, {
+    const made = await call(dana, 'POST', `/api/v2/projects/${project.id}/operations`, {
       name: 'NTP',
       flowFile: 'flows/ntp.flow.yaml',
     });
@@ -218,7 +218,7 @@ describe('the launch form says where each input goes', () => {
   });
 
   it('the steps that read it, its default and the repository’s definitions it wins over', async () => {
-    const form = (await call(lina, 'GET', `/api/v1/operations/${config}/form`)).json();
+    const form = (await call(lina, 'GET', `/api/v2/operations/${config}/form`)).json();
     expect(form.origins.ntp_server).toBe(
       'Read by Say hello (as server); default 192.0.2.1; wins over group_vars of edge (inventory/group_vars/edge.yml:1), group_vars of all (inventory/group_vars/all.yml:1).',
     );
@@ -226,7 +226,7 @@ describe('the launch form says where each input goes', () => {
   });
 
   it('without the project’s files, only what the flow says', async () => {
-    const form = (await call(finn, 'GET', `/api/v1/operations/${config}/form`)).json();
+    const form = (await call(finn, 'GET', `/api/v2/operations/${config}/form`)).json();
     expect(form.origins.ntp_server).toBe('Read by Say hello (as server); default 192.0.2.1.');
   });
 });

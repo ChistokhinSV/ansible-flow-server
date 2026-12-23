@@ -143,7 +143,7 @@ const as = (who: string) => ({ authorization: `Bearer ${tokens[who]}` });
 const launch = (who: string, body: Record<string, unknown> = {}) =>
   app.inject({
     method: 'POST',
-    url: `/api/v1/operations/${config}/launch`,
+    url: `/api/v2/operations/${config}/launch`,
     headers: as(who),
     payload: { mode: 'check', ...body },
   });
@@ -152,7 +152,7 @@ const clear = async () => {
   for (const r of await queue.list({ state: 'queued' })) await queue.cancel(r.id, 'dana');
 };
 const step = (who: string, run: string, body: Record<string, unknown>) =>
-  app.inject({ method: 'POST', url: `/api/v1/runs/${run}/step`, headers: as(who), payload: body });
+  app.inject({ method: 'POST', url: `/api/v2/runs/${run}/step`, headers: as(who), payload: body });
 
 describe('what a launch asks for', () => {
   it('every step by default, pause points, and no longer a pause than the server allows', () => {
@@ -196,8 +196,8 @@ describe('the API', () => {
     );
     expect(entry?.detail).toMatchObject({ step: 'every step' });
     // The API catalog lists the route with who may call it.
-    const doc = (await app.inject({ url: '/api/v1/openapi.json' })).json();
-    expect(doc.paths['/api/v1/runs/{id}/step'].post.description).toContain('operator');
+    const doc = (await app.inject({ url: '/api/v2/openapi.json' })).json();
+    expect(doc.paths['/api/v2/runs/{id}/step'].post.description).toContain('operator');
   });
 
   it('drives a run going here for an operator or an administrator, audited with the command', async () => {
@@ -270,7 +270,7 @@ describe('the API', () => {
   });
 
   it('keeps each person their pause points per flow', async () => {
-    const at = `/api/v1/projects/${project.id}/pause-points?path=flows/hello.flow.yaml`;
+    const at = `/api/v2/projects/${project.id}/pause-points?path=flows/hello.flow.yaml`;
     expect((await app.inject({ url: at, headers: as('omar') })).json()).toEqual({ points: [] });
     const put = await app.inject({
       method: 'PUT',
@@ -294,7 +294,7 @@ describe('the API', () => {
 
 describe('AFS-324: pause points name steps of the flow', () => {
   it('takes a step key as its step, and refuses a point on no step, naming it', async () => {
-    const at = `/api/v1/projects/${project.id}/pause-points?path=flows/hello.flow.yaml`;
+    const at = `/api/v2/projects/${project.id}/pause-points?path=flows/hello.flow.yaml`;
     const put = (points: unknown[]) =>
       app.inject({ method: 'PUT', url: at, headers: as('omar'), payload: { points } });
     // The key of Read a few facts is that step; its id and key together are one point.

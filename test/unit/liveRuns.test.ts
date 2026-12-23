@@ -87,7 +87,7 @@ afterAll(async () => {
 });
 
 const call = (method: 'GET' | 'POST', path: string, token = member) =>
-  fetch(`${base}/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}` } });
+  fetch(`${base}/api/v2${path}`, { method, headers: { authorization: `Bearer ${token}` } });
 
 /** Reads a server-sent event stream until `until` says enough, or it ends. */
 async function watch(path: string, until: (events: { event: string; data: unknown }[]) => boolean) {
@@ -230,7 +230,7 @@ describe('the live stream of a run', () => {
   });
 
   it('needs a sign-in, and a run that is there', async () => {
-    expect((await fetch(`${base}/api/v1/runs/x/events`)).status).toBe(401);
+    expect((await fetch(`${base}/api/v2/runs/x/events`)).status).toBe(401);
     expect((await call('GET', '/runs/nothing/events')).status).toBe(404);
   });
 });

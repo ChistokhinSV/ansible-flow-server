@@ -63,7 +63,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: `${login} Whitfield`, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -71,11 +71,11 @@ beforeAll(async () => {
   dana = await signIn('dana', true);
   omar = await signIn('omar', false);
   maya = await signIn('maya', false);
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'core', name: 'Core' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'core', name: 'Core' });
   await grant(database.db, 'net', 'omar', 'rw');
   // Given over the API, as the Access page gives it.
-  const given = await call(dana, 'POST', '/api/v1/workspaces/net/grants', {
+  const given = await call(dana, 'POST', '/api/v2/workspaces/net/grants', {
     user: 'maya',
     level: 'manage',
   });
@@ -89,86 +89,86 @@ afterAll(async () => {
 
 describe('the Manage grant (AFS-397)', () => {
   it('Edit is not enough: projects and credentials stay closed to it', async () => {
-    const project = await call(omar, 'POST', '/api/v1/workspaces/net/projects', {
+    const project = await call(omar, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'edge',
       name: 'Edge',
     });
     expect(project.statusCode).toBe(403);
     expect(project.json().message).toBe('This needs Manage on the workspace, or an administrator');
-    const credential = await call(omar, 'POST', '/api/v1/workspaces/net/credentials', {
+    const credential = await call(omar, 'POST', '/api/v2/workspaces/net/credentials', {
       ...LOGIN,
       secret,
     });
     expect(credential.statusCode).toBe(403);
-    expect((await call(omar, 'GET', '/api/v1/workspaces/net')).json().manage).toBeUndefined();
+    expect((await call(omar, 'GET', '/api/v2/workspaces/net')).json().manage).toBeUndefined();
   });
 
   it('a manager adds, changes and deletes projects and credentials of the workspace, and edits in it', async () => {
-    expect((await call(maya, 'GET', '/api/v1/workspaces/net')).json()).toMatchObject({
+    expect((await call(maya, 'GET', '/api/v2/workspaces/net')).json()).toMatchObject({
       level: 'rw',
       manage: true,
     });
-    const made = await call(maya, 'POST', '/api/v1/workspaces/net/projects', {
+    const made = await call(maya, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'edge',
       name: 'Edge',
       sample: 'hello',
     });
     expect(made.statusCode, made.body).toBe(201);
     const id = made.json().id;
-    expect((await call(maya, 'GET', `/api/v1/projects/${id}/access`)).json()).toMatchObject({
+    expect((await call(maya, 'GET', `/api/v2/projects/${id}/access`)).json()).toMatchObject({
       admin: false,
       workspace: 'rw',
       manage: true,
     });
-    const renamed = await call(maya, 'PATCH', `/api/v1/projects/${id}`, { name: 'Edge sites' });
+    const renamed = await call(maya, 'PATCH', `/api/v2/projects/${id}`, { name: 'Edge sites' });
     expect(renamed.statusCode, renamed.body).toBe(200);
     // The flow library is the server's: not a manager's to offer a project in.
-    const library = await call(maya, 'PATCH', `/api/v1/projects/${id}`, { library: true });
+    const library = await call(maya, 'PATCH', `/api/v2/projects/${id}`, { library: true });
     expect(library.statusCode).toBe(403);
     expect(library.json().message).toBe('Only an administrator makes a project a library');
     // Manage edits too: a file saved through the server.
-    const saved = await call(maya, 'POST', `/api/v1/projects/${id}/files`, {
+    const saved = await call(maya, 'POST', `/api/v2/projects/${id}/files`, {
       changes: [{ op: 'write', path: 'notes.md', text: 'Edge sites\n' }],
     });
     expect(saved.statusCode, saved.body).toBe(201);
 
-    const kept = await call(maya, 'POST', '/api/v1/workspaces/net/credentials', {
+    const kept = await call(maya, 'POST', '/api/v2/workspaces/net/credentials', {
       ...LOGIN,
       secret,
     });
     expect(kept.statusCode, kept.body).toBe(201);
     expect(kept.body).not.toContain(secret.password);
     const credential = kept.json().id;
-    const changed = await call(maya, 'PATCH', `/api/v1/credentials/${credential}`, {
+    const changed = await call(maya, 'PATCH', `/api/v2/credentials/${credential}`, {
       description: 'For the edge switches',
     });
     expect(changed.statusCode, changed.body).toBe(200);
-    expect((await call(maya, 'DELETE', `/api/v1/credentials/${credential}`)).statusCode).toBe(204);
-    expect((await call(maya, 'DELETE', `/api/v1/projects/${id}`)).statusCode).toBe(204);
+    expect((await call(maya, 'DELETE', `/api/v2/credentials/${credential}`)).statusCode).toBe(204);
+    expect((await call(maya, 'DELETE', `/api/v2/projects/${id}`)).statusCode).toBe(204);
   });
 
   it('only in that workspace, and never what is the administrators own', async () => {
     // Another workspace is not there for them at all.
-    const other = await call(maya, 'POST', '/api/v1/workspaces/core/projects', {
+    const other = await call(maya, 'POST', '/api/v2/workspaces/core/projects', {
       key: 'lab',
       name: 'Lab',
     });
     expect(other.statusCode).toBe(404);
     expect(
-      (await call(maya, 'POST', '/api/v1/workspaces/core/credentials', { ...LOGIN, secret }))
+      (await call(maya, 'POST', '/api/v2/workspaces/core/credentials', { ...LOGIN, secret }))
         .statusCode,
     ).toBe(404);
     // Workspaces and grants stay the administrators'.
     expect(
-      (await call(maya, 'POST', '/api/v1/workspaces', { key: 'mine', name: 'Mine' })).statusCode,
+      (await call(maya, 'POST', '/api/v2/workspaces', { key: 'mine', name: 'Mine' })).statusCode,
     ).toBe(403);
     expect(
-      (await call(maya, 'POST', '/api/v1/workspaces/net/grants', { user: 'omar', level: 'manage' }))
+      (await call(maya, 'POST', '/api/v2/workspaces/net/grants', { user: 'omar', level: 'manage' }))
         .statusCode,
     ).toBe(403);
-    expect((await call(maya, 'DELETE', '/api/v1/workspaces/net')).statusCode).toBe(403);
+    expect((await call(maya, 'DELETE', '/api/v2/workspaces/net')).statusCode).toBe(403);
     // A secret taken from a secret provider is an administrator's to set.
-    const ref = await call(maya, 'POST', '/api/v1/workspaces/net/credentials', {
+    const ref = await call(maya, 'POST', '/api/v2/workspaces/net/credentials', {
       ...LOGIN,
       name: 'from-vault',
       secret: {},
@@ -181,9 +181,9 @@ describe('the Manage grant (AFS-397)', () => {
   });
 
   it('is a grant of its own, on a workspace only, and gone when taken back', async () => {
-    const give = (body: unknown) => call(dana, 'POST', '/api/v1/workspaces/net/grants', body);
+    const give = (body: unknown) => call(dana, 'POST', '/api/v2/workspaces/net/grants', body);
     expect((await give({ user: 'maya', level: 'manage' })).statusCode).toBe(409);
-    const made = await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    const made = await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'core',
       name: 'Core',
       sample: 'hello',
@@ -196,10 +196,10 @@ describe('the Manage grant (AFS-397)', () => {
     });
     expect(onFlow.statusCode).toBe(400);
     expect(onFlow.json().message).toBe('Manage is given on a workspace, not on one flow');
-    const level = await call(dana, 'PATCH', `/api/v1/grants/${manageGrant}`, { level: 'ro' });
+    const level = await call(dana, 'PATCH', `/api/v2/grants/${manageGrant}`, { level: 'ro' });
     expect(level.statusCode).toBe(400);
     // The matrix's row says it.
-    const who = (await call(dana, 'GET', '/api/v1/workspaces/net/access')).json() as {
+    const who = (await call(dana, 'GET', '/api/v2/workspaces/net/access')).json() as {
       user: { login: string };
       manage?: boolean;
       workspace: string;
@@ -210,14 +210,14 @@ describe('the Manage grant (AFS-397)', () => {
     });
     expect(who.find((w) => w.user.login === 'omar')?.manage).toBeUndefined();
 
-    expect((await call(dana, 'DELETE', `/api/v1/grants/${manageGrant}`)).statusCode).toBe(204);
+    expect((await call(dana, 'DELETE', `/api/v2/grants/${manageGrant}`)).statusCode).toBe(204);
     // Nothing is left: the workspace is not there for them any more.
     expect(
-      (await call(maya, 'POST', '/api/v1/workspaces/net/projects', { key: 'x', name: 'X' }))
+      (await call(maya, 'POST', '/api/v2/workspaces/net/projects', { key: 'x', name: 'X' }))
         .statusCode,
     ).toBe(404);
     expect(
-      (await call(maya, 'PATCH', `/api/v1/projects/${made.json().id}`, { name: 'Y' })).statusCode,
+      (await call(maya, 'PATCH', `/api/v2/projects/${made.json().id}`, { name: 'Y' })).statusCode,
     ).toBe(404);
   });
 });

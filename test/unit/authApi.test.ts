@@ -53,29 +53,29 @@ const call = (
 /** Makes a person and signs them in; resolves with their cookie. */
 async function signedIn(login: string, admin = false): Promise<{ cookie: string; id: string }> {
   const user = await createUser(database.db, { login, name: login, password: PASSWORD, admin });
-  const reply = await call('POST', '/api/v1/session', { body: { login, password: PASSWORD } });
+  const reply = await call('POST', '/api/v2/session', { body: { login, password: PASSWORD } });
   expect(reply.statusCode).toBe(200);
   return { cookie: cookieOf(reply), id: user.id };
 }
 
 describe('the first administrator', () => {
   it('is made with the setup code, is signed in, and setup is then closed', async () => {
-    expect((await call('GET', '/api/v1/setup')).json()).toEqual({ needed: true });
+    expect((await call('GET', '/api/v2/setup')).json()).toEqual({ needed: true });
     const code = (await setupCode(database.db)) as string;
     const input = { login: 'dana', name: 'Dana Whitfield', password: PASSWORD };
 
-    const wrong = await call('POST', '/api/v1/setup', { body: { ...input, code: 'guess' } });
+    const wrong = await call('POST', '/api/v2/setup', { body: { ...input, code: 'guess' } });
     expect(wrong.statusCode).toBe(400);
     expect(wrong.json().message).toMatch(/setup code/);
 
-    const made = await call('POST', '/api/v1/setup', { body: { ...input, code } });
+    const made = await call('POST', '/api/v2/setup', { body: { ...input, code } });
     expect(made.statusCode).toBe(201);
     expect(made.json()).toMatchObject({ login: 'dana', admin: true });
-    const me = await call('GET', '/api/v1/session', { cookie: cookieOf(made) });
+    const me = await call('GET', '/api/v2/session', { cookie: cookieOf(made) });
     expect(me.json()).toMatchObject({ login: 'dana', name: 'Dana Whitfield' });
 
-    expect((await call('GET', '/api/v1/setup')).json()).toEqual({ needed: false });
-    const again = await call('POST', '/api/v1/setup', {
+    expect((await call('GET', '/api/v2/setup')).json()).toEqual({ needed: false });
+    const again = await call('POST', '/api/v2/setup', {
       body: { ...input, login: 'mallory', code },
     });
     expect(again.statusCode).toBe(400);
@@ -85,7 +85,7 @@ describe('the first administrator', () => {
   it('guessing the setup code is stopped', async () => {
     await setupCode(database.db);
     const guess = (n: number) =>
-      call('POST', '/api/v1/setup', {
+      call('POST', '/api/v2/setup', {
         body: { code: `guess-${n}`, login: 'mallory', password: PASSWORD },
       });
     let last = await guess(0);
@@ -98,7 +98,7 @@ describe('the first administrator', () => {
 describe('signing in', () => {
   it('sets a cookie for this site only; with it the server knows who asks', async () => {
     await createUser(database.db, { login: 'dana', name: 'Dana', password: PASSWORD });
-    const reply = await call('POST', '/api/v1/session', {
+    const reply = await call('POST', '/api/v2/session', {
       body: { login: 'Dana', password: PASSWORD },
     });
     expect(reply.statusCode).toBe(200);
@@ -108,26 +108,26 @@ describe('signing in', () => {
     expect(reply.body).not.toContain('argon2');
 
     expect(
-      (await call('GET', '/api/v1/session', { cookie: cookieOf(reply) })).json(),
+      (await call('GET', '/api/v2/session', { cookie: cookieOf(reply) })).json(),
     ).toMatchObject({ login: 'dana', admin: false });
-    expect((await call('GET', '/api/v1/session')).statusCode).toBe(401);
-    expect((await call('GET', '/api/v1/session', { cookie: 'afs_session=nope' })).statusCode).toBe(
+    expect((await call('GET', '/api/v2/session')).statusCode).toBe(401);
+    expect((await call('GET', '/api/v2/session', { cookie: 'afs_session=nope' })).statusCode).toBe(
       401,
     );
     // AFS-144: the pages ask as "optional": nobody is an empty answer (no error in the browser).
     const optional = { 'x-afs-session': 'optional' };
-    const nobody = await call('GET', '/api/v1/session', { headers: optional });
+    const nobody = await call('GET', '/api/v2/session', { headers: optional });
     expect(nobody.statusCode).toBe(204);
     expect(nobody.body).toBe('');
     expect(
-      (await call('GET', '/api/v1/session', { cookie: cookieOf(reply), headers: optional })).json(),
+      (await call('GET', '/api/v2/session', { cookie: cookieOf(reply), headers: optional })).json(),
     ).toMatchObject({ login: 'dana' });
   });
 
   it('gives one answer for a wrong password and an unknown login; a disabled account says so', async () => {
     const user = await createUser(database.db, { login: 'dana', name: 'Dana', password: PASSWORD });
     await createUser(database.db, { login: 'gone', name: 'Gone', password: PASSWORD });
-    const gone = await call('POST', '/api/v1/session', {
+    const gone = await call('POST', '/api/v2/session', {
       body: { login: 'gone', password: PASSWORD },
     });
     expect(gone.statusCode).toBe(200);
@@ -141,7 +141,7 @@ describe('signing in', () => {
         { login: 'dana', password: 'not the password!' },
         { login: 'nobody', password: PASSWORD },
         { login: 'gone', password: 'not the password!' },
-      ].map((body) => call('POST', '/api/v1/session', { body })),
+      ].map((body) => call('POST', '/api/v2/session', { body })),
     );
     for (const answer of answers) {
       expect(answer.statusCode).toBe(401);
@@ -152,7 +152,7 @@ describe('signing in', () => {
       expect(answer.headers['set-cookie']).toBeUndefined();
     }
     // AFS-134: the right password of a disabled account: told so, and whom to ask; no session.
-    const off = await call('POST', '/api/v1/session', {
+    const off = await call('POST', '/api/v2/session', {
       body: { login: 'gone', password: PASSWORD },
     });
     expect(off.statusCode).toBe(403);
@@ -169,12 +169,12 @@ describe('signing in', () => {
   it('stops after five wrong passwords for a login, also for the right one, and says how long', async () => {
     await createUser(database.db, { login: 'dana', name: 'Dana', password: PASSWORD });
     for (let i = 0; i < 5; i++) {
-      const wrong = await call('POST', '/api/v1/session', {
+      const wrong = await call('POST', '/api/v2/session', {
         body: { login: 'dana', password: `wrong password ${i}` },
       });
       expect(wrong.statusCode).toBe(401);
     }
-    const blocked = await call('POST', '/api/v1/session', {
+    const blocked = await call('POST', '/api/v2/session', {
       body: { login: 'dana', password: PASSWORD },
     });
     expect(blocked.statusCode).toBe(429);
@@ -182,7 +182,7 @@ describe('signing in', () => {
     expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(800);
     // Another login is not held back by it.
     await createUser(database.db, { login: 'omar', name: 'Omar', password: PASSWORD });
-    const other = await call('POST', '/api/v1/session', {
+    const other = await call('POST', '/api/v2/session', {
       body: { login: 'omar', password: PASSWORD },
     });
     expect(other.statusCode).toBe(200);
@@ -190,23 +190,23 @@ describe('signing in', () => {
 
   it('signing out ends the session and clears the cookie', async () => {
     const { cookie } = await signedIn('dana');
-    const out = await call('DELETE', '/api/v1/session', { cookie });
+    const out = await call('DELETE', '/api/v2/session', { cookie });
     expect(out.statusCode).toBe(204);
     expect(String(out.headers['set-cookie'])).toContain('Max-Age=0');
-    expect((await call('GET', '/api/v1/session', { cookie })).statusCode).toBe(401);
+    expect((await call('GET', '/api/v2/session', { cookie })).statusCode).toBe(401);
   });
 
   it("refuses a change that another site asks for in the user's name", async () => {
     const { cookie } = await signedIn('dana');
-    const foreign = await call('DELETE', '/api/v1/session', {
+    const foreign = await call('DELETE', '/api/v2/session', {
       cookie,
       headers: { origin: 'https://evil.example', host: 'flows.example.net' },
     });
     expect(foreign.statusCode).toBe(403);
     expect(foreign.json().error).toBe('cross_site');
     // The session is still there: the request did nothing.
-    expect((await call('GET', '/api/v1/session', { cookie })).statusCode).toBe(200);
-    const own = await call('DELETE', '/api/v1/session', {
+    expect((await call('GET', '/api/v2/session', { cookie })).statusCode).toBe(200);
+    const own = await call('DELETE', '/api/v2/session', {
       cookie,
       headers: { origin: 'https://flows.example.net', host: 'flows.example.net' },
     });
@@ -214,10 +214,10 @@ describe('signing in', () => {
   });
 
   it('a body that does not fit is a 400 with the reason, and unknown fields are refused', async () => {
-    const missing = await call('POST', '/api/v1/session', { body: { login: 'dana' } });
+    const missing = await call('POST', '/api/v2/session', { body: { login: 'dana' } });
     expect(missing.statusCode).toBe(400);
     expect(missing.json().error).toBe('invalid');
-    const extra = await call('POST', '/api/v1/session', {
+    const extra = await call('POST', '/api/v2/session', {
       body: { login: 'dana', password: PASSWORD, admin: true },
     });
     expect(extra.statusCode).toBe(400);
@@ -227,37 +227,37 @@ describe('signing in', () => {
 describe('changing my password', () => {
   it('needs the current one, keeps this session and ends my others', async () => {
     const { cookie } = await signedIn('dana');
-    const second = await call('POST', '/api/v1/session', {
+    const second = await call('POST', '/api/v2/session', {
       body: { login: 'dana', password: PASSWORD },
     });
     const next = 'a much better passphrase';
 
-    const wrong = await call('PUT', '/api/v1/session/password', {
+    const wrong = await call('PUT', '/api/v2/session/password', {
       cookie,
       body: { current: 'not it at all!', password: next },
     });
     expect(wrong.statusCode).toBe(403);
-    const weak = await call('PUT', '/api/v1/session/password', {
+    const weak = await call('PUT', '/api/v2/session/password', {
       cookie,
       body: { current: PASSWORD, password: 'short' },
     });
     expect(weak.statusCode).toBe(400);
     expect(weak.json().message).toMatch(/at least 12/);
 
-    const done = await call('PUT', '/api/v1/session/password', {
+    const done = await call('PUT', '/api/v2/session/password', {
       cookie,
       body: { current: PASSWORD, password: next },
     });
     expect(done.statusCode).toBe(204);
-    expect((await call('GET', '/api/v1/session', { cookie })).statusCode).toBe(200);
-    expect((await call('GET', '/api/v1/session', { cookie: cookieOf(second) })).statusCode).toBe(
+    expect((await call('GET', '/api/v2/session', { cookie })).statusCode).toBe(200);
+    expect((await call('GET', '/api/v2/session', { cookie: cookieOf(second) })).statusCode).toBe(
       401,
     );
-    const old = await call('POST', '/api/v1/session', {
+    const old = await call('POST', '/api/v2/session', {
       body: { login: 'dana', password: PASSWORD },
     });
     expect(old.statusCode).toBe(401);
-    const fresh = await call('POST', '/api/v1/session', {
+    const fresh = await call('POST', '/api/v2/session', {
       body: { login: 'dana', password: next },
     });
     expect(fresh.statusCode).toBe(200);
@@ -269,10 +269,10 @@ describe('people and groups, for administrators', () => {
   it('nobody else may read or change them', async () => {
     const { cookie } = await signedIn('omar');
     for (const [method, url, body] of [
-      ['GET', '/api/v1/users', undefined],
-      ['POST', '/api/v1/users', { login: 'x1' }],
-      ['GET', '/api/v1/groups', undefined],
-      ['POST', '/api/v1/groups', { name: 'Network' }],
+      ['GET', '/api/v2/users', undefined],
+      ['POST', '/api/v2/users', { login: 'x1' }],
+      ['GET', '/api/v2/groups', undefined],
+      ['POST', '/api/v2/groups', { name: 'Network' }],
     ] as const) {
       expect((await call(method, url, { body })).statusCode, `${method} ${url} signed out`).toBe(
         401,
@@ -283,7 +283,7 @@ describe('people and groups, for administrators', () => {
 
   it('an administrator adds, changes, disables and deletes people', async () => {
     const admin = await signedIn('dana', true);
-    const made = await call('POST', '/api/v1/users', {
+    const made = await call('POST', '/api/v2/users', {
       cookie: admin.cookie,
       body: { login: 'Omar', name: 'Omar Haddad', password: PASSWORD, email: 'omar@example.net' },
     });
@@ -293,37 +293,37 @@ describe('people and groups, for administrators', () => {
     expect(made.body).not.toContain('argon2');
 
     expect(
-      (await call('POST', '/api/v1/users', { cookie: admin.cookie, body: { login: 'omar' } }))
+      (await call('POST', '/api/v2/users', { cookie: admin.cookie, body: { login: 'omar' } }))
         .statusCode,
     ).toBe(409);
-    const weak = await call('POST', '/api/v1/users', {
+    const weak = await call('POST', '/api/v2/users', {
       cookie: admin.cookie,
       body: { login: 'lena', password: 'short' },
     });
     expect(weak.statusCode).toBe(400);
 
-    const list = (await call('GET', '/api/v1/users', { cookie: admin.cookie })).json() as {
+    const list = (await call('GET', '/api/v2/users', { cookie: admin.cookie })).json() as {
       login: string;
     }[];
     expect(list.map((u) => u.login)).toEqual(['dana', 'omar']);
 
     // Omar signs in; once disabled, his session is over and he cannot sign in.
-    const session = await call('POST', '/api/v1/session', {
+    const session = await call('POST', '/api/v2/session', {
       body: { login: 'omar', password: PASSWORD },
     });
-    const off = await call('PATCH', `/api/v1/users/${omar.id}`, {
+    const off = await call('PATCH', `/api/v2/users/${omar.id}`, {
       cookie: admin.cookie,
       body: { disabled: true, name: 'Omar H.' },
     });
     expect(off.json()).toMatchObject({ disabled: true, name: 'Omar H.' });
-    expect((await call('GET', '/api/v1/session', { cookie: cookieOf(session) })).statusCode).toBe(
+    expect((await call('GET', '/api/v2/session', { cookie: cookieOf(session) })).statusCode).toBe(
       401,
     );
 
     // An administrator sets a password for someone; a weak one is refused.
     expect(
       (
-        await call('PUT', `/api/v1/users/${omar.id}/password`, {
+        await call('PUT', `/api/v2/users/${omar.id}/password`, {
           cookie: admin.cookie,
           body: { password: 'a new long passphrase' },
         })
@@ -331,46 +331,46 @@ describe('people and groups, for administrators', () => {
     ).toBe(204);
 
     expect(
-      (await call('DELETE', `/api/v1/users/${omar.id}`, { cookie: admin.cookie })).statusCode,
+      (await call('DELETE', `/api/v2/users/${omar.id}`, { cookie: admin.cookie })).statusCode,
     ).toBe(204);
     expect(
-      (await call('GET', `/api/v1/users/${omar.id}`, { cookie: admin.cookie })).statusCode,
+      (await call('GET', `/api/v2/users/${omar.id}`, { cookie: admin.cookie })).statusCode,
     ).toBe(404);
   });
 
   it('the only administrator cannot be removed, by others or by themself', async () => {
     const admin = await signedIn('dana', true);
-    const demote = await call('PATCH', `/api/v1/users/${admin.id}`, {
+    const demote = await call('PATCH', `/api/v2/users/${admin.id}`, {
       cookie: admin.cookie,
       body: { admin: false },
     });
     expect(demote.statusCode).toBe(409);
     expect(demote.json().error).toBe('last_admin');
-    const self = await call('DELETE', `/api/v1/users/${admin.id}`, { cookie: admin.cookie });
+    const self = await call('DELETE', `/api/v2/users/${admin.id}`, { cookie: admin.cookie });
     expect(self.statusCode).toBe(400);
-    expect((await call('GET', '/api/v1/session', { cookie: admin.cookie })).statusCode).toBe(200);
+    expect((await call('GET', '/api/v2/session', { cookie: admin.cookie })).statusCode).toBe(200);
   });
 
   it('groups: made, given members, renamed, deleted', async () => {
     const admin = await signedIn('dana', true);
     const omar = await createUser(database.db, { login: 'omar', name: 'Omar' });
-    const made = await call('POST', '/api/v1/groups', {
+    const made = await call('POST', '/api/v2/groups', {
       cookie: admin.cookie,
       body: { name: 'Change approvers', email: 'cab@example.net' },
     });
     expect(made.statusCode).toBe(201);
     const group = made.json() as { id: string };
 
-    const members = await call('PUT', `/api/v1/groups/${group.id}/members`, {
+    const members = await call('PUT', `/api/v2/groups/${group.id}/members`, {
       cookie: admin.cookie,
       body: { users: [omar.id, admin.id] },
     });
     expect(members.json()).toMatchObject({ members: ['dana', 'omar'] });
-    expect((await call('GET', '/api/v1/session', { cookie: admin.cookie })).json()).toMatchObject({
+    expect((await call('GET', '/api/v2/session', { cookie: admin.cookie })).json()).toMatchObject({
       groups: ['Change approvers'],
     });
 
-    const renamed = await call('PATCH', `/api/v1/groups/${group.id}`, {
+    const renamed = await call('PATCH', `/api/v2/groups/${group.id}`, {
       cookie: admin.cookie,
       body: { name: 'CAB', webhookUrl: 'https://hooks.example.net/cab' },
     });
@@ -380,7 +380,7 @@ describe('people and groups, for administrators', () => {
     });
     expect(
       (
-        await call('PUT', `/api/v1/groups/${group.id}/members`, {
+        await call('PUT', `/api/v2/groups/${group.id}/members`, {
           cookie: admin.cookie,
           body: { users: ['nobody'] },
         })
@@ -388,12 +388,12 @@ describe('people and groups, for administrators', () => {
     ).toBe(400);
 
     expect(
-      (await call('DELETE', `/api/v1/groups/${group.id}`, { cookie: admin.cookie })).statusCode,
+      (await call('DELETE', `/api/v2/groups/${group.id}`, { cookie: admin.cookie })).statusCode,
     ).toBe(204);
     expect(
-      (await call('GET', `/api/v1/groups/${group.id}`, { cookie: admin.cookie })).statusCode,
+      (await call('GET', `/api/v2/groups/${group.id}`, { cookie: admin.cookie })).statusCode,
     ).toBe(404);
-    expect((await call('DELETE', '/api/v1/groups/nope', { cookie: admin.cookie })).statusCode).toBe(
+    expect((await call('DELETE', '/api/v2/groups/nope', { cookie: admin.cookie })).statusCode).toBe(
       404,
     );
   });

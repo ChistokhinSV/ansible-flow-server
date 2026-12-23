@@ -21,7 +21,7 @@ export default async function setup() {
   mkdirSync(STATES, { recursive: true });
   for (const theme of ['dark', 'light']) {
     const r = await request.newContext({ baseURL: stack.base });
-    const answer = await r.post('/api/v1/session', {
+    const answer = await r.post('/api/v2/session', {
       data: { login: stack.login, password: stack.password },
     });
     if (!answer.ok()) throw new Error(`Sign-in: ${answer.status()} ${await answer.text()}`);

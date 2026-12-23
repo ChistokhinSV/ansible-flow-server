@@ -98,10 +98,10 @@ Through the API, `targets` when creating or changing an operation:
   after the last target, unless the operation sets `"lastResort": "none"`.
 - An operation without targets runs on the server's built-in worker, as before workers.
 - A launch is refused (`422`) when no target, the last resort included, has a registered worker
-  that may run the workspace. The operation's `where` (in `GET /api/v1/operations/<id>`)
+  that may run the workspace. The operation's `where` (in `GET /api/v2/operations/<id>`)
   says so before Launch, in `refused`, with the same reason.
 - A queued run (a step-by-step or debug run too) says that it waits and why: `waits` in
-  `GET /api/v1/runs/<id>`, with the queue's reason and since when. Its page and the debugger's
+  `GET /api/v2/runs/<id>`, with the queue's reason and since when. Its page and the debugger's
   status line read "Waiting in the queue for a worker for 3 min:" and the reason, a check run's
   too, and keep it while the page is updated live. **Runs › Queue** marks a debug or step-by-step
   run with its badge.
@@ -109,7 +109,7 @@ Through the API, `targets` when creating or changing an operation:
   when the last resort is one of the operation's own targets.
 - A refused target is named in the form: "The main target: a worker is needed." or "Fallback 2:
   ...".
-- `GET /api/v1/worker-targets?workspace=<key>` (`rw` on the workspace) lists the workers and tags
+- `GET /api/v2/worker-targets?workspace=<key>` (`rw` on the workspace) lists the workers and tags
   to choose from, with the default tags and the last resort.
 
 ### Launching a run
@@ -191,7 +191,7 @@ waits** in one line. **Stop** is there for who may stop the run (operator on its
 stop none of them gets no Stop column. A queued run's own page reads why it waits again every 15
 seconds, and its **Started** says **not yet**. Above the
 list, administrators see each worker with its free slots as boxes ("2 free", "full", "offline",
-"update needed"). The page reads the queue again every 10 seconds. `GET /api/v1/queue` gives the
+"update needed"). The page reads the queue again every 10 seconds. `GET /api/v2/queue` gives the
 same, with why each waits, such as:
 
 - `dc-east-1 is offline; moves to server in 3 minutes if it stays offline`
@@ -209,7 +209,7 @@ whose segments ran on different workers says **Segments ran on**, each segment w
 run of an operation that names no targets says only where it ran.
 
 Once runs have gone to more than one worker, the **Runs** list has a **Worker** column (left out on
-a phone) and a **Worker** filter (`?worker=dc-east-1`; `GET /api/v1/runs?worker=` takes a worker's
+a phone) and a **Worker** filter (`?worker=dc-east-1`; `GET /api/v2/runs?worker=` takes a worker's
 name or id). Administrators choose from every worker; others from the workers of the runs they
 were shown. The MCP tool `run_status` says why a queued run waits
 (`waits`) and the worker a run ran on (`worker`). Once a remote worker is registered, a run no target took within the queue wait
@@ -279,7 +279,7 @@ were shown. The MCP tool `run_status` says why a queued run waits
   failed, the run says where, and it offers no **Launch for real**.
 - **The runs list** says when each run was launched, as it is ordered: a queued run sits with the
   runs launched around it. Hover the time for when it started. Opened from a day of the Inbox, it
-  lists the runs made since that day began (`?since=`, also `GET /api/v1/runs?since=`) and says so;
+  lists the runs made since that day began (`?since=`, also `GET /api/v2/runs?since=`) and says so;
   **Show all runs** clears it.
 - **SSH keys with a passphrase**: unlocked into an `ssh-agent` inside the run container, so the
   execution environment image **must contain `openssh-client`**. A wrong passphrase fails the run
@@ -311,7 +311,7 @@ A run that ended counts every host it resolved once, by where it ended:
 When the run never resolved its hosts (it ended before its first step, or its flow cannot be read),
 the total reads "unknown" and nothing is counted.
 
-Over the API, `GET /api/v1/runs/{id}` and `GET /api/v1/runs/{id}/hosts` give `counts`: each with
+Over the API, `GET /api/v2/runs/{id}` and `GET /api/v2/runs/{id}/hosts` give `counts`: each with
 `key` (`end:<key>` for an end, else the word), `label` and `count`, and `failed` for an end that
 fails the run.
 
@@ -356,7 +356,7 @@ Each host of a run that ended gets one line:
 - Runs recorded before 1.3 do not say what changed: their good hosts read `went well`.
 - Past 20 hosts the lines are grouped by outcome, with counts; the group that needs a look first is
   open, and each group opens.
-- The API gives the same: `GET /api/v1/runs/<id>/hosts` (500 hosts a page), and the MCP tool
+- The API gives the same: `GET /api/v2/runs/<id>/hosts` (500 hosts a page), and the MCP tool
   `run_status` lists each host's line.
 
 ## Run again
@@ -410,7 +410,7 @@ got…** opens a table of each host's last known place (with a late report, wher
 - **Run again on another worker…** runs it again, never on the worker it was lost with:
   **Not finished** (the hosts in a step or not reached, the default), **All**, or **Choose**. A real
   run over hosts that were part-way asks first, naming them, and offers **Check run instead**.
-  The API: `POST /api/v1/runs/<id>/relaunch` with `"hosts": "not-finished"` and
+  The API: `POST /api/v2/runs/<id>/relaunch` with `"hosts": "not-finished"` and
   `"avoidWorker": true`.
 - A **late report** (the worker came back after the run was lost) is shown on the lost run in a
   **Reported late** column and in its output ("Received from dc-east-2 at 22:31 UTC, after #42 was

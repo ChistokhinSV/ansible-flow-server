@@ -120,5 +120,5 @@ filter as **rejected** (or **not decided in time**) rather than failed.
   (`awx-segments`).
 - Stopping a waiting run closes its gate and notifies the asked approvers that no decision is needed.
 
-The [API reference](/docs/api) lists `/api/v1/approvals`, `/api/v1/runs/:id/approvals` and who may
+The [API reference](/docs/api) lists `/api/v2/approvals`, `/api/v2/runs/:id/approvals` and who may
 call each.

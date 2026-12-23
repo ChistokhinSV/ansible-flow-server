@@ -1,9 +1,9 @@
-// AFS-435 (ADR-0044 §1): the REST API's versions. /api/v2 is the API 2.0 clients speak; until
-// the web app, the designer and the collection have moved to it, /api/v1 keeps answering in full,
-// and both reach the same routes: a v2 address is read as its v1 twin before the router sees it.
-// Rights, scope and audit are those of the route, so neither version reaches more than the other.
-// When v1 shrinks to its 1.3.1 facade, the routes move to v2 and this turns around.
+// AFS-435 (ADR-0044 §1): the REST API's versions. /api/v2 is the API 2.0 clients speak. Both
+// reach the same routes: a v2 address is read as its v1 twin before the router sees it, so
+// rights, scope and audit are those of the route. At /api/v1 only the facade and the protocols
+// with their own version answer (api/v1gate.ts); the rest is gone.
 import { FEATURES, type ServerMeta, serverMeta } from '../meta';
+import { FACADE_ROUTES } from './v1gate';
 
 export const API_VERSIONS = ['v2', 'v1'] as const;
 export type ApiVersion = (typeof API_VERSIONS)[number];
@@ -33,8 +33,8 @@ export interface ApiMeta extends Omit<ServerMeta, 'features'> {
    */
   apis: {
     v2: { features: string[] };
-    // Gains `deprecated` and the routes of its 1.3.1 facade when v1 shrinks to it (ADR-0044 §2).
-    v1: { features: string[] };
+    /** The 1.3 facade (ADR-0044 §2): deprecated, removed in 2.1; its routes, as "GET /runs". */
+    v1: { features: string[]; deprecated: true; routes: string[] };
   };
 }
 
@@ -45,7 +45,11 @@ export function apiMeta(): ApiMeta {
     ...server,
     apis: {
       v2: { features: [...FEATURES] },
-      v1: { features: [...FEATURES] },
+      v1: {
+        features: [],
+        deprecated: true,
+        routes: [...FACADE_ROUTES].map((r) => r.replace(' /api/v1/', ' /')),
+      },
     },
   };
 }

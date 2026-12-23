@@ -532,7 +532,7 @@ describe('credentials over the API', () => {
       });
       const reply = await app.inject({
         method: 'POST',
-        url: '/api/v1/session',
+        url: '/api/v2/session',
         payload: { login, password: PASSWORD },
       });
       return {
@@ -569,7 +569,7 @@ describe('credentials over the API', () => {
 
   it('a secret goes in and is in no answer and no log line', async () => {
     const SECRET = 'S3cr3t-V4lue-9f2c1e7a';
-    const made = await call('POST', '/api/v1/workspaces/net/credentials', {
+    const made = await call('POST', '/api/v2/workspaces/net/credentials', {
       cookie: admin,
       body: {
         name: 'Vault',
@@ -584,18 +584,18 @@ describe('credentials over the API', () => {
 
     const replies = [
       made,
-      await call('GET', '/api/v1/workspaces/net/credentials', { cookie: member }),
-      await call('GET', `/api/v1/credentials/${id}`, { cookie: member }),
-      await call('PATCH', `/api/v1/credentials/${id}`, {
+      await call('GET', '/api/v2/workspaces/net/credentials', { cookie: member }),
+      await call('GET', `/api/v2/credentials/${id}`, { cookie: member }),
+      await call('PATCH', `/api/v2/credentials/${id}`, {
         cookie: admin,
         body: { name: 'Vault prod', secret: { password: `${SECRET}-2` } },
       }),
       // A refusal does not repeat what was sent either.
-      await call('PATCH', `/api/v1/credentials/${id}`, {
+      await call('PATCH', `/api/v2/credentials/${id}`, {
         cookie: admin,
         body: { secret: { password: SECRET, bogus: SECRET } },
       }),
-      await call('POST', '/api/v1/workspaces/net/credentials', {
+      await call('POST', '/api/v2/workspaces/net/credentials', {
         cookie: admin,
         body: { name: 'Vault prod', kind: 'vault', secret: { password: SECRET } },
       }),
@@ -608,14 +608,14 @@ describe('credentials over the API', () => {
   });
 
   it('the audit log lists only the fields a change changed (AFS-153)', async () => {
-    const made = await call('POST', '/api/v1/workspaces/net/credentials', {
+    const made = await call('POST', '/api/v2/workspaces/net/credentials', {
       cookie: admin,
       body: { name: 'Audited', kind: 'vault', fields: { vaultId: 'a' }, secret: { password: 'p' } },
     });
     const id = made.json().id;
     const changedOf = async (body: object) => {
       expect(
-        (await call('PATCH', `/api/v1/credentials/${id}`, { cookie: admin, body })).statusCode,
+        (await call('PATCH', `/api/v2/credentials/${id}`, { cookie: admin, body })).statusCode,
       ).toBe(200);
       const { entries } = await listAudit(database.db, { action: 'credential.change' });
       return entries[0]?.detail?.changed;
@@ -628,42 +628,42 @@ describe('credentials over the API', () => {
 
   it('everyone signed in sees which there are; administrators change them', async () => {
     const body = { name: 'Token', kind: 'git_token', secret: { token: 't' } };
-    expect((await call('GET', '/api/v1/workspaces/net/credentials')).statusCode).toBe(401);
+    expect((await call('GET', '/api/v2/workspaces/net/credentials')).statusCode).toBe(401);
     expect(
-      (await call('POST', '/api/v1/workspaces/net/credentials', { cookie: member, body }))
+      (await call('POST', '/api/v2/workspaces/net/credentials', { cookie: member, body }))
         .statusCode,
     ).toBe(403);
-    const byReadOnly = await call('POST', '/api/v1/workspaces/net/credentials', {
+    const byReadOnly = await call('POST', '/api/v2/workspaces/net/credentials', {
       auth: `Bearer ${readOnly}`,
       body,
     });
     expect(byReadOnly.statusCode).toBe(403);
     expect(byReadOnly.json().error).toBe('read_only_token');
     expect(
-      (await call('GET', '/api/v1/workspaces/net/credentials', { auth: `Bearer ${readOnly}` }))
+      (await call('GET', '/api/v2/workspaces/net/credentials', { auth: `Bearer ${readOnly}` }))
         .statusCode,
     ).toBe(200);
-    const made = await call('POST', '/api/v1/workspaces/net/credentials', { cookie: admin, body });
+    const made = await call('POST', '/api/v2/workspaces/net/credentials', { cookie: admin, body });
     const id = made.json().id;
     // AFS-150: a name taken is said at the name field.
-    const twice = await call('POST', '/api/v1/workspaces/net/credentials', { cookie: admin, body });
+    const twice = await call('POST', '/api/v2/workspaces/net/credentials', { cookie: admin, body });
     expect(twice.statusCode).toBe(409);
     expect(twice.json()).toMatchObject({ error: 'taken', field: 'name' });
     expect(
-      (await call('PATCH', `/api/v1/credentials/${id}`, { cookie: member, body: { name: 'x' } }))
+      (await call('PATCH', `/api/v2/credentials/${id}`, { cookie: member, body: { name: 'x' } }))
         .statusCode,
     ).toBe(403);
-    expect((await call('DELETE', `/api/v1/credentials/${id}`, { cookie: member })).statusCode).toBe(
+    expect((await call('DELETE', `/api/v2/credentials/${id}`, { cookie: member })).statusCode).toBe(
       403,
     );
-    expect((await call('DELETE', `/api/v1/credentials/${id}`, { cookie: admin })).statusCode).toBe(
+    expect((await call('DELETE', `/api/v2/credentials/${id}`, { cookie: admin })).statusCode).toBe(
       204,
     );
-    expect((await call('GET', `/api/v1/credentials/${id}`, { cookie: admin })).statusCode).toBe(
+    expect((await call('GET', `/api/v2/credentials/${id}`, { cookie: admin })).statusCode).toBe(
       404,
     );
     expect(
-      (await call('GET', '/api/v1/workspaces/nowhere/credentials', { cookie: admin })).statusCode,
+      (await call('GET', '/api/v2/workspaces/nowhere/credentials', { cookie: admin })).statusCode,
     ).toBe(404);
     for (const bad of [
       { name: 'x', kind: 'nope', secret: {} },
@@ -671,7 +671,7 @@ describe('credentials over the API', () => {
       { name: 'x', kind: 'vault', secret: { password: 'p' }, admin: true },
     ])
       expect(
-        (await call('POST', '/api/v1/workspaces/net/credentials', { cookie: admin, body: bad }))
+        (await call('POST', '/api/v2/workspaces/net/credentials', { cookie: admin, body: bad }))
           .statusCode,
         JSON.stringify(bad),
       ).toBe(400);

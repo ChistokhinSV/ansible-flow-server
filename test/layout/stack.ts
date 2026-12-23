@@ -105,7 +105,7 @@ async function seed(
   let cookie = '';
   // biome-ignore lint/suspicious/noExplicitAny: the answers are read by the few fields used here
   const call = async (method: string, path: string, body?: unknown): Promise<any> => {
-    const res = await fetch(`${base}/api/v1${path}`, {
+    const res = await fetch(`${base}/api/v2${path}`, {
       method,
       headers: {
         ...(cookie ? { cookie } : {}),
@@ -227,7 +227,7 @@ async function seed(
   const fileAt = async (commit: string, path: string) =>
     (
       await fetch(
-        `${base}/api/v1/projects/${hello.id}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
+        `${base}/api/v2/projects/${hello.id}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
         { headers: { cookie } },
       )
     ).text();
@@ -609,7 +609,7 @@ scenarios:
     flow,
   });
   // AFS-289: a refused sign-in, so the audit log has a result with its status ("refused 401").
-  await fetch(`${base}/api/v1/session`, {
+  await fetch(`${base}/api/v2/session`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ login: 'mia', password: 'not-her-password' }),
@@ -617,7 +617,7 @@ scenarios:
   // AFS-329: workers: one started with images (its page), one with a long name waiting to
   // start, one draining with many tags. A started one spends its registration and heartbeats
   // as a worker does (it shows offline once the suite runs past 45 s: the page is the same size).
-  const { version } = await call('GET', '/meta');
+  const { version } = (await (await fetch(`${base}/api/meta`)).json()) as { version: string };
   const startWorker = async (input: object, images: { name: string; digest?: string }[] = []) => {
     const made = await call('POST', '/admin/workers', input);
     const started = await fetch(`${base}/api/v1/workers/register`, {

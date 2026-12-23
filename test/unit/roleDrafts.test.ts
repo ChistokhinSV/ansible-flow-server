@@ -119,7 +119,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const api = () => `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/v1`;
+const api = () => `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/v2`;
 const call = async (method: string, path: string, body?: unknown) => {
   const reply = await fetch(`${api()}${path}`, {
     method,

@@ -42,7 +42,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: login, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -50,7 +50,7 @@ beforeAll(async () => {
   dana = await signIn('dana', true);
   omar = await signIn('omar', false);
   lina = await signIn('lina', false);
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'omar', 'rw');
   await grant(database.db, 'net', 'lina', 'ro');
 });
@@ -109,13 +109,13 @@ async function launchConfig(projectId: string, name: string, gitRef: string) {
 describe('branches of a hosted project', () => {
   it('lists, makes, refuses and deletes, and writes each change down like a push', async () => {
     const project = (
-      await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
         key: 'flows',
         name: 'Flows',
         sample: 'hello',
       })
     ).json();
-    const url = `/api/v1/projects/${project.id}/branches`;
+    const url = `/api/v2/projects/${project.id}/branches`;
     const main = project.commit as string;
 
     // ro may look, not change.
@@ -203,13 +203,13 @@ describe('branches of a project with a source', () => {
     g('commit', '-q', '-m', 'First');
     g('push', '-q', source, 'main');
     const project = (
-      await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
         key: 'ext',
         name: 'Ext',
         gitUrl: source,
       })
     ).json();
-    const url = `/api/v1/projects/${project.id}/branches`;
+    const url = `/api/v2/projects/${project.id}/branches`;
     const atSource = () =>
       execFileSync('git', ['--git-dir', source, 'for-each-ref', '--format=%(refname:short)'], {
         encoding: 'utf8',

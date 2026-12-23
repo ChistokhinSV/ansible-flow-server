@@ -1318,7 +1318,7 @@ for (const [name, config] of databases) {
         });
         const reply = await app.inject({
           method: 'POST',
-          url: '/api/v1/session',
+          url: '/api/v2/session',
           payload: { login: 'dana', password: 'correct horse battery staple' },
         });
         cookie =
@@ -1331,7 +1331,7 @@ for (const [name, config] of databases) {
       it('adds, lists, changes, tests and removes a destination, each audited, values never shown', async () => {
         const made = await app.inject({
           method: 'POST',
-          url: '/api/v1/admin/streams',
+          url: '/api/v2/admin/streams',
           headers: { cookie },
           payload: {
             name: 'Collector',
@@ -1347,18 +1347,18 @@ for (const [name, config] of databases) {
         const id = made.json().id as string;
         const bad = await app.inject({
           method: 'POST',
-          url: '/api/v1/admin/streams',
+          url: '/api/v2/admin/streams',
           headers: { cookie },
           payload: { name: 'x', type: 'syslog', syslog: { host: 'a b' } },
         });
         expect(bad.statusCode).toBe(400);
         expect(bad.json()).toMatchObject({ field: 'syslog.host' });
-        const list = await app.inject({ url: '/api/v1/admin/streams', headers: { cookie } });
+        const list = await app.inject({ url: '/api/v2/admin/streams', headers: { cookie } });
         expect(list.json()).toHaveLength(1);
         expect(list.body).not.toContain('example-token-9');
         const changed = await app.inject({
           method: 'PATCH',
-          url: `/api/v1/admin/streams/${id}`,
+          url: `/api/v2/admin/streams/${id}`,
           headers: { cookie },
           // A form sends every field: only what differs is named in the audit log (AFS-307).
           payload: { enabled: false, name: 'Collector', audit: true, maxAgeDays: 7 },
@@ -1367,14 +1367,14 @@ for (const [name, config] of databases) {
         // AFS-312: sending it somewhere else is audited with where to, and where from.
         const moved = await app.inject({
           method: 'PATCH',
-          url: `/api/v1/admin/streams/${id}`,
+          url: `/api/v2/admin/streams/${id}`,
           headers: { cookie },
           payload: { otlp: { endpoint: 'http://127.0.0.1:2/v1' } },
         });
         expect(moved.statusCode).toBe(200);
         const tested = await app.inject({
           method: 'POST',
-          url: `/api/v1/admin/streams/${id}/test`,
+          url: `/api/v2/admin/streams/${id}/test`,
           headers: { cookie },
         });
         expect(tested.json()).toMatchObject({ ok: false });
@@ -1382,13 +1382,13 @@ for (const [name, config] of databases) {
           (
             await app.inject({
               method: 'DELETE',
-              url: `/api/v1/admin/streams/${id}`,
+              url: `/api/v2/admin/streams/${id}`,
               headers: { cookie },
             })
           ).statusCode,
         ).toBe(204);
         expect(
-          (await app.inject({ url: `/api/v1/admin/streams/${id}`, headers: { cookie } }))
+          (await app.inject({ url: `/api/v2/admin/streams/${id}`, headers: { cookie } }))
             .statusCode,
         ).toBe(404);
         const { entries } = await listAudit(db(), { action: 'stream' });
@@ -1417,7 +1417,7 @@ for (const [name, config] of databases) {
         // AFS-307: a test message that was not sent is a failed test, not "ok".
         expect(entries.find((e) => e.action === 'stream.test')?.result).toBe('failed');
         expect(JSON.stringify(entries)).not.toContain('example-token-9');
-        expect((await app.inject({ url: '/api/v1/admin/streams' })).statusCode).toBe(401);
+        expect((await app.inject({ url: '/api/v2/admin/streams' })).statusCode).toBe(401);
       });
     });
   });

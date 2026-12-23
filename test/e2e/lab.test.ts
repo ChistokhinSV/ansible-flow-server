@@ -33,7 +33,7 @@ async function ended(api: Api, id: string, limitMs = 420_000) {
   return until(
     `run ${id} to end`,
     async () => {
-      const run = await api.get(`/api/v1/runs/${id}`);
+      const run = await api.get(`/api/v2/runs/${id}`);
       return ENDED.includes(run.state) && run;
     },
     limitMs,
@@ -41,7 +41,7 @@ async function ended(api: Api, id: string, limitMs = 420_000) {
 }
 
 async function mails(to: string): Promise<{ Subject: string; Snippet: string }[]> {
-  const res = await fetch(`${mailpit}/api/v1/search?query=${encodeURIComponent(`to:${to}`)}`);
+  const res = await fetch(`${mailpit}/api/v2/search?query=${encodeURIComponent(`to:${to}`)}`);
   return ((await res.json()) as { messages: { Subject: string; Snippet: string }[] }).messages;
 }
 
@@ -65,12 +65,12 @@ describe.skipIf(!on)('the lab', () => {
 
   it('routes each host its own way: web hosts, the others, and the one it cannot reach', async () => {
     const id = nodeIds('lab-routing.flow.yaml');
-    const launched = await olga.post(`/api/v1/operations/${world.configs.routing}/launch`, {});
+    const launched = await olga.post(`/api/v2/operations/${world.configs.routing}/launch`, {});
     const run = await ended(olga, launched.id);
     // A host that is not reached ends at a failed end, so the run fails, and only for it.
     expect(run.state).toBe('failed');
     expect(run.error).toMatch(/1 host\(s\) failed/);
-    const { summary } = await olga.get(`/api/v1/runs/${launched.id}/view`);
+    const { summary } = await olga.get(`/api/v2/runs/${launched.id}/view`);
     expect(summary.hosts.sort()).toEqual(['db-01', 'db-02', 'ghost-01', 'web-01', 'web-02']);
     expect(summary.nodes[id('reach')].unreachable).toEqual(['ghost-01']);
     expect(summary.nodes[id('reach')].ok_hosts.sort()).toEqual([
@@ -86,7 +86,7 @@ describe.skipIf(!on)('the lab', () => {
     expect(summary.outcome['ghost-01']).toMatch(/not-reached/);
     expect(summary.problems[id('reach')]['ghost-01'].status).toBe('unreachable');
     // Each host's own output.
-    const host = await olga.get(`/api/v1/runs/${launched.id}/hosts/${id('mark-web')}/web-01`);
+    const host = await olga.get(`/api/v2/runs/${launched.id}/hosts/${id('mark-web')}/web-01`);
     expect(JSON.stringify(host.entries)).toMatch(/changed|ok/);
     // The operation tells olga when a run ends, by email.
     const told = await until('the run-ended email', async () =>
@@ -98,10 +98,10 @@ describe.skipIf(!on)('the lab', () => {
   it('waits for the change board: who may decide, the webhook, the decision and the audit', async () => {
     const id = nodeIds('lab-approval.flow.yaml');
     await fetch(`${catcher}/received`, { method: 'DELETE' });
-    const launched = await olga.post(`/api/v1/operations/${world.configs.approval}/launch`, {});
+    const launched = await olga.post(`/api/v2/operations/${world.configs.approval}/launch`, {});
     await until(
       'the run to wait at its approval',
-      async () => (await olga.get(`/api/v1/runs/${launched.id}`)).state === 'waiting',
+      async () => (await olga.get(`/api/v2/runs/${launched.id}`)).state === 'waiting',
       300_000,
     );
 
@@ -115,12 +115,12 @@ describe.skipIf(!on)('the lab', () => {
     expect(waiting.body.approval.approvers).toEqual(['change-board']);
 
     // Only the change board decides: not who only reads, not who launched.
-    const forAndre = await andre.get('/api/v1/approvals');
+    const forAndre = await andre.get('/api/v2/approvals');
     expect(forAndre.find((a: Json) => a.run.id === launched.id)?.mayDecide).toBe(true);
-    const forOlga = await olga.get('/api/v1/approvals');
+    const forOlga = await olga.get('/api/v2/approvals');
     expect(forOlga.find((a: Json) => a.run.id === launched.id)?.mayDecide).toBe(false);
     const decide = (api: Api, decision: string, comment?: string) =>
-      api.call('POST', `/api/v1/runs/${launched.id}/approvals/approve`, { decision, comment });
+      api.call('POST', `/api/v2/runs/${launched.id}/approvals/approve`, { decision, comment });
     expect((await decide(nina, 'approved')).status).toBe(403);
     expect((await decide(olga, 'approved')).status).toBe(403);
     const decided = await decide(andre, 'approved', 'Change ticket CHG-1042 checked');
@@ -130,11 +130,11 @@ describe.skipIf(!on)('the lab', () => {
 
     const run = await ended(olga, launched.id);
     expect(run.state).toBe('succeeded');
-    const { summary } = await olga.get(`/api/v1/runs/${launched.id}/view`);
+    const { summary } = await olga.get(`/api/v2/runs/${launched.id}/view`);
     expect(summary.nodes[id('change')].ok_hosts.sort()).toEqual(['web-01', 'web-02']);
 
     // Who decided, in the audit; the refused attempts too.
-    const audit = await admin.get('/api/v1/audit?action=approval.decide&limit=20');
+    const audit = await admin.get('/api/v2/audit?action=approval.decide&limit=20');
     const mine = audit.entries.filter((e: Json) => JSON.stringify(e).includes(launched.id));
     expect(mine.find((e: Json) => e.result === 'ok')?.actor.login).toBe('andre');
     expect(
@@ -147,23 +147,23 @@ describe.skipIf(!on)('the lab', () => {
 
   it('a rejection sends the hosts to the rejected end', async () => {
     const id = nodeIds('lab-approval.flow.yaml');
-    const launched = await olga.post(`/api/v1/operations/${world.configs.approval}/launch`, {});
+    const launched = await olga.post(`/api/v2/operations/${world.configs.approval}/launch`, {});
     await until(
       'the run to wait',
-      async () => (await olga.get(`/api/v1/runs/${launched.id}`)).state === 'waiting',
+      async () => (await olga.get(`/api/v2/runs/${launched.id}`)).state === 'waiting',
       300_000,
     );
-    await andre.post(`/api/v1/runs/${launched.id}/approvals/approve`, { decision: 'rejected' });
+    await andre.post(`/api/v2/runs/${launched.id}/approvals/approve`, { decision: 'rejected' });
     const run = await ended(olga, launched.id);
     expect(run.state).toBe('failed');
-    const { summary } = await olga.get(`/api/v1/runs/${launched.id}/view`);
+    const { summary } = await olga.get(`/api/v2/runs/${launched.id}/view`);
     expect(summary.nodes[id('change')]).toBeUndefined();
     expect(summary.outcome['web-01']).toMatch(/rejected/);
   });
 
   it('a schedule launches the configuration by itself', async () => {
     const at = new Date(Date.now() + 40_000).toISOString();
-    const schedule = await admin.post(`/api/v1/operations/${world.configs.quick}/schedules`, {
+    const schedule = await admin.post(`/api/v2/operations/${world.configs.quick}/schedules`, {
       name: 'In a moment',
       kind: 'once',
       onceAt: at,
@@ -172,7 +172,7 @@ describe.skipIf(!on)('the lab', () => {
     const fired = await until(
       'the schedule to fire',
       async () => {
-        const list = await admin.get(`/api/v1/operations/${world.configs.quick}/schedules`);
+        const list = await admin.get(`/api/v2/operations/${world.configs.quick}/schedules`);
         return list.find((s: Json) => s.id === schedule.id)?.last?.run;
       },
       150_000,
@@ -183,7 +183,7 @@ describe.skipIf(!on)('the lab', () => {
   });
 
   it('an agent launches and follows a run over MCP with a token', async () => {
-    const token = await olga.post('/api/v1/tokens', { name: 'e2e agent', expiresInDays: 1 });
+    const token = await olga.post('/api/v2/tokens', { name: 'e2e agent', expiresInDays: 1 });
     const client = new Client({ name: 'e2e-agent', version: '1.0.0' });
     await client.connect(
       new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
@@ -218,7 +218,7 @@ describe.skipIf(!on)('the lab', () => {
       );
       expect(status.state).toBe('succeeded');
       expect(status.requestedBy.login).toBe('olga');
-      const audit = await admin.get('/api/v1/audit?action=run.launch&source=mcp&limit=5');
+      const audit = await admin.get('/api/v2/audit?action=run.launch&source=mcp&limit=5');
       expect(audit.entries[0].actor.login).toBe('olga');
     } finally {
       await client.close();
@@ -226,16 +226,16 @@ describe.skipIf(!on)('the lab', () => {
   });
 
   it.skipIf(!buildEe)('builds an execution environment and runs a flow in it', async () => {
-    const env = await admin.post(`/api/v1/workspaces/${world.workspace}/environments`, {
+    const env = await admin.post(`/api/v2/workspaces/${world.workspace}/environments`, {
       name: 'lab-posix',
       kind: 'spec',
       spec: { collections: [{ name: 'ansible.posix', version: 'latest' }], python: [], system: [] },
     });
-    const build = await admin.post(`/api/v1/environments/${env.id}/builds`);
+    const build = await admin.post(`/api/v2/environments/${env.id}/builds`);
     const done = await until(
       'the build',
       async () => {
-        const builds = await admin.get(`/api/v1/environments/${env.id}/builds`);
+        const builds = await admin.get(`/api/v2/environments/${env.id}/builds`);
         const b = builds.find((x: Json) => x.id === build.id);
         return ['done', 'failed'].includes(b.state) && b;
       },
@@ -244,16 +244,16 @@ describe.skipIf(!on)('the lab', () => {
     );
     if (done.state !== 'done')
       throw new Error(
-        `The build failed: ${done.error}\n${await admin.ok('GET', `/api/v1/environments/${env.id}/builds/${build.id}/log`)}`,
+        `The build failed: ${done.error}\n${await admin.ok('GET', `/api/v2/environments/${env.id}/builds/${build.id}/log`)}`,
       );
-    await admin.patch(`/api/v1/operations/${world.configs.quick}`, { environment: env.id });
+    await admin.patch(`/api/v2/operations/${world.configs.quick}`, { environment: env.id });
     try {
-      const launched = await olga.post(`/api/v1/operations/${world.configs.quick}/launch`, {});
+      const launched = await olga.post(`/api/v2/operations/${world.configs.quick}/launch`, {});
       const run = await ended(olga, launched.id);
       expect(run.eeImage).toBe(done.image);
       expect(run.state).toBe('succeeded');
     } finally {
-      await admin.patch(`/api/v1/operations/${world.configs.quick}`, { environment: null });
+      await admin.patch(`/api/v2/operations/${world.configs.quick}`, { environment: null });
     }
   });
 });

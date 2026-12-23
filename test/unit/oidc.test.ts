@@ -160,7 +160,7 @@ describe('sign-in with an OIDC provider', () => {
     await createUser(database.db, { login: 'omar', name: 'Omar', password: PASSWORD });
     netops = (await createGroup(database.db, { name: 'netops' })).id;
     lab = (await createGroup(database.db, { name: 'lab' })).id;
-    const signed = await call('POST', '/api/v1/session', undefined, {
+    const signed = await call('POST', '/api/v2/session', undefined, {
       login: 'dana',
       password: PASSWORD,
     });
@@ -173,7 +173,7 @@ describe('sign-in with an OIDC provider', () => {
   });
 
   it('an administrator adds a provider; the sign-in page lists it', async () => {
-    const made = await call('POST', '/api/v1/admin/oidc-providers', admin, {
+    const made = await call('POST', '/api/v2/admin/oidc-providers', admin, {
       key: 'keycloak',
       name: 'Keycloak',
       issuer,
@@ -196,10 +196,10 @@ describe('sign-in with an OIDC provider', () => {
       local: 'all',
       providers: [{ key: 'keycloak', name: 'Keycloak' }],
     });
-    const test = await call('POST', `/api/v1/admin/oidc-providers/${made.json().id}/test`, admin);
+    const test = await call('POST', `/api/v2/admin/oidc-providers/${made.json().id}/test`, admin);
     expect(test.json()).toMatchObject({ ok: true, issuer, pkce: true });
     // Not with http to another machine; not by a person who is not an administrator.
-    const far = await call('POST', '/api/v1/admin/oidc-providers', admin, {
+    const far = await call('POST', '/api/v2/admin/oidc-providers', admin, {
       key: 'far',
       name: 'Far',
       issuer: 'http://login.example.net/realms/net',
@@ -219,7 +219,7 @@ describe('sign-in with an OIDC provider', () => {
     expect(back.statusCode).toBe(302);
     expect(back.headers.location).toBe('/runs');
     const mia = cookieOf(back.headers['set-cookie']);
-    const me = (await call('GET', '/api/v1/session', mia)).json();
+    const me = (await call('GET', '/api/v2/session', mia)).json();
     expect(me).toMatchObject({
       login: 'mia.ortega',
       name: 'Mia Ortega',
@@ -230,7 +230,7 @@ describe('sign-in with an OIDC provider', () => {
     // No password: such a person signs in at the provider only.
     expect(
       (
-        await call('POST', '/api/v1/session', undefined, {
+        await call('POST', '/api/v2/session', undefined, {
           login: 'mia.ortega',
           password: PASSWORD,
         })
@@ -241,7 +241,7 @@ describe('sign-in with an OIDC provider', () => {
     await setMembers(database.db, lab, [me.id]);
     const again = await signInAs({ sub: 'f3c1-mia', preferred_username: 'mia.ortega', groups: [] });
     const now = (
-      await call('GET', '/api/v1/session', cookieOf(again.headers['set-cookie']))
+      await call('GET', '/api/v2/session', cookieOf(again.headers['set-cookie']))
     ).json();
     expect(now.admin).toBe(false);
     expect(now.groups).toEqual(['lab']);
@@ -250,7 +250,7 @@ describe('sign-in with an OIDC provider', () => {
 
   it('another person with the same login is told apart; a used or forged return is refused', async () => {
     const other = await signInAs({ sub: 'zz-9', preferred_username: 'mia.ortega' });
-    const me = (await call('GET', '/api/v1/session', cookieOf(other.headers['set-cookie']))).json();
+    const me = (await call('GET', '/api/v2/session', cookieOf(other.headers['set-cookie']))).json();
     expect(me.login).toBe('mia.ortega-2');
 
     // The same answer twice: the second is refused.
@@ -275,37 +275,37 @@ describe('sign-in with an OIDC provider', () => {
 
   it('passwords for administrators only: others are sent to the provider', async () => {
     expect(
-      (await call('PUT', '/api/v1/admin/sign-in', admin, { local: 'admins' })).statusCode,
+      (await call('PUT', '/api/v2/admin/sign-in', admin, { local: 'admins' })).statusCode,
     ).toBe(200);
     expect((await call('GET', '/api/v1/auth/methods')).json().local).toBe('admins');
-    const omar = await call('POST', '/api/v1/session', undefined, {
+    const omar = await call('POST', '/api/v2/session', undefined, {
       login: 'omar',
       password: PASSWORD,
     });
     expect(omar.statusCode).toBe(403);
     expect(omar.json().error).toBe('provider_only');
-    const dana = await call('POST', '/api/v1/session', undefined, {
+    const dana = await call('POST', '/api/v2/session', undefined, {
       login: 'dana',
       password: PASSWORD,
     });
     expect(dana.statusCode).toBe(200);
-    await call('PUT', '/api/v1/admin/sign-in', admin, { local: 'all' });
+    await call('PUT', '/api/v2/admin/sign-in', admin, { local: 'all' });
   });
 
   it('removing the provider takes back what it gave; its people stay', async () => {
     const back = await signInAs({ sub: 'f3c1-mia', groups: ['/netops', 'flows-admins'] });
-    const mia = (await call('GET', '/api/v1/session', cookieOf(back.headers['set-cookie']))).json();
+    const mia = (await call('GET', '/api/v2/session', cookieOf(back.headers['set-cookie']))).json();
     expect(mia.admin).toBe(true);
-    const [p] = (await call('GET', '/api/v1/admin/oidc-providers', admin)).json();
-    expect((await call('DELETE', `/api/v1/admin/oidc-providers/${p.id}`, admin)).statusCode).toBe(
+    const [p] = (await call('GET', '/api/v2/admin/oidc-providers', admin)).json();
+    expect((await call('DELETE', `/api/v2/admin/oidc-providers/${p.id}`, admin)).statusCode).toBe(
       204,
     );
-    const user = (await call('GET', `/api/v1/users/${mia.id}`, admin)).json();
+    const user = (await call('GET', `/api/v2/users/${mia.id}`, admin)).json();
     expect(user.admin).toBe(false);
     expect(user.groups).toEqual(['lab']);
     expect((await call('GET', '/api/v1/auth/methods')).json().providers).toEqual([]);
     // AFS-134: with no provider left, passwords for administrators only would lock others out.
-    const locked = await call('PUT', '/api/v1/admin/sign-in', admin, { local: 'admins' });
+    const locked = await call('PUT', '/api/v2/admin/sign-in', admin, { local: 'admins' });
     expect(locked.statusCode).toBe(409);
     expect(locked.json().error).toBe('locks_out');
     expect((await call('GET', '/api/v1/auth/methods')).json().local).toBe('all');

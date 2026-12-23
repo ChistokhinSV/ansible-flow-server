@@ -83,7 +83,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: `${login} Whitfield`, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -98,21 +98,21 @@ beforeAll(async () => {
       .executeTakeFirstOrThrow()
   ).id;
   linaToken = (await createToken(database.db, linaId, { name: 'ci' })).token;
-  await call({ cookie: dana }, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call({ cookie: dana }, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'lina', 'operator');
   const project = (
-    await call({ cookie: dana }, 'POST', '/api/v1/workspaces/net/projects', {
+    await call({ cookie: dana }, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'edge',
       name: 'Edge',
       sample: 'hello',
     })
   ).json();
   projectId = project.id;
-  const saved = await call({ cookie: dana }, 'POST', `/api/v1/projects/${project.id}/files`, {
+  const saved = await call({ cookie: dana }, 'POST', `/api/v2/projects/${project.id}/files`, {
     changes: [{ op: 'write', path: FILE, text: FLOW }],
   });
   expect(saved.statusCode, saved.body).toBe(201);
-  const made = await call({ cookie: dana }, 'POST', `/api/v1/projects/${project.id}/operations`, {
+  const made = await call({ cookie: dana }, 'POST', `/api/v2/projects/${project.id}/operations`, {
     name: 'Planned',
     flowFile: FILE,
     mode: 'check',
@@ -127,7 +127,7 @@ afterAll(async () => {
   await database.close();
 });
 
-const at = (version = 'v1') => `/api/${version}/operations/${config}`;
+const at = (version = 'v2') => `/api/${version}/operations/${config}`;
 const BODY = { inputs: { site: 'berlin', api_token: SECRET } };
 
 describe('the run plan (AFS-436)', () => {
@@ -187,7 +187,7 @@ describe('the run plan (AFS-436)', () => {
     expect(await runs()).toBe(before);
   });
 
-  it('a real run by a token at v2 says what it expects; v1 and a person need not', async () => {
+  it('a real run by a token at v2 says what it expects; a person need not; v1 is gone', async () => {
     const real = { ...BODY, mode: 'real' };
     const bare = await call({ token: linaToken }, 'POST', `${at('v2')}/launch`, real);
     expect(bare.statusCode, bare.body).toBe(428);
@@ -198,7 +198,10 @@ describe('the run plan (AFS-436)', () => {
       expect: shown.expect,
     });
     expect(ok.statusCode, ok.body).toBe(201);
-    expect((await call({ token: linaToken }, 'POST', `${at()}/launch`, real)).statusCode).toBe(201);
+    // AFS-435 part 2b: a launch at v1, which needed no expect, is gone: it never runs.
+    expect((await call({ token: linaToken }, 'POST', `${at('v1')}/launch`, real)).statusCode).toBe(
+      410,
+    );
     expect((await call({ cookie: lina }, 'POST', `${at('v2')}/launch`, real)).statusCode).toBe(201);
     // A check run by a token at v2 needs no expect either.
     expect((await call({ token: linaToken }, 'POST', `${at('v2')}/launch`, BODY)).statusCode).toBe(
@@ -250,19 +253,19 @@ describe('the run plan of Run again and of a published operation (AFS-436)', () 
 
   it('Run again: its check names the run it runs again; it runs only the plan shown', async () => {
     const old = await ended();
-    const check = await call({ cookie: lina }, 'POST', `/api/v1/runs/${old}/relaunch/check`, {});
+    const check = await call({ cookie: lina }, 'POST', `/api/v2/runs/${old}/relaunch/check`, {});
     expect(check.statusCode, check.body).toBe(200);
     const { plan, expect: fingerprint } = check.json();
     expect(plan).toMatchObject({ again: { run: old }, mode: 'check', targets: ['localhost'] });
     expect(check.body).not.toContain(SECRET);
     // Shown a check, sent as a real run: another plan, refused, nothing runs.
-    const other = await call({ cookie: lina }, 'POST', `/api/v1/runs/${old}/relaunch`, {
+    const other = await call({ cookie: lina }, 'POST', `/api/v2/runs/${old}/relaunch`, {
       mode: 'real',
       expect: fingerprint,
     });
     expect(other.statusCode).toBe(409);
     expect(other.json()).toMatchObject({ error: 'plan_changed', plan: { mode: 'real' } });
-    const again = await call({ cookie: lina }, 'POST', `/api/v1/runs/${old}/relaunch`, {
+    const again = await call({ cookie: lina }, 'POST', `/api/v2/runs/${old}/relaunch`, {
       expect: fingerprint,
     });
     expect(again.statusCode, again.body).toBe(201);
@@ -298,7 +301,7 @@ describe('the run plan of Run again and of a published operation (AFS-436)', () 
         (
           await app.inject({
             method: 'POST',
-            url: '/api/v1/session',
+            url: '/api/v2/session',
             payload: { login: 'omar', password: PASSWORD },
           })
         ).headers['set-cookie'],
@@ -310,7 +313,7 @@ describe('the run plan of Run again and of a published operation (AFS-436)', () 
       user: 'omar',
     });
     expect(granted.statusCode, granted.body).toBe(201);
-    const runAt = `/api/v1/operations/published/${config}`;
+    const runAt = `/api/v2/operations/published/${config}`;
     const check = await call({ cookie: omar }, 'POST', `${runAt}/check`, {
       inputs: { site: 'berlin' },
     });
@@ -341,7 +344,7 @@ describe('the run plan of Run again and of a published operation (AFS-436)', () 
 // AFS-436: a new publication with real runs runs one commit until "Update to latest".
 describe('a pinned publication', () => {
   it('runs the commit it was published at, says what an update brings, and follows only by choice', async () => {
-    const made = await call({ cookie: dana }, 'POST', `/api/v1/projects/${projectId}/operations`, {
+    const made = await call({ cookie: dana }, 'POST', `/api/v2/projects/${projectId}/operations`, {
       name: 'Pinned',
       flowFile: FILE,
       mode: 'check',
@@ -349,7 +352,7 @@ describe('a pinned publication', () => {
       inputs: { devices: ['localhost'] },
     });
     expect(made.statusCode, made.body).toBe(201);
-    const op = `/api/v1/operations/${made.json().id}`;
+    const op = `/api/v2/operations/${made.json().id}`;
     const settings = {
       title: 'Say hello for real',
       summary: 'Says hello to the lab.',
@@ -363,12 +366,12 @@ describe('a pinned publication', () => {
     expect(published.json().follow).toBe(false);
 
     // The branch moves on; the publication does not.
-    const saved = await call({ cookie: dana }, 'POST', `/api/v1/projects/${projectId}/files`, {
+    const saved = await call({ cookie: dana }, 'POST', `/api/v2/projects/${projectId}/files`, {
       changes: [{ op: 'write', path: 'notes/change.txt', text: 'A later change\n' }],
       message: 'Add a note',
     });
     expect(saved.statusCode, saved.body).toBe(201);
-    const runAt = `/api/v1/operations/published/${made.json().id}`;
+    const runAt = `/api/v2/operations/published/${made.json().id}`;
     const check = await call({ cookie: dana }, 'POST', `${runAt}/check`, {
       inputs: { site: 'berlin' },
     });
@@ -401,7 +404,7 @@ describe('a pinned publication', () => {
     expect(again.json().commit).toBe(latest);
 
     // Not in the report while pinned; listed once it follows the branch by choice.
-    const before = await call({ cookie: dana }, 'GET', '/api/v1/upgrade-report');
+    const before = await call({ cookie: dana }, 'GET', '/api/v2/upgrade-report');
     expect(before.statusCode, before.body).toBe(200);
     expect(before.json().publications).toEqual([]);
     const follows = await call({ cookie: dana }, 'PUT', `${op}/publication`, {
@@ -410,7 +413,7 @@ describe('a pinned publication', () => {
     });
     expect(follows.json().commit).toBeUndefined();
     expect(follows.json().follow).toBe(true);
-    const report = await call({ cookie: dana }, 'GET', '/api/v1/upgrade-report');
+    const report = await call({ cookie: dana }, 'GET', '/api/v2/upgrade-report');
     expect(report.json().publications).toEqual([
       expect.objectContaining({
         operationName: 'Pinned',
@@ -420,7 +423,7 @@ describe('a pinned publication', () => {
       }),
     ]);
     // Only administrators read the report.
-    expect((await call({ cookie: lina }, 'GET', '/api/v1/upgrade-report')).statusCode).toBe(403);
+    expect((await call({ cookie: lina }, 'GET', '/api/v2/upgrade-report')).statusCode).toBe(403);
   });
 });
 

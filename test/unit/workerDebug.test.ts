@@ -331,14 +331,14 @@ describe('a debug run on a remote worker', () => {
     expect(played.requests[0]?.step).toMatchObject({ points: [FACTS], debug: true });
 
     // Inspect on node B: answered by the worker through the database, waited for in the request.
-    const scopes = await onB('POST', `/api/v1/runs/${run.id}/inspect`, {
+    const scopes = await onB('POST', `/api/v2/runs/${run.id}/inspect`, {
       op: 'scopes',
       host: 'fw-01',
     });
     expect(scopes.statusCode, scopes.body).toBe(200);
     expect(scopes.json().scopes).toEqual([{ id: 'host', name: 'Host variables' }]);
     // An evaluate that would show a secret the run was given is masked before it leaves.
-    const evaluated = await onB('POST', `/api/v1/runs/${run.id}/inspect`, {
+    const evaluated = await onB('POST', `/api/v2/runs/${run.id}/inspect`, {
       op: 'eval',
       host: 'fw-01',
       expr: '{{ lookup_token }}',
@@ -355,7 +355,7 @@ describe('a debug run on a remote worker', () => {
     // New pause points reach the driver; its control is kept with the run.
     const put = await onB(
       'PUT',
-      `/api/v1/projects/${project.id}/pause-points?path=flows/hello.flow.yaml`,
+      `/api/v2/projects/${project.id}/pause-points?path=flows/hello.flow.yaml`,
       {
         points: [FACTS, PING],
       },
@@ -366,19 +366,19 @@ describe('a debug run on a remote worker', () => {
     await until(async () => (await queue.stepRecord(run.id))?.control?.points?.length === 2);
 
     // Step on node B: the worker's driver gets it, the output says who.
-    const stepped = await onB('POST', `/api/v1/runs/${run.id}/step`, { command: 'step' });
+    const stepped = await onB('POST', `/api/v2/runs/${run.id}/step`, { command: 'step' });
     expect(stepped.statusCode, stepped.body).toBe(202);
     expect(played.sent).toEqual(['step']);
     await until(async () => (await queue.get(run.id))?.pausedBefore === 'Check the host answers');
     await until(() => outputOf(run.id).includes('Step by Dana Whitfield'));
 
     // A command that does not fit is refused in the worker's words.
-    const again = await onB('POST', `/api/v1/runs/${run.id}/step`, { command: 'pause' });
+    const again = await onB('POST', `/api/v2/runs/${run.id}/step`, { command: 'pause' });
     expect(again.statusCode).toBe(409);
     expect(again.json().message).toContain('paused already');
 
     // Stop: the run ends stopped by Dana before the step it waited at.
-    const stopped = await onB('POST', `/api/v1/runs/${run.id}/step`, { command: 'stop' });
+    const stopped = await onB('POST', `/api/v2/runs/${run.id}/step`, { command: 'stop' });
     expect(stopped.statusCode).toBe(202);
     await until(async () => (await queue.get(run.id))?.state === 'cancelled');
     expect((await queue.get(run.id))?.error).toBe(
@@ -396,7 +396,7 @@ describe('a debug run on a remote worker', () => {
     });
     // An inspect of an ended run is refused as before.
     expect(
-      (await onB('POST', `/api/v1/runs/${run.id}/inspect`, { op: 'scopes', host: 'fw-01' }))
+      (await onB('POST', `/api/v2/runs/${run.id}/inspect`, { op: 'scopes', host: 'fw-01' }))
         .statusCode,
     ).toBe(410);
     await agent.stop();
@@ -419,7 +419,7 @@ describe('a debug run on a remote worker', () => {
       .where('id', '=', run.id)
       .execute();
     const began = Date.now();
-    const stepped = await onB('POST', `/api/v1/runs/${run.id}/step`, { command: 'continue' });
+    const stepped = await onB('POST', `/api/v2/runs/${run.id}/step`, { command: 'continue' });
     expect(stepped.statusCode).toBe(409);
     expect(stepped.json().message).toContain('dc-east-2 did not answer within 10 seconds');
     expect(Date.now() - began).toBeLessThan(13_000);
@@ -466,7 +466,7 @@ describe("the launch dialog's inventory", () => {
     );
     await agent.start();
     // The built-in worker's configuration: read on the server, as before.
-    const atServer = await onB('POST', `/api/v1/operations/${config}/facts`, {});
+    const atServer = await onB('POST', `/api/v2/operations/${config}/facts`, {});
     expect(atServer.statusCode, atServer.body).toBe(200);
     expect(atServer.json().environment).toBe('the server');
     expect(local.length).toBe(1);
@@ -478,7 +478,7 @@ describe("the launch dialog's inventory", () => {
       .where('id', '=', config)
       .execute();
     await until(async () => (await registry.get(w.id))?.state === 'online');
-    const facts = await onB('POST', `/api/v1/operations/${config}/facts`, {});
+    const facts = await onB('POST', `/api/v2/operations/${config}/facts`, {});
     expect(facts.statusCode, facts.body).toBe(200);
     expect(facts.json()).toMatchObject({
       worker: 'dc-west-1',
@@ -507,9 +507,9 @@ describe("the launch dialog's inventory", () => {
       .where('id', '=', w.id)
       .execute();
     // AFS-402: asked to read again: what the worker said a moment ago is kept otherwise.
-    const kept = await onB('POST', `/api/v1/operations/${config}/facts`, {});
+    const kept = await onB('POST', `/api/v2/operations/${config}/facts`, {});
     expect(kept.json()).toMatchObject({ worker: 'dc-west-1', readAt: expect.any(String) });
-    const resort = await onB('POST', `/api/v1/operations/${config}/facts`, { fresh: true });
+    const resort = await onB('POST', `/api/v2/operations/${config}/facts`, { fresh: true });
     expect(resort.json().environment).toBe('the server');
     expect(local.length).toBe(2);
     await database.db
@@ -517,7 +517,7 @@ describe("the launch dialog's inventory", () => {
       .set({ last_resort: 'none' })
       .where('id', '=', config)
       .execute();
-    const none = await onB('POST', `/api/v1/operations/${config}/facts`, {});
+    const none = await onB('POST', `/api/v2/operations/${config}/facts`, {});
     expect(none.json().factsError).toContain('No worker of this operation');
     expect(local.length).toBe(2);
     await database.db

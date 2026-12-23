@@ -60,7 +60,7 @@ export class Api {
 
   static async signIn(base: string, login: string, password: string): Promise<Api> {
     const api = new Api(base);
-    await api.ok('POST', '/api/v1/session', { login, password });
+    await api.ok('POST', '/api/v2/session', { login, password });
     return api;
   }
 }

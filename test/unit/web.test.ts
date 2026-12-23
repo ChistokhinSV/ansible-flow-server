@@ -179,7 +179,7 @@ describe('the web application', () => {
   });
 
   it("leaves the server's own addresses alone", async () => {
-    for (const url of ['/api/v1/nothing', '/api', '/git/network/edge.git/HEAD', '/healthz/x']) {
+    for (const url of ['/api/v2/nothing', '/api', '/git/network/edge.git/HEAD', '/healthz/x']) {
       const reply = await get(url);
       expect(reply.statusCode, url).toBe(404);
       expect(reply.json().error, url).toBe('not_found');

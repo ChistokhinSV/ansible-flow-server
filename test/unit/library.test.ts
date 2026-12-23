@@ -39,18 +39,18 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: login, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
   };
   dana = await signIn('dana', true);
   omar = await signIn('omar', false);
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'platform', name: 'Platform' });
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'platform', name: 'Platform' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'omar', 'rw');
   library = (
-    await call(dana, 'POST', '/api/v1/workspaces/platform/projects', {
+    await call(dana, 'POST', '/api/v2/workspaces/platform/projects', {
       key: 'patterns',
       name: 'Patterns',
       sample: 'firewall-upgrade',
@@ -71,7 +71,7 @@ function call(cookie: string, method: 'GET' | 'POST' | 'PATCH', url: string, bod
   });
 }
 const listed = async (who: string) =>
-  (await call(who, 'GET', '/api/v1/library/subflows')).json().subflows as { from: string }[];
+  (await call(who, 'GET', '/api/v2/library/subflows')).json().subflows as { from: string }[];
 
 describe('the flow library', () => {
   it('offers a library project subflows to those who may read its workspace', async () => {
@@ -80,9 +80,9 @@ describe('the flow library', () => {
     // Only an administrator makes a project a library. Omar has no access to its workspace: the
     // project is not there for him (AFS-397: as on every route, not "forbidden").
     expect(
-      (await call(omar, 'PATCH', `/api/v1/projects/${library.id}`, { library: true })).statusCode,
+      (await call(omar, 'PATCH', `/api/v2/projects/${library.id}`, { library: true })).statusCode,
     ).toBe(404);
-    const made = await call(dana, 'PATCH', `/api/v1/projects/${library.id}`, { library: true });
+    const made = await call(dana, 'PATCH', `/api/v2/projects/${library.id}`, { library: true });
     expect(made.json()).toMatchObject({ library: true });
 
     const all = await listed(dana);
@@ -105,37 +105,37 @@ describe('the flow library', () => {
     });
 
     // AFS-289: the library projects are listed too (one with no subflow would be the only sign).
-    expect((await call(dana, 'GET', '/api/v1/library/subflows')).json().projects).toEqual([
+    expect((await call(dana, 'GET', '/api/v2/library/subflows')).json().projects).toEqual([
       { workspace: 'platform', project: 'patterns', name: 'Patterns', mayWrite: true },
     ]);
 
     // Omar may not read the platform workspace: the library is not his to see.
     expect(await listed(omar)).toEqual([]);
-    expect((await call(omar, 'GET', '/api/v1/library/subflows')).json().projects).toEqual([]);
+    expect((await call(omar, 'GET', '/api/v2/library/subflows')).json().projects).toEqual([]);
     const hidden = await call(
       omar,
       'GET',
-      `/api/v1/library/subflow?from=${encodeURIComponent(BACKUP)}`,
+      `/api/v2/library/subflow?from=${encodeURIComponent(BACKUP)}`,
     );
     expect(hidden.statusCode).toBe(404);
     await grant(database.db, 'platform', 'omar', 'ro');
     expect((await listed(omar)).length).toBe(5);
 
     const one = (
-      await call(omar, 'GET', `/api/v1/library/subflow?from=${encodeURIComponent(BACKUP)}`)
+      await call(omar, 'GET', `/api/v2/library/subflow?from=${encodeURIComponent(BACKUP)}`)
     ).json();
     expect(one).toMatchObject({ from: BACKUP, version: 1, commit: library.commit });
     expect(one.node).toMatchObject({ key: 'backup', type: 'subflow' });
     expect(one.node.subflow.nodes.length).toBeGreaterThan(0);
     expect(
-      (await call(omar, 'GET', '/api/v1/library/subflow?from=afs%3A%2F%2Fplatform%2Fx')).statusCode,
+      (await call(omar, 'GET', '/api/v2/library/subflow?from=afs%3A%2F%2Fplatform%2Fx')).statusCode,
     ).toBe(404);
   });
 
   it('a new commit of the library flow is what it offers next; a copy at the older one is behind', async () => {
     // A flow of another project takes a copy, in a draft saved as one commit.
     const user = (
-      await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
         key: 'edge',
         name: 'Edge',
         sample: 'hello',
@@ -146,13 +146,13 @@ describe('the flow library', () => {
       await call(
         omar,
         'POST',
-        `/api/v1/projects/${user.id}/drafts?path=${encodeURIComponent(flow)}`,
+        `/api/v2/projects/${user.id}/drafts?path=${encodeURIComponent(flow)}`,
       )
     ).json();
     const got = (
-      await call(omar, 'GET', `/api/v1/library/subflow?from=${encodeURIComponent(BACKUP)}`)
+      await call(omar, 'GET', `/api/v2/library/subflow?from=${encodeURIComponent(BACKUP)}`)
     ).json();
-    const added = await call(omar, 'POST', `/api/v1/drafts/${draft.id}/commands`, {
+    const added = await call(omar, 'POST', `/api/v2/drafts/${draft.id}/commands`, {
       command: {
         kind: 'addReference',
         from: BACKUP,
@@ -162,13 +162,13 @@ describe('the flow library', () => {
       },
     });
     expect(added.statusCode).toBe(200);
-    expect((await call(omar, 'POST', `/api/v1/drafts/${draft.id}/save`, {})).statusCode).toBe(200);
+    expect((await call(omar, 'POST', `/api/v2/drafts/${draft.id}/save`, {})).statusCode).toBe(200);
     const view = async () =>
       (
         await call(
           omar,
           'GET',
-          `/api/v1/projects/${user.id}/flows/view?path=${encodeURIComponent(flow)}`,
+          `/api/v2/projects/${user.id}/flows/view?path=${encodeURIComponent(flow)}`,
         )
       ).json().snapshot;
     const before = await view();
@@ -185,9 +185,9 @@ describe('the flow library', () => {
       message: 'Version 2',
     });
     await git.publish(library.id, 'main', library.commit, next);
-    await call(dana, 'POST', `/api/v1/projects/${library.id}/sync`);
+    await call(dana, 'POST', `/api/v2/projects/${library.id}/sync`);
     const one = (
-      await call(omar, 'GET', `/api/v1/library/subflow?from=${encodeURIComponent(BACKUP)}`)
+      await call(omar, 'GET', `/api/v2/library/subflow?from=${encodeURIComponent(BACKUP)}`)
     ).json();
     expect(one).toMatchObject({ version: 2, commit: next });
     const after = await view();
@@ -204,7 +204,7 @@ describe('the flow library', () => {
       message: 'A readme',
     });
     await git.publish(library.id, 'main', next, other);
-    await call(dana, 'POST', `/api/v1/projects/${library.id}/sync`);
+    await call(dana, 'POST', `/api/v2/projects/${library.id}/sync`);
     const still = ((await listed(omar)) as unknown as { file: string; commit: string }[]).filter(
       (s) => s.file === FILE,
     );

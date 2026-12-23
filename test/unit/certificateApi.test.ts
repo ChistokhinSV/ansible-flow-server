@@ -33,7 +33,7 @@ const call = (
 ) =>
   app.inject({
     method,
-    url: `/api/v1/admin/certificate${url}`,
+    url: `/api/v2/admin/certificate${url}`,
     headers: {
       ...(options.cookie ? { cookie: options.cookie } : {}),
       ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
@@ -47,7 +47,7 @@ async function signIn(login: string, admin: boolean): Promise<string> {
   if (admin) danaToken = (await createToken(database.db, user.id, { name: 't' })).token;
   const reply = await app.inject({
     method: 'POST',
-    url: '/api/v1/session',
+    url: '/api/v2/session',
     headers: { 'content-type': 'application/json' },
     payload: JSON.stringify({ login, password: PASSWORD }),
   });
@@ -97,7 +97,7 @@ describe('the server certificate over HTTP', () => {
     });
 
     // AFS-143: anyone may download the certificate in use, to tell git to trust it.
-    const pem = await app.inject({ method: 'GET', url: '/api/v1/certificate.pem' });
+    const pem = await app.inject({ method: 'GET', url: '/api/v2/certificate.pem' });
     expect(pem.statusCode).toBe(200);
     expect(pem.headers['content-disposition']).toMatch(/server-certificate\.pem/);
     expect(pem.body).toMatch(/BEGIN CERTIFICATE/);

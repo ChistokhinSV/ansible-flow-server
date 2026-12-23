@@ -41,7 +41,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name: login, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -49,11 +49,11 @@ beforeAll(async () => {
   dana = await signIn('dana', true);
   omar = await signIn('omar', false);
   lina = await signIn('lina', false);
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'omar', 'rw');
   await grant(database.db, 'net', 'lina', 'ro');
   project = (
-    await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'flows',
       name: 'Flows',
       sample: 'hello',
@@ -75,14 +75,14 @@ function call(cookie: string, method: 'GET' | 'POST', url: string, body?: unknow
 }
 
 const files = (branch?: string) =>
-  call(lina, 'GET', `/api/v1/projects/${project.id}/files${branch ? `?branch=${branch}` : ''}`);
+  call(lina, 'GET', `/api/v2/projects/${project.id}/files${branch ? `?branch=${branch}` : ''}`);
 const save = (who: string, body: unknown) =>
-  call(who, 'POST', `/api/v1/projects/${project.id}/files`, body);
+  call(who, 'POST', `/api/v2/projects/${project.id}/files`, body);
 const content = (commit: string, path: string, download = false) =>
   call(
     lina,
     'GET',
-    `/api/v1/projects/${project.id}/files/content?commit=${commit}&path=${encodeURIComponent(path)}${download ? '&download=true' : ''}`,
+    `/api/v2/projects/${project.id}/files/content?commit=${commit}&path=${encodeURIComponent(path)}${download ? '&download=true' : ''}`,
   );
 
 describe('the files of a project', () => {
@@ -156,7 +156,7 @@ describe('the files of a project', () => {
       await call(
         lina,
         'GET',
-        `/api/v1/projects/${project.id}/files/history?commit=${commit}&path=roles/web`,
+        `/api/v2/projects/${project.id}/files/history?commit=${commit}&path=roles/web`,
       )
     ).json();
     expect(history[0]).toMatchObject({ commit, author: 'omar' });
@@ -244,7 +244,7 @@ describe('the files of a project', () => {
   });
 
   it('saves on another branch, and deletes folders', async () => {
-    await call(omar, 'POST', `/api/v1/projects/${project.id}/branches`, {
+    await call(omar, 'POST', `/api/v2/projects/${project.id}/branches`, {
       name: 'try/files',
       from: 'main',
     });
@@ -260,7 +260,7 @@ describe('the files of a project', () => {
     });
     expect(four.statusCode, four.body).toBe(201);
     const shown = (
-      await call(lina, 'GET', `/api/v1/projects/${project.id}/commits/${four.json().commit}`)
+      await call(lina, 'GET', `/api/v2/projects/${project.id}/commits/${four.json().commit}`)
     ).json();
     expect(JSON.stringify(shown)).toContain('Add a.txt and 3 more changes');
     expect(JSON.stringify(shown)).toContain('- Add d.txt');
@@ -273,9 +273,9 @@ describe('the files of a project', () => {
 
   it('AFS-150: an archive replaces a file that is there only when the save says it may', async () => {
     const hosted = (
-      await call(dana, 'POST', '/api/v1/workspaces/net/projects', { key: 'zips', name: 'Zips' })
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', { key: 'zips', name: 'Zips' })
     ).json();
-    const at = (body: unknown) => call(omar, 'POST', `/api/v1/projects/${hosted.id}/files`, body);
+    const at = (body: unknown) => call(omar, 'POST', `/api/v2/projects/${hosted.id}/files`, body);
     expect(
       (await at({ changes: [{ op: 'write', path: 'README.md', text: '# Zips\n' }] })).statusCode,
     ).toBe(201);
@@ -296,7 +296,7 @@ describe('the files of a project', () => {
     const refused = await at({ changes: [other] });
     expect(refused.statusCode).toBe(409);
     expect(refused.json()).toMatchObject({ error: 'replaces', files: ['README.md'] });
-    const before = (await call(lina, 'GET', `/api/v1/projects/${hosted.id}/files`)).json();
+    const before = (await call(lina, 'GET', `/api/v2/projects/${hosted.id}/files`)).json();
     expect(before.files.map((f: { path: string }) => f.path)).not.toContain('b.txt');
     // Said it may: saved.
     const replaced = await at({ changes: [{ ...other, replace: true }] });
@@ -306,10 +306,10 @@ describe('the files of a project', () => {
 
   it('makes the first commit of an empty hosted project (AFS-113)', async () => {
     const empty = (
-      await call(dana, 'POST', '/api/v1/workspaces/net/projects', { key: 'empty', name: 'Empty' })
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', { key: 'empty', name: 'Empty' })
     ).json();
     expect(empty.commit ?? null).toBeNull();
-    const r = await call(omar, 'POST', `/api/v1/projects/${empty.id}/files`, {
+    const r = await call(omar, 'POST', `/api/v2/projects/${empty.id}/files`, {
       branch: 'main',
       message: 'Add the flow First',
       changes: [{ op: 'write', path: 'flows/first.flow.yaml', text: 'flow: {}\n' }],
@@ -317,13 +317,13 @@ describe('the files of a project', () => {
     expect(r.statusCode, r.body).toBe(201);
     const saved = r.json();
     expect(saved.files).toEqual(['flows/first.flow.yaml']);
-    const there = (await call(lina, 'GET', `/api/v1/projects/${empty.id}/files`)).json();
+    const there = (await call(lina, 'GET', `/api/v2/projects/${empty.id}/files`)).json();
     expect(there.commit).toBe(saved.commit);
     expect(there.files.map((f: { path: string }) => f.path)).toEqual(['flows/first.flow.yaml']);
     const pushes = await listPushes(database.db, empty.id);
     expect(pushes[0]).toMatchObject({ ref: 'main', to: saved.commit });
     // From then on it is an ordinary save on top.
-    const next = await call(omar, 'POST', `/api/v1/projects/${empty.id}/files`, {
+    const next = await call(omar, 'POST', `/api/v2/projects/${empty.id}/files`, {
       changes: [{ op: 'write', path: 'README.md', text: '# Empty\n' }],
     });
     expect(next.statusCode, next.body).toBe(201);
@@ -331,10 +331,10 @@ describe('the files of a project', () => {
 
   it('takes playbooks, uploaded or unpacked, as the first commit of an empty project (AFS-159)', async () => {
     const empty = (
-      await call(dana, 'POST', '/api/v1/workspaces/net/projects', { key: 'books', name: 'Books' })
+      await call(dana, 'POST', '/api/v2/workspaces/net/projects', { key: 'books', name: 'Books' })
     ).json();
     // The Files page of an empty project lists nothing, without an error.
-    const none = await call(lina, 'GET', `/api/v1/projects/${empty.id}/files`);
+    const none = await call(lina, 'GET', `/api/v2/projects/${empty.id}/files`);
     expect(none.statusCode, none.body).toBe(200);
     expect(none.json()).toEqual({ branch: 'main', files: [] });
     const zip = Buffer.from(
@@ -343,7 +343,7 @@ describe('the files of a project', () => {
         'roles/ntp/tasks/main.yml': strToU8('- debug: msg=ntp\n'),
       }),
     ).toString('base64');
-    const r = await call(omar, 'POST', `/api/v1/projects/${empty.id}/files`, {
+    const r = await call(omar, 'POST', `/api/v2/projects/${empty.id}/files`, {
       branch: 'main',
       changes: [
         { op: 'unpack', path: 'playbooks', base64: zip },
@@ -351,7 +351,7 @@ describe('the files of a project', () => {
       ],
     });
     expect(r.statusCode, r.body).toBe(201);
-    const there = (await call(lina, 'GET', `/api/v1/projects/${empty.id}/files`)).json();
+    const there = (await call(lina, 'GET', `/api/v2/projects/${empty.id}/files`)).json();
     expect(there.files.map((f: { path: string }) => f.path).sort()).toEqual([
       'README.md',
       'playbooks/roles/ntp/tasks/main.yml',

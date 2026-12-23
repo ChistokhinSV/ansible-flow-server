@@ -96,7 +96,7 @@ for (const [name, config] of databases) {
         await createUser(db(), { login, name: login, password: PASSWORD, admin: isAdmin });
         const reply = await app.inject({
           method: 'POST',
-          url: '/api/v1/session',
+          url: '/api/v2/session',
           headers: { 'sec-fetch-site': 'same-origin' },
           payload: { login, password: PASSWORD },
         });
@@ -139,7 +139,7 @@ for (const [name, config] of databases) {
       });
       await app.inject({
         method: 'POST',
-        url: '/api/v1/session',
+        url: '/api/v2/session',
         payload: { login: 'Dana', password: 'not the password' },
       });
       const refused = await newest('session.sign-in');
@@ -158,7 +158,7 @@ for (const [name, config] of databases) {
     it('records changes with what they changed (fields, not values) and names what was deleted', async () => {
       const made = await app.inject({
         method: 'POST',
-        url: '/api/v1/workspaces',
+        url: '/api/v2/workspaces',
         headers: { cookie: admin },
         payload: { key: 'net', name: 'Network' },
       });
@@ -171,7 +171,7 @@ for (const [name, config] of databases) {
       });
       await app.inject({
         method: 'PATCH',
-        url: `/api/v1/workspaces/${id}`,
+        url: `/api/v2/workspaces/${id}`,
         headers: { cookie: admin },
         payload: { description: 'Firewalls and routers' },
       });
@@ -182,7 +182,7 @@ for (const [name, config] of databases) {
       // A member may not delete it: refused, and said so.
       await app.inject({
         method: 'DELETE',
-        url: `/api/v1/workspaces/${id}`,
+        url: `/api/v2/workspaces/${id}`,
         headers: { cookie: member },
       });
       expect(await newest('workspace.delete')).toMatchObject({
@@ -194,7 +194,7 @@ for (const [name, config] of databases) {
       });
       await app.inject({
         method: 'DELETE',
-        url: `/api/v1/workspaces/${id}`,
+        url: `/api/v2/workspaces/${id}`,
         headers: { cookie: admin },
       });
       // Gone from the database, still named in the log.
@@ -208,7 +208,7 @@ for (const [name, config] of databases) {
     it('records a token made, and what is done with it as from the API, with the token', async () => {
       const made = await app.inject({
         method: 'POST',
-        url: '/api/v1/tokens',
+        url: '/api/v2/tokens',
         headers: { cookie: admin },
         payload: { name: 'ci', expiresInDays: 30 },
       });
@@ -221,7 +221,7 @@ for (const [name, config] of databases) {
       expect(JSON.stringify(await newest('token.create'))).not.toContain(token);
       await app.inject({
         method: 'POST',
-        url: '/api/v1/groups',
+        url: '/api/v2/groups',
         headers: { authorization: `Bearer ${token}` },
         payload: { name: 'operators' },
       });
@@ -239,7 +239,7 @@ for (const [name, config] of databases) {
       const before = (await listAudit(db(), { limit: 1000 })).entries.length;
       await app.inject({
         method: 'POST',
-        url: '/api/v1/workspaces',
+        url: '/api/v2/workspaces',
         payload: { key: 'x', name: 'X' },
       });
       expect((await listAudit(db(), { limit: 1000 })).entries.length).toBe(before);
@@ -247,12 +247,12 @@ for (const [name, config] of databases) {
 
     it('administrators read it, filtered and a page at a time; others may not', async () => {
       expect(
-        (await app.inject({ method: 'GET', url: '/api/v1/audit', headers: { cookie: member } }))
+        (await app.inject({ method: 'GET', url: '/api/v2/audit', headers: { cookie: member } }))
           .statusCode,
       ).toBe(403);
       const page = await app.inject({
         method: 'GET',
-        url: '/api/v1/audit?actor=dana&limit=2',
+        url: '/api/v2/audit?actor=dana&limit=2',
         headers: { cookie: admin },
       });
       const first = page.json() as { entries: AuditEntry[]; next: string };
@@ -261,7 +261,7 @@ for (const [name, config] of databases) {
       const second = (
         await app.inject({
           method: 'GET',
-          url: `/api/v1/audit?actor=dana&limit=2&before=${encodeURIComponent(first.next)}`,
+          url: `/api/v2/audit?actor=dana&limit=2&before=${encodeURIComponent(first.next)}`,
           headers: { cookie: admin },
         })
       ).json() as { entries: AuditEntry[] };
@@ -271,7 +271,7 @@ for (const [name, config] of databases) {
       const refused = (
         await app.inject({
           method: 'GET',
-          url: '/api/v1/audit?result=refused&action=workspace',
+          url: '/api/v2/audit?result=refused&action=workspace',
           headers: { cookie: admin },
         })
       ).json() as { entries: AuditEntry[] };
@@ -280,7 +280,7 @@ for (const [name, config] of databases) {
         (
           await app.inject({
             method: 'GET',
-            url: '/api/v1/audit?from=yesterday',
+            url: '/api/v2/audit?from=yesterday',
             headers: { cookie: admin },
           })
         ).statusCode,
@@ -308,7 +308,7 @@ for (const [name, config] of databases) {
     it('exports as CSV and JSON, and the export is itself recorded', async () => {
       const csv = await app.inject({
         method: 'GET',
-        url: '/api/v1/audit/export?format=csv&action=workspace',
+        url: '/api/v2/audit/export?format=csv&action=workspace',
         headers: { cookie: admin },
       });
       expect(csv.headers['content-type']).toMatch(/^text\/csv/);
@@ -320,7 +320,7 @@ for (const [name, config] of databases) {
       expect(lines).toHaveLength(5);
       const json = await app.inject({
         method: 'GET',
-        url: '/api/v1/audit/export?format=json&action=workspace.delete',
+        url: '/api/v2/audit/export?format=json&action=workspace.delete',
         headers: { cookie: admin },
       });
       expect((json.json() as AuditEntry[]).map((e) => e.result)).toEqual(['ok', 'refused']);
@@ -333,7 +333,7 @@ for (const [name, config] of databases) {
     it('names what a page mentions by id while it exists (AFS-106)', async () => {
       const made = await app.inject({
         method: 'POST',
-        url: '/api/v1/workspaces',
+        url: '/api/v2/workspaces',
         headers: { cookie: admin },
         payload: { key: 'edge', name: 'Edge' },
       });
@@ -341,7 +341,7 @@ for (const [name, config] of databases) {
       const page = (
         await app.inject({
           method: 'GET',
-          url: '/api/v1/audit?action=workspace',
+          url: '/api/v2/audit?action=workspace',
           headers: { cookie: admin },
         })
       ).json() as { refs: Record<string, { name: string }> };
@@ -350,20 +350,20 @@ for (const [name, config] of databases) {
       expect(Object.values(page.refs).map((r) => r.name)).not.toContain('net');
       await app.inject({
         method: 'DELETE',
-        url: `/api/v1/workspaces/${id}`,
+        url: `/api/v2/workspaces/${id}`,
         headers: { cookie: admin },
       });
     });
 
     it('says who joined or left a group, a person not made and why, a grant with its workspace (AFS-141)', async () => {
       const users = (
-        await app.inject({ method: 'GET', url: '/api/v1/users', headers: { cookie: admin } })
+        await app.inject({ method: 'GET', url: '/api/v2/users', headers: { cookie: admin } })
       ).json() as { id: string; login: string }[];
       const id = (login: string) => users.find((u) => u.login === login)?.id;
       const group = (
         await app.inject({
           method: 'POST',
-          url: '/api/v1/groups',
+          url: '/api/v2/groups',
           headers: { cookie: admin },
           payload: { name: 'change-board' },
         })
@@ -371,7 +371,7 @@ for (const [name, config] of databases) {
       const members = (logins: string[]) =>
         app.inject({
           method: 'PUT',
-          url: `/api/v1/groups/${group.id}/members`,
+          url: `/api/v2/groups/${group.id}/members`,
           headers: { cookie: admin },
           payload: { users: logins.map(id) },
         });
@@ -384,7 +384,7 @@ for (const [name, config] of databases) {
 
       await app.inject({
         method: 'POST',
-        url: '/api/v1/users',
+        url: '/api/v2/users',
         headers: { cookie: admin },
         payload: { login: 'Nora', password: 'short' },
       });
@@ -399,14 +399,14 @@ for (const [name, config] of databases) {
       const ws = (
         await app.inject({
           method: 'POST',
-          url: '/api/v1/workspaces',
+          url: '/api/v2/workspaces',
           headers: { cookie: admin },
           payload: { key: 'ops', name: 'Operations' },
         })
       ).json() as { id: string };
       await app.inject({
         method: 'POST',
-        url: `/api/v1/workspaces/${ws.id}/grants`,
+        url: `/api/v2/workspaces/${ws.id}/grants`,
         headers: { cookie: admin },
         payload: { group: 'change-board', level: 'ro' },
       });
@@ -419,21 +419,21 @@ for (const [name, config] of databases) {
       const grants = (
         await app.inject({
           method: 'GET',
-          url: `/api/v1/workspaces/${ws.id}/grants`,
+          url: `/api/v2/workspaces/${ws.id}/grants`,
           headers: { cookie: admin },
         })
       ).json() as { id: string }[];
       expect(grants).toHaveLength(1);
       await app.inject({
         method: 'POST',
-        url: `/api/v1/workspaces/${ws.id}/grants`,
+        url: `/api/v2/workspaces/${ws.id}/grants`,
         headers: { cookie: admin },
         payload: { user: 'omar', level: 'operator' },
       });
       const omarGrant = (await newest('grant.create'))?.object.id as string;
       await app.inject({
         method: 'DELETE',
-        url: `/api/v1/grants/${omarGrant}`,
+        url: `/api/v2/grants/${omarGrant}`,
         headers: { cookie: admin },
       });
       expect(await newest('grant.delete')).toMatchObject({
@@ -446,7 +446,7 @@ for (const [name, config] of databases) {
       const hello = (
         await app.inject({
           method: 'POST',
-          url: '/api/v1/workspaces/ops/projects',
+          url: '/api/v2/workspaces/ops/projects',
           headers: { cookie: admin },
           payload: { key: 'hello', name: 'Hello', sample: 'hello' },
         })
@@ -454,7 +454,7 @@ for (const [name, config] of databases) {
       const flows = (
         await app.inject({
           method: 'GET',
-          url: `/api/v1/projects/${hello.id}/flows`,
+          url: `/api/v2/projects/${hello.id}/flows`,
           headers: { cookie: admin },
         })
       ).json() as { flows: { file: string; name?: string }[] };
@@ -462,7 +462,7 @@ for (const [name, config] of databases) {
       expect(flow.name).toBeTruthy();
       const given = await app.inject({
         method: 'POST',
-        url: '/api/v1/workspaces/ops/grants',
+        url: '/api/v2/workspaces/ops/grants',
         headers: { cookie: admin },
         payload: { user: 'omar', level: 'ro', project: hello.id, flow: flow.file },
       });
@@ -473,7 +473,7 @@ for (const [name, config] of databases) {
       });
       await app.inject({
         method: 'DELETE',
-        url: `/api/v1/grants/${given.json().id}`,
+        url: `/api/v2/grants/${given.json().id}`,
         headers: { cookie: admin },
       });
       expect(await newest('grant.delete')).toMatchObject({
@@ -482,7 +482,7 @@ for (const [name, config] of databases) {
       });
       await app.inject({
         method: 'DELETE',
-        url: `/api/v1/groups/${group.id}`,
+        url: `/api/v2/groups/${group.id}`,
         headers: { cookie: admin },
       });
       expect((await newest('group.delete'))?.detail).toMatchObject({

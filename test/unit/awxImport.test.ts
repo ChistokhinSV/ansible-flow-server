@@ -162,7 +162,7 @@ for (const [dbName, config] of databases)
         });
         const reply = await app.inject({
           method: 'POST',
-          url: '/api/v1/session',
+          url: '/api/v2/session',
           payload: { login, password: PASSWORD },
         });
         return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -170,17 +170,17 @@ for (const [dbName, config] of databases)
       dana = await signIn('dana', true);
       omar = await signIn('omar', false);
       lina = await signIn('lina', false);
-      await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+      await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
       await grant(database.db, 'net', 'omar', 'rw');
       await grant(database.db, 'net', 'lina', 'ro');
       project = (
-        await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+        await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
           key: 'fw',
           name: 'Firewalls',
           sample: 'hello',
         })
       ).json();
-      const saved = await call(omar, 'POST', `/api/v1/projects/${project.id}/files`, {
+      const saved = await call(omar, 'POST', `/api/v2/projects/${project.id}/files`, {
         changes: [
           { op: 'write', path: 'playbooks/fw-baseline.yml', text: SITE },
           {
@@ -192,7 +192,7 @@ for (const [dbName, config] of databases)
       });
       expect(saved.statusCode).toBe(201);
       awxCred = (
-        await call(dana, 'POST', '/api/v1/workspaces/net/credentials', {
+        await call(dana, 'POST', '/api/v2/workspaces/net/credentials', {
           name: 'Lab AWX',
           kind: 'awx',
           fields: { url: awxUrl },
@@ -200,7 +200,7 @@ for (const [dbName, config] of databases)
         })
       ).json().id;
       sshCred = (
-        await call(dana, 'POST', '/api/v1/workspaces/net/credentials', {
+        await call(dana, 'POST', '/api/v2/workspaces/net/credentials', {
           name: 'firewall-ssh',
           kind: 'ssh_key',
           secret: {
@@ -219,13 +219,13 @@ for (const [dbName, config] of databases)
       const ro = await call(
         lina,
         'GET',
-        `/api/v1/projects/${project.id}/awx/templates?credential=${awxCred}`,
+        `/api/v2/projects/${project.id}/awx/templates?credential=${awxCred}`,
       );
       expect(ro.statusCode).toBe(403);
       const r = await call(
         omar,
         'GET',
-        `/api/v1/projects/${project.id}/awx/templates?credential=${awxCred}`,
+        `/api/v2/projects/${project.id}/awx/templates?credential=${awxCred}`,
       );
       expect(r.statusCode, r.body).toBe(200);
       const body = r.json();
@@ -247,7 +247,7 @@ for (const [dbName, config] of databases)
     });
 
     it('keeps a preview: flow, inventory by name, credentials, start values, schedules', async () => {
-      const r = await call(omar, 'POST', `/api/v1/projects/${project.id}/awx/previews`, {
+      const r = await call(omar, 'POST', `/api/v2/projects/${project.id}/awx/previews`, {
         source: { credential: awxCred },
         templates: [{ kind: 'job', id: 7 }],
         branch: 'awx-import-2026-11-29',
@@ -285,7 +285,7 @@ for (const [dbName, config] of databases)
     });
 
     it('imports into a new branch: one commit, a Check configuration, its schedule off', async () => {
-      const r = await call(omar, 'POST', `/api/v1/awx-imports/${previewId}/import`, {
+      const r = await call(omar, 'POST', `/api/v2/awx-imports/${previewId}/import`, {
         branch: 'awx-import-2026-11-29',
         inventories: { 'Lab firewalls': 'inventories/lab-firewalls.yml' },
         credentials: { 'Firewall SSH': sshCred },
@@ -306,7 +306,7 @@ for (const [dbName, config] of databases)
       expect(done.left.join('\n')).toMatch(/Second Tuesday" is not imported/);
       expect(done.left.join('\n')).toMatch(/Schedules are off/);
       const config = (
-        await call(omar, 'GET', `/api/v1/operations/${done.operations[0].id}`)
+        await call(omar, 'GET', `/api/v2/operations/${done.operations[0].id}`)
       ).json();
       expect(config).toMatchObject({
         name: 'Firewall baseline',
@@ -318,17 +318,17 @@ for (const [dbName, config] of databases)
         credentials: [sshCred],
       });
       const schedules = (
-        await call(omar, 'GET', `/api/v1/operations/${done.operations[0].id}/schedules`)
+        await call(omar, 'GET', `/api/v2/operations/${done.operations[0].id}/schedules`)
       ).json();
       const list = Array.isArray(schedules) ? schedules : schedules.schedules;
       expect(list[0]).toMatchObject({ name: 'Nightly', enabled: false, cron: '0 2 * * *' });
       // One commit on the new branch, by the person; the project's branch did not move.
       const commit = (
-        await call(omar, 'GET', `/api/v1/projects/${project.id}/commits/${done.commit}`)
+        await call(omar, 'GET', `/api/v2/projects/${project.id}/commits/${done.commit}`)
       ).json();
       expect(JSON.stringify(commit)).toContain('omar Whitfield');
       expect(JSON.stringify(commit)).toContain('Import from AWX: 1 template');
-      const after = (await call(omar, 'GET', `/api/v1/projects/${project.id}/files`)).json();
+      const after = (await call(omar, 'GET', `/api/v2/projects/${project.id}/files`)).json();
       expect(after.files.map((f: { path: string }) => f.path)).not.toContain(
         'flows/firewall-baseline/firewall-baseline.flow.yaml',
       );
@@ -345,13 +345,13 @@ for (const [dbName, config] of databases)
     });
 
     it('refuses a preview imported already and a branch that exists; lists it as imported', async () => {
-      const again = await call(omar, 'POST', `/api/v1/awx-imports/${previewId}/import`, {
+      const again = await call(omar, 'POST', `/api/v2/awx-imports/${previewId}/import`, {
         branch: 'awx-import-other',
       });
       expect(again.statusCode).toBe(409);
       // AFS-308: today's import branch is taken: the preview offers the next free name.
       const today = `awx-import-${new Date().toISOString().slice(0, 10)}`;
-      const made = await call(omar, 'POST', `/api/v1/projects/${project.id}/branches`, {
+      const made = await call(omar, 'POST', `/api/v2/projects/${project.id}/branches`, {
         name: today,
         from: 'main',
       });
@@ -374,7 +374,7 @@ for (const [dbName, config] of databases)
           .execute();
       }
       const second = (
-        await call(omar, 'POST', `/api/v1/projects/${project.id}/awx/previews`, {
+        await call(omar, 'POST', `/api/v2/projects/${project.id}/awx/previews`, {
           source: { credential: awxCred },
           templates: [{ kind: 'job', id: 7 }],
         })
@@ -386,25 +386,25 @@ for (const [dbName, config] of databases)
       // AFS-313: the preview names the configuration as Import will, the name taken.
       expect(second.items[0].operation.name).toBe('Firewall baseline 2');
       // AFS-313: no inventory picked and no ansible.cfg that names one: refused, nothing made.
-      const unpicked = await call(omar, 'POST', `/api/v1/awx-imports/${second.id}/import`, {
+      const unpicked = await call(omar, 'POST', `/api/v2/awx-imports/${second.id}/import`, {
         branch: 'awx-import-no-pick',
         inventories: { 'Lab firewalls': '' },
       });
       expect(unpicked.statusCode, unpicked.body).toBe(422);
       expect(unpicked.json().message).toMatch(/Pick an inventory for Firewall baseline/);
       const branchesNow = (
-        await call(omar, 'GET', `/api/v1/projects/${project.id}/branches`)
+        await call(omar, 'GET', `/api/v2/projects/${project.id}/branches`)
       ).json();
       expect(JSON.stringify(branchesNow)).not.toContain('awx-import-no-pick');
-      const taken = await call(omar, 'POST', `/api/v1/awx-imports/${second.id}/import`, {
+      const taken = await call(omar, 'POST', `/api/v2/awx-imports/${second.id}/import`, {
         branch: 'awx-import-2026-11-29',
       });
       expect(taken.statusCode).toBe(409);
-      const own = await call(omar, 'POST', `/api/v1/awx-imports/${second.id}/import`, {
+      const own = await call(omar, 'POST', `/api/v2/awx-imports/${second.id}/import`, {
         branch: 'main',
       });
       expect(own.statusCode).toBe(422);
-      const listed = (await call(lina, 'GET', `/api/v1/projects/${project.id}/awx/imports`)).json();
+      const listed = (await call(lina, 'GET', `/api/v2/projects/${project.id}/awx/imports`)).json();
       expect(listed.imports.map((i: { state: string }) => i.state).sort()).toEqual([
         'imported',
         'preview',
@@ -417,26 +417,26 @@ for (const [dbName, config] of databases)
       const looked = await call(
         lina,
         'GET',
-        `/api/v1/projects/${project.id}/awx/templates?credential=${awxCred}`,
+        `/api/v2/projects/${project.id}/awx/templates?credential=${awxCred}`,
       );
       expect(looked.statusCode).toBe(403);
     });
 
     it('reads an export file the same way', async () => {
       const file = readFileSync(join(FIXTURES, 'export.json')).toString('base64');
-      const r = await call(omar, 'POST', `/api/v1/projects/${project.id}/awx/templates`, { file });
+      const r = await call(omar, 'POST', `/api/v2/projects/${project.id}/awx/templates`, { file });
       expect(r.statusCode, r.body).toBe(200);
       const names = r
         .json()
         .templates.map((t: { name: string; kind: string }) => `${t.kind}:${t.name}`);
       expect(names).toEqual(['workflow:Edge upgrade', 'job:Firewall baseline']);
-      const preview = await call(omar, 'POST', `/api/v1/projects/${project.id}/awx/previews`, {
+      const preview = await call(omar, 'POST', `/api/v2/projects/${project.id}/awx/previews`, {
         source: { file },
         templates: [{ kind: 'job', name: 'Firewall baseline' }],
       });
       expect(preview.statusCode, preview.body).toBe(201);
       expect(preview.json().source).toEqual({ kind: 'file', label: 'export file' });
-      const bad = await call(omar, 'POST', `/api/v1/projects/${project.id}/awx/templates`, {
+      const bad = await call(omar, 'POST', `/api/v2/projects/${project.id}/awx/templates`, {
         file: Buffer.from('not json').toString('base64'),
       });
       expect(bad.statusCode).toBe(422);
@@ -444,7 +444,7 @@ for (const [dbName, config] of databases)
 
     it('removes previews after a day, not imports', async () => {
       expect(await prunePreviews(database.db, Date.now() + 2 * 24 * 3600_000)).toBe(2);
-      const left = (await call(lina, 'GET', `/api/v1/projects/${project.id}/awx/imports`)).json();
+      const left = (await call(lina, 'GET', `/api/v2/projects/${project.id}/awx/imports`)).json();
       expect(left.imports.map((i: { state: string }) => i.state)).toEqual(['imported']);
     });
 
@@ -452,7 +452,7 @@ for (const [dbName, config] of databases)
       const exported = JSON.parse(readFileSync(join(FIXTURES, 'export.json'), 'utf8'));
       for (const t of exported.job_templates) delete t.inventory;
       const file = Buffer.from(JSON.stringify(exported)).toString('base64');
-      const r = await call(omar, 'POST', `/api/v1/projects/${project.id}/awx/previews`, {
+      const r = await call(omar, 'POST', `/api/v2/projects/${project.id}/awx/previews`, {
         source: { file },
         templates: [{ kind: 'job', name: 'Firewall baseline' }],
         branch: 'awx-import-no-awx-inventory',
@@ -460,7 +460,7 @@ for (const [dbName, config] of databases)
       expect(r.statusCode, r.body).toBe(201);
       const preview = r.json();
       expect(preview.items[0].inventory).toMatchObject({ awx: '' });
-      const refused = await call(omar, 'POST', `/api/v1/awx-imports/${preview.id}/import`, {
+      const refused = await call(omar, 'POST', `/api/v2/awx-imports/${preview.id}/import`, {
         branch: 'awx-import-no-awx-inventory',
         inventories: { '': '' },
       });
@@ -468,13 +468,13 @@ for (const [dbName, config] of databases)
       expect(refused.json().message).toMatch(
         /Pick an inventory for Firewall baseline \(it has none/,
       );
-      const picked = await call(omar, 'POST', `/api/v1/awx-imports/${preview.id}/import`, {
+      const picked = await call(omar, 'POST', `/api/v2/awx-imports/${preview.id}/import`, {
         branch: 'awx-import-no-awx-inventory',
         inventories: { '': 'inventories/lab-firewalls.yml' },
       });
       expect(picked.statusCode, picked.body).toBe(201);
       const config = (
-        await call(omar, 'GET', `/api/v1/operations/${picked.json().operations[0].id}`)
+        await call(omar, 'GET', `/api/v2/operations/${picked.json().operations[0].id}`)
       ).json();
       expect(config.inventory).toBe('inventories/lab-firewalls.yml');
     });

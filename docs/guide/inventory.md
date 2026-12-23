@@ -148,8 +148,8 @@ recorded.
 
 ## Agents and the API
 
-- `GET /api/v1/projects/<id>/inventory` reads the inventory at a commit (`?inventory=`, `?commit=`),
-  masked as on the tab. `POST /api/v1/projects/<id>/inventory/changes` takes the changes as the
+- `GET /api/v2/projects/<id>/inventory` reads the inventory at a commit (`?inventory=`, `?commit=`),
+  masked as on the tab. `POST /api/v2/projects/<id>/inventory/changes` takes the changes as the
   designer's `inventory` tool takes them, with `preview: true` to see the diff without writing. See
   the [API reference](/docs/api).
 - Over MCP, the `inventory` tool lists a project's inventory (`project`: `network/edge`, and
@@ -282,8 +282,8 @@ and write access. At most 20 hosts; an operation that names no inventory (only w
 names) cannot add any.
 
 Creating, changing and deleting an inventory are recorded in the audit log, with the changes by
-their names, never their values. The API: `GET` and `POST /api/v1/workspaces/<key>/inventories`,
-`GET`, `PATCH` and `DELETE /api/v1/inventories/<id>`, `POST /api/v1/inventories/<id>/changes`
+their names, never their values. The API: `GET` and `POST /api/v2/workspaces/<key>/inventories`,
+`GET`, `PATCH` and `DELETE /api/v2/inventories/<id>`, `POST /api/v2/inventories/<id>/changes`
 (`base`, the version it was made on, then `ops` or `text`, with `preview: true` to check),
-`GET /api/v1/inventories/<id>/versions`, `POST /api/v1/inventories/<id>/restore`, and for a
-dynamic one `POST /api/v1/inventories/<id>/read`; a launch takes `readInventory: true`.
+`GET /api/v2/inventories/<id>/versions`, `POST /api/v2/inventories/<id>/restore`, and for a
+dynamic one `POST /api/v2/inventories/<id>/read`; a launch takes `readInventory: true`.

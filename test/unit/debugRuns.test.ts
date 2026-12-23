@@ -172,7 +172,7 @@ const as = (who: string) => ({ authorization: `Bearer ${tokens[who]}` });
 const launch = (who: string, body: Record<string, unknown> = {}) =>
   app.inject({
     method: 'POST',
-    url: `/api/v1/operations/${config}/launch`,
+    url: `/api/v2/operations/${config}/launch`,
     headers: as(who),
     payload: { mode: 'check', ...body },
   });
@@ -236,14 +236,14 @@ describe('the API', () => {
     // An administrator turns the workspace setting on; the access answer says so to the pages.
     const patched = await app.inject({
       method: 'PATCH',
-      url: `/api/v1/workspaces/${workspace}`,
+      url: `/api/v2/workspaces/${workspace}`,
       headers: as('dana'),
       payload: { operatorsDebug: true },
     });
     expect(patched.statusCode).toBe(200);
     expect(patched.json().operatorsDebug).toBe(true);
     const access = await app.inject({
-      url: `/api/v1/projects/${project.id}/access`,
+      url: `/api/v2/projects/${project.id}/access`,
       headers: as('omar'),
     });
     expect(access.json().operatorsDebug).toBe(true);
@@ -258,7 +258,7 @@ describe('the API', () => {
 
   it('inspect: the launcher and administrators, the answer waited for, audited without it', async () => {
     const run = await going('wes');
-    const at = `/api/v1/runs/${run.id}/inspect`;
+    const at = `/api/v2/runs/${run.id}/inspect`;
     // Not going here yet (another server, or not started on this one).
     const elsewhere = await post('wes', at, { op: 'scopes', host: 'localhost' });
     expect(elsewhere.statusCode).toBe(409);
@@ -308,7 +308,7 @@ describe('the API', () => {
     const answer: InspectAnswer = { host: 'fw-01', value: 1, type: 'int', ms: 1 };
     driving.set(run.id, { paused: true, sent: [], answer, asked: [] });
     const path = ['bond_cabling', 0, '0', 'tor'];
-    const r = await post('wes', `/api/v1/runs/${run.id}/inspect`, {
+    const r = await post('wes', `/api/v2/runs/${run.id}/inspect`, {
       op: 'vars',
       host: 'fw-01',
       scope: 'host',
@@ -324,10 +324,10 @@ describe('the API', () => {
   it('inspect refuses a run that is not a debug run', async () => {
     await clear();
     const plain = (await launch('wes', { step: { every: true } })).json();
-    const r = await post('wes', `/api/v1/runs/${plain.id}/inspect`, { op: 'scopes', host: 'a' });
+    const r = await post('wes', `/api/v2/runs/${plain.id}/inspect`, { op: 'scopes', host: 'a' });
     expect(r.statusCode).toBe(409);
     expect(r.json().message).toContain('not a debug run');
-    const retry = await post('wes', `/api/v1/runs/${plain.id}/step`, { command: 'retry' });
+    const retry = await post('wes', `/api/v2/runs/${plain.id}/step`, { command: 'retry' });
     expect(retry.statusCode).toBe(409);
     expect(retry.json().message).toContain('debug run');
     await clear();
@@ -337,7 +337,7 @@ describe('the API', () => {
     const run = await going('wes');
     driving.set(run.id, { paused: true, sent: [], asked: [] });
     const step = (who: string, body: Record<string, unknown>) =>
-      post(who, `/api/v1/runs/${run.id}/step`, body);
+      post(who, `/api/v2/runs/${run.id}/step`, body);
     // A watcher (an operator who did not launch it) gets none of the run controls but Stop.
     for (const command of ['continue', 'step', 'pause', 'retry'])
       expect((await step('omar', { command })).statusCode).toBe(403);
@@ -363,7 +363,7 @@ describe('the API', () => {
   });
 
   it('keeps pause points with settings and failure filters per person and flow', async () => {
-    const at = `/api/v1/projects/${project.id}/pause-points?path=${FILE}`;
+    const at = `/api/v2/projects/${project.id}/pause-points?path=${FILE}`;
     const points: PointSpec[] = [PING, { node: FACTS, log: 'vlan {{ vlan_id }}', hits: 3 }];
     const put = await app.inject({
       method: 'PUT',
@@ -416,11 +416,11 @@ describe('what the pauses showed', () => {
         entries: [{ op: 'scopes', host: 'localhost', answer: scopes, at: expect.any(String) }],
       },
     ]);
-    const read = await app.inject({ url: `/api/v1/runs/${run.id}/debug`, headers: as('wes') });
+    const read = await app.inject({ url: `/api/v2/runs/${run.id}/debug`, headers: as('wes') });
     expect(read.statusCode).toBe(200);
     expect(read.json().pauses).toHaveLength(1);
     expect(
-      (await app.inject({ url: `/api/v1/runs/${run.id}/debug`, headers: as('omar') })).statusCode,
+      (await app.inject({ url: `/api/v2/runs/${run.id}/debug`, headers: as('omar') })).statusCode,
     ).toBe(403);
     await queue.cancel(run.id, 'wes');
     await pruneRuns(db(), { days: 0, perFlow: 0 }, (id) => join(root, `${id}.out`));
@@ -597,7 +597,7 @@ describe('the executor', () => {
 // Round 1 of the 1.2 exploration (AFS-249, AFS-250, AFS-253).
 describe('round 1 fixes', () => {
   it('AFS-250: watches are kept per person and flow by the server', async () => {
-    const at = `/api/v1/projects/${project.id}/watches?path=${FILE}`;
+    const at = `/api/v2/projects/${project.id}/watches?path=${FILE}`;
     const put = (who: string, exprs: string[]) =>
       app.inject({ method: 'PUT', url: at, headers: as(who), payload: { exprs } });
     const read = async (who: string) =>
@@ -634,19 +634,19 @@ describe('round 1 fixes', () => {
     const run = (await launch('wes', { step: { debug: true, points: [point] } })).json() as {
       id: string;
     };
-    const refused = await post('rita', `/api/v1/runs/${run.id}/inspect`, { op: 'scopes' });
+    const refused = await post('rita', `/api/v2/runs/${run.id}/inspect`, { op: 'scopes' });
     expect(refused.statusCode).toBe(403);
     expect(refused.json().message).toBe(
       'Only who launched this debug run, or an administrator, looks into its variables',
     );
     const seen = async (who: string) =>
-      (await app.inject({ url: `/api/v1/runs/${run.id}`, headers: as(who) })).json().step.points;
+      (await app.inject({ url: `/api/v2/runs/${run.id}`, headers: as(who) })).json().step.points;
     expect(await seen('wes')).toEqual([point]);
     expect(await seen('dana')).toEqual([point]);
     expect(await seen('rita')).toEqual([FACTS]);
     expect(await seen('omar')).toEqual([FACTS]);
     const listed = (
-      await app.inject({ url: `/api/v1/runs?project=${project.id}`, headers: as('rita') })
+      await app.inject({ url: `/api/v2/runs?project=${project.id}`, headers: as('rita') })
     ).json() as { id: string; step?: { points?: unknown[] } }[];
     expect(listed.find((r) => r.id === run.id)?.step?.points).toEqual([FACTS]);
     await queue.cancel(run.id, 'wes');
@@ -708,7 +708,7 @@ describe('round 2 fixes', () => {
       .where('id', '=', run.id)
       .execute();
     const viewOf = async (who: string) =>
-      (await app.inject({ url: `/api/v1/runs/${run.id}/view`, headers: as(who) })).json();
+      (await app.inject({ url: `/api/v2/runs/${run.id}/view`, headers: as(who) })).json();
     expect((await viewOf('wes')).step.settings).toEqual([point]);
     expect((await viewOf('dana')).step.logs).toHaveLength(1);
     for (const who of ['rita', 'omar']) {
@@ -726,7 +726,7 @@ describe('round 2 fixes', () => {
       .where('id', '=', run.id)
       .execute();
     const events = async (who: string) =>
-      (await app.inject({ url: `/api/v1/runs/${run.id}/events`, headers: as(who) })).body;
+      (await app.inject({ url: `/api/v2/runs/${run.id}/events`, headers: as(who) })).body;
     expect(await events('wes')).toContain('MARK c6-site');
     const read = await events('rita');
     expect(read).toContain('event: view');
@@ -755,7 +755,7 @@ describe('round 2 fixes', () => {
 
   it('AFS-259: Evaluate takes {{ }}; AFS-258: a refused expression is audited as refused', async () => {
     const run = await going('wes');
-    const at = `/api/v1/runs/${run.id}/inspect`;
+    const at = `/api/v2/runs/${run.id}/inspect`;
     driving.set(run.id, { paused: true, sent: [], answer: { value: 'localhost' }, asked: [] });
     const braces = await post('wes', at, {
       op: 'eval',
@@ -804,7 +804,7 @@ describe('round 2 fixes', () => {
   it('AFS-258: a reader refused Step of a debug run is told who drives it', async () => {
     const run = await going('wes');
     const step = (who: string, command: string) =>
-      post(who, `/api/v1/runs/${run.id}/step`, { command });
+      post(who, `/api/v2/runs/${run.id}/step`, { command });
     const rita = await step('rita', 'continue');
     expect(rita.statusCode).toBe(403);
     expect(rita.json().message).toBe(
@@ -843,7 +843,7 @@ describe('round 3 fixes (AFS-310)', () => {
   it('a failure pause is reported as paused after the step that failed, not before it', async () => {
     const run = await going('wes');
     await queue.setPaused(run.id, run.token, 'Apply motd role', true);
-    const got = (await app.inject({ url: `/api/v1/runs/${run.id}`, headers: as('wes') })).json();
+    const got = (await app.inject({ url: `/api/v2/runs/${run.id}`, headers: as('wes') })).json();
     expect(got.pausedAfter).toBe('Apply motd role');
     expect(got.pausedBefore).toBeUndefined();
     // Still a paused run to the lists.
@@ -857,7 +857,7 @@ describe('round 3 fixes (AFS-310)', () => {
   });
 
   it('a pause point condition that cannot parse is refused with why, wherever it is sent', async () => {
-    const at = `/api/v1/projects/${project.id}/pause-points?path=${FILE}`;
+    const at = `/api/v2/projects/${project.id}/pause-points?path=${FILE}`;
     const broken = { node: FACTS, condition: 'inventory_hostname ==' };
     const put = await app.inject({
       method: 'PUT',
@@ -880,12 +880,12 @@ describe('round 3 fixes (AFS-310)', () => {
     expect(open.json().message).toContain('( is not closed');
     const run = await going('wes');
     driving.set(run.id, { paused: true, sent: [], asked: [] });
-    const sent = await post('wes', `/api/v1/runs/${run.id}/step`, { points: [broken] });
+    const sent = await post('wes', `/api/v2/runs/${run.id}/step`, { points: [broken] });
     expect(sent.statusCode).toBe(400);
     expect(driving.get(run.id)?.sent).toEqual([]);
     // A condition that parses goes through.
     const fine = { node: FACTS, condition: 'inventory_hostname == "fw-01" and vlan_id | int > 2' };
-    expect((await post('wes', `/api/v1/runs/${run.id}/step`, { points: [fine] })).statusCode).toBe(
+    expect((await post('wes', `/api/v2/runs/${run.id}/step`, { points: [fine] })).statusCode).toBe(
       202,
     );
     driving.delete(run.id);

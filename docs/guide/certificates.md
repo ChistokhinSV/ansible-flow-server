@@ -3,7 +3,7 @@
 [The guide](README.md)
 
 The server speaks HTTPS out of the box. At first startup it generates a self-signed certificate so
-traffic is never unencrypted; download `/api/v1/certificate.pem` (**Download the certificate** on
+traffic is never unencrypted; download `/api/v2/certificate.pem` (**Download the certificate** on
 the certificate's page) if Git or scripts need to trust it before you install a CA-signed
 certificate.
 
@@ -49,4 +49,4 @@ on a Linux service):
   `deploy/compose/compose.yaml` sets `AFS_PORT=8443` explicitly, so the container stays on plain
   HTTP port `8443` unless you change `AFS_PORT` / `AFS_PUBLISH_PORT`.
 
-The [API reference](/docs/api) lists every `/api/v1/admin/certificate` call and who may make it.
+The [API reference](/docs/api) lists every `/api/v2/admin/certificate` call and who may make it.

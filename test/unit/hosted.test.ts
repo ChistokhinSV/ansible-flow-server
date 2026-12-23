@@ -145,7 +145,7 @@ describe('hosted projects over the API', () => {
       await createUser(database.db, { login, name: login, password: PASSWORD, admin });
       const reply = await app.inject({
         method: 'POST',
-        url: '/api/v1/session',
+        url: '/api/v2/session',
         payload: { login, password: PASSWORD },
       });
       return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -166,9 +166,9 @@ describe('hosted projects over the API', () => {
         headers: { cookie, ...(body ? { 'content-type': 'application/json' } : {}) },
         ...(body ? { payload: JSON.stringify(body) } : {}),
       });
-    await call('POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+    await call('POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
     await grant(database.db, 'net', 'omar');
-    const made = await call('POST', '/api/v1/workspaces/net/projects', {
+    const made = await call('POST', '/api/v2/workspaces/net/projects', {
       key: 'flows',
       name: 'Flows',
     });
@@ -184,23 +184,23 @@ describe('hosted projects over the API', () => {
 
     const pushes = await app.inject({
       method: 'GET',
-      url: `/api/v1/projects/${project.id}/pushes`,
+      url: `/api/v2/projects/${project.id}/pushes`,
       headers: { cookie: member },
     });
     expect(pushes.statusCode).toBe(200);
     expect(pushes.json()).toEqual([]);
-    expect((await call('GET', '/api/v1/projects/nothing/pushes')).statusCode).toBe(404);
-    expect((await call('GET', `/api/v1/projects/${project.id}/pushes?limit=0`)).statusCode).toBe(
+    expect((await call('GET', '/api/v2/projects/nothing/pushes')).statusCode).toBe(404);
+    expect((await call('GET', `/api/v2/projects/${project.id}/pushes?limit=0`)).statusCode).toBe(
       400,
     );
 
-    const moved = await call('PATCH', `/api/v1/projects/${project.id}`, {
+    const moved = await call('PATCH', `/api/v2/projects/${project.id}`, {
       gitUrl: 'https://git.example.net/network/flows.git',
     });
     expect(moved.statusCode).toBe(400);
     expect(moved.json().message).toMatch(/The server hosts this project/);
     // Asking it to look is harmless: there is nothing yet.
-    const looked = await call('POST', `/api/v1/projects/${project.id}/sync`);
+    const looked = await call('POST', `/api/v2/projects/${project.id}/sync`);
     expect(looked.json()).toMatchObject({ sync: { state: 'never' } });
     expect((await getProject(database.db, project.id))?.commit).toBeUndefined();
   });

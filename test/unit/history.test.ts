@@ -43,7 +43,7 @@ function call(cookie: string, method: 'GET' | 'POST', url: string, body?: unknow
 
 let tip = '';
 async function save(who: string, message: string, changes: unknown[]) {
-  const reply = await call(who, 'POST', `/api/v1/projects/${project.id}/files`, {
+  const reply = await call(who, 'POST', `/api/v2/projects/${project.id}/files`, {
     base: tip,
     message,
     changes,
@@ -65,7 +65,7 @@ beforeAll(async () => {
     await createUser(database.db, { login, name, password: PASSWORD, admin });
     const reply = await app.inject({
       method: 'POST',
-      url: '/api/v1/session',
+      url: '/api/v2/session',
       payload: { login, password: PASSWORD },
     });
     return /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
@@ -74,11 +74,11 @@ beforeAll(async () => {
   omar = await signIn('omar', 'Omar Writer', false);
   lina = await signIn('lina', 'Lina Reader', false);
   nina = await signIn('nina', 'Nina Flowonly', false);
-  await call(dana, 'POST', '/api/v1/workspaces', { key: 'net', name: 'Network' });
+  await call(dana, 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
   await grant(database.db, 'net', 'omar', 'rw');
   await grant(database.db, 'net', 'lina', 'ro');
   project = (
-    await call(dana, 'POST', '/api/v1/workspaces/net/projects', {
+    await call(dana, 'POST', '/api/v2/workspaces/net/projects', {
       key: 'flows',
       name: 'Flows',
       sample: 'hello',
@@ -86,7 +86,7 @@ beforeAll(async () => {
   ).json();
   tip = project.commit;
   made.push(tip);
-  const listed = (await call(dana, 'GET', `/api/v1/projects/${project.id}/files`)).json();
+  const listed = (await call(dana, 'GET', `/api/v2/projects/${project.id}/files`)).json();
   flow = listed.files.find((f: { path: string }) => f.path.endsWith('.flow.yaml')).path;
   // Nina may read this one flow only.
   await grant(database.db, 'net', 'nina', 'ro', { project: project.id, file: flow });
@@ -94,7 +94,7 @@ beforeAll(async () => {
     await call(
       dana,
       'GET',
-      `/api/v1/projects/${project.id}/files/content?commit=${tip}&path=${encodeURIComponent(flow)}`,
+      `/api/v2/projects/${project.id}/files/content?commit=${tip}&path=${encodeURIComponent(flow)}`,
     )
   ).body;
   await save(omar, 'Add the readme', [{ op: 'write', path: 'README.md', text: '# Flows\n' }]);
@@ -120,7 +120,7 @@ afterAll(async () => {
 });
 
 const commits = (who: string, query = '') =>
-  call(who, 'GET', `/api/v1/projects/${project.id}/commits${query ? `?${query}` : ''}`);
+  call(who, 'GET', `/api/v2/projects/${project.id}/commits${query ? `?${query}` : ''}`);
 
 describe("a project's history", () => {
   it('lists the commits of the branch newest first, a page at a time', async () => {
@@ -183,7 +183,7 @@ describe("a project's history", () => {
   it("shows a commit's files, flows by their title", async () => {
     const renamed = made[2] as string;
     const one = (
-      await call(lina, 'GET', `/api/v1/projects/${project.id}/commits/${renamed}`)
+      await call(lina, 'GET', `/api/v2/projects/${project.id}/commits/${renamed}`)
     ).json();
     expect(one).toMatchObject({ commit: renamed, subject: 'Rename the flow', parents: [made[1]] });
     expect(one.files).toEqual([
@@ -191,27 +191,27 @@ describe("a project's history", () => {
     ]);
     // A removed flow is named as it was.
     const dropped = (
-      await call(lina, 'GET', `/api/v1/projects/${project.id}/commits/${tip}`)
+      await call(lina, 'GET', `/api/v2/projects/${project.id}/commits/${tip}`)
     ).json();
     expect(dropped.files).toEqual([
       { file: flow, change: 'removed', flow: true, title: 'Renamed hello' },
     ]);
     // The first commit added everything.
     const first = (
-      await call(lina, 'GET', `/api/v1/projects/${project.id}/commits/${project.commit}`)
+      await call(lina, 'GET', `/api/v2/projects/${project.id}/commits/${project.commit}`)
     ).json();
     expect(first.parents).toEqual([]);
     expect(first.files.every((f: { change: string }) => f.change === 'added')).toBe(true);
     expect(
-      (await call(lina, 'GET', `/api/v1/projects/${project.id}/commits/${'0'.repeat(40)}`))
+      (await call(lina, 'GET', `/api/v2/projects/${project.id}/commits/${'0'.repeat(40)}`))
         .statusCode,
     ).toBe(404);
     // AFS-210: the 12 characters the pages show name it too; a wrong id says so.
     const short = (
-      await call(lina, 'GET', `/api/v1/projects/${project.id}/commits/${renamed.slice(0, 12)}`)
+      await call(lina, 'GET', `/api/v2/projects/${project.id}/commits/${renamed.slice(0, 12)}`)
     ).json();
     expect(short.commit).toBe(renamed);
-    const wrong = await call(lina, 'GET', `/api/v1/projects/${project.id}/commits/zzz`);
+    const wrong = await call(lina, 'GET', `/api/v2/projects/${project.id}/commits/zzz`);
     expect(wrong.statusCode).toBe(404);
     expect(wrong.json().message).toBe('The project has no commit zzz.');
   });
@@ -235,7 +235,7 @@ describe("a project's history", () => {
       call(
         nina,
         'GET',
-        `/api/v1/projects/${project.id}/flows/commit?path=${encodeURIComponent(flow)}&commit=${commit}`,
+        `/api/v2/projects/${project.id}/flows/commit?path=${encodeURIComponent(flow)}&commit=${commit}`,
       );
     expect((await at(project.commit)).json()).toMatchObject({ change: 'added', path: flow });
     expect((await at(project.commit)).json().before).toBeUndefined();
@@ -258,7 +258,7 @@ describe("a project's history", () => {
       call(
         nina,
         'GET',
-        `/api/v1/projects/${project.id}/flows/commit?path=${encodeURIComponent(flow)}&commit=${commit}`,
+        `/api/v2/projects/${project.id}/flows/commit?path=${encodeURIComponent(flow)}&commit=${commit}`,
       );
     const renamed = made[2] as string;
     // The 12 characters the pages show, and the 7 git shows, find the commit.
@@ -275,13 +275,13 @@ describe("a project's history", () => {
     // A commit only another branch has says which.
     expect(
       (
-        await call(dana, 'POST', `/api/v1/projects/${project.id}/branches`, {
+        await call(dana, 'POST', `/api/v2/projects/${project.id}/branches`, {
           name: 'try',
           from: renamed,
         })
       ).statusCode,
     ).toBeLessThan(300);
-    const elsewhere = await call(omar, 'POST', `/api/v1/projects/${project.id}/files`, {
+    const elsewhere = await call(omar, 'POST', `/api/v2/projects/${project.id}/files`, {
       branch: 'try',
       base: renamed,
       message: 'Try a readme',
@@ -297,7 +297,7 @@ describe("a project's history", () => {
     const without = await call(
       dana,
       'GET',
-      `/api/v1/projects/${project.id}/flows/commit?path=flows%2Fnone.flow.yaml&commit=${renamed}`,
+      `/api/v2/projects/${project.id}/flows/commit?path=flows%2Fnone.flow.yaml&commit=${renamed}`,
     );
     expect(without.statusCode).toBe(404);
     expect(without.json().message).toBe(
@@ -306,7 +306,7 @@ describe("a project's history", () => {
   });
 
   it('lists a file moved as renamed, with the path it had (AFS-190)', async () => {
-    const moved = await call(omar, 'POST', `/api/v1/projects/${project.id}/files`, {
+    const moved = await call(omar, 'POST', `/api/v2/projects/${project.id}/files`, {
       base: tip,
       message: 'Move the inventory',
       changes: [{ op: 'move', from: 'hosts/lab.ini', to: 'inventory/lab.ini' }],
@@ -314,7 +314,7 @@ describe("a project's history", () => {
     expect(moved.statusCode).toBe(201);
     tip = moved.json().commit;
     made.push(tip);
-    const one = (await call(lina, 'GET', `/api/v1/projects/${project.id}/commits/${tip}`)).json();
+    const one = (await call(lina, 'GET', `/api/v2/projects/${project.id}/commits/${tip}`)).json();
     expect(one.files).toEqual([
       { file: 'inventory/lab.ini', change: 'renamed', from: 'hosts/lab.ini' },
     ]);
@@ -323,12 +323,12 @@ describe("a project's history", () => {
   it('is read by who may read the project; a flow-only grant reads only that flow', async () => {
     expect((await commits(nina)).statusCode).toBe(403);
     expect(
-      (await call(nina, 'GET', `/api/v1/projects/${project.id}/commits/${tip}`)).statusCode,
+      (await call(nina, 'GET', `/api/v2/projects/${project.id}/commits/${tip}`)).statusCode,
     ).toBe(403);
     expect((await commits(nina, `path=${encodeURIComponent(flow)}`)).statusCode).toBe(200);
     const signedOut = await app.inject({
       method: 'GET',
-      url: `/api/v1/projects/${project.id}/commits`,
+      url: `/api/v2/projects/${project.id}/commits`,
     });
     expect(signedOut.statusCode).toBe(401);
     expect((await commits(lina, 'branch=nope')).statusCode).toBe(404);
