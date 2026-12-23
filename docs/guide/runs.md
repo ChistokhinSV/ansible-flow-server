@@ -144,8 +144,10 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
   - **Contact**: "It connects to the devices", "It does not connect to any device" (every step
     runs on the server), or that it is not known, when a wrapped playbook names its own hosts.
   - **Changes**: a real run "may change the devices"; a check "reports what would change" and
-    names the steps set to run even in a check (`check_mode: false`). Playbook and script steps
-    are named as steps whose changes cannot be known from the flow.
+    names the steps set to run even in a check (`check_mode: false`). Playbook, script, shell,
+    command and raw steps are named as steps whose changes cannot be known from the flow. A flow
+    with no step bound to code says so. A check never says it changes nothing. The editor, the
+    published operation's form, the API's check and MCP's `run_check` say it in the same words.
   - **Approval**: who it waits for, at which step; a check does not wait, its approvals pass by
     themselves.
 

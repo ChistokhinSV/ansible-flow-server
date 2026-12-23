@@ -1120,11 +1120,18 @@ export const SCHEMAS = {
       origins: textMap,
       steps: strings,
       approvals: listOf(obj({ title: str, approvers: strings })),
-      happens: obj({
-        contact: { type: 'string', enum: ['yes', 'no', 'unknown'] },
-        realInCheck: strings,
-        unknowable: strings,
-      }),
+      happens: obj(
+        {
+          contact: { type: 'string', enum: ['yes', 'no', 'unknown'] },
+          realInCheck: strings,
+          unknowable: strings,
+        },
+        {
+          // AFS-439: the designer's impact codes and words, for a check run and a real one.
+          codes: obj({ check: strings, real: strings }),
+          lines: obj({ check: strings, real: strings }),
+        },
+      ),
       dynamic: bool,
       // AFS-422: a flow that wraps a playbook: the devices it runs on, and the picked names that do not.
       devices: obj({ run: strings, dropped: listOf(obj({ name: str, why: str })) }),

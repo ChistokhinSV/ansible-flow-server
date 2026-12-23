@@ -445,10 +445,21 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       ? await flowAt(deps.git, config.project, launchForm.commit, config.flowFile)
       : undefined;
     const doc = flow && 'doc' in flow ? flow.doc : undefined;
+    // AFS-439: what it may change in the designer's words, the same as the launch form and the
+    // editor say. The approvals are said below, by name.
+    const mode = action.mode === 'real' ? 'real' : 'check';
+    const impact = (launchForm?.happens?.lines[mode] ?? [])
+      .filter((l) => l !== 'No approval wait in a check: its approvals pass by themselves')
+      .map((l) => `${l}.`);
     const happens: string[] = [
-      action.mode === 'real'
-        ? 'It runs for real: it changes the machines it runs on.'
-        : 'It runs as a check: it shows what would change. Only steps set to run even in a check change anything.',
+      mode === 'real' ? 'It runs for real.' : 'It runs as a check.',
+      ...(impact.length
+        ? impact
+        : [
+            mode === 'real'
+              ? 'It may change the machines it runs on.'
+              : 'It reports what would change. Only steps set to run even in a check change anything.',
+          ]),
     ];
     if (doc) {
       const steps = flowSteps(doc).filter((s) => s.onPath);

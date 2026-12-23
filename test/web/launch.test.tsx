@@ -1554,6 +1554,20 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     contact: 'yes',
     realInCheck: ['Backup'],
     unknowable: ['Run vendor script'],
+    // AFS-439: the designer's words; the approvals line is said at Approval, not twice.
+    codes: { check: ['may-change', 'runs-in-check', 'unknown', 'approvals-skipped'], real: [] },
+    lines: {
+      check: [
+        'It reports what would change',
+        'These steps change devices even in a check: Backup',
+        'It cannot be known from the flow whether Run vendor script changes anything',
+        'No approval wait in a check: its approvals pass by themselves',
+      ],
+      real: [
+        'It may change the devices',
+        'It cannot be known from the flow whether Run vendor script changes anything',
+      ],
+    },
   };
   const facts = {
     facts: {

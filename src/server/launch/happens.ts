@@ -1,9 +1,10 @@
-// AFS-410: what a launch will do to the devices, read from the flow alone: whether it reaches
-// them, which steps change them even in a check run, and which steps the flow cannot vouch for (a
-// wrapped playbook or a script does what its own file says). The launch page turns these into
-// its "What will happen" lines; the inventory says which devices.
-import { modelOf } from '@ansible-flow/core/flow/model';
-import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
+// AFS-410, AFS-439: what a launch will do to the devices, read from the flow alone. The designer
+// works it out (@ansible-flow/core run/impact) and words it, so the launch form, the action
+// pages, the API and MCP say the same as the editor: whether it reaches the devices, which steps
+// change them even in a check, which steps the flow cannot vouch for, and never that a check
+// changes nothing. The inventory says which devices.
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { type ImpactCode, impactCodes, impactLines, impactOf } from '@ansible-flow/core/run/impact';
 
 export interface Happens {
   /**
@@ -13,44 +14,21 @@ export interface Happens {
   contact: 'yes' | 'no' | 'unknown';
   /** Steps set to run for real in a check run (`check_mode` not true), by title. */
   realInCheck: string[];
-  /** Playbook and script steps, by title: what they change is in their own files. */
+  /** Steps whose effect the flow cannot show (playbooks, scripts, shell, command, raw), by title. */
   unknowable: string[];
-}
-
-const LOCAL = /^\s*(localhost|127\.0\.0\.1|::1)\s*$/;
-
-/** The designer's reading of `check_mode`: anything but true runs for real in a check. */
-function runsForReal(value: unknown): boolean {
-  if (value === true) return false;
-  if (typeof value === 'string' && /^\s*(true|yes|on)\s*$/i.test(value)) return false;
-  return true;
-}
-
-/** Where one bound step runs: on the devices, on the server, or not known from the flow. */
-function reach(node: FlowNode): 'yes' | 'no' | 'unknown' {
-  const impl = node.impl;
-  if (!impl) return 'no';
-  const keywords = impl.keywords ?? {};
-  if (keywords.connection === 'local') return 'no';
-  if (typeof keywords.delegate_to === 'string' && LOCAL.test(keywords.delegate_to)) return 'no';
-  if (impl.kind === 'script') return impl.params?.run_on === 'controller' ? 'no' : 'yes';
-  // A playbook names its own hosts; it may never reach the devices picked here.
-  if (impl.kind === 'playbook') return 'unknown';
-  return 'yes';
+  /** The impact's codes in a check run and a real one, in the order the lines say them. */
+  codes: { check: ImpactCode[]; real: ImpactCode[] };
+  /** What a check run and a real one may change, a sentence a line, in the designer's words. */
+  lines: { check: string[]; real: string[] };
 }
 
 export function happensOf(doc: FlowDocument): Happens {
-  const reached = new Set<'yes' | 'no' | 'unknown'>();
-  const realInCheck: string[] = [];
-  const unknowable: string[] = [];
-  for (const { node } of modelOf(doc).nodes.values()) {
-    if (node.disabled || !node.impl) continue;
-    reached.add(reach(node));
-    const keywords = node.impl.keywords;
-    if (keywords && 'check_mode' in keywords && runsForReal(keywords.check_mode))
-      realInCheck.push(node.title);
-    if (node.impl.kind === 'playbook' || node.impl.kind === 'script') unknowable.push(node.title);
-  }
-  const contact = reached.has('yes') ? 'yes' : reached.has('unknown') ? 'unknown' : 'no';
-  return { contact, realInCheck, unknowable };
+  const impact = impactOf(doc);
+  return {
+    contact: impact.contact,
+    realInCheck: impact.runsInCheck.map((s) => s.title),
+    unknowable: impact.unknown.map((s) => s.title),
+    codes: { check: impactCodes(impact, 'check'), real: impactCodes(impact, 'real') },
+    lines: { check: impactLines(impact, 'check'), real: impactLines(impact, 'real') },
+  };
 }

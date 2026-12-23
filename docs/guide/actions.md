@@ -96,16 +96,16 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
 - **Recent** lists the five operations you ran last, newest first.
 - Then every operation, by workspace and project.
 
-Each card has the title, the description, **For real · changes hosts** or **Check · changes
-nothing**, and **asks for approval** when a real run of it waits at an approval. When two operations
+Each card has the title, the description, **For real · changes hosts** or **Check · shows what
+would change**, and **asks for approval** when a real run of it waits at an approval. When two operations
 you see have the same title, each card also says its workspace, project, inventory and mode
 ("Lab · Edge · lab.ini · real run"). An operation you can no longer run leaves Favourites and Recent;
 given back, it is a favourite again.
 
 ## Running a published operation and watching progress
 
-Runners open **Work › Operations**, fill the short form, review **What will happen** (mode, step titles
-and any approvals ahead), and press **Run** (identical submissions within 30 seconds ask before
+Runners open **Work › Operations**, fill the short form, review **What will happen** (mode, what it may
+change in the editor's words, step titles and any approvals ahead), and press **Run** (identical submissions within 30 seconds ask before
 running twice).
 
 A host input is picked, not typed. Its picker lists the hosts and groups the operation allows (only
