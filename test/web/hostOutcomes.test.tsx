@@ -52,6 +52,20 @@ describe('host outcome lines', () => {
     expect(onOutput).toHaveBeenCalledWith('sw-edge-04');
   });
 
+  it('AFS-439: says the effect on the device apart from the change Ansible reported', () => {
+    const lines: HostOutcomeLine[] = [
+      { name: 'sw-edge-01', outcome: 'changed', ok: true, effect: 'unknown' },
+      { name: 'sw-edge-02', outcome: 'changed', ok: true, effect: 'none expected' },
+    ];
+    const { container } = render(<HostOutcomes data={{ hosts: lines, total: 2, page: 1 }} />);
+    const said = (host: string) =>
+      [...container.querySelectorAll('.oc-line')]
+        .find((l) => l.textContent?.startsWith(host))
+        ?.textContent?.replace(host, '');
+    expect(said('sw-edge-01')).toBe('change reported · effect unknown');
+    expect(said('sw-edge-02')).toBe('change reported · no effect expected');
+  });
+
   it('AFS-438: says the reason line; a generic one points at the output, never quoted as an error', () => {
     const onOutput = vi.fn();
     const lines: HostOutcomeLine[] = [

@@ -53,11 +53,12 @@ describe('1.3.1 shapes', () => {
     ).putBack;
     for (const c of cases) {
       const said = answer131('runHosts', {
-        hosts: [{ name: 'fw-01', outcome: 'changed', ok: true, ...c.given }],
-      }) as { hosts: { putBack: boolean; rolledBack?: unknown }[] };
+        hosts: [{ name: 'fw-01', outcome: 'changed', ok: true, effect: 'unknown', ...c.given }],
+      }) as { hosts: { putBack: boolean; rolledBack?: unknown; effect?: unknown }[] };
       expect(said.hosts[0]?.putBack, JSON.stringify(c.given)).toBe(c.v1.putBack);
       // The fields of 2.0 are not said at v1.
       expect(said.hosts[0]?.rolledBack).toBeUndefined();
+      expect(said.hosts[0]?.effect).toBeUndefined();
     }
   });
 

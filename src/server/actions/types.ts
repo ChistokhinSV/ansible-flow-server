@@ -351,6 +351,8 @@ export interface ActionProgress {
     end?: { key: string; title: string; label: string; failed: boolean };
     rolledBack?: true;
     recovery?: 'verified' | 'failed' | 'not verified';
+    /** AFS-439: what is known of the effect on the device. */
+    effect?: 'verified' | 'none expected' | 'unknown';
     error?: string;
   }[];
   hostsMore?: number;

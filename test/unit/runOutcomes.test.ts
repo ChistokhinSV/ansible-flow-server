@@ -415,12 +415,12 @@ describe('one line per host (AFS-213)', () => {
     const text = await csv.text();
     expect(text).not.toContain('S3CR3T-VALUE');
     const rows = text.trimEnd().split('\r\n');
-    expect(rows[0]).toBe('device,outcome,end,recovery,step,first error,note,version');
+    expect(rows[0]).toBe('device,outcome,effect,end,recovery,step,first error,note,version');
     // A row per device, as many as the page counts.
     expect(rows).toHaveLength(1 + 5);
     const back = rows.find((r) => r.startsWith('sw-edge-04,'));
     expect(back).toMatch(
-      /^sw-edge-04,failed at Read a few facts,Stopped,rollback ran · recovery not verified,Read a few facts,/,
+      /^sw-edge-04,failed at Read a few facts,unknown,Stopped,rollback ran · recovery not verified,Read a few facts,/,
     );
     // A value a spreadsheet would run is written as text.
     expect(rows.find((r) => r.startsWith('sw-edge-02,'))).toMatch(/,'=1\+1$/);
