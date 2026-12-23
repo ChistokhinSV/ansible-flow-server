@@ -903,7 +903,10 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Operations',
     'signed in',
     C,
-  )('What a launch would run, or what stands in its way (422)', json(ANSWERS.launchCheck)),
+  )(
+    'What a launch would run, or what stands in its way (422). `plan` is the facts it would run with (commit, flow, mode, targets and devices in order, inventory and its version, inputs with secrets only as given or stored, credentials, image, approvals, steps that change devices in a check); `expect` is their fingerprint, to launch with',
+    json(ANSWERS.launchCheck),
+  ),
   'POST /api/v1/operations/:id/facts': S(
     'Operations',
     'signed in',
@@ -925,7 +928,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     C,
   )(
-    'Launch: the run goes in the queue. `readInventory` true reads a dynamic workspace inventory again first; `typedHosts` {hosts, group} adds hosts no inventory has to its inventory for this check run, in one of its groups (rw on the workspace)',
+    'Launch: the run goes in the queue. `expect` (from `check` with the same body) runs only that plan: when its facts changed, 409 `plan_changed` with the plan now, and nothing runs; a real run by a token at /api/v2 must send it (428 `plan_expected`). `readInventory` true reads a dynamic workspace inventory again first; `typedHosts` {hosts, group} adds hosts no inventory has to its inventory for this check run, in one of its groups (rw on the workspace)',
     one('Run', 201),
   ),
 
