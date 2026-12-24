@@ -14,6 +14,8 @@ description:
   - With O(hosts), only some of the run's hosts, such as the ones that did not go well; with O(mode), O(commit)
     and O(step), in another mode, at the newest commit, or step by step. The server checks the run again as a
     launch (the credentials its operation gives now) and asks its approvals again.
+  - Asks the server what would run right before starting, and starts only that. When it changes in between,
+    the module fails and nothing runs.
   - Always makes a new run (C(changed=true)); in check mode it only reads the run.
   - Needs C(operator) or more on the run's flow.
 author:
@@ -247,7 +249,8 @@ def main():
         before = client.run(p["run_id"])
         if module.check_mode:
             module.exit_json(changed=True, relaunched_from=before["id"])
-        run = client.post("/runs/%s/relaunch" % seg(before["id"]), body)
+        base = "/runs/%s/relaunch" % seg(before["id"])
+        run = client.start_run(base, base + "/check", body)
         if p["wait"]:
             run, timed_out = wait_for_run(client, run["id"], p["wait_timeout"], p["poll_interval"],
                                           through_approvals=p["wait_for_approvals"])

@@ -186,7 +186,7 @@
 
     - name: Who the token belongs to
       ansible.builtin.uri:
-        url: "{{ afs_url | regex_replace('/$', '') }}/api/v1/session"
+        url: "{{ afs_url | regex_replace('/$', '') }}/api/v2/session"
         headers:
           Authorization: Bearer {{ afs_token }}
         validate_certs: "{{ afs_validate_certs }}"

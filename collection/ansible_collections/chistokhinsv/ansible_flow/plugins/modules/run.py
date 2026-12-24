@@ -14,6 +14,8 @@ description:
   - Optionally waits for the run to end and fails when it did not succeed, so a pipeline can gate on it.
   - A run of a flow with approvals stops in state V(waiting) until someone decides; the module returns
     then, or keeps waiting with O(wait_for_approvals=true).
+  - Asks the server what the launch would run right before launching, and launches only that. When the commit,
+    the inventory or the devices change in between, the module fails and nothing runs.
 author:
   - Sergei Chistokhin (@ChistokhinSV)
 extends_documentation_fragment:
@@ -279,7 +281,8 @@ def main():
         for option in ("mode", "ref", "commit", "limit"):
             if p[option] is not None:
                 body[option] = p[option]
-        run = client.post("/operations/%s/launch" % seg(config["id"]), body)
+        base = "/operations/%s" % seg(config["id"])
+        run = client.start_run(base + "/launch", base + "/check", body)
 
         timed_out = None
         # The server says the run waits for the place the run calling this module holds: waiting

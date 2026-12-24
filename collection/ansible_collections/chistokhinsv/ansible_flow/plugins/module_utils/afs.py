@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import socket
 import time
+import uuid
 
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
@@ -22,14 +23,16 @@ from ansible.module_utils.basic import env_fallback
 from ansible.module_utils.urls import ConnectionError as UrlsConnectionError
 from ansible.module_utils.urls import SSLValidationError, open_url
 
-API = "/api/v1"
+API = "/api/v2"
+# What an address copied from an API call may end with.
+_API_SUFFIXES = ("/api/v1", "/api/v2")
 
 # A run's states, as the server's queue names them (src/server/runs/queue.ts).
 ACTIVE_STATES = ("queued", "running", "waiting")
 FINAL_STATES = ("succeeded", "failed", "cancelled", "lost")
 FAILED_STATES = ("failed", "cancelled", "lost")
 
-# Answers worth asking again for a read: the server or a proxy in front of it was busy.
+# Answers worth asking again for a read (or a write with an idempotency key): the server or a proxy in front of it was busy.
 _RETRY_STATUS = (502, 503, 504)
 
 
@@ -66,8 +69,11 @@ class AFSError(Exception):
 class AFSClient(object):
     """A small client of the Ansible Flow Server API.
 
-    Paths are given without the ``/api/v1`` prefix. JSON answers are parsed; 204 gives None.
-    Reads are asked again on connection errors and 502/503/504, a few times.
+    Paths are given without the ``/api/v2`` prefix. JSON answers are parsed; 204 gives None.
+    Reads are asked again on connection errors and 502/503/504, a few times; so are run starts, whose
+    idempotency key keeps a resend from starting a second run.
+    Before its first request it asks the server which API versions it speaks, and stops when v2 is
+    not among them: an older server answers these addresses with another meaning, or its web page.
     """
 
     def __init__(self, url, token, validate_certs=True, ca_path=None, timeout=30, retries=2, retry_delay=2.0,
@@ -77,8 +83,10 @@ class AFSClient(object):
         if not token:
             raise AFSError("No access token: set token or the AFS_TOKEN environment variable")
         self.base = url.rstrip("/")
-        if self.base.endswith(API):
-            self.base = self.base[: -len(API)]
+        for suffix in _API_SUFFIXES:
+            if self.base.endswith(suffix):
+                self.base = self.base[: -len(suffix)]
+        self._speaks_v2 = False
         self._token = token
         self.validate_certs = validate_certs
         self.ca_path = ca_path
@@ -106,8 +114,33 @@ class AFSClient(object):
         text = to_text(text, errors="surrogate_or_strict")
         return text.replace(self._token, "********") if self._token else text
 
-    def request(self, method, path, body=None, query=None, raw=False):
-        url = self.base + API + path
+    def _need_v2(self):
+        """Stops, before anything is written, at a server without /api/v2 (before 2.0)."""
+        if self._speaks_v2:
+            return
+        try:
+            meta = self._send("GET", "/api/meta")
+        except AFSError as e:
+            if e.status not in (404, 410):
+                raise
+            meta = None
+        # A 1.x server may answer an address it does not know with its web page: not a dict.
+        meta = meta if isinstance(meta, dict) else {}
+        apis = meta.get("apis")
+        if not isinstance(apis, dict) or "v2" not in apis:
+            raise AFSError(
+                "%s does not speak /api/v2%s: this collection needs Ansible Flow Server 2.0 or newer. "
+                "Use the collection of the server's own version" % (
+                    self.base, " (it is version %s)" % meta["version"] if meta.get("version") else ""),
+                error="unsupported_server")
+        self._speaks_v2 = True
+
+    def request(self, method, path, body=None, query=None, raw=False, idempotency_key=None):
+        self._need_v2()
+        return self._send(method, API + path, body=body, query=query, raw=raw, idempotency_key=idempotency_key)
+
+    def _send(self, method, path, body=None, query=None, raw=False, idempotency_key=None):
+        url = self.base + path
         if query:
             params = dict((k, v) for k, v in query.items() if v is not None)
             if params:
@@ -117,12 +150,14 @@ class AFSClient(object):
             "Accept": "text/plain" if raw else "application/json",
             "User-Agent": "chistokhinsv.ansible_flow",
         }
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
         data = None
         if body is not None:
             data = json.dumps(body)
             headers["Content-Type"] = "application/json"
-        where = "%s %s" % (method, API + path)
-        attempts = 1 + (self.retries if method == "GET" else 0)
+        where = "%s %s" % (method, path)
+        attempts = 1 + (self.retries if method == "GET" or idempotency_key else 0)
         for attempt in range(attempts):
             last = attempt == attempts - 1
             try:
@@ -144,7 +179,12 @@ class AFSClient(object):
                 if e.code in _RETRY_STATUS and not last:
                     self._sleep(self.retry_delay)
                     continue
-                raise self._refusal(where, e)
+                refusal = self._refusal(where, e)
+                # A resend that arrived while the first request is still being answered.
+                if refusal.error == "idempotency_in_progress" and not last:
+                    self._sleep(self.retry_delay)
+                    continue
+                raise refusal
             except SSLValidationError as e:
                 raise AFSError(
                     "%s: the server's certificate could not be checked (%s). Set ca_path to the CA "
@@ -299,6 +339,16 @@ class AFSClient(object):
 
     def run_approvals(self, run_id):
         return self.get("/runs/%s/approvals" % seg(run_id)) or []
+
+    def start_run(self, path, check_path, body):
+        """Starts a run of the plan the server says these values make now, and of no other.
+
+        The server wants a program's real run to name its plan (``expect``). When the commit, the
+        inventory or the devices move between the two requests, it refuses and nothing runs.
+        """
+        checked = self.post(check_path, body)
+        return self.request("POST", path, body=dict(body, expect=checked["expect"]),
+                            idempotency_key=str(uuid.uuid4()))
 
     def run_url(self, run_id):
         return self.page_url("/runs/%s" % seg(run_id))

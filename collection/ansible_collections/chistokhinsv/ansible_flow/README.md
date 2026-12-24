@@ -11,7 +11,8 @@ through its REST API:
   with check mode and diff.
 
 The modules need nothing but ansible-core 2.17 or newer: they use Python's standard library to talk to the
-server over HTTPS.
+server over HTTPS. This version needs Ansible Flow Server 2.0 or newer (`/api/v2`); with an older server the
+modules stop before they change anything.
 
 ## Install
 
@@ -24,7 +25,7 @@ Or in `requirements.yml`:
 ```yaml
 collections:
   - name: chistokhinsv.ansible_flow
-    version: ">=0.0.1"
+    version: ">=2.0.0" # for Ansible Flow Server 2.0 or newer; use 1.3.1 with a 1.3 server
 ```
 
 ## Connect to the server
@@ -146,6 +147,9 @@ modules to change nothing.
 With `wait: true` the module fails when the run ends `failed`, `cancelled` or `lost` (unless
 `fail_on_failure: false`), and when `wait_timeout` is up while the run still goes. `wait_for_approvals: true`
 keeps waiting while someone decides. In Ansible check mode nothing is launched.
+
+`run` and `run_relaunch` ask the server what would run right before they start it, and start only that: when the
+commit, the inventory or the devices change in between, the task fails and nothing runs.
 
 ## Decide an approval
 

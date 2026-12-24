@@ -2,12 +2,17 @@
 
 ## Unreleased
 
-Needs Ansible Flow Server 1.4 or newer: the server calls its launch configurations **operations** and answers on
-new addresses.
+Needs Ansible Flow Server 2.0 or newer: the server calls its launch configurations **operations** and its API is
+`/api/v2`. With an older server the modules stop before they change anything and say so; use the collection of
+the server's own version there.
 
 ### Changed
 
-- The module `launch_config` is `operation`. The old name still works and warns; its result is in `operation`, not
+- Every module and the `runs` lookup use `/api/v2`.
+- `run` and `run_relaunch` ask the server what would run right before they start it, and start only that. When the
+  commit, the inventory or the devices change in between, the task fails and nothing runs. A start whose answer was
+  lost is sent again without starting a second run.
+- The module `launch_config` is `operation`. The old name still works and warns until 3.0; its result is in `operation`, not
   `launch_config`.
 - `run` and `schedule` take `operation` in place of `launch_config` (still read as an alias), and `run` returns
   `operation`.

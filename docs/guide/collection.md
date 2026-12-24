@@ -10,6 +10,9 @@ workspaces, projects, credentials, operations, schedules and grants as code.
 ansible-galaxy collection install chistokhinsv.ansible_flow
 ```
 
+The collection's version goes with the server's: 2.0 needs a server of 2.0 or newer, and stops before it
+changes anything on an older one. With a 1.3 server, install 1.3.1.
+
 ```yaml
 - hosts: localhost
   module_defaults:
@@ -21,11 +24,14 @@ ansible-galaxy collection install chistokhinsv.ansible_flow
       chistokhinsv.ansible_flow.run:
         workspace: network
         project: edge
-        launch_config: Baseline edge switches
+        operation: Baseline edge switches
         mode: real
         wait: true
       register: edge_run
 ```
+
+`run` and `run_relaunch` ask the server what would run right before they start it, and start only that:
+when the commit, the inventory or the devices change in between, the task fails and nothing runs.
 
 ## Built into every run
 
