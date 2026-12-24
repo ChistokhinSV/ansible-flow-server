@@ -263,7 +263,28 @@ describe('an operation made without the canvas (AFS-413)', () => {
       (await call(dana, 'GET', `/api/v2/operations/${op}/publication`)).json().standing;
     let standing = await read();
     expect(standing.runners).toBe(0);
-    expect(runnersWords(standing.runners)).toBe('Nobody but editors can run this yet');
+    expect(standing.byRole).toBe(0);
+    expect(runnersWords(standing.runners, standing.byRole)).toBe(
+      'Nobody but editors can run this yet',
+    );
+    // AFS-448: an operator of the workspace runs it without a grant here: said apart.
+    const linaId = (
+      await database.db
+        .selectFrom('user_account')
+        .select('id')
+        .where('login', '=', 'lina')
+        .executeTakeFirstOrThrow()
+    ).id;
+    await database.db
+      .updateTable('access_grant')
+      .set({ level: 'operator' })
+      .where('principal_id', '=', linaId)
+      .execute();
+    standing = await read();
+    expect(standing.byRole).toBe(1);
+    expect(runnersWords(standing.runners, standing.byRole)).toBe(
+      '1 person can run this through their role; nobody is given it here',
+    );
     expect(standing.branch).toBe('main');
     expect(standing.commit).toBe(await git.resolve(project.id, 'main'));
     expect(publishedWords(standing)).toBe(
@@ -287,7 +308,10 @@ describe('an operation made without the canvas (AFS-413)', () => {
     });
     standing = await read();
     expect(standing.runners).toBe(2);
-    expect(runnersWords(standing.runners)).toBe('2 people can run this now');
+    // Lina is given it now: counted once, among those given it.
+    expect(standing.byRole).toBe(0);
+    expect(runnersWords(standing.runners, standing.byRole)).toBe('2 people can run this now');
+    expect(runnersWords(2, 3)).toBe('2 people can run this now, and 3 more through their role');
     // Who may not change it is not told.
     expect(
       (await call(lina, 'GET', `/api/v2/operations/${op}/publication`)).json().standing,

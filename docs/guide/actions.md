@@ -47,7 +47,9 @@ the operation's **Launch** tab shows first: see [Launching a run](runs.md#launch
   Publishing ends on the operation's form as its runners see it, with one line: _3 people can run
 this now_, or _Nobody but editors can run this yet_, and a link to who may run it and its NetBox and
   Zabbix links. The count is the people the grants below name, and the members of the groups they
-  name, each once. **Operation's form** says what the published operation runs: _Published · follows
+  name, each once. People who may run it through their operator role on the flow, its project or
+  its workspace are said apart: _2 people can run this through their role; nobody is given it
+  here_. **Operation's form** says what the published operation runs: _Published · follows
 main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when it starts) or
   _Published · pinned to 3f2ac91e04b7_. While the flow has an edit that is not saved yet, it adds
   _Unsaved changes to the flow are not in this operation_. There is no version counter: the commit is
@@ -75,7 +77,8 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   devices. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
-  marks that run. Leave the fields empty for no scope. An operation's limit is where it starts,
+  marks that run. The form offers its runners only the devices and groups inside the scope (a
+  group when all its hosts are). Leave the fields empty for no scope. An operation's limit is where it starts,
   never what it may reach.
 
 - **Who may run it**: grant the published operation to specific users or groups (workspace `rw`

@@ -25,7 +25,7 @@ beforeEach(() => {
         ? dana
         : key === '/workspaces'
           ? []
-          : key === '/meta'
+          : key === '/api/meta'
             ? { name: 'ansible-flow-server', version: '1.0.1' }
             : undefined;
     const status = body === undefined ? 404 : 200;

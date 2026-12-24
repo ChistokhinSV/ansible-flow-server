@@ -180,6 +180,12 @@ All notable changes to Ansible Flow Server.
 ### Fixed
 
 - The plan a launch is checked against did not say which workers its runs go to, so a change to the operation's worker targets between the check and the launch went unnoticed. The plan now names them, and such a launch is refused with the plan as it is now.
+- A published operation said "Nobody but editors can run this yet" while operators of its flow or workspace ran it. It now says how many may run it through their role, apart from those given it.
+- A published form with a device scope offered devices outside it, which every way of starting the run then refused. Its runners are now offered only the devices and groups inside the scope.
+- An approval that was waiting when the server was upgraded read "Evidence not recorded" once decided, losing the facts the decider reviewed. It now keeps them, with their version and the check they compare with.
+- Pages asked for the server's details at an address that does not exist: the guide's links to files of the repository went to the newest sources, not this version's, and summaries were shown as safe even with `AFS_SUMMARY_HTML=trusted`. `GET /api/meta` now also says `summaryHtml`.
+- The collection's `approval` module could not decide an approval that was waiting when the server was upgraded to 2.0. It now takes `evidence_version`, and says which version to review when it is missing.
+- **Download** of a repository file whose name has letters outside English ("план.md") failed with an error; it now downloads under its own name.
 - A real run of a flow with approvals, run again for some of its hosts or limited in the form, never asked for the approval: it failed before the approval and its hosts read as gone well. It now reaches the approval. A run that ends before its hosts reach an approval says they stopped at it.
 - A check operation no longer promises that it changes nothing: the operations list reads **Check · shows what would change**, and a check that went well says that steps set to run even in a check (`check_mode: false`) ran for real.
 - A device's line in a run's results reads **change reported** or **no change reported**, what the flow's steps told Ansible, in place of "changed" or "not changed". It is no longer read as a checked effect on the device, nor set against Ansible's PLAY RECAP counters, which also count the flow's own tasks between steps.
