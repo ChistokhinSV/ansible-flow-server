@@ -1457,6 +1457,28 @@ describe('AFS-398: a run as a report', () => {
     expect(questions[0]).toContain('fw-01');
   });
 
+  it('a link to #output of a failed run opens the workbench panel on the Terminal, not Problems (AFS-460, rc.4)', async () => {
+    const was = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = () => {};
+    try {
+      routes = failedRun('rw');
+      window.history.replaceState(null, '', '/runs/r1#output');
+      render(<App />);
+      await screen.findByTitle('Run 7 on the canvas');
+      // The problems are known by now: they did not take the panel from the Terminal.
+      await screen.findAllByText(/fw-01/);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(screen.getByRole('tab', { name: 'Terminal' }).getAttribute('aria-selected')).toBe(
+        'true',
+      );
+      expect(screen.getByRole('tab', { name: /Problems/ }).getAttribute('aria-selected')).toBe(
+        'false',
+      );
+    } finally {
+      Element.prototype.scrollIntoView = was;
+    }
+  });
+
   it('who may edit the flow gets the workbench, with Report one press away; a debug run has no choice', async () => {
     routes = failedRun('rw');
     await open();
