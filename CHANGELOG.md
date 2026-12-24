@@ -179,6 +179,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- With the same file open in two browser tabs, a **Save** in one tab could commit the text typed in the other, while the tab showed its own text: that text was lost without a word. Each tab now says when another tab changed the file too, and **Save** waits until you choose which text to keep. A file a tab has not typed into shows the other tab's text at once.
 - A host that went through a second rollback after its recovery was checked read "recovery verified", though nothing checked it after that rollback. Now only a check after the last rollback that ran for the host verifies its recovery; without one it reads "recovery not verified".
 - A failed host's reason read differently in the CSV export, the host card and **Problems**. They now say the same line, and **Problems** opens the output at that host's error.
 - A script step in the web designer could not read its script, so it offered none of the script's fields. It now reads the script at the commit the draft started from.
