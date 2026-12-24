@@ -1244,6 +1244,60 @@ describe('AFS-398: a run as a report', () => {
     expect(shown()).toContain('fw-01 : ok=0');
   });
 
+  it('Show in the output clears another host picked there, so the error is in sight (AFS-459)', async () => {
+    routes = failedRun('ro');
+    await open();
+    (FakeStream.last as FakeStream).emit('output', { text: OUTPUT });
+    const host = await waitFor(() => {
+      const el = document.querySelector<HTMLSelectElement>('[data-output-host]');
+      if (!el) throw new Error('no host choice yet');
+      return el;
+    });
+    fireEvent.change(host, { target: { value: 'sw-edge-01' } });
+    const shown = () => document.querySelector('#output pre')?.textContent ?? '';
+    expect(shown()).not.toContain('fatal: [fw-01]');
+    fireEvent.click(screen.getByRole('button', { name: 'Show fw-01 in the output' }));
+    await waitFor(() => expect(shown()).toContain('fatal: [fw-01]'));
+    expect(host.value).toBe('');
+  });
+
+  it('a link to #output brings the output back into sight while the page settles (AFS-460)', async () => {
+    let settle: (() => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          settle = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const scrolled: unknown[] = [];
+    const was = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element, o?: unknown) {
+      scrolled.push([this.id, o]);
+    };
+    routes = failedRun('ro');
+    window.history.replaceState(null, '', '/runs/r1#output');
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
+    await waitFor(() => expect(settle).toBeTruthy());
+    // Something drawn later moved the output down and took its focus.
+    (document.activeElement as HTMLElement | null)?.blur();
+    scrolled.length = 0;
+    settle?.();
+    expect(scrolled).toContainEqual(['output', { block: 'start' }]);
+    expect(document.activeElement?.id).toBe('output');
+    // Once the person moves, the page is theirs.
+    window.dispatchEvent(new Event('wheel'));
+    (document.activeElement as HTMLElement | null)?.blur();
+    scrolled.length = 0;
+    settle?.();
+    expect(scrolled).toEqual([]);
+    Element.prototype.scrollIntoView = was;
+  });
+
   it('AFS-411: one block per End reached, the devices as a table filtered by outcome, exported as CSV', async () => {
     const hosts = [
       {

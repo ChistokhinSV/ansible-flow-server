@@ -179,6 +179,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- On a run's page, **Show in the output** from **Problems** kept the output on another host picked there, so the error it opened at was hidden; it now shows all hosts again. A link to a run's output (`#output`) opened the top of the page once the run had loaded; it now stays at the output while the page loads.
 - A host that went through a second rollback after its recovery was checked read "recovery verified", though nothing checked it after that rollback. Now only a check after the last rollback that ran for the host verifies its recovery; without one it reads "recovery not verified".
 - A failed host's reason read differently in the CSV export, the host card and **Problems**. They now say the same line, and **Problems** opens the output at that host's error.
 - A script step in the web designer could not read its script, so it offered none of the script's fields. It now reads the script at the commit the draft started from.

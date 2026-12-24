@@ -1780,7 +1780,10 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   // AFS-213: Show in the output, at the host's error line.
   const toHostError = (host: string) => {
     toOutput();
-    const at = errorLineOf(output ?? '', host);
+    // AFS-459: the output filtered to another host hides this one's error: all hosts are shown.
+    const own = hostShown === host;
+    if (hostShown && !own) setHostShown('');
+    const at = errorLineOf(own ? hostOutputOnly(shown, host) : shown, host);
     setTimeout(() => {
       const el = pre.current;
       if (!el || at < 0) return;
@@ -1800,8 +1803,32 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
     return () => window.removeEventListener('message', heard);
   }, [id]);
   const loaded = !!run;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refs only
   useEffect(() => {
-    if (loaded && window.location.hash === '#output') toOutputRef.current();
+    if (!loaded || window.location.hash !== '#output') return;
+    toOutputRef.current();
+    // AFS-460: what is drawn above the output after the run (its hosts, its report) pushes it down
+    // the page, and a redrawn output loses the focus: until the page settles, or the person moves,
+    // the output is brought back into view and given the focus again.
+    if (typeof ResizeObserver === 'undefined') return;
+    let moved = false;
+    const stop = () => {
+      moved = true;
+    };
+    const kinds = ['wheel', 'keydown', 'touchstart', 'mousedown'] as const;
+    for (const k of kinds) window.addEventListener(k, stop, { capture: true });
+    const watcher = new ResizeObserver(() => {
+      if (moved || !below.current) return;
+      below.current.scrollIntoView?.({ block: 'start' });
+      if (document.activeElement === document.body) below.current.focus({ preventScroll: true });
+    });
+    watcher.observe(document.body);
+    const end = setTimeout(() => watcher.disconnect(), 5000);
+    return () => {
+      clearTimeout(end);
+      watcher.disconnect();
+      for (const k of kinds) window.removeEventListener(k, stop, { capture: true });
+    };
   }, [loaded]);
   useEffect(() => {
     if (!shownOutput) return;
