@@ -405,7 +405,7 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   So does a real run of a flow with approvals, which passes the hosts on from one part of the run
   to the next on `localhost`; a limit typed in the form gets `localhost` added too, unless it has
   `&` or `!` parts. If a run still ends before its hosts reach the approval, they read **stopped
-  at** that approval, never as gone well.
+  at** that approval, never as gone well, runs from before 2.0.0-rc.2 included.
 - **Debug this failure…** (`rw`, or operators when allowed): runs those problem hosts under the
   [debugger](debugging.md), pausing before the step where they failed. Defaults to **Check** mode,
   or choose **Real run** (which asks to confirm, names the hosts, and asks approvals again).
