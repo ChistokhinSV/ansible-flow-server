@@ -54,7 +54,7 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   who still calls `/api/v1`: each route and caller (a token by its name and owner), how often and
   when last.
   `GET /api/meta` says which versions the server speaks (`apis.v2`, `apis.v1`) and what each
-  offers. A client written for v2 reads it first and stops before it changes anything when `v2`
+  offers, and `summaryHtml`, how much HTML a summary may use. A client written for v2 reads it first and stops before it changes anything when `v2`
   is missing. An address the server does not know under `/api` answers 404 in JSON.
 - **Sending a run start again**: a launch, a published operation's run or **Run again** may carry
   an `Idempotency-Key` header, any text up to 255 characters, new for each run. If the answer is

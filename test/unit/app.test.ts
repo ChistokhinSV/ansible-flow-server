@@ -103,6 +103,8 @@ describe('the HTTP server', () => {
     expect(meta.apis.v2.features).toContain('idempotency-keys');
     expect(meta).toMatchObject({ name: 'Ansible Flow Server', instance: meta.instance });
     expect(meta.api).toBeUndefined();
+    // AFS-454: the pages read it for how much HTML a summary may use.
+    expect(meta.summaryHtml).toBe('safe');
     // The document names the v2 addresses, so the reference page and generated clients speak v2
     // (v2 has no meta of its own). v1's document went with the rest of v1 (AFS-435 part 2b).
     const v2 = await app.inject({ method: 'GET', url: '/api/v2/openapi.json' });
