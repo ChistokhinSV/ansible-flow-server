@@ -19,5 +19,5 @@ plugin_routing:
     launch_config:
       redirect: chistokhinsv.ansible_flow.operation
       deprecation:
-        removal_version: 2.0.0
+        removal_version: 3.0.0
         warning_text: Use chistokhinsv.ansible_flow.operation. Its result is in operation, not launch_config.

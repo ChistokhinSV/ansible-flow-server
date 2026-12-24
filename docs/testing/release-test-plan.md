@@ -164,11 +164,12 @@ Copy into the release ticket and fill in: `pass`, `fail` (with a ticket), or `no
 
 ## 11. API, MCP and the collection
 
-1. The API reference page opens; `GET /api/v1/runs?limit=1` with a token answers the newest run.
+1. The API reference page opens; `GET /api/v2/runs?limit=1` with a token answers the newest run.
 2. An MCP client (Claude Code with an access token) lists the tools, launches a configuration
    (`run_launch`) and follows it (`run_status`) to its end; `run_status` has the run's outputs.
-3. A flow that launches another with `chistokhinsv.ansible_flow.run` (`wait: true`) and uses its
-   `outputs` succeeds, with no url or token set in the flow.
+3. A flow that launches another with `chistokhinsv.ansible_flow.run` (`wait: true`, once with
+   `mode: check` and once with `mode: real`) and uses its `outputs` succeeds, with no url or token
+   set in the flow.
 
 ## 12. The designer with the server
 

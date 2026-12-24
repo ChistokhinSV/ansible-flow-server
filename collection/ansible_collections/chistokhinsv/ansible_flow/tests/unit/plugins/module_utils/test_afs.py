@@ -52,9 +52,15 @@ def http_error(url, status, body):
 @pytest.fixture
 def calls(monkeypatch):
     """Records each request and answers from a queue of (status, body) or exceptions."""
-    state = dict(answers=[], seen=[])
+    state = dict(answers=[], seen=[], meta=(200, {"version": "2.0.0", "apis": {"v2": {}, "v1": {}}}))
 
     def fake_open_url(url, data=None, headers=None, method=None, **kwargs):
+        # Which API versions the server speaks: asked once before the first request, not recorded.
+        if url.endswith("/api/meta"):
+            status, body = state["meta"]
+            if status >= 400:
+                raise http_error(url, status, body)
+            return FakeResponse(status, body)
         state["seen"].append(dict(url=url, data=json.loads(data) if data else None, headers=headers,
                                   method=method, kwargs=kwargs))
         answer = state["answers"].pop(0)
@@ -81,7 +87,7 @@ def test_request_sends_bearer_token_and_json(calls):
     out = client().post("/operations/c1/launch", {"mode": "check"})
     assert out == {"id": "r1"}
     seen = calls["seen"][0]
-    assert seen["url"] == URL + "/api/v1/operations/c1/launch"
+    assert seen["url"] == URL + "/api/v2/operations/c1/launch"
     assert seen["method"] == "POST"
     assert seen["headers"]["Authorization"] == "Bearer " + TOKEN
     assert seen["headers"]["Content-Type"] == "application/json"
@@ -90,12 +96,58 @@ def test_request_sends_bearer_token_and_json(calls):
     assert seen["kwargs"]["timeout"] == 30
 
 
-def test_base_url_with_api_prefix_and_query(calls):
+@pytest.mark.parametrize("suffix", ["/api/v1/", "/api/v2"])
+def test_base_url_with_api_prefix_and_query(calls, suffix):
     calls["answers"].append((200, []))
-    AFSClient(URL + "/api/v1/", TOKEN).get("/runs", query={"state": "failed", "project": None, "limit": 5})
+    AFSClient(URL + suffix, TOKEN).get("/runs", query={"state": "failed", "project": None, "limit": 5})
     url = calls["seen"][0]["url"]
-    assert url.startswith(URL + "/api/v1/runs?")
+    assert url.startswith(URL + "/api/v2/runs?")
     assert "state=failed" in url and "limit=5" in url and "project" not in url
+
+
+@pytest.mark.parametrize("meta", [
+    (404, {"error": "not_found", "message": "Nothing at /api/meta"}),
+    (200, b"<!doctype html><title>Ansible Flow Server</title>"),
+    (200, {"version": "3.0.0", "apis": {"v3": {}}}),
+])
+def test_a_server_without_v2_is_refused_before_any_write(calls, meta):
+    calls["meta"] = meta
+    with pytest.raises(AFSError) as e:
+        client().post("/workspaces", {"key": "network"})
+    assert "does not speak /api/v2" in str(e.value)
+    assert calls["seen"] == []
+
+
+def test_a_run_starts_with_the_plan_the_server_shows(calls):
+    calls["answers"].extend([(200, {"plan": {}, "expect": "sha256:ab"}), (201, {"id": "r1"})])
+    out = client().start_run("/operations/c1/launch", "/operations/c1/check", {"mode": "real"})
+    assert out == {"id": "r1"}
+    check, launch = calls["seen"]
+    assert check["url"].endswith("/api/v2/operations/c1/check") and check["data"] == {"mode": "real"}
+    assert launch["data"] == {"mode": "real", "expect": "sha256:ab"}
+    assert launch["headers"]["Idempotency-Key"]
+
+
+def test_a_run_start_is_resent_with_its_key(calls):
+    calls["answers"].extend([
+        (200, {"plan": {}, "expect": "sha256:ab"}),
+        socket.timeout("timed out"),
+        (409, {"error": "idempotency_in_progress", "message": "ask again"}),
+        (201, {"id": "r1"}),
+    ])
+    assert client().start_run("/runs/r0/relaunch", "/runs/r0/relaunch/check", {})["id"] == "r1"
+    assert len(set(c["headers"]["Idempotency-Key"] for c in calls["seen"][1:])) == 1
+
+
+def test_a_changed_plan_is_not_run_again_by_itself(calls):
+    calls["answers"].extend([
+        (200, {"plan": {}, "expect": "sha256:ab"}),
+        (409, {"error": "plan_changed", "message": "What this would run changed", "expect": "sha256:cd"}),
+    ])
+    with pytest.raises(AFSError) as e:
+        client().start_run("/operations/c1/launch", "/operations/c1/check", {})
+    assert e.value.error == "plan_changed"
+    assert len(calls["seen"]) == 2
 
 
 def test_204_gives_none(calls):
@@ -109,7 +161,7 @@ def test_error_carries_server_reason_and_code(calls):
         client().post("/workspaces/net/credentials", {"name": "x"})
     assert e.value.status == 409
     assert e.value.error == "taken"
-    assert "POST /api/v1/workspaces/net/credentials answered 409 taken" in str(e.value)
+    assert "POST /api/v2/workspaces/net/credentials answered 409 taken" in str(e.value)
     assert "already" in str(e.value)
 
 
@@ -171,8 +223,8 @@ def test_resolve_config_by_name(calls):
         (200, [{"id": "c1", "name": "Patch edge"}, {"id": "c2", "name": "Backup"}]),
     ])
     assert client().resolve_config("Patch edge", "network", "edge")["id"] == "c1"
-    assert calls["seen"][0]["url"].endswith("/api/v1/workspaces/network/projects")
-    assert calls["seen"][1]["url"].endswith("/api/v1/projects/p1/operations")
+    assert calls["seen"][0]["url"].endswith("/api/v2/workspaces/network/projects")
+    assert calls["seen"][1]["url"].endswith("/api/v2/projects/p1/operations")
 
 
 def test_path_segments_are_quoted(calls):

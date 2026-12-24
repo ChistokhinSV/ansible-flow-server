@@ -12,7 +12,7 @@ options:
   url:
     description:
       - The address of the Ansible Flow Server, such as V(https://afs.example.net).
-      - A trailing C(/api/v1) is ignored.
+      - A trailing C(/api/v1) or C(/api/v2) is ignored.
       - If not set, the value of the E(AFS_URL) environment variable is used; a run on the server
         has it set to the server itself. One of the two is required.
     type: str
