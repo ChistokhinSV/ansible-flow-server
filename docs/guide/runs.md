@@ -360,6 +360,8 @@ Each host of a run that ended gets one line:
   known: **recovery verified** only when a step the flow marks as verifying the recovery ran for
   the host after its rollback and went well; **recovery failed** when that step or the rollback
   failed; otherwise **recovery not verified** (also when the verifying step was skipped for it).
+  When several rollbacks ran for a host, only a check after the last one verifies: a later
+  rollback may undo what an earlier check saw.
 - **A rolled-back host did not go well**, even when the rollback led to an end that is not a
   failure: the change did not land. **Choose hosts by reason…** lists it under **Rolled back**
   (or **Rolled back, recovery failed or not verified**), never ticked by itself.
