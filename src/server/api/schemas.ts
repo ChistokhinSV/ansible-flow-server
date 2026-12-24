@@ -449,7 +449,8 @@ export const SCHEMAS = {
       ),
       instance: str,
     },
-    {},
+    // AFS-454: how much HTML a summary may use (AFS_SUMMARY_HTML), for the pages.
+    { summaryHtml: { type: 'string', enum: ['safe', 'trusted'] } },
     'Which API versions the server speaks',
   ),
   User: obj(
