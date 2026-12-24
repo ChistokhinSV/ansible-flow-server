@@ -2153,7 +2153,10 @@ export const ANSWERS = {
         groups: listOf(obj({ id: str, name: str })),
       }),
       tokens: listOf(ref('PublicationToken')),
-      standing: obj({ runners: int }, { branch: str, commit: str, pinned: str, unsaved: bool }),
+      standing: obj(
+        { runners: int },
+        { byRole: int, branch: str, commit: str, pinned: str, unsaved: bool },
+      ),
       place: obj({
         workspaceKey: str,
         workspaceName: str,
