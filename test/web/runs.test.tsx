@@ -1951,6 +1951,31 @@ describe('AFS-269: states and modes', () => {
     );
   });
 
+  it('Problems says the reason line the host card and the CSV say, with a way to the output (AFS-450)', () => {
+    const whys = [
+      {
+        host: 'fw-01',
+        words: 'failed',
+        tone: 'bad-text',
+        why: { task: 'Push baseline', msg: 'non-zero return code' },
+      },
+    ];
+    const shown: string[] = [];
+    const { container } = render(
+      <WhyList
+        whys={whys}
+        reasons={new Map([['fw-01', 'The step failed; see its output']])}
+        toOutput={(host) => shown.push(host)}
+      />,
+    );
+    expect(container.querySelector('[data-why-reason]')?.textContent).toBe(
+      'The step failed; see its output',
+    );
+    expect(container.querySelector('pre')).toBeNull();
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-why-output]') as HTMLElement);
+    expect(shown).toEqual(['fw-01']);
+  });
+
   it('the status line says rejected as the header does (AFS-309)', () => {
     const rejected = {
       ...run,

@@ -277,7 +277,14 @@ export function DeviceTable({
                   <td data-effect={line.effect}>{line.effect ? effectText(line.effect) : ''}</td>
                   <td>{line.recovery ? recoveryText(line) : ''}</td>
                   <td>{line.step?.title ?? ''}</td>
-                  <td>{line.error ? <q className="oc-error">{line.error}</q> : ''}</td>
+                  <td>
+                    {/* AFS-450: the reason line the CSV and the host card say. */}
+                    {(line.reason?.text ?? line.error) ? (
+                      <q className="oc-error">{line.reason?.text ?? line.error}</q>
+                    ) : (
+                      ''
+                    )}
+                  </td>
                   {columns.map((c) => {
                     const text = cellText(outputs?.[line.name]?.[c]);
                     return (
