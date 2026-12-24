@@ -30,7 +30,7 @@ import type { ProjectSync } from '../projects/sync';
 import { VarIndexes } from '../projects/vars';
 import type { RunQueue } from '../runs/queue';
 import type { ScenarioChecks } from '../scenarios/checks';
-import { flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
+import { type ConfigTarget, flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
 import {
@@ -100,6 +100,8 @@ export interface Problem {
 
 /** Everything a run needs, settled. */
 export interface PreparedLaunch {
+  /** AFS-449: the operation's own worker targets and last resort; absent: the server's. */
+  route?: { targets?: Omit<ConfigTarget, 'workerName'>[]; lastResort?: 'none' };
   /** AFS-34: launched by this schedule. */
   schedule?: string;
   /** AFS-175: started through a published operation: its title. */
@@ -587,7 +589,24 @@ export async function prepareLaunch(
       inputs: read.inputs,
       targets,
       credentials: config.credentials,
+      ...(route(config) ?? {}),
       ...(wrapped ?? {}),
+    },
+  };
+}
+
+/**
+ * AFS-449: where the operation sends its runs, as its plan says: its own targets (a worker by
+ * id, or tags, with their conditions and waits) and whether the last resort is barred. Names
+ * shown beside ids are left out; none of either: the server's defaults, said by leaving it out.
+ */
+function route(config: LaunchConfig): Pick<PreparedLaunch, 'route'> | undefined {
+  const targets = (config.targets ?? []).map(({ workerName: _shown, ...t }) => t);
+  if (!targets.length && config.lastResort !== 'none') return undefined;
+  return {
+    route: {
+      ...(targets.length ? { targets } : {}),
+      ...(config.lastResort === 'none' ? { lastResort: 'none' as const } : {}),
     },
   };
 }
