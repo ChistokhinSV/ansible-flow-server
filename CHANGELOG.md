@@ -179,6 +179,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- An approval that was waiting when the server was upgraded read "Evidence not recorded" once decided, losing the facts the decider reviewed. It now keeps them, with their version and the check they compare with.
 - Pages asked for the server's details at an address that does not exist: the guide's links to files of the repository went to the newest sources, not this version's, and summaries were shown as safe even with `AFS_SUMMARY_HTML=trusted`. `GET /api/meta` now also says `summaryHtml`.
 - The collection's `approval` module could not decide an approval that was waiting when the server was upgraded to 2.0. It now takes `evidence_version`, and says which version to review when it is missing.
 - **Download** of a repository file whose name has letters outside English ("план.md") failed with an error; it now downloads under its own name.
