@@ -272,7 +272,9 @@ were shown. The MCP tool `run_status` says why a queued run waits
   reads "rejected" there too, not "failed".
 - **Problems** names the step a host failed at, as its host line does, then the task inside it
   (`At "Push baseline", task "Apply role"`). Its reason is the line the host's card, the report
-  and the CSV export say, and **Show fw-01 in the output** opens the Terminal at that host's error.
+  and the CSV export say, and **Show fw-01 in the output** opens the Terminal at that host's error
+  (if the output shows another host only, it shows all hosts again). A link to a run's page that
+  ends in `#output` opens it at the output and keeps it there while the rest of the page loads.
 - **A run Ansible gave up on**: a fail wire into a step that never ran (a rollback "not reached")
   counts no hosts on the canvas.
 - **A run Ansible gave up on** (a role a step includes is not found, say) failed, even when
@@ -405,7 +407,7 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   So does a real run of a flow with approvals, which passes the hosts on from one part of the run
   to the next on `localhost`; a limit typed in the form gets `localhost` added too, unless it has
   `&` or `!` parts. If a run still ends before its hosts reach the approval, they read **stopped
-  at** that approval, never as gone well.
+  at** that approval, never as gone well, runs from before 2.0.0-rc.2 included.
 - **Debug this failure…** (`rw`, or operators when allowed): runs those problem hosts under the
   [debugger](debugging.md), pausing before the step where they failed. Defaults to **Check** mode,
   or choose **Real run** (which asks to confirm, names the hosts, and asks approvals again).

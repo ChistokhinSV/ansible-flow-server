@@ -92,6 +92,24 @@ export function afterSave(stored: ChangeSet, sent: readonly FileChange[]): Chang
   return { ...stored, changes };
 }
 
+/** AFS-457: the text a set writes into a file (undefined when it writes none there). */
+function writeText(set: ChangeSet, path: string): string | undefined {
+  for (let i = set.changes.length - 1; i >= 0; i--) {
+    const c = set.changes[i];
+    if (c?.op === 'write' && c.path === path) return c.text;
+  }
+  return undefined;
+}
+
+/**
+ * AFS-457: the files this tab typed into whose text in the shared set is now another (another tab
+ * of the same branch typed there, or took the change back): a Save here would send what this tab
+ * does not show.
+ */
+export function clashesOf(mine: ReadonlyMap<string, string>, set: ChangeSet): string[] {
+  return [...mine].filter(([path, text]) => writeText(set, path) !== text).map(([path]) => path);
+}
+
 function keepSet(project: string, branch: string, set: ChangeSet): void {
   try {
     if (set.changes.length)
@@ -662,14 +680,44 @@ export function FilesPage({
   // AFS-217: a playbook's view offers Make a flow and check it (rw on the workspace).
   const firstCheck = useFirstCheckOffer(id, branch, canEdit, listing.data?.commit);
   const [set, setSet] = useState<ChangeSet>({ changes: [] });
+  // AFS-457: the text this tab typed into each file; the files another tab has since given other
+  // text (Save waits until the person chooses); and, per file, how often another tab's text came
+  // in while this tab had typed nothing there (its editor then shows that text).
+  const mine = useRef(new Map<string, string>());
+  const [clashes, setClashes] = useState<string[]>([]);
+  const [fresh, setFresh] = useState<Record<string, number>>({});
+  const shownSet = useRef(set);
+  shownSet.current = set;
+  const reloadListing = useRef<() => void>(() => undefined);
+  reloadListing.current = () => listing.reload();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refs only
   useEffect(() => {
     if (!id) return;
+    mine.current = new Map();
+    setClashes([]);
     setSet(loadSet(id, branch));
     // AFS-452: another tab of the same branch changed the set: this one shows it too, so a change
     // or a Save here never writes over what was made there.
     const key = storeKey(id, branch);
     const heard = (event: StorageEvent) => {
-      if (event.key === key || event.key === null) setSet(loadSet(id, branch));
+      if (event.key !== key && event.key !== null) return;
+      const before = shownSet.current;
+      const next = loadSet(id, branch);
+      setSet(next);
+      setClashes(clashesOf(mine.current, next));
+      const paths = new Set(
+        [...before.changes, ...next.changes].flatMap((c) => (c.op === 'write' ? [c.path] : [])),
+      );
+      const moved = [...paths].filter(
+        (p) => !mine.current.has(p) && writeText(before, p) !== writeText(next, p),
+      );
+      if (moved.length)
+        setFresh((f) =>
+          Object.fromEntries([...Object.entries(f), ...moved.map((p) => [p, (f[p] ?? 0) + 1])]),
+        );
+      // The other tab saved: the branch moved, so read it again.
+      if (next.changes.length < before.changes.length || next.base !== before.base)
+        reloadListing.current();
     };
     window.addEventListener('storage', heard);
     return () => window.removeEventListener('storage', heard);
@@ -677,12 +725,19 @@ export function FilesPage({
   const update = (next: ChangeSet) => {
     setSet(next);
     if (id) keepSet(id, branch, next);
+    // AFS-457: what this tab typed and no longer writes (taken back, discarded, saved) is not its own.
+    for (const [path, text] of mine.current)
+      if (writeText(next, path) !== text) mine.current.delete(path);
+    setClashes(clashesOf(mine.current, next));
   };
   // AFS-140: each change is added to the set as it is then, so several files picked at once (one
   // change each, made one after the other) are all kept.
   const change = (c: FileChange, replaceWriteOf?: string) => {
     // AFS-150: what the last save said goes once a new change starts.
     setSaid(undefined);
+    // AFS-457: text typed here again is what the set writes there now.
+    if (c.op === 'write' && c.text !== undefined && mine.current.get(c.path) === c.text)
+      setClashes((cl) => cl.filter((p) => p !== c.path));
     setSet((shown) => {
       // AFS-452: built on the set as stored now, which another tab may have added to.
       const before = (id ? storedSet(id, branch) : undefined) ?? shown;
@@ -891,6 +946,13 @@ export function FilesPage({
   );
   const save = async (replace = false) => {
     if (!id || !set.changes.length) return;
+    // AFS-457: never send a text this tab does not show: when another tab changed a file this one
+    // typed into, the person chooses which text to keep first.
+    const now = clashesOf(mine.current, storedSet(id, branch) ?? set);
+    if (now.length) {
+      setClashes(now);
+      return;
+    }
     setBusy(true);
     setSaid(undefined);
     try {
@@ -1407,16 +1469,47 @@ export function FilesPage({
               onChange={() => undefined}
             />
           )}
+          {file && clashes.includes(file.path) && (
+            <div className="notice warn" role="alert" data-tab-clash-file>
+              <p>
+                Another tab changed this file too. This tab shows the text typed here; saving needs
+                one of the two.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  const t = mine.current.get(file.path);
+                  if (t !== undefined) change({ op: 'write', path: file.path, text: t }, file.path);
+                  setClashes((c) => c.filter((p) => p !== file.path));
+                }}
+              >
+                Keep this tab's text
+              </button>{' '}
+              <button
+                type="button"
+                onClick={() => {
+                  mine.current.delete(file.path);
+                  setClashes((c) => c.filter((p) => p !== file.path));
+                  setFresh((f) => ({ ...f, [file.path]: (f[file.path] ?? 0) + 1 }));
+                }}
+              >
+                Show the other tab's text
+              </button>
+            </div>
+          )}
           {file && text !== undefined && (pending || !content.loading) && (
             <TextView
-              key={`${file.path}:${file.state === 'new' ? 'new' : commit}`}
+              key={`${file.path}:${file.state === 'new' ? 'new' : commit}:${fresh[file.path] ?? 0}`}
               path={file.path}
               text={text}
               editable={editable}
               dark={dark}
               focus={made === file.path}
               {...(lineAsked ? { line: lineAsked } : {})}
-              onChange={(t) => change({ op: 'write', path: file.path, text: t }, file.path)}
+              onChange={(t) => {
+                mine.current.set(file.path, t);
+                change({ op: 'write', path: file.path, text: t }, file.path);
+              }}
             />
           )}
         </section>
@@ -1458,6 +1551,12 @@ export function FilesPage({
           {canEdit && !!users?.length && (
             <FlowUsers users={users} repoint={repoint} setRepoint={setRepoint} />
           )}
+          {clashes.length > 0 && (
+            <p className="notice warn" role="alert" data-tab-clash>
+              Changed in another tab too: {clashes.join(', ')}. Open{' '}
+              {clashes.length === 1 ? 'it' : 'each'} and choose which text to keep before saving.
+            </p>
+          )}
           {canEdit ? (
             <div className="inline-form">
               <label>
@@ -1469,7 +1568,12 @@ export function FilesPage({
                   size={50}
                 />
               </label>{' '}
-              <button type="button" className="primary" onClick={() => void save()} disabled={busy}>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void save()}
+                disabled={busy || clashes.length > 0}
+              >
                 {busy ? 'Saving…' : `Save to ${branch}`}
               </button>{' '}
               <button
