@@ -1754,6 +1754,9 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per run, as what it needs comes
   useEffect(() => {
     if (!run || !over || watchedGoing.current.has(id)) return;
+    // AFS-460: a link to the output (#output) asked for the Terminal; the problems, often known
+    // later, do not take the panel from it.
+    if (window.location.hash === '#output') return;
     if (run.state === 'failed' && problemsFound) {
       if (opened.current === `${id}:problems`) return;
       opened.current = `${id}:problems`;
