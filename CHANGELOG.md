@@ -179,6 +179,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- The collection's `approval` module could not decide an approval that was waiting when the server was upgraded to 2.0. It now takes `evidence_version`, and says which version to review when it is missing.
 - A real run of a flow with approvals, run again for some of its hosts or limited in the form, never asked for the approval: it failed before the approval and its hosts read as gone well. It now reaches the approval. A run that ends before its hosts reach an approval says they stopped at it.
 - A check operation no longer promises that it changes nothing: the operations list reads **Check · shows what would change**, and a check that went well says that steps set to run even in a check (`check_mode: false`) ran for real.
 - A device's line in a run's results reads **change reported** or **no change reported**, what the flow's steps told Ansible, in place of "changed" or "not changed". It is no longer read as a checked effect on the device, nor set against Ansible's PLAY RECAP counters, which also count the flow's own tasks between steps.

@@ -442,6 +442,32 @@ def test_unknown_approval_names_the_ones_reached():
     assert "approve-change" in str(e.value) and e.value.status == 404
 
 
+# AFS-446: an approval waiting since before the 2.0 upgrade reads its evidence anew ("current").
+def test_an_upgraded_approval_needs_the_evidence_version_reviewed():
+    upgraded = gate("waiting", evidence={"state": "current", "version": "v7"})
+    client = FakeApprovals([upgraded])
+    for check_mode in (True, False):
+        with pytest.raises(AFSError) as e:
+            decide_approval(client, "r1", "approve-change", "approved", check_mode=check_mode)
+        assert e.value.error == "evidence_required" and "v7" in str(e.value)
+    assert client.posted == []
+    changed, after = decide_approval(client, "r1", "approve-change", "approved", evidence_version="v7")
+    assert changed and client.posted == [("/runs/r1/approvals/01NODE",
+                                          {"decision": "approved", "evidenceVersion": "v7"})]
+
+
+def test_an_evidence_version_that_changed_decides_nothing():
+    client = FakeApprovals([gate("waiting", evidence={"state": "kept", "version": "v8"})])
+    for check_mode in (True, False):
+        with pytest.raises(AFSError) as e:
+            decide_approval(client, "r1", "approve-change", "approved", check_mode=check_mode,
+                            evidence_version="v7")
+        assert e.value.error == "evidence_changed" and e.value.status == 409
+    assert client.posted == []
+    # Kept evidence without a version given: decided as before.
+    assert decide_approval(client, "r1", "approve-change", "approved")[0]
+
+
 def test_check_mode_decides_nothing():
     client = FakeApprovals([gate("waiting")])
     changed, after = decide_approval(client, "r1", "approve-change", "rejected", check_mode=True)
