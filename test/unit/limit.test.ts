@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { runLimit, withLimit } from '../../src/server/runs/limit';
+import { runLimit, withController, withLimit } from '../../src/server/runs/limit';
 
 const run = [
   'run',
@@ -55,5 +55,33 @@ describe('the limit file of a run again of some hosts (AFS-240)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// AFS-444: a run with approvals carries its host sets in plays on localhost: its limit lets it in.
+describe('the controller in the limit of a run with approvals', () => {
+  it('is added to the limit file, once, and never as a device the file did not have', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'afs-limit-'));
+    try {
+      await runLimit(undefined, ['fw-01', 'sw-edge-01'], dir, { controller: true });
+      expect(readFileSync(join(dir, 'limit.txt'), 'utf8')).toBe('fw-01\nsw-edge-01\nlocalhost\n');
+      await runLimit(undefined, ['fw-01', 'localhost'], dir, { controller: true });
+      expect(readFileSync(join(dir, 'limit.txt'), 'utf8')).toBe('fw-01\nlocalhost\n');
+      await runLimit(undefined, ['fw-01'], dir);
+      expect(readFileSync(join(dir, 'limit.txt'), 'utf8')).toBe('fw-01\n');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('is added to a plain pattern, not to one with & or ! parts', async () => {
+    expect(await runLimit('fw-01,edge', undefined, '.', { controller: true })).toBe(
+      'fw-01,edge,localhost',
+    );
+    expect(await runLimit('fw-01', undefined, '.')).toBe('fw-01');
+    expect(withController('web:&prod')).toBe('web:&prod');
+    expect(withController('all,!fw-01')).toBe('all,!fw-01');
+    expect(withController('fw-01,localhost')).toBe('fw-01,localhost');
+    expect(withController(undefined)).toBeUndefined();
   });
 });

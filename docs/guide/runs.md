@@ -399,6 +399,10 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   limited hosts).
   A flow that runs a playbook whose plays work on the controller keeps `localhost` in that limit
   file, so those plays still run; `localhost` is never counted as one of the hosts.
+  So does a real run of a flow with approvals, which passes the hosts on from one part of the run
+  to the next on `localhost`; a limit typed in the form gets `localhost` added too, unless it has
+  `&` or `!` parts. If a run still ends before its hosts reach the approval, they read **stopped
+  at** that approval, never as gone well.
 - **Debug this failure…** (`rw`, or operators when allowed): runs those problem hosts under the
   [debugger](debugging.md), pausing before the step where they failed. Defaults to **Check** mode,
   or choose **Real run** (which asks to confirm, names the hosts, and asks approvals again).
