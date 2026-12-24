@@ -1262,17 +1262,6 @@ describe('AFS-398: a run as a report', () => {
   });
 
   it('a link to #output brings the output back into sight while the page settles (AFS-460)', async () => {
-    let settle: (() => void) | undefined;
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(cb: () => void) {
-          settle = cb;
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
     const scrolled: unknown[] = [];
     const was = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function (this: Element, o?: unknown) {
@@ -1282,19 +1271,25 @@ describe('AFS-398: a run as a report', () => {
     window.history.replaceState(null, '', '/runs/r1#output');
     render(<App />);
     await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
-    await waitFor(() => expect(settle).toBeTruthy());
-    // Something drawn later moved the output down and took its focus.
+    const output = await waitFor(() => {
+      const el = document.getElementById('output');
+      if (!el) throw new Error('no output yet');
+      return el;
+    });
+    // Something drawn later moved the output down the page and took its focus; the body did not
+    // change size (a wide window).
+    output.getBoundingClientRect = () => ({ top: 1242 }) as DOMRect;
     (document.activeElement as HTMLElement | null)?.blur();
     scrolled.length = 0;
-    settle?.();
-    expect(scrolled).toContainEqual(['output', { block: 'start' }]);
+    await waitFor(() => expect(scrolled).toContainEqual(['output', { block: 'start' }]));
     expect(document.activeElement?.id).toBe('output');
     // Once the person moves, the page is theirs.
     window.dispatchEvent(new Event('wheel'));
     (document.activeElement as HTMLElement | null)?.blur();
     scrolled.length = 0;
-    settle?.();
+    await new Promise((r) => setTimeout(r, 400));
     expect(scrolled).toEqual([]);
+    expect(document.activeElement?.id).not.toBe('output');
     Element.prototype.scrollIntoView = was;
   });
 

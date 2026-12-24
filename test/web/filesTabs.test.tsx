@@ -142,6 +142,37 @@ describe('two tabs with the same file (AFS-457)', () => {
     expect(saves()[0]).toEqual([{ op: 'write', path: PATH, text: 'B text' }]);
   });
 
+  it('after the other tab saved, this one still shows and saves its own text (AFS-457, rc.3)', async () => {
+    window.history.replaceState(null, '', `/w/net/core/files?path=${encodeURIComponent(PATH)}`);
+    render(<App />);
+    await typeInto(PATH, 'B text');
+    otherTabWrites(PATH, 'A text');
+    await screen.findByText(/Another tab changed this file too/);
+    // The other tab saves A: the branch moves, and the shared set is empty again.
+    const NEXT = 'd'.repeat(40);
+    routes['GET /projects/p1/files?branch=main'] = () => ({
+      body: { branch: 'main', commit: NEXT, files: [{ path: PATH, size: 7 }] },
+    });
+    routes[`GET /projects/p1/files/content?commit=${NEXT}&path=templates%2Fweb.conf.j2`] = () => ({
+      text: 'A text',
+    });
+    routes[`GET /projects/p1/files/history?commit=${NEXT}&path=templates%2Fweb.conf.j2&limit=5`] =
+      () => ({ body: [] });
+    const value = JSON.stringify({ changes: [] });
+    window.localStorage.setItem(KEY, value);
+    window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: value }));
+    await waitFor(() =>
+      expect(asked.filter((a) => a.key.includes(NEXT)).length).toBeGreaterThan(0),
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await box(PATH)).value).toBe('B text');
+    fireEvent.click(screen.getByRole('button', { name: "Keep this tab's text" }));
+    expect((await box(PATH)).value).toBe('B text');
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(saves()[0]).toEqual([{ op: 'write', path: PATH, text: 'B text' }]);
+  });
+
   it('a file this tab did not type into shows the other tab’s text at once', async () => {
     window.history.replaceState(null, '', '/w/net/core/files?path=notes.txt');
     render(<App />);

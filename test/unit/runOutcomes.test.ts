@@ -652,6 +652,14 @@ describe('one line per host (AFS-213)', () => {
       }
     ).hosts;
     expect(v1.find((h) => h.name === 'sw-edge-01')?.ok).toBe(false);
+    // Run again says the same: the host is offered as stopped, with its reason (rc.3 retest).
+    const offer = (await (await get(`/api/v2/runs/${old.id}/relaunch`)).json()) as {
+      sets: { stopped: { host: string }[]; notOk: string[] };
+      reasons: { code: string; hosts: { host: string }[] }[];
+    };
+    expect(offer.sets.stopped.map((h) => h.host)).toEqual(['sw-edge-01']);
+    expect(offer.sets.notOk).toContain('sw-edge-01');
+    expect(offer.reasons.flatMap((r) => r.hosts.map((h) => h.host))).toContain('sw-edge-01');
   });
 
   it('says a host of a lost run stopped where it was, not that it went well (AFS-349)', async () => {

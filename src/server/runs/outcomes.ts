@@ -136,10 +136,22 @@ export const OUTCOME_PAGE = 500;
 /** AFS-458: the error of a run whose segment ended before its hosts reached the approval. */
 const BEFORE_APPROVAL = /^The segment .+ ended before its hosts reached the approval$/;
 
-/** AFS-458: the id of the flow's approval when it has exactly one. */
-function onlyApproval(doc: FlowDocument): string | undefined {
-  const approvals = doc.nodes.filter((n) => n.type === 'approval');
-  return approvals.length === 1 ? approvals[0]?.id : undefined;
+/**
+ * AFS-458: where a failed run that ended before its hosts reached an approval stopped: its view's
+ * stoppedAt, or for a run of an earlier release (which kept none) its error; the flow's approval
+ * when it has exactly one, else '' (stopped, the step not known). Undefined for any other run.
+ * The results and Run again read it alike.
+ */
+export function stoppedAtOf(
+  run: { state: string; error?: string },
+  view: { stoppedAt?: string } | undefined,
+  nodes: readonly { id: string; type?: string }[],
+): string | undefined {
+  if (run.state !== 'failed') return undefined;
+  if (view?.stoppedAt) return view.stoppedAt;
+  if (!BEFORE_APPROVAL.test(run.error ?? '')) return undefined;
+  const approvals = nodes.filter((n) => n.type === 'approval');
+  return approvals.length === 1 ? (approvals[0]?.id ?? '') : '';
 }
 
 /** The part of a run's view this reads. */
@@ -196,11 +208,7 @@ export async function runResults(
   // did not go to its end either.
   // AFS-458: a run that ended so before 2.0.0-rc.2 kept no stoppedAt, only its error; it is read
   // the same way, stopped at the flow's approval when it has one only.
-  const stoppedAt =
-    v.stoppedAt ??
-    (run.state === 'failed' && BEFORE_APPROVAL.test(run.error ?? '')
-      ? (onlyApproval(doc) ?? '')
-      : undefined);
+  const stoppedAt = stoppedAtOf(run, v, doc.nodes);
   const cut =
     run.state === 'cancelled' ||
     run.state === 'lost' ||

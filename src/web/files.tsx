@@ -1091,7 +1091,10 @@ export function FilesPage({
     !file.link &&
     !gone &&
     (pending ? pending.text !== undefined : true);
-  const text = pending?.text ?? content.data?.text;
+  // AFS-457: the text this tab typed is what it shows, also when the editor is drawn again (the
+  // branch moved under it after another tab saved).
+  const text =
+    (file ? mine.current.get(file.path) : undefined) ?? pending?.text ?? content.data?.text;
   const dark = kindOf(theme) === 'dark';
   return (
     <>

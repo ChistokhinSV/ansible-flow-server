@@ -49,7 +49,7 @@ import {
   reasonsOf,
   type ViewOfHosts,
 } from './hostSets';
-import { countsText, runResults } from './outcomes';
+import { countsText, runResults, stoppedAtOf } from './outcomes';
 import { pointsOnSteps } from './pointSteps';
 import {
   ACTIVE,
@@ -213,11 +213,15 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
    */
   const setsOf = async (run: Run, view: ViewOfHosts | undefined, fallback?: Node[]) => {
     const flow = await docAt(run);
+    const nodes = flow?.nodes ?? fallback ?? [];
+    // AFS-458: a run that ended before its hosts reached an approval stopped there, as its results
+    // say (runs of earlier releases included).
+    const stoppedAt = stoppedAtOf(run, view, nodes);
     const sets = hostSets(
-      view,
-      flow?.nodes ?? fallback ?? [],
+      stoppedAt && view && !view.stoppedAt ? { ...view, stoppedAt } : view,
+      nodes,
       // AFS-349: a lost run stopped short as a stopped one did.
-      run.state === 'cancelled' || run.state === 'lost',
+      run.state === 'cancelled' || run.state === 'lost' || stoppedAt !== undefined,
       flow?.edges ?? [],
     );
     const results = view?.summary
