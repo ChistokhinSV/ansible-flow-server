@@ -133,6 +133,15 @@ export { countsText, type OutcomeCount };
 
 export const OUTCOME_PAGE = 500;
 
+/** AFS-458: the error of a run whose segment ended before its hosts reached the approval. */
+const BEFORE_APPROVAL = /^The segment .+ ended before its hosts reached the approval$/;
+
+/** AFS-458: the id of the flow's approval when it has exactly one. */
+function onlyApproval(doc: FlowDocument): string | undefined {
+  const approvals = doc.nodes.filter((n) => n.type === 'approval');
+  return approvals.length === 1 ? approvals[0]?.id : undefined;
+}
+
 /** The part of a run's view this reads. */
 interface ViewOfOutcomes {
   summary?: RunSummary;
@@ -185,8 +194,17 @@ export async function runResults(
   // late report's end is said beside the run, not as its hosts' outcome.
   // AFS-444: a failed run that names where it stopped (a segment that ended before its approval)
   // did not go to its end either.
+  // AFS-458: a run that ended so before 2.0.0-rc.2 kept no stoppedAt, only its error; it is read
+  // the same way, stopped at the flow's approval when it has one only.
+  const stoppedAt =
+    v.stoppedAt ??
+    (run.state === 'failed' && BEFORE_APPROVAL.test(run.error ?? '')
+      ? (onlyApproval(doc) ?? '')
+      : undefined);
   const cut =
-    run.state === 'cancelled' || run.state === 'lost' || (run.state === 'failed' && !!v.stoppedAt);
+    run.state === 'cancelled' ||
+    run.state === 'lost' ||
+    (run.state === 'failed' && stoppedAt !== undefined);
   // AFS-322: a stopped run's hosts Ansible could not reach read unreachable, as they do when the
   // run goes to its end (its outcome play says so then).
   const dropped =
@@ -219,7 +237,7 @@ export async function runResults(
   const outcomes = hostOutcomes(doc, summary, {
     hosts,
     stopped: cut,
-    ...(cut && v.stoppedAt ? { stoppedAt: v.stoppedAt } : {}),
+    ...(cut && stoppedAt ? { stoppedAt } : {}),
     ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
     secrets,
   });
