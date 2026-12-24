@@ -101,7 +101,10 @@ projects; conflicts on files changed concurrently on the branch return `409`). M
 flow offers **Point them at the new file in the same save** so operations and
 [schedules](schedules.md) stay on it. Tabs of the same branch in one browser share the changes:
 each shows what the others queue, and a **Save** in one commits what it showed and leaves changes
-queued meanwhile in another for that one to save.
+queued meanwhile in another for that one to save. When two tabs type into the same file, each tab
+keeps showing its own text and says that another tab changed the file too; **Save** waits until
+you choose **Keep this tab's text** or **Show the other tab's text**, so it never commits a text the
+tab does not show.
 
 **New folder** makes an empty folder. Git keeps no empty folder, so the folder holds a `.gitkeep`
 file, which the tree does not list. A folder whose files are all deleted or moved away stays the
