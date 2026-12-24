@@ -179,6 +179,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A failed host's reason read differently in the CSV export, the host card and **Problems**. They now say the same line, and **Problems** opens the output at that host's error.
 - A script step in the web designer could not read its script, so it offered none of the script's fields. It now reads the script at the commit the draft started from.
 - Two browser tabs on a project's **Files** of the same branch wrote over each other's unsaved changes, and a **Save** in one cleared the other's. Tabs now show each other's changes, and a save leaves the ones it did not commit.
 - The plan a launch is checked against did not say which workers its runs go to, so a change to the operation's worker targets between the check and the launch went unnoticed. The plan now names them, and such a launch is refused with the plan as it is now.
