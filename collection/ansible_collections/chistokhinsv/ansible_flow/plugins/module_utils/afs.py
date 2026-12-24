@@ -536,11 +536,16 @@ def run_result(client, run, with_view=True):
 # --- approvals
 
 
-def decide_approval(client, run_id, node, decision, comment=None, check_mode=False):
+def decide_approval(client, run_id, node, decision, comment=None, check_mode=False, evidence_version=None):
     """Decides a run's approval, once.
 
     Returns ``(changed, gate)``. Already decided the same way: unchanged. Decided otherwise, timed
     out, or not this person's to decide: AFSError with the reason.
+
+    ``evidence_version``: the version of the evidence the decider reviewed (AFS-446). A version
+    that is not the approval's fails before anything is sent. An approval that was waiting before
+    the server kept evidence must name one: its facts are read anew, and a decision is never of
+    facts nobody saw.
     """
     gates = client.run_approvals(run_id)
     gate = None
@@ -563,6 +568,16 @@ def decide_approval(client, run_id, node, decision, comment=None, check_mode=Fal
     if not gate.get("mayDecide", True):
         raise AFSError("You may not decide the approval %s of run %s: %s" % (
             node, run_id, gate.get("why") or "no reason given"), status=403, error="forbidden", body=gate)
+    evidence = gate.get("evidence") or {}
+    current = evidence.get("version")
+    if evidence_version is not None and current and evidence_version != current:
+        raise AFSError("The evidence of the approval %s of run %s is now version %s, not %s: review it again, "
+                       "then decide" % (node, run_id, current, evidence_version),
+                       status=409, error="evidence_changed", body=gate)
+    if evidence_version is None and current and evidence.get("state") == "current":
+        raise AFSError("The approval %s of run %s was waiting before the server kept its evidence: review the "
+                       "earlier check as it is now (version %s), then pass it as evidence_version"
+                       % (node, run_id, current), status=409, error="evidence_required", body=gate)
     if check_mode:
         after = dict(gate)
         after["status"] = decision
@@ -570,5 +585,7 @@ def decide_approval(client, run_id, node, decision, comment=None, check_mode=Fal
     body = dict(decision=decision)
     if comment is not None:
         body["comment"] = comment
+    if evidence_version is not None:
+        body["evidenceVersion"] = evidence_version
     node_id = (gate.get("node") or {}).get("id") or node
     return True, client.post("/runs/%s/approvals/%s" % (seg(run_id), seg(node_id)), body)

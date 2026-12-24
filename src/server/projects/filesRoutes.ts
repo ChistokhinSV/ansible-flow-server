@@ -101,10 +101,7 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
       reply.header('x-content-type-options', 'nosniff');
       reply.header('content-security-policy', "default-src 'none'; sandbox");
       if (request.query.download || !looksText(bytes)) {
-        reply.header(
-          'content-disposition',
-          `attachment; filename="${name.replace(/["\\\r\n]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
-        );
+        reply.header('content-disposition', attachment(name));
         return reply.type('application/octet-stream').send(bytes);
       }
       return reply.type('text/plain; charset=utf-8').send(bytes);
@@ -247,4 +244,18 @@ export function registerFiles(app: FastifyInstance, deps: FilesRouteDeps): void 
       }
     },
   );
+}
+
+/**
+ * AFS-453: a download's Content-Disposition. Node refuses a header with characters outside
+ * Latin-1 (a 500 for "план.md"), so `filename` is the ASCII fallback for old clients and
+ * `filename*` (RFC 6266/8187) carries the real name, every byte that is not an attr-char encoded.
+ */
+export function attachment(name: string): string {
+  const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  const encoded = encodeURIComponent(name).replace(
+    /['()*!]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }

@@ -212,6 +212,18 @@ describe('a publication with a scope (AFS-437)', () => {
     expect(kept.json().scope).toEqual(SCOPE);
   });
 
+  it('offers only names inside it to who is held to it; an editor sees all, and the scope (AFS-447)', async () => {
+    const offered = (await call('omar', 'GET', `${published()}/hosts`)).json();
+    expect(offered.hosts).toEqual(['fw-01', 'fw-02']);
+    expect(offered.groups).toEqual(['edge']);
+    expect(offered.scope).toEqual(SCOPE);
+    const lina = (await call('lina', 'GET', `${op()}/hosts`)).json();
+    expect(lina.hosts).toEqual(['fw-01', 'fw-02']);
+    const dana = (await call('dana', 'GET', `${op()}/hosts`)).json();
+    expect(dana.hosts).toEqual(['fw-01', 'fw-02', 'sw-core-01', 'sw-edge-01']);
+    expect(dana.scope).toEqual(SCOPE);
+  });
+
   it('refuses a published run outside it before anything is queued, and runs one inside', async () => {
     const before = await database.db.selectFrom('run').select('id').execute();
     for (const devices of ['sw-edge-01', 'all', 'fw-*']) {

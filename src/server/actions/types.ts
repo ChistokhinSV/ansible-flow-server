@@ -308,6 +308,8 @@ export interface ActionHosts {
   sizes?: Record<string, number>;
   /** Why there are no names to pick. */
   why?: string;
+  /** AFS-447: the publication's scope; who is held to it is offered only names inside it. */
+  scope?: { allow: string[]; max: number };
 }
 
 export type StepState = 'done' | 'running' | 'waiting' | 'failed' | 'not run' | 'to do';
