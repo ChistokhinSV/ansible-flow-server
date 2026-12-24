@@ -121,6 +121,7 @@ describe('the files of a project', () => {
           path: 'files/blob.bin',
           base64: Buffer.from([0, 1, 2, 255]).toString('base64'),
         },
+        { op: 'write', path: 'files/план №2 (итог).md', text: 'итог\n' },
         { op: 'unpack', path: 'roles', base64: zip },
         { op: 'move', from: 'templates', to: 'roles/web/templates' },
       ],
@@ -130,6 +131,7 @@ describe('the files of a project', () => {
     expect(touched).toEqual([
       'files/blob.bin',
       'files/run.sh',
+      'files/план №2 (итог).md',
       'roles/web/defaults/main.yml',
       'roles/web/tasks/main.yml',
       'roles/web/templates/web.conf.j2',
@@ -151,6 +153,13 @@ describe('the files of a project', () => {
     const blob = await content(commit, 'files/blob.bin');
     expect(blob.headers['content-disposition']).toMatch(/^attachment; filename="blob.bin"/);
     expect(blob.rawPayload).toEqual(Buffer.from([0, 1, 2, 255]));
+    // AFS-453: a name outside ASCII downloads under its own name, with an ASCII fallback.
+    const named = await content(commit, 'files/план №2 (итог).md', true);
+    expect(named.statusCode).toBe(200);
+    expect(named.headers['content-disposition']).toBe(
+      `attachment; filename="____ _2 (____).md"; filename*=UTF-8''${encodeURIComponent('план №2 ').replace(/[()]/g, '')}%28${encodeURIComponent('итог')}%29.md`,
+    );
+    expect(named.rawPayload.toString('utf8')).toBe('итог\n');
     expect((await content(commit, '../etc/passwd')).statusCode).toBe(422);
     const history = (
       await call(
