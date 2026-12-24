@@ -4,6 +4,8 @@ All notable changes to Ansible Flow Server.
 
 ## Unreleased
 
+Carries Ansible Flow Designer 2.0.0-rc.2.
+
 ### Added
 
 - The API is also served at `/api/v2`, with the same routes, rights and answers as `/api/v1`. `GET /api/meta` says which API versions the server speaks and what each offers. An unknown address under `/api` answers 404 in JSON, also under `/api/v2`. Addresses that moved in 1.4 now point to their `/api/v2` place.
