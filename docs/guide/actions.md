@@ -75,7 +75,8 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   devices. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
-  marks that run. Leave the fields empty for no scope. An operation's limit is where it starts,
+  marks that run. The form offers its runners only the devices and groups inside the scope (a
+  group when all its hosts are). Leave the fields empty for no scope. An operation's limit is where it starts,
   never what it may reach.
 
 - **Who may run it**: grant the published operation to specific users or groups (workspace `rw`

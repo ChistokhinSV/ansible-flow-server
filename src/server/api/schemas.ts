@@ -2127,6 +2127,7 @@ export const ANSWERS = {
       inGroup: { type: 'object', additionalProperties: strings },
       sizes: { type: 'object', additionalProperties: int },
       why: str,
+      scope: obj({ allow: strings, max: int }, {}, 'AFS-447: the scope the names are cut to'),
     },
     'The inventory names a host list of a published operation offers',
   ),
