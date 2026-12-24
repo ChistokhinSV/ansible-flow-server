@@ -1140,10 +1140,19 @@ export function hostLines(
 export function WhyList({
   whys,
   steps,
+  reasons,
+  toOutput,
 }: {
   whys: readonly HostLine[];
   /** AFS-309: the step each host went wrong at, as its host line names it (by host). */
   steps?: ReadonlyMap<string, string>;
+  /**
+   * AFS-450: the host's reason line, as its card and the CSV say it (masked): said in place of
+   * Ansible's own message, so the three never differ.
+   */
+  reasons?: ReadonlyMap<string, string>;
+  /** AFS-450: opens the output at the host's error, the part of it its reader may see. */
+  toOutput?: (host: string) => void;
 }) {
   return (
     <div className="wb-problems">
@@ -1159,7 +1168,23 @@ export function WhyList({
               ? `At “${steps.get(why.host)}”, task “${why.why?.task}”.`
               : `At “${why.why?.task}”.`}
           </p>
-          {why.why?.msg && <pre>{why.why.msg}</pre>}
+          {reasons?.get(why.host) ? (
+            <p data-why-reason>{reasons.get(why.host)}</p>
+          ) : (
+            why.why?.msg && <pre>{why.why.msg}</pre>
+          )}
+          {toOutput && (
+            <p>
+              <button
+                type="button"
+                className="link"
+                data-why-output
+                onClick={() => toOutput(why.host)}
+              >
+                Show {why.host} in the output
+              </button>
+            </p>
+          )}
         </section>
       ))}
     </div>
@@ -2088,7 +2113,12 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const stepOf = new Map(
     (outcomes?.hosts ?? []).flatMap((h) => (h.step ? [[h.name, h.step.title] as const] : [])),
   );
-  const problems = whys.length ? <WhyList whys={whys} steps={stepOf} /> : undefined;
+  const reasonOf = new Map(
+    (outcomes?.hosts ?? []).flatMap((h) => (h.reason ? [[h.name, h.reason.text] as const] : [])),
+  );
+  const problems = whys.length ? (
+    <WhyList whys={whys} steps={stepOf} reasons={reasonOf} toOutput={toHostError} />
+  ) : undefined;
   const hostNames = lines.map((l) => l.host);
   const ofHost = report && hostNames.includes(hostShown) ? hostShown : '';
   const terminal = (

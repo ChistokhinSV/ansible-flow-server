@@ -449,7 +449,8 @@ export const SCHEMAS = {
       ),
       instance: str,
     },
-    {},
+    // AFS-454: how much HTML a summary may use (AFS_SUMMARY_HTML), for the pages.
+    { summaryHtml: { type: 'string', enum: ['safe', 'trusted'] } },
     'Which API versions the server speaks',
   ),
   User: obj(
@@ -2126,6 +2127,7 @@ export const ANSWERS = {
       inGroup: { type: 'object', additionalProperties: strings },
       sizes: { type: 'object', additionalProperties: int },
       why: str,
+      scope: obj({ allow: strings, max: int }, {}, 'AFS-447: the scope the names are cut to'),
     },
     'The inventory names a host list of a published operation offers',
   ),
@@ -2153,7 +2155,10 @@ export const ANSWERS = {
         groups: listOf(obj({ id: str, name: str })),
       }),
       tokens: listOf(ref('PublicationToken')),
-      standing: obj({ runners: int }, { branch: str, commit: str, pinned: str, unsaved: bool }),
+      standing: obj(
+        { runners: int },
+        { byRole: int, branch: str, commit: str, pinned: str, unsaved: bool },
+      ),
       place: obj({
         workspaceKey: str,
         workspaceName: str,

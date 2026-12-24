@@ -8,7 +8,7 @@ import type { LaunchConfig } from '../launch/configs';
 import { type LaunchForm, type PrepareDeps, type PreparedLaunch, varsFor } from '../launch/prepare';
 import { inventoryOf } from './form';
 import { hostsOf, type InventoryNames } from './store';
-import { type PublicationScope, scopeOfText } from './types';
+import { type ActionHosts, type PublicationScope, scopeOfText } from './types';
 
 export type { PublicationScope } from './types';
 
@@ -144,4 +144,50 @@ export async function scopeRefusal(
   if (!scope) return undefined;
   const inventory = await inventoryOf({ db: deps.db, vars: varsFor(deps) }, config, prepared.form);
   return scopeProblem(scope, prepared.launch, prepared.form.fields, inventory);
+}
+
+/**
+ * AFS-447: the names a launch form offers, cut to its operation's scope, so nobody is offered a
+ * device every path that starts a run then refuses. A group stays when all its hosts are in the
+ * scope. `cut` false (someone who may change the operation): every name stays, and the answer
+ * still says the scope, for a run outside it on purpose.
+ */
+export async function scopedHosts(
+  deps: Pick<PrepareDeps, 'db' | 'git' | 'vars'>,
+  config: LaunchConfig,
+  form: LaunchForm | undefined,
+  answer: ActionHosts,
+  cut: boolean,
+): Promise<ActionHosts> {
+  const scope = await scopeOf(deps.db, config.id);
+  if (!scope) return answer;
+  const said = { ...answer, scope: { allow: [...scope.allow], max: scope.max } };
+  if (!cut || !form) return said;
+  const inventory = await inventoryOf({ db: deps.db, vars: varsFor(deps) }, config, form);
+  if (!inventory) return said;
+  const allowed = allowedOf(scope, inventory);
+  const whole = (group: string) => {
+    const hosts = hostsOf(group, inventory).hosts.filter((h) => !CONTROLLER.has(h));
+    return hosts.length > 0 && hosts.every(allowed);
+  };
+  const groups = answer.groups.filter(whole);
+  return {
+    ...said,
+    hosts: answer.hosts.filter(allowed),
+    groups,
+    ...(answer.inGroup
+      ? {
+          inGroup: Object.fromEntries(
+            Object.entries(answer.inGroup).map(([g, hosts]) => [g, hosts.filter(allowed)]),
+          ),
+        }
+      : {}),
+    ...(answer.sizes
+      ? {
+          sizes: Object.fromEntries(
+            Object.entries(answer.sizes).filter(([g]) => groups.includes(g) || answer.inGroup?.[g]),
+          ),
+        }
+      : {}),
+  };
 }

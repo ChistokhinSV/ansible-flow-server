@@ -183,7 +183,10 @@ export async function runResults(
   // AFS-349: a run lost with its worker did not go to its end either: its hosts read as a stop
   // does (stopped at the step they were in), never "went well" or "not changed" on a guess. A
   // late report's end is said beside the run, not as its hosts' outcome.
-  const cut = run.state === 'cancelled' || run.state === 'lost';
+  // AFS-444: a failed run that names where it stopped (a segment that ended before its approval)
+  // did not go to its end either.
+  const cut =
+    run.state === 'cancelled' || run.state === 'lost' || (run.state === 'failed' && !!v.stoppedAt);
   // AFS-322: a stopped run's hosts Ansible could not reach read unreachable, as they do when the
   // run goes to its end (its outcome play says so then).
   const dropped =

@@ -71,7 +71,8 @@ Before you decide, each gate shows what happens next:
   Approve and Reject send what the card showed, and if the facts changed in the meantime the
   decision is refused and the card shows them again. A decision through the API names the
   evidence it was shown in `evidenceVersion`; when that is not the approval's, it is refused with
-  `409 evidence_changed` and the current evidence, and nothing is decided.
+  `409 evidence_changed` and the current evidence, and nothing is decided. Once decided, the
+  approval keeps the facts it was decided on, with their version and the check they compare with.
 - **Message**: the step's message, like the summary rendered by the run with its values and shown
   as Markdown and HTML (sanitised the same way, the run's secret values masked). Flows made with a
   designer before 1.4.0-rc.9, and approvals the run had not reached, show the message as written.

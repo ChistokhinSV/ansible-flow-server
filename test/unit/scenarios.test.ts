@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { FastifyInstance } from 'fastify';
 import { sql } from 'kysely';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createGrant } from '../../src/server/access/grants';
 import { buildApp } from '../../src/server/app';
 import { listAudit } from '../../src/server/audit/store';
@@ -375,6 +375,13 @@ for (const [name, config] of databases) {
         ref: at?.gitRef as string,
         reason: 'demand',
       });
+      // AFS-455: a slow database, as CI's PostgreSQL is now and then: the push check's job is
+      // queued, and its row written, a while after the older check is dropped.
+      const enqueue = queue.enqueueScenarios.bind(queue);
+      const slow = vi.spyOn(queue, 'enqueueScenarios').mockImplementation(async (spec) => {
+        await new Promise((r) => setTimeout(r, 300));
+        return enqueue(spec);
+      });
       const newer = await pushed(
         {
           'flows/hello.scenarios.yaml': SCENARIOS.replace(
@@ -387,6 +394,14 @@ for (const [name, config] of databases) {
       await expect
         .poll(async () => (await checks()).find((c) => c.id === older.check.id)?.state)
         .toBe('dropped');
+      // AFS-455: the push check drops the older one before it queues its own job and writes its
+      // row, so on a slow database the newer row comes a moment after the drop: wait for it too.
+      await expect
+        .poll(async () =>
+          (await checks()).some((c) => c.commit_id === newer && c.state === 'queued'),
+        )
+        .toBe(true);
+      slow.mockRestore();
       const rows = await checks();
       expect(rows.find((c) => c.id === older.check.id)?.state).toBe('dropped');
       const oldJob = await db()

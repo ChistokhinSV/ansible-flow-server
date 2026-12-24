@@ -483,6 +483,10 @@ export async function actionGrants(db: Db, config: string): Promise<ActionGrant[
  * members of the groups named, each once. Who edits the flow, or administers, is not counted.
  */
 export async function runnerCount(db: Db, config: string): Promise<number> {
+  return (await runnerIds(db, config)).size;
+}
+
+async function runnerIds(db: Db, config: string): Promise<Set<string>> {
   const grants = await actionGrants(db, config);
   const people = new Set(
     grants.filter((g) => g.principal.type === 'user').map((g) => g.principal.id),
@@ -495,7 +499,57 @@ export async function runnerCount(db: Db, config: string): Promise<number> {
       .where('group_id', 'in', groups)
       .execute())
       people.add(m.user_id);
-  return people.size;
+  return people;
+}
+
+/**
+ * AFS-448: how many more people may run it through their role: the operator level on its flow,
+ * its project or its workspace, held themselves or through a group, apart from those given it
+ * here. Editors (rw) and administrators are not counted, as in the publication's own count.
+ */
+export async function roleRunnerCount(
+  db: Db,
+  config: string,
+  place: { workspace: string; project: string; file: string },
+): Promise<number> {
+  const given = await runnerIds(db, config);
+  const grants = await db
+    .selectFrom('access_grant')
+    .select(['principal_type as type', 'principal_id as id'])
+    .where('level', '=', 'operator')
+    .where('workspace_id', '=', place.workspace)
+    .where((eb) =>
+      eb.or([
+        eb('project_id', 'is', null),
+        eb.and([
+          eb('project_id', '=', place.project),
+          eb.or([eb('flow_file', 'is', null), eb('flow_file', '=', place.file)]),
+        ]),
+      ]),
+    )
+    .execute();
+  const users = grants.filter((g) => g.type === 'user').map((g) => g.id);
+  const groups = grants.filter((g) => g.type === 'group').map((g) => g.id);
+  const members = groups.length
+    ? (
+        await db
+          .selectFrom('group_member')
+          .select('user_id')
+          .where('group_id', 'in', groups)
+          .execute()
+      ).map((m) => m.user_id)
+    : [];
+  const ids = [...new Set([...users, ...members])].filter((id) => !given.has(id));
+  if (!ids.length) return 0;
+  const active = await db
+    .selectFrom('user_account')
+    .select('id')
+    .where('id', 'in', ids)
+    .where('is_admin', '=', 0)
+    .where('disabled', '=', 0)
+    .where('service', '=', 0)
+    .execute();
+  return active.length;
 }
 
 /** AFS-175: the action grants of a workspace, for its Access tab. */

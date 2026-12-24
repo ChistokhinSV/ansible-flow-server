@@ -913,7 +913,20 @@ describe("the module catalog of the flow's image", () => {
         });
         return { status: reply.status, json: (await reply.json()) as Loose };
       };
+      // AFS-451: a script step's text, read from the commit the draft is at.
+      const saved = await post(`/projects/${project.id}/files`, {
+        changes: [{ op: 'write', path: 'scripts/check.sh', text: '#!/bin/sh\necho "$1"\n' }],
+      });
+      expect(saved.status, JSON.stringify(saved.json)).toBe(201);
       const draft = (await post(`/projects/${project.id}/drafts?path=${FILE}`)).json.id;
+      const script = (path: string) =>
+        post(`/drafts/${draft}/catalog`, { request: { op: 'script', path } });
+      // It does not wait for the catalog either.
+      expect((await script('./scripts/check.sh')).json).toEqual({
+        result: { path: 'scripts/check.sh', text: '#!/bin/sh\necho "$1"\n' },
+      });
+      for (const nothing of ['scripts/gone.sh', '../etc/passwd', 'README.md'])
+        expect((await script(nothing)).json, nothing).toEqual({ result: null });
       const search = { request: { op: 'search', query: 'connect python' } };
       const loading = await post(`/drafts/${draft}/catalog`, search);
       expect(loading.status).toBe(202);

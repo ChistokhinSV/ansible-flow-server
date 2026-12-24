@@ -1463,7 +1463,10 @@ export class Executor implements Stepper {
                 line(stepRec ? plainStepLine(text) : text);
               };
               // AFS-240: a run again of some hosts is limited by a file in the run's folder.
-              const limit = await runLimit(r.limit, job.limitHosts, folder(runId));
+              // AFS-444: a run with approvals carries its host sets in plays on localhost.
+              const limit = await runLimit(r.limit, job.limitHosts, folder(runId), {
+                controller: r.mode !== 'check' && (code.segments?.length ?? 0) > 0,
+              });
               const inventoryFile = ownInventory ? join(folder(runId), INVENTORY_FILE) : undefined;
               if (inventoryFile) {
                 await writeFile(inventoryFile, job.inventoryText as string, { mode: 0o600 });
@@ -1766,11 +1769,13 @@ export class Executor implements Stepper {
           say.info({ gate: node?.key ?? current.gate }, 'Run waits for approval');
           return;
         }
+        // AFS-444: its hosts did not get past the approval: they read as stopped there, not as
+        // hosts that went well.
         if (current.gate)
           return await finish(
             'failed',
             view.error ?? `The segment ${current.name} ended before its hosts reached the approval`,
-            whole,
+            { ...whole, stoppedAt: current.gate },
           );
         return await ended(whole, false, decidedAgainst);
       }

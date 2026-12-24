@@ -271,7 +271,8 @@ were shown. The MCP tool `run_status` says why a queued run waits
 - **The status line** under the workbench uses the header's word: a run whose approval was rejected
   reads "rejected" there too, not "failed".
 - **Problems** names the step a host failed at, as its host line does, then the task inside it
-  (`At "Push baseline", task "Apply role"`).
+  (`At "Push baseline", task "Apply role"`). Its reason is the line the host's card, the report
+  and the CSV export say, and **Show fw-01 in the output** opens the Terminal at that host's error.
 - **A run Ansible gave up on**: a fail wire into a step that never ran (a rollback "not reached")
   counts no hosts on the canvas.
 - **A run Ansible gave up on** (a role a step includes is not found, say) failed, even when
@@ -359,6 +360,8 @@ Each host of a run that ended gets one line:
   known: **recovery verified** only when a step the flow marks as verifying the recovery ran for
   the host after its rollback and went well; **recovery failed** when that step or the rollback
   failed; otherwise **recovery not verified** (also when the verifying step was skipped for it).
+  When several rollbacks ran for a host, only a check after the last one verifies: a later
+  rollback may undo what an earlier check saw.
 - **A rolled-back host did not go well**, even when the rollback led to an end that is not a
   failure: the change did not land. **Choose hosts by reason…** lists it under **Rolled back**
   (or **Rolled back, recovery failed or not verified**), never ticked by itself.
@@ -399,6 +402,10 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   limited hosts).
   A flow that runs a playbook whose plays work on the controller keeps `localhost` in that limit
   file, so those plays still run; `localhost` is never counted as one of the hosts.
+  So does a real run of a flow with approvals, which passes the hosts on from one part of the run
+  to the next on `localhost`; a limit typed in the form gets `localhost` added too, unless it has
+  `&` or `!` parts. If a run still ends before its hosts reach the approval, they read **stopped
+  at** that approval, never as gone well.
 - **Debug this failure…** (`rw`, or operators when allowed): runs those problem hosts under the
   [debugger](debugging.md), pausing before the step where they failed. Defaults to **Check** mode,
   or choose **Real run** (which asks to confirm, names the hosts, and asks approvals again).
