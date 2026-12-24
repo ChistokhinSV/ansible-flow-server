@@ -67,6 +67,31 @@ function loadSet(project: string, branch: string): ChangeSet {
     return { changes: [] };
   }
 }
+/**
+ * AFS-452: the change set as stored now, which another tab of the same branch may have changed;
+ * undefined when storage cannot be read (the page's own set is then the only one).
+ */
+function storedSet(project: string, branch: string): ChangeSet | undefined {
+  try {
+    const raw = window.localStorage.getItem(storeKey(project, branch));
+    const parsed = raw ? (JSON.parse(raw) as ChangeSet) : undefined;
+    return parsed && Array.isArray(parsed.changes) ? parsed : { changes: [] };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * AFS-452: the change set once a save of `sent` is made: the changes another tab added meanwhile
+ * stay, with the base they were made on, so Save says when they touch what this save changed.
+ */
+export function afterSave(stored: ChangeSet, sent: readonly FileChange[]): ChangeSet {
+  const saved = new Set(sent.map((c) => JSON.stringify(c)));
+  const changes = stored.changes.filter((c) => !saved.has(JSON.stringify(c)));
+  if (!changes.length) return { changes: [] };
+  return { ...stored, changes };
+}
+
 function keepSet(project: string, branch: string, set: ChangeSet): void {
   try {
     if (set.changes.length)
@@ -638,7 +663,16 @@ export function FilesPage({
   const firstCheck = useFirstCheckOffer(id, branch, canEdit, listing.data?.commit);
   const [set, setSet] = useState<ChangeSet>({ changes: [] });
   useEffect(() => {
-    if (id) setSet(loadSet(id, branch));
+    if (!id) return;
+    setSet(loadSet(id, branch));
+    // AFS-452: another tab of the same branch changed the set: this one shows it too, so a change
+    // or a Save here never writes over what was made there.
+    const key = storeKey(id, branch);
+    const heard = (event: StorageEvent) => {
+      if (event.key === key || event.key === null) setSet(loadSet(id, branch));
+    };
+    window.addEventListener('storage', heard);
+    return () => window.removeEventListener('storage', heard);
   }, [id, branch]);
   const update = (next: ChangeSet) => {
     setSet(next);
@@ -649,7 +683,9 @@ export function FilesPage({
   const change = (c: FileChange, replaceWriteOf?: string) => {
     // AFS-150: what the last save said goes once a new change starts.
     setSaid(undefined);
-    setSet((before) => {
+    setSet((shown) => {
+      // AFS-452: built on the set as stored now, which another tab may have added to.
+      const before = (id ? storedSet(id, branch) : undefined) ?? shown;
       const base = before.base ?? listing.data?.commit;
       const changes =
         replaceWriteOf !== undefined
@@ -896,7 +932,8 @@ export function FilesPage({
           `${window.location.pathname}${rest ? `?${rest}` : ''}`,
         );
       }
-      update({ changes: [] });
+      // AFS-452: only what this save sent goes; changes another tab made meanwhile stay.
+      update(afterSave((id ? storedSet(id, branch) : undefined) ?? set, set.changes));
       setMessage('');
       // AFS-210: what the save did to the configurations and schedules of the flows it took.
       const followed = (done.repointed ?? []).map((c) => `${c.name} now runs ${c.to}.`);

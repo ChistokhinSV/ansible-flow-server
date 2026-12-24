@@ -99,7 +99,9 @@ With `rw` on the workspace you can queue **New file**, **New folder**, text edit
 then press **Save** (`Ctrl+S`) to commit them together (pushing upstream first for mirrored
 projects; conflicts on files changed concurrently on the branch return `409`). Moving or renaming a
 flow offers **Point them at the new file in the same save** so operations and
-[schedules](schedules.md) stay on it.
+[schedules](schedules.md) stay on it. Tabs of the same branch in one browser share the changes:
+each shows what the others queue, and a **Save** in one commits what it showed and leaves changes
+queued meanwhile in another for that one to save.
 
 **New folder** makes an empty folder. Git keeps no empty folder, so the folder holds a `.gitkeep`
 file, which the tree does not list. A folder whose files are all deleted or moved away stays the
