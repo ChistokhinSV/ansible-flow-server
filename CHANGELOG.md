@@ -179,6 +179,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- Two browser tabs on a project's **Files** of the same branch wrote over each other's unsaved changes, and a **Save** in one cleared the other's. Tabs now show each other's changes, and a save leaves the ones it did not commit.
 - The plan a launch is checked against did not say which workers its runs go to, so a change to the operation's worker targets between the check and the launch went unnoticed. The plan now names them, and such a launch is refused with the plan as it is now.
 - A published operation said "Nobody but editors can run this yet" while operators of its flow or workspace ran it. It now says how many may run it through their role, apart from those given it.
 - A published form with a device scope offered devices outside it, which every way of starting the run then refused. Its runners are now offered only the devices and groups inside the scope.
