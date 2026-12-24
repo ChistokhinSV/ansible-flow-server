@@ -4,6 +4,7 @@
 // the output. AFS-407: under the run's hosts counted by where they ended ("5 hosts: 2 upgraded ·
 // 1 rolled back · 2 skipped"); past 20 hosts the lines are grouped as they are counted, and each
 // group opens.
+import { effectText } from '@ansible-flow/core/run/effect';
 import { outcomeText as outcomeWords, recoveryText } from '@ansible-flow/core/run/outcome';
 import { type ReactNode, useState } from 'react';
 import { call } from './api';
@@ -112,16 +113,10 @@ export function outcomeText(line: HostOutcomeLine): string {
 export const reportedWords = (words: string) =>
   words === 'changed' ? 'change reported' : words === 'not changed' ? 'no change reported' : words;
 
-/** AFS-439: the effect in words, as the server's `effectText` says it. */
-export const effectText = (effect: NonNullable<HostOutcomeLine['effect']>): string =>
-  effect === 'verified'
-    ? 'effect verified'
-    : effect === 'none expected'
-      ? 'no effect expected'
-      : 'effect unknown';
+export { effectText };
 
 const EFFECT_TITLE: Record<NonNullable<HostOutcomeLine['effect']>, string> = {
-  verified: 'A step that verifies the device went well for it',
+  verified: 'A step that verifies the change (or its recovery) went well for it after the change',
   'none expected': 'No step that ran for it could have changed the device',
   unknown:
     'A step whose effect the flow cannot show ran, a change went unchecked, or a step failed or was stopped',
