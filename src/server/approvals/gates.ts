@@ -587,7 +587,16 @@ export async function lastGate(
 export async function decideGate(
   db: Db,
   id: string,
-  decision: { status: Exclude<GateStatus, 'waiting'>; by: string; comment?: string },
+  decision: {
+    status: Exclude<GateStatus, 'waiting'>;
+    by: string;
+    comment?: string;
+    /**
+     * AFS-445: the evidence the decider was shown, for a gate that kept none (it was waiting at
+     * the upgrade): kept with the decision, so it says what it was made on.
+     */
+    evidence?: GateEvidence;
+  },
   now = new Date(),
 ): Promise<boolean> {
   const done = await db
@@ -597,6 +606,7 @@ export async function decideGate(
       decided_by: decision.by,
       decided_at: now.toISOString(),
       comment: decision.comment?.trim() || null,
+      ...(decision.evidence ? { evidence_json: JSON.stringify(decision.evidence) } : {}),
     })
     .where('id', '=', id)
     .where('status', '=', 'waiting')

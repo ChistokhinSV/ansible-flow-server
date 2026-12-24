@@ -48,7 +48,7 @@ import { runResults } from '../runs/outcomes';
 import { ACTIVE, type Run, type RunQueue, type RunState } from '../runs/queue';
 import { inventoryOf as formInventory, hostsAnswer, problemsOf } from './form';
 import { flowSteps, progressOf, runLine } from './progress';
-import { scopeRefusal } from './scope';
+import { scopedHosts, scopeRefusal } from './scope';
 import {
   ActionError,
   type ActionPlace,
@@ -77,6 +77,7 @@ import {
   placeOf,
   removeAction,
   revokeActionToken,
+  roleRunnerCount,
   runnerCount,
   setAction,
   ungrantAction,
@@ -640,7 +641,14 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       !!place &&
       (access.admin || atLeast(access.onFlow(place.workspace, place.project, place.file), 'rw'));
     const prepared = await prepareLaunch(deps, config, {}, false);
-    return hostsAnswer(deps, config, prepared.form, action?.enabled ? action : undefined, !full);
+    const answer = await hostsAnswer(
+      deps,
+      config,
+      prepared.form,
+      action?.enabled ? action : undefined,
+      !full,
+    );
+    return scopedHosts(deps, config, prepared.form, answer, !full);
   });
 
   app.get<WithId>(
@@ -651,7 +659,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       if (!got) return reply;
       const { config, action } = got;
       const prepared = await prepareLaunch(deps, atPin(config, action), {}, false);
-      return hostsAnswer(deps, config, prepared.form, action, true);
+      const answer = await hostsAnswer(deps, config, prepared.form, action, true);
+      return scopedHosts(deps, config, prepared.form, answer, true);
     },
   );
 
@@ -1247,6 +1256,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         : { branch, ...(now ? { commit: now } : {}) }),
       ...(draft && draft.revision > 0 ? { unsaved: true } : {}),
       runners: await runnerCount(db, place.config),
+      // AFS-448: who runs it through their role is said apart from who is given it here.
+      byRole: await roleRunnerCount(db, place.config, place),
     };
   };
 

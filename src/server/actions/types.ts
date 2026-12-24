@@ -308,6 +308,8 @@ export interface ActionHosts {
   sizes?: Record<string, number>;
   /** Why there are no names to pick. */
   why?: string;
+  /** AFS-447: the publication's scope; who is held to it is offered only names inside it. */
+  scope?: { allow: string[]; max: number };
 }
 
 export type StepState = 'done' | 'running' | 'waiting' | 'failed' | 'not run' | 'to do';
@@ -382,6 +384,8 @@ export const actionEditAddress = (id: string) => `/operations/${encodeURICompone
  */
 export interface PublishedStanding {
   runners: number;
+  /** AFS-448: people not given it here who may run it through their operator role. */
+  byRole?: number;
   branch?: string;
   commit?: string;
   pinned?: string;
@@ -396,8 +400,16 @@ export function publishedWords(s: PublishedStanding): string {
 
 export const UNSAVED_WORDS = 'Unsaved changes to the flow are not in this operation';
 
-/** "3 people can run this now", or "Nobody but editors can run this yet". */
-export function runnersWords(count: number): string {
-  if (count <= 0) return 'Nobody but editors can run this yet';
-  return `${count} ${count === 1 ? 'person' : 'people'} can run this now`;
+const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
+
+/**
+ * "3 people can run this now", or "Nobody but editors can run this yet". AFS-448: `byRole`, the
+ * people who may run it through their operator role without being given it here, said apart.
+ */
+export function runnersWords(count: number, byRole = 0): string {
+  if (count <= 0 && byRole <= 0) return 'Nobody but editors can run this yet';
+  if (byRole <= 0) return `${people(count)} can run this now`;
+  if (count <= 0)
+    return `${people(byRole)} can run this through their role; nobody is given it here`;
+  return `${people(count)} can run this now, and ${byRole} more through their role`;
 }

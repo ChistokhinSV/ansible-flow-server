@@ -21,7 +21,14 @@
 import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import type { FlowCommand } from '@ansible-flow/core/flow/commands';
-import type { CatalogRequest, CatalogStatus, RoleInfo } from '@ansible-flow/core/protocol';
+import { scriptPath, scriptPathProblem } from '@ansible-flow/core/flow/script';
+import { SCRIPT_READ_LIMIT } from '@ansible-flow/core/flow/scriptFields';
+import type {
+  CatalogRequest,
+  CatalogStatus,
+  RoleInfo,
+  ScriptInfo,
+} from '@ansible-flow/core/protocol';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf } from '../access/grants';
@@ -115,6 +122,8 @@ export function registerDrafts(
     };
     /** AFD-351: the repository's own roles at a commit (the designer's `roles`). */
     roles?: RepoRoles;
+    /** AFS-451: a repository file at a commit, for a script step's text (the designer's `script`). */
+    files?: { read(projectId: string, commit: string, path: string): Promise<Buffer | undefined> };
     /** How long a save waits for the others' typing (tests: shorter). */
     flushMs?: number;
   },
@@ -768,6 +777,18 @@ export function registerDrafts(
     }
   }
 
+  async function scriptText(
+    projectId: string,
+    ref: string,
+    commit: string | undefined,
+  ): Promise<ScriptInfo | null> {
+    if (!deps.files || !commit || typeof ref !== 'string' || scriptPathProblem(ref)) return null;
+    const path = scriptPath(ref);
+    const bytes = await deps.files.read(projectId, commit, path).catch(() => undefined);
+    if (!bytes || bytes.length > SCRIPT_READ_LIMIT) return null;
+    return { path, text: bytes.toString('utf8') };
+  }
+
   async function catalogAnswer(
     projectId: string,
     file: string,
@@ -794,6 +815,9 @@ export function registerDrafts(
       const have = new Set(repo.map((r) => r.name));
       return { result: [...repo, ...(await collected).filter((r) => !have.has(r.name))] };
     }
+    // AFS-451 (AFD-458): a script step's text, from which the canvas reads what it takes. Null,
+    // as in VS Code, when it cannot be read: not a script path, no such file, or too large.
+    if (asked.op === 'script') return { result: await scriptText(projectId, asked.path, commit) };
     if (!deps.catalog)
       return reply.code(422).send({ error: 'refused', message: 'This server reads no catalogs' });
     const image = await imageOf(projectId, file);

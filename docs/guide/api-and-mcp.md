@@ -54,7 +54,7 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   who still calls `/api/v1`: each route and caller (a token by its name and owner), how often and
   when last.
   `GET /api/meta` says which versions the server speaks (`apis.v2`, `apis.v1`) and what each
-  offers. A client written for v2 reads it first and stops before it changes anything when `v2`
+  offers, and `summaryHtml`, how much HTML a summary may use. A client written for v2 reads it first and stops before it changes anything when `v2`
   is missing. An address the server does not know under `/api` answers 404 in JSON.
 - **Sending a run start again**: a launch, a published operation's run or **Run again** may carry
   an `Idempotency-Key` header, any text up to 255 characters, new for each run. If the answer is
@@ -71,7 +71,8 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
 
 - **Run what you were shown**: `POST /api/v2/operations/<id>/check` answers what a launch with the
   same body would run, as `plan` (the commit, the flow, the mode, the targets and devices in order,
-  the inventory and its version, the inputs, credentials, image, approvals, and the steps that
+  the inventory and its version, the inputs, credentials, image, the operation's worker targets and
+  last resort (`workers`, absent when it uses the server's), approvals, and the steps that
   change devices even in a check) and `expect`, a fingerprint of it. Send `expect` with the launch:
   if any of those facts changed in between, the launch answers 409 `plan_changed` with the plan as
   it is now, and nothing runs. A secret input shows only as `given` or `stored`. A real run started

@@ -845,9 +845,14 @@ describe('a run of a flow with an approval', () => {
     ).toBe(200);
     await stateIs(run.id, 'succeeded');
     await ex.stop();
-    // Decided before evidence was kept: said as not recorded, never worked out again.
+    // AFS-445: decided on the facts read now, it keeps those: their version and the check they
+    // compare with, never "not recorded".
     const [decided] = (await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
-    expect(decided.evidence).toEqual({ state: 'legacy' });
+    expect(decided.evidence).toMatchObject({
+      state: 'current',
+      version: again.evidence.version,
+      checkRun: { id: earlier.id, sameCommit: false },
+    });
   });
 
   it('AFS-431: a decided approval keeps the evidence it was decided on', async () => {

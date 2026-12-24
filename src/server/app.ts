@@ -311,6 +311,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       db: deps.database.db,
       ...(deps.catalog ? { catalog: deps.catalog } : {}),
       roles: new RepoRoles(deps.projects.git),
+      files: deps.projects.git,
       drafts,
     });
     // AFS-202: a subflow of a draft saved to a library project, and made the library's copy.
@@ -532,9 +533,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // AFS-435 (ADR-0044 §1): which API versions this server speaks, at an address of none of them.
   app.get(
     '/api/meta',
-    async (): Promise<ApiMeta & { instance: string }> => ({
+    async (): Promise<ApiMeta & { instance: string; summaryHtml: SummaryHtml }> => ({
       ...apiMeta(),
       instance: deps.instance,
+      // AFS-454: the pages read this meta; v2 has none of its own.
+      summaryHtml: deps.summaryHtml ?? 'safe',
     }),
   );
 

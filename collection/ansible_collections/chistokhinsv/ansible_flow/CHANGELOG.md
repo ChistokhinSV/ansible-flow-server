@@ -6,6 +6,12 @@ Needs Ansible Flow Server 2.0 or newer: the server calls its launch configuratio
 `/api/v2`. With an older server the modules stop before they change anything and say so; use the collection of
 the server's own version there.
 
+### Added
+
+- `approval` takes `evidence_version`, the version of the evidence the decider reviewed. An approval that was waiting
+  when the server was upgraded to 2.0 needs it; without it the task fails with `evidence_required` and the version to
+  review, in check mode too, instead of failing at the server.
+
 ### Changed
 
 - Every module and the `runs` lookup use `/api/v2`.
