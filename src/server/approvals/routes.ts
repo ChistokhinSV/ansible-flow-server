@@ -284,7 +284,17 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
           error: 'comment_required',
           message: 'Say why you reject it: a rejection needs a comment',
         });
-      if (!(await decideGate(db, gate.id, { status: decision, by: me.login, comment })))
+      // AFS-445: a gate of before evidence was kept is decided on the facts read now: those are
+      // kept with it, or the decision would read "not recorded" (legacy) once made.
+      const shown = gate.evidence?.state === 'legacy' && evidence?.version ? evidence : undefined;
+      if (
+        !(await decideGate(db, gate.id, {
+          status: decision,
+          by: me.login,
+          comment,
+          ...(shown ? { evidence: shown } : {}),
+        }))
+      )
         return reply
           .code(409)
           .send({ error: 'decided', message: 'Someone decided it a moment ago' });

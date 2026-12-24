@@ -228,7 +228,8 @@ export async function call<T>(
 ): Promise<T> {
   let reply: Response;
   try {
-    reply = await fetch(`/api/v2${path}`, {
+    // AFS-454: an address of no API version (/api/meta) goes as it is.
+    reply = await fetch(path.startsWith('/api/') ? path : `/api/v2${path}`, {
       method,
       credentials: 'same-origin',
       // AFS-58: a file (an archive) goes as it is, typed by its name.
@@ -428,7 +429,8 @@ const inboxChanged = <T>(answer: T): T => {
 };
 
 export const api = {
-  meta: () => call<Meta>('GET', '/meta'),
+  // AFS-454: what a server is and speaks is read at the version-free address (ADR-0044).
+  meta: () => call<Meta>('GET', '/api/meta'),
   setupNeeded: () => call<{ needed: boolean }>('GET', '/setup'),
   setup: (input: { code: string; login: string; name: string; password: string }) =>
     call<User>('POST', '/setup', input),

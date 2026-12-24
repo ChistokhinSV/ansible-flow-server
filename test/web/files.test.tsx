@@ -419,6 +419,45 @@ describe('the files page', () => {
   });
 });
 
+describe('two tabs of one branch (AFS-452)', () => {
+  it("shows the other tab's changes, and a Save there keeps those it did not send", async () => {
+    const del = { op: 'delete', path: 'flows' };
+    const move = { op: 'move', from: 'templates/web.conf.j2', to: 'roles/web/web.conf.j2' };
+    const note = { op: 'write', path: 'notes.txt', text: 'Dana Whitfield' };
+    const key = 'afs.files.p1.main';
+    window.localStorage.setItem(key, JSON.stringify({ base: COMMIT, changes: [del] }));
+    window.history.replaceState(null, '', '/w/net/core/files');
+    render(<App />);
+    await screen.findByText(/Changes not saved \(1\)/);
+    // The other tab adds a change: this one shows it.
+    const value = JSON.stringify({ base: COMMIT, changes: [del, move] });
+    window.localStorage.setItem(key, value);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }));
+    await screen.findByText(/Changes not saved \(2\)/);
+    // While this tab saves, the other adds one more: that one stays for its own Save.
+    routes['POST /projects/p1/files'] = () => {
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({ base: COMMIT, changes: [del, move, note] }),
+      );
+      return {
+        status: 201,
+        body: { branch: 'main', commit: 'c'.repeat(40), files: ['notes.txt'] },
+      };
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    expect(await screen.findByText(/Saved 2 changes/)).toBeTruthy();
+    // The folder the move empties is kept, as any Save does.
+    expect(
+      (sent('POST /projects/p1/files')[0] as { changes: unknown[] }).changes.slice(0, 2),
+    ).toEqual([del, move]);
+    expect(JSON.parse(window.localStorage.getItem(key) ?? '{}')).toEqual({
+      base: COMMIT,
+      changes: [note],
+    });
+  });
+});
+
 describe('taking back a change after a refused Save', () => {
   const conflict = { files: ['templates/web.conf.j2'], head: 'b'.repeat(40) };
   const edit = { op: 'write', path: 'templates/web.conf.j2', text: 'x' } as const;
