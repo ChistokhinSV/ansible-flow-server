@@ -584,6 +584,37 @@ describe('one line per host (AFS-213)', () => {
     expect(outcomeWords(line as never)).toBe('sw-edge-01: stopped at Approve the change');
   });
 
+  it('says a host stopped at the approval its segment never reached, not that it went well (AFS-444)', async () => {
+    const view = (stoppedAt?: string) => ({
+      ...VIEW,
+      ...(stoppedAt ? { stoppedAt } : {}),
+      summary: {
+        hosts: ['sw-edge-01'],
+        nodes: { '01JCRBN0000000000000000002': { ok_hosts: ['sw-edge-01'] } },
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        stoppedEarly: false,
+      },
+    });
+    const gated = { file: GATED, key: 'approval-segments', name: 'Gated', version: 1 };
+    const hostOf = async (id: string) =>
+      (
+        (await (await get(`/api/v2/runs/${id}/hosts`)).json()) as {
+          hosts: { name: string; outcome: string; ok: boolean; step?: { key: string } }[];
+        }
+      ).hosts.find((h) => h.name === 'sw-edge-01');
+    const missed = await ended(view('01JCRBN0000000000000000003'), 'failed', gated);
+    expect(await hostOf(missed.id)).toMatchObject({
+      outcome: 'stopped',
+      ok: false,
+      step: { key: 'gate' },
+    });
+    // A failed run that names no such step reads as before.
+    const plain = await ended(view(), 'failed', gated);
+    expect((await hostOf(plain.id))?.ok).toBe(true);
+  });
+
   it('says a host of a lost run stopped where it was, not that it went well (AFS-349)', async () => {
     const run = await ended(
       {

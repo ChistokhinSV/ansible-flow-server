@@ -20,10 +20,33 @@ export async function runLimit(
   limit: string | undefined,
   hosts: readonly string[] | undefined,
   dir: string,
+  options: { controller?: boolean } = {},
 ): Promise<string | undefined> {
-  if (!hosts?.length) return limit;
-  await writeFile(join(dir, LIMIT_FILE), limitFile(hosts));
+  if (!hosts?.length) return options.controller ? withController(limit) : limit;
+  const file =
+    options.controller && !hosts.some((h) => CONTROLLER_NAMES.includes(h))
+      ? [...hosts, 'localhost']
+      : hosts;
+  await writeFile(join(dir, LIMIT_FILE), limitFile(file));
   return `@${CONTAINER.run}/${LIMIT_FILE}`;
+}
+
+const CONTROLLER_NAMES = ['localhost', '127.0.0.1', '::1'];
+
+/**
+ * AFS-444: a limit pattern that also lets the controller in. A run with approvals carries its host
+ * sets from one segment to the next in plays on localhost; a limit without it skips them ("no
+ * hosts matched") and the run never reaches its approval. Localhost is added only to a plain list
+ * of names and groups: in a pattern with `&` or `!` parts, Ansible applies those to the whole list,
+ * localhost included, so adding it there would change nothing it can promise.
+ */
+export function withController(limit: string | undefined): string | undefined {
+  const pattern = limit?.trim();
+  if (!pattern || pattern.startsWith('@')) return limit;
+  const parts = pattern.split(/[,:]/).map((p) => p.trim());
+  if (parts.some((p) => p.startsWith('&') || p.startsWith('!'))) return limit;
+  if (parts.some((p) => CONTROLLER_NAMES.includes(p))) return limit;
+  return `${pattern},localhost`;
 }
 
 /** The arguments of a container run with `--limit <limit>` added to its ansible-playbook. */
