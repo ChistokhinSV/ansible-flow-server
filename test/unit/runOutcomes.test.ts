@@ -158,6 +158,7 @@ describe('one line per host (AFS-213)', () => {
     view: unknown,
     outcome: 'failed' | 'succeeded' | 'cancelled' = 'failed',
     flow = { file: FILE, key: 'hello', name: 'Hello, Ansible', version: 1 },
+    error = 'x',
   ) => {
     const run = await queue.enqueue(
       {
@@ -180,7 +181,7 @@ describe('one line per host (AFS-213)', () => {
       await queue.finish(job.run.id, job.token, 'failed');
       job = await queue.claim('w');
     }
-    await queue.finish(run.id, job?.token as string, outcome, 'x', new Date(), view);
+    await queue.finish(run.id, job?.token as string, outcome, error, new Date(), view);
     return run;
   };
 
@@ -613,6 +614,44 @@ describe('one line per host (AFS-213)', () => {
     // A failed run that names no such step reads as before.
     const plain = await ended(view(), 'failed', gated);
     expect((await hostOf(plain.id))?.ok).toBe(true);
+  });
+
+  it('reads a run of an earlier release that ended before its approval as stopped there (AFS-458)', async () => {
+    const view = {
+      ...VIEW,
+      summary: {
+        hosts: ['sw-edge-01'],
+        nodes: { '01JCRBN0000000000000000002': { ok_hosts: ['sw-edge-01'] } },
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        stoppedEarly: false,
+      },
+    };
+    const gated = { file: GATED, key: 'approval-segments', name: 'Gated', version: 1 };
+    // Such a run kept no stoppedAt: only its error says where it ended.
+    const old = await ended(
+      view,
+      'failed',
+      gated,
+      'The segment start ended before its hosts reached the approval',
+    );
+    const hosts = (
+      (await (await get(`/api/v2/runs/${old.id}/hosts`)).json()) as {
+        hosts: { name: string; outcome: string; ok: boolean; step?: { key: string } }[];
+      }
+    ).hosts;
+    expect(hosts.find((h) => h.name === 'sw-edge-01')).toMatchObject({
+      outcome: 'stopped',
+      ok: false,
+      step: { key: 'gate' },
+    });
+    const v1 = (
+      (await (await get(`/api/v1/runs/${old.id}/hosts`)).json()) as {
+        hosts: { name: string; ok: boolean }[];
+      }
+    ).hosts;
+    expect(v1.find((h) => h.name === 'sw-edge-01')?.ok).toBe(false);
   });
 
   it('says a host of a lost run stopped where it was, not that it went well (AFS-349)', async () => {
