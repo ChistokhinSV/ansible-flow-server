@@ -48,6 +48,16 @@ options:
     description:
       - What the decider says, shown with the decision on the run's page.
     type: str
+  evidence_version:
+    description:
+      - The version of the approval's evidence the decider reviewed (C(approval.evidence.version) as
+        M(chistokhinsv.ansible_flow.run_info) returns it).
+      - A version that is no longer the approval's fails with C(evidence_changed), in check mode too, and
+        nothing is decided.
+      - Required for an approval that was waiting when the server was upgraded to 2.0 (its evidence reads
+        C(current)); without it the module fails with C(evidence_required) and the version to review.
+    type: str
+    version_added: 2.0.0
 notes:
   - Deciding needs the approve grant on the flow (administrators may always decide), and the token's owner
     must be one of the approval's approvers when it names some. Who launched the run may decide only where
@@ -113,13 +123,14 @@ def main():
         node=dict(type="str", required=True, aliases=["approval"]),
         decision=dict(type="str", required=True, choices=["approved", "rejected"]),
         comment=dict(type="str"),
+        evidence_version=dict(type="str"),
     )
     module = AnsibleModule(argument_spec=spec, supports_check_mode=True)
     p = module.params
     client = AFSClient.from_module(module)
     try:
         changed, gate = decide_approval(client, p["run_id"], p["node"], p["decision"], p["comment"],
-                                        check_mode=module.check_mode)
+                                        check_mode=module.check_mode, evidence_version=p["evidence_version"])
     except AFSError as e:
         module.fail_json(msg=to_native(e), status=e.status, error=e.error)
     module.exit_json(changed=changed, approval=gate, url=client.run_url(p["run_id"]))

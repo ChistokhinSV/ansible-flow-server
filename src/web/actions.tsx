@@ -776,7 +776,8 @@ export function StandingLine({ standing }: { standing: PublishedStanding }) {
   return (
     <>
       <p className="muted" data-published-standing>
-        {publishedWords(standing)} · <span data-runners>{runnersWords(standing.runners)}</span>
+        {publishedWords(standing)} ·{' '}
+        <span data-runners>{runnersWords(standing.runners, standing.byRole)}</span>
       </p>
       {standing.unsaved && (
         <p className="warn-text" data-unsaved-flow>

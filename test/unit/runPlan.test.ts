@@ -46,7 +46,7 @@ let projectId: string;
 
 function call(
   who: { cookie?: string; token?: string },
-  method: 'GET' | 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH',
   url: string,
   body?: unknown,
 ) {
@@ -185,6 +185,30 @@ describe('the run plan (AFS-436)', () => {
     });
     expect(moved.json().expect).not.toBe(shown.expect);
     expect(await runs()).toBe(before);
+  });
+
+  it('says where its runs go; a target changed since it was shown is a plan that moved (AFS-449)', async () => {
+    const shown = (await call({ cookie: lina }, 'POST', `${at()}/check`, BODY)).json();
+    // The server's own route: said by leaving it out.
+    expect(shown.plan.workers).toBeUndefined();
+    const set = await call({ cookie: dana }, 'PATCH', at(), {
+      targets: [{ tags: ['site-a'] }],
+    });
+    expect(set.statusCode, set.body).toBe(200);
+    try {
+      const moved = await call({ cookie: lina }, 'POST', `${at()}/launch`, {
+        ...BODY,
+        expect: shown.expect,
+      });
+      expect(moved.statusCode).toBe(409);
+      expect(moved.json()).toMatchObject({
+        error: 'plan_changed',
+        plan: { workers: { targets: [{ tags: ['site-a'] }] } },
+      });
+      expect(moved.json().plan.workers.lastResort).toBeUndefined();
+    } finally {
+      await call({ cookie: dana }, 'PATCH', at(), { targets: null });
+    }
   });
 
   it('a real run by a token at v2 says what it expects; a person need not; v1 is gone', async () => {

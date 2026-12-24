@@ -40,6 +40,12 @@ export interface RunPlan {
   /** Steps that change devices even in a check. */
   realInCheck: string[];
   /**
+   * AFS-449: where its runs go: the operation's worker targets (a worker by id, or tags, with
+   * their conditions and waits) and `lastResort: none` when it never falls back to the server's
+   * last resort. Absent: the server's default tags and last resort.
+   */
+  workers?: NonNullable<PreparedLaunch['route']>;
+  /**
    * Run again: the run it runs again, and the hosts it is limited to, in order (none: all of
    * them, as the launch's targets say).
    */
@@ -83,6 +89,7 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
     inputs,
     credentials: [...launch.credentials],
     ...(launch.eeImage ? { image: launch.eeImage } : {}),
+    ...(launch.route ? { workers: structuredClone(launch.route) } : {}),
     approvals: (form.approvals ?? []).map((a) => ({ title: a.title, approvers: [...a.approvers] })),
     realInCheck: [...(form.happens?.realInCheck ?? [])],
   };

@@ -851,7 +851,7 @@ async function start(): Promise<void> {
       },
       () => undefined,
     );
-    void get('/api/v2/meta').then(
+    void get('/api/meta').then(
       (r) => {
         if (r.data?.summaryHtml !== 'trusted') return;
         summaryLevel = 'trusted';

@@ -165,6 +165,11 @@ commit, the inventory or the devices change in between, the task fails and nothi
 Deciding it again the same way changes nothing; an approval already decided the other way (or timed out) fails
 and says who decided it.
 
+`evidence_version` says which version of the approval's evidence the decider reviewed (`approval.evidence.version`
+from `run_info`): when the evidence has changed since, the task fails with `evidence_changed` and decides nothing.
+An approval that was waiting when the server was upgraded to 2.0 needs it: its evidence is read anew, and without
+the version the task fails with `evidence_required`, naming the version to review.
+
 ## Read runs
 
 ```yaml

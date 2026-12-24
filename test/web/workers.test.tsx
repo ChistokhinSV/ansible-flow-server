@@ -90,7 +90,7 @@ beforeEach(() => {
     'GET /workspaces': () => ({
       body: [{ id: 's1', key: 'network', name: 'Network', projects: 0, selfApprove: false }],
     }),
-    'GET /meta': () => ({ body: { name: 'ansible-flow-server', version: '1.4.1' } }),
+    'GET /api/meta': () => ({ body: { name: 'ansible-flow-server', version: '1.4.1' } }),
     'GET /admin/certificate': () => ({
       body: {
         tls: 'on',
