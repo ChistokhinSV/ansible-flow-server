@@ -179,6 +179,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A published operation said "Nobody but editors can run this yet" while operators of its flow or workspace ran it. It now says how many may run it through their role, apart from those given it.
 - A published form with a device scope offered devices outside it, which every way of starting the run then refused. Its runners are now offered only the devices and groups inside the scope.
 - An approval that was waiting when the server was upgraded read "Evidence not recorded" once decided, losing the facts the decider reviewed. It now keeps them, with their version and the check they compare with.
 - Pages asked for the server's details at an address that does not exist: the guide's links to files of the repository went to the newest sources, not this version's, and summaries were shown as safe even with `AFS_SUMMARY_HTML=trusted`. `GET /api/meta` now also says `summaryHtml`.

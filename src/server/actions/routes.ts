@@ -77,6 +77,7 @@ import {
   placeOf,
   removeAction,
   revokeActionToken,
+  roleRunnerCount,
   runnerCount,
   setAction,
   ungrantAction,
@@ -1255,6 +1256,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         : { branch, ...(now ? { commit: now } : {}) }),
       ...(draft && draft.revision > 0 ? { unsaved: true } : {}),
       runners: await runnerCount(db, place.config),
+      // AFS-448: who runs it through their role is said apart from who is given it here.
+      byRole: await roleRunnerCount(db, place.config, place),
     };
   };
 
