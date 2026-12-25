@@ -1,4 +1,5 @@
 // AFS-265: a run's events (its record, its view, its output, its end) as one stream per page.
+// AFS-484: opened again after a break, it goes on where the output heard so far ends.
 // The page holds the EventSource; the canvas in its frame (viewer.ts, opened with `feed=1`) asks
 // for the run it shows (`afs-watch-run`) and gets the same events by postMessage
 // (`afs-run-event`), so a run on the screen is followed once, not by the page and the frame each.
@@ -17,6 +18,8 @@ type Listener = (kind: FeedKind, data: unknown) => void;
 /** One run's event stream, with the last record and view kept for whoever joins later. */
 export class Feed {
   private readonly source: LiveStream;
+  /** Where the output not heard yet begins. */
+  private next: number | undefined;
   private readonly listeners = new Set<Listener>();
   private last: { run?: unknown; view?: unknown; end?: unknown } = {};
   closed = false;
@@ -28,10 +31,12 @@ export class Feed {
   ) {
     const hear = (kind: FeedKind) => (data: unknown) => {
       if (kind !== 'output') this.last[kind] = data;
+      else this.next = (data as { next?: number } | null)?.next ?? this.next;
       for (const listener of this.listeners) listener(kind, data);
     };
     this.source = new LiveStream({
-      url: () => `/api/v2/runs/${encodeURIComponent(id)}/events`,
+      url: () =>
+        `/api/v2/runs/${encodeURIComponent(id)}/events${this.next === undefined ? '' : `?from=${this.next}`}`,
       on: { run: hear('run'), view: hear('view'), output: hear('output'), end: hear('end') },
       end: 'end',
       ...(gone ? { gone } : {}),

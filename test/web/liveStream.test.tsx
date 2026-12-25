@@ -1,7 +1,9 @@
 // AFS-483: the event streams of all tabs share the connections a browser has for one server. The
-// other tabs are played by what they write in the browser's storage.
+// other tabs are played by what they write in the browser's storage. AFS-484: a run's stream that
+// breaks goes on where the output heard so far ends.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HELD, heldOf, LiveStream } from '../../src/web/liveStream';
+import { Feed } from '../../src/web/runFeed';
 
 class FakeSource {
   static all: FakeSource[] = [];
@@ -178,5 +180,31 @@ describe('the streams of all tabs', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(gone).toHaveBeenCalledWith(404);
     expect(FakeSource.all).toHaveLength(2);
+  });
+});
+
+describe("a run's output over a broken connection (AFS-484)", () => {
+  it('goes on where it was: nothing twice, nothing missing', () => {
+    const feed = new Feed('r1');
+    streams.push(feed);
+    let output = '';
+    feed.listen((kind, data) => {
+      if (kind === 'output') output += (data as { text: string }).text;
+    });
+    expect(FakeSource.last.url).toBe('/api/v2/runs/r1/events');
+    FakeSource.last.emit('open');
+    FakeSource.last.emit('output', { text: 'TASK [one]\n', next: 11 });
+    const before = FakeSource.last;
+    before.fail();
+    vi.advanceTimersByTime(1_100);
+    expect(FakeSource.last.url).toBe('/api/v2/runs/r1/events?from=11');
+    // What the old connection still had to say is not heard as well.
+    before.emit('output', { text: 'TASK [two]\n', next: 22 });
+    FakeSource.last.emit('output', { text: 'TASK [two]\n', next: 22 });
+    expect(output).toBe('TASK [one]\nTASK [two]\n');
+    // Ended: not opened again.
+    FakeSource.last.emit('end', { state: 'succeeded' });
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSource.open).toHaveLength(0);
   });
 });
