@@ -9,6 +9,13 @@ import { type Migration, type MigrationProvider, Migrator } from 'kysely/migrati
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-478: a fire that was taken and has not ended (JSON: when it was due, and a sign of life of
+  // the server that has it), so one that a stopping server cut off is found and not lost.
+  '0070_schedule_firing': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('schedule').addColumn('firing_json', 'text').execute();
+    },
+  },
   // AFS-435 (ADR-0044 §2): calls to /api/v1, counted by route and caller (a token, a person, a
   // signed link by hash), so an administrator sees who still calls it before 2.1 removes it.
   '0067_api_v1_use': {

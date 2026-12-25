@@ -803,6 +803,8 @@ export interface ScheduleTable {
   last_errors_json: string | null;
   /** AFS-210: why the server turned it off (its flow moved or deleted); null otherwise. */
   off_why: string | null;
+  /** AFS-478: the fire under way (schedules.ts, `Firing`); null: none. */
+  firing_json: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;

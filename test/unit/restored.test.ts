@@ -29,11 +29,11 @@ const configOf = (dir: string): Config => ({
 });
 
 /** Starts the server on a data folder and stops it; what it logged. */
-async function once(dir: string): Promise<string> {
+async function once(dir: string, atWork?: () => Promise<unknown>): Promise<string> {
   const lines: string[] = [];
   const log = createLogger({ level: 'info', format: 'text', write: (l) => lines.push(l) });
   const server = await startServer(configOf(dir), log);
-  // Due schedules are looked for as the server starts: stopping waits for that look.
+  await atWork?.();
   await server.stop('test');
   return lines.join('\n');
 }
@@ -153,6 +153,7 @@ async function atWork(dir: string) {
         last_run_id: null,
         last_errors_json: null,
         off_why: null,
+        firing_json: null,
         created_by: 'dana',
         created_at: at,
         updated_at: at,
@@ -200,6 +201,23 @@ describe('the first start after a restore (AFS-474)', () => {
     mkdirSync(to, { recursive: true });
     cpSync(join(from, 'master.key'), join(to, 'master.key'));
     await restore(configOf(to), file);
+    // AFS-478: two more, taken to fire just as the backup was made.
+    await read(to, async (db) => {
+      const row = await db
+        .selectFrom('schedule')
+        .selectAll()
+        .where('id', '=', 'once-ahead')
+        .executeTakeFirstOrThrow();
+      const due = new Date(Date.now() - HOUR).toISOString();
+      const firing_json = JSON.stringify({ id: 'f', due, beat: due, rev: row.updated_at });
+      await db
+        .insertInto('schedule')
+        .values([
+          { ...row, id: 'once-taken', enabled: 0, next_at: null, firing_json },
+          { ...row, id: 'nightly-taken', kind: 'cron', cron: '0 3 * * *', firing_json },
+        ])
+        .execute();
+    });
     const said = await once(to);
     expect(said).toContain('First start after a restore');
 
@@ -231,6 +249,14 @@ describe('the first start after a restore (AFS-474)', () => {
     const s = (id: string) => schedules.find((x) => x.id === id);
     expect(s('once-passed')).toMatchObject({ enabled: 0, next_at: null, last_result: 'skipped' });
     expect(s('once-passed')?.off_why).toContain('whether it ran is not known');
+    expect(s('once-taken')).toMatchObject({ enabled: 0, next_at: null, firing_json: null });
+    expect(s('once-taken')?.off_why).toContain('whether it ran is not known');
+    expect(s('nightly-taken')).toMatchObject({
+      enabled: 1,
+      next_at: s('once-ahead')?.next_at,
+      last_result: 'skipped',
+      firing_json: null,
+    });
     expect(s('once-ahead')).toMatchObject({ enabled: 1, last_result: null });
     expect(s('nightly')).toMatchObject({ enabled: 1, last_result: 'skipped', last_run_id: null });
     expect(Date.parse(s('nightly')?.next_at as string)).toBeGreaterThan(Date.now());
@@ -268,7 +294,22 @@ describe('the first start after a restore (AFS-474)', () => {
   it('an ordinary restart holds nothing', async () => {
     const dir = join(root, 'restart');
     const ids = await atWork(dir);
-    expect(await once(dir)).not.toContain('First start after a restore');
+    // A stopping server gives back a schedule it has not fired yet (AFS-478): it is left to fire.
+    const fired = () =>
+      expect
+        .poll(
+          () =>
+            read(dir, (db) =>
+              db
+                .selectFrom('schedule')
+                .select('last_detail')
+                .where('id', '=', 'once-passed')
+                .executeTakeFirstOrThrow(),
+            ),
+          { timeout: 10_000 },
+        )
+        .not.toEqual({ last_detail: null });
+    expect(await once(dir, fired)).not.toContain('First start after a restore');
     const runs = await read(dir, (db) => db.selectFrom('run').select(['id', 'state']).execute());
     const state = (id: string) => runs.find((r) => r.id === id)?.state;
     expect(state(ids.queued)).toBe('queued');

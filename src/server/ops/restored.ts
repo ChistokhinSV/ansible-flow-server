@@ -11,7 +11,7 @@ import type { Schema } from '../db/schema';
 import { getSetting } from '../db/settings';
 import type { Logger } from '../log';
 import { stoppedView } from '../runs/queue';
-import { nextTime } from '../schedules/schedules';
+import { cutOffDue, nextTime } from '../schedules/schedules';
 
 type Db = Kysely<Schema>;
 
@@ -137,12 +137,42 @@ export async function settleRestored(
     const schedules = await trx
       .selectFrom('schedule')
       .selectAll()
-      .where('enabled', '=', 1)
-      .where('next_at', '<=', at)
+      .where((eb) =>
+        eb.or([
+          eb.and([eb('enabled', '=', 1), eb('next_at', '<=', at)]),
+          // AFS-478: taken as the backup was made: the server it is of went on with it.
+          eb('firing_json', 'is not', null),
+        ]),
+      )
       .execute();
     for (const s of schedules) {
-      const due = readable(s.next_at as string);
-      const next = s.kind === 'once' ? null : nextTime(s, now);
+      const fire = cutOffDue(s);
+      // A repeating one goes on from its next time, still ahead; so does one changed since.
+      if (fire && s.enabled && s.next_at && s.next_at > at) {
+        await trx
+          .updateTable('schedule')
+          .set({
+            firing_json: null,
+            last_at: at,
+            last_result: 'skipped',
+            last_detail: `Due at ${readable(fire)}: the server was restored from the backup of ${from}, and whether it ran before that is not known`,
+            last_run_id: null,
+            last_errors_json: null,
+          })
+          .where('id', '=', s.id)
+          .execute();
+        continue;
+      }
+      if (!fire && !s.next_at) {
+        await trx
+          .updateTable('schedule')
+          .set({ firing_json: null })
+          .where('id', '=', s.id)
+          .execute();
+        continue;
+      }
+      const due = readable(fire ?? (s.next_at as string));
+      const next = s.kind === 'once' || !s.enabled ? null : nextTime(s, now);
       const why = next
         ? `Due at ${due}, not run: the server was restored from the backup of ${from}, and whether it ran before that is not known`
         : `The server was restored from the backup of ${from}, and its time (${due}) has passed: whether it ran is not known`;
@@ -150,6 +180,7 @@ export async function settleRestored(
         .updateTable('schedule')
         .set({
           next_at: next,
+          firing_json: null,
           ...(next ? {} : { enabled: 0, off_why: why, updated_at: at }),
           last_at: at,
           last_result: 'skipped',
