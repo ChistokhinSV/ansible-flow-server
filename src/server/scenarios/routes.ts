@@ -11,7 +11,7 @@ import { FLOW_FILE } from '../projects/flows';
 import { type Git, GitError } from '../projects/git';
 import { scenariosOf } from '../projects/historyRoutes';
 import { getProject, type Project } from '../projects/store';
-import { type ScenarioChecks, ScenarioError, verdictWords } from './checks';
+import { CHECKED_BEFORE, type ScenarioChecks, ScenarioError, verdictWords } from './checks';
 
 export interface ScenarioRouteDeps {
   db: Kysely<Schema>;
@@ -89,13 +89,20 @@ export function registerScenarios(app: FastifyInstance, deps: ScenarioRouteDeps)
       const written = request.query.text
         ? await scenarios.text(project.id, path, at.commit)
         : undefined;
+      // AFD-504: the page says what a launch would: an ended check that does not count any more is
+      // no verdict.
+      const before =
+        !!check &&
+        check.state !== 'queued' &&
+        check.state !== 'running' &&
+        !(await scenarios.counts(project.id, path, at.commit, check.key));
       return {
         flow: path,
         commit: at.commit,
         ...(at.ref ? { branch: at.ref } : {}),
         hasScenarios: !!check || !!names,
-        verdict: check?.verdict ?? 'not-checked',
-        words: check ? verdictWords(check) : 'not checked yet',
+        verdict: before ? 'not-checked' : (check?.verdict ?? 'not-checked'),
+        words: before ? CHECKED_BEFORE : check ? verdictWords(check) : 'not checked yet',
         ...(check ? { check } : {}),
         ...(names ? { names } : {}),
         ...(written !== undefined ? { text: written } : {}),
