@@ -4,7 +4,7 @@
 import { type ChangeEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { changeWords, defaultMessage, whereAfter } from '../server/projects/changeWords';
 import { atLeast, ProjectYourAccess, useProjectAccess } from './access';
-import { ApiError, api, type FileChange, type FileEntry, type User } from './api';
+import { ApiError, api, type FileChange, type FileEntry, type Project, type User } from './api';
 import { ArchiveRefused, archiveNames } from './archiveNames';
 import type { Editor } from './codeEditor';
 import { ask } from './confirm';
@@ -14,7 +14,7 @@ import { MissingProject } from './help';
 import { MakeOperationButton } from './makeOperation';
 import { ProjectStatus } from './pages';
 import { ROLE_FOLDER, roleEditAddress } from './roleEdit';
-import { Link, navigate } from './router';
+import { Link, navigate, useSearch } from './router';
 import { kindOf, type ThemeChoice } from './theme';
 import {
   AdminNames,
@@ -673,7 +673,7 @@ export function FilesPage({
   project: string;
   theme: ThemeChoice;
 }) {
-  const params = new URLSearchParams(window.location.search);
+  const params = new URLSearchParams(useSearch());
   const found = useLoad(
     async () => (await api.projects(workspace)).find((p) => p.key === key),
     [workspace, key],
@@ -695,6 +695,152 @@ export function FilesPage({
     async () => (id ? (await api.branches(id)).branches : []),
     [id, project?.commit],
   );
+  // AFS-501: the picker is drawn again with the branch it picked, and keeps the focus.
+  const picked = useRef(false);
+
+  const crumbs = (
+    <Breadcrumb>
+      <Link to="/workspaces">Workspaces</Link> /{' '}
+      <Link to={`/w/${workspace}`}>
+        <WorkspaceName workspace={workspace} />
+      </Link>{' '}
+      /{' '}
+      <Link to={`/w/${workspace}/${key}`}>
+        <ProjectName workspace={workspace} project={key} />
+      </Link>{' '}
+      / <span aria-current="page">Files</span>
+    </Breadcrumb>
+  );
+  if (!project)
+    return found.loading ? (
+      <>
+        {crumbs}
+        <PageHead title="Files" />
+        <Loading state={found} />
+      </>
+    ) : (
+      // AFS-143, AFS-152: what was looked for, with a way back to a page the person can open.
+      <MissingProject workspace={workspace} project={key} error={found.error} />
+    );
+  // AFS-206: grants on some flows only reach those flows and their runs, not the files.
+  if (!me.admin && access?.flowOnly)
+    return (
+      <>
+        {crumbs}
+        <PageHead title={project.name} />
+        <Tabs
+          label="Project"
+          base={`/w/${workspace}/${key}`}
+          current="files"
+          tabs={[
+            { key: '', label: 'Overview' },
+            { key: 'runs', label: 'Runs' },
+          ]}
+        />
+        <p className="empty">
+          You see only the flows you were given here and their runs. The project's files are for who
+          has access to the whole workspace: ask an administrator
+          <AdminNames /> for it.
+        </p>
+      </>
+    );
+  return (
+    <>
+      {crumbs}
+      <PageHead
+        help="workspaces-and-projects.md#files-of-a-project"
+        title={project.name}
+        lead={
+          project.description || (ownFlows && access) ? (
+            <>
+              {project.description}
+              {project.description && ownFlows && access ? ' · ' : ''}
+              {ownFlows && access ? (
+                <ProjectYourAccess access={access} flows={titled.data} />
+              ) : null}
+            </>
+          ) : undefined
+        }
+      />
+      <ProjectStatus project={project} me={me} base={`/w/${workspace}/${key}`} />
+      {/* AFS-94: Files is one of the project's tabs: the others stay a click away. */}
+      <Tabs
+        label="Project"
+        base={`/w/${workspace}/${key}`}
+        current="files"
+        tabs={[
+          { key: '', label: 'Overview' },
+          { key: 'runs', label: 'Runs' },
+          { key: 'files', label: 'Files' },
+          // AFS-123: as on the project's other tabs (AFS-225: the inventory too).
+          ...(project.commit && (me.admin || atLeast(access?.workspace ?? null, 'ro'))
+            ? [
+                { key: 'inventory', label: 'Inventory' },
+                { key: 'history', label: 'History' },
+              ]
+            : []),
+          {
+            key: 'branches',
+            label: 'Branches',
+            ...(branches.data ? { count: branches.data.length } : {}),
+          },
+          { key: 'settings', label: 'Settings' },
+        ]}
+      />
+
+      {/* AFS-501: each branch is its own page: its tree, its text, its messages and the forms
+          open on it never show, or write, on another. */}
+      <BranchFiles
+        key={`${project.id}:${branch}`}
+        workspace={workspace}
+        project={project}
+        branch={branch}
+        branches={branches.data ?? []}
+        canEdit={canEdit}
+        dark={kindOf(theme) === 'dark'}
+        picked={picked}
+        reread={found.reload}
+      />
+    </>
+  );
+}
+
+/** The files of one branch and the changes made to them here. */
+function BranchFiles({
+  workspace,
+  project,
+  branch,
+  branches,
+  canEdit,
+  dark,
+  picked,
+  reread,
+}: {
+  workspace: string;
+  project: Project;
+  branch: string;
+  branches: string[];
+  canEdit: boolean;
+  dark: boolean;
+  /** Whether this branch was picked in the list, which then keeps the focus. */
+  picked: { current: boolean };
+  /** Reads the project again: a save moved the branch. */
+  reread(): void;
+}) {
+  const id = project.id;
+  const key = project.key;
+  const params = new URLSearchParams(useSearch());
+  /** False once another branch (or page) is shown: what ends then no longer moves the page. */
+  const onPage = useRef(true);
+  const picker = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    onPage.current = true;
+    if (picked.current) picker.current?.focus({ preventScroll: true });
+    picked.current = false;
+    return () => {
+      onPage.current = false;
+    };
+  }, [picked]);
   const listing = useLoad(async () => (id ? api.files(id, branch) : undefined), [id, branch]);
   // AFS-217: a playbook's view offers Make a flow and check it (rw on the workspace).
   const firstCheck = useFirstCheckOffer(id, branch, canEdit, listing.data?.commit);
@@ -903,12 +1049,12 @@ export function FilesPage({
     );
 
   const onUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const picked = [...(e.target.files ?? [])];
+    const chosen = [...(e.target.files ?? [])];
     e.target.value = '';
-    for (const f of picked)
+    for (const f of chosen)
       change({ op: 'write', path: join(here, f.name), base64: await base64Of(f) });
     // AFS-192: the upload is what is shown next, so Rename or move is about it.
-    if (picked[0]) select(join(here, picked[0].name));
+    if (chosen[0] && onPage.current) select(join(here, chosen[0].name));
   };
   // AFS-367 (R3E2-1): Delete (staged) and Take back take their button away: the focus goes to
   // what stands in its place (Keep it; the next Take back, else the file's own buttons).
@@ -1002,7 +1148,7 @@ export function FilesPage({
           !!selected &&
           (selected === c.path || selected.startsWith(`${c.path}/`)),
       );
-      if (gone) {
+      if (gone && onPage.current) {
         const q = new URLSearchParams(window.location.search);
         q.delete('path');
         const rest = q.toString();
@@ -1031,7 +1177,7 @@ export function FilesPage({
             ].join(' '),
       });
       listing.reload();
-      found.reload();
+      reread();
     } catch (e) {
       // AFS-232: the files main changed are kept with the change set (a reload keeps them too),
       // and the list shows the branch as it is now, where the changes are made again.
@@ -1045,7 +1191,7 @@ export function FilesPage({
         });
         listing.reload();
         // AFS-232: and the header's commit and "looked at", as the server read them again.
-        found.reload();
+        reread();
       }
       setSaid({
         error: messageOf(e),
@@ -1057,52 +1203,6 @@ export function FilesPage({
     }
   };
 
-  const crumbs = (
-    <Breadcrumb>
-      <Link to="/workspaces">Workspaces</Link> /{' '}
-      <Link to={`/w/${workspace}`}>
-        <WorkspaceName workspace={workspace} />
-      </Link>{' '}
-      /{' '}
-      <Link to={`/w/${workspace}/${key}`}>
-        <ProjectName workspace={workspace} project={key} />
-      </Link>{' '}
-      / <span aria-current="page">Files</span>
-    </Breadcrumb>
-  );
-  if (!project)
-    return found.loading ? (
-      <>
-        {crumbs}
-        <PageHead title="Files" />
-        <Loading state={found} />
-      </>
-    ) : (
-      // AFS-143, AFS-152: what was looked for, with a way back to a page the person can open.
-      <MissingProject workspace={workspace} project={key} error={found.error} />
-    );
-  // AFS-206: grants on some flows only reach those flows and their runs, not the files.
-  if (!me.admin && access?.flowOnly)
-    return (
-      <>
-        {crumbs}
-        <PageHead title={project.name} />
-        <Tabs
-          label="Project"
-          base={`/w/${workspace}/${key}`}
-          current="files"
-          tabs={[
-            { key: '', label: 'Overview' },
-            { key: 'runs', label: 'Runs' },
-          ]}
-        />
-        <p className="empty">
-          You see only the flows you were given here and their runs. The project's files are for who
-          has access to the whole workspace: ask an administrator
-          <AdminNames /> for it.
-        </p>
-      </>
-    );
   const editable =
     canEdit &&
     !!file &&
@@ -1114,51 +1214,8 @@ export function FilesPage({
   // branch moved under it after another tab saved).
   const text =
     (file ? mine.current.get(file.path) : undefined) ?? pending?.text ?? content.data?.text;
-  const dark = kindOf(theme) === 'dark';
   return (
     <>
-      {crumbs}
-      <PageHead
-        help="workspaces-and-projects.md#files-of-a-project"
-        title={project.name}
-        lead={
-          project.description || (ownFlows && access) ? (
-            <>
-              {project.description}
-              {project.description && ownFlows && access ? ' · ' : ''}
-              {ownFlows && access ? (
-                <ProjectYourAccess access={access} flows={titled.data} />
-              ) : null}
-            </>
-          ) : undefined
-        }
-      />
-      <ProjectStatus project={project} me={me} base={`/w/${workspace}/${key}`} />
-      {/* AFS-94: Files is one of the project's tabs: the others stay a click away. */}
-      <Tabs
-        label="Project"
-        base={`/w/${workspace}/${key}`}
-        current="files"
-        tabs={[
-          { key: '', label: 'Overview' },
-          { key: 'runs', label: 'Runs' },
-          { key: 'files', label: 'Files' },
-          // AFS-123: as on the project's other tabs (AFS-225: the inventory too).
-          ...(project.commit && (me.admin || atLeast(access?.workspace ?? null, 'ro'))
-            ? [
-                { key: 'inventory', label: 'Inventory' },
-                { key: 'history', label: 'History' },
-              ]
-            : []),
-          {
-            key: 'branches',
-            label: 'Branches',
-            ...(branches.data ? { count: branches.data.length } : {}),
-          },
-          { key: 'settings', label: 'Settings' },
-        ]}
-      />
-
       {said?.ok && (
         <p className="notice ok" role="status">
           {said.ok}
@@ -1207,14 +1264,18 @@ export function FilesPage({
         <label>
           Branch{' '}
           <select
+            ref={picker}
             value={branch}
+            // A save under way ends on the branch it was made on.
+            disabled={busy}
             onChange={(e) => {
+              picked.current = true;
               const q = new URLSearchParams();
               if (e.target.value !== project.gitRef) q.set('branch', e.target.value);
               navigate(`${window.location.pathname}${q.size ? `?${q}` : ''}`);
             }}
           >
-            {[...new Set([branch, ...(branches.data ?? [])])].map((b) => (
+            {[...new Set([branch, ...branches])].map((b) => (
               <option key={b} value={b}>
                 {b}
                 {b === project.gitRef ? ' (runs)' : ''}
