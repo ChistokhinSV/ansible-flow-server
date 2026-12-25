@@ -40,6 +40,7 @@ import { followFlow } from './viewerChanges';
 import { editDraft, NO_CODE_SYNC, openWebLink } from './viewerDraft';
 import { askName, askYes, chooseConfig, launcher } from './viewerLaunch';
 import { type PastFacts, showPast } from './viewerPast';
+import { watchRefused } from './viewerRefused';
 import {
   followRunPoints,
   going,
@@ -250,6 +251,7 @@ async function openInFiles(file: string, line?: number): Promise<boolean> {
 }
 
 async function start(): Promise<void> {
+  watchRefused();
   // AFS-76: editing the flow's draft, with everyone else editing it.
   const draft = params.get('draft');
   if (draft) {

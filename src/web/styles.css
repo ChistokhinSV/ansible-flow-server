@@ -9076,3 +9076,21 @@ button[data-run-stop]:hover:not([aria-disabled="true"]),
   color: var(--stop-fg);
   filter: brightness(1.12);
 }
+
+/* AFS-461: the page is no longer followed: said over it, and nothing on it turns or ripples. */
+.notice.refused-note {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0.5rem 0 0.75rem;
+}
+.refused-note span {
+  flex: 1 1 16rem;
+}
+.not-live main * {
+  animation: none !important;
+}

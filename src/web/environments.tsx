@@ -5,6 +5,7 @@
 import { type InputHTMLAttributes, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { collectionProblem } from '../server/environments/collections';
 import {
+  ApiError,
   api,
   type Environment,
   type EnvironmentBuild,
@@ -12,6 +13,7 @@ import {
   type ServerDefault,
 } from './api';
 import { ask } from './confirm';
+import { isRefusal } from './refused';
 import { Link, navigate } from './router';
 import {
   Breadcrumb,
@@ -599,11 +601,11 @@ function SpecForm({
 function Builds({
   env,
   builds,
-  reload,
+  poll,
 }: {
   env: Environment;
   builds: EnvironmentBuild[];
-  reload(): void;
+  poll(): void;
 }) {
   const [open, setOpen] = useState<string>();
   const [log, setLog] = useState('');
@@ -611,15 +613,19 @@ function Builds({
   // While a build goes, its state and log are looked at again every few seconds.
   useEffect(() => {
     if (!going) return;
-    const timer = setInterval(reload, 3000);
+    const timer = setInterval(poll, 3000);
     return () => clearInterval(timer);
-  }, [going, reload]);
+  }, [going, poll]);
   useEffect(() => {
     if (!open) return;
     let current = true;
-    const read = () => api.buildLog(env.id, open).then((t) => current && setLog(t));
-    void read();
+    const read = () =>
+      api.buildLog(env.id, open).then(
+        (t) => current && setLog(t),
+        (e) => e instanceof ApiError && isRefusal(e.status) && clearInterval(timer),
+      );
     const timer = going ? setInterval(read, 3000) : undefined;
+    void read();
     return () => {
       current = false;
       clearInterval(timer);
@@ -803,6 +809,12 @@ export function EnvironmentPage({
     reloadEnv();
     reloadBuilds();
   }, [reloadEnv, reloadBuilds]);
+  const pollEnv = load.poll;
+  const pollBuilds = builds.poll;
+  const poll = useCallback(() => {
+    pollEnv();
+    pollBuilds();
+  }, [pollEnv, pollBuilds]);
   // Set while the spec form holds changes not saved: Build then saves them first.
   const [unsaved, setUnsaved] = useState<SaveSpec>();
   const onDraft = useCallback((save: SaveSpec | undefined) => setUnsaved(() => save), []);
@@ -1060,7 +1072,7 @@ export function EnvironmentPage({
       <section aria-labelledby="builds">
         <h2 id="builds">{env.kind === 'image' ? 'Pulls' : 'Builds'}</h2>
         <Loading state={builds} />
-        {builds.data && <Builds env={env} builds={builds.data} reload={reload} />}
+        {builds.data && <Builds env={env} builds={builds.data} poll={poll} />}
       </section>
       {/* AFS-94: what cannot be undone is last on the page, away from Build. */}
       {mayManage && (

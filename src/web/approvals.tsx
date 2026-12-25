@@ -4,6 +4,7 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { comparedLines, decidersWords, evidenceWords, waysOut } from '../server/approvals/types';
 import { ApiError, api, type Gate } from './api';
+import { clearRefused } from './refused';
 import { Link, navigate, useSearch } from './router';
 import { SummaryText } from './summaryText';
 import {
@@ -436,7 +437,9 @@ export function ApprovalsPage() {
   // lets go of a choice it does not know, not said as an error.
   const stale = Boolean(chosen) && list.failure instanceof ApiError && list.failure.status === 404;
   useEffect(() => {
-    if (stale) navigate('/approvals', { replace: true });
+    if (!stale) return;
+    clearRefused();
+    navigate('/approvals', { replace: true });
   }, [stale]);
   // AFS-133: what was just decided here, said until the next decision.
   const [decided, setDecided] = useState<{ text: string; run: string }>();
@@ -445,9 +448,9 @@ export function ApprovalsPage() {
   const decidedNote = useRef<HTMLParagraphElement>(null);
   // Runs reach approvals while the page is open: it looks again now and then.
   useEffect(() => {
-    const timer = setInterval(list.reload, 15_000);
+    const timer = setInterval(list.poll, 15_000);
     return () => clearInterval(timer);
-  }, [list.reload]);
+  }, [list.poll]);
   const decidedList = useLoad(
     () => api.decidedApprovals(chosen).catch(() => []),
     [decided, chosen],

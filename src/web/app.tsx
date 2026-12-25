@@ -48,6 +48,7 @@ import { AdminOnly, NotFound, ProjectPage, Workspace, Workspaces } from './pages
 import { useSaidWorkspace } from './pageWorkspace';
 import { GroupPage, PeoplePage, UserPage } from './people';
 import { type Reach, reachOf } from './reach';
+import { RefusedNotice } from './refusedNotice';
 import { ROLE_FOLDER, RoleEditPage } from './roleEdit';
 import { Link, match, navigate, usePath } from './router';
 import { RunPage, RunsPage } from './runs';
@@ -645,10 +646,7 @@ function Side({
   const approvals = useLoad(api.approvals, []);
   // AFS-274: the inbox's count, of every workspace (an action-only person has no inbox).
   const actionOnly = !!reach?.actionOnly;
-  const inbox = useLoad(
-    async () => (actionOnly ? undefined : api.inbox(midnight()).catch(() => undefined)),
-    [actionOnly],
-  );
+  const inbox = useLoad(async () => (actionOnly ? undefined : api.inbox(midnight())), [actionOnly]);
   // The counts are read again on a page change, a decision and the canvas's word, which come in
   // bursts (a decision, then the page it leads to): at most once a second, at once when nothing
   // was read in the last second, else once at its end. Reading at start counts as a read.
@@ -658,14 +656,14 @@ function Side({
     const read = () => {
       planned.current = undefined;
       lastRead.current = Date.now();
-      approvals.reload();
-      inbox.reload();
+      approvals.poll();
+      inbox.poll();
     };
     if (planned.current) return;
     const wait = lastRead.current + 1000 - Date.now();
     if (wait <= 0) read();
     else planned.current = setTimeout(read, wait);
-  }, [approvals.reload, inbox.reload]);
+  }, [approvals.poll, inbox.poll]);
   useEffect(() => () => clearTimeout(planned.current), []);
   // Approvals arrive while pages are open: the counts look again now and then.
   useEffect(() => {
@@ -1405,6 +1403,7 @@ export function App() {
             <SearchBox me={me} />
           </div>
           <main id="main" className={kind}>
+            <RefusedNotice path={path} />
             {me.admin && <CertificateBanner path={path} />}
             <BarSlot.Provider value={barSlot}>
               {/* AFS-175: Home waits to know whether actions are all this person has. */}

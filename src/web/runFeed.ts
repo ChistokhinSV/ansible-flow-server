@@ -7,6 +7,7 @@ import type { RunView } from '@ansible-flow/core/protocol';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, type Run } from './api';
 import { LiveStream } from './liveStream';
+import { isRefusal, type Refusal, refusalOf, sayRefused } from './refused';
 
 /** The output a page keeps; the rest is in the run's output file. */
 export const KEEP_OUTPUT = 2 * 1024 * 1024;
@@ -24,10 +25,10 @@ export class Feed {
   private last: { run?: unknown; view?: unknown; end?: unknown } = {};
   closed = false;
 
-  /** `gone`: the run is not there for this person any more. */
+  /** `refused`: this person may not follow the run any more. */
   constructor(
     readonly id: string,
-    gone?: () => void,
+    refused?: (refusal: Refusal) => void,
   ) {
     const hear = (kind: FeedKind) => (data: unknown) => {
       if (kind !== 'output') this.last[kind] = data;
@@ -39,7 +40,7 @@ export class Feed {
         `/api/v2/runs/${encodeURIComponent(id)}/events${this.next === undefined ? '' : `?from=${this.next}`}`,
       on: { run: hear('run'), view: hear('view'), output: hear('output'), end: hear('end') },
       end: 'end',
-      ...(gone ? { gone } : {}),
+      ...(refused ? { refused } : {}),
     });
   }
 
@@ -68,6 +69,8 @@ export interface RunFeedState {
   error?: string;
   /** AFS-152: the run is not there, or not shared with this person. */
   missing: boolean;
+  /** AFS-461: it was followed, and is no longer: what is held is how it was then. */
+  refused?: boolean;
   feed?: Feed;
 }
 
@@ -93,10 +96,7 @@ export function useRunFeed(id: string | undefined): RunFeedState & {
     };
     api.run(id).then((found) => {
       if (!live) return;
-      // Taken away while it is followed: its record says how.
-      feed = new Feed(id, () => {
-        api.run(id).then(() => undefined, refused);
-      });
+      feed = new Feed(id, () => setState((s) => ({ ...s, refused: true })));
       setState((s) => ({ ...s, run: found, feed }));
       let lastStep = '';
       feed.listen((kind, data) => {
@@ -123,13 +123,17 @@ export function useRunFeed(id: string | undefined): RunFeedState & {
   // AFS-368 (R3E3-1): why a queued run waits, and how long, is only in the run's own answer (its
   // events do not carry it): read again while it is queued, so the status line goes on counting
   // ("for 12 min ... moves to server in 3 minutes") as the Queue page does.
-  const queued = state.run?.id === id && state.run?.state === 'queued';
+  const queued = !state.refused && state.run?.id === id && state.run?.state === 'queued';
   useEffect(() => {
     if (!id || !queued) return;
     const timer = setInterval(() => {
       api.run(id).then(
         (found) => setState((s) => ({ ...s, run: freshWaits(s.run, found) })),
-        () => undefined,
+        (e) => {
+          if (!(e instanceof ApiError) || !isRefusal(e.status)) return;
+          setState((s) => ({ ...s, refused: true }));
+          sayRefused(refusalOf(e.status));
+        },
       );
     }, WAITS_EVERY_MS);
     return () => clearInterval(timer);
