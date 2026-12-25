@@ -43,6 +43,7 @@ import {
   hostSets,
   type ViewOfHosts,
 } from './hostSets';
+import { changeUnsaid } from './playbookChanges';
 import { ACTIVE, type Run, type RunQueue } from './queue';
 
 /** One host's line, as the API gives it. */
@@ -219,13 +220,17 @@ export async function runResults(
   };
   // AFS-362: where a stopped run stopped (the step it was in, and whether a failure pause after
   // the step was stopped), so its hosts say "stopped before X" as the header does.
+  const unsaid = changeUnsaid(doc, summary, run.mode);
   const outcomes = hostOutcomes(doc, summary, {
     hosts,
     stopped: cut,
     ...(short?.approval && short.stoppedAt ? { stoppedAt: short.stoppedAt } : {}),
     ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
     secrets,
-  });
+  }).map((o) =>
+    // AFS-507: no word of a change is not "not changed" where the run could not say it.
+    o.outcome === 'not changed' && unsaid(o.name) ? { ...o, outcome: 'went well' as const } : o,
+  );
   // AFS-439: the designer's effect model (AFD-476), so the server and the designer say it alike.
   // AFS-465: read once each stopped host has its step: a host stopped inside a step that may
   // change it has an unknown effect.

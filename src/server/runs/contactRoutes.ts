@@ -9,6 +9,7 @@ import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { hostPlaces, type LostReport, reachedBy, type SummaryOfPlaces, titlesOf } from './contact';
 import type { RunHub } from './hub';
+import { changesByPlaybook } from './playbookChanges';
 import { CONTROLLERS, type Run, type RunQueue } from './queue';
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
@@ -41,9 +42,14 @@ export async function lostReportOf(
     | undefined;
   const events = await eventsOf(queue, run.id);
   const titles = titlesOf(events);
+  // AFS-507: a playbook a step runs says what it changed in the events only.
+  const summary = view?.summary && { ...view.summary, changed: { ...view.summary.changed } };
+  if (summary)
+    for (const [step, hosts] of changesByPlaybook([events]))
+      summary.changed[step] = [...new Set([...(summary.changed[step] ?? []), ...hosts])];
   // AFS-432: every device of the limit, not the 20 the pages show, and never the controller.
   const limited = run.hostLimit ? await queue.limitDevicesOf(run.id) : [];
-  return reachedBy(hostPlaces(view?.summary, titles, limited, true), events, titles, CONTROLLERS);
+  return reachedBy(hostPlaces(summary, titles, limited, true), events, titles, CONTROLLERS);
 }
 
 export function registerContact(

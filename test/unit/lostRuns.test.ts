@@ -654,7 +654,7 @@ describe('a late report of a run stopped short (AFS-362)', () => {
     await relay.open();
     await until(async () => !!(await runOf(run.id)).lateReport?.endedAt);
     const late = (await runOf(run.id)).lateReport as { hosts?: HostPlace[] };
-    // Not "through Check the host answers, nothing changed": in the step each one stopped at.
+    // Not "through Check the host answers, no change reported": in the step each one stopped at.
     expect(late.hosts?.map((h) => [h.host, h.place, h.step, h.finished])).toEqual(
       HOSTS.map((h) => [h, 'in', 'Read a few facts', false]),
     );

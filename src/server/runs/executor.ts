@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { engineFor } from '@ansible-flow/core/engine/engines';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { durationSeconds } from '@ansible-flow/core/flow/duration';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { validateFlow } from '@ansible-flow/core/flow/validate';
 import type { RoleInfo, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
@@ -87,6 +88,7 @@ import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
 import { addsController, runLimit, withLimit } from './limit';
 import { GUARD_REFUSED, guardHosts, withGuard, writeGuard } from './limitGuard';
 import { failStranded, strandedHosts } from './outcomes';
+import { withPlaybookChanges } from './playbookChanges';
 import {
   type InventoryAnswer,
   InventoryProbes,
@@ -1175,6 +1177,12 @@ export class Executor implements Stepper {
     let steps: Parameters<typeof titleOf>[0] = [];
     /** AFS-422: the run's events, read when it ends, to say which devices a wrapped playbook served. */
     let eventsAtEnd: (() => Promise<string[]>) | undefined;
+    let flow: FlowDocument | undefined;
+    /** AFS-507: the view with what a wrapped playbook changed, which its summary has at no step. */
+    const withChanges = async (view: RunView): Promise<RunView> =>
+      view.summary && flow && eventsAtEnd && playbookSteps(flow).length
+        ? { ...view, summary: withPlaybookChanges(view.summary, flow, await eventsAtEnd()) }
+        : view;
     const line = (text: string) => {
       const said = hide(stripAnsi(text), hidden).trim();
       const target = skippedTarget(said);
@@ -1223,6 +1231,7 @@ export class Executor implements Stepper {
           : outcome === 'failed' && (cutOff || why)
             ? runningAtEnd()
             : undefined;
+      if (view) view = await withChanges(view);
       const kept =
         view && (at || skipped.size || cutOff || why)
           ? {
@@ -1296,6 +1305,7 @@ export class Executor implements Stepper {
       const doc = parseFlow(text).doc;
       if (!doc) return await finish('failed', `${r.flow.file} is not a flow at this commit`);
       steps = doc.nodes;
+      flow = doc;
       // AFS-424: its workspace inventory's version is let go once enough newer ones are saved.
       if (r.workspaceInventory && job.inventoryText === undefined)
         return await finish('failed', job.inventoryProblem ?? inventoryGone(r.workspaceInventory));
@@ -1934,7 +1944,7 @@ export class Executor implements Stepper {
               after: approvedPath(doc, current.gate),
               ...rejectedWay(doc, current.gate),
             },
-            whole,
+            await withChanges(whole),
             stepRec && control ? control : undefined,
             () => line(`Waiting for approval: ${title}${deadline ? ` (until ${deadline})` : ''}`),
           );

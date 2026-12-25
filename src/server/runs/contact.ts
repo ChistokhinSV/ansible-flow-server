@@ -15,7 +15,7 @@ export type LostReason = 'limit' | 'given-up' | 'revoked' | 'stopped';
  *   in           in the step the run was in, not through it: it may be part-way
  *   not-reached  the run had not reached it (or nothing of it was said)
  *   changed      a task of its last step changed it, and it went on
- *   ran          it went through its last step, nothing changed there
+ *   ran          it went through its last step, which reported no change
  *   failed       it failed at a step and went no further
  */
 export type HostPlaceKind = 'in' | 'not-reached' | 'changed' | 'ran' | 'failed';
@@ -283,7 +283,7 @@ export function placeWords(p: HostPlace, late = false): string {
     case 'changed':
       return p.step ? `changed at ${p.step}` : 'changed';
     case 'ran':
-      return p.step ? `through ${p.step}, nothing changed` : 'ran, nothing changed';
+      return p.step ? `through ${p.step}, no change reported` : 'ran, no change reported';
     default:
       return p.step ? `failed at ${p.step}` : 'failed';
   }
