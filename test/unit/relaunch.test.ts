@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { FastifyInstance } from 'fastify';
+import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createGrant } from '../../src/server/access/grants';
 import { buildApp } from '../../src/server/app';
@@ -216,6 +217,86 @@ describe('run again', () => {
     await sync?.stop();
     await database?.close();
     source?.remove();
+  });
+
+  // AFS-467: the server dies after it made the run and before it kept the answer. A trigger that
+  // refuses the write of the answer leaves the database as that death does.
+  it('AFS-467: a key whose answer was never kept starts no second run, on any route', async () => {
+    const op = configId;
+    const form = (method: 'PUT' | 'DELETE') =>
+      fetch(`${url}/api/v2/operations/${op}/publication`, {
+        method,
+        headers: {
+          authorization: `Bearer ${tokens.dana}`,
+          ...(method === 'PUT' ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(method === 'PUT'
+          ? {
+              body: JSON.stringify({
+                title: 'Hello',
+                summary: 'Checks that hosts answer.',
+                mode: 'check',
+                asked: [],
+              }),
+            }
+          : {}),
+      });
+    const published = await form('PUT');
+    expect([published.status, await published.text()]).toEqual([200, expect.any(String)]);
+    const old = await ended();
+    const count = async () =>
+      Number(
+        (
+          await db()
+            .selectFrom('run')
+            .select((eb) => eb.fn.countAll().as('n'))
+            .executeTakeFirstOrThrow()
+        ).n,
+      );
+    const call = (path: string, name: string, body: object) =>
+      fetch(`${url}${path}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${tokens.dana}`,
+          'content-type': 'application/json',
+          'idempotency-key': name,
+        },
+        body: JSON.stringify(body),
+      });
+    for (const [name, path, body] of [
+      ['k-launch', `/api/v2/operations/${op}/launch`, { mode: 'check' }],
+      ['k-published', `/api/v2/operations/published/${op}/run`, {}],
+      ['k-again', `/api/v2/runs/${old.id}/relaunch`, { mode: 'check' }],
+    ] as const) {
+      const before = await count();
+      await sql`create trigger dies before update of status on idempotency_key
+        begin select raise(abort, 'the server died'); end`.execute(db());
+      const cut = await call(path, name, body);
+      await sql`drop trigger dies`.execute(db());
+      expect([name, cut.status, await count()]).toEqual([name, 500, before + 1]);
+      // Longer ago than an unanswered key is held.
+      await db()
+        .updateTable('idempotency_key')
+        .set({ created_at: new Date(Date.now() - 16 * 60_000).toISOString() })
+        .execute();
+      const again = await call(path, name, body);
+      const made = (await again.json()) as { id: string; number: number };
+      expect([name, again.status, again.headers.get('idempotent-replayed')]).toEqual([
+        name,
+        201,
+        'true',
+      ]);
+      expect(await count()).toBe(before + 1);
+      const newest = await db()
+        .selectFrom('run')
+        .select('id')
+        .orderBy('number', 'desc')
+        .executeTakeFirst();
+      expect(made.id).toBe(newest?.id);
+      const run = await queue.get(made.id);
+      if (run) await jobOf(run.id);
+    }
+    await form('DELETE');
   });
 
   it('offers the host sets, the outcome line and what a limit changes', async () => {

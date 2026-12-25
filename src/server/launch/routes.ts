@@ -1073,6 +1073,8 @@ export function registerLaunch(
         shown,
         me,
         config.name,
+        new Date(),
+        request.idempotency,
       );
       await keepPlan(deps.db, run.id, plan);
       // AFS-232: a run launched by a run of the same project that holds its only place says why it

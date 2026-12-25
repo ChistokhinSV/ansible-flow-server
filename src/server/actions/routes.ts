@@ -951,6 +951,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           shown,
           user,
           config.name,
+          new Date(),
+          request.idempotency,
         );
         await keepPlan(db, run.id, plan);
         if (replyTo && system)

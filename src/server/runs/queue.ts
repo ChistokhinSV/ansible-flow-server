@@ -14,6 +14,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql } from 'kysely';
+import { tieKey } from '../api/idempotency';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
 import { inventoryTextAt } from '../inventories/store';
@@ -1012,6 +1013,8 @@ export class RunQueue {
     by: { id: string; login: string },
     configName?: string,
     now = new Date(),
+    /** AFS-467: the request's Idempotency-Key row, tied to the run as it is made. */
+    key?: string,
   ): Promise<Run> {
     return this.locked(async (trx) => {
       const last = await trx
@@ -1084,6 +1087,7 @@ export class RunQueue {
         ...freshRun(targets, at),
       };
       await trx.insertInto('run').values(row).execute();
+      if (key) await tieKey(trx, key, id);
       return this.of(row);
     });
   }
@@ -2122,6 +2126,8 @@ export class RunQueue {
     by: { id: string; login: string },
     plan?: RelaunchPlan,
     now = new Date(),
+    /** AFS-467: as in `enqueue`. */
+    key?: string,
   ): Promise<Run | undefined> {
     return this.locked(async (trx) => {
       const old = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
@@ -2220,6 +2226,7 @@ export class RunQueue {
         ...freshRun(withoutWorker(targets, plan?.relaunchOf?.avoidWorker?.id), at),
       };
       await trx.insertInto('run').values(row).execute();
+      if (key) await tieKey(trx, key, fresh);
       return this.of(row);
     });
   }

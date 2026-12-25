@@ -59,7 +59,8 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
 - **Sending a run start again**: a launch, a published operation's run or **Run again** may carry
   an `Idempotency-Key` header, any text up to 255 characters, new for each run. If the answer is
   lost and the request is sent again with the same key and body within a day, the answer is the
-  first run (header `Idempotent-Replayed: true`); no second run starts. The same key with another
+  first run (header `Idempotent-Replayed: true`); no second run starts, also when the server
+  stopped after it made the run and before it answered. The same key with another
   body answers 409, and while the first is still being answered, 409 too. A script or system that
   signs in with a token or a signed link must send the header at `/api/v2` (else 428).
 

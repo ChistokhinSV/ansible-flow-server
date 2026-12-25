@@ -3,7 +3,7 @@
 // the rules run on both databases (PostgreSQL when AFS_TEST_POSTGRES_URL is set).
 import fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { registerIdempotency } from '../../src/server/api/idempotency';
+import { registerIdempotency, tieKey } from '../../src/server/api/idempotency';
 import { routedUrl } from '../../src/server/api/versions';
 import type { SessionUser } from '../../src/server/auth/sessions';
 import type { Config } from '../../src/server/config';
@@ -133,6 +133,19 @@ for (const [name, config] of databases) {
       refuse = false;
       expect((await start({ key: 'job-1', token: 't1' })).statusCode).toBe(201);
       expect(runs).toBe(1);
+    });
+
+    it('AFS-467: a key is tied to one run as the run is made, or no run is made', async () => {
+      await database.db
+        .insertInto('idempotency_key')
+        .values({ id: 'k', body_hash: 'b', created_at: new Date().toISOString() })
+        .execute();
+      const tie = (key: string, run: string) =>
+        database.db.transaction().execute((trx) => tieKey(trx, key, run));
+      await tie('k', 'run-1');
+      await expect(tie('k', 'run-2')).rejects.toMatchObject({ statusCode: 409 });
+      // Its row went while the request was slow, and a resend may hold it now.
+      await expect(tie('gone', 'run-3')).rejects.toMatchObject({ statusCode: 409 });
     });
 
     it('a program at v2 sends a key; a person in the pages and v1 may not', async () => {

@@ -733,7 +733,13 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
             }
           : {}),
       };
-      const run = await queue.relaunch(request.params.id, me, plan);
+      const run = await queue.relaunch(
+        request.params.id,
+        me,
+        plan,
+        new Date(),
+        request.idempotency,
+      );
       if (!run) return reply.code(404).send(NONE);
       await keepPlan(deps.db, run.id, runPlan);
       request.log.info(
