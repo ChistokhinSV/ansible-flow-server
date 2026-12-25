@@ -83,7 +83,8 @@ import { keepInspected } from './debugStore';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
-import { runLimit, withLimit } from './limit';
+import { addsController, runLimit, withLimit } from './limit';
+import { GUARD_REFUSED, guardHosts, withGuard, writeGuard } from './limitGuard';
 import { failStranded, strandedHosts } from './outcomes';
 import {
   type InventoryAnswer,
@@ -1472,16 +1473,33 @@ export class Executor implements Stepper {
               if (owner) await chown(folder(runId), owner.uid, owner.gid);
               // The key's agent script says why it stopped before Ansible: that is the run's error.
               const said = (text: string) => {
-                const failure = AGENT_FAILURES.find((f) => text.includes(f));
+                const failure =
+                  AGENT_FAILURES.find((f) => text.includes(f)) ??
+                  // AFS-466: so does the check of the limit.
+                  (text.startsWith(GUARD_REFUSED) ? hide(text, hidden).trim() : undefined);
                 if (failure) agentFailure = failure;
                 // AFS-205: a pause's line in plain words (an older designer's in its own).
                 line(stepRec ? plainStepLine(text) : text);
               };
               // AFS-240: a run again of some hosts is limited by a file in the run's folder.
               // AFS-444: a run with approvals carries its host sets in plays on localhost.
+              const carries = r.mode !== 'check' && (code.segments?.length ?? 0) > 0;
               const limit = await runLimit(r.limit, job.limitHosts, folder(runId), {
-                controller: r.mode !== 'check' && (code.segments?.length ?? 0) > 0,
+                controller: carries,
               });
+              // AFS-466: localhost the server put there must be the controller, never a device of
+              // that name: the run asks its inventory before Ansible starts. A wrapped playbook's
+              // limit file has it from the launch, for its plays on the controller.
+              const wraps =
+                !!playbookSteps(doc).length &&
+                !!job.limitHosts?.some((h) => ['localhost', '127.0.0.1', '::1'].includes(h));
+              const guarded = wraps || (carries && addsController(r.limit, job.limitHosts));
+              if (guarded)
+                await writeGuard(folder(runId), {
+                  ...(inventoryArg ? { inventory: inventoryArg } : {}),
+                  ...(!job.limitHosts?.length && r.limit ? { limit: r.limit } : {}),
+                  ...guardHosts(doc, r.targets, inputs),
+                });
               const inventoryFile = ownInventory ? join(folder(runId), INVENTORY_FILE) : undefined;
               if (inventoryFile) {
                 await writeFile(inventoryFile, job.inventoryText as string, { mode: 0o600 });
@@ -1493,7 +1511,13 @@ export class Executor implements Stepper {
                 if (owner) await chown(typedFile, owner.uid, owner.gid);
               }
               const started = startProcess(
-                { ...spec, args: withLimit(rewriteMounts(spec.args, this.toHost), limit) },
+                {
+                  ...spec,
+                  args: withLimit(
+                    rewriteMounts(guarded ? withGuard(spec.args) : spec.args, this.toHost),
+                    limit,
+                  ),
+                },
                 { ...processEnv, ...creds.processEnv, ...serverEnv },
                 said,
               );
