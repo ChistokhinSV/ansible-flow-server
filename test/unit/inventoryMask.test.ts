@@ -1,6 +1,7 @@
 // AFS-488, AFS-486: secrets in inventory text. What the pages show is made from the YAML as it
 // reads, not from its lines; a hidden value sent back goes to the host or group and name it was
 // hidden at, or the save is refused. Every made-up secret has "leak" in it.
+
 import { describe, expect, it } from 'vitest';
 import { modelOfText, restoreMasked, shownText } from '../../src/server/inventories/store';
 import { deepMasked, lineDiff, maskText } from '../../src/server/inventory/inventory';
@@ -50,6 +51,8 @@ describe('what the text of an inventory shows (AFS-488)', () => {
     'api_token',
     'dbPass',
     'ADMIN_PWD',
+    'cred',
+    'fw_credentials',
   ])('hides %s', async (name) => {
     const text = hosts({ 'fw-01': [`${name}: leak-1`], 'fw-02': [`cfg: {a: 1, ${name}: leak-2}`] });
     expect(shownText(text)).not.toContain('leak');
@@ -113,6 +116,46 @@ describe('what the text of an inventory shows (AFS-488)', () => {
     const { model } = await modelOfText(text);
     expect(JSON.stringify(model)).not.toContain('leak');
     expect(model.hosts[0]?.vars?.find((v) => v.key === 'vlan')?.value).toBe(10);
+  });
+
+  it('hides them in commands, headers, prose comments and pairs of a name and a value', async () => {
+    const secret = [
+      '# root password is: leak-prose',
+      '# the enable secret of the core switches: leak-prose-2',
+      'header: "Authorization: Bearer leak-bearer"',
+      'call: curl -s -u admin:leak-curl https://api.example.com/x',
+      'call_2: "curl --user=admin:leak-curl-2 https://api.example.com/x"',
+      'dump: mysqldump -u root -pleak-mysql netbox',
+      'extra: [{name: password, value: leak-pair}, {key: snmp_community, value: leak-key}]',
+      'extra_text: \'{"name": "api_token", "value": "leak-json"}\'',
+    ];
+    const plain = [
+      '# password policy, see the wiki',
+      '# is: fine',
+      'aaa: authorization exec default',
+      'get: curl -u https://api.example.com/x',
+      'pairs: [{name: ntp, value: 192.0.2.1}]',
+      'afs_credential: fw-login',
+    ];
+    const text = hosts({ 'fw-01': [...secret, ...plain] });
+    for (const shown of [shownText(text), maskText(text).join('\n')]) {
+      expect(shown).not.toContain('leak');
+      for (const line of plain) expect(shown).toContain(line);
+    }
+    expect(JSON.stringify((await modelOfText(text)).model)).not.toContain('leak');
+    expect(deepMasked([{ name: 'password', value: 'leak' }])).toEqual({
+      value: [{ name: 'password', value: NAME }],
+      changed: true,
+    });
+    expect(shownText('#!/bin/sh\ncurl -u dana:leak https://api.example.com\n')).not.toContain(
+      'leak',
+    );
+    // Under another name it is not the hidden one: it would be shown.
+    const pair = hosts({ 'fw-01': ['a: {name: password, value: leak}'] });
+    expect(restoreMasked(shownText(pair).replace('all:', '# x\nall:'), pair)).toContain('leak');
+    expect(() => restoreMasked(shownText(pair).replace('password', 'motd'), pair)).toThrow(
+      /hidden/,
+    );
   });
 
   it('shows nothing of a text that does not read', () => {

@@ -81,7 +81,7 @@ To vault a value instead:
 3. Give the operation a `vault` [credential](credentials.md) with the same vault id and
    password, so runs can decrypt it.
 
-Masking goes by name, so a secret under another name (`snmp_community`) shows. Vault such values.
+Masking goes by name, so a secret under another name (`note`) shows. Vault such values.
 
 ## Changing it
 
@@ -180,10 +180,12 @@ An inventory's page has three tabs:
   text (masked), **Restore** saves it again as the newest version.
 
 What counts as a secret: a name with `password`, `passwd`, `pass`, `secret`, `token`, `key`, `psk`,
-`pwd`, `passphrase` or `community` (not `bgp_community`), so all of Ansible's own, such as
-`ansible_ssh_pass` and `ansible_become_pass`; everything under such a name; vaulted values; private
-keys; a password in a URL or in an option such as `sshpass -p`; and a value used under such a name
-through an anchor. A text that does not read as YAML shows nothing. An inventory script shows only
+`pwd`, `passphrase` or `community` (not `bgp_community`), or one that ends with `cred` or
+`credentials`, so all of Ansible's own, such as `ansible_ssh_pass` and `ansible_become_pass`;
+everything under such a name, and the value of a pair such as `{name: password, value: …}`; vaulted
+values; private keys; a password in a URL, in an option such as `sshpass -p` or `curl -u user:…`, or
+in an `Authorization: Bearer …` text; a comment such as `# root password is: …`; and a value used
+under such a name through an anchor. A text that does not read as YAML shows nothing. An inventory script shows only
 to those who may change the inventory, with the lines that look like a secret hidden. The
 **Inventory** tab of a project, its previews and the MCP tool hide the same.
 

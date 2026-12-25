@@ -24,7 +24,14 @@ import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
 import { rootInventories } from './found';
 import { type HiddenAt, hiddenByAnchor, maskText } from './mask';
-import { NAME_MASK, secretInText, secretLooking, VALUE_MASK, VAULT_MASK } from './secretNames';
+import {
+  NAME_MASK,
+  namedSecret,
+  secretInText,
+  secretLooking,
+  VALUE_MASK,
+  VAULT_MASK,
+} from './secretNames';
 
 export { maskText } from './mask';
 
@@ -255,10 +262,11 @@ export function deepMasked(value: unknown): { value: unknown; changed: boolean }
       return mask ?? v;
     }
     if (Array.isArray(v)) return v.map(walk);
-    if (v && typeof v === 'object')
+    if (v && typeof v === 'object') {
+      const named = namedSecret(v);
       return Object.fromEntries(
         Object.entries(v).map(([k, inner]) => {
-          if (!secretLooking(k)) return [k, walk(inner)];
+          if (!secretLooking(k) && !(named && k === 'value')) return [k, walk(inner)];
           changed = true;
           return [
             k,
@@ -266,6 +274,7 @@ export function deepMasked(value: unknown): { value: unknown; changed: boolean }
           ];
         }),
       );
+    }
     return v;
   };
   const out = walk(value);
