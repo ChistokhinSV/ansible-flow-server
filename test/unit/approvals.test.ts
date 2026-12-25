@@ -9,6 +9,7 @@ import type { RunView } from '@ansible-flow/core/protocol';
 import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
 import type { FastifyInstance } from 'fastify';
+import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createGrant } from '../../src/server/access/grants';
 import { buildApp } from '../../src/server/app';
@@ -19,6 +20,7 @@ import {
   PATH_STEPS,
   type RunSide,
   rejectedPath,
+  resumeDecided,
   timeOutDue,
 } from '../../src/server/approvals/gates';
 import { comparedLines } from '../../src/server/approvals/types';
@@ -570,7 +572,7 @@ describe('a run of a flow with an approval', () => {
       .set({ deadline: new Date(Date.now() - 1000).toISOString() })
       .where('run_id', '=', run.id)
       .execute();
-    expect(await timeOutDue(database.db, (id) => queue.resume(id))).toEqual([run.id]);
+    expect(await timeOutDue(database.db, queue)).toEqual([run.id]);
     await stateIs(run.id, 'succeeded');
     await second.stop();
     expect(ran.map((r) => segmentOf(r.playbook))).toEqual(['start', 'gate-rejected']);
@@ -579,6 +581,68 @@ describe('a run of a flow with an approval', () => {
       status: 'timed out',
       by: 'the server',
     });
+  });
+
+  it('AFS-470: a decision after the deadline is not taken: the gate times out', async () => {
+    ran.length = 0;
+    const ex = executor(join(root, 'data-late'));
+    const run = await launch();
+    await ex.start();
+    await stateIs(run.id, 'waiting');
+    // Its time ran out a moment ago; the server's look every 15 s has not come yet.
+    await database.db
+      .updateTable('run_gate')
+      .set({ deadline: new Date(Date.now() - 1000).toISOString() })
+      .where('run_id', '=', run.id)
+      .execute();
+    const [gate] = (await call('omar', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
+    expect(gate).toMatchObject({ mayDecide: false, why: expect.stringContaining('ran out') });
+    const late = await call('omar', 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, {
+      decision: 'approved',
+    });
+    expect(late.statusCode, late.body).toBe(409);
+    expect(late.json()).toMatchObject({
+      error: 'decided',
+      message: expect.stringMatching(/^Your decision was not taken: .* ran out at /),
+    });
+    await stateIs(run.id, 'succeeded');
+    await ex.stop();
+    expect((await gatesOf(database.db, run.id))[0]).toMatchObject({
+      status: 'timed out',
+      decidedBy: 'the server',
+    });
+    expect(ran.map((r) => segmentOf(r.playbook))).toEqual(['start', 'gate-rejected']);
+  });
+
+  it('AFS-470: a decision and the run going on are one write; a run left behind goes on', async () => {
+    ran.length = 0;
+    const ex = executor(join(root, 'data-crash'));
+    const run = await launch();
+    await ex.start();
+    await stateIs(run.id, 'waiting');
+    await ex.stop();
+    const decide = () =>
+      call('omar', 'POST', `/api/v2/runs/${run.id}/approvals/${GATE}`, { decision: 'approved' });
+    // The server dies as the run goes back to the queue.
+    await sql`create trigger dies before update of state on run when new.state = 'queued'
+      begin select raise(abort, 'the server died'); end`.execute(database.db);
+    const cut = await decide();
+    await sql`drop trigger dies`.execute(database.db);
+    expect(cut.statusCode).toBe(500);
+    expect((await gatesOf(database.db, run.id))[0]?.status).toBe('waiting');
+    // One that a server left between the two writes, when they were two.
+    await database.db
+      .updateTable('run_gate')
+      .set({ status: 'approved', decided_by: 'omar', decided_at: new Date().toISOString() })
+      .where('run_id', '=', run.id)
+      .execute();
+    expect(await resumeDecided(database.db, queue)).toEqual([run.id]);
+    expect(await resumeDecided(database.db, queue)).toEqual([]);
+    const next = executor(join(root, 'data-crash'));
+    await next.start();
+    await stateIs(run.id, 'succeeded');
+    await next.stop();
+    expect(ran.map((r) => segmentOf(r.playbook))).toEqual(['start', 'gate-approved']);
   });
 
   it('a run stopped while it waits asks nobody any more', async () => {

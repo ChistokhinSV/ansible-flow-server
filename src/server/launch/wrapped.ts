@@ -915,12 +915,15 @@ export function generatedPlayNames(files: readonly { text: string }[]): Set<stri
 /**
  * The devices a task of a wrapped playbook's own plays ran for (ok or failed, never skipped or
  * Gathering Facts), read from the run's events (JSON lines). `added`: hosts a task added at run time.
+ * `skipped`: AFS-509: devices a task was there for and skipped with a word of its own, as Ansible
+ * skips a command, a shell or a script in a check. A task its `when` left out says nothing.
  */
 export function servedDevices(
   events: readonly string[],
   generated: ReadonlySet<string>,
-): { served: Set<string>; added: string[] } {
+): { served: Set<string>; added: string[]; skipped: Set<string> } {
   const served = new Set<string>();
+  const skipped = new Set<string>();
   const added: string[] = [];
   for (const text of events) {
     let own = false;
@@ -937,16 +940,23 @@ export function servedDevices(
       const host = e.added as { host?: unknown } | undefined;
       if (own && host && typeof host.host === 'string') added.push(host.host);
       if (!own || typeof e.host !== 'string') continue;
-      if (e.task === 'Gathering Facts' || e.status === 'skipped' || e.status === 'unreachable')
+      if (e.task === 'Gathering Facts' || e.status === 'unreachable') continue;
+      if (e.status === 'skipped') {
+        // `no_log` hides the word: it may be a check's skip, so the task is not said to be missing.
+        if ((e.out as { msg?: unknown } | undefined)?.msg || e.censored) skipped.add(e.host);
         continue;
+      }
       served.add(e.host);
     }
   }
-  return { served, added };
+  return { served, added, skipped };
 }
 
 /** The words for a device a wrapped playbook did no work for. */
 export const NOTHING_RAN = 'Nothing ran for this device';
+
+/** AFS-509: the words for a device whose tasks a check run all skipped: neither good nor bad. */
+export const NOT_CHECKED = 'not checked: its playbook tasks are skipped in a check run';
 
 /**
  * A run's summary with the devices nothing ran for failed at the playbook step: off every port

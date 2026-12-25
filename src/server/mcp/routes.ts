@@ -855,6 +855,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                   ...(l.effect ? { effect: l.effect } : {}),
                   ...(l.notApproved ? { notApproved: l.notApproved } : {}),
                   ...(l.rolledBack ? { rolledBack: true } : {}),
+                  ...(l.notChecked ? { notChecked: true } : {}),
                   // AFS-438: the reason line (masked, never stderr); the raw first error as 1.x.
                   ...(l.reason ? { reason: l.reason.text } : l.error ? { error: l.error } : {}),
                 })),
@@ -1254,7 +1255,7 @@ function contactWords(run: {
       contact: {
         state: 'lost',
         why: run.lost.reason,
-        said: `Lost with ${worker} (${run.lost.reason === 'given-up' ? 'given up on' : run.lost.reason === 'revoked' ? 'the worker was revoked' : 'no report by the contact limit'}): hosts part-way may be half changed; run_relaunch with hosts "not-finished" runs those that did not finish.`,
+        said: `Lost with ${worker} (${run.lost.reason === 'given-up' ? 'given up on' : run.lost.reason === 'revoked' ? 'the worker was revoked' : run.lost.reason === 'stopped' ? 'the server stopped while it was going' : 'no report by the contact limit'}): hosts part-way may be half changed; run_relaunch with hosts "not-finished" runs those that did not finish.`,
         ...(partWay.length ? { partWay } : {}),
         ...(run.lost.paused
           ? { paused: `${run.lost.paused.after ? 'after' : 'before'} ${run.lost.paused.step}` }

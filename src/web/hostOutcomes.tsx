@@ -39,6 +39,8 @@ export interface HostOutcomeLine {
   effect?: 'verified' | 'none expected' | 'unknown';
   /** AFS-305: its approval let it go no further (rejected, or nobody decided in time). */
   notApproved?: 'rejected' | 'timed out';
+  /** AFS-509: a check run skipped every task its playbook has for it: nothing was learned. */
+  notChecked?: true;
   /** AFS-438: one masked line: what the task reported, or the generic line to the output. */
   reason?: { kind: 'reported' | 'generic'; text: string };
 }
@@ -100,6 +102,8 @@ export function outcomeText(line: HostOutcomeLine): string {
     const what = line.notApproved === 'rejected' ? 'not approved' : 'not decided in time';
     return line.step ? `${what} at ${line.step.title}` : what;
   }
+  if (line.notChecked && line.outcome === 'went well')
+    return 'not checked: its playbook tasks are skipped in a check run';
   // AFS-362: the designer's words, as the run's header says them: "stopped before Hold the host",
   // not "stopped at" it.
   return reportedWords(outcomeWords(withId(line)));
@@ -124,7 +128,15 @@ const EFFECT_TITLE: Record<NonNullable<HostOutcomeLine['effect']>, string> = {
 
 const BAD = new Set(['failed', 'unreachable', 'stopped']);
 /** AFS-407: the order of the counts that are not an end, after the ends (the designer's). */
-const FIXED = ['rolled back', 'failed', 'unreachable', 'stopped', 'not reached', 'unknown'];
+const FIXED = [
+  'rolled back',
+  'failed',
+  'unreachable',
+  'stopped',
+  'not reached',
+  'unknown',
+  'not checked',
+];
 
 /** AFS-407: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped"; undefined for no counts. */
 export function countsText(counts: readonly OutcomeCount[] | undefined): string | undefined {
@@ -142,6 +154,7 @@ export function countOf(line: HostOutcomeLine): { key: string; label: string } {
   )
     return { key: line.outcome, label: line.outcome };
   if (line.rolledBack) return { key: 'rolled back', label: 'rolled back' };
+  if (line.notChecked && line.ok) return { key: 'not checked', label: 'not checked' };
   if (line.end) return { key: `end:${line.end.key}`, label: line.end.label };
   if (line.outcome === 'failed') return { key: 'failed', label: 'failed' };
   return { key: 'unknown', label: 'unknown' };
@@ -316,16 +329,32 @@ export function AfterCheck({
   schedule,
   action,
   isAction,
+  notChecked = 0,
 }: {
   onReal?: () => void;
   schedule?: string;
   action?: string;
   /** AFS-309: the configuration is an action already: `action` opens it, not makes one. */
   isAction?: boolean;
+  /** AFS-509: how many hosts the check learned nothing about. */
+  notChecked?: number;
 }) {
   return (
     <section className="oc-after" aria-labelledby="oc-after" data-after-check>
-      <h2 id="oc-after">After a check run that went well</h2>
+      <h2 id="oc-after">
+        {notChecked
+          ? 'After a check run that did not check everything'
+          : 'After a check run that went well'}
+      </h2>
+      {notChecked > 0 && (
+        <p className="small" data-not-checked>
+          <strong>
+            It says nothing about {notChecked === 1 ? '1 host' : `${notChecked} hosts`}.
+          </strong>{' '}
+          Ansible skips commands, shells and scripts in a check, and the playbook has no other task
+          for {notChecked === 1 ? 'it' : 'them'}. A real run is the first time they run there.
+        </p>
+      )}
       <p className="small">
         Check mode reports what would change. Tasks marked <code>check_mode: false</code> ran for
         real, and steps that depend on a real change were not tested.

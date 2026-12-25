@@ -107,6 +107,10 @@ operation, and after the branch moved, works this out again:
 - **A device counts as done only when a task of the playbook's own plays ran for it.** A picked
   device that received none reads **Nothing ran for this device**, is shown failed at the playbook
   step, and the run does not end well.
+- **A check run skips commands, shells and scripts**: that is how Ansible checks. When a playbook has
+  nothing else for a device, the check does not fail, and it says nothing about the device either: it
+  reads **not checked**, and is counted so, not at the flow's good end. The real run is the first
+  time those tasks run there. A device with no task at all still reads **Nothing ran for this device**.
 - With a dynamic inventory (its hosts known only when it runs), pick the devices by name, not by
   group or pattern.
 

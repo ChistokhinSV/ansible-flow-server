@@ -582,9 +582,14 @@ export async function lastGate(
   return { ...withNames(gateOf(row), names), carried: JSON.parse(row.carried_json) };
 }
 
+/** Whether a gate's time to decide has run out: nobody decides it any more (AFS-470). */
+export const pastDeadline = (gate: Pick<Gate, 'deadline'>, now = new Date()): boolean =>
+  !!gate.deadline && Date.parse(gate.deadline) <= now.getTime();
+
 /**
  * Decides a waiting gate. False when it is not waiting any more (decided by someone else, timed
- * out, its run stopped): the first decision counts.
+ * out, its run stopped): the first decision counts. AFS-470: past its deadline a gate only times
+ * out, also in the seconds before the server gets to it.
  */
 export async function decideGate(
   db: Db,
@@ -601,8 +606,12 @@ export async function decideGate(
   },
   now = new Date(),
 ): Promise<boolean> {
-  const done = await db
-    .updateTable('run_gate')
+  let query = db.updateTable('run_gate');
+  if (decision.status !== 'timed out')
+    query = query.where((eb) =>
+      eb.or([eb('deadline', 'is', null), eb('deadline', '>', now.toISOString())]),
+    );
+  const done = await query
     .set({
       status: decision.status,
       decided_by: decision.by,
@@ -882,27 +891,74 @@ export async function closeGates(db: Db, run: string, by?: string): Promise<stri
   return open.map((g) => g.id);
 }
 
+/** What decides a gate and lets its run go on in one write (`RunQueue.resumeWhen`). */
+export interface GateQueue {
+  resumeWhen(run: string, decide: (trx: Db) => Promise<boolean>, now?: Date): Promise<boolean>;
+}
+
+/** A gate whose time ran out times out and its run goes on; false when it was decided already. */
+export const timeOutGate = (queue: GateQueue, gate: Gate, now = new Date()): Promise<boolean> =>
+  queue.resumeWhen(
+    gate.run,
+    (trx) =>
+      decideGate(
+        trx,
+        gate.id,
+        { status: 'timed out', by: 'the server', comment: 'Nobody decided in time' },
+        now,
+      ),
+    now,
+  );
+
 /**
  * Gates whose time ran out time out: the server decides them so, and their runs go on, the
  * waiting hosts through the approval's timeout port. Resolves with the runs that went on.
  */
 export async function timeOutDue(
   db: Db,
-  resume: (run: string) => Promise<boolean>,
+  queue: GateQueue,
   now = new Date(),
   /** AFS-29: told of each gate that timed out. */
   timedOut?: (run: string, gate: string) => void,
 ): Promise<string[]> {
   const went: string[] = [];
   for (const gate of await dueGates(db, now)) {
-    const decided = await decideGate(
-      db,
-      gate.id,
-      { status: 'timed out', by: 'the server', comment: 'Nobody decided in time' },
-      now,
-    );
-    if (decided) timedOut?.(gate.run, gate.id);
-    if (decided && (await resume(gate.run))) went.push(gate.run);
+    if (!(await timeOutGate(queue, gate, now))) continue;
+    went.push(gate.run);
+    timedOut?.(gate.run, gate.id);
+  }
+  return went;
+}
+
+/**
+ * AFS-470: runs that wait although their newest approval is decided go on. A server that
+ * died between the two writes (they were two once) left such runs, and nothing would have woken
+ * them.
+ */
+export async function resumeDecided(db: Db, queue: GateQueue, now = new Date()): Promise<string[]> {
+  const waiting = await db
+    .selectFrom('run')
+    .select('id')
+    .where('state', '=', 'waiting')
+    .where((eb) =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('run_gate')
+            .select('run_gate.id')
+            .whereRef('run_gate.run_id', '=', 'run.id')
+            .where('run_gate.status', '=', 'waiting'),
+        ),
+      ),
+    )
+    .execute();
+  const went: string[] = [];
+  for (const { id } of waiting) {
+    const decided = async (trx: Db) => {
+      const gate = await lastGate(trx, id);
+      return !!gate && gate.status !== 'waiting' && gate.status !== 'cancelled';
+    };
+    if (await queue.resumeWhen(id, decided, now)) went.push(id);
   }
   return went;
 }

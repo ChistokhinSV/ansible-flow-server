@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { engineFor } from '@ansible-flow/core/engine/engines';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { durationSeconds } from '@ansible-flow/core/flow/duration';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { validateFlow } from '@ansible-flow/core/flow/validate';
 import type { RoleInfo, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
@@ -89,6 +90,7 @@ import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
 import { addsController, runLimit, withLimit } from './limit';
 import { GUARD_REFUSED, guardHosts, withGuard, writeGuard } from './limitGuard';
 import { failStranded, strandedHosts } from './outcomes';
+import { withPlaybookChanges } from './playbookChanges';
 import {
   type InventoryAnswer,
   InventoryProbes,
@@ -1335,6 +1337,12 @@ export class Executor implements Stepper {
     let steps: Parameters<typeof titleOf>[0] = [];
     /** AFS-422: the run's events, read when it ends, to say which devices a wrapped playbook served. */
     let eventsAtEnd: (() => Promise<string[]>) | undefined;
+    let flow: FlowDocument | undefined;
+    /** AFS-507: the view with what a wrapped playbook changed, which its summary has at no step. */
+    const withChanges = async (view: RunView): Promise<RunView> =>
+      view.summary && flow && eventsAtEnd && playbookSteps(flow).length
+        ? { ...view, summary: withPlaybookChanges(view.summary, flow, await eventsAtEnd()) }
+        : view;
     const line = (text: string) => {
       const said = hide(stripAnsi(text), hidden).trim();
       const target = skippedTarget(said);
@@ -1383,6 +1391,7 @@ export class Executor implements Stepper {
           : outcome === 'failed' && (cutOff || why)
             ? runningAtEnd()
             : undefined;
+      if (view) view = await withChanges(view);
       const kept =
         view && (at || skipped.size || cutOff || why)
           ? {
@@ -1469,6 +1478,7 @@ export class Executor implements Stepper {
       const doc = parseFlow(text).doc;
       if (!doc) return await finish('failed', `${r.flow.file} is not a flow at this commit`);
       steps = doc.nodes;
+      flow = doc;
       // AFS-424: its workspace inventory's version is let go once enough newer ones are saved.
       if (r.workspaceInventory && job.inventoryText === undefined)
         return await finish('failed', job.inventoryProblem ?? inventoryGone(r.workspaceInventory));
@@ -1887,10 +1897,11 @@ export class Executor implements Stepper {
           eventsAtEnd
         ) {
           const summary = view.summary;
-          const { served, added } = servedDevices(
-            await eventsAtEnd(),
-            generatedPlayNames(code.files),
-          );
+          const {
+            served,
+            added,
+            skipped: left,
+          } = servedDevices(await eventsAtEnd(), generatedPlayNames(code.files));
           if (added.length)
             return await finish(
               'failed',
@@ -1902,7 +1913,17 @@ export class Executor implements Stepper {
             ...summary.failures.map((f) => f.host),
             ...summary.unreachable,
           ]);
-          const nothing = devices.filter((h) => !served.has(h) && !failedAlready.has(h));
+          const idle = devices.filter((h) => !served.has(h) && !failedAlready.has(h));
+          // AFS-509: Ansible skips a command, shell or script task in a check. There is a task for
+          // the device, so the check did not fail; it learned nothing of it, and says so.
+          const notChecked = idle.filter((h) => r.mode === 'check' && left.has(h));
+          if (notChecked.length) {
+            view = { ...view, notChecked } as RunView;
+            line(
+              `Nothing was learned about ${notChecked.join(', ')}: a check run skips every task the playbook has for ${notChecked.length === 1 ? 'it' : 'them'}`,
+            );
+          }
+          const nothing = idle.filter((h) => !notChecked.includes(h));
           if (nothing.length) {
             // Each at the playbook step it reached, else the first one.
             const stepOf = (h: string) =>
@@ -2114,7 +2135,7 @@ export class Executor implements Stepper {
               after: approvedPath(doc, current.gate),
               ...rejectedWay(doc, current.gate),
             },
-            whole,
+            await withChanges(whole),
             stepRec && control ? control : undefined,
             () => line(`Waiting for approval: ${title}${deadline ? ` (until ${deadline})` : ''}`),
           );

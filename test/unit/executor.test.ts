@@ -67,6 +67,11 @@ const HELLO = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8
   '    devices:',
   '    api_token:\n      type: string\n    devices:',
 );
+/** AFS-507: the same flow, its last step an imported playbook. */
+const WRAP = HELLO.replace('key: hello\n', 'key: wrap\n').replace(
+  /kind: module\n {4}ref: ansible\.builtin\.debug\n {4}params:\n {6}msg: Hello.*/,
+  'kind: playbook\n    ref: playbooks/site.yml',
+);
 const root = mkdtempSync(join(tmpdir(), 'afs-exec-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -87,6 +92,7 @@ let source: TestRepo;
 let project: Project;
 let first: string;
 let config: string;
+let wrapped: string;
 let creds: string[];
 let lines: string[];
 let dataDir: string;
@@ -101,7 +107,14 @@ beforeAll(async () => {
   git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
   sync = new ProjectSync(db, git, log);
   queue = new RunQueue(db, 'sqlite', key, { maxRuns: 4, perProject: 4 });
-  source = testRepo({ 'flows/hello.flow.yaml': HELLO, 'README.md': 'x\n' });
+  source = testRepo({
+    'flows/hello.flow.yaml': HELLO,
+    'flows/wrap.flow.yaml': WRAP,
+    'inventory/hosts.yaml': 'all:\n  hosts:\n    fw-edge-01: {}\n    sw-edge-01: {}\n',
+    'playbooks/site.yml':
+      '- hosts: all\n  tasks:\n    - ansible.builtin.copy: { dest: /etc/motd, content: x }\n',
+    'README.md': 'x\n',
+  });
   const workspace = (await createWorkspace(db, { key: 'net', name: 'Network' })).id;
   const made = await createProject(
     db,
@@ -141,6 +154,14 @@ beforeAll(async () => {
       credentials: creds,
     })
   ).id;
+  wrapped = (
+    await new LaunchConfigs(db, git).create(project.id, {
+      name: 'Wrapped',
+      flowFile: 'flows/wrap.flow.yaml',
+      inventory: 'inventory/hosts.yaml',
+      inputs: { devices: ['fw-edge-01'] },
+    })
+  ).id;
 });
 afterAll(async () => {
   await sync.stop();
@@ -152,8 +173,8 @@ beforeEach(() => {
 });
 
 /** Launches the configuration as a person would. */
-async function launch(request: Parameters<typeof prepareLaunch>[2] = {}) {
-  const c = (await new LaunchConfigs(database.db, git).get(config)) as NonNullable<
+async function launch(request: Parameters<typeof prepareLaunch>[2] = {}, of = config) {
+  const c = (await new LaunchConfigs(database.db, git).get(of)) as NonNullable<
     Awaited<ReturnType<LaunchConfigs['get']>>
   >;
   const prepared = await prepareLaunch({ db: database.db, git, sync }, c, {
@@ -664,6 +685,81 @@ describe('a run', () => {
       error: '1 of 1 host failed at Read a few facts',
       hosts: { total: 1, failed: 1 },
     });
+  });
+
+  it('AFS-507: a host that a wrapped playbook changed is recorded as changed', async () => {
+    const doc = parseYaml(WRAP) as FlowDocument;
+    const step = doc.nodes.find((n) => n.impl?.kind === 'playbook')?.id as string;
+    // As Ansible tells it: the playbook's own play names no step, only those it belongs to.
+    const events = `${[
+      { event: 'start', tells: true },
+      { event: 'play', name: 'Set the banner', node: null, steps: [step] },
+      { event: 'result', status: 'ok', host: 'fw-edge-01', task: 'Banner', changed: true },
+      { event: 'result', status: 'ok', host: 'sw-edge-01', task: 'Banner', changed: false },
+      { event: 'stats' },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join('\n')}\n`;
+    const { ex } = executor(async (request) => {
+      const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'events.jsonl'), events);
+      return { rc: 0, summary: summarizeRun(events, {}) };
+    });
+    const run = await launch({}, wrapped);
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    const view = (await queue.view(run.id)) as RunView;
+    expect(view.summary?.changed).toEqual({ [step]: ['fw-edge-01'] });
+  });
+
+  it.each([
+    // As Ansible answers a command in a check.
+    ['a check that skips its commands', 'check', 'Command would have run if not in check mode'],
+    ['a check whose tasks a when left out', 'check', undefined],
+    ['a real run that skips every task', 'real', 'All items skipped'],
+  ] as const)('AFS-509: %s', async (_what, mode, msg) => {
+    const doc = parseYaml(WRAP) as FlowDocument;
+    const step = doc.nodes.find((n) => n.impl?.kind === 'playbook')?.id as string;
+    const events = `${[
+      { event: 'start', tells: true },
+      { event: 'play', name: 'Show the kernel', node: null, steps: [step] },
+      { event: 'result', status: 'ok', host: 'fw-edge-01', task: 'Gathering Facts' },
+      {
+        event: 'result',
+        status: 'skipped',
+        host: 'fw-edge-01',
+        task: 'uname',
+        ...(msg ? { out: { msg } } : {}),
+      },
+      { event: 'stats' },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join('\n')}\n`;
+    const { ex } = executor(async (request) => {
+      const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'events.jsonl'), events);
+      return { rc: 0, summary: summarizeRun(events, {}) };
+    });
+    const run = await launch({ mode }, wrapped);
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    const record = await queue.get(run.id);
+    const view = (await queue.view(run.id)) as RunView & { notChecked?: string[] };
+    if (mode === 'check' && msg) {
+      expect(record).toMatchObject({ state: 'succeeded' });
+      expect(view.notChecked).toEqual(['fw-edge-01']);
+    } else {
+      // No task was for the device: still not a success.
+      expect(record).toMatchObject({
+        state: 'failed',
+        error: expect.stringContaining('Nothing ran for this device: fw-edge-01'),
+      });
+      expect(view.notChecked).toBeUndefined();
+    }
   });
 
   it('fails when Ansible ended with 0 before hosts that failed reached an end (AFS-301)', async () => {

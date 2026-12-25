@@ -128,6 +128,8 @@ const HOST_OUTCOME = obj(
     effect: of('verified', 'none expected', 'unknown'),
     // AFS-438: one masked line: what the task reported, or the generic line to the output.
     reason: obj({ kind: of('reported', 'generic'), text: str }),
+    // AFS-509: a check run skipped every task its playbook has for it.
+    notChecked: { const: true },
   },
   'How one host of the run went: `outcome` is a stable code (what its steps reported to Ansible); `effect` is what is known of the device (verified, none expected, unknown); `rolledBack`, `recovery` and `notApproved` are separate facts; `reason` is one masked line (never stderr)',
 );
@@ -788,7 +790,7 @@ export const SCHEMAS = {
       },
       lost: {
         ...obj(
-          { reason: of('limit', 'given-up', 'revoked'), at: time },
+          { reason: of('limit', 'given-up', 'revoked', 'stopped'), at: time },
           {
             by: str,
             lastContact: time,
@@ -798,7 +800,7 @@ export const SCHEMAS = {
           },
         ),
         description:
-          'Lost with its worker: why, when, who gave up on it; paused: a step-by-step or debug run waited at that step then',
+          'Lost with its worker: why (stopped: the server itself stopped while it ran the run), when, who gave up on it; paused: a step-by-step or debug run waited at that step then',
       },
       lostReport: {
         ...obj({ hosts: listOf(HOST_PLACE) }, { step: str }),
@@ -944,7 +946,7 @@ export const SCHEMAS = {
                 error: str,
                 hosts: obj({ total: int, failed: int }),
                 lost: bool,
-                why: of('limit', 'given-up', 'revoked'),
+                why: of('limit', 'given-up', 'revoked', 'stopped'),
                 worker: str,
                 partWay: strings,
                 later: bool,

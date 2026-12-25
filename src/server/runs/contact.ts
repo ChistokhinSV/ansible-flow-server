@@ -7,15 +7,15 @@
 // Pure: the words and the reading of a run's view, no database and no files. The pages import the
 // types, so this file imports nothing of the server.
 
-/** Why a run was lost. */
-export type LostReason = 'limit' | 'given-up' | 'revoked';
+/** Why a run was lost. `stopped`: the server itself stopped while its built-in worker ran it. */
+export type LostReason = 'limit' | 'given-up' | 'revoked' | 'stopped';
 
 /**
  * Where a host was when contact was lost (or, in a late report, where it ended):
  *   in           in the step the run was in, not through it: it may be part-way
  *   not-reached  the run had not reached it (or nothing of it was said)
  *   changed      a task of its last step changed it, and it went on
- *   ran          it went through its last step, nothing changed there
+ *   ran          it went through its last step, which reported no change
  *   failed       it failed at a step and went no further
  */
 export type HostPlaceKind = 'in' | 'not-reached' | 'changed' | 'ran' | 'failed';
@@ -99,18 +99,98 @@ export interface SummaryOfPlaces {
   outcome?: Record<string, string>;
 }
 
-/** A step's title by its node id, from the designer's events: each play is "[key] Title". */
-export function titlesOf(events: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const line of events.split('\n')) {
-    if (!line.includes('"play"')) continue;
+interface EventOfRun {
+  event?: string;
+  node?: string | null;
+  /** The steps a play is of that names none itself: a playbook a step runs (AFD-484). */
+  steps?: string[];
+  name?: string;
+  host?: string;
+}
+
+function* eventsIn(text: string): Generator<EventOfRun> {
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
     try {
-      const e = JSON.parse(line) as { event?: string; node?: string; name?: string };
-      if (e.event === 'play' && e.node && e.name && !out.has(e.node))
-        out.set(e.node, e.name.replace(/^\[[^\]]*\]\s*/, ''));
+      const e = JSON.parse(line) as EventOfRun;
+      if (e && typeof e === 'object') yield e;
     } catch {}
   }
+}
+
+const stepOf = (e: EventOfRun) => e.node ?? e.steps?.at(-1);
+const ROUTE = /^\[[^\]]*\]\s*(.*): route$/;
+
+/**
+ * A step's title by its node id, from the designer's events: each play is "[key] Title". The plays
+ * of a playbook a step runs carry its author's names; the step's own title comes with the route
+ * play after them ("[key] Title: route").
+ */
+export function titlesOf(events: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const authors = new Set<string>();
+  for (const e of eventsIn(events)) {
+    const step = e.event === 'play' ? stepOf(e) : undefined;
+    if (!step || !e.name) continue;
+    const route = e.node ? undefined : ROUTE.exec(e.name)?.[1];
+    if (out.has(step) && !(route && authors.has(step))) continue;
+    out.set(step, route ?? e.name.replace(/^\[[^\]]*\]\s*/, ''));
+    if (e.node || route) authors.delete(step);
+    else authors.add(step);
+  }
   return out;
+}
+
+const part = (p: HostPlace) => (p.place === 'in' ? 0 : p.place === 'not-reached' ? 1 : 2);
+const sorted = (hosts: HostPlace[]): HostPlace[] =>
+  hosts
+    .map((p, i) => [p, i] as const)
+    .sort(([a, i], [b, j]) => part(a) - part(b) || i - j)
+    .map(([p]) => p);
+
+/**
+ * AFS-469: a report of the last view kept, set right by the run's events, which reach further: the
+ * view is kept every few seconds and not at all by a worker that died at once. A host the events
+ * have in a step the view did not come to is in it, and one the view does not name was reached.
+ * The events do not say that a host left a step, so the safe word is used: it may be part-way.
+ */
+export function reachedBy(
+  report: LostReport,
+  events: string,
+  titles: ReadonlyMap<string, string>,
+  /** Hosts that are not devices (the controller): not added when the view does not name them. */
+  except: ReadonlySet<string> = new Set(),
+): LostReport {
+  let step: string | undefined;
+  let going = false;
+  const last = new Map<string, string>();
+  for (const e of eventsIn(events)) {
+    if (e.event === 'play') {
+      step = stepOf(e);
+      going = !!step;
+    } else if (e.event === 'stats') going = false;
+    else if ((e.event === 'host' || e.event === 'result') && e.host && step) last.set(e.host, step);
+  }
+  const at = going && step ? titles.get(step) : undefined;
+  const behind = at !== undefined && report.step !== at;
+  const placed = (host: string, was?: HostPlace): HostPlace | undefined => {
+    const id = last.get(host);
+    if (!id) return was;
+    const inIt: HostPlace = { host, place: 'in', step: titles.get(id) ?? id, finished: false };
+    if (!was || was.place === 'not-reached') return inIt;
+    if (was.place === 'failed') return was;
+    return behind && id === step ? inIt : was;
+  };
+  const named = new Set(report.hosts.map((h) => h.host));
+  return {
+    ...(at !== undefined ? { step: at } : report.step ? { step: report.step } : {}),
+    hosts: sorted([
+      ...report.hosts.map((h) => placed(h.host, h) as HostPlace),
+      ...[...last.keys()]
+        .filter((h) => !named.has(h) && !except.has(h))
+        .map((h) => placed(h) as HostPlace),
+    ]),
+  };
 }
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
@@ -190,14 +270,7 @@ export function hostPlaces(
   }
   for (const host of named)
     if (host && !hosts.includes(host)) out.push({ host, place: 'not-reached', finished: false });
-  const rank = (p: HostPlace) => (p.place === 'in' ? 0 : p.place === 'not-reached' ? 1 : 2);
-  return {
-    ...(running ? { step: titles.get(running) } : {}),
-    hosts: out
-      .map((p, i) => [p, i] as const)
-      .sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j)
-      .map(([p]) => p),
-  };
+  return { ...(running ? { step: titles.get(running) } : {}), hosts: sorted(out) };
 }
 
 /** One host's place in words: "changed at Apply config", "in Apply config when contact was lost". */
@@ -210,7 +283,7 @@ export function placeWords(p: HostPlace, late = false): string {
     case 'changed':
       return p.step ? `changed at ${p.step}` : 'changed';
     case 'ran':
-      return p.step ? `through ${p.step}, nothing changed` : 'ran, nothing changed';
+      return p.step ? `through ${p.step}, no change reported` : 'ran, no change reported';
     default:
       return p.step ? `failed at ${p.step}` : 'failed';
   }
@@ -278,6 +351,7 @@ export function lostWords(
   if (lost.reason === 'given-up') return `${lost.byName ?? lost.by ?? 'someone'} gave up on it`;
   if (lost.reason === 'revoked')
     return `its worker${lost.worker ? ` ${lost.worker}` : ''} was revoked`;
+  if (lost.reason === 'stopped') return 'the server stopped while it was going';
   return 'nothing came by the contact limit';
 }
 
