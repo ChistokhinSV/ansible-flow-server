@@ -1003,7 +1003,10 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         const refused = planRefusal({
           plan,
           expect: request.body?.expect,
+          // AFS-468: a link acts with a token of its own, and nobody is there to look at a plan:
+          // it runs what its publication holds it to (mode, commit, scope, inputs).
           required:
+            !signed &&
             !!request.user?.token &&
             prepared.launch.mode === 'real' &&
             versionOf(request.originalUrl) === 'v2',

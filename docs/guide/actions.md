@@ -187,7 +187,7 @@ links**, enter a name and click **Make a signed link**:
 
 - The `afsl_…` token is **shown once** — store it in the calling system.
 - It is accepted **only in the `Authorization: Bearer` header** of `POST /api/v2/operations/published/<operation
-  id>/run` — **never in a URL**, and no other endpoint accepts it.
+  id>/run` (and `/check`) — **never in a URL**, and no other endpoint accepts it.
 - Each call sends an `Idempotency-Key` header: new for each run, the same when the call is sent
   again, so a resend never starts a second run (a Zabbix event's id fits). The link's sheet shows a
   call with it:
@@ -201,6 +201,10 @@ curl -X POST https://flows.example.com:8443/api/v2/operations/published/<operati
 
 - Every run started with the signed link **runs as you** (recorded in the [audit log](audit.md) with
   your account and the token's name).
+- It needs no plan first: with nobody to look at one, it runs what the publication allows (its mode,
+  its pinned commit, its devices), for real when the publication runs for real. A system that
+  asks `…/check` first and sends the `expect` it got is held to it: 409 `plan_changed` when
+  something moved since, and nothing runs.
 - **Revoke** stops the signed link immediately; switching off or unpublishing the operation, or disabling/deleting
   your account stops it too.
 
