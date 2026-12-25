@@ -14,6 +14,7 @@ import type { FailureFilters, PointSpec } from '@ansible-flow/core/run/step';
 import type { Kysely } from 'kysely';
 import { hostsOf, type InventoryNames } from '../actions/store';
 import type { ActionField } from '../actions/types';
+import type { LaunchedThrough } from '../approvals/shapers';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import type { FlowError } from '../flowErrors';
@@ -111,6 +112,8 @@ export interface PreparedLaunch {
   route?: { targets?: Omit<ConfigTarget, 'workerName'>[]; lastResort?: 'none' };
   /** AFS-34: launched by this schedule. */
   schedule?: string;
+  /** AFS-493: who else decided what it does, and the signed link it came by. */
+  through?: LaunchedThrough;
   /** AFS-175: started through a published operation: its title. */
   published?: string;
   operation: string;

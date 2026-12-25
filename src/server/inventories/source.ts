@@ -17,6 +17,51 @@ export function sourceFile(text: string): { file: string; script: boolean } {
   return { file: `${short}.yml`, script: false };
 }
 
+/**
+ * How Ansible reads a source. One it cannot parse is an error: otherwise it answers an empty
+ * inventory with a warning and exit 0, and that would replace the last good answer. AFS-496: and
+ * only as what it is. Left to try every format, Ansible ends with the last one's complaint
+ * ("Invalid host pattern 'plugin:'" of the ini format) and hides why the plugin or script failed.
+ */
+export const readSettings = (script: boolean): Record<string, string> => ({
+  ANSIBLE_INVENTORY_UNPARSED_FAILED: 'True',
+  ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED: 'True',
+  ANSIBLE_INVENTORY_ENABLED: script ? 'script' : 'auto',
+});
+
+/** AFS-496: why a read failed, out of all Ansible said: once, without its frame. */
+export function readProblem(said: string, text: string): string {
+  const lines = said
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((l) =>
+      l
+        .trim()
+        .replace(
+          /^(\[WARNING\]:)?\s*(\* )?Failed to parse (inventory|\S+) with '?[\w.]+'? (inventory )?plugin: /,
+          '',
+        ),
+    )
+    .filter(
+      (l) =>
+        l &&
+        l !== '<<< caused by >>>' &&
+        !/^Failed to parse inventory with '[^']*' plugin\.$/.test(l) &&
+        !/^Origin: /.test(l) &&
+        !/^(\[(ERROR|WARNING)\]: |ERROR! )(Completely failed to parse|Unable to parse|No inventory was parsed)/.test(
+          l,
+        ),
+    );
+  const once = lines.filter((l, i) => lines.indexOf(l) === i).slice(-10);
+  const reason = once.join(' ') || said.trim();
+  if (!text.startsWith('#!')) return reason;
+  if (/(Failed to execute inventory script|problem running)[\s\S]*No such file/.test(reason))
+    return `The script could not be started: the image has no ${text.slice(2).trim().split(/\s/)[0]}. ${reason}`;
+  if (/JSON decoder|parsed as JSON|(needs to be|as) a json dict/i.test(reason))
+    return `The script did not answer with JSON. ${reason}`;
+  return reason;
+}
+
 /** What a source's text must be: a plugin's YAML configuration, or a script. */
 export function sourceProblem(text: string): string | undefined {
   if (!text.trim())

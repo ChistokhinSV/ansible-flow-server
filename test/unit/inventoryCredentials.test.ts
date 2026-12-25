@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { bindingsOf, hostCredentials } from '../../src/server/inventories/credentials';
+import { hostCredentials } from '../../src/server/inventories/credentials';
 import {
   boundCredentials,
   inventoryConnections,
@@ -79,7 +79,7 @@ describe('credentials on inventory groups and hosts', () => {
 
   it('each host gets what Ansible would give it: its own, else its deepest group', async () => {
     const { model } = await modelOfText(TEXT);
-    const of = hostCredentials(model, bindingsOf(model));
+    const of = hostCredentials(model, TEXT);
     expect(of.get('fw-01')).toEqual(['fw-login']);
     expect(of.get('sw-edge-01')).toEqual(['lab-ssh', 'lab-become']);
     expect(of.get('sw-edge-02')).toEqual(['fw-login']);
@@ -136,14 +136,21 @@ describe('credentials on inventory groups and hosts', () => {
     expect(run.all.vars).toEqual({ ansible_user: 'ops', ansible_password: 'op3rator-pw' });
     const branch = run.all.children.branch;
     expect(branch.vars).toEqual({
+      ansible_private_key_file: `${CREDENTIAL_DIR}/inventory-key-1`,
       ansible_ssh_private_key_file: `${CREDENTIAL_DIR}/inventory-key-1`,
       ansible_user: 'netops',
       ansible_become_password: 'b3come-lab',
       ansible_become_method: 'enable',
+      // AFS-494: the operation's login is not theirs.
+      ansible_password: '',
     });
     expect(branch.children.branch_fw.vars).toEqual({
       ansible_user: 'fwadmin',
       ansible_password: 'f1rewall-lab',
+      // AFS-494: nor the outer group's key and become password.
+      ansible_private_key_file: '',
+      ansible_ssh_private_key_file: '',
+      ansible_become_password: '',
     });
     expect(branch.hosts['sw-edge-02'].afs_credential).toBeUndefined();
     expect(readFileSync(join(dir, 'inventory-key-1'), 'utf8')).toBe(`${SSH}\n`);
@@ -152,6 +159,157 @@ describe('credentials on inventory groups and hosts', () => {
     );
     expect(creds.notes).toContain('inventory: "fw-login" for 2 hosts of the inventory');
     await creds.cleanup();
+  });
+
+  /** The run's inventory as Ansible reads it: the variables each host ends with. */
+  const runOf = async (text: string, operation: Revealed[] = []) => {
+    const dir = join(root, `r${Math.random()}`);
+    const bound = await boundCredentials(db(), key, workspace, text);
+    const creds = await credentialsFor(operation, dir, undefined, [], { text, bound });
+    const written = readFileSync(join(dir, 'inventory.yml'), 'utf8');
+    return { notes: creds.notes, written, all: parse(written).all };
+  };
+  const OPERATION: Revealed[] = [
+    { kind: 'ssh_key', name: 'ops-key', fields: { username: 'ops' }, secret: { privateKey: SSH } },
+    { kind: 'become', name: 'ops-sudo', fields: {}, secret: { password: 'op3rator-sudo' } },
+  ];
+
+  it('AFS-494: a host with its own credential is not offered the key or password of another', async () => {
+    const text = `all:
+  children:
+    edge:
+      vars: {afs_credential: [lab-ssh, lab-become]}
+      hosts:
+        sw-01: {}
+        sw-02: {afs_credential: fw-login} # by password
+`;
+    const { all, written, notes } = await runOf(text);
+    expect(all.children.edge.hosts['sw-02']).toEqual({
+      ansible_user: 'fwadmin',
+      ansible_password: 'f1rewall-lab',
+      ansible_private_key_file: '',
+      ansible_ssh_private_key_file: '',
+      ansible_become_password: '',
+    });
+    // The host that has them keeps them, and the rest of the text is as it was.
+    expect(all.children.edge.vars.ansible_become_password).toBe('b3come-lab');
+    expect(all.children.edge.hosts['sw-01']).toEqual({});
+    expect(written).toContain('} # by password');
+    expect(notes).toContain(
+      "inventory: no become password for 1 host: the credentials named for them have none, and another's is not used",
+    );
+    // Nor the operation's.
+    const own = await runOf(
+      'all:\n  hosts:\n    sw-01: {}\n    sw-02:\n      afs_credential: fw-login\n',
+      OPERATION,
+    );
+    expect(own.all.vars).toEqual({ ansible_user: 'ops', ansible_become_password: 'op3rator-sudo' });
+    expect(own.all.hosts['sw-02']).toEqual({
+      ansible_user: 'fwadmin',
+      ansible_password: 'f1rewall-lab',
+      ansible_private_key_file: '',
+      ansible_ssh_private_key_file: '',
+      ansible_become_password: '',
+    });
+    // An empty list is the operation's own, also beneath a group that names others.
+    const back = await runOf(text.replace('fw-login', '[]'), OPERATION);
+    expect(back.all.children.edge.hosts['sw-02']).toEqual({
+      ansible_user: 'ops',
+      ansible_become_password: 'op3rator-sudo',
+      ansible_private_key_file: `${CREDENTIAL_DIR}/ssh_key`,
+      ansible_ssh_private_key_file: `${CREDENTIAL_DIR}/ssh_key`,
+    });
+  });
+
+  it('AFS-494: what is written in the inventory itself wins, and is never emptied', async () => {
+    const { all } = await runOf(`all:
+  vars:
+    ansible_become_password: written-by-hand
+  children:
+    edge:
+      hosts:
+        sw-01:
+          ansible_user: netadmin
+          afs_credential: fw-login
+        sw-02:
+          ansible_ssh_user: netadmin
+          afs_credential: lab-ssh
+`);
+    expect(all.children.edge.hosts['sw-01']).toEqual({
+      ansible_user: 'netadmin',
+      ansible_password: 'f1rewall-lab',
+    });
+    expect(all.children.edge.hosts['sw-02']).toEqual({
+      ansible_ssh_user: 'netadmin',
+      ansible_private_key_file: `${CREDENTIAL_DIR}/inventory-key-1`,
+      ansible_ssh_private_key_file: `${CREDENTIAL_DIR}/inventory-key-1`,
+    });
+    expect(all.vars).toEqual({ ansible_become_password: 'written-by-hand' });
+    // Named on all: they are every host's, not the operation's.
+    const onAll = await runOf(
+      'all:\n  vars:\n    afs_credential: fw-login\n  hosts:\n    sw-01: {}\n',
+      OPERATION,
+    );
+    expect(onAll.all.vars).toMatchObject({
+      ansible_user: 'fwadmin',
+      ansible_become_password: '',
+    });
+  });
+
+  it('AFS-494: of groups as deep, the one Ansible takes is named', async () => {
+    const two = (a: string, b: string, more = '') => `all:
+  children:
+    ${a}:
+      vars: {afs_credential: lab-ssh${more}}
+      hosts: {sw-01: {}}
+    ${b}:
+      vars: {afs_credential: fw-login}
+      hosts: {sw-01: {}}
+`;
+    const via = async (text: string) => (await inventoryConnections(text, ['sw-01']))?.[0]?.via;
+    // Capital letters come first in Ansible's order, so the small letter wins.
+    expect(await via(two('Branch', 'access'))).toEqual(['fw-login']);
+    expect(await via(two('access', 'Branch'))).toEqual(['lab-ssh']);
+    expect(await via(two('access', 'branch', ', ansible_group_priority: 10'))).toEqual(['lab-ssh']);
+    // The one that loses gives it nothing.
+    const { all } = await runOf(two('Branch', 'access'));
+    expect(all.children.access.vars.ansible_ssh_private_key_file).toBe('');
+    expect(
+      await via(
+        'all:\n  children:\n    ungrouped:\n      vars: {afs_credential: fw-login}\n  hosts:\n    sw-01: {}\n',
+      ),
+    ).toEqual(['fw-login']);
+  });
+
+  it('AFS-494: a range of hosts, a merged block and a large inventory can name one', async () => {
+    const { all, notes } = await runOf(`all:
+  children:
+    edge:
+      hosts:
+        sw-[01:03]:
+          afs_credential:
+            - fw-login # theirs
+          rack: 7
+`);
+    expect(all.children.edge.hosts).toEqual({
+      'sw-[01:03]': { ansible_user: 'fwadmin', ansible_password: 'f1rewall-lab', rack: 7 },
+    });
+    expect(notes).toContain('inventory: "fw-login" for 3 hosts of the inventory');
+
+    const shared = await runOf(`all:
+  children:
+    a: {hosts: {sw-01: {}}, vars: &access {afs_credential: fw-login, rack: 7}}
+    b: {hosts: {sw-02: {}}, vars: *access}
+`);
+    expect(shared.all.children.b.vars).toMatchObject({ ansible_user: 'fwadmin', rack: 7 });
+    expect(shared.written).not.toContain('afs_credential');
+
+    // Past 2000 hosts the pages leave the hosts' variables out: a run and its form do not.
+    const many = `all:\n  hosts:\n    sw-[1:2000]: {}\n    fw-01: {}\n    fw-02: {afs_credential: fw-login}\n`;
+    expect(await inventoryConnections(many, ['fw-02'])).toEqual([
+      { via: ['fw-login'], count: 1, hosts: ['fw-02'] },
+    ]);
+    expect((await runOf(many)).all.hosts['fw-02'].ansible_user).toBe('fwadmin');
   });
 
   it('a key with a passphrase is refused on a group, by name', async () => {

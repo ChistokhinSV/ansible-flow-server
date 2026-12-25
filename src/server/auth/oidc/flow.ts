@@ -2,6 +2,7 @@
 // nonce (openid-client). The person is found by their identity at the provider (its subject), or
 // made at their first sign-in; then the provider's groups claim sets the server groups and the
 // administrator right it maps to. What was given here by hand is not touched.
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Kysely } from 'kysely';
 import * as client from 'openid-client';
 import type { Schema } from '../../db/schema';
@@ -11,10 +12,27 @@ import { applySource, ExternalError, makeAccount } from '../external';
 import { getProvider, type Provider, providerSecret } from './providers';
 
 type Db = Kysely<Schema>;
-const LOGIN_MINUTES = 10;
+export const LOGIN_MINUTES = 10;
 const CONFIG_MS = 10 * 60 * 1000;
 
 export class SignInError extends Error {}
+
+/**
+ * AFS-495: which browser began a sign-in. The browser keeps a random value in a cookie, and the
+ * state sent to the provider carries a hash of it: an answer brought back by another browser is
+ * refused, so nobody can be sent a link that signs them in to somebody else's account. In the state
+ * and not in the database: two tabs of one browser may both be signing in.
+ */
+export const newBrowser = () => randomBytes(32).toString('base64url');
+const boundTo = (browser: string, random: string) =>
+  createHash('sha256').update(`${browser}.${random}`).digest('base64url');
+export function begunBy(browser: string | undefined, state: string): boolean {
+  const [random, hash, ...rest] = state.split('.');
+  if (!browser || !random || !hash || rest.length) return false;
+  const want = Buffer.from(boundTo(browser, random));
+  const got = Buffer.from(hash);
+  return want.length === got.length && timingSafeEqual(want, got);
+}
 
 /** Where the provider sends the person back. */
 export const redirectUri = (base: string, key: string) =>
@@ -61,12 +79,18 @@ export class OidcSignIn {
   }
 
   /** The address to send the person to; what it must come back with is kept here. */
-  async start(providerKey: string, base: string, returnTo: string | undefined): Promise<URL> {
+  async start(
+    providerKey: string,
+    base: string,
+    returnTo: string | undefined,
+    browser: string,
+  ): Promise<URL> {
     const provider = await getProvider(this.deps.db, providerKey);
     if (!provider?.enabled) throw new SignInError('No such sign-in provider');
     const config = await this.configOf(provider);
     const verifier = client.randomPKCECodeVerifier();
-    const state = client.randomState();
+    const random = client.randomState();
+    const state = `${random}.${boundTo(browser, random)}`;
     const nonce = client.randomNonce();
     await this.deps.db
       .deleteFrom('oidc_login')
@@ -101,6 +125,7 @@ export class OidcSignIn {
     providerKey: string,
     base: string,
     query: URLSearchParams,
+    browser: string | undefined,
   ): Promise<{ userId: string; login: string; returnTo: string; provider: Provider }> {
     const provider = await getProvider(this.deps.db, providerKey);
     if (!provider?.enabled) throw new SignInError('No such sign-in provider');
@@ -115,6 +140,10 @@ export class OidcSignIn {
     await this.deps.db.deleteFrom('oidc_login').where('state', '=', state).execute();
     if (!login || login.expires_at < new Date().toISOString())
       throw new SignInError('This sign-in has expired or was already used: start again');
+    if (!begunBy(browser, state))
+      throw new SignInError(
+        'This sign-in was not begun in this browser, so it was stopped: nobody was signed in. Sign in from this page, and allow cookies for this server',
+      );
     const error = query.get('error');
     if (error)
       throw new SignInError(

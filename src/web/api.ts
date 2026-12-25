@@ -36,7 +36,7 @@ import type {
   WorkspaceAction,
   WorkspaceActionGrant,
 } from '../server/actions/types';
-import type { Gate, WaitingApproval } from '../server/approvals/types';
+import type { Gate, RunChanger, WaitingApproval } from '../server/approvals/types';
 import type { AuditRef } from '../server/audit/refs';
 import type { AuditEntry, AuditFilter } from '../server/audit/store';
 import type { Directory, DirectoryInput, DirectoryTest } from '../server/auth/ldap/types';
@@ -1134,10 +1134,14 @@ export const api = {
       `/approvals?decided=1${workspace ? `&workspace=${encodeURIComponent(workspace)}` : ''}`,
     ),
   runApprovals: (run: string) =>
-    call<(Gate & { mayDecide: boolean; why?: string })[]>(
-      'GET',
-      `/runs/${encodeURIComponent(run)}/approvals`,
-    ),
+    call<
+      (Gate & {
+        mayDecide: boolean;
+        why?: string;
+        changedBy?: RunChanger[];
+        signedLink?: string;
+      })[]
+    >('GET', `/runs/${encodeURIComponent(run)}/approvals`),
   /** AFS-431: `evidenceVersion`, the evidence shown: refused (409) when it is not the gate's. */
   decide: (
     run: string,

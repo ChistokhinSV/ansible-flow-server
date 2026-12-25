@@ -2,8 +2,9 @@
 // who may run it, and what a value given for it means (the fill seam AFS-176's links use).
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { LaunchField } from '@ansible-flow/core/run/launch';
-import type { Kysely } from 'kysely';
+import type { Kysely, Selectable } from 'kysely';
 import { type Access, atLeast } from '../access/grants';
+import { changedSettings, noteChanges } from '../approvals/shapers';
 import type { Schema } from '../db/schema';
 import type {
   Action,
@@ -370,6 +371,21 @@ function checkedScope(given: unknown) {
   return read.scope;
 }
 
+type ConfigRow = Selectable<Schema['launch_config']>;
+/** The settings of a publication that decide what runs through it. */
+const FORM_RUNS = [
+  'form_asked_json',
+  'form_mode',
+  'form_enabled',
+  'form_scope',
+  'form_commit',
+  'form_follow',
+] as const;
+function formChanges(before: ConfigRow, after: ConfigRow): string[] {
+  const of = (row: ConfigRow) => Object.fromEntries(FORM_RUNS.map((k) => [k, row[k]]));
+  return changedSettings(of(before), of(after)).map((k) => `publication.${k}`);
+}
+
 /** Sets a configuration's action (makes it one, or changes it); who sets it is its owner. */
 export async function setAction(
   db: Db,
@@ -382,7 +398,7 @@ export async function setAction(
   const at = now();
   const had = await db
     .selectFrom('launch_config')
-    .select('form_title')
+    .selectAll()
     .where('id', '=', config)
     .executeTakeFirst();
   await db
@@ -407,6 +423,14 @@ export async function setAction(
     })
     .where('id', '=', config)
     .execute();
+  // AFS-493: what a signed link runs, changed by somebody: they do not approve it.
+  const has = await db
+    .selectFrom('launch_config')
+    .selectAll()
+    .where('id', '=', config)
+    .executeTakeFirst();
+  if (had && has)
+    await noteChanges(db, { kind: 'operation', id: config }, formChanges(had, has), by);
   return (await getAction(db, config)) as Action;
 }
 
@@ -1165,7 +1189,7 @@ export async function actionTokenOf(
   db: Db,
   config: string,
   token: string,
-): Promise<{ id: string; name: string; by: string } | undefined> {
+): Promise<{ id: string; name: string; by: string; at: string } | undefined> {
   if (!looksLikeActionToken(token)) return undefined;
   const row = await db
     .selectFrom('launch_token')
@@ -1180,7 +1204,7 @@ export async function actionTokenOf(
       .set({ last_used_at: at.toISOString() })
       .where('id', '=', row.id)
       .execute();
-  return { id: row.id, name: row.name, by: row.created_by };
+  return { id: row.id, name: row.name, by: row.created_by, at: row.created_at };
 }
 
 /** AFS-176: notes that a run started from a link tells a system how it ended. */
@@ -1201,10 +1225,16 @@ export async function noteReply(
 }
 
 /** AFS-436: a published operation now runs this commit (Update to latest). */
-export async function pinAction(db: Db, config: string, commit: string): Promise<void> {
+export async function pinAction(
+  db: Db,
+  config: string,
+  commit: string,
+  by: { id: string; login: string },
+): Promise<void> {
   await db
     .updateTable('launch_config')
     .set({ form_commit: commit, form_follow: 0, form_updated_at: now() })
     .where('id', '=', config)
     .execute();
+  await noteChanges(db, { kind: 'operation', id: config }, ['publication.form_commit'], by);
 }

@@ -14,12 +14,13 @@ import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
 import { ANSWER_FORM, answerText } from './answer';
-import { sourceFile } from './source';
+import { readProblem, sourceFile } from './source';
+import { neededByRuns } from './store';
 
 export { answerText } from './answer';
 export { READ_KINDS, sourceFile, sourceProblem } from './source';
 
-/** Different answers kept of one inventory; a run of an older one is told to launch again. */
+/** Different answers kept of one inventory, besides those of runs that have not ended. */
 export const READS_KEPT = 50;
 /** A read is begun again this often when its configuration keeps changing under it. */
 const MOVED_TRIES = 5;
@@ -81,14 +82,14 @@ function hide(text: string, secrets: string[]): string {
   return out;
 }
 
-/** The end of what a failed read said: the plugin's own error is at the end. */
+/** What a failed read said, on one line: its end, where it is long. */
 function shortError(message: string): string {
   const lines = message
     .replace(/\r/g, '')
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
-  const text = lines.slice(-6).join(' ');
+  const text = lines.join(' ');
   return text.length > 1000 ? `…${text.slice(-1000)}` : text || 'The read failed';
 }
 
@@ -278,7 +279,9 @@ export class InventoryReads {
     } catch (e) {
       if (e instanceof Moved) return undefined;
       // Hidden before it is cut: half a secret is one too. AFS-488: those of its text as well.
-      const error = shortError(hide((e as Error).message, [...secrets, ...hiddenValues(row.text)]));
+      const error = shortError(
+        readProblem(hide((e as Error).message, [...secrets, ...hiddenValues(row.text)]), row.text),
+      );
       const done = await sameConfiguration(
         db
           .updateTable('workspace_inventory')
@@ -346,6 +349,7 @@ export class InventoryReads {
           .deleteFrom('workspace_inventory_read')
           .where('inventory_id', '=', id)
           .where('number', '<=', number - READS_KEPT)
+          .where('number', 'not in', neededByRuns(trx, id, 'inventory_read'))
           .execute();
       }
       await trx

@@ -28,6 +28,23 @@ const ACCOUNTDISABLE = 2;
 
 export class DirectoryRefused extends Error {}
 
+/** AFS-495: no directory could say whether the login and the password are right. */
+export class DirectoryUnavailable extends Error {
+  /** `guessed`: a directory that did answer said the password is wrong. */
+  constructor(
+    message: string,
+    readonly guessed = false,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * The directory's own no to a bind that is about the person, not about the directory: too many
+ * wrong passwords there (19), no right to sign in (50), an account it holds as inactive (53).
+ */
+const NO_TO_PERSON = new Set([19, 50, 53]);
+
 /** A group's name: the first RDN's value (CN=netops,OU=Groups,... is netops). */
 export const groupName = (dn: string) =>
   /^[^=]+=((?:\\.|[^,])+)/.exec(dn)?.[1]?.replace(/\\(.)/g, '$1') ?? dn;
@@ -95,10 +112,7 @@ export class LdapSignIn {
   ): Promise<Person> {
     const one = (a: string) => e.attrs[a.toLowerCase()]?.[0];
     const id = one(d.idAttr);
-    if (!id)
-      throw new DirectoryRefused(
-        `The entry has no ${d.idAttr}: the directory's settings need a look`,
-      );
+    if (!id) throw new Error(`The entry has no ${d.idAttr}: the directory's settings need a look`);
     let groups = e.attrs.memberof ?? [];
     if (d.groupMode === 'search' && d.groupBase && d.groupFilter) {
       const found = await conn.search(
@@ -135,8 +149,7 @@ export class LdapSignIn {
         limit: 2,
       },
     );
-    if (found.length > 1)
-      throw new DirectoryRefused(`Two entries in ${d.name} answer to this login`);
+    if (found.length > 1) throw new Error(`Two entries in ${d.name} answer to this login`);
     return found[0];
   }
 
@@ -174,7 +187,8 @@ export class LdapSignIn {
 
   /**
    * Signs a person in with the directories, in order. Resolves with the account, or undefined when
-   * no directory knows the login; rejects (DirectoryRefused) when one knows it and says no.
+   * no directory knows the login; rejects with DirectoryRefused when one knows it and says no, and
+   * with DirectoryUnavailable when one could not be asked and no other signed them in.
    */
   async authenticate(
     login: string,
@@ -182,6 +196,7 @@ export class LdapSignIn {
   ): Promise<{ userId: string; login: string } | undefined> {
     // An empty password would be an anonymous bind, which many directories accept.
     if (!password || !login.trim()) return undefined;
+    const silent: string[] = [];
     for (const d of (await listDirectories(this.deps.db)).filter((x) => x.enabled)) {
       let conn: DirectoryConnection | undefined;
       try {
@@ -196,6 +211,8 @@ export class LdapSignIn {
         } catch (e) {
           if (e instanceof BadCredentials)
             throw new DirectoryRefused('The login or the password is wrong');
+          if (NO_TO_PERSON.has((e as { code?: unknown }).code as number))
+            throw new DirectoryRefused('The directory does not let this person sign in');
           throw e;
         } finally {
           await own.close();
@@ -203,13 +220,19 @@ export class LdapSignIn {
         if (person.disabled) throw new DirectoryRefused('The account is disabled in the directory');
         return await this.apply(d, person, login.trim(), true);
       } catch (e) {
+        // The same login may be another person's in the directory that did not answer.
+        if (e instanceof DirectoryRefused && silent.length)
+          throw new DirectoryUnavailable(e.message, true);
         if (e instanceof DirectoryRefused || e instanceof ExternalError) throw e;
         // A directory that does not answer: the next one is asked; the log says why.
         this.deps.log.warn({ err: e, directory: d.key }, 'A directory could not be asked');
+        silent.push(d.key);
       } finally {
         await conn?.close();
       }
     }
+    if (silent.length)
+      throw new DirectoryUnavailable(`Not asked, so nobody can say: ${silent.join(', ')}`);
     return undefined;
   }
 

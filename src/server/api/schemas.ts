@@ -91,6 +91,8 @@ const comparison = obj(
   { how: str },
   'How one thing compares: same, differs (and how; a secret input only that it differs) or not verified',
 );
+/** AFS-493: someone besides the launcher who decided what a run does. */
+const RUN_CHANGER = obj({ id: str, login: str, what: of('schedule', 'operation') }, { name: str });
 /** AFS-407: how many of a run's hosts ended in one place. */
 const OUTCOME_COUNT = obj(
   { key: str, label: str, count: int },
@@ -704,6 +706,8 @@ export const SCHEMAS = {
       draft: { const: true },
       schedule: str,
       published: str,
+      changedBy: listOf(RUN_CHANGER),
+      signedLink: str,
       decidedAgainst: of('rejected', 'timed out'),
       credentialNames: strings,
       environment: obj({ id: str, name: str, workspace: str }),
@@ -840,6 +844,8 @@ export const SCHEMAS = {
       createdAt: time,
     },
     {
+      changedBy: listOf(RUN_CHANGER),
+      signedLink: str,
       deadline: time,
       message: str,
       intent: str,
@@ -1025,7 +1031,7 @@ export const SCHEMAS = {
       gate: ref('Gate'),
       mayDecide: bool,
     },
-    { requestedByName: str, why: str },
+    { requestedByName: str, why: str, changedBy: listOf(RUN_CHANGER), signedLink: str },
     'An approval as the inbox lists it',
   ),
   FlowSummary: obj(

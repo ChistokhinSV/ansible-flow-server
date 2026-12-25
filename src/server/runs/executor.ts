@@ -61,6 +61,7 @@ import { CONTAINER } from '@ansible-flow/core/run/command';
 import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
 import type { SourceRead } from '../inventories/reader';
+import { readSettings } from '../inventories/source';
 import { INVENTORY_FILE, inventoryGone, PROBE_INVENTORY } from '../inventories/store';
 import { typedHostsText } from '../launch/typedHosts';
 import {
@@ -627,12 +628,7 @@ export class Executor implements Stepper {
           '-v',
           `${dir}:/afs-inventory:ro`,
           ...Object.keys(read.env).flatMap((name) => ['-e', name]),
-          // A source Ansible cannot parse is an error: otherwise it answers an empty inventory with
-          // a warning and exit 0, and that would replace the last good answer.
-          '-e',
-          'ANSIBLE_INVENTORY_UNPARSED_FAILED=True',
-          '-e',
-          'ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=True',
+          ...Object.entries(readSettings(read.script)).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
           '--entrypoint',
           'ansible-inventory',
           read.image,
@@ -657,8 +653,12 @@ export class Executor implements Stepper {
             if (err)
               reject(
                 new Error(
-                  String(stderr).trim() ||
-                    (err.killed ? 'The read took longer than 5 minutes' : err.message),
+                  [
+                    ...(err.killed ? ['The read took longer than 5 minutes'] : []),
+                    String(stderr).trim(),
+                  ]
+                    .filter(Boolean)
+                    .join('\n') || err.message,
                 ),
               );
             else resolve(String(stdout));

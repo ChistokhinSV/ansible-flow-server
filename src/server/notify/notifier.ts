@@ -15,6 +15,8 @@
 import type { Kysely } from 'kysely';
 import type { ActionReply } from '../actions/types';
 import { waitingHosts, wouldDecide } from '../approvals/gates';
+import type { LaunchedThrough } from '../approvals/shapers';
+import { throughWords } from '../approvals/types';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
 import { type LostReport, lostWords, placeWords } from '../runs/contact';
@@ -72,6 +74,8 @@ interface RunFacts {
   configName: string | null;
   requestedBy: string;
   requestedLogin: string;
+  /** AFS-493: who else decided what it does, and the signed link it came by. */
+  through: LaunchedThrough;
   /** AFS-146: who launched it, by display name (the login when they have none). */
   requestedName: string;
   /** The inputs, secret-looking values as ***. */
@@ -239,6 +243,7 @@ export class Notifier {
         'run.config_name',
         'run.requested_by',
         'run.requested_login',
+        'run.shaped_by_json',
         'run.inputs_shown_json',
         'run.error',
         'run.outcome_counts_json',
@@ -287,6 +292,7 @@ export class Notifier {
       configName: row.config_name,
       requestedBy: row.requested_by,
       requestedLogin: row.requested_login,
+      through: row.shaped_by_json ? (JSON.parse(row.shaped_by_json) as LaunchedThrough) : {},
       requestedName: person?.name || row.requested_login,
       inputs,
       error: row.error,
@@ -342,6 +348,11 @@ export class Notifier {
       .where('id', '=', run.workspace.id)
       .executeTakeFirst();
     const selfApprove = self?.self_approve === 1;
+    // AFS-493: nor is who changed what it does.
+    const behind = [
+      { id: run.requestedBy, login: run.requestedLogin },
+      ...(run.through.changedBy ?? []),
+    ];
     // Who launched the run is not asked when they may not decide it (no self-approval).
     const approvers = approval.approvers?.length
       ? (
@@ -350,11 +361,11 @@ export class Notifier {
             project: run.project.id,
             flowFile: run.flowFile,
           })
-        ).filter((c) => self?.self_approve === 1 || c.label !== run.requestedLogin)
+        ).filter((c) => selfApprove || !behind.some((b) => b.login === c.label))
       : await approverContacts(
           this.db,
           { workspace: run.workspace.id, project: run.project.id, flowFile: run.flowFile },
-          self?.self_approve === 1 ? undefined : run.requestedBy,
+          selfApprove ? [] : behind.map((b) => b.id),
         );
     // AFS-145: a flow's approval lists, like a configuration's, reach only who may see the flow.
     const told = await contactsOfNames(this.db, approval.notify ?? [], {
@@ -474,6 +485,8 @@ export class Notifier {
           : []),
         // AFS-193: a list or group address reaches who launched it too: they do not decide it.
         `Launched by ${run.requestedName} (${run.mode === 'real' ? 'a real run' : 'a check run'})${launcherLeftOut ? ', who does not decide it' : ''}.`,
+        // AFS-493: who chose what it does, when that was not its launcher alone.
+        ...throughWords(run.through),
         ...(inputs.length ? ['Inputs:', ...inputs] : []),
         ...(gate.deadline ? [`Nobody deciding by ${readable(gate.deadline)}: it times out.`] : []),
         link ? `Decide: ${link}` : 'Decide on the Approvals page of the server.',

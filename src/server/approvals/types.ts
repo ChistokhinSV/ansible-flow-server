@@ -2,6 +2,15 @@
 // code).
 export type GateStatus = 'waiting' | 'approved' | 'rejected' | 'timed out' | 'cancelled';
 
+/** AFS-493: someone besides the launcher who decided what a run does. */
+export interface RunChanger {
+  id: string;
+  login: string;
+  name?: string;
+  /** What of it they changed: the schedule it comes from, or its operation since then. */
+  what: 'schedule' | 'operation';
+}
+
 export interface Gate {
   id: string;
   run: string;
@@ -128,6 +137,31 @@ export function decidersWords(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
 }
 
+/**
+ * AFS-493: what an approver should know of a run nobody pressed Run for: who changed what it does
+ * since its launcher set it, and that a signed link's holder chose the values. Sentences.
+ */
+export function throughWords(run: { changedBy?: RunChanger[]; signedLink?: string }): string[] {
+  const by = (what: RunChanger['what']) =>
+    (run.changedBy ?? []).filter((c) => c.what === what).map((c) => c.name || c.login);
+  const list = (names: string[]) =>
+    names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  const schedule = by('schedule');
+  const operation = by('operation');
+  const since = run.signedLink === undefined ? 'its schedule' : 'the signed link';
+  return [
+    ...(schedule.length ? [`The schedule it comes from was set by ${list(schedule)}.`] : []),
+    ...(operation.length
+      ? [`Its operation was changed by ${list(operation)} after ${since} was made.`]
+      : []),
+    ...(run.signedLink !== undefined
+      ? [
+          `It was started through the signed link "${run.signedLink}": whoever holds the link chose the values.`,
+        ]
+      : []),
+  ];
+}
+
 /** A waiting gate as the inbox lists it. */
 export interface WaitingApproval {
   run: {
@@ -147,6 +181,10 @@ export interface WaitingApproval {
   requestedBy: string;
   /** AFS-146: who launched the run, by display name. */
   requestedByName?: string;
+  /** AFS-493: who else decided what it does; they do not decide its approvals. */
+  changedBy?: RunChanger[];
+  /** AFS-493: the signed link it was started through, by name. */
+  signedLink?: string;
   gate: Gate;
   mayDecide: boolean;
   /** Why not, when not. */

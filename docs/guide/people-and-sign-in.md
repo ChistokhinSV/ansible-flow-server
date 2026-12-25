@@ -106,6 +106,9 @@ Administrators configure external sign-in under **Govern › Settings › Sign-i
   (Authorization Code + PKCE), so sign in once in a private window to try them. Untick **People
   may sign in with it** to turn a provider off: nobody signs in with it and it leaves the sign-in
   page. The **Settings** page counts the providers and directories that are off.
+  - A sign-in is finished only in the browser that began it, so browsers must accept this server's
+    cookies. With `AFS_PUBLIC_URL` set, whoever opens the server under another name is taken to
+    that address to sign in.
 - **LDAP / Active Directory**: start from the Active Directory or OpenLDAP preset (`ldaps://` or
   StartTLS), bind DN, search base/filter (including nested AD group matching) and group mappings.
   What only Active Directory has (disabled accounts, nested groups) is offered for it only.
@@ -119,6 +122,10 @@ Administrators configure external sign-in under **Govern › Settings › Sign-i
     this server stay as they are), and a corrected filter enables them at the next sync. **A
     directory that does not answer disables nobody, and an account disabled here manually stays
     disabled.**
+  - While a directory cannot be asked (it is down, its certificate is not trusted, or this server's
+    own bind password is wrong), people read that the directory could not be asked, not that their
+    password is wrong. Such tries do not count towards the lock after wrong passwords. Accounts of
+    this server sign in as usual; the server log names the directory.
 - **How mapped groups and rights behave (OIDC and LDAP)**: at each sign-in (and LDAP sync), mapped
   groups and administrator rights that the provider or directory no longer returns are **taken
   back**, while groups and rights granted manually on this server are **kept**. Editing a group's

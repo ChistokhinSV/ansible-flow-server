@@ -16,6 +16,138 @@ const MIGRATIONS: Record<string, Migration> = {
       await db.schema.alterTable('schedule').addColumn('firing_json', 'text').execute();
     },
   },
+  // AFS-493: who last changed each setting of a schedule or an operation that decides what runs,
+  // and on a run, who was behind it besides its launcher (they do not decide its approvals).
+  '0071_who_changed_what_runs': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('setting_change')
+        .addColumn('kind', 'text', (c) => c.notNull())
+        .addColumn('object_id', 'text', (c) => c.notNull())
+        .addColumn('setting', 'text', (c) => c.notNull())
+        .addColumn('user_id', 'text', (c) => c.notNull())
+        .addColumn('login', 'text', (c) => c.notNull())
+        .addColumn('at', 'text', (c) => c.notNull())
+        .addPrimaryKeyConstraint('setting_change_pk', ['kind', 'object_id', 'setting'])
+        .execute();
+      await db.schema.alterTable('run').addColumn('shaped_by_json', 'text').execute();
+      // What was changed before is known from the audit log only, setting by setting.
+      const old = db as Kysely<{
+        schedule: { id: string; created_by: string; created_at: string; inputs_json: string };
+        launch_config: { id: string; inputs_json: string };
+        user_account: { id: string; login: string };
+        audit_entry: {
+          id: string;
+          at: string;
+          action: string;
+          object_id: string | null;
+          actor_id: string | null;
+          actor_login: string | null;
+          result: string;
+          detail_json: string | null;
+        };
+        setting_change: {
+          kind: string;
+          object_id: string;
+          setting: string;
+          user_id: string;
+          login: string;
+          at: string;
+        };
+      }>;
+      const keep = async (row: {
+        kind: string;
+        object_id: string;
+        setting: string;
+        user_id: string;
+        login: string;
+        at: string;
+      }) =>
+        old
+          .insertInto('setting_change')
+          .values(row)
+          .onConflict((c) =>
+            c
+              .columns(['kind', 'object_id', 'setting'])
+              .doUpdateSet({ user_id: row.user_id, login: row.login, at: row.at }),
+          )
+          .execute();
+      const users = new Map(
+        (await old.selectFrom('user_account').select(['id', 'login']).execute()).map((u) => [
+          u.login,
+          u.id,
+        ]),
+      );
+      const inputs = new Map<string, string>();
+      for (const s of await old
+        .selectFrom('schedule')
+        .select(['id', 'created_by', 'created_at', 'inputs_json'])
+        .execute()) {
+        inputs.set(`schedule ${s.id}`, s.inputs_json);
+        const maker = users.get(s.created_by);
+        if (maker)
+          await keep({
+            kind: 'schedule',
+            object_id: s.id,
+            setting: 'made',
+            user_id: maker,
+            login: s.created_by,
+            at: s.created_at,
+          });
+      }
+      for (const c of await old.selectFrom('launch_config').select(['id', 'inputs_json']).execute())
+        inputs.set(`operation ${c.id}`, c.inputs_json);
+      const names = (json: string): string[] => {
+        try {
+          return Object.keys(JSON.parse(json || '{}') as object);
+        } catch {
+          return [];
+        }
+      };
+      // Settings that do not decide what runs.
+      const words = new Set(['name', 'description', 'notify']);
+      for (const e of await old
+        .selectFrom('audit_entry')
+        .select(['at', 'action', 'object_id', 'actor_id', 'actor_login', 'detail_json'])
+        .where('action', 'in', [
+          'schedule.change',
+          'operation.change',
+          'published-operation.set',
+          'published-operation.update',
+        ])
+        .where('result', '=', 'ok')
+        .orderBy('at')
+        .orderBy('id')
+        .execute()) {
+        const kind = e.action.startsWith('schedule') ? 'schedule' : 'operation';
+        const had = inputs.get(`${kind} ${e.object_id}`);
+        if (had === undefined || !e.object_id || !e.actor_id) continue;
+        let changed: unknown;
+        try {
+          const detail = JSON.parse(e.detail_json ?? '{}') as { changed?: unknown; why?: unknown };
+          // The server turning a schedule off (its flow is gone) chose nothing that runs.
+          if (kind === 'schedule' && detail.why !== undefined) continue;
+          changed = detail.changed;
+        } catch {
+          // Not known what: kept as a change.
+        }
+        const what = Array.isArray(changed)
+          ? changed.map(String).filter((c) => !words.has(c))
+          : ['something'];
+        const published = e.action.startsWith('published') ? 'publication.' : '';
+        for (const c of what)
+          for (const setting of c === 'inputs' ? names(had).map((n) => `inputs.${n}`) : [c])
+            await keep({
+              kind,
+              object_id: e.object_id,
+              setting: `${published}${setting}`,
+              user_id: e.actor_id,
+              login: e.actor_login ?? e.actor_id,
+              at: e.at,
+            });
+      }
+    },
+  },
   // AFS-435 (ADR-0044 §2): calls to /api/v1, counted by route and caller (a token, a person, a
   // signed link by hash), so an administrator sees who still calls it before 2.1 removes it.
   '0067_api_v1_use': {

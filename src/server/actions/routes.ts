@@ -26,6 +26,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
 import { versionOf } from '../api/versions';
 import { approveHolders, decidersOf, gatesOf } from '../approvals/gates';
+import { changersOf, type LaunchedThrough, throughOf } from '../approvals/shapers';
 import { changedKeys } from '../audit/changes';
 import { administrator, inSession, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
@@ -729,7 +730,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       reply: FastifyReply,
       id: string,
       token: string,
-    ): Promise<true | undefined> => {
+    ): Promise<{ name: string; at: string } | undefined> => {
       const address = `ip:${request.ip}`;
       // AFS-473: refused for the address only once the token proved wrong: one bad link behind a
       // shared address must not stop the good ones.
@@ -774,7 +775,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         },
       };
       request.auditDetail = { ...request.auditDetail, via: 'signed link' };
-      return true;
+      return { name: found.name, at: found.at };
     };
 
     type RunBody = {
@@ -847,9 +848,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       reply: FastifyReply,
     ) => {
       // AFS-176: no session and no person's token: a signed link's, in the header only.
-      const signed = request.user ? undefined : actionBearer(request);
-      if (signed && !(await signedLink(request, reply, request.params.id, signed)))
-        return undefined;
+      const bearer = request.user ? undefined : actionBearer(request);
+      const signed = bearer
+        ? await signedLink(request, reply, request.params.id, bearer)
+        : undefined;
+      if (bearer && !signed) return undefined;
       const got = await runnable(request, reply, request.params.id);
       if (!got) return undefined;
       const { user, action, config } = got;
@@ -1032,8 +1035,20 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             run: { id: twin.id, number: twin.number, progress: `/operations/runs/${twin.id}` },
           });
         }
+        // AFS-493: a signed link runs as whoever made it: who changed the operation since is kept
+        // with the run, and that the values are its holder's. A run's own token starts one for
+        // what launched that run.
+        const parent = request.user?.token?.run;
+        const through: LaunchedThrough | undefined = signed
+          ? {
+              signedLink: signed.name,
+              changedBy: await changersOf(db, { operation: config.id, since: signed.at }, user.id),
+            }
+          : parent
+            ? await throughOf(db, parent)
+            : undefined;
         const run = await queue.enqueue(
-          { ...prepared.launch, published: action.title },
+          { ...prepared.launch, published: action.title, ...(through ? { through } : {}) },
           shown,
           user,
           config.name,
@@ -1115,7 +1130,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             db,
             waiting,
             { workspace: place.workspace, project: place.project, flowFile: place.file },
-            run.requestedBy,
+            [run.requestedBy, ...(run.changedBy ?? [])],
           )
         : [];
       const by = await db
@@ -1179,7 +1194,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             db,
             waiting,
             { workspace: project.workspace, project: project.id, flowFile: run.flow.file },
-            run.requestedBy,
+            [run.requestedBy, ...(run.changedBy ?? [])],
           )
         : [];
       const said = progressOf({
@@ -1503,7 +1518,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       },
     },
     async (request, reply) => {
-      if (!signedIn(request, reply)) return reply;
+      const me = signedIn(request, reply);
+      if (!me) return reply;
       const config = await configs.get(request.params.id);
       const action = config && (await getAction(db, config.id));
       if (!config || !action)
@@ -1516,7 +1532,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           message: 'The branch has moved since: look at what it brings again',
           ...(latest ? { latest } : {}),
         });
-      await pinAction(db, config.id, latest);
+      await pinAction(db, config.id, latest, me);
       request.auditDetail = { title: action.title, from: action.commit ?? 'branch', to: latest };
       return (await getAction(db, config.id)) as Action;
     },

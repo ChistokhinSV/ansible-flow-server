@@ -16,6 +16,13 @@ import { Cron } from 'croner';
 import type { Kysely } from 'kysely';
 import { Access, atLeast } from '../access/grants';
 import { scopeRefusal } from '../actions/scope';
+import {
+  changedSettings,
+  changersOf,
+  forgetChanges,
+  inputSettings,
+  noteChanges,
+} from '../approvals/shapers';
 import { recordAudit } from '../audit/store';
 import { getUser } from '../auth/users';
 import type { ScheduleTable, Schema } from '../db/schema';
@@ -282,6 +289,7 @@ export async function turnOffGoneFlows(
         .set({ flow_file: to, updated_at: iso(new Date()) })
         .where('id', '=', config.id)
         .execute();
+      await noteChanges(db, { kind: 'operation', id: config.id }, ['flow_file'], by);
       done.repointed.push({ id: config.id, name: config.name, from: config.flow_file, to });
       await recordAudit(db, {
         actor: by,
@@ -535,7 +543,11 @@ export class Schedules {
       created_at: iso(now),
       updated_at: iso(now),
     };
-    await this.db.insertInto('schedule').values(row).execute();
+    await this.db.transaction().execute(async (trx) => {
+      await trx.insertInto('schedule').values(row).execute();
+      // AFS-493: handed to a service account, it is still what this person set.
+      await noteChanges(trx, { kind: 'schedule', id: row.id }, ['made'], owner, row.created_at);
+    });
     this.wake();
     return of(row, now);
   }
@@ -544,6 +556,8 @@ export class Schedules {
   async update(
     id: string,
     change: Partial<ScheduleInput> & { owner?: { id: string; login: string } },
+    /** AFS-493: who changes it: they do not decide the approvals of what it then launches. */
+    by: { id: string; login: string },
   ): Promise<Schedule> {
     const before = await this.row(id);
     if (!before) throw new ScheduleError('not_found', 'No such schedule');
@@ -591,7 +605,33 @@ export class Schedules {
       ...(firingOf(before)?.due ? {} : { firing_json: null }),
       ...(change.owner ? { owner_id: change.owner.id, owner_login: change.owner.login } : {}),
     };
-    await this.db.updateTable('schedule').set(set).where('id', '=', id).execute();
+    await this.db.transaction().execute(async (trx) => {
+      // Read again: what somebody else changed meanwhile is overwritten by this whole row, so it
+      // is this person's now.
+      const was = await trx
+        .selectFrom('schedule')
+        .selectAll()
+        .where('id', '=', id)
+        .executeTakeFirst();
+      await trx.updateTable('schedule').set(set).where('id', '=', id).execute();
+      const runs = (r: Partial<Row>) => ({
+        when: [r.kind, r.cron, r.timezone, r.once_at],
+        enabled: r.enabled,
+        mode: r.mode,
+        commit: r.commit_id,
+        ...inputSettings(r.inputs_json),
+      });
+      if (was)
+        await noteChanges(
+          trx,
+          { kind: 'schedule', id },
+          // Turned off, it launches nothing: only turning it on is behind a run.
+          changedSettings(runs(was), runs({ ...was, ...set })).filter(
+            (s) => s !== 'enabled' || enabled,
+          ),
+          by,
+        );
+    });
     this.wake();
     return (await this.withRuns([of((await this.row(id)) as Row, now)]))[0] as Schedule;
   }
@@ -638,6 +678,7 @@ export class Schedules {
   async remove(id: string): Promise<void> {
     const done = await this.db.deleteFrom('schedule').where('id', '=', id).executeTakeFirst();
     if (!done.numDeletedRows) throw new ScheduleError('not_found', 'No such schedule');
+    await forgetChanges(this.db, 'schedule', [id]);
   }
 
   // --- firing
@@ -943,8 +984,18 @@ export class Schedules {
       if (!(await this.keep(going, own))) throw new GivenBack();
     }
     const shown = withoutSecrets(prepared.launch, prepared.form.fields).inputs;
+    // AFS-493: it launches as its owner; who else set what it runs is kept with the run.
+    const changedBy = await changersOf(
+      this.db,
+      { schedule: row.id, operation: config.id, since: row.created_at },
+      owner.id,
+    );
     const run = await this.deps.queue.enqueue(
-      { ...prepared.launch, schedule: row.id },
+      {
+        ...prepared.launch,
+        schedule: row.id,
+        ...(changedBy.length ? { through: { changedBy } } : {}),
+      },
       shown,
       { id: owner.id, login: owner.login },
       config.name,

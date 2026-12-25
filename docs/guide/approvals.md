@@ -19,6 +19,19 @@ or notifying anyone.
 - **No self-approval by default**: whoever launched the run cannot approve it unless an
   administrator enables **A launcher decides their own approvals** under **Govern › Access**
   (`selfApprove`).
+- **The same holds for who chose what an unattended run does.** A schedule or a
+  [signed link](actions.md#signed-links-automated-triggers) launches as its owner, whoever changed
+  it last. So the run's approvals are not decided by:
+  - whoever made the schedule, or last changed its devices, inputs, mode, commit or rule, even when
+    somebody else owns it;
+  - whoever changed the operation it runs (its flow, inventory, devices, inputs, mode,
+    credentials, environment or its published form) after the schedule or the link was made.
+
+  They are not asked for the decision. Those who may decide read who set the schedule, who changed
+  the operation, or which signed link was used, beside who launched the run. **Run again** keeps this. A new name, a new
+  description or pausing the schedule bars nobody, and neither does a change made after the run was
+  launched. Who edits the flow in Git or a workspace inventory is not barred: the evidence below
+  shows those changes.
 
 ## Reviewing, deciding and timeouts
 
