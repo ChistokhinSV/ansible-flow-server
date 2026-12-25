@@ -1,0 +1,47 @@
+// AFS-504: an input's value as the text of a form field and back, without changing it on the way: a
+// default nobody edited reached the run as other values (a list of maps cut at its commas, null and
+// 1.5 as texts). Pure: the pages use it too.
+
+/** Whether a list reads the same as items separated by commas. */
+const plain = (items: readonly unknown[]) =>
+  items.length > 0 &&
+  items.every((v) => typeof v === 'string' && v !== '' && v === v.trim() && !v.includes(',')) &&
+  !(items[0] as string).startsWith('[');
+
+/** A value as the text of its field: what `parseInput` reads back as the same value. */
+export function valueText(value: unknown): string {
+  if (value === undefined) return '';
+  if (Array.isArray(value)) {
+    if (!value.length) return '';
+    return plain(value) ? value.join(', ') : JSON.stringify(value);
+  }
+  return value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+/**
+ * The value a field's text stands for: one of `known` (the flow's default, the start value, an
+ * earlier run's), when the text is that value's own; else what the text was read as, `read`.
+ */
+export function givenValue(
+  type: string | undefined,
+  text: string,
+  read: unknown,
+  known: readonly unknown[],
+): unknown {
+  const t = text.trim();
+  if (type === 'host_list') return read;
+  const same = known.find((v) => v !== undefined && valueText(v).trim() === t);
+  if (same !== undefined) return same;
+  // An input of any kind: a number typed over a number is one, as is a list or a map.
+  if (type !== 'any' && type !== undefined) return read;
+  const like = known.find((v) => v !== undefined);
+  if (typeof like !== 'number' && (typeof like !== 'object' || like === null)) return read;
+  try {
+    const v = JSON.parse(t);
+    return typeof v === typeof like && Array.isArray(v) === Array.isArray(like) && v !== null
+      ? v
+      : read;
+  } catch {
+    return read;
+  }
+}

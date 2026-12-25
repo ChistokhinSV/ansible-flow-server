@@ -181,6 +181,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A start value nobody edited runs as it is written: a list of maps, an item with a comma, `null` or `1.5` no longer reaches the run as another value.
 - A run whose Ansible was killed, or that was stopped inside a step, says its devices stopped there with an unknown effect. It no longer says they went well or were not changed.
 - When the connection to Docker or Podman breaks, a run goes on with its container and takes its real result. It is no longer marked failed while Ansible still changes devices. While the engine does not answer, the run says so and is held.
 - After a restart, the server and workers take no run until the containers left from before are gone.
@@ -194,7 +195,7 @@ All notable changes to Ansible Flow Server.
 - A run that waited through an upgrade with hosts an older version had read says why it stops and what to do. Before you upgrade, let runs on a dynamic inventory that are queued or wait for an approval finish, or cancel them.
 - When a dynamic inventory cannot be read again before a launch, the advice given is one that works.
 - Passwords in `curl -u`, `Authorization` headers, comments in plain words and pairs of a name and a value are hidden in inventories.
-- An operation's device scope now holds for every step: steps with a target of their own, subflows and delegated tasks count with the devices picked. A step whose devices cannot be known before the run is refused with the reason.
+- An operation's device scope now holds for every step: steps with a target of their own, subflows, delegated tasks and tasks that set `ansible_host` (in a step, a role and its variable files, a wrapped playbook) count with the devices picked. A step whose devices cannot be known before the run is refused with the reason.
 - What would run, the real-run question and the operation's page name the devices steps reach besides the ones picked.
 - An operation's page starts only what it shows. When the mode, commit, inventory or form changed since it was opened, nothing runs: the page says what changed and asks again. Pages opened before the upgrade ask to be reloaded before a real run.
 - The launch page and Run on the canvas start only the plan that was on the screen. When it changed, nothing runs and the page shows the difference.

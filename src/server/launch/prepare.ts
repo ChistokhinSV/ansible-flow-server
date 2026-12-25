@@ -5,7 +5,6 @@
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
 import {
-  inputText,
   type LaunchField,
   launchFields,
   readFields,
@@ -37,6 +36,7 @@ import { type Happens, happensOf } from './happens';
 import { stepDevicesOf } from './reach';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
+import { givenValue, valueText } from './values';
 import {
   type DroppedDevice,
   playbookSteps,
@@ -56,6 +56,8 @@ export interface LaunchRequest {
   commit?: string;
   /** AFS-26: a dev bundle's id: its commit runs, in check mode only. */
   dev?: string;
+  /** AFS-504: the values some of the texts were made of (an earlier run's): a text left as it was is its value. */
+  values?: Record<string, unknown>;
   /** The inputs as typed: text per input, read as the input's type. */
   inputs?: Record<string, string>;
   limit?: string;
@@ -422,7 +424,11 @@ export async function prepareLaunch(
   markTargets(flow.doc, fields);
   for (const field of fields) {
     const given = flow.doc.flow.inputs?.[field.name]?.default;
-    if (given !== undefined && !field.secret) field.flowDefault = inputText(given);
+    if (field.secret) continue;
+    if (given !== undefined) field.flowDefault = valueText(given);
+    // AFS-504: the text of its value, from which the same value is read again.
+    const start = config.inputs[field.name] ?? given;
+    if (start !== undefined) field.text = valueText(start);
   }
   const steps = stepsOf(flow.doc);
   const approvals = approvalsOf(flow.doc);
@@ -473,6 +479,19 @@ export async function prepareLaunch(
     if (field.required && !texts[field.name]?.trim())
       problems.push({ field: field.name, message: `${field.name} is required` });
   const read = readFields(fields, texts);
+  if ('inputs' in read)
+    for (const field of fields)
+      if (!field.secret && field.name in read.inputs)
+        read.inputs[field.name] = givenValue(
+          field.type,
+          texts[field.name] ?? '',
+          read.inputs[field.name],
+          [
+            request.values?.[field.name],
+            flow.doc.flow.inputs?.[field.name]?.default,
+            config.inputs[field.name],
+          ],
+        );
   if ('error' in read && !problems.some((p) => p.field === read.field))
     problems.push({ field: read.field, message: read.error });
   // AFS-427: hosts typed at launch join a named inventory: a workspace one or a file.
@@ -544,12 +563,20 @@ export async function prepareLaunch(
     ).catch(() => undefined);
     return inventoryNames;
   };
+  const scoped = !!(
+    await deps.db
+      .selectFrom('launch_config')
+      .select('form_scope')
+      .where('id', '=', config.id)
+      .executeTakeFirst()
+  )?.form_scope;
+  const files = () => deps.git.files(project.id, commit);
   let wrapped: { devices: string[]; limitHosts: string[] } | undefined;
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
     const readings = await Promise.all(
       [...new Set(playbooks.map((n) => n.impl?.ref ?? ''))].map((ref) =>
-        readPlaybook(readText, ref),
+        readPlaybook(readText, ref, scoped ? files : undefined),
       ),
     );
     const names = await namesOf();
@@ -588,11 +615,6 @@ export async function prepareLaunch(
 
   // AFS-463: the devices steps reach on their own. An operation held to a device scope has the
   // roles and task files of its steps read too: a delegation in one leaves the scope as well.
-  const held = await deps.db
-    .selectFrom('launch_config')
-    .select('form_scope')
-    .where('id', '=', config.id)
-    .executeTakeFirst();
   const secret = new Set(fields.filter((f) => f.secret).map((f) => f.name));
   const stepDevices = await stepDevicesOf({
     doc: flow.doc,
@@ -604,7 +626,7 @@ export async function prepareLaunch(
       ].filter(([n, v]) => !secret.has(n) && v !== undefined),
     ),
     inventory: namesOf,
-    ...(held?.form_scope ? { read: readText } : {}),
+    ...(scoped ? { read: readText, files } : {}),
   });
   const limitNames = stepDevices.length && limit ? await namesOf() : undefined;
   const limited = limit && limitNames ? hostsOf(limit, limitNames) : undefined;

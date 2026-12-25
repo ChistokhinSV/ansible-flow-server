@@ -5,7 +5,7 @@
 // AFS-85: a configuration's page is four tabs (Launch, Runs, Schedules, Settings), each with an
 // address; the launch form comes first, and what is rarely typed is folded away.
 
-import { inputText, readFields, realRunLines } from '@ansible-flow/core/run/launch';
+import { readFields, realRunLines } from '@ansible-flow/core/run/launch';
 import {
   type FormEvent,
   Fragment,
@@ -19,6 +19,7 @@ import {
 import { errorsLead, type FlowError } from '../server/flowErrors';
 import type { FactsReply } from '../server/launch/facts';
 import { type StepDevices, stepDevicesWords } from '../server/launch/stepDevices';
+import { valueText } from '../server/launch/values';
 import { type CredentialKind, KIND_NAME as KIND_LABEL } from '../server/secrets/kinds';
 import { atLeast, flowLevel, useProjectAccess } from './access';
 import { LaunchFormSection } from './actionEdit';
@@ -138,7 +139,7 @@ export function fillFrom(
       secret.push(f.name);
       continue;
     }
-    const text = inputText(run.inputs[f.name]);
+    const text = valueText(run.inputs[f.name]);
     if (text !== f.text) texts[f.name] = text;
   }
   const differs: string[] = [];

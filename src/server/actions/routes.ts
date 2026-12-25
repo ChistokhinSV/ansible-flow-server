@@ -21,7 +21,7 @@
 import type { ServerResponse } from 'node:http';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { RunView } from '@ansible-flow/core/protocol';
-import { inputText, parseInput } from '@ansible-flow/core/run/launch';
+import { parseInput } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
 import { versionOf } from '../api/versions';
@@ -50,6 +50,7 @@ import {
 } from '../launch/prepare';
 import { withinLimit } from '../launch/reach';
 import { stepDevicesWords } from '../launch/stepDevices';
+import { valueText } from '../launch/values';
 import { getProject, getWorkspace } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
@@ -295,7 +296,7 @@ async function whomToAsk(
 function againAddress(action: Action, run: Run): string {
   const query = new URLSearchParams();
   for (const a of action.asked)
-    if (a.name in run.inputs) query.set(a.name, inputText(run.inputs[a.name]));
+    if (a.name in run.inputs) query.set(a.name, valueText(run.inputs[a.name]));
   const q = query.toString();
   return `/operations/${action.id}${q ? `?${q}` : ''}`;
 }

@@ -11,7 +11,6 @@
 // commit than the configuration names or for a dev run, and its inputs read again as the flow's
 // types. Approvals are asked again: a run's approvals are its own. `{}` is 1.1's Run again.
 
-import { inputText } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
 import { scopeRefusal } from '../actions/scope';
@@ -28,6 +27,7 @@ import {
   type StepAsked,
   withoutSecrets,
 } from '../launch/prepare';
+import { valueText } from '../launch/values';
 import { getProject } from '../projects/store';
 import { notFinished } from './contact';
 import { lostReportOf } from './contactRoutes';
@@ -431,7 +431,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
 
     // The launch's checks, with the run's inputs, at its commit or the newest.
     const inputs = (await queue.inputsOf(id)) ?? {};
-    const typed = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, inputText(v)]));
+    const typed = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, valueText(v)]));
     const {
       environment: _environment,
       inventory: _inventory,
@@ -455,6 +455,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
               commit: old.commit,
               mode,
               inputs: typed,
+              values: inputs,
               limit: old.limit ?? '',
               ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
             },
@@ -467,6 +468,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
               ...(ownBranch && old.ref ? { ref: old.ref } : {}),
               mode,
               inputs: typed,
+              values: inputs,
               limit: old.limit ?? '',
               ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
             },

@@ -1,9 +1,10 @@
 // Operations: a flow of a project with what a run of it needs, saved under a name,
 // so launching is one choice instead of a form filled in again each time. A configuration
 // names; it holds no secret (those are credentials) and no copy of the flow (that is git's).
+
 import { randomUUID } from 'node:crypto';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
-import { inputText, launchFields, parseInput } from '@ansible-flow/core/run/launch';
+import { launchFields, parseInput } from '@ansible-flow/core/run/launch';
 import type { Kysely, Selectable } from 'kysely';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
@@ -26,6 +27,7 @@ import {
 } from '../runs/targets';
 import type { CredentialKind } from '../secrets/credentials';
 import { KIND_NAME } from '../secrets/kinds';
+import { valueText } from './values';
 
 export type RunMode = 'check' | 'real';
 
@@ -463,7 +465,7 @@ export class LaunchConfigs {
           `${key} is a secret input: it is not kept as a start value. Store it on the launch form (Store this value), use a credential, or give it at launch`,
           key,
         );
-      const read = parseInput(field.type, inputText(value));
+      const read = parseInput(field.type, valueText(value));
       if ('error' in read) throw invalid(`${key}: ${read.error}`, key);
     }
 

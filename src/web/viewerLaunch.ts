@@ -4,10 +4,12 @@
 // person picks one first; the picker also offers a new one (AFS-97), as it does when there is none.
 // Save as Operation in the dialog keeps its inputs as a new configuration like the one
 // chosen (AFS-97, designer AFD-300).
+
 import type { HostMessage } from '@ansible-flow/core/protocol';
-import { inputText, type LaunchField, type LaunchPlan } from '@ansible-flow/core/run/launch';
+import type { LaunchField, LaunchPlan } from '@ansible-flow/core/run/launch';
 import { type FailureFilters, type PointSpec, pointNode } from '@ansible-flow/core/run/step';
 import type { FactsReply } from '../server/launch/facts';
+import { valueText } from '../server/launch/values';
 import type { LaunchCheck, LaunchForm } from './api';
 import { noHostWhy } from './noHost';
 import { movedWords, planChangedWords, screenFacts } from './planWords';
@@ -73,7 +75,7 @@ const call = (url: string, body?: unknown): Promise<Reply> =>
 
 /** The dialog's values as the server reads typed inputs: text per input. */
 const texts = (inputs: Record<string, unknown>) =>
-  Object.fromEntries(Object.entries(inputs).map(([name, value]) => [name, inputText(value)]));
+  Object.fromEntries(Object.entries(inputs).map(([name, value]) => [name, valueText(value)]));
 
 const why = (reply: Reply, fallback: string): string =>
   reply.status === 403
