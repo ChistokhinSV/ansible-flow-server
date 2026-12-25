@@ -3,13 +3,13 @@
 // Ansible would (@ansible-flow/node checkModeScan) and says which steps do, and which it cannot
 // know of; the server only puts the commit's files where it can read them.
 import { randomUUID } from 'node:crypto';
-import { lstat, readdir, realpath, rm } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { externalSteps } from '@ansible-flow/core/ai/runTools';
 import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
-import { scanExternal } from '@ansible-flow/node/ai/checkModeScan';
+import { mayKeepPlugins, scanExternal } from '@ansible-flow/node/ai/checkModeScan';
 import type { Git } from '../projects/git';
 
 export interface InsideSteps {
@@ -67,24 +67,41 @@ async function read(
   flowFile: string,
   external: Parameters<typeof scanExternal>[2],
 ): Promise<InsideSteps> {
-  // A module says itself what it does in a check; only the repository's own ones have to be read.
+  // A module says itself what it does in a check; only the repository's own ones have to be read
+  // (AFD-506: also action plugins, collections, and folders an ansible.cfg names).
   const plain = external.every((s) => s.kind === 'task' && !s.lookups?.length);
-  if (plain && !(await git.files(projectId, commit)).some((f) => /(^|\/)library\//.test(f)))
+  if (plain && !mayKeepPlugins(await git.files(projectId, commit)))
     return { steps: [], unknown: [] };
   const dir = join(tmpdir(), `afs-inside-${randomUUID()}`);
   try {
     await git.checkout(projectId, commit, dir);
-    await dropLinksOut(dir);
+    const hidden = await closeLinksOut(dir);
     const { found, unchecked } = await scanExternal(dir, join(dir, dirname(flowFile)), external);
-    return { steps: found, unknown: unchecked };
+    return { steps: found, unknown: [...unchecked, ...behindLinks(external, unchecked, hidden)] };
   } finally {
     await git.removeCheckout(projectId, dir).catch(() => rm(dir, { recursive: true, force: true }));
   }
 }
 
-/** A link of the repository that leads out of it would have the server read its own files. */
-async function dropLinksOut(root: string): Promise<void> {
+/**
+ * What stands in place of a link that leads out: no YAML, no Ansible module and no plugin that knows
+ * check mode, so a step that uses it is not known. `import` keeps the reader from taking it for a
+ * module's documentation.
+ */
+const CLOSED = 'import: [a link that leads out of the repository is not followed\n';
+
+/** Folders whose files Ansible looks for without a word when they are not there. */
+const LOOKED_IN =
+  /(^|\/)((library|action_plugins|collections|ansible_collections)(\/[^.]*)?|tasks|handlers|meta|defaults|vars|ansible\.cfg)$/;
+
+/**
+ * A link of the repository that leads out of it would have the server read its own files: each is
+ * replaced by a text that says nothing. Gives the ones the reader would pass over in silence: folders
+ * it lists, and what ansible.cfg names.
+ */
+export async function closeLinksOut(root: string): Promise<string[]> {
   const top = await realpath(root);
+  const closed: string[] = [];
   const walk = async (dir: string): Promise<void> => {
     for (const e of await readdir(dir, { withFileTypes: true })) {
       if (e.name === '.git' && dir === root) continue;
@@ -92,9 +109,33 @@ async function dropLinksOut(root: string): Promise<void> {
       if (e.isDirectory()) await walk(path);
       else if ((await lstat(path)).isSymbolicLink()) {
         const to = await realpath(path).catch(() => undefined);
-        if (!to || relative(top, to).startsWith('..')) await rm(path, { force: true });
+        if (to && !relative(top, to).startsWith('..') && !isAbsolute(relative(top, to))) continue;
+        await rm(path, { force: true });
+        await writeFile(path, CLOSED);
+        closed.push(relative(root, path).replaceAll('\\', '/'));
       }
     }
   };
   await walk(root);
+  if (!closed.length) return closed;
+  const config = await readFile(join(root, 'ansible.cfg'), 'utf8').catch(() => '');
+  return closed.filter((path) => LOOKED_IN.test(path) || config.includes(path));
+}
+
+/** The steps that may use what is behind those links, unless they are not known already. */
+function behindLinks(
+  external: Parameters<typeof scanExternal>[2],
+  unknown: string[],
+  hidden: string[],
+): string[] {
+  if (!hidden.length) return [];
+  const why = `${hidden.slice(0, 3).join(', ')}${hidden.length > 3 ? ` and ${hidden.length - 3} more` : ''} ${hidden.length === 1 ? 'is a link' : 'are links'} out of the repository`;
+  return external
+    .filter(
+      (s) =>
+        // Ansible's own modules by their full name are never the repository's.
+        !(s.kind === 'task' && s.ref.startsWith('ansible.builtin.')) &&
+        !unknown.some((u) => u.startsWith(`${s.path} (`)),
+    )
+    .map((s) => `${s.path} (${s.kind === 'task' ? s.ref : `${s.kind} ${s.ref}`.trim()}: ${why})`);
 }
