@@ -27,7 +27,13 @@ const SERVICE = { dn: 'cn=svc-flows,ou=services,dc=example,dc=net', password: 's
 function directory() {
   const entries = new Map<string, Record<string, string[]>>();
   const passwords = new Map<string, string>([[SERVICE.dn, SERVICE.password]]);
-  const state = { down: false, binds: [] as string[], missing: new Set<string>() };
+  const state = {
+    down: false,
+    binds: [] as string[],
+    missing: new Set<string>(),
+    /** A filter with this in it fails, as a directory that stops in the middle does. */
+    failing: undefined as string | undefined,
+  };
   const decode = (v: string) =>
     v.replace(/\\([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(Number.parseInt(h, 16)));
   /** Every (attr=value) of the filter must hold (the filters this server builds are ANDs). */
@@ -56,11 +62,12 @@ function directory() {
         // As ldapts says LDAP's noSuchObject.
         if (state.missing.has(base))
           throw Object.assign(new Error('Code: 0x20'), { code: 32, name: 'NoSuchObjectError' });
+        if (state.failing && filter.includes(state.failing)) throw new Error('read ECONNRESET');
         const out: DirectoryEntry[] = [];
         for (const [dn, attrs] of entries) {
           const inBase =
             options.scope === 'base' ? dn === base : dn.toLowerCase().endsWith(base.toLowerCase());
-          if (inBase && (options.scope === 'base' || matches(attrs, dn, filter)))
+          if (inBase && matches(attrs, dn, filter))
             out.push({
               dn,
               attrs: Object.fromEntries(
@@ -71,7 +78,8 @@ function directory() {
               ),
             });
         }
-        if (options.scope === 'base' && !out.length && base) out.push({ dn: base, attrs: {} });
+        // A base that is only a place in this directory (ou=people) is there too.
+        if (options.scope === 'base' && !entries.has(base)) out.push({ dn: base, attrs: {} });
         return out;
       },
       async close() {},
@@ -230,6 +238,47 @@ describe('sign-in with an LDAP directory', () => {
     expect((await signIn('mia', 'mia-directory-pw')).statusCode).toBe(200);
     const list = (await call('GET', '/api/v2/admin/ldap-directories', admin)).json();
     expect(list[0].lastSyncResult).toMatch(/did not answer/);
+  });
+
+  it('AFS-491: a person the user filter now excludes is disabled as one who left', async () => {
+    const page = `/api/v2/admin/ldap-directories/${dirId}`;
+    const sync = async () => (await call('POST', `${page}/sync`, admin)).json();
+    const mia = cookieOf((await signIn('mia', 'mia-directory-pw')).headers['set-cookie']);
+    const token = (await call('POST', '/api/v2/tokens', mia, { name: 'script' })).json().token;
+    const withToken = () =>
+      app.inject({ url: '/api/v2/session', headers: { authorization: `Bearer ${token}` } });
+    expect((await withToken()).statusCode).toBe(200);
+    const entry = ldap.entries.get(MIA) as Record<string, string[]>;
+    // Still matched: nothing changes, whatever they are called there now.
+    expect(await sync()).toMatchObject({ checked: 1, disabled: 0 });
+
+    // The filter asks for a department she is not in.
+    const filter = '(&(objectClass=inetOrgPerson)(uid={login})(departmentNumber=42))';
+    const changed = await call('PATCH', page, admin, { userFilter: filter });
+    expect(changed.statusCode).toBe(200);
+    // The directory stops answering in the middle: nobody is locked out.
+    ldap.state.failing = 'departmentNumber';
+    expect(await sync()).toMatchObject({ checked: 0, disabled: 0 });
+    expect((await call('GET', '/api/v2/session', mia)).statusCode).toBe(200);
+    ldap.state.failing = undefined;
+
+    expect(await sync()).toMatchObject({ checked: 1, disabled: 1 });
+    expect((await call('GET', '/api/v2/session', mia)).statusCode).toBe(401);
+    expect((await withToken()).statusCode).toBe(401);
+    expect((await signIn('mia', 'mia-directory-pw')).statusCode).toBe(401);
+    // An account of this server is not the directory's to disable.
+    expect((await call('GET', '/api/v2/session', admin)).statusCode).toBe(200);
+
+    // Matched again (she moved there): enabled again.
+    entry.departmentnumber = ['42'];
+    expect(await sync()).toMatchObject({ checked: 1, disabled: 0 });
+    expect((await signIn('mia', 'mia-directory-pw')).statusCode).toBe(200);
+    // Signing in by mail, which is not the login attribute, is a way in too: not excluded.
+    await call('PATCH', page, admin, { userFilter: '(mail={login})' });
+    expect(await sync()).toMatchObject({ checked: 1, disabled: 0 });
+    await call('PATCH', page, admin, {
+      userFilter: '(&(objectClass=inetOrgPerson)(uid={login}))',
+    });
   });
 
   it('AFS-307: a base that is not there is said so by Test and by a sync, which disables nobody', async () => {
