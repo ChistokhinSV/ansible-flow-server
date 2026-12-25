@@ -24,6 +24,7 @@ import { flowAt } from '../launch/configs';
 import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import type { Git } from '../projects/git';
+import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
 import {
   type ContactRecord,
@@ -168,6 +169,17 @@ export class WorkerJobs {
     if (!job) return undefined;
     const r = job.run;
     try {
+      // AFS-492: as the built-in worker does (runs/jobLink.ts): not run without its files.
+      const missing =
+        r.kind === 'scenarios' ? undefined : await missingFiles(this.deps.git, r.project, r.commit);
+      if (missing) {
+        await queue.finish(r.id, job.token, 'failed', missing);
+        await appendFile(this.deps.outputFile(r.id), `Error: ${missing}\n`, { mode: 0o600 }).catch(
+          () => undefined,
+        );
+        this.deps.hub?.ended(r.id);
+        return undefined;
+      }
       // AFS-163: a run without its own image gets the server's default now, kept on the run.
       const image = r.eeImage ?? (await this.deps.defaultImage());
       if (!r.eeImage) await queue.keepImage(r.id, image);

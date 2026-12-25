@@ -25,6 +25,7 @@ import {
   modelOfText,
 } from '../inventories/store';
 import { type Git, GitError, refProblem } from '../projects/git';
+import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { VarIndexes } from '../projects/vars';
@@ -439,6 +440,12 @@ export async function prepareLaunch(
   };
 
   const problems: Problem[] = [];
+  // AFS-492: files the commit names and the server has not: a run would not notice.
+  const missing = await missingFiles(deps.git, project.id, commit).catch((e) => {
+    if (!(e instanceof GitError)) throw e;
+    return `The files of commit ${commit.slice(0, 12)} could not be checked: ${e.message}`;
+  });
+  if (missing) problems.push({ message: missing });
   const known = new Set(fields.map((f) => f.name));
   for (const name of Object.keys(request.inputs ?? {}))
     if (!known.has(name))

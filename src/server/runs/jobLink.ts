@@ -192,6 +192,13 @@ export class LocalLink implements JobLink {
     const r = this.job.run;
     this.project = await getProject(this.deps.db, r.project);
     if (!this.project) return undefined;
+    // AFS-492: the launch refused it already, unless the run was queued before the server could
+    // tell. A scenario check plays its steps and needs none of the files.
+    const missing =
+      r.kind === 'scenarios'
+        ? undefined
+        : await this.deps.workdirs.missing(this.project.id, r.commit);
+    if (missing) throw new Error(missing);
     // The commit's files: the project's own folder for its branch, else one for this run.
     const lasting = r.ref === this.project.gitRef && r.commit === this.project.commit;
     return this.deps.workdirs.checkout(this.project.id, r.commit, lasting, r.id);

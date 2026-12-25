@@ -37,6 +37,24 @@ branch**.
 The project's status badge shows **up to date**, **not read yet**, **empty**, or **cannot be read**
 (runs continue using the last fetched commit until fixed on **Settings › Look at the source now**).
 
+### Submodules and Git LFS
+
+The server reads the repository itself: it fetches neither **submodules** nor **Git LFS** files. A
+run would find an empty folder or a short pointer text in their place and could still end well, so
+**runs of a commit that names any are refused**, checks and schedules too, with their paths. The
+project's status line and **Files** say it before you launch.
+
+- **Used by a flow**: keep the files in the repository itself, or install roles through a
+  collection in the [environment](environments.md).
+- **Used by no flow** (a documentation theme, pictures): mark the paths `export-ignore` in
+  `.gitattributes` at the top of the repository and commit it. Runs then get none of these files;
+  a step that does name one fails.
+
+  ```gitattributes
+  docs/theme export-ignore
+  docs/images export-ignore
+  ```
+
 ### Starting a hosted project from a sample or an archive
 
 A hosted project can get its first commit from the server (when created or on its **Overview** while

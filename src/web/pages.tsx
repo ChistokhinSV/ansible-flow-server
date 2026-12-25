@@ -219,6 +219,10 @@ export function ProjectStatus({
         </span>
       )}
       {project.library && <span className="badge">library</span>}
+      {/* AFS-492: its commit names files the server has not: no run of it starts. */}
+      {project.missingFiles && !quiet && (
+        <span className="bad-text">Runs are refused. {project.missingFiles}.</span>
+      )}
       {project.sync.error && (!quiet || needsSignIn(project.sync.error)) && (
         <span className="bad-text">
           {quiet ? '' : project.sync.error}

@@ -177,6 +177,11 @@ const VERDICT = of('passed', 'failed', 'simulated', 'not-checked');
 const CHECK_STATE = of('queued', 'running', 'passed', 'failed', 'error', 'dropped');
 
 const mode = of('check', 'real');
+const MISSING_FILES = {
+  ...str,
+  description:
+    'Why runs of this commit are refused: submodules or Git LFS files, whose content the server does not have (absent: it has every file)',
+};
 const runState = of('queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled', 'lost');
 const flowError = open(
   obj({ message: str }, { node: str, step: str, path: str, level: str, code: str }),
@@ -640,7 +645,13 @@ export const SCHEMAS = {
       hookSigned: bool,
       library: bool,
     },
-    { gitUrl: str, gitCredential: str, commit: str, description: str },
+    {
+      gitUrl: str,
+      gitCredential: str,
+      commit: str,
+      description: str,
+      missingFiles: MISSING_FILES,
+    },
     'A project: a git repository of flows',
   ),
   TokenInfo: BASES.TokenInfo,
@@ -2423,7 +2434,7 @@ export const ANSWERS = {
         obj({ path: str, size: int }, { executable: { const: true }, link: { const: true } }),
       ),
     },
-    { commit: str },
+    { commit: str, missingFiles: MISSING_FILES },
     "A branch's files",
   ),
   fileHistory: listOf(

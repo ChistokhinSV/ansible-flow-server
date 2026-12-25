@@ -154,6 +154,27 @@ describe('the files page', () => {
     expect(screen.queryByText(/Changes not saved/)).toBeNull();
   });
 
+  it('AFS-492: says once why runs are refused: the status line, or the files of another branch', async () => {
+    const missingFiles = 'The server does not have the submodule roles/edge_base';
+    routes['GET /workspaces/net/projects'] = () => ({ body: [{ ...project, missingFiles }] });
+    routes['GET /projects/p1/files?branch=main'] = () => ({
+      body: { branch: 'main', commit: COMMIT, files, missingFiles },
+    });
+    routes['GET /projects/p1/files?branch=try%2Ffiles'] = () => ({
+      body: { branch: 'try/files', commit: COMMIT, files, missingFiles },
+    });
+    window.history.replaceState(null, '', '/w/net/core/files');
+    const page = render(<App />);
+    await screen.findByText(/^Runs are refused\./);
+    await waitFor(() => expect(screen.getAllByText(/templates/).length).toBeGreaterThan(0));
+    expect(screen.getAllByText(/roles\/edge_base/)).toHaveLength(1);
+    page.unmount();
+    routes['GET /workspaces/net/projects'] = () => ({ body: [project] });
+    window.history.replaceState(null, '', '/w/net/core/files?branch=try%2Ffiles');
+    render(<App />);
+    expect(await screen.findByText(`${missingFiles}.`)).toBeTruthy();
+  });
+
   it('AFS-140: keeps every file of an upload, checks paths when typed, says a delete is pending', async () => {
     window.history.replaceState(null, '', '/w/net/core/files?path=templates%2Fweb.conf.j2');
     render(<App />);

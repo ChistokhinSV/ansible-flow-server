@@ -529,7 +529,7 @@ export const api = {
   pushes: (id: string) => call<Push[]>('GET', `/projects/${id}/pushes?limit=20`),
   /** AFS-78: the files of the project's branch, or of `branch`. */
   files: (id: string, branch?: string) =>
-    call<{ branch: string; commit?: string; files: FileEntry[] }>(
+    call<{ branch: string; commit?: string; files: FileEntry[]; missingFiles?: string }>(
       'GET',
       `/projects/${id}/files${branch ? `?branch=${encodeURIComponent(branch)}` : ''}`,
     ),

@@ -48,6 +48,8 @@ export interface Project {
   library: boolean;
   /** AFS-150: what the project is for, in a line. */
   description?: string;
+  /** AFS-492: why runs of `commit` are refused: files the server has not (in the API's answers). */
+  missingFiles?: string;
 }
 
 export class ProjectError extends Error {

@@ -22,6 +22,7 @@ import {
   LOG_FORMAT,
   parseLog,
 } from '@ansible-flow/node/history/gitLog';
+import * as tar from 'tar';
 import { refProblem } from './refName';
 
 /** How long a fetch may take. */
@@ -53,6 +54,24 @@ export interface TreeEntry {
   object: string;
   size: number;
 }
+
+/**
+ * AFS-492: what a commit names but does not hold: its submodules (their files are in another
+ * repository) and its Git LFS files (git has a short pointer in place of each). `leftOut`: those of
+ * them the repository itself marks `export-ignore`, so they are no part of what a run gets.
+ */
+export interface NotHeld {
+  submodules: string[];
+  lfs: string[];
+  leftOut: string[];
+}
+
+/** An LFS pointer is smaller than this, and never shorter than one with its shortest lines. */
+const POINTER_BYTES = { min: 120, max: 1024 };
+const POINTER =
+  /^version https:\/\/(?:git-lfs|hawser)\.github\.com\/spec\/v1\n(?:ext-\d[^\n]*\n)*oid sha256:[0-9a-f]{64}\nsize \d+\n?$/;
+/** Commits whose answer is remembered (a commit never changes). */
+const NOT_HELD_KEPT = 500;
 
 export class GitError extends Error {
   constructor(
@@ -243,6 +262,8 @@ export class Git {
   private readonly hooksDir: string;
   private readonly caFile: string | undefined;
   private readonly knownHosts: string;
+
+  private readonly notHeldOf = new Map<string, Promise<NotHeld>>();
 
   constructor(private readonly options: GitOptions) {
     mkdirSync(options.reposDir, { recursive: true });
@@ -502,10 +523,16 @@ export class Git {
 
   private run(
     args: string[],
-    options: { cwd?: string; timeoutMs: number; maxBytes?: number; env?: Record<string, string> },
+    options: {
+      cwd?: string;
+      timeoutMs: number;
+      maxBytes?: number;
+      env?: Record<string, string>;
+      input?: string;
+    },
   ): Promise<Buffer> {
     return new Promise((resolve, reject) => {
-      execFile(
+      const child = execFile(
         'git',
         [...this.base(), ...args],
         {
@@ -534,6 +561,11 @@ export class Git {
           );
         },
       );
+      if (options.input !== undefined) {
+        // A git that ended early says why itself: writing to it then is no error of its own.
+        child.stdin?.on('error', () => undefined);
+        child.stdin?.end(options.input);
+      }
     });
   }
 
@@ -788,12 +820,105 @@ export class Git {
     }
   }
 
+  /** AFS-492: the submodules and Git LFS files of a commit, whose content the server has not. */
+  notHeld(projectId: string, commit: string): Promise<NotHeld> {
+    const key = `${projectId} ${commit}`;
+    let known = this.notHeldOf.get(key);
+    if (!known) {
+      known = this.lookNotHeld(projectId, commit);
+      this.notHeldOf.set(key, known);
+      known.catch(() => this.notHeldOf.delete(key));
+      if (this.notHeldOf.size > NOT_HELD_KEPT)
+        this.notHeldOf.delete(this.notHeldOf.keys().next().value as string);
+    }
+    return known;
+  }
+
+  private async lookNotHeld(projectId: string, commit: string): Promise<NotHeld> {
+    if (!COMMIT.test(commit)) throw new GitError('Not a commit');
+    const opts = {
+      cwd: this.mirror(projectId),
+      timeoutMs: FETCH_TIMEOUT_MS,
+      maxBytes: 64 * 1024 * 1024,
+    };
+    const out = await this.run(['ls-tree', '-r', '-l', '-z', commit], opts);
+    const submodules: string[] = [];
+    /** Files as small as a pointer, by object. */
+    const small = new Map<string, string[]>();
+    for (const line of out.toString('utf8').split('\0')) {
+      const m = /^(\d{6}) (\w+) ([0-9a-f]{40,64}) +(-|\d+)\t(.+)$/s.exec(line);
+      if (!m) continue;
+      const [, mode, type, object, size, path] = m as unknown as string[];
+      if (type === 'commit') submodules.push(path as string);
+      else if (
+        mode !== '120000' &&
+        Number(size) >= POINTER_BYTES.min &&
+        Number(size) < POINTER_BYTES.max
+      )
+        small.set(object as string, [...(small.get(object as string) ?? []), path as string]);
+    }
+    const lfs: string[] = [];
+    const objects = [...small.keys()];
+    for (let i = 0; i < objects.length; i += 5000) {
+      const batch = await this.run(['cat-file', '--batch'], {
+        ...opts,
+        input: `${objects.slice(i, i + 5000).join('\n')}\n`,
+      });
+      // Each: "<object> blob <size>", the bytes, a line end.
+      for (let at = 0; at < batch.length; ) {
+        const end = batch.indexOf(10, at);
+        const head = /^([0-9a-f]+) blob (\d+)$/.exec(batch.toString('latin1', at, end));
+        if (end < 0 || !head) throw new GitError('The files of the commit cannot be read');
+        const till = end + 1 + Number(head[2]);
+        if (POINTER.test(batch.toString('utf8', end + 1, till)))
+          lfs.push(...(small.get(head[1] as string) ?? []));
+        at = till + 1;
+      }
+    }
+    lfs.sort();
+    // Which of them git leaves out of an archive of the commit: what a remote worker gets is one.
+    const inArchive = new Set<string>();
+    const all = [...submodules, ...lfs];
+    for (let i = 0; i < all.length; i += 100) {
+      const archive = await this.run(
+        ['--literal-pathspecs', 'archive', '--format=tar', commit, '--', ...all.slice(i, i + 100)],
+        opts,
+      );
+      await new Promise<void>((resolve, reject) => {
+        const list = tar.list({
+          onReadEntry: (e) => {
+            inArchive.add(e.path.replace(/\/$/, ''));
+            e.resume();
+          },
+        });
+        list.on('end', () => resolve());
+        list.on('error', reject);
+        list.end(archive);
+      });
+    }
+    const there = (path: string) => inArchive.has(path);
+    return {
+      submodules: submodules.filter(there),
+      lfs: lfs.filter(there),
+      leftOut: all.filter((p) => !there(p)),
+    };
+  }
+
   /**
    * Puts `dir` exactly at `commit`: the repository's files and nothing else. A folder that
    * is a checkout already is reset and cleaned; otherwise one is made (a git worktree of the
    * mirror, so the objects are not copied).
    */
   async checkout(projectId: string, commit: string, dir: string): Promise<void> {
+    await this.put(projectId, commit, dir);
+    // AFS-492: a submodule or LFS file the repository leaves out of what it ships is not there at
+    // all, as on a remote worker: a step that does use it fails, where an empty folder or a
+    // pointer would pass for the real thing.
+    for (const path of (await this.notHeld(projectId, commit)).leftOut)
+      await rm(join(dir, ...path.split('/')), { recursive: true, force: true });
+  }
+
+  private async put(projectId: string, commit: string, dir: string): Promise<void> {
     if (!COMMIT.test(commit)) throw new GitError('Not a commit');
     const mirror = this.mirror(projectId);
     const opts = { timeoutMs: FETCH_TIMEOUT_MS };

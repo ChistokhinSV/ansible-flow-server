@@ -1277,6 +1277,10 @@ export function FilesPage({
             )}
           </div>
           <Loading state={listing} />
+          {/* AFS-492: of the project's own branch, the status line above says it. */}
+          {branch !== project.gitRef && listing.data?.missingFiles && (
+            <p className="bad-text">{listing.data.missingFiles}.</p>
+          )}
           {listing.data && !shown.length && <p className="empty">The branch has no files yet.</p>}
           <FolderView
             folder={treeOf(shown)}
