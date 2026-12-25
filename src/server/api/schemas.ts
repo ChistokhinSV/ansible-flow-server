@@ -358,7 +358,14 @@ const TARGET_WORKER = obj(
     slots: int,
     free: int,
   },
-  { off: { ...bool, description: 'The built-in worker, turned off (AFS_BUILTIN_WORKER=off)' } },
+  {
+    off: { ...bool, description: 'The built-in worker, turned off (AFS_BUILTIN_WORKER=off)' },
+    notReady: {
+      ...str,
+      description:
+        'Offline to the queue though it is heard from: why it can run nothing (its container engine does not answer, its disk is full)',
+    },
+  },
   'A worker, with its free slots',
 );
 
@@ -1380,8 +1387,12 @@ export const SCHEMAS = {
       imageCount: int,
       images: listOf(obj({ name: str }, { digest: str })),
       health: {
-        ...obj({ unsent: int, spoolMb: int, spoolMaxMb: int, cacheMb: int, cacheMaxMb: int }),
-        description: 'Its run reports not sent yet and its spool, and its snapshot cache',
+        ...obj(
+          { unsent: int, spoolMb: int, spoolMaxMb: int, cacheMb: int, cacheMaxMb: int },
+          { notReady: str },
+        ),
+        description:
+          'Its run reports not sent yet and its spool, and its snapshot cache; `notReady`: why an online worker can run nothing now (its container engine does not answer, its disk is full): it takes no job',
       },
     },
     'A worker that runs jobs (never its token)',
@@ -1819,6 +1830,12 @@ export const ANSWERS = {
         ...listOf(str),
         description:
           "AFS-331: the server certificates' SHA-256 fingerprints a pinned worker may trust now",
+      },
+      name: { ...str, description: "The worker's name now" },
+      features: {
+        ...listOf(str),
+        description:
+          'What this server takes besides the first protocol: `not-ready` (`health.notReady`: why the worker can run nothing now)',
       },
     },
     'What the worker is to do',

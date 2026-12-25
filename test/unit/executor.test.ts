@@ -1290,6 +1290,30 @@ describe('a run', () => {
       expect(await hostsKept()).toEqual(['fw-01', 'fw-02']);
     });
 
+    it('AFS-473: takes no run while its engine does not answer, and takes it when it does', async () => {
+      let up = false;
+      const { ex, seen } = executor(async () => ({ rc: 0 }), {
+        engine: {
+          againMs: 20,
+          ask: async (args) => {
+            if (args[0] === 'version' && !up) throw new Error('Cannot connect');
+            return '';
+          },
+        },
+      });
+      const run = await launch();
+      await ex.start();
+      await until(async () => !!ex.notTaking);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(seen).toHaveLength(0);
+      expect((await queue.get(run.id))?.state).toBe('queued');
+      expect(ex.notTaking).toBe('waits for its container engine, which does not answer');
+      up = true;
+      await ended(run.id);
+      expect(ex.notTaking).toBeUndefined();
+      await ex.stop();
+    });
+
     it('takes no run until the containers a stopped server left are gone', async () => {
       let state = 'away' as 'away' | 'left' | 'gone';
       const { ex, seen } = executor(async () => ({ rc: 0 }), {

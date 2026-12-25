@@ -397,7 +397,7 @@ describe.skipIf(!image || !workerImage)(
       }
       // Run containers the workers left, if a test failed half-way.
       for (const w of Object.values(workers)) {
-        const left = dockerQuiet('ps', '-aq', '--filter', `label=afs.worker=worker:${w.name}`);
+        const left = dockerQuiet('ps', '-aq', '--filter', `label=afs.worker=worker:${w.id}`);
         const ids = left.stdout.split(/\s+/).filter(Boolean);
         if (ids.length) dockerQuiet('rm', '-f', ...ids);
       }
@@ -413,13 +413,13 @@ describe.skipIf(!image || !workerImage)(
       const east = await startWorker('dc-east-1', ['site-a']);
       await startWorker('dc-west-1', ['site-a']);
       const run = await launch('Slow change', [east]);
-      // While it runs, its Ansible container carries the worker's name: what a restart of this
+      // While it runs, its Ansible container carries the worker's id: what a restart of this
       // worker sweeps by.
       const labelled = await until(
         () =>
           docker('ps', '--filter', `label=afs.run=${run.id}`, '--format', '{{.Labels}}')
             .split(',')
-            .includes('afs.worker=worker:dc-east-1') || false,
+            .includes(`afs.worker=worker:${east.id}`) || false,
         120_000,
       );
       expect(labelled, await why(run.id, east.container)).toBe(true);

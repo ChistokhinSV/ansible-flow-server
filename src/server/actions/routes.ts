@@ -731,14 +731,17 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       token: string,
     ): Promise<true | undefined> => {
       const address = `ip:${request.ip}`;
-      const wait = wrongTokens.retryAfter(address);
-      if (wait > 0) {
+      // AFS-473: refused for the address only once the token proved wrong: one bad link behind a
+      // shared address must not stop the good ones.
+      const tooMany = () => {
+        const wait = wrongTokens.retryAfter(address);
+        if (wait <= 0) return false;
         reply
           .code(429)
           .header('retry-after', String(wait))
           .send({ error: 'too_many_attempts', message: 'Too many wrong tokens: try again later' });
-        return undefined;
-      }
+        return true;
+      };
       const found = looksLikeActionToken(token) ? await actionTokenOf(db, id, token) : undefined;
       const maker = found
         ? await db
@@ -748,6 +751,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             .executeTakeFirst()
         : undefined;
       if (!found || !maker || maker.disabled === 1) {
+        if (tooMany()) return undefined;
         wrongTokens.fail(address);
         reply.code(401).send({
           error: 'unauthorized',

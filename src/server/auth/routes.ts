@@ -91,6 +91,8 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
   const { db } = deps;
   const byLogin = new FailureLimiter({ max: 5, windowMs: WINDOW_MS });
   const byAddress = new FailureLimiter({ max: 30, windowMs: WINDOW_MS });
+  // AFS-473: apart from people's sign-ins: a script with an old token must not keep them out.
+  const byTokenAddress = new FailureLimiter({ max: 30, windowMs: WINDOW_MS });
 
   app.decorateRequest('user', undefined);
   app.decorateRequest('sessionToken', undefined);
@@ -133,11 +135,13 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
     const access = request.user ? undefined : tokenOfHeader(request.headers.authorization);
     if (access && looksLikeToken(access)) {
       const address = `ip:${request.ip}`;
-      if (tooMany(reply, byAddress.retryAfter(address))) return reply;
       request.user = await tokenUser(db, access);
-      // A token that is not one counts as a wrong attempt: it must not be guessable.
+      // A token that is not one counts as a wrong attempt: it must not be guessable. AFS-473: one
+      // that is right goes through: a script with an old token must not stop the others behind
+      // the same address.
       if (!request.user) {
-        byAddress.fail(address);
+        if (tooMany(reply, byTokenAddress.retryAfter(address))) return reply;
+        byTokenAddress.fail(address);
         if (request.url.startsWith('/git/'))
           reply.header('www-authenticate', 'Basic realm="Ansible Flow Server"');
         return reply

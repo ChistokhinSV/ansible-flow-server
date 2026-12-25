@@ -442,6 +442,8 @@ export interface TargetWorker {
   state: 'online' | 'offline' | 'draining' | 'update-needed';
   slots: number;
   free: number;
+  /** AFS-473: `offline` here because it can run nothing now, though it is heard from: why. */
+  notReady?: string;
 }
 
 export interface WorkerTargets {
@@ -473,6 +475,15 @@ const jobOf = (row: Pick<Row, 'project_id' | 'ee_image'>, facts: Facts): JobFact
     ...(local ? { localImage: local } : {}),
   };
 };
+/** AFS-473: why a worker said it can run nothing, from what its last heartbeat left. */
+const notReadyOf = (health: string | null): string | undefined => {
+  try {
+    const why = health ? (JSON.parse(health) as { notReady?: unknown }).notReady : undefined;
+    return typeof why === 'string' && why ? why : undefined;
+  } catch {
+    return undefined;
+  }
+};
 const targetWorker = (w: WorkerSnap): TargetWorker => ({
   id: w.id,
   name: w.name,
@@ -488,6 +499,7 @@ const targetWorker = (w: WorkerSnap): TargetWorker => ({
         : 'online',
   slots: w.slots,
   free: Math.max(0, w.slots - w.used),
+  ...(w.notReady ? { notReady: w.notReady } : {}),
 });
 /** AFS-338: the workers of a run's segments, said only when they differ. */
 function segmentWorkersOf(json: string | null): Pick<Run, 'segmentWorkers'> {
@@ -657,9 +669,12 @@ export class RunQueue {
     const snaps: WorkerSnap[] = rows.map((row) => {
       const builtIn = row.built_in === 1;
       const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
-      const online = builtIn
+      const heard = builtIn
         ? !builtInOff
         : (row.state === 'active' || row.state === 'draining') && now.getTime() - seen <= ONLINE_MS;
+      // AFS-473: without its engine it is no better than an offline one: a run moves on.
+      const notReady = !builtIn && heard ? notReadyOf(row.health_json) : undefined;
+      const online = heard && !notReady;
       return {
         id: row.id,
         name: row.name,
@@ -674,6 +689,7 @@ export class RunQueue {
         online,
         draining: !builtIn && row.state === 'draining',
         updateNeeded: !builtIn && online && row.version !== version,
+        ...(notReady ? { notReady } : {}),
       };
     });
     if (!snaps.some((w) => w.builtIn))

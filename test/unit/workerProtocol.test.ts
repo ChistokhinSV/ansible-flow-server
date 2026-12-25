@@ -133,6 +133,9 @@ class Gateway {
   /** Answers the server gave that never reach the worker: true loses this one. */
   lose: (path: string) => boolean = () => false;
   readonly asked: string[] = [];
+  /** AFS-473: a server of 2.0.0-rc.6: it names no features, and refuses fields it does not know. */
+  older = false;
+  readonly beats: { health?: { notReady?: string } }[] = [];
   private readonly server = createHttp((req, res) => {
     const path = req.url ?? '';
     this.asked.push(path);
@@ -144,12 +147,27 @@ class Gateway {
         res.writeHead(code, { 'content-type': 'text/html' }).end(`<html>${text}</html>`);
       if (body.length > this.limit) return page(413, 'Request Entity Too Large');
       if (this.unknown?.test(path)) return page(404, 'Not Found');
+      const beat = path === '/api/v1/worker/heartbeat';
+      if (beat) this.beats.push(JSON.parse(body.toString()));
+      if (beat && this.older && this.beats.at(-1)?.health?.notReady !== undefined)
+        return page(400, 'body/health must NOT have additional properties');
       const up = httpRequest(
         { host: '127.0.0.1', port: this.to, path, method: req.method, headers: req.headers },
         (answer) => {
           if (this.lose(path)) {
             answer.resume();
             answer.on('end', () => req.socket.destroy());
+            return;
+          }
+          if (beat && this.older) {
+            const parts: Buffer[] = [];
+            answer.on('data', (c) => parts.push(c));
+            answer.on('end', () => {
+              const { features: _, name: __, ...rest } = JSON.parse(String(Buffer.concat(parts)));
+              res
+                .writeHead(answer.statusCode ?? 500, { 'content-type': 'application/json' })
+                .end(JSON.stringify(rest));
+            });
             return;
           }
           res.writeHead(answer.statusCode ?? 500, answer.headers);
@@ -791,6 +809,172 @@ describe('what a heartbeat says (AFS-338)', () => {
   });
 });
 
+describe('AFS-473: a worker that cannot run, and two with one name', () => {
+  /** An engine that answers until it is away; `ps` and `inspect` as the test says. */
+  const engineOf = (
+    o: { left?: Record<string, string[]>; mounts?: Record<string, string> } = {},
+  ) => {
+    const state = { away: false, asked: [] as string[] };
+    const gone = new Set<string>();
+    const ask = async (args: string[]) => {
+      state.asked.push(args.join(' '));
+      if (state.away) throw new Error('Cannot connect to the Docker daemon');
+      if (args[0] === 'version') return '27.3';
+      if (args[0] === 'ps') {
+        const label = String(args.at(-1)).replace('label=afs.worker=', '');
+        return (o.left?.[label] ?? []).filter((id) => !gone.has(id)).join('\n');
+      }
+      if (args[0] === 'inspect')
+        return JSON.stringify([{ Source: o.mounts?.[String(args.at(-1))] ?? '/elsewhere' }]);
+      if (args[0] === 'rm') for (const id of args.slice(3)) gone.add(id);
+      return '';
+    };
+    return { state, gone, engine: { ask, againMs: 20 } };
+  };
+  const notRun: Fake = async () => {
+    throw new Error('Must not run');
+  };
+
+  it('its engine gone: it says so, takes no job, and takes the run when the engine is back', async () => {
+    const w = await registered('dc-engine-1');
+    const { state, engine } = engineOf();
+    let ran = 0;
+    const { agent } = worker(
+      w.token,
+      async () => {
+        ran += 1;
+        return {};
+      },
+      port,
+      engine,
+      undefined,
+      { engineFreshMs: 100 },
+    );
+    await agent.start();
+    try {
+      state.away = true;
+      await until(async () => !!(await registry.get(w.id))?.health?.notReady);
+      expect((await registry.get(w.id))?.health?.notReady).toBe(
+        'its container engine does not answer',
+      );
+      // A claim that waited since before finds nothing to take either.
+      await new Promise((r) => setTimeout(r, 1_200));
+      const run = await launch(w.id, 'dc-engine-1');
+      await new Promise((r) => setTimeout(r, 500));
+      expect(await stateOf(run.id)).toBe('queued');
+      const why = (await queue.queueView(undefined)).find((r) => r.run.id === run.id);
+      expect(why?.reason).toContain(
+        'dc-engine-1 can run nothing now (its container engine does not answer)',
+      );
+      expect(ran).toBe(0);
+      state.away = false;
+      await until(async () => (await stateOf(run.id)) === 'succeeded');
+      expect(ran).toBe(1);
+      expect((await registry.get(w.id))?.health?.notReady).toBeUndefined();
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it('a job that comes as the engine goes is not begun and goes back to the queue', async () => {
+    const w = await registered('dc-engine-2');
+    const { state, engine } = engineOf();
+    const { agent } = worker(w.token, notRun, port, engine, undefined, {
+      heartbeatMs: 60_000,
+      engineFreshMs: 60_000,
+    });
+    await agent.start();
+    try {
+      await new Promise((r) => setTimeout(r, 200));
+      state.away = true;
+      const run = await launch(w.id, 'dc-engine-2');
+      await until(async () => lines.some((l) => l.includes('A job was given back')));
+      expect(await stateOf(run.id)).not.toBe('failed');
+      await queue.expire(new Date(Date.now() + 5 * 60_000));
+      expect(await stateOf(run.id)).toBe('queued');
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it('a full disk: it says so and takes no job', async () => {
+    const w = await registered('dc-disk-1');
+    let free = 3;
+    const { agent } = worker(w.token, async () => ({}), port, engineOf().engine, undefined, {
+      diskFreeMb: async () => free,
+    });
+    await agent.start();
+    try {
+      await until(async () => !!(await registry.get(w.id))?.health?.notReady);
+      expect((await registry.get(w.id))?.health?.notReady).toBe('its disk is full (3 MB free)');
+      const run = await launch(w.id, 'dc-disk-1');
+      await new Promise((r) => setTimeout(r, 500));
+      expect(await stateOf(run.id)).toBe('queued');
+      free = 900;
+      await until(async () => (await stateOf(run.id)) === 'succeeded');
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it('a server of an older version is not sent what it does not know', async () => {
+    const w = await registered('dc-older-1');
+    const gateway = new Gateway(port);
+    gateway.older = true;
+    await gateway.open();
+    const { state, engine } = engineOf();
+    const { agent } = worker(w.token, notRun, gateway.port, engine, undefined, {
+      engineFreshMs: 50,
+    });
+    await agent.start();
+    try {
+      state.away = true;
+      const from = gateway.beats.length;
+      await until(() => gateway.beats.length > from + 5);
+      expect(gateway.beats.filter((b) => b.health?.notReady !== undefined)).toEqual([]);
+      expect((await registry.get(w.id))?.state).toBe('online');
+    } finally {
+      await agent.stop();
+      await gateway.close();
+    }
+  });
+
+  it('a restart removes its own containers only, not those of a worker with the same name', async () => {
+    const w = await registered('dc-twin-1');
+    const first = worker(w.token, async () => ({}), port, engineOf().engine);
+    await first.agent.start();
+    await first.agent.stop();
+    const dataDir = first.dataDir;
+    const { state, gone, engine } = engineOf({
+      left: {
+        [`worker:${w.id}`]: ['mine'],
+        // Left by an older version, which labelled them with the name.
+        'worker:dc-twin-1': ['mine-before', 'twin'],
+      },
+      mounts: { 'mine-before': join(dataDir, 'runs', 'r1'), twin: `${dataDir}-2/runs/r2` },
+    });
+    const again = worker('', async () => ({}), port, engine, dataDir);
+    await again.agent.start();
+    await again.agent.stop();
+    expect(state.asked.some((a) => a.startsWith('rm '))).toBe(true);
+    expect([...gone].sort()).toEqual(['mine', 'mine-before']);
+    expect(lines.join('\n')).toContain("taken to be another worker's on this machine");
+  });
+
+  it('a worker renamed on its page learns its name', async () => {
+    const w = await registered('dc-name-1');
+    const { agent, dataDir } = worker(w.token, async () => ({}), port, engineOf().engine);
+    await agent.start();
+    try {
+      await registry.change(w.id, { name: 'dc-name-2' });
+      const kept = () => filesOf(dataDir).some((f) => f.text.includes('dc-name-2'));
+      await until(kept);
+    } finally {
+      await agent.stop();
+    }
+  });
+});
+
 describe("the worker's TLS (ADR-0041 §1.4)", () => {
   it('reads fingerprints as the page shows them', () => {
     const hex = 'AB'.repeat(32);
@@ -1048,7 +1232,9 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     const first = spool(dir, { job });
     first.output('Run 7 of Hello\n');
     await first.starting();
-    await until(() => filesOf(dir).some((f) => f.path.endsWith('.events.json')));
+    await until(
+      () => existsSync(dir) && readdirSync(dir).some((name) => name.endsWith('.events.json')),
+    );
     const got: { route: string; body: unknown }[] = [];
     const again = await Outbox.resume(
       {

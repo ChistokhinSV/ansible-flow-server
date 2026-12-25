@@ -149,6 +149,32 @@ describe('Workers', () => {
     expect(link.getAttribute('href')).toBe('/admin/workers');
   });
 
+  it('AFS-473: an online worker that can run nothing is not ready, and why is said', async () => {
+    routes['GET /admin/workers'] = () => ({
+      body: [
+        SERVER,
+        {
+          ...EAST,
+          used: 0,
+          health: {
+            unsent: 0,
+            spoolMb: 0,
+            spoolMaxMb: 500,
+            cacheMb: 0,
+            cacheMaxMb: 500,
+            notReady: 'its container engine does not answer',
+          },
+        },
+      ],
+    });
+    window.history.replaceState(null, '', '/admin/workers');
+    render(<App />);
+    await waitFor(() => expect(rowOf('fw-01')).toBeTruthy());
+    expect(rowOf('fw-01').textContent).toContain(
+      'not readyIts container engine does not answer. It takes no job until that is fixed on its machine.',
+    );
+  });
+
   it('AFS-370: a tag the server refuses is said while typed and stays typed; 16 is the most', async () => {
     window.history.replaceState(null, '', '/admin/workers');
     render(<App />);

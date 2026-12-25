@@ -19,7 +19,7 @@ function catalogs(engine: () => Engine | undefined) {
   const dir = mkdtempSync(join(tmpdir(), 'afs-roles-'));
   dirs.push(dir);
   const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
-  return { dir, c: new ModuleCatalogs({ engine, probeDir: dir, dir, labels: [], log }) };
+  return { dir, c: new ModuleCatalogs({ engine, probeDir: dir, dir, labels: () => [], log }) };
 }
 
 describe("an image's collection roles", () => {

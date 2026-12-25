@@ -187,6 +187,12 @@ export interface ExecutorOptions {
   engineDataDir?: string;
   /** This worker's name in the queue (a server's instance id). */
   worker: string;
+  /**
+   * AFS-473: what this worker's containers may be labelled with besides (an older version used
+   * its name, which a worker of another server on the same machine may have too): of those only
+   * the ones that mount this worker's own data folder are its.
+   */
+  formerWorkers?: () => string[];
   /** Runs at once on this worker. */
   slots: number;
   /** A run that takes longer is stopped. */
@@ -262,6 +268,9 @@ export interface ExecutorDeps {
 
 /** Why a run was stopped from outside. */
 export type Stop = 'cancel' | 'lost' | 'timeout' | 'shutdown';
+
+/** AFS-473: how long an answer of the engine stands for the runs taken after it. */
+const ENGINE_FRESH_MS = 10_000;
 
 const run = (command: string, args: string[], timeoutMs = 15_000) =>
   new Promise<string>((resolve, reject) =>
@@ -421,7 +430,7 @@ export class Executor implements Stepper {
       toHost: () => this.toHost,
       probeDir: this.probeDir,
       dir: join(options.dataDir, 'catalogs'),
-      labels: [this.label],
+      labels: () => [this.label],
       log: deps.log,
       ...(version
         ? { collection: { version, dir: () => this.collectionMount(), dest: COLLECTION_DEST } }
@@ -439,7 +448,7 @@ export class Executor implements Stepper {
           toHost: () => this.toHost,
           probeDir: this.probeDir,
           source,
-          labels: [this.label],
+          labels: () => [this.label],
           secretsDir: join(options.dataDir, 'secrets-tmp'),
           log: deps.log,
         })
@@ -657,7 +666,10 @@ export class Executor implements Stepper {
 
   /** Why no run is taken now, for people whose run waits; undefined when runs are taken. */
   get notTaking(): string | undefined {
-    if (this.isReady) return undefined;
+    if (this.isReady)
+      return this.lastAnswer?.ok === false
+        ? 'waits for its container engine, which does not answer'
+        : undefined;
     if (this.options.engine === 'off') return 'runs nothing (AFS_CONTAINER_ENGINE=off)';
     return this.found
       ? 'waits for its container engine, which does not answer everything it is asked'
@@ -740,13 +752,67 @@ export class Executor implements Stepper {
    * none is left: one of them may still be changing the devices the next run is for.
    */
   private async sweep(ask: (args: string[]) => Promise<string>): Promise<void> {
-    const list = async () =>
-      (await ask(['ps', '-aq', '--filter', `label=${this.label}`])).split(/\s+/).filter(Boolean);
+    const labelled = async (label: string) =>
+      (await ask(['ps', '-aq', '--filter', `label=${label}`])).split(/\s+/).filter(Boolean);
+    let others = 0;
+    const list = async () => {
+      const ids = new Set(await labelled(this.label));
+      others = 0;
+      for (const former of this.options.formerWorkers?.() ?? [])
+        for (const id of await labelled(`afs.worker=${former}`))
+          if (!ids.has(id) && (await this.mountsOurs(ask, id))) ids.add(id);
+          else if (!ids.has(id)) others += 1;
+      return [...ids];
+    };
     const ids = await list();
+    if (others)
+      this.deps.log.warn(
+        { containers: others },
+        "Containers with this worker's name do not use its data folder: they are taken to be another worker's on this machine and left alone",
+      );
     if (!ids.length) return;
     await ask(['rm', '-f', '-v', ...ids]);
     if ((await list()).length) throw new Error('containers a stopped server left are still there');
     this.deps.log.warn({ containers: ids.length }, 'Removed containers a stopped server left');
+  }
+
+  /** AFS-473: a container that has a folder of this worker's data folder mounted. */
+  private async mountsOurs(ask: (args: string[]) => Promise<string>, id: string): Promise<boolean> {
+    const plain = (path: string) => path.replaceAll('\\', '/').replace(/\/+$/, '');
+    const ours = plain(this.toHost(this.options.dataDir));
+    const text = await ask(['inspect', '--format', '{{json .Mounts}}', id]);
+    const mounts = JSON.parse(text || '[]') as { Source?: string }[] | null;
+    return (mounts ?? []).some((m) => `${plain(m.Source ?? '')}/`.startsWith(`${ours}/`));
+  }
+
+  private lastAnswer: { at: number; ok: boolean } | undefined;
+
+  /**
+   * AFS-473: whether the container engine answers now; what it said is good for `freshMs`. A run
+   * taken without it would only fail, though another worker, or this one a little later, could
+   * run it.
+   */
+  async engineAnswers(freshMs = 0): Promise<boolean> {
+    const engine = this.engine;
+    if (!engine || (this.options.runner && !this.options.ask)) return true;
+    const stands = this.lastAnswer?.ok === false ? (this.options.againMs ?? freshMs) : freshMs;
+    if (this.lastAnswer && Date.now() - this.lastAnswer.at < Math.min(stands, freshMs))
+      return this.lastAnswer.ok;
+    const version = ['version', '--format', '{{.Server.Version}}'];
+    const ok = await (this.options.ask
+      ? this.options.ask(version).then(() => true)
+      : run(engine, version).then((v) => v.length > 0)
+    ).catch(() => false);
+    if (ok !== (this.lastAnswer?.ok ?? true)) {
+      if (ok) this.deps.log.info({ engine }, 'The container engine answers again');
+      else
+        this.deps.log.warn(
+          { engine },
+          'The container engine does not answer: no run is taken until it does',
+        );
+    }
+    this.lastAnswer = { at: Date.now(), ok };
+    return ok;
   }
 
   /** Takes queued runs while there is room. */
@@ -758,6 +824,8 @@ export class Executor implements Stepper {
       // AFS-163: kept fresh for the module catalogs, which cannot wait to ask.
       await this.defaultImage();
       while (!this.stopping && this.active.size < this.options.slots) {
+        // AFS-473: runs wait for the engine, they do not fail.
+        if (!(await this.engineAnswers(ENGINE_FRESH_MS))) break;
         // AFS-331: the built-in worker `server` claims through the queue's one claim, in process.
         const job = await queue.claim(this.options.worker);
         if (!job) break;

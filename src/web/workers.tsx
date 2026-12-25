@@ -84,6 +84,13 @@ function stateOf(
           : 'Its registration token is past its hour: make a new one on its page.',
       };
     case 'online':
+      // AFS-473: heard from, but without its container engine or its disk: it takes no job.
+      if (w.health?.notReady)
+        return {
+          word: 'not ready',
+          mark: 'warn',
+          more: `${w.health.notReady[0]?.toUpperCase()}${w.health.notReady.slice(1)}. It takes no job until that is fixed on its machine.`,
+        };
       return { word: 'online', mark: 'on' };
     case 'offline':
       // AFS-338: the built-in worker turned off is not out of reach: it was told to run nothing.

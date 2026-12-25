@@ -301,9 +301,22 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
 
   // --- the worker's own routes
 
+  // AFS-473: the token is looked at before the address: several workers may share one (a NAT, a
+  // proxy), and one that was revoked but is started again and again must not lock the others out.
+  // A token that is right is never refused for its address (it is random and long: the limit is
+  // not what keeps it from being guessed); one that is wrong counts.
   const refused = (reply: FastifyReply, address: string, message: string) => {
-    byAddress.fail(address);
+    if (byAddress.retryAfter(address) <= 0) byAddress.fail(address);
     return reply.code(401).send({ error: 'unauthorized', message });
+  };
+  /**
+   * Refuses a call of no worker. One with a token of the right shape always hears that it is not
+   * valid: a revoked worker stops at that, and goes on asking when it hears "try again later".
+   */
+  const noWorker = (reply: FastifyReply, address: string, token: string | undefined) => {
+    if (token || !tooMany(reply, address))
+      refused(reply, address, 'The worker token is not valid, or was revoked');
+    return reply;
   };
   const tooMany = (reply: FastifyReply, address: string) => {
     const wait = byAddress.retryAfter(address);
@@ -334,7 +347,6 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
     },
     async (request, reply) => {
       const address = `ip:${request.ip}`;
-      if (tooMany(reply, address)) return reply;
       const { registration, version, engine, os } = request.body;
       const spent = await registry.spend(registration, {
         version,
@@ -343,12 +355,13 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
         address: request.ip,
       });
       if (!spent)
-        return refused(
-          reply,
-          address,
-          'The registration token is not valid: spent, past its hour, or never made',
-        );
-      byAddress.clear(address);
+        return tooMany(reply, address)
+          ? reply
+          : refused(
+              reply,
+              address,
+              'The registration token is not valid: spent, past its hour, or never made',
+            );
       await recordAudit(db, {
         actor: null,
         source: 'api',
@@ -410,6 +423,7 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
                 spoolMaxMb: { type: 'integer', minimum: 0 },
                 cacheMb: { type: 'integer', minimum: 0 },
                 cacheMaxMb: { type: 'integer', minimum: 0 },
+                notReady: text(200),
               },
             },
             diskFreeMb: { type: 'integer', minimum: 0 },
@@ -423,10 +437,9 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
     },
     async (request, reply) => {
       const address = `ip:${request.ip}`;
-      if (tooMany(reply, address)) return reply;
       const token = workerTokenOf(request.headers.authorization);
       const auth = token ? await registry.authenticate(token) : undefined;
-      if (!auth) return refused(reply, address, 'The worker token is not valid, or was revoked');
+      if (!auth) return noWorker(reply, address, token);
       const { answer, rotated } = await registry.heartbeat(auth, request.body, request.ip);
       // AFS-338: a worker that started again holds none of the paused runs it had: they stop.
       if (request.body.restarted)
@@ -457,11 +470,10 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
   /** The worker a call comes from, by its token; refused (401, 429) otherwise. */
   const workerOf = async (request: FastifyRequest, reply: FastifyReply) => {
     const address = `ip:${request.ip}`;
-    if (tooMany(reply, address)) return undefined;
     const token = workerTokenOf(request.headers.authorization);
     const auth = token ? await registry.authenticate(token) : undefined;
     if (!auth) {
-      refused(reply, address, 'The worker token is not valid, or was revoked');
+      noWorker(reply, address, token);
       return undefined;
     }
     return {

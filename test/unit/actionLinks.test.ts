@@ -614,6 +614,25 @@ describe('links to actions on SQLite', () => {
     ).toEqual(['published-operation.link-create', 'published-operation.link-revoke']);
   });
 
+  it('AFS-473: a system with an old token does not stop a good link behind the same address', async () => {
+    const run = (token: string) =>
+      call(
+        'none',
+        'POST',
+        `/api/v2/operations/published/${lb}/run`,
+        { inputs: { device: 'bigip-edge-01', devices: 'sw-edge-01' } },
+        { authorization: `Bearer ${token}` },
+      );
+    const good = await withCookie('POST', `/api/v2/operations/${lb}/publication/tokens`, {
+      name: 'Event manager',
+    });
+    const old = signed;
+    let last = await run(old);
+    for (let i = 0; i < 20; i++) last = await run(old);
+    expect(last.status).toBe(429);
+    expect((await run(good.body.token)).status).toBe(201);
+  });
+
   it('AFS-437: a link never runs on opening, whatever an older page set', async () => {
     await call('wanda', 'PUT', `/api/v2/operations/${lb}/publication`, {
       ...SETTINGS,

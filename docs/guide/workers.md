@@ -245,7 +245,15 @@ that cannot reach the server.
 - **The worker's disk is full:** its runs go on. What they say is kept in memory (up to 10 MB of
   output per run, then the newest) and sent; the output says so once. It is lost if the worker
   stops before it was sent. A run that has not begun is not started: it says why. A new worker
-  does not spend its registration token before it can write to its data folder.
+  does not spend its registration token before it can write to its data folder. With less than
+  50 MB free the worker is [not ready](#states).
+
+### Several workers on one machine
+
+Give each its own data folder (its own volume). A worker marks its run containers with its own id
+and removes only those when it starts, so two workers may have the same name, for example one of a
+test server and one of the production server. Containers that an older version left are removed only
+when they use this worker's data folder; the log names how many others it left alone.
 
 ## Debug runs and the launch dialog on a worker
 
@@ -280,7 +288,11 @@ that cannot reach the server.
   new token at its next heartbeat. `POST /api/v2/admin/workers/<id>/rotate` (from a session) asks
   for one at the next heartbeat.
 - **Revoke** (`POST /api/v2/admin/workers/<id>/revoke`): the token stops working at once, the one
-  before a rotation too. `?preview=true` changes nothing and names the runs a revoke would lose.
+  before a rotation too. `?preview=true` changes nothing and names the runs a revoke would lose. The
+  worker hears it at its next heartbeat and stops. A container started with
+  `--restart unless-stopped` is then started again and again: remove it (`docker rm -f afs-worker`).
+- Wrong tokens from one address are slowed down after 30 in 15 minutes. A right token always works,
+  so a revoked worker, or a guess, does not lock out the others behind the same address.
 
 ## States
 
@@ -290,13 +302,19 @@ its free disk space, version and engine.
 | State           | When                                                                |
 | --------------- | ------------------------------------------------------------------- |
 | `waiting`       | Registered; its registration token is not spent yet                 |
-| `online`        | A heartbeat in the last 45 seconds                                  |
+| `online`        | A heartbeat in the last 45 seconds (see **not ready** below)        |
 | `offline`       | No heartbeat for longer                                             |
 | `update-needed` | Online, but of another version than the server: it takes no job     |
 | `draining`      | Drained by an administrator: takes no new job, ends the ones it has |
 | `drained`       | Draining and holding no job: ready for an update or removal         |
 | `revoked`       | Its token stopped working                                           |
 
+- **Not ready:** an online worker whose container engine does not answer, or whose disk has less
+  than 50 MB free, says so within about 15 seconds. The pages show **not ready** with the reason
+  (`health.notReady` in the API, where the state stays `online`). It takes no job. For
+  [targets](#targets-and-the-last-resort) it counts as offline: a run waits, or moves to its next
+  target, and the queue says why. It takes jobs again by itself. The built-in worker waits for its
+  engine in the same way, but its runs do not move on.
 - **Drain** and **Resume**: `POST /api/v2/admin/workers/<id>/drain` and `/resume`.
 - **Change** name, tags, workspaces or slots: `PATCH /api/v2/admin/workers/<id>`. Lowering the
   slots stops no running job.

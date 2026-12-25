@@ -330,7 +330,7 @@ export function WorkerNow({ worker: w }: { worker: TargetWorker }) {
   const mark =
     w.state === 'online'
       ? 'on'
-      : w.state === 'offline'
+      : w.state === 'offline' && !w.notReady
         ? 'off'
         : w.state === 'draining'
           ? 'ring warn'
@@ -342,7 +342,9 @@ export function WorkerNow({ worker: w }: { worker: TargetWorker }) {
         ? freeWords(w)
         : w.state === 'update-needed'
           ? 'update needed'
-          : w.state}
+          : w.notReady
+            ? 'not ready'
+            : w.state}
     </span>
   );
 }
@@ -1080,7 +1082,7 @@ function SlotChip({ worker: w }: { worker: TargetWorker }) {
   return (
     <li className="qu-worker" data-worker={w.name}>
       <span
-        className={`wk-mark ${w.state === 'online' ? 'on' : w.state === 'offline' ? 'off' : w.state === 'draining' ? 'ring warn' : 'warn'}`}
+        className={`wk-mark ${w.state === 'online' ? 'on' : w.state === 'offline' && !w.notReady ? 'off' : w.state === 'draining' ? 'ring warn' : 'warn'}`}
         aria-hidden="true"
       />
       <span className="qu-worker-name" title={w.name}>
@@ -1096,7 +1098,9 @@ function SlotChip({ worker: w }: { worker: TargetWorker }) {
       )}
       <span>
         {w.state === 'offline'
-          ? 'offline'
+          ? w.notReady
+            ? 'not ready'
+            : 'offline'
           : w.state === 'update-needed'
             ? 'update needed'
             : w.state === 'draining'

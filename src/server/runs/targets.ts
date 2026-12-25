@@ -93,6 +93,8 @@ export interface WorkerSnap {
   updateNeeded: boolean;
   /** AFS-464: online, and takes no run now: why, as words after its name. */
   waits?: string;
+  /** AFS-473: heard from, but it can run nothing now: why. `online` is false then. */
+  notReady?: string;
 }
 
 /** What about a job decides who may take it. */
@@ -310,6 +312,12 @@ function stateWords(t: RunTarget, workers: WorkerSnap[], job: JobFacts): string 
       return pool
         ? `the only worker tagged ${label}, server, is turned off (AFS_BUILTIN_WORKER=off)`
         : `${label} is turned off (AFS_BUILTIN_WORKER=off)`;
+    // AFS-473: heard from, but without its engine or its disk: what to look at is said.
+    const cannot = members.filter((w) => w.notReady);
+    if (cannot.length) {
+      const why = cannot.map((w) => `${w.name} can run nothing now (${w.notReady})`).join(', ');
+      return pool ? `no worker tagged ${label} can take it: ${why}` : why;
+    }
     return pool ? `no worker tagged ${label} is online` : `${label} is offline`;
   }
   if (holds.includes('draining'))

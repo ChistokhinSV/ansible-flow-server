@@ -603,5 +603,27 @@ describe('workspaces and projects over HTTP', () => {
         headers: { 'x-afs-token': `guess-${i}` },
       });
     expect(last.statusCode).toBe(429);
+    // AFS-473: a hook with an old token does not stop the others: a git host sends them all from
+    // one address.
+    await call('POST', '/api/v2/workspaces', {
+      cookie: admin,
+      body: { key: 'network', name: 'Network' },
+    });
+    const project = (
+      await call('POST', '/api/v2/workspaces/network/projects', {
+        cookie: admin,
+        body: { key: 'flows', name: 'Flows', gitUrl: repo.dir, pollSeconds: 0 },
+      })
+    ).json() as { id: string };
+    const { token } = (
+      await call('POST', `/api/v2/projects/${project.id}/hook`, { cookie: admin })
+    ).json() as { token: string };
+    expect(
+      (
+        await call('POST', `/api/v1/hooks/projects/${project.id}/push`, {
+          headers: { 'x-afs-token': token },
+        })
+      ).statusCode,
+    ).toBe(202);
   });
 });

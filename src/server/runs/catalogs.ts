@@ -44,7 +44,7 @@ export interface CatalogsOptions {
   probeDir: string;
   /** Where the indexes and the collections' docs are kept. */
   dir: string;
-  labels: string[];
+  labels: () => string[];
   log: Logger;
   /**
    * AFS-118: the Ansible collection this server mounts into every run, mounted when an image's
@@ -186,7 +186,7 @@ export class ModuleCatalogs {
       kind: 'container',
       engine,
       image,
-      options: this.options.labels.flatMap((l) => ['--label', l]),
+      options: this.options.labels().flatMap((l) => ['--label', l]),
       mounts: own && ownDir ? [{ src: ownDir, dest: own.dest, options: 'ro' }] : [],
       source: 'afd',
       label: `${image} (${engine})`,

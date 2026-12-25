@@ -992,12 +992,6 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
   });
   async function pushHook(request: FastifyRequest<WithId>, reply: FastifyReply) {
     const key = `ip:${request.ip}`;
-    const wait = hookFailures.retryAfter(key);
-    if (wait > 0)
-      return reply
-        .code(429)
-        .header('retry-after', String(wait))
-        .send({ error: 'too_many_attempts', message: 'Too many wrong tokens', retryAfter: wait });
     const header = (name: string) => {
       const value = request.headers[name];
       return typeof value === 'string' ? value : undefined;
@@ -1014,6 +1008,14 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
         ? await hookSignatureMatches(db, deps.masterKey, request.params.id, body, signature)
         : false;
     if (!proven) {
+      // AFS-473: only a wrong one: git hosts send every project's hooks from one address, and a
+      // hook with an old token must not stop the others'.
+      const wait = hookFailures.retryAfter(key);
+      if (wait > 0)
+        return reply
+          .code(429)
+          .header('retry-after', String(wait))
+          .send({ error: 'too_many_attempts', message: 'Too many wrong tokens', retryAfter: wait });
       hookFailures.fail(key);
       // One answer for a wrong token or signature, a project without a hook and no such project.
       return reply.code(401).send({ error: 'unauthorized', message: 'The hook token is wrong' });
