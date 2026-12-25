@@ -77,6 +77,9 @@ Push hook**, administrators):
 - **GitLab / Gitea / scripts**: send the token in `X-Gitlab-Token`, `X-AFS-Token` or
   `Authorization: Bearer`.
 
+A push told while the server is looking at the source is looked for right after, so the newest push is
+always the one it ends at. The same holds for a look you ask for and for a launch of the newest commit.
+
 ## Git: clone, fetch and push through the server
 
 Every project — hosted or mirrored — has a Git HTTP address on this server (shown with a **Copy**
