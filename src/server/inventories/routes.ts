@@ -29,6 +29,13 @@ const STATUS: Record<InventoryError['code'], number> = {
 };
 const BODY_LIMIT = 2 * 1024 * 1024;
 
+/**
+ * AFS-488: the text for someone who may only read. What in a script is a secret cannot be told for
+ * certain, so a script goes only to who may change it.
+ */
+const textToRead = (text: string) =>
+  text.startsWith('#!') ? '(hidden: a script is shown to those who may change it)\n' : text;
+
 export function registerWorkspaceInventories(
   app: FastifyInstance,
   deps: { db: Kysely<Schema>; inventories: WorkspaceInventories; reads?: InventoryReads },
@@ -126,11 +133,16 @@ export function registerWorkspaceInventories(
       if (!signedIn(request, reply)) return reply;
       const read = await inventories.read(request.params.id, request.query.host);
       const access = await accessOf(db, request);
-      return { ...read, mayChange: access?.onWorkspace(read.inventory.workspace) === 'rw' };
+      const mayChange = access?.onWorkspace(read.inventory.workspace) === 'rw';
+      return { ...read, text: mayChange ? read.text : textToRead(read.text), mayChange };
     }),
   );
 
-  app.patch<P & { Body: { name?: string; description?: string | null } & DynamicSettings }>(
+  app.patch<
+    P & {
+      Body: { name?: string; description?: string | null; updatedAt?: string } & DynamicSettings;
+    }
+  >(
     '/api/v1/inventories/:id',
     {
       schema: {
@@ -144,6 +156,7 @@ export function registerWorkspaceInventories(
             environment: { type: ['string', 'null'], maxLength: 64 },
             credentials: { type: 'array', maxItems: 20, items: text(64, 1) },
             everyMinutes: { type: 'integer', minimum: 0, maximum: 10080 },
+            updatedAt: text(40, 1),
           },
         },
       },
@@ -172,7 +185,7 @@ export function registerWorkspaceInventories(
           .send({ error: 'unavailable', message: 'This server reads no inventories' });
       request.log.info({ by: me.login, inventory: inv.name }, 'Inventory read asked');
       const outcome = await Promise.race([
-        reads.read(inv.id),
+        reads.readFresh(inv.id),
         new Promise<undefined>((r) => setTimeout(() => r(undefined), READ_WAIT_MS).unref()),
       ]);
       const now = await inventories.get(inv.id);
@@ -259,7 +272,11 @@ export function registerWorkspaceInventories(
     { schema: { params: PARAMS } },
     answering(async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
-      return inventories.version(request.params.id, Number(request.params.version));
+      const read = await inventories.version(request.params.id, Number(request.params.version));
+      const { workspace } = await inventories.get(request.params.id);
+      const access = await accessOf(db, request);
+      if (access?.onWorkspace(workspace) === 'rw') return read;
+      return { ...read, text: textToRead(read.text) };
     }),
   );
 

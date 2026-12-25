@@ -99,9 +99,15 @@ its working folder. Secret-looking variables are masked as run variables are.
   answer is a new numbered read (the newest 50 kept); the same one moves its time. Runs and the
   launch form read that text as they read a static inventory: no container at launch. A run keeps
   its read's number with the version.
+  Every text in it is quoted, numbers stay as written, unsafe text is `!unsafe` and vaulted values
+  `!vault` (AFS-489): Ansible reads YAML 1.1, where a bare `no` or `12:30` is something else. An
+  answer kept in the older form is not run with; it is read again when the server starts.
 - A schedule looks every minute for inventories due (hourly by default, 0: only when asked). A
   failed read keeps the last good answer, records when and why (secret values hidden), and is an
   inbox item for who has rw on the workspace until a read goes well.
+- An answer belongs to the configuration (text, image, credentials) it was read with (AFS-490): a
+  change of it leaves the inventory without an answer until the next good read, and an answer that
+  comes for an older configuration is not kept.
 - A launch may ask to read again first (`readInventory`); a failed read then refuses that launch.
 
 #### Hosts typed at launch (accepted, AFS-427)

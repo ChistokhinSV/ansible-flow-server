@@ -244,7 +244,7 @@ export function registerLaunch(
     /** AFS-402: how long what an inventory said is kept (tests shorten it). */
     factsKeptMs?: number;
     /** AFS-426: reads dynamic workspace inventories, for a launch that asks for a fresh answer. */
-    inventoryReads?: Pick<InventoryReads, 'read'>;
+    inventoryReads?: Pick<InventoryReads, 'readFresh'>;
   },
 ): void {
   const dev = deps.dev ?? { maxBytes: 50 * 1024 * 1024, keepHours: 24 };
@@ -1009,7 +1009,7 @@ export function registerLaunch(
           .executeTakeFirst();
         if (inv?.kind === 'dynamic') {
           const outcome = deps.inventoryReads
-            ? await deps.inventoryReads.read(config.inventoryId)
+            ? await deps.inventoryReads.readFresh(config.inventoryId)
             : { ok: false as const, error: 'This server reads no inventories' };
           if (!outcome.ok)
             return reply.code(422).send({

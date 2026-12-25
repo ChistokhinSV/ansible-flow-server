@@ -1,26 +1,28 @@
 // AFS-424 (ADR-0043 stage 2): a workspace's own inventories, kept on the server. A static one is
 // one YAML text, read and changed with the designer's code as the project's Inventory tab reads a
 // file: in memory, as `inventory.yml`. Each save is a version with who made it and what it did.
-// No secret-looking value leaves here: the model masks values, the text is masked line by line
-// (`maskText`), and a text saved back gets the hidden values it still shows from the version it
-// was read from.
+// No secret-looking value leaves here: the model masks values, the text is masked as it reads
+// (inventory/mask.ts), and a text saved back gets the hidden values it still shows from the version
+// it was read from.
 import { randomUUID } from 'node:crypto';
 import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
 import type { InventoryModel } from '@ansible-flow/core/inventory/model';
 import { newInventoryText } from '@ansible-flow/core/inventory/origins';
 import { type InventoryChangeOp, planInventoryChanges } from '@ansible-flow/core/inventory/plan';
 import type { Kysely } from 'kysely';
+import { isAlias, parseDocument, visit } from 'yaml';
 import type { Schema, WorkspaceInventoryTable } from '../db/schema';
 import {
   type FileDiff,
   INVENTORY_MAX_FILE_BYTES,
   lineDiff,
-  maskText,
   modelOfFs,
 } from '../inventory/inventory';
+import { NotRestored, restoreHidden, shownText } from '../inventory/mask';
 import { type Revealed, reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { SecretResolver } from '../secrets/providers/resolver';
+import { isOldAnswer } from './answer';
 import {
   allNames,
   bindingsOf,
@@ -51,9 +53,11 @@ group_by:
   - device_roles
   - sites
 `;
-/** What `maskText` writes in place of a value the pages must not see. */
-const MASKS = ['(hidden: the name looks like a secret)', '(vaulted)'];
-
+/**
+ * AFS-490: a dynamic inventory whose configuration changed: the answer it had is of the old one,
+ * so are its failures. The answers stay for the runs that have them.
+ */
+const NO_ANSWER = { last_read: null, failed_at: null, read_error: null };
 export class InventoryError extends Error {
   constructor(
     readonly code: 'invalid' | 'not_found' | 'taken' | 'in_use' | 'conflict',
@@ -135,6 +139,8 @@ export interface InventoryPlanned {
   text: string;
 }
 
+export { shownText } from '../inventory/mask';
+
 export const modelOfText = (text: string, host?: string) =>
   modelOfFs(memoryFs({ [INVENTORY_FILE]: text }), INVENTORY_FILE, host);
 
@@ -161,39 +167,17 @@ async function textLines(before: string, after: string): Promise<string[]> {
   return lines.length ? lines : ['Edit the text: variables or layout.'];
 }
 
-const masked = (text: string) => {
-  const lines = maskText(text);
-  return lines.length ? `${lines.join('\n')}\n` : '';
-};
-
 /**
- * A text saved back from the page: each line the page was shown masked and sent unchanged is the
- * line it hid, in order. A hidden value still there after that was never the page's to see: the
- * save is refused rather than writing the mask as the value.
+ * AFS-486: a text saved back from the page: each hidden value it still shows is the one of the same
+ * host or group and name. Where that is not certain the save is refused, naming the place.
  */
 export function restoreMasked(next: string, old: string): string {
-  const raw = old === '' ? [] : old.replace(/\n$/, '').split('\n');
-  const shown = maskText(old);
-  const hidden = new Map<string, string[]>();
-  shown.forEach((line, i) => {
-    const was = raw[i] as string;
-    if (line === was) return;
-    const list = hidden.get(line) ?? [];
-    list.push(was);
-    hidden.set(line, list);
-  });
-  const out = next
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((line) => hidden.get(line)?.shift() ?? line);
-  const left = out.findIndex((line) => MASKS.some((m) => line.includes(m)));
-  if (left >= 0)
-    throw new InventoryError(
-      'invalid',
-      `Line ${left + 1} keeps a hidden value whose line changed: type the value again, or put the line back as it was`,
-      'text',
-    );
-  return out.join('\n');
+  try {
+    return restoreHidden(next, old);
+  } catch (e) {
+    if (e instanceof NotRestored) throw new InventoryError('invalid', e.message, 'text');
+    throw e;
+  }
 }
 
 /** AFS-426: what a dynamic inventory reads with. */
@@ -281,15 +265,18 @@ export class WorkspaceInventories {
     return out;
   }
 
-  /** AFS-426: a dynamic inventory's newest good answer. */
+  /** AFS-426: a dynamic inventory's newest good answer, when launches use it. */
   private async answer(row: WorkspaceInventoryTable) {
     if (row.last_read === null) return undefined;
-    return this.db
+    const answer = await this.db
       .selectFrom('workspace_inventory_read')
       .selectAll()
       .where('inventory_id', '=', row.id)
       .where('number', '=', row.last_read)
       .executeTakeFirst();
+    return answer && answer.version === row.version && !isOldAnswer(answer.text)
+      ? answer
+      : undefined;
   }
 
   private async view(
@@ -383,7 +370,7 @@ export class WorkspaceInventories {
     const { model, hostVarsLeftOut } = await modelOfText(tree, host);
     return {
       inventory: await this.view(row),
-      text: masked(row.text),
+      text: shownText(row.text),
       model,
       ...(hostVarsLeftOut ? { hostVarsLeftOut: true } : {}),
     };
@@ -453,10 +440,21 @@ export class WorkspaceInventories {
 
   async rename(
     id: string,
-    input: { name?: string; description?: string | null } & DynamicSettings,
+    input: {
+      name?: string;
+      description?: string | null;
+      /** AFS-487: the `updatedAt` the change was made against: refused once it is another. */
+      updatedAt?: string;
+    } & DynamicSettings,
     by: string,
   ): Promise<WorkspaceInventory> {
     const row = await this.row(id);
+    const stale = () =>
+      new InventoryError(
+        'conflict',
+        'The inventory was changed by someone else since: begin again from it',
+      );
+    if (input.updatedAt !== undefined && input.updatedAt !== row.updated_at) throw stale();
     const name = input.name !== undefined ? checkName(input.name) : row.name;
     const asked =
       input.environment !== undefined ||
@@ -468,10 +466,15 @@ export class WorkspaceInventories {
         'A static inventory is not read: it has no such settings',
       );
     // AFS-426: read again soon with what changed.
+    const chosen = asked ? await this.settings(row.workspace_id, input) : {};
+    const other = (key: 'environment_id' | 'credentials_json') =>
+      chosen[key] !== undefined && chosen[key] !== row[key];
     const settings = asked
       ? {
-          ...(await this.settings(row.workspace_id, input)),
+          ...chosen,
           next_read_at: new Date().toISOString(),
+          // AFS-490: another image or other credentials may give other hosts.
+          ...(other('environment_id') || other('credentials_json') ? NO_ANSWER : {}),
         }
       : {};
     if (name !== row.name) {
@@ -484,7 +487,11 @@ export class WorkspaceInventories {
       if (taken)
         throw new InventoryError('taken', `The workspace has an inventory ${name}`, 'name');
     }
-    await this.db
+    // Later than the last change even within one millisecond: `updatedAt` names one change.
+    const now = new Date(
+      Math.max(Date.now(), new Date(row.updated_at).getTime() + 1),
+    ).toISOString();
+    const done = await this.db
       .updateTable('workspace_inventory')
       .set({
         name,
@@ -493,16 +500,27 @@ export class WorkspaceInventories {
           : {}),
         ...settings,
         updated_by: by,
-        updated_at: new Date().toISOString(),
+        updated_at: now,
       })
       .where('id', '=', id)
-      .execute();
+      .$if(input.updatedAt !== undefined, (q) =>
+        q.where('updated_at', '=', input.updatedAt as string),
+      )
+      .executeTakeFirst();
+    if (Number(done.numUpdatedRows) !== 1) throw stale();
     return this.get(id);
   }
 
   /** What a change would make, nothing written. */
   async plan(id: string, change: InventoryChange): Promise<InventoryPlanned & { next: string }> {
-    const row = await this.row(id);
+    return this.planOn(await this.row(id), change);
+  }
+
+  /** The change on this row, read once: a save writes over the version it was planned on. */
+  private async planOn(
+    row: WorkspaceInventoryTable,
+    change: InventoryChange,
+  ): Promise<InventoryPlanned & { next: string }> {
     if (change.base !== row.version)
       throw new InventoryError(
         'conflict',
@@ -524,9 +542,11 @@ export class WorkspaceInventories {
       return {
         base: row.version,
         lines,
-        files: [{ path: sourceFile(next).file, lines: lineDiff(row.text, next) }],
+        files: [
+          { path: sourceFile(next).file, lines: lineDiff(row.text, next, sourceFile(next).file) },
+        ],
         model: (await modelOfText(answer?.text ?? 'all: {}\n')).model,
-        text: masked(next),
+        text: shownText(next),
         next,
       };
     }
@@ -558,9 +578,9 @@ export class WorkspaceInventories {
     return {
       base: row.version,
       lines,
-      files: [{ path: INVENTORY_FILE, lines: lineDiff(row.text, next) }],
+      files: [{ path: INVENTORY_FILE, lines: lineDiff(row.text, next, INVENTORY_FILE) }],
       model,
-      text: masked(next),
+      text: shownText(next),
       next,
     };
   }
@@ -570,8 +590,10 @@ export class WorkspaceInventories {
     change: InventoryChange,
     by: string,
   ): Promise<{ inventory: WorkspaceInventory; lines: string[]; unchanged?: boolean }> {
-    const planned = await this.plan(id, change);
+    // AFS-487: one read of the row for the plan and for what the write guards on. Read again
+    // after the plan, a save in between would be written over by text that does not have it.
     const row = await this.row(id);
+    const planned = await this.planOn(row, change);
     if (planned.next === row.text)
       return { inventory: await this.view(row), lines: planned.lines, unchanged: true };
     const note = change.note?.trim() || planned.lines.join(' ') || 'Edited.';
@@ -608,8 +630,9 @@ export class WorkspaceInventories {
           version,
           updated_by: by,
           updated_at: now,
-          // AFS-426: a dynamic one is read again soon with its new configuration.
-          ...(row.kind === 'dynamic' ? { next_read_at: now } : {}),
+          // AFS-426: a dynamic one is read again soon with its new configuration. AFS-490: until
+          // then it has no answer to run with.
+          ...(row.kind === 'dynamic' ? { next_read_at: now, ...NO_ANSWER } : {}),
         })
         .where('id', '=', row.id)
         .where('version', '=', row.version)
@@ -649,7 +672,7 @@ export class WorkspaceInventories {
       .where('inventory_id', '=', id)
       .where('version', '=', version)
       .executeTakeFirstOrThrow();
-    return { version, note: row.note, by: row.by_login, at: row.at, text: masked(text) };
+    return { version, note: row.note, by: row.by_login, at: row.at, text: shownText(text) };
   }
 
   async delete(id: string): Promise<WorkspaceInventory> {
@@ -680,6 +703,24 @@ function checkName(raw: string): string {
   return name;
 }
 
+/** `*name` without its `&name`, as when the line with the anchor was taken out: Ansible refuses it. */
+function refuseLooseAliases(text: string): void {
+  const doc = parseDocument(text, { uniqueKeys: false, logLevel: 'error' });
+  const anchors = new Set<string>();
+  visit(doc, {
+    Node: (_key, node) => {
+      if (isAlias(node)) {
+        if (!anchors.has(node.source))
+          throw new InventoryError(
+            'invalid',
+            `Line ${text.slice(0, node.range?.[0] ?? 0).split('\n').length} uses *${node.source}, which no &${node.source} before it says`,
+            'text',
+          );
+      } else if (node.anchor) anchors.add(node.anchor);
+    },
+  });
+}
+
 /** The text is something Ansible reads as an inventory, and not too large to keep. */
 async function checkText(
   text: string,
@@ -702,6 +743,7 @@ async function checkText(
       `Ansible would refuse line ${first.line + 1}: ${first.message}`,
       'text',
     );
+  refuseLooseAliases(text);
   // AFS-425: the credentials it names are the workspace's, of a kind a group or host may name.
   try {
     await checkBindings(db, workspace, bindingsOf(model));
@@ -721,31 +763,46 @@ export interface InventoryAtLaunch {
 
 /**
  * The newest version of a workspace's inventory, for a launch; undefined when it is gone. AFS-426:
- * a dynamic one's newest good answer, `unread` while it has none.
+ * a dynamic one's newest good answer, `unread` (why, in words) while it has none. AFS-490: only an
+ * answer read with the configuration it has now, and the version is the one it was read with.
  */
 export async function inventoryForLaunch(
   db: Kysely<Schema>,
   id: string,
   workspace: string,
-): Promise<(InventoryAtLaunch & { text: string; unread?: boolean }) | undefined> {
+): Promise<(InventoryAtLaunch & { text: string; unread?: string }) | undefined> {
   const row = await db
     .selectFrom('workspace_inventory')
-    .select(['id', 'name', 'version', 'text', 'kind', 'last_read'])
+    .select(['id', 'name', 'version', 'text', 'kind', 'last_read', 'read_error'])
     .where('id', '=', id)
     .where('workspace_id', '=', workspace)
     .executeTakeFirst();
   if (!row) return undefined;
   const at = { id: row.id, name: row.name, version: row.version };
   if (row.kind !== 'dynamic') return { ...at, text: row.text };
-  const text =
-    row.last_read !== null ? await inventoryTextAt(db, row.id, row.version, row.last_read) : '';
-  if (row.last_read === null || text === undefined) return { ...at, text: '', unread: true };
-  return { ...at, read: row.last_read, text };
+  const answer = await db
+    .selectFrom('workspace_inventory_read')
+    .select(['number', 'text', 'version'])
+    .where('inventory_id', '=', row.id)
+    .$if(row.last_read !== null, (q) => q.where('number', '=', row.last_read as number))
+    .orderBy('number', 'desc')
+    .executeTakeFirst();
+  const why = row.read_error ? `: ${row.read_error}` : '';
+  const see = 'read it on its page, or see why its reads fail';
+  const unread = !answer
+    ? `The inventory ${row.name} has not been read yet${why}: ${see}`
+    : row.last_read === null || answer.version !== row.version
+      ? `The inventory ${row.name} was changed and has not been read since${why}: ${see}`
+      : isOldAnswer(answer.text)
+        ? `The inventory ${row.name} was read by an older version of this server${why}: ${see}`
+        : undefined;
+  if (!answer || unread) return { ...at, text: '', unread: unread as string };
+  return { ...at, read: answer.number, text: answer.text };
 }
 
 /**
  * The text of one version, for a run or a probe of it; undefined when it is gone. AFS-426: with
- * `read`, that answer of a dynamic inventory.
+ * `read`, that answer of a dynamic inventory; undefined too when an older server kept it.
  */
 export async function inventoryTextAt(
   db: Kysely<Schema>,
@@ -760,7 +817,8 @@ export async function inventoryTextAt(
       .where('inventory_id', '=', id)
       .where('number', '=', read)
       .executeTakeFirst();
-    return answer?.text;
+    // AFS-489: kept by an older server, its texts may be changed and its unsafe marks lost.
+    return answer && !isOldAnswer(answer.text) ? answer.text : undefined;
   }
   const row = await db
     .selectFrom('workspace_inventory_version')

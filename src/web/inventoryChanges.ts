@@ -3,8 +3,8 @@
 // replace a masked one) is never written to browser storage: it lives in the page's memory only,
 // and the page says so. Change sets are forgotten at sign-out, so the next person on the browser
 // does not find them.
-import { secretName } from '@ansible-flow/core/inventory/edit';
 import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
+import { secretInText, secretLooking } from '../server/inventory/secretNames';
 
 type Op = InventoryChangeOp;
 
@@ -29,10 +29,10 @@ export function holdInMemory<T extends Op>(op: T): T {
 
 /** A secret-looking key at any depth of a value, or vault text. */
 function secretInside(value: unknown): boolean {
-  if (typeof value === 'string') return /\$ANSIBLE_VAULT/.test(value);
+  if (typeof value === 'string') return secretInText(value) !== undefined;
   if (Array.isArray(value)) return value.some(secretInside);
   if (value && typeof value === 'object')
-    return Object.entries(value).some(([k, v]) => secretName(k) || secretInside(v));
+    return Object.entries(value).some(([k, v]) => secretLooking(k) || secretInside(v));
   return false;
 }
 
@@ -40,7 +40,7 @@ function secretInside(value: unknown): boolean {
 export function isSecretOp(op: Op): boolean {
   if (held.has(op)) return true;
   if (op.op !== 'set_var') return false;
-  return secretName(op.key) || secretInside(op.value);
+  return secretLooking(op.key) || secretInside(op.value);
 }
 
 /**

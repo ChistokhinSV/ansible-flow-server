@@ -56,9 +56,9 @@ known only when a run starts, so they are not listed.
 
 ### Secrets are never shown
 
-A value that is vaulted reads "(vaulted)". A value whose name looks like a secret (it has
-`password`, `passwd`, `secret`, `token` or `key` in it) reads "(hidden: the name looks like a
-secret)". The server masks both before it answers, so the value never reaches the browser. A
+A value that is vaulted reads "(vaulted)". A value whose name looks like a secret (such as
+`password`, `ansible_ssh_pass`, `api_token` or `snmp_community`; the whole list is under
+[Workspace inventories](#workspace-inventories)) reads "(hidden: the name looks like a secret)". The server masks both before it answers, so the value never reaches the browser. A
 value written over several lines (a `|` or `>` block, a mapping, a list, a quoted text) is masked
 on every line, in **Review** too. A mapping or list whose own name is not a secret but has one in
 it (`creds:` with a `password:` inside) reads "(hidden: a value in it looks like a secret)", with
@@ -169,15 +169,28 @@ An inventory's page has three tabs:
   workspace inventory is one YAML file, so every variable is written in it: there is no
   `host_vars/` or `group_vars/`, and **Add variable** does not ask where.
 - **YAML**: the whole inventory as text. **Check** says what the text changes (hosts and groups
-  added or removed) or why Ansible refuses it; **Save as a new version** saves it. Values of
-  secret-looking names and vaulted values show as `(hidden: the name looks like a secret)` or
-  `(vaulted)`: leave those lines as they are and the value is kept. A hidden value whose line was
-  changed is refused; set it again on **Hosts and groups** with **Replace**.
+  added or removed) or why Ansible refuses it; **Save as a new version** saves it. Secrets show
+  as `(hidden: the name looks like a secret)`, `(vaulted)`, `(hidden: a value in it looks like a
+  secret)` or, in a comment, `(hidden: comment 1)`. Leave them as they are and the values are kept:
+  each goes back to the same host or group and the same name, wherever you move that host. Where
+  that is not certain (another host or name, a changed list item, a host with several different
+  values) the save is refused and says which value, of which host and on which line: type it again,
+  or set it on **Hosts and groups** with **Replace**.
 - **Versions**: every save, newest first, with its note, who and when. **Show** gives a version's
   text (masked), **Restore** saves it again as the newest version.
 
+What counts as a secret: a name with `password`, `passwd`, `pass`, `secret`, `token`, `key`, `psk`,
+`pwd`, `passphrase` or `community` (not `bgp_community`), so all of Ansible's own, such as
+`ansible_ssh_pass` and `ansible_become_pass`; everything under such a name; vaulted values; private
+keys; a password in a URL or in an option such as `sshpass -p`; and a value used under such a name
+through an anchor. A text that does not read as YAML shows nothing. An inventory script shows only
+to those who may change the inventory, with the lines that look like a secret hidden. The
+**Inventory** tab of a project, its previews and the MCP tool hide the same.
+
 If someone saved the inventory since you began, your save is refused: **Begin from the newest
-version** keeps your changes and applies them again.
+version** keeps your changes and applies them again. Of several people saving at the same moment,
+one save is taken and the others are told so; the same goes for the settings of a dynamic
+inventory.
 
 To use one, open an operation's **Settings** and pick it under **Hosts from** (shown when the
 workspace has inventories); the **Inventory** file field is then not used. A launch takes the
@@ -258,13 +271,25 @@ when it was read. Launches and the launch form use the newest good answer, and a
 answer it started with, shown in its details as "NetBox sites (workspace inventory, version 2,
 read 7)". Until a read goes well, launches with it are refused.
 
+A change of the configuration, the environment or the credentials may give other hosts, so the
+answer kept before it is not used any more: launches are refused, and say so, until a read with
+the new settings went well. A read that was going on when the change was saved is thrown away and
+begun again. How often it is read can change without that.
+
+A run gets the answer as the source gave it: `no`, `0600` or `12:30` stay the texts they are, and
+a group `no` or a host `on` keeps its name. Text the plugin marks as unsafe, as NetBox's does with
+everything typed into NetBox, stays marked, so a run never evaluates it as a template. A host
+whose name Ansible reads as a pattern (`sw-[01:03]`, `sw-01:22`) is refused at the read, because a
+run would work on other hosts. Hosts and groups are sorted by name.
+
 A read that fails keeps the last good answer. The inventory says when and why, and the Home inbox
 of whoever may change it shows "The inventory NetBox sites could not be read" until a read goes
 well again. Values of the credentials it read with never show in the error.
 
 For a device just added at the source, open **Another branch or commit, a limit, a fresh read of
 the inventory** on the launch form and tick **Read the inventory again before the run**: the
-launch reads it first and the run uses that answer. If that read fails, the launch is refused;
+launch reads it first and the run uses that answer. A read already going on when you ask is waited
+for and another one follows, as it may have begun before the device was added. If that read fails, the launch is refused;
 launch without it to run with the last good answer.
 
 ### Hosts not in the inventory, for one check run
