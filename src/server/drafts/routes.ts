@@ -105,6 +105,7 @@ const STATUS: Record<DraftError['code'], number> = {
   refused: 422,
   conflict: 409,
   gone: 409,
+  values: 409,
   invalid: 400,
 };
 
@@ -580,6 +581,7 @@ export function registerDrafts(
       tab?: string;
       answerConflicts?: boolean;
       putBack?: boolean;
+      seenValues?: boolean;
     };
   }>(
     '/api/v1/drafts/:id/save',
@@ -603,6 +605,7 @@ export function registerDrafts(
             tab: TAB,
             answerConflicts: { type: 'boolean' },
             putBack: { type: 'boolean' },
+            seenValues: { type: 'boolean' },
           },
         },
       },

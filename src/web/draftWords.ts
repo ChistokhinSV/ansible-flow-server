@@ -5,6 +5,17 @@
 /** AFS-483: the draft ended while this tab, in the background, was not told how. */
 export const AWAY_WORDS = 'The draft was saved or discarded while this tab was in the background.';
 
+/** AFS-513: a value of a draft begun in an earlier version, for the Save dialog. */
+export const oldValueWords = (
+  v: { step?: string; field: string; had: string; file: string },
+  back: boolean,
+): string => {
+  const place = `${v.step ? `${v.step}: ` : ''}${v.field}`;
+  return back
+    ? `${place} is ${v.file} again, as in the file (the draft had ${v.had}, which nobody typed)`
+    : `${place} is ${v.had}. If ${v.file} is meant, write it again: Ansible takes the two for different values`;
+};
+
 /** One place a draft changes, as the server says it (a step, a note, or the flow itself). */
 export interface DraftChange {
   step?: string;

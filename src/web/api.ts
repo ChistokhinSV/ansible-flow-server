@@ -676,6 +676,8 @@ export const api = {
       answerConflicts?: boolean;
       /** AFS-506: the flow is gone from the branch, and the save makes it again. */
       putBack?: boolean;
+      /** AFS-513: the values an earlier version may have misread were shown. */
+      seenValues?: boolean;
     },
   ) =>
     call<
@@ -1404,6 +1406,17 @@ export interface DraftSummary {
   moves?: { steps: number; by: string[] };
   /** AFS-209: the files Save adds with the flow (a sample's roles). */
   files?: string[];
+  /** AFS-513: values of a draft begun before 2.0.0: put back as the file has them, or to look at. */
+  oldValues?: { back?: OldValue[]; ask?: OldValue[]; unchecked?: boolean };
+}
+
+/** AFS-513: `had`: as the draft had it; `file`: as the file says it, or as it may be meant. */
+export interface OldValue {
+  at: string;
+  step?: string;
+  field: string;
+  had: string;
+  file: string;
 }
 
 export interface Draft {

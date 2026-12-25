@@ -16,7 +16,7 @@ import {
 } from './api';
 import { ask } from './confirm';
 import { useNarrow } from './debugger';
-import { AWAY_WORDS, allFit, changeWords, subjectOf } from './draftWords';
+import { AWAY_WORDS, allFit, changeWords, oldValueWords, subjectOf } from './draftWords';
 import { CheckFlowButton, useFirstCheckOffer } from './firstCheck';
 import { FlowFileActions, FlowFileMenu } from './flowFiles';
 import { MissingProject } from './help';
@@ -1730,6 +1730,7 @@ export function DraftBar({
         answerConflicts: true,
         // The dialog says so before this is sent.
         ...(putsBack ? { putBack: true } : {}),
+        ...(summary?.oldValues?.ask || summary?.oldValues?.unchecked ? { seenValues: true } : {}),
       });
       if (done.conflicts) {
         // AFS-186: the choices are for the draft as it is now; asked again when it changed.
@@ -2067,6 +2068,25 @@ export function DraftBar({
                 {also.join('; ').replace(/^./, (c) => c.toUpperCase())}: Save ends the draft for
                 everyone (what is being typed is sent first).
               </p>
+            ) : null}
+            {summary?.oldValues ? (
+              <div className="notice warn" role="note">
+                <p>
+                  This draft was begun in an earlier version, which read some values another way
+                  than Ansible.
+                  {summary.oldValues.unchecked
+                    ? ' It can no longer be compared with its commit: look at the values it changes before you save.'
+                    : ''}
+                </p>
+                <ul>
+                  {(summary.oldValues.ask ?? []).map((v) => (
+                    <li key={v.at}>{oldValueWords(v, false)}</li>
+                  ))}
+                  {(summary.oldValues.back ?? []).map((v) => (
+                    <li key={v.at}>{oldValueWords(v, true)}</li>
+                  ))}
+                </ul>
+              </div>
             ) : null}
             {summaryText?.lines.length ? (
               <div className="draft-summary">

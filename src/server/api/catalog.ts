@@ -693,7 +693,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     D,
   )(
-    "Save the draft as one commit on the project's branch (merged first when the branch moved; `choices` keeps the draft's or the branch's side per conflict, `force` the draft's side of the rest). 409 `gone` when the flow was deleted or renamed on the branch since: `putBack` makes the file again with the draft's edits",
+    "Save the draft as one commit on the project's branch (merged first when the branch moved; `choices` keeps the draft's or the branch's side per conflict, `force` the draft's side of the rest). 409 `gone` when the flow was deleted or renamed on the branch since: `putBack` makes the file again with the draft's edits. 409 `values` when the draft was begun by a version before 2.0.0 and holds values that version may have misread (the summary's `oldValues.ask`): `seenValues` saves them as they are",
     json(ANSWERS.draftSaved),
   ),
   'POST /api/v1/drafts/:id/dev-bundle': S(
@@ -725,7 +725,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     D,
   )(
-    "What the draft changes against the commit it began at, step by step (and notes and the flow's fields), with who changed each place, the steps moved on the canvas and by whom (`moves`), the wires sent elsewhere (`rewired`) and the ports a Disconnect left with no wire (`opened`, `fail` for a failure port left open), and the files Save adds (`files`); `changed` says whether there is anything to save",
+    "What the draft changes against the commit it began at, step by step (and notes and the flow's fields), with who changed each place, the steps moved on the canvas and by whom (`moves`), the wires sent elsewhere (`rewired`) and the ports a Disconnect left with no wire (`opened`, `fail` for a failure port left open), and the files Save adds (`files`); `oldValues`, for a draft begun before 2.0.0: the values that went `back` to what the file says and those to look at (`ask`); `changed` says whether there is anything to save",
     json(ANSWERS.draftSummary),
   ),
   'POST /api/v1/drafts/:id/leave': S(

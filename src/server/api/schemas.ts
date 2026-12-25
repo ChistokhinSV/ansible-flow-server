@@ -2619,6 +2619,14 @@ export const ANSWERS = {
       rewired: int,
       wiresBy: strings,
       opened: listOf(obj({ step: str, port: str, fail: bool })),
+      oldValues: obj(
+        {},
+        {
+          back: listOf(obj({ at: str, field: str, had: str, file: str }, { step: str })),
+          ask: listOf(obj({ at: str, field: str, had: str, file: str }, { step: str })),
+          unchecked: bool,
+        },
+      ),
     },
     'What the draft changes against its commit, and who changed each',
   ),

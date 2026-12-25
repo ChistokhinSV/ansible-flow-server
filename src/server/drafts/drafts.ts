@@ -21,8 +21,8 @@ import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { applyEdits } from '@ansible-flow/core/yaml/edits';
 import { layoutLevel, shownLayout, shownPositions } from '@ansible-flow/node/autoLayout';
 import { mergeFlowTexts } from '@ansible-flow/node/flowMerge';
-import type { Kysely } from 'kysely';
-import type { FlowDraftEditTable, Schema } from '../db/schema';
+import type { Kysely, Selectable } from 'kysely';
+import type { FlowDraftEditTable, FlowDraftTable, Schema } from '../db/schema';
 import { addDevCommit, type DevBundle } from '../launch/dev';
 import type { Logger } from '../log';
 import { FLOW_FILE } from '../projects/flows';
@@ -30,11 +30,13 @@ import type { Git } from '../projects/git';
 import { getProject, type Project, recordPushes } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { notUtf8 } from '../projects/utf8';
+import { type OldValues, putBackOldValues, stillThere } from './oldValues';
 import {
   openRoleDraft,
   type RoleDraft,
   RoleRefusal,
   readRoleFiles,
+  rereadRole,
   roleCheckFlow,
   roleName,
   roleWrites,
@@ -69,9 +71,13 @@ function roleOf(row: { role_json: string | null }): RoleDraft | undefined {
   return row.role_json ? (JSON.parse(row.role_json) as RoleDraft) : undefined;
 }
 
+/** AFS-513: what the look at an earlier version's draft found. */
+const readsOf = (row: { reads_json: string | null }): OldValues =>
+  JSON.parse(row.reads_json ?? '{}') as OldValues;
+
 export class DraftError extends Error {
   constructor(
-    readonly code: 'not_found' | 'refused' | 'conflict' | 'invalid' | 'gone',
+    readonly code: 'not_found' | 'refused' | 'conflict' | 'invalid' | 'gone' | 'values',
     message: string,
     /** For a conflict on Save: the places both the draft and the branch changed. */
     readonly conflicts?: SaveConflict[],
@@ -219,6 +225,11 @@ export interface DraftSummary {
   moves?: { steps: number; by: string[] };
   /** AFS-209: the files Save adds with the flow (a sample's roles), by path. */
   files?: string[];
+  /**
+   * AFS-513: values of a draft an earlier version began: `back` went back to what the file says,
+   * `ask` may be misread (`file`: what may be meant) and stay as they are until changed.
+   */
+  oldValues?: OldValues;
 }
 
 /**
@@ -372,6 +383,8 @@ export class Drafts {
       edits: KeptEdit[];
       /** AFS-404: a role draft's map (role_json). */
       role: string | null;
+      /** AFS-513: what the look at an earlier version's draft found (reads_json). */
+      reads: string | null;
     }
   >();
   /**
@@ -434,11 +447,77 @@ export class Drafts {
   }
 
   private async row(id: string) {
-    return this.deps.db
+    const row = await this.deps.db
       .selectFrom('flow_draft')
       .selectAll()
       .where('id', '=', id)
       .executeTakeFirst();
+    return row && row.reads_json === null ? this.look(row) : row;
+  }
+
+  /**
+   * AFS-513: a draft an earlier version began, before anything uses it: values that version misread
+   * go back to what the file says (see oldValues.ts), and what was found is kept to tell.
+   */
+  private async look(row: Selectable<FlowDraftTable>): Promise<Selectable<FlowDraftTable>> {
+    let { text, role_json } = row;
+    let found: OldValues = {};
+    const role = roleOf(row);
+    if (role) {
+      const again = await rereadRole(this.deps.git, row.project_id, row.base_commit, role).catch(
+        () => undefined,
+      );
+      if (again) {
+        ({ text, found } = putBackOldValues(row.text, again.base, role.base));
+        role_json = JSON.stringify(again);
+      } else if (row.revision) found = { unchecked: true };
+    } else if (row.revision) {
+      const base = await this.baseText(row);
+      if (base !== undefined) ({ text, found } = putBackOldValues(row.text, base));
+      else found = { unchecked: true };
+    }
+    const next = {
+      text,
+      role_json,
+      reads_json: JSON.stringify(found),
+      revision: text === row.text ? row.revision : row.revision + 1,
+    };
+    const done = await this.deps.db
+      .updateTable('flow_draft')
+      .set(next)
+      .where('id', '=', row.id)
+      .where('revision', '=', row.revision)
+      .where('reads_json', 'is', null)
+      .executeTakeFirst();
+    if (Number(done.numUpdatedRows) === 1) {
+      if (found.back || found.ask || found.unchecked)
+        this.deps.log.info(
+          { file: row.file, back: found.back?.length ?? 0, ask: found.ask?.length ?? 0 },
+          'A draft of an earlier version was compared with its commit',
+        );
+      return { ...row, ...next };
+    }
+    // Looked at or changed at the same moment: as it is now.
+    const now = await this.deps.db
+      .selectFrom('flow_draft')
+      .selectAll()
+      .where('id', '=', row.id)
+      .executeTakeFirst();
+    return !now || now.reads_json !== null ? (now ?? { ...row, ...next }) : this.look(now);
+  }
+
+  /** AFS-513: a save writes no value that may be misread before the person was shown it. */
+  private refuseUnseen(draft: { text: string; reads_json: string | null }): void {
+    const { ask, unchecked } = stillThere(readsOf(draft), draft.text);
+    if (!ask && !unchecked) return;
+    throw new DraftError(
+      'values',
+      `This draft was begun in an earlier version, which read some values another way than Ansible. ${
+        ask
+          ? `Look at ${ask.map((v) => `${v.field}: ${v.had}${v.step ? ` in ${v.step}` : ''} (${v.file} may be meant)`).join('; ')}`
+          : 'It can no longer be compared with its commit: look at the values it changes'
+      }. Nothing is saved. Correct them, or save again to keep them as they are`,
+    );
   }
 
   private async view(row: NonNullable<Awaited<ReturnType<Drafts['row']>>>): Promise<Draft> {
@@ -511,6 +590,7 @@ export class Drafts {
           created_at: at,
           updated_at: at,
           role_json: null,
+          reads_json: '{}',
         })
         .execute();
     } catch {
@@ -556,6 +636,7 @@ export class Drafts {
           created_at: at,
           updated_at: at,
           role_json: JSON.stringify(read.role),
+          reads_json: '{}',
         })
         .execute();
     } catch {
@@ -969,6 +1050,8 @@ export class Drafts {
       seen?: number;
       /** AFS-506: the person knows the flow is gone from the branch: the save puts it back. */
       putBack?: boolean;
+      /** AFS-513: the person was shown the values an earlier version may have misread. */
+      seenValues?: boolean;
     } = {},
   ): Promise<{ commit: string; unchanged?: boolean; coAuthors?: string[]; added?: string[] }> {
     const row = await this.row(id);
@@ -982,6 +1065,7 @@ export class Drafts {
         if (!project?.commit)
           throw new DraftError('refused', 'The project has no commit to save onto');
         const head = project.commit;
+        if (!options.seenValues) this.refuseUnseen(draft);
         const role = roleOf(draft);
         if (role) return this.saveRole(draft, project, head, role, by, options.message);
         const headBytes = await git.read(project.id, head, draft.file);
@@ -1241,6 +1325,7 @@ export class Drafts {
         revision: row.revision,
         edits,
         role: row.role_json,
+        reads: row.reads_json,
       });
       await this.drop(id);
     });
@@ -1309,6 +1394,7 @@ export class Drafts {
           created_at: at,
           updated_at: at,
           role_json: kept.role,
+          reads_json: kept.reads,
         })
         .execute();
       if (kept.edits.length)
@@ -1414,7 +1500,11 @@ export class Drafts {
     const base = await this.baseText(row);
     const added = (await this.files(id)).map((f) => f.path);
     const files = added.length > 0;
-    const withFiles = files ? { files: added } : {};
+    const reads = stillThere(readsOf(row), row.text);
+    const withFiles = {
+      ...(files ? { files: added } : {}),
+      ...(Object.keys(reads).length ? { oldValues: reads } : {}),
+    };
     const a = base === undefined ? undefined : parseFlow(base).doc;
     const b = parseFlow(row.text).doc;
     if (!a || !b || row.text === base)

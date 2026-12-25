@@ -155,6 +155,13 @@ const MIGRATIONS: Record<string, Migration> = {
       await db.schema.alterTable('dev_bundle').addColumn('flow_file', 'text').execute();
     },
   },
+  // AFS-513: whether a draft's values were compared with its commit since the server reads YAML as
+  // Ansible does. Null for the drafts there are: they are looked at when they are next used.
+  '0072_draft_reads': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('flow_draft').addColumn('reads_json', 'text').execute();
+    },
+  },
   '0057_controller_plays': {
     async up(db: Kysely<unknown>) {
       await db.schema

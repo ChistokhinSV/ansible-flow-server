@@ -441,6 +441,36 @@ describe("a flow's draft on its page (AFS-149)", () => {
     expect(input.value).toBe('Added a2 ios_banner; changed the name of Backup');
   });
 
+  it('names the values an earlier version misread before Save, and says it did (AFS-513)', async () => {
+    const at = 'n1/impl/params/mode';
+    let sent: unknown;
+    routes = {
+      ...base(),
+      'GET /drafts/d1/summary': () => ({
+        body: {
+          changed: true,
+          changes: [],
+          wires: 0,
+          oldValues: {
+            back: [{ at, step: 'Key', field: 'mode', had: '600', file: '0600' }],
+            ask: [{ at: 'n2', step: 'Log', field: 'mode', had: '640', file: '0640' }],
+          },
+        },
+      }),
+      'POST /drafts/d1/save': (body: unknown) => {
+        sent = body;
+        return { body: { commit: 'c'.repeat(40) } };
+      },
+    };
+    await editing();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const form = saveForm();
+    expect(await within(form).findByText(/^Log: mode is 640\. If 0640 is meant/)).toBeTruthy();
+    expect(within(form).getByText(/^Key: mode is 0600 again, as in the file/)).toBeTruthy();
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toMatchObject({ seenValues: true }));
+  });
+
   it('keeps the Save dialog current until typed in: moves, files, no "…" in the message (AFS-209)', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let summary: unknown = {
