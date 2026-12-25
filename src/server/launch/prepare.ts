@@ -33,6 +33,7 @@ import type { RunQueue } from '../runs/queue';
 import type { ScenarioChecks } from '../scenarios/checks';
 import { type ConfigTarget, flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
+import { insideSteps } from './insideSteps';
 import { stepDevicesOf } from './reach';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
@@ -423,6 +424,8 @@ export async function prepareLaunch(
   const fields: FormField[] = launchFields(flow.doc, config.inputs, mode === 'check', false);
   markTargets(flow.doc, fields);
   for (const field of fields) {
+    // The editor's launch dialog has it; here the text and AFS-504's rule say the same.
+    delete field.value;
     const given = flow.doc.flow.inputs?.[field.name]?.default;
     if (field.secret) continue;
     if (given !== undefined) field.flowDefault = valueText(given);
@@ -432,7 +435,10 @@ export async function prepareLaunch(
   }
   const steps = stepsOf(flow.doc);
   const approvals = approvalsOf(flow.doc);
-  const happens = happensOf(flow.doc);
+  const happens = happensOf(
+    flow.doc,
+    await insideSteps(deps.git, project.id, commit, config.flowFile, flow.doc),
+  );
   const form: LaunchForm = {
     commit,
     ...(pinned ? {} : { ref: ref ?? project.gitRef }),

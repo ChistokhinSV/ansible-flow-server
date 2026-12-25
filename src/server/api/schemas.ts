@@ -1150,6 +1150,8 @@ export const SCHEMAS = {
           unknowable: strings,
         },
         {
+          // AFS-505: steps that change devices in a check by what they run, and those not known.
+          inside: obj({ steps: strings, unknown: strings }),
           // AFS-439: the designer's impact codes and words, for a check run and a real one.
           codes: obj({ check: strings, real: strings }),
           lines: obj({ check: strings, real: strings }),

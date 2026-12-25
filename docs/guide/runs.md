@@ -144,7 +144,9 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
   - **Contact**: "It connects to the devices", "It does not connect to any device" (every step
     runs on the server), or that it is not known, when a wrapped playbook names its own hosts.
   - **Changes**: a real run "may change the devices"; a check "reports what would change" and
-    names the steps set to run even in a check (`check_mode: false`). Playbook, script, shell,
+    names the steps set to run even in a check (`check_mode: false`), also when such a task is
+    inside a role, a playbook or an included file of the repository. A step whose role or file is
+    not in the repository or cannot be read is named as not known. Playbook, script, shell,
     command and raw steps are named as steps whose changes cannot be known from the flow. A flow
     with no step bound to code says so. A check never says it changes nothing. The editor, the
     published operation's form, the API's check and MCP's `run_check` say it in the same words.

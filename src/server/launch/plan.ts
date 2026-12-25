@@ -47,6 +47,11 @@ export interface RunPlan {
   /** Steps that change devices even in a check. */
   realInCheck: string[];
   /**
+   * AFS-505: of a check run: steps whose role, playbook or included file does so, and steps it is
+   * not known of. Absent: none.
+   */
+  insideCheck?: { steps: string[]; unknown: string[] };
+  /**
    * AFS-449: where its runs go: the operation's worker targets (a worker by id, or tags, with
    * their conditions and waits) and `lastResort: none` when it never falls back to the server's
    * last resort. Absent: the server's default tags and last resort.
@@ -101,6 +106,9 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
     ...(launch.route ? { workers: structuredClone(launch.route) } : {}),
     approvals: (form.approvals ?? []).map((a) => ({ title: a.title, approvers: [...a.approvers] })),
     realInCheck: [...(form.happens?.realInCheck ?? [])],
+    ...(launch.mode === 'check' && form.happens?.inside
+      ? { insideCheck: structuredClone(form.happens.inside) }
+      : {}),
   };
 }
 

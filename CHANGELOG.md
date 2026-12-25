@@ -181,6 +181,10 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A device reads **effect verified** or **recovery verified** only when a check ran on it and passed after its last change or rollback. A check that was skipped, ignored its failure or ran for another device no longer counts, and more devices read **effect unknown** than before.
+- An **all** join lets a device through when the branches it took have arrived; before, two wires that exclude each other stopped every device there. Generate such flows again.
+- Values such as `yes`, `off` and `0600` in flows, playbooks and inventories are read as Ansible reads them. Generate flows with such unquoted values again.
+- Before a check run, **What will happen**, an operation's form, the API and the MCP tools name the steps whose role, playbook or included file changes devices even in a check. A step whose files are not in the repository or cannot be read is named as not known.
 - A server that starts while Docker or Podman is away takes runs once it is back, without another restart. The queue says that it waits for it.
 - Runs no longer fail with "the playbook could not be found" when Docker or Podman stopped answering as the server or a worker started.
 - A run whose container never started because Docker or Podman was away says that nothing ran.

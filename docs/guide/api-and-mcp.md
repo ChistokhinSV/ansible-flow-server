@@ -73,8 +73,9 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
 - **Run what you were shown**: `POST /api/v2/operations/<id>/check` answers what a launch with the
   same body would run, as `plan` (the commit, the flow, the mode, the targets and devices in order,
   the inventory and its version, the inputs, credentials, image, the operation's worker targets and
-  last resort (`workers`, absent when it uses the server's), approvals, and the steps that
-  change devices even in a check) and `expect`, a fingerprint of it. Send `expect` with the launch:
+  last resort (`workers`, absent when it uses the server's), approvals, the steps that
+  change devices even in a check and, for a check run, `insideCheck`: the steps whose role, playbook
+  or included file does so and those it is not known of) and `expect`, a fingerprint of it. Send `expect` with the launch:
   if any of those facts changed in between, the launch answers 409 `plan_changed` with the plan as
   it is now, and nothing runs. A secret input shows only as `given` or `stored`. A real run started
   with a token at `/api/v2` must send `expect` (else 428 `plan_expected`); the run keeps its plan.

@@ -815,6 +815,31 @@ describe('a run', () => {
     expect(mergeSummaries(of('a'), of('b', [])).changed).toBeUndefined();
   });
 
+  it('puts the work of the segment going on after the work before the approval (AFS-505)', () => {
+    const of = (step: string, told: boolean) => ({
+      nodes: { [step]: { ok_hosts: ['fw-01'] } },
+      outcome: {},
+      failures: [],
+      unreachable: [],
+      hosts: ['fw-01'],
+      stoppedEarly: false,
+      ...(told
+        ? {
+            work: {
+              told: true as const,
+              steps: { [step]: [{ hosts: ['fw-01'], first: 1, last: 4, did: true as const }] },
+            },
+          }
+        : {}),
+    });
+    const { work } = mergeSummaries(of('change', true), of('verify', true));
+    // Each segment counts from one: a check after the approval must not read as before the change.
+    expect(work?.told).toBe(true);
+    expect(work?.steps.verify?.[0]?.first).toBeGreaterThan(work?.steps.change?.[0]?.last ?? 99);
+    // Without what the segments before did, this one's work alone would hide a change.
+    expect(mergeSummaries(of('change', false), of('verify', true)).work).toBeUndefined();
+  });
+
   it('says a run whose Ansible was killed ended in its step, whatever the exit code (AFS-462)', async () => {
     const ping = '01M6GPM979RJPCDJ0XFF22GBSV';
     const facts = '01M6GPM99KC9TX091MCH61REQV';
