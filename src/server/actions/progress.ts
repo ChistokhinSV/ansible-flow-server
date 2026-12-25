@@ -1,10 +1,11 @@
 // AFS-175: how a run of an action goes, in words (ADR-0036): the steps by title, done of N, who
 // an approval waits for, done or failed with the reason, whom to ask. No step keys, no Ansible
 // words but those of a reason Ansible gave.
+
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import type { RunView } from '@ansible-flow/core/protocol';
-import { inputText } from '@ansible-flow/core/run/launch';
 import type { Gate } from '../approvals/types';
+import { valueText } from '../launch/values';
 import type { Run } from '../runs/queue';
 import { failedWhy, stoppedBy } from '../runs/words';
 import type { Action, ActionInput, ActionProgress, ActionRunLine, StepState } from './types';
@@ -258,7 +259,7 @@ export function progressOf(p: ProgressInput): ActionProgress {
   const labels = new Map<string, ActionInput>((p.action?.asked ?? []).map((a) => [a.name, a]));
   const inputs = [...labels.values()]
     .filter((a) => a.name in run.inputs)
-    .map((a) => ({ label: a.label, value: inputText(run.inputs[a.name]) }));
+    .map((a) => ({ label: a.label, value: valueText(run.inputs[a.name]) }));
 
   return {
     published: {

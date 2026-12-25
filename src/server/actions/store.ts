@@ -977,6 +977,11 @@ export interface InventoryNames {
   dynamic?: boolean;
   /** Not every file was read. */
   cut?: string;
+  /** Its variables' definitions, where they were read. */
+  defs?: Record<
+    string,
+    readonly { scope: { kind: string; host?: string }; value?: string; template?: string }[]
+  >;
 }
 
 /** Ansible knows these without an inventory. */

@@ -80,6 +80,9 @@ export async function opsCommand(
     if (result.migrated.length)
       console.log(`  then brought up to this server: ${result.migrated.length} database changes`);
     if (result.keyFile) console.log(`  master key written to ${result.keyFile}`);
+    console.log(
+      '  At its first start the server runs nothing the backup had under way: runs that had not ended become lost, one-time schedules whose time has passed are turned off, and repeating schedules go on from their next time.',
+    );
     await audit(config, 'server.restore', {
       file: path,
       from: result.manifest.createdAt,

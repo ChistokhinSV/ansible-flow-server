@@ -5,6 +5,7 @@ import { lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import type { GenerateResult } from '@ansible-flow/core/engine/types';
 import type { Git } from '../projects/git';
+import { missingFiles } from '../projects/notHeld';
 import type { ProjectSync } from '../projects/sync';
 
 export interface Workdir {
@@ -38,6 +39,11 @@ export class Workdirs {
 
   private projectDir(projectId: string): string {
     return join(this.root, projectId);
+  }
+
+  /** AFS-492: why a run of the commit must not start: files of it the server has not. */
+  missing(projectId: string, commit: string): Promise<string | undefined> {
+    return missingFiles(this.git, projectId, commit);
   }
 
   /**

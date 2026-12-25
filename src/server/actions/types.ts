@@ -268,6 +268,14 @@ export interface ActionForm {
   runOnOpen?: boolean;
   /** AFS-176: the system a run started from a link tells how it ended. */
   replies?: ActionSystem;
+  /** AFS-481: for who may read the flow: the commit it runs, and its inventory. */
+  commit?: string;
+  inventory?: string;
+  /**
+   * AFS-481: the fingerprint of what this form shows and would run (mode, commit, inventory,
+   * fields, fixed values): a page sends it back with the run, which is refused when it moved.
+   */
+  seen?: string;
 }
 
 /**

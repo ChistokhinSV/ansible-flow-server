@@ -37,6 +37,24 @@ branch**.
 The project's status badge shows **up to date**, **not read yet**, **empty**, or **cannot be read**
 (runs continue using the last fetched commit until fixed on **Settings › Look at the source now**).
 
+### Submodules and Git LFS
+
+The server reads the repository itself: it fetches neither **submodules** nor **Git LFS** files. A
+run would find an empty folder or a short pointer text in their place and could still end well, so
+**runs of a commit that names any are refused**, checks and schedules too, with their paths. The
+project's status line and **Files** say it before you launch.
+
+- **Used by a flow**: keep the files in the repository itself, or install roles through a
+  collection in the [environment](environments.md).
+- **Used by no flow** (a documentation theme, pictures): mark the paths `export-ignore` in
+  `.gitattributes` at the top of the repository and commit it. Runs then get none of these files;
+  a step that does name one fails.
+
+  ```gitattributes
+  docs/theme export-ignore
+  docs/images export-ignore
+  ```
+
 ### Starting a hosted project from a sample or an archive
 
 A hosted project can get its first commit from the server (when created or on its **Overview** while
@@ -105,6 +123,22 @@ queued meanwhile in another for that one to save. When two tabs type into the sa
 keeps showing its own text and says that another tab changed the file too; **Save** waits until
 you choose **Keep this tab's text** or **Show the other tab's text**, so it never commits a text the
 tab does not show.
+
+If the other tab saves or discards first, the text you typed stays in your tab and in **Changes not
+saved** until you choose **Keep this tab's text** or **Show the file as on** the branch. Until then
+only your tab has it, so leaving the page asks first.
+
+Changes not saved belong to the branch they were made on: another branch picked in **Branch** shows
+its own files, text and changes, and the first branch's are there when you go back.
+
+The browser keeps these changes over a reload. When they are too large for it (a few megabytes of
+uploads, usually) or it keeps nothing, the page says so: everything can still be saved, but a reload
+or closing the tab loses it, so save first.
+
+An edit changes only what you type: line ends (LF, CRLF or mixed) and a byte order mark stay as the
+file has them, and a new line ends as the line it was made in does. A file that is not UTF-8 text
+opens read-only and says so, because saving it as text would damage its other characters: download
+it, change it and upload it.
 
 **New folder** makes an empty folder. Git keeps no empty folder, so the folder holds a `.gitkeep`
 file, which the tree does not list. A folder whose files are all deleted or moved away stays the

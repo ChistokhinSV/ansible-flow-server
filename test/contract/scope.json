@@ -22,6 +22,10 @@
       "rule": "at most the server limit of named devices per request"
     },
     {
+      "code": "every-step",
+      "rule": "a step's own inventory_target or delegate_to is held to the scope like the targets; what only the run can know is refused (AFS-463)"
+    },
+    {
       "code": "hard-scope",
       "rule": "a device outside the scope is refused before the run, never skipped silently (AFS-437)"
     }

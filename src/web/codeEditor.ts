@@ -17,7 +17,7 @@ import {
 import { jinja2 } from '@codemirror/legacy-modes/mode/jinja2';
 import { properties } from '@codemirror/legacy-modes/mode/properties';
 import { shell } from '@codemirror/legacy-modes/mode/shell';
-import { EditorState, type Extension } from '@codemirror/state';
+import { EditorState, type Extension, type Text } from '@codemirror/state';
 import {
   drawSelection,
   EditorView,
@@ -27,6 +27,7 @@ import {
   lineNumbers,
 } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import { BOM, joinLines, lineEndsOf, replaceEnds } from './fileText';
 
 /** The language of a file by its name; plain text when none fits. */
 export function languageOf(path: string): Extension[] {
@@ -112,11 +113,18 @@ export function createEditor(
   const shadow = parent.shadowRoot ?? parent.attachShadow({ mode: 'open' });
   const host = document.createElement('div');
   shadow.replaceChildren(host);
+  // AFS-503: CodeMirror keeps lines without their ends (each becomes LF) and would show a byte
+  // order mark as a character: both are kept beside it and put back into the text it gives.
+  const bom = options.text.startsWith(BOM) ? BOM : '';
+  const body = options.text.slice(bom.length);
+  const firstEnds = lineEndsOf(body);
+  const ends = [...firstEnds];
+  const textOf = (doc: Text) => bom + joinLines(doc.iterLines(), ends);
   const view = new EditorView({
     parent: host,
     root: shadow,
     state: EditorState.create({
-      doc: options.text,
+      doc: body,
       extensions: [
         lineNumbers(),
         highlightActiveLineGutter(),
@@ -141,11 +149,23 @@ export function createEditor(
         look,
         ...languageOf(options.path),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) options.onChange?.(update.state.doc.toString());
+          if (!update.docChanged) return;
+          const { doc } = update.startState;
+          const pieces: [at: number, removed: number, added: number][] = [];
+          update.changes.iterChanges((from, to, _from, _to, inserted) => {
+            const at = doc.lineAt(from).number;
+            pieces.push([at - 1, doc.lineAt(to).number - at, inserted.lines - 1]);
+          }, true);
+          // From the last one, so the places of the others stay as they were counted.
+          for (const piece of pieces.reverse()) replaceEnds(ends, ...piece);
+          // All undone: the file as it was, also where lines with other ends were taken away.
+          if (update.state.doc.eq(first)) ends.splice(0, ends.length, ...firstEnds);
+          options.onChange?.(textOf(update.state.doc));
         }),
       ],
     }),
   });
+  const first = view.state.doc;
   if (options.line && options.line > 0) {
     // AFS-183: where a value is defined: that line, with the cursor on it (its line is marked).
     const at = view.state.doc.line(Math.min(Math.floor(options.line), view.state.doc.lines));
@@ -157,7 +177,7 @@ export function createEditor(
     });
   }
   return {
-    text: () => view.state.doc.toString(),
+    text: () => textOf(view.state.doc),
     focus: () => view.focus(),
     destroy: () => {
       view.destroy();

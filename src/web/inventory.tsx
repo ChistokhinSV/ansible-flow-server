@@ -43,7 +43,7 @@ import {
   plainSecretWords,
 } from './inventoryChanges';
 import { ProjectStatus } from './pages';
-import { Link, navigate, useUnsaved } from './router';
+import { Link, navigate, useSearch, useUnsaved } from './router';
 import { useSaveKey } from './saveKey';
 import {
   AdminNames,
@@ -165,7 +165,7 @@ export function InventoryPage({
   workspace: string;
   project: string;
 }) {
-  const params = new URLSearchParams(window.location.search);
+  const params = new URLSearchParams(useSearch());
   const asked = params.get('inventory') ?? undefined;
   const found = useLoad(
     async () => (await api.projects(workspace)).find((p) => p.key === key),

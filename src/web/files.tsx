@@ -1,19 +1,35 @@
 // AFS-78: a project's files. The tree of a branch, a file to read (and to edit, for text), and the
 // changes made here, kept as a change set until Save makes one commit of them on the branch. The
 // change set lives in this browser until then (a reload keeps it); the server checks it all again.
-import { type ChangeEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type ChangeEvent,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { changeWords, defaultMessage, whereAfter } from '../server/projects/changeWords';
 import { atLeast, ProjectYourAccess, useProjectAccess } from './access';
-import { ApiError, api, type FileChange, type FileEntry, type User } from './api';
+import { ApiError, api, type FileChange, type FileEntry, type Project, type User } from './api';
 import { ArchiveRefused, archiveNames } from './archiveNames';
 import type { Editor } from './codeEditor';
 import { ask } from './confirm';
+import {
+  branchChanges,
+  type ChangeSet,
+  changesAtRisk,
+  changesVersion,
+  watchChanges,
+} from './fileChanges';
+import { plainBoxChanges, shownText, utf8Text } from './fileText';
 import { FirstCheckButton, useFirstCheckOffer } from './firstCheck';
 import { MissingProject } from './help';
 import { MakeOperationButton } from './makeOperation';
 import { ProjectStatus } from './pages';
 import { ROLE_FOLDER, roleEditAddress } from './roleEdit';
-import { Link, navigate } from './router';
+import { Link, navigate, useSearch, useUnsaved } from './router';
 import { kindOf, type ThemeChoice } from './theme';
 import {
   AdminNames,
@@ -34,17 +50,6 @@ const FLOW = /\.flow\.ya?ml$/;
 /** Text the page edits; a bigger file is downloaded (the server takes 1 MB per edited file). */
 const EDIT_MAX = 1024 * 1024;
 
-export interface ChangeSet {
-  /** The commit of the branch when the first change was made. */
-  base?: string;
-  changes: FileChange[];
-  /**
-   * AFS-232: the files a Save was refused over (the branch changed them since `base`) and the
-   * branch's commit then. Once no change touches them, the change set begins at `head`.
-   */
-  conflict?: { files: string[]; head?: string };
-}
-
 /** A file as the page shows it: where it is now, its size, and what the change set did to it. */
 interface Shown extends FileEntry {
   /** AFS-192: `deleted` stays in the tree, struck through, until the change set is saved. */
@@ -57,67 +62,21 @@ interface Shown extends FileEntry {
   base64?: string;
 }
 
-const storeKey = (project: string, branch: string) => `afs.files.${project}.${branch}`;
-function loadSet(project: string, branch: string): ChangeSet {
-  try {
-    const raw = window.localStorage.getItem(storeKey(project, branch));
-    const parsed = raw ? (JSON.parse(raw) as ChangeSet) : undefined;
-    return parsed && Array.isArray(parsed.changes) ? parsed : { changes: [] };
-  } catch {
-    return { changes: [] };
-  }
-}
-/**
- * AFS-452: the change set as stored now, which another tab of the same branch may have changed;
- * undefined when storage cannot be read (the page's own set is then the only one).
- */
-function storedSet(project: string, branch: string): ChangeSet | undefined {
-  try {
-    const raw = window.localStorage.getItem(storeKey(project, branch));
-    const parsed = raw ? (JSON.parse(raw) as ChangeSet) : undefined;
-    return parsed && Array.isArray(parsed.changes) ? parsed : { changes: [] };
-  } catch {
-    return undefined;
-  }
+/** A file's content as read: bytes that are text, or `binary` for what the page does not show. */
+interface ReadFile {
+  text?: string;
+  notUtf8?: true;
+  binary?: true;
 }
 
-/**
- * AFS-452: the change set once a save of `sent` is made: the changes another tab added meanwhile
- * stay, with the base they were made on, so Save says when they touch what this save changed.
- */
-export function afterSave(stored: ChangeSet, sent: readonly FileChange[]): ChangeSet {
-  const saved = new Set(sent.map((c) => JSON.stringify(c)));
-  const changes = stored.changes.filter((c) => !saved.has(JSON.stringify(c)));
-  if (!changes.length) return { changes: [] };
-  return { ...stored, changes };
-}
-
-/** AFS-457: the text a set writes into a file (undefined when it writes none there). */
-function writeText(set: ChangeSet, path: string): string | undefined {
-  for (let i = set.changes.length - 1; i >= 0; i--) {
-    const c = set.changes[i];
-    if (c?.op === 'write' && c.path === path) return c.text;
-  }
-  return undefined;
-}
-
-/**
- * AFS-457: the files this tab typed into whose text in the shared set is now another (another tab
- * of the same branch typed there, or took the change back): a Save here would send what this tab
- * does not show.
- */
-export function clashesOf(mine: ReadonlyMap<string, string>, set: ChangeSet): string[] {
-  return [...mine].filter(([path, text]) => writeText(set, path) !== text).map(([path]) => path);
-}
-
-function keepSet(project: string, branch: string, set: ChangeSet): void {
-  try {
-    if (set.changes.length)
-      window.localStorage.setItem(storeKey(project, branch), JSON.stringify(set));
-    else window.localStorage.removeItem(storeKey(project, branch));
-  } catch {
-    // Storage can be blocked or full: the change set lives as long as the page then.
-  }
+async function readFile(project: string, commit: string, path: string): Promise<ReadFile> {
+  const reply = await fetch(
+    `/api/v2/projects/${encodeURIComponent(project)}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
+    { credentials: 'same-origin' },
+  );
+  if (!reply.ok) throw new ApiError(reply.status, 'error', 'The file cannot be read now');
+  if (!/^text\/plain/.test(reply.headers.get('content-type') ?? '')) return { binary: true };
+  return shownText(new Uint8Array(await reply.arrayBuffer()));
 }
 
 /** The files after the change set, as far as the page can tell (an archive's files show at Save). */
@@ -228,7 +187,7 @@ export function uploadedText(base64: string): string | undefined {
     const raw = atob(base64);
     const bytes = Uint8Array.from(raw, (ch) => ch.charCodeAt(0));
     if (bytes.includes(0)) return undefined;
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    return utf8Text(bytes);
   } catch {
     return undefined;
   }
@@ -443,18 +402,61 @@ function TextView({
       editor?.destroy();
     };
   }, [path, editable, dark]);
-  if (failed)
+  if (failed) {
+    // AFS-503: a plain text box makes every line end LF, so such a file is only read in it.
+    const held = editable && plainBoxChanges(text);
     return (
-      <textarea
-        className="code"
-        aria-label={`Text of ${path}`}
-        defaultValue={text}
-        readOnly={!editable}
-        onChange={(e) => onChange(e.target.value)}
-      />
+      <>
+        {held && (
+          <p className="notice warn" role="status">
+            The editor did not load. Without it an edit would change this file's line ends, so it is
+            read-only: load the page again to edit it.
+          </p>
+        )}
+        <textarea
+          className="code"
+          aria-label={`Text of ${path}`}
+          defaultValue={text}
+          readOnly={!editable || held}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </>
     );
+  }
   // AFS-140: named outside the shadow root too, for tools that do not look inside it.
   return <section ref={box} className="code-editor" aria-label={`Text of ${path}`} />;
+}
+
+/**
+ * AFS-457, AFS-502: another tab changed the file this tab typed into, or saved or discarded its
+ * change (`lost`: only this tab has the text now). The person says which text it is to be.
+ */
+function ClashNote({
+  lost,
+  branch,
+  onKeep,
+  onDrop,
+}: {
+  lost: boolean;
+  branch: string;
+  onKeep(): void;
+  onDrop(): void;
+}) {
+  return (
+    <div className="notice warn" role="alert" data-tab-clash-file>
+      <p>
+        {lost
+          ? `Another tab saved or discarded its changes to this file. The text typed in this tab is not on ${branch}, and only this tab has it: keep it to save it here.`
+          : 'Another tab changed this file too. This tab shows the text typed here; saving needs one of the two.'}
+      </p>
+      <button type="button" onClick={onKeep}>
+        Keep this tab's text
+      </button>{' '}
+      <button type="button" onClick={onDrop}>
+        {lost ? `Show the file as on ${branch}` : "Show the other tab's text"}
+      </button>
+    </div>
+  );
 }
 
 /** AFS-192: a file or folder marked for deletion, with a way to keep it. */
@@ -654,7 +656,7 @@ export function FilesPage({
   project: string;
   theme: ThemeChoice;
 }) {
-  const params = new URLSearchParams(window.location.search);
+  const params = new URLSearchParams(useSearch());
   const found = useLoad(
     async () => (await api.projects(workspace)).find((p) => p.key === key),
     [workspace, key],
@@ -676,84 +678,210 @@ export function FilesPage({
     async () => (id ? (await api.branches(id)).branches : []),
     [id, project?.commit],
   );
+  // AFS-501: the picker is drawn again with the branch it picked, and keeps the focus.
+  const picked = useRef(false);
+
+  const crumbs = (
+    <Breadcrumb>
+      <Link to="/workspaces">Workspaces</Link> /{' '}
+      <Link to={`/w/${workspace}`}>
+        <WorkspaceName workspace={workspace} />
+      </Link>{' '}
+      /{' '}
+      <Link to={`/w/${workspace}/${key}`}>
+        <ProjectName workspace={workspace} project={key} />
+      </Link>{' '}
+      / <span aria-current="page">Files</span>
+    </Breadcrumb>
+  );
+  if (!project)
+    return found.loading ? (
+      <>
+        {crumbs}
+        <PageHead title="Files" />
+        <Loading state={found} />
+      </>
+    ) : (
+      // AFS-143, AFS-152: what was looked for, with a way back to a page the person can open.
+      <MissingProject workspace={workspace} project={key} error={found.error} />
+    );
+  // AFS-206: grants on some flows only reach those flows and their runs, not the files.
+  if (!me.admin && access?.flowOnly)
+    return (
+      <>
+        {crumbs}
+        <PageHead title={project.name} />
+        <Tabs
+          label="Project"
+          base={`/w/${workspace}/${key}`}
+          current="files"
+          tabs={[
+            { key: '', label: 'Overview' },
+            { key: 'runs', label: 'Runs' },
+          ]}
+        />
+        <p className="empty">
+          You see only the flows you were given here and their runs. The project's files are for who
+          has access to the whole workspace: ask an administrator
+          <AdminNames /> for it.
+        </p>
+      </>
+    );
+  return (
+    <>
+      {crumbs}
+      <PageHead
+        help="workspaces-and-projects.md#files-of-a-project"
+        title={project.name}
+        lead={
+          project.description || (ownFlows && access) ? (
+            <>
+              {project.description}
+              {project.description && ownFlows && access ? ' · ' : ''}
+              {ownFlows && access ? (
+                <ProjectYourAccess access={access} flows={titled.data} />
+              ) : null}
+            </>
+          ) : undefined
+        }
+      />
+      <ProjectStatus project={project} me={me} base={`/w/${workspace}/${key}`} />
+      {/* AFS-94: Files is one of the project's tabs: the others stay a click away. */}
+      <Tabs
+        label="Project"
+        base={`/w/${workspace}/${key}`}
+        current="files"
+        tabs={[
+          { key: '', label: 'Overview' },
+          { key: 'runs', label: 'Runs' },
+          { key: 'files', label: 'Files' },
+          // AFS-123: as on the project's other tabs (AFS-225: the inventory too).
+          ...(project.commit && (me.admin || atLeast(access?.workspace ?? null, 'ro'))
+            ? [
+                { key: 'inventory', label: 'Inventory' },
+                { key: 'history', label: 'History' },
+              ]
+            : []),
+          {
+            key: 'branches',
+            label: 'Branches',
+            ...(branches.data ? { count: branches.data.length } : {}),
+          },
+          { key: 'settings', label: 'Settings' },
+        ]}
+      />
+
+      {/* AFS-501: each branch is its own page: its tree, its text, its messages and the forms
+          open on it never show, or write, on another. */}
+      <BranchFiles
+        key={`${project.id}:${branch}`}
+        workspace={workspace}
+        project={project}
+        branch={branch}
+        branches={branches.data ?? []}
+        canEdit={canEdit}
+        dark={kindOf(theme) === 'dark'}
+        picked={picked}
+        reread={found.reload}
+      />
+    </>
+  );
+}
+
+/** The files of one branch and the changes made to them here. */
+function BranchFiles({
+  workspace,
+  project,
+  branch,
+  branches,
+  canEdit,
+  dark,
+  picked,
+  reread,
+}: {
+  workspace: string;
+  project: Project;
+  branch: string;
+  branches: string[];
+  canEdit: boolean;
+  dark: boolean;
+  /** Whether this branch was picked in the list, which then keeps the focus. */
+  picked: { current: boolean };
+  /** Reads the project again: a save moved the branch. */
+  reread(): void;
+}) {
+  const id = project.id;
+  const key = project.key;
+  const params = new URLSearchParams(useSearch());
+  /** False once another branch (or page) is shown: what ends then no longer moves the page. */
+  const onPage = useRef(true);
+  const picker = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    onPage.current = true;
+    if (picked.current) picker.current?.focus({ preventScroll: true });
+    picked.current = false;
+    return () => {
+      onPage.current = false;
+    };
+  }, [picked]);
   const listing = useLoad(async () => (id ? api.files(id, branch) : undefined), [id, branch]);
   // AFS-217: a playbook's view offers Make a flow and check it (rw on the workspace).
   const firstCheck = useFirstCheckOffer(id, branch, canEdit, listing.data?.commit);
-  const [set, setSet] = useState<ChangeSet>({ changes: [] });
-  // AFS-457: the text this tab typed into each file; the files another tab has since given other
-  // text (Save waits until the person chooses); and, per file, how often another tab's text came
-  // in while this tab had typed nothing there (its editor then shows that text).
-  const mine = useRef(new Map<string, string>());
-  const [clashes, setClashes] = useState<string[]>([]);
-  const [fresh, setFresh] = useState<Record<string, number>>({});
-  const shownSet = useRef(set);
-  shownSet.current = set;
-  const reloadListing = useRef<() => void>(() => undefined);
-  reloadListing.current = () => listing.reload();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refs only
+  // AFS-500, AFS-502: this tab's changes to the branch, held in memory whatever storage does.
+  const [kept] = useState(() => {
+    const changes = branchChanges(id, branch);
+    changes.sync();
+    return changes;
+  });
+  useSyncExternalStore(watchChanges, changesVersion);
+  const set = kept.set;
+  const clashes = kept.clashes();
+  const lost = kept.lost();
+  // AFS-502: what a reload or closing the tab would lose holds the page.
+  const [address] = useState(() => window.location.pathname);
+  useUnsaved(changesAtRisk(id), address);
+  // Another tab saved (the branch moved) or took changes back: read the branch again.
+  const takenSeen = useRef(kept.taken);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once each time changes were taken
   useEffect(() => {
-    if (!id) return;
-    mine.current = new Map();
-    setClashes([]);
-    setSet(loadSet(id, branch));
-    // AFS-452: another tab of the same branch changed the set: this one shows it too, so a change
-    // or a Save here never writes over what was made there.
-    const key = storeKey(id, branch);
-    const heard = (event: StorageEvent) => {
-      if (event.key !== key && event.key !== null) return;
-      const before = shownSet.current;
-      const next = loadSet(id, branch);
-      setSet(next);
-      setClashes(clashesOf(mine.current, next));
-      const paths = new Set(
-        [...before.changes, ...next.changes].flatMap((c) => (c.op === 'write' ? [c.path] : [])),
+    if (takenSeen.current === kept.taken) return;
+    takenSeen.current = kept.taken;
+    listing.reload();
+  }, [kept.taken]);
+  // AFS-502: text typed here that another tab saved as it is needs no choice: it is on the branch.
+  const head = listing.loading ? undefined : listing.data?.commit;
+  const lostList = lost.join('\n');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the files, by their names
+  useEffect(() => {
+    if (!head) return;
+    let live = true;
+    for (const path of lost) {
+      if (!listing.data?.files.some((f) => f.path === path && f.size <= EDIT_MAX)) continue;
+      readFile(id, head, path).then(
+        (read) => {
+          if (live && !read.notUtf8 && read.text === kept.text(path) && kept.lost().includes(path))
+            kept.dropTyped(path);
+        },
+        // Not known to be saved: the person is still asked.
+        () => undefined,
       );
-      const moved = [...paths].filter(
-        (p) => !mine.current.has(p) && writeText(before, p) !== writeText(next, p),
-      );
-      if (moved.length)
-        setFresh((f) =>
-          Object.fromEntries([...Object.entries(f), ...moved.map((p) => [p, (f[p] ?? 0) + 1])]),
-        );
-      // The other tab saved: the branch moved, so read it again.
-      if (next.changes.length < before.changes.length || next.base !== before.base)
-        reloadListing.current();
+    }
+    return () => {
+      live = false;
     };
-    window.addEventListener('storage', heard);
-    return () => window.removeEventListener('storage', heard);
-  }, [id, branch]);
-  const update = (next: ChangeSet) => {
-    setSet(next);
-    if (id) keepSet(id, branch, next);
-    // AFS-457: what this tab typed and no longer writes (taken back, discarded, saved) is not its own.
-    for (const [path, text] of mine.current)
-      if (writeText(next, path) !== text) mine.current.delete(path);
-    setClashes(clashesOf(mine.current, next));
-  };
+  }, [head, lostList]);
   // AFS-140: each change is added to the set as it is then, so several files picked at once (one
   // change each, made one after the other) are all kept.
-  const change = (c: FileChange, replaceWriteOf?: string) => {
+  const change = (c: FileChange) => {
     // AFS-150: what the last save said goes once a new change starts.
     setSaid(undefined);
-    // AFS-457: text typed here again is what the set writes there now.
-    if (c.op === 'write' && c.text !== undefined && mine.current.get(c.path) === c.text)
-      setClashes((cl) => cl.filter((p) => p !== c.path));
-    setSet((shown) => {
-      // AFS-452: built on the set as stored now, which another tab may have added to.
-      const before = (id ? storedSet(id, branch) : undefined) ?? shown;
+    kept.edit((before) => {
       const base = before.base ?? listing.data?.commit;
-      const changes =
-        replaceWriteOf !== undefined
-          ? before.changes.filter(
-              (x) => !(x.op === 'write' && x.path === replaceWriteOf && x.text !== undefined),
-            )
-          : before.changes;
-      const next = {
+      return {
+        ...before,
         ...(base ? { base } : {}),
-        changes: addChange(changes, c, listing.data?.files ?? []),
+        changes: addChange(before.changes, c, listing.data?.files ?? []),
       };
-      if (id) keepSet(id, branch, next);
-      return next;
     });
   };
 
@@ -820,16 +948,10 @@ export function FilesPage({
       : undefined;
   const original = file?.from ?? file?.path;
   const commit = listing.data?.commit;
-  const content = useLoad(async () => {
+  const content = useLoad(async (): Promise<ReadFile | undefined> => {
     if (!id || !commit || !file || !original || pending || file.state === 'new') return undefined;
     if (file.size > EDIT_MAX || file.link) return { binary: true };
-    const reply = await fetch(
-      `/api/v2/projects/${encodeURIComponent(id)}/files/content?commit=${commit}&path=${encodeURIComponent(original)}`,
-      { credentials: 'same-origin' },
-    );
-    if (!reply.ok) throw new ApiError(reply.status, 'error', 'The file cannot be read now');
-    if (!/^text\/plain/.test(reply.headers.get('content-type') ?? '')) return { binary: true };
-    return { text: await reply.text() };
+    return readFile(id, commit, original);
   }, [id, commit, original, !!pending, file?.state]);
   const history = useLoad(
     async () =>
@@ -884,12 +1006,12 @@ export function FilesPage({
     );
 
   const onUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const picked = [...(e.target.files ?? [])];
+    const chosen = [...(e.target.files ?? [])];
     e.target.value = '';
-    for (const f of picked)
+    for (const f of chosen)
       change({ op: 'write', path: join(here, f.name), base64: await base64Of(f) });
     // AFS-192: the upload is what is shown next, so Rename or move is about it.
-    if (picked[0]) select(join(here, picked[0].name));
+    if (chosen[0] && onPage.current) select(join(here, chosen[0].name));
   };
   // AFS-367 (R3E2-1): Delete (staged) and Take back take their button away: the focus goes to
   // what stands in its place (Keep it; the next Take back, else the file's own buttons).
@@ -910,10 +1032,10 @@ export function FilesPage({
   const keep = (path: string) => {
     land(() => document.querySelector<HTMLElement>('[data-file-delete]'));
     setSaid(undefined);
-    update({
-      ...set,
-      changes: set.changes.filter((c) => !(c.op === 'delete' && within(path, c.path))),
-    });
+    kept.edit((now) => ({
+      ...now,
+      changes: now.changes.filter((c) => !(c.op === 'delete' && within(path, c.path))),
+    }));
   };
   const onArchive = async (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -940,7 +1062,7 @@ export function FilesPage({
     });
   };
   // AFS-389: the folders the change set empties, which a Save keeps.
-  const kept = useMemo(
+  const keepers = useMemo(
     () => keepersFor(listing.data?.files ?? [], set.changes),
     [listing.data, set.changes],
   );
@@ -948,11 +1070,8 @@ export function FilesPage({
     if (!id || !set.changes.length) return;
     // AFS-457: never send a text this tab does not show: when another tab changed a file this one
     // typed into, the person chooses which text to keep first.
-    const now = clashesOf(mine.current, storedSet(id, branch) ?? set);
-    if (now.length) {
-      setClashes(now);
-      return;
-    }
+    kept.refresh();
+    if (kept.clashes().length) return;
     setBusy(true);
     setSaid(undefined);
     try {
@@ -972,7 +1091,7 @@ export function FilesPage({
             return replace ? { ...sent, replace: true } : sent;
           }),
           // AFS-389: a folder the changes leave empty is kept.
-          ...kept.map((path): FileChange => ({ op: 'write', path, text: '' })),
+          ...keepers.map((path): FileChange => ({ op: 'write', path, text: '' })),
         ],
       });
       const n = set.changes.length;
@@ -983,7 +1102,7 @@ export function FilesPage({
           !!selected &&
           (selected === c.path || selected.startsWith(`${c.path}/`)),
       );
-      if (gone) {
+      if (gone && onPage.current) {
         const q = new URLSearchParams(window.location.search);
         q.delete('path');
         const rest = q.toString();
@@ -995,7 +1114,7 @@ export function FilesPage({
         );
       }
       // AFS-452: only what this save sent goes; changes another tab made meanwhile stay.
-      update(afterSave((id ? storedSet(id, branch) : undefined) ?? set, set.changes));
+      kept.saved(set.changes);
       setMessage('');
       // AFS-210: what the save did to the configurations and schedules of the flows it took.
       const followed = (done.repointed ?? []).map((c) => `${c.name} now runs ${c.to}.`);
@@ -1012,21 +1131,19 @@ export function FilesPage({
             ].join(' '),
       });
       listing.reload();
-      found.reload();
+      reread();
     } catch (e) {
       // AFS-232: the files main changed are kept with the change set (a reload keeps them too),
       // and the list shows the branch as it is now, where the changes are made again.
       if (e instanceof ApiError && e.code === 'conflict' && e.details.files) {
-        update({
-          ...set,
-          conflict: {
-            files: e.details.files,
-            ...(e.details.head ? { head: e.details.head } : {}),
-          },
-        });
+        const conflict = {
+          files: e.details.files,
+          ...(e.details.head ? { head: e.details.head } : {}),
+        };
+        kept.edit((now) => ({ ...now, conflict }));
         listing.reload();
         // AFS-232: and the header's commit and "looked at", as the server read them again.
-        found.reload();
+        reread();
       }
       setSaid({
         error: messageOf(e),
@@ -1038,108 +1155,18 @@ export function FilesPage({
     }
   };
 
-  const crumbs = (
-    <Breadcrumb>
-      <Link to="/workspaces">Workspaces</Link> /{' '}
-      <Link to={`/w/${workspace}`}>
-        <WorkspaceName workspace={workspace} />
-      </Link>{' '}
-      /{' '}
-      <Link to={`/w/${workspace}/${key}`}>
-        <ProjectName workspace={workspace} project={key} />
-      </Link>{' '}
-      / <span aria-current="page">Files</span>
-    </Breadcrumb>
-  );
-  if (!project)
-    return found.loading ? (
-      <>
-        {crumbs}
-        <PageHead title="Files" />
-        <Loading state={found} />
-      </>
-    ) : (
-      // AFS-143, AFS-152: what was looked for, with a way back to a page the person can open.
-      <MissingProject workspace={workspace} project={key} error={found.error} />
-    );
-  // AFS-206: grants on some flows only reach those flows and their runs, not the files.
-  if (!me.admin && access?.flowOnly)
-    return (
-      <>
-        {crumbs}
-        <PageHead title={project.name} />
-        <Tabs
-          label="Project"
-          base={`/w/${workspace}/${key}`}
-          current="files"
-          tabs={[
-            { key: '', label: 'Overview' },
-            { key: 'runs', label: 'Runs' },
-          ]}
-        />
-        <p className="empty">
-          You see only the flows you were given here and their runs. The project's files are for who
-          has access to the whole workspace: ask an administrator
-          <AdminNames /> for it.
-        </p>
-      </>
-    );
   const editable =
     canEdit &&
     !!file &&
     !FLOW.test(file.path) &&
     !file.link &&
     !gone &&
-    (pending ? pending.text !== undefined : true);
+    (pending ? pending.text !== undefined : !content.data?.notUtf8);
   // AFS-457: the text this tab typed is what it shows, also when the editor is drawn again (the
   // branch moved under it after another tab saved).
-  const text =
-    (file ? mine.current.get(file.path) : undefined) ?? pending?.text ?? content.data?.text;
-  const dark = kindOf(theme) === 'dark';
+  const text = (file ? kept.text(file.path) : undefined) ?? pending?.text ?? content.data?.text;
   return (
     <>
-      {crumbs}
-      <PageHead
-        help="workspaces-and-projects.md#files-of-a-project"
-        title={project.name}
-        lead={
-          project.description || (ownFlows && access) ? (
-            <>
-              {project.description}
-              {project.description && ownFlows && access ? ' · ' : ''}
-              {ownFlows && access ? (
-                <ProjectYourAccess access={access} flows={titled.data} />
-              ) : null}
-            </>
-          ) : undefined
-        }
-      />
-      <ProjectStatus project={project} me={me} base={`/w/${workspace}/${key}`} />
-      {/* AFS-94: Files is one of the project's tabs: the others stay a click away. */}
-      <Tabs
-        label="Project"
-        base={`/w/${workspace}/${key}`}
-        current="files"
-        tabs={[
-          { key: '', label: 'Overview' },
-          { key: 'runs', label: 'Runs' },
-          { key: 'files', label: 'Files' },
-          // AFS-123: as on the project's other tabs (AFS-225: the inventory too).
-          ...(project.commit && (me.admin || atLeast(access?.workspace ?? null, 'ro'))
-            ? [
-                { key: 'inventory', label: 'Inventory' },
-                { key: 'history', label: 'History' },
-              ]
-            : []),
-          {
-            key: 'branches',
-            label: 'Branches',
-            ...(branches.data ? { count: branches.data.length } : {}),
-          },
-          { key: 'settings', label: 'Settings' },
-        ]}
-      />
-
       {said?.ok && (
         <p className="notice ok" role="status">
           {said.ok}
@@ -1188,14 +1215,18 @@ export function FilesPage({
         <label>
           Branch{' '}
           <select
+            ref={picker}
             value={branch}
+            // A save under way ends on the branch it was made on.
+            disabled={busy}
             onChange={(e) => {
+              picked.current = true;
               const q = new URLSearchParams();
               if (e.target.value !== project.gitRef) q.set('branch', e.target.value);
               navigate(`${window.location.pathname}${q.size ? `?${q}` : ''}`);
             }}
           >
-            {[...new Set([branch, ...(branches.data ?? [])])].map((b) => (
+            {[...new Set([branch, ...branches])].map((b) => (
               <option key={b} value={b}>
                 {b}
                 {b === project.gitRef ? ' (runs)' : ''}
@@ -1277,6 +1308,10 @@ export function FilesPage({
             )}
           </div>
           <Loading state={listing} />
+          {/* AFS-492: of the project's own branch, the status line above says it. */}
+          {branch !== project.gitRef && listing.data?.missingFiles && (
+            <p className="bad-text">{listing.data.missingFiles}.</p>
+          )}
           {listing.data && !shown.length && <p className="empty">The branch has no files yet.</p>}
           <FolderView
             folder={treeOf(shown)}
@@ -1454,6 +1489,13 @@ export function FilesPage({
                 : 'Not text: download it to read it.'}
             </p>
           )}
+          {/* AFS-503: read as text and saved, every other byte would be replaced. */}
+          {file && content.data?.notUtf8 && !pending && !content.loading && (
+            <p className="notice" data-not-utf8>
+              This file is not UTF-8 text, so it is read-only here: an edit would change its other
+              characters. Download it, change it and upload it instead.
+            </p>
+          )}
           {file && pending && pending.text === undefined && (
             <p className="muted">
               {/* AFS-210: an upload over a file the branch has says it replaces it. */}
@@ -1472,37 +1514,31 @@ export function FilesPage({
               onChange={() => undefined}
             />
           )}
-          {file && clashes.includes(file.path) && (
-            <div className="notice warn" role="alert" data-tab-clash-file>
-              <p>
-                Another tab changed this file too. This tab shows the text typed here; saving needs
-                one of the two.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  const t = mine.current.get(file.path);
-                  if (t !== undefined) change({ op: 'write', path: file.path, text: t }, file.path);
-                  setClashes((c) => c.filter((p) => p !== file.path));
-                }}
-              >
-                Keep this tab's text
-              </button>{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  mine.current.delete(file.path);
-                  setClashes((c) => c.filter((p) => p !== file.path));
-                  setFresh((f) => ({ ...f, [file.path]: (f[file.path] ?? 0) + 1 }));
-                }}
-              >
-                Show the other tab's text
-              </button>
-            </div>
+          {selected && clashes.includes(selected) && (
+            <ClashNote
+              lost={lost.includes(selected)}
+              branch={branch}
+              onKeep={() => {
+                setSaid(undefined);
+                kept.keepTyped(selected, listing.data?.commit);
+              }}
+              onDrop={() => kept.dropTyped(selected)}
+            />
+          )}
+          {/* AFS-502: the file is gone from the branch, not what was typed into it here. */}
+          {selected && !file && lost.includes(selected) && (
+            <TextView
+              key={`${selected}:lost`}
+              path={selected}
+              text={kept.text(selected) ?? ''}
+              editable={false}
+              dark={dark}
+              onChange={() => undefined}
+            />
           )}
           {file && text !== undefined && (pending || !content.loading) && (
             <TextView
-              key={`${file.path}:${file.state === 'new' ? 'new' : commit}:${fresh[file.path] ?? 0}`}
+              key={`${file.path}:${file.state === 'new' ? 'new' : commit}:${kept.turnOf(file.path)}`}
               path={file.path}
               text={text}
               editable={editable}
@@ -1510,8 +1546,8 @@ export function FilesPage({
               focus={made === file.path}
               {...(lineAsked ? { line: lineAsked } : {})}
               onChange={(t) => {
-                mine.current.set(file.path, t);
-                change({ op: 'write', path: file.path, text: t }, file.path);
+                setSaid(undefined);
+                kept.type(file.path, t, listing.data?.commit);
               }}
             />
           )}
@@ -1519,9 +1555,15 @@ export function FilesPage({
       </div>
       {/* AFS-169: the changes come after the files and stay at the window's foot: the first
           keystroke does not push the editor down. */}
-      {set.changes.length > 0 && (
+      {set.changes.length + lost.length > 0 && (
         <section className="panel files-changes" aria-labelledby="changes">
-          <h2 id="changes">Changes not saved ({set.changes.length})</h2>
+          <h2 id="changes">Changes not saved ({set.changes.length + lost.length})</h2>
+          {kept.onlyHere && (
+            <p className="notice warn" role="alert" data-only-here>
+              This browser cannot keep these changes: its storage is full or blocked. They are all
+              here and can be saved, but a reload or closing this tab loses them.
+            </p>
+          )}
           <ul className="change-list">
             {set.changes.map((c, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: a change is its place in the set
@@ -1533,7 +1575,7 @@ export function FilesPage({
                   aria-label={`Take back: ${describe(c, existed)}`}
                   onClick={() => {
                     setSaid(undefined);
-                    update(takeBack(set, i));
+                    kept.takeBack(c, i, takeBack);
                     landAfterTakeBack(i);
                     // AFS-232: after a refused Save, the files as the branch has them now.
                     if (set.conflict) listing.reload();
@@ -1543,11 +1585,24 @@ export function FilesPage({
                 </button>
               </li>
             ))}
+            {lost.map((path) => (
+              <li key={`typed-${path}`} data-typed-here={path}>
+                Text typed in this tab: {path}{' '}
+                <button
+                  type="button"
+                  className="link"
+                  aria-label={`Open ${path}`}
+                  onClick={() => select(path)}
+                >
+                  Open
+                </button>
+              </li>
+            ))}
           </ul>
-          {kept.length > 0 && (
+          {keepers.length > 0 && (
             <p className="muted small" data-kept-folders>
-              {kept.length === 1 ? 'A folder left empty stays' : 'Folders left empty stay'}:{' '}
-              {kept.map((k) => `${k.slice(0, -KEEPER.length)}`).join(', ')}. Delete the folder
+              {keepers.length === 1 ? 'A folder left empty stays' : 'Folders left empty stay'}:{' '}
+              {keepers.map((k) => `${k.slice(0, -KEEPER.length)}`).join(', ')}. Delete the folder
               itself to remove it.
             </p>
           )}
@@ -1584,7 +1639,7 @@ export function FilesPage({
                 className="link"
                 onClick={async () => {
                   // AFS-150: every change goes, and cannot be brought back: asked first.
-                  const n = set.changes.length;
+                  const n = set.changes.length + lost.length;
                   if (
                     !(await ask(
                       `Discard ${n === 1 ? 'the change' : `all ${n} changes`} not saved? ${n === 1 ? 'It' : 'They'} cannot be brought back.`,
@@ -1593,7 +1648,7 @@ export function FilesPage({
                   )
                     return;
                   setSaid(undefined);
-                  update({ changes: [] });
+                  kept.discard();
                 }}
                 disabled={busy}
               >

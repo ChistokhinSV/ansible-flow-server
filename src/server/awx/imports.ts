@@ -27,7 +27,7 @@ import { buildModel } from '@ansible-flow/core/flow/model';
 import { newFlowText } from '@ansible-flow/core/flow/template';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
-import { flowOfSource, repositoryIO } from '../drafts/startFrom';
+import { flowOfSource, refuseDamaged, repositoryIO } from '../drafts/startFrom';
 import { freeFlow, repoInventories } from '../firstCheck/repo';
 import type { Git } from '../projects/git';
 
@@ -484,6 +484,7 @@ export async function previewItems(
     const free = freeFlow(src.name, files, keys);
     keys.add(free.key);
     const newId = createIdFactory();
+    io.lossy.clear();
     const made = await flowOfSource(
       src,
       { kind: t.kind, ...(t.id !== undefined ? { id: t.id } : {}) },
@@ -491,6 +492,13 @@ export async function previewItems(
       newFlowText(src.name, free.key, newId),
       newId,
     );
+    try {
+      refuseDamaged(made.text, io);
+    } catch (e) {
+      keys.delete(free.key);
+      failed.push(`${label}: ${(e as Error).message}`);
+      continue;
+    }
     const missing: string[] = [...made.missing];
     for (const ref of playbooksOf(src)) {
       const path = ref.replace(/^\.?\//, '');

@@ -37,6 +37,11 @@ const ROLLBACK = '01M6GPM9RBACK0000000000000';
 // Hello, with a Rollback step (purpose rollback) after a failed Read a few facts, which goes on to
 // the Failed end, as the standard Rollback pattern does.
 const FLOW = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8')
+  // A step that can change a device: a debug message can not, however the run was cut off.
+  .replace(
+    'ref: ansible.builtin.debug\n    params:\n      msg: Hello',
+    'ref: ansible.builtin.copy\n    params:\n      dest: /etc/motd\n      content: Hello',
+  )
   .replace(
     '      targets: true',
     '      targets: true\n    api_password:\n      type: string\n      secret: true',
@@ -79,6 +84,8 @@ const BACK_TO_DONE = LABELLED.replace(
 const FILE = 'flows/hello.flow.yaml';
 const BACK_FILE = 'flows/back.flow.yaml';
 const GATED = 'flows/approval.flow.yaml';
+/** Its first step may change a device. */
+const GATED_REAL = 'flows/approval-real.flow.yaml';
 const root = mkdtempSync(join(tmpdir(), 'afs-outcomes-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -198,6 +205,10 @@ describe('one line per host (AFS-213)', () => {
       [FILE]: LABELLED,
       [BACK_FILE]: BACK_TO_DONE,
       [GATED]: readFileSync(join(__dirname, '../fixtures/approval.flow.yaml'), 'utf8'),
+      [GATED_REAL]: readFileSync(join(__dirname, '../fixtures/approval.flow.yaml'), 'utf8').replace(
+        'title: Check the change window\n    status: draft',
+        'title: Check the change window\n    status: implemented\n    impl:\n      kind: module\n      ref: ansible.builtin.lineinfile',
+      ),
       'inventory/hosts.yaml': 'all:\n  hosts:\n    fw-01: {}\n',
     });
     const workspace = (await createWorkspace(db(), { key: 'net', name: 'Network' })).id;
@@ -660,6 +671,158 @@ describe('one line per host (AFS-213)', () => {
     expect(offer.sets.stopped.map((h) => h.host)).toEqual(['sw-edge-01']);
     expect(offer.sets.notOk).toContain('sw-edge-01');
     expect(offer.reasons.flatMap((r) => r.hosts.map((h) => h.host))).toContain('sw-edge-01');
+  });
+
+  // AFS-462, AFS-465: Ansible killed, or the run stopped, inside a step: the summary names no
+  // failure, and the hosts did not go well.
+  const midway = (extra: Record<string, unknown> = {}, summary: Record<string, unknown> = {}) => ({
+    id: 'r',
+    mode: 'real',
+    state: 'done',
+    rc: 137,
+    startedAt: '2026-11-29T10:00:00Z',
+    summary: {
+      hosts: ['sw-edge-01', 'sw-edge-02'],
+      nodes: {
+        [PING]: { ok_hosts: ['sw-edge-01', 'sw-edge-02'] },
+        [FACTS]: { ok_hosts: ['sw-edge-01', 'sw-edge-02'] },
+        // sw-edge-02 had finished the step and is at Done.
+        [HELLO]: { ok_hosts: ['sw-edge-02'] },
+      },
+      outcome: {},
+      failures: [],
+      unreachable: [],
+      stoppedEarly: false,
+      changed: {},
+      timings: {
+        [PING]: { start: 1, end: 2 },
+        [FACTS]: { start: 3, end: 4 },
+        [HELLO]: { start: 5, end: 6 },
+      },
+      ...summary,
+    },
+    ...extra,
+  });
+  type Line = {
+    name: string;
+    outcome: string;
+    ok: boolean;
+    effect?: string;
+    recovery?: string;
+    step?: { key: string };
+  };
+  const linesOf = async (id: string) =>
+    ((await (await get(`/api/v2/runs/${id}/hosts`)).json()) as { hosts: Line[] }).hosts;
+
+  it.each([
+    ['killed', 'failed', midway()],
+    ['killed, its events cut', 'failed', midway({ rc: 1, cutOff: true, stoppedAt: HELLO })],
+    ['connection to the engine lost', 'failed', midway({ rc: 125 })],
+    [
+      'no exit code',
+      'failed',
+      midway({ state: 'error', rc: undefined, error: 'The run could not be started' }),
+    ],
+    [
+      'server stopped',
+      'failed',
+      midway({
+        state: 'error',
+        rc: undefined,
+        error: 'Stopped by the user',
+        errorCode: 'cancelled',
+      }),
+    ],
+    [
+      'worker restarted, its last view going',
+      'failed',
+      midway({ state: 'running', rc: undefined }),
+    ],
+    [
+      'stopped on request',
+      'cancelled',
+      midway({
+        stoppedAt: HELLO,
+        state: 'error',
+        rc: undefined,
+        error: 'Stopped by the user',
+        errorCode: 'cancelled',
+      }),
+    ],
+  ] as const)(
+    'a host inside the step a run was cut off in did not go well, its effect unknown: %s (AFS-462, AFS-465)',
+    async (_name, outcome, view) => {
+      const run = await ended(view, outcome);
+      const [inside, done] = await linesOf(run.id);
+      expect(inside).toMatchObject({
+        name: 'sw-edge-01',
+        outcome: 'stopped',
+        ok: false,
+        effect: 'unknown',
+        step: { key: 'say-hello' },
+      });
+      // The one that had reached its end went well, and still says so.
+      expect(done).toMatchObject({ name: 'sw-edge-02', ok: true, effect: 'none expected' });
+      expect((await queue.get(run.id))?.counts?.map((c) => [c.label, c.count])).toEqual([
+        ['upgraded', 1],
+        ['stopped', 1],
+      ]);
+      const offer = (await (await get(`/api/v2/runs/${run.id}/relaunch`)).json()) as {
+        sets: { notOk: string[] };
+      };
+      expect(offer.sets.notOk).toEqual(['sw-edge-01']);
+    },
+  );
+
+  it('a run that failed by itself, or was stopped between two steps, reads as before (AFS-465)', async () => {
+    const plain = await ended(midway({ rc: 2 }));
+    expect((await linesOf(plain.id))[0]).toMatchObject({ ok: true, effect: 'none expected' });
+    const paused = await ended(
+      midway(
+        {
+          state: 'error',
+          rc: undefined,
+          error: 'Stopped',
+          errorCode: 'cancelled',
+          step: { stopped: { node: HELLO, hosts: ['sw-edge-01'] } },
+        },
+        {},
+      ),
+      'cancelled',
+    );
+    expect((await linesOf(paused.id))[0]).toMatchObject({
+      outcome: 'stopped',
+      ok: false,
+      effect: 'none expected',
+    });
+  });
+
+  it('a run killed before its approval stopped in its step, not at the approval (AFS-462)', async () => {
+    const run = await ended(
+      {
+        ...VIEW,
+        rc: 137,
+        // As a release before this one recorded it.
+        stoppedAt: '01JCRBN0000000000000000003',
+        summary: {
+          hosts: ['sw-edge-01'],
+          nodes: {},
+          outcome: {},
+          failures: [],
+          unreachable: [],
+          stoppedEarly: false,
+          changed: {},
+        },
+      },
+      'failed',
+      { file: GATED_REAL, key: 'approval-segments', name: 'Gated', version: 1 },
+      'The segment start ended before its hosts reached the approval',
+    );
+    expect((await linesOf(run.id))[0]).toMatchObject({
+      outcome: 'stopped',
+      ok: false,
+      effect: 'unknown',
+    });
   });
 
   it('says a host of a lost run stopped where it was, not that it went well (AFS-349)', async () => {

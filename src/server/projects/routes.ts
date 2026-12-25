@@ -25,6 +25,7 @@ import { BranchRefused, createBranch, deleteBranch, listBranches } from './branc
 import { FLOW_FILE, FlowError, flowInventoryOf, ProjectFlows, withRepo } from './flows';
 import { type Git, GitError, gitUrlProblem, refProblem, sshHost } from './git';
 import type { Library } from './library';
+import { missingFiles } from './notHeld';
 import {
   addSampleLaunchConfigs,
   archiveFiles,
@@ -150,6 +151,13 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       sync: { state: project.sync.state, ...(project.sync.at ? { at: project.sync.at } : {}) },
     };
   };
+  /** AFS-492: and with why its newest commit cannot run, for the project's status line. */
+  const withMissing = async (access: Access | undefined, project: Project): Promise<Project> => {
+    const shown = shownTo(access, project);
+    if (!project.commit || flowOnly(access, project.workspace)) return shown;
+    const missing = await missingFiles(deps.git, project.id, project.commit).catch(() => undefined);
+    return missing ? { ...shown, missingFiles: missing } : shown;
+  };
   /** How many of a workspace's projects the person sees (AFS-206: not the workspace's count). */
   const seenCount = async (
     access: Access | undefined,
@@ -262,9 +270,11 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
     const workspace = await getWorkspace(db, request.params.id);
     if (!workspace) return reply.code(404).send(NO_WORKSPACE);
     const access = await accessOf(db, request);
-    return (await listProjects(db, workspace.id))
-      .filter((p) => access?.sees(workspace.id, p.id))
-      .map((p) => shownTo(access, p));
+    const shown: Project[] = [];
+    // One after another: the first look at a commit starts git (its answer is remembered).
+    for (const p of await listProjects(db, workspace.id))
+      if (access?.sees(workspace.id, p.id)) shown.push(await withMissing(access, p));
+    return shown;
   });
 
   type NewProjectBody = {
@@ -393,7 +403,8 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
     if (!signedIn(request, reply)) return reply;
     const project = await getProject(db, request.params.id);
     if (!project) return reply.code(404).send(NO_PROJECT);
-    return shownTo(await accessOf(db, request), project);
+    const access = await accessOf(db, request);
+    return withMissing(access, project);
   });
 
   type ProjectChangeBody = {

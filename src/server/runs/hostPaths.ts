@@ -65,6 +65,12 @@ export function rewriteMounts(args: readonly string[], toHost: ToHost): string[]
   return out;
 }
 
+const SAME: { toHost: ToHost; mounts: Mount[]; how: 'none' } = {
+  toHost: sameAs,
+  mounts: [],
+  how: 'none',
+};
+
 /** This process's container id, when it runs in one docker can name; undefined otherwise. */
 export async function ownContainerId(): Promise<string | undefined> {
   // The engine mounts the container's own hostname and resolv.conf from its folder.
@@ -76,31 +82,42 @@ export async function ownContainerId(): Promise<string | undefined> {
 /**
  * How this server's paths look to the engine. `engineDataDir` (AFS_ENGINE_DATA_DIR) names the
  * data folder there; else the server asks the engine about its own container; else (not in a
- * container, or the engine does not know it) paths are the same.
+ * container, or the engine does not know it) paths are the same, and `why` says it when that is
+ * only assumed. AFS-464: rejects when the engine gave no answer: paths taken to be the same then
+ * would leave every run without its files, and the engine would make empty folders in their place.
  */
 export async function hostPaths(options: {
   dataDir: string;
   engineDataDir?: string;
   inspect: (id: string) => Promise<string>;
   containerId?: () => Promise<string | undefined>;
-}): Promise<{ toHost: ToHost; mounts: Mount[]; how: 'setting' | 'inspect' | 'none' }> {
+}): Promise<{
+  toHost: ToHost;
+  mounts: Mount[];
+  how: 'setting' | 'inspect' | 'none';
+  why?: string;
+}> {
   if (options.engineDataDir) {
     const mounts = [{ source: options.engineDataDir, destination: options.dataDir }];
     return { toHost: mapperOf(mounts), mounts, how: 'setting' };
   }
   const id = await (options.containerId ?? ownContainerId)();
-  if (!id) return { toHost: sameAs, mounts: [], how: 'none' };
+  if (!id) return SAME;
   let mounts: Mount[];
   try {
-    const listed = JSON.parse(await options.inspect(id)) as {
-      Source?: string;
-      Destination?: string;
-    }[];
-    mounts = (listed ?? [])
+    const listed = JSON.parse(await options.inspect(id)) as unknown;
+    if (!Array.isArray(listed)) throw new Error('The engine gave no list of mounts');
+    mounts = (listed as { Source?: string; Destination?: string }[])
       .filter((m) => m.Source && m.Destination)
       .map((m) => ({ source: m.Source as string, destination: m.Destination as string }));
-  } catch {
-    return { toHost: sameAs, mounts: [], how: 'none' };
+  } catch (e) {
+    const said = e instanceof Error ? e.message : String(e);
+    // An answer: this container is another engine's.
+    if (/no such (?:object|container)/i.test(said))
+      return { ...SAME, why: "the engine does not know the server's own container" };
+    throw new Error(
+      `it did not say where the server's data folder is on its machine (${said.trim().split('\n').pop()})`,
+    );
   }
   // Only what holds the data folder, or lies in it, matters: runs mount nothing else of the
   // server's (the engine's socket, a CA file).
@@ -109,6 +126,7 @@ export async function hostPaths(options: {
     const d = m.destination.replace(/\/+$/, '');
     return d === data || data.startsWith(`${d}/`) || d.startsWith(`${data}/`);
   });
-  if (relevant.length === 0) return { toHost: sameAs, mounts: [], how: 'none' };
+  if (relevant.length === 0)
+    return { ...SAME, why: `no mount of the server's container holds ${options.dataDir}` };
   return { toHost: mapperOf(relevant), mounts: relevant, how: 'inspect' };
 }

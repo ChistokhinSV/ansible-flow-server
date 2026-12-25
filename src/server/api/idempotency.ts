@@ -5,10 +5,17 @@
 // or a signed link); a person in the pages has the button, not a retry loop.
 //
 // A key is the caller's: one caller's key never answers for another. It is kept a day.
+//
+// AFS-467: the queue ties the key to the run in the transaction that makes the run (`tieKey`), so
+// a server that dies before it kept the answer still knows which run the key made. A row reads:
+//   status null, answer null     the first request is at work, or the server died before it made a run
+//   status null, answer = run id the run is made, its answer was never kept: a resend gets the run
+//   status set, answer = body    answered: a resend gets the same answer
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
+import type { Run } from '../runs/queue';
 import { versionOf } from './versions';
 
 declare module 'fastify' {
@@ -28,10 +35,12 @@ export const IDEMPOTENT_ROUTES = new Set([
 /** How long a key answers for its first request. */
 export const KEPT_MS = 24 * 60 * 60 * 1000;
 /**
- * A request whose answer never came (the server stopped mid-way) stops holding its key after this.
+ * A request that made no run and whose answer never came (the server stopped mid-way) stops holding its key after this.
  * A run start answers in well under it: until then a resend is told to wait, not run twice.
  */
 export const ABANDONED_MS = 15 * 60 * 1000;
+
+const PUBLISHED = 'POST /api/v1/operations/published/:id/run';
 
 const KEY = /^[\x21-\x7e]{1,255}$/;
 
@@ -50,8 +59,26 @@ function callerOf(request: FastifyRequest): string | undefined {
 const automated = (request: FastifyRequest) =>
   !!request.user?.token || (!request.user && !!request.headers.authorization);
 
-export function registerIdempotency(app: FastifyInstance, deps: { db: Kysely<Schema> }): void {
+export function registerIdempotency(
+  app: FastifyInstance,
+  /** `run`: a run by its id, to answer a resend whose first answer was never kept. */
+  deps: { db: Kysely<Schema>; run?: (id: string) => Promise<Run | undefined> },
+): void {
   const { db } = deps;
+
+  /** The run a key made, as the route that made it answers it. */
+  const madeBy = async (route: string, id: string) => {
+    const run = await deps.run?.(id);
+    if (!run) return { id };
+    return route === PUBLISHED
+      ? {
+          id: run.id,
+          number: run.number,
+          state: run.state,
+          progress: `/operations/runs/${run.id}`,
+        }
+      : run;
+  };
 
   app.addHook('preHandler', async (request, reply) => {
     const route = `${request.method} ${request.routeOptions.url}`;
@@ -86,6 +113,8 @@ export function registerIdempotency(app: FastifyInstance, deps: { db: Kysely<Sch
           eb('created_at', '<', new Date(now - KEPT_MS).toISOString()),
           eb.and([
             eb('status', 'is', null),
+            // AFS-467: one that made a run is kept its day: it is that run's.
+            eb('answer', 'is', null),
             eb('created_at', '<', new Date(now - ABANDONED_MS).toISOString()),
           ]),
         ]),
@@ -112,6 +141,13 @@ export function registerIdempotency(app: FastifyInstance, deps: { db: Kysely<Sch
         message:
           'This Idempotency-Key was sent with another request: a new run needs a new key, a resend the same body',
       });
+    if (first?.status === null && first.answer !== null) {
+      request.auditDetail = { ...request.auditDetail, resent: true, run: first.answer };
+      return reply
+        .code(201)
+        .header('idempotent-replayed', 'true')
+        .send(await madeBy(route, first.answer));
+    }
     if (!first || first.status === null || first.answer === null)
       return reply.code(409).send({
         error: 'idempotency_in_progress',
@@ -138,7 +174,13 @@ export function registerIdempotency(app: FastifyInstance, deps: { db: Kysely<Sch
         .set({ status: reply.statusCode, answer: payload })
         .where('id', '=', id)
         .execute();
-    else await db.deleteFrom('idempotency_key').where('id', '=', id).execute();
+    // AFS-467: unless it made a run before it failed: the key stays that run's.
+    else
+      await db
+        .deleteFrom('idempotency_key')
+        .where('id', '=', id)
+        .where('answer', 'is', null)
+        .execute();
     return payload;
   });
 }

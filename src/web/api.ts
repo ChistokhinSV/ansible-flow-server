@@ -67,6 +67,7 @@ import type {
   Problem,
   StepRequest,
 } from '../server/launch/prepare';
+import type { StepDevices } from '../server/launch/stepDevices';
 import type {
   Delivery,
   NotifySettings,
@@ -104,6 +105,7 @@ import type { SettingChange, SettingsView } from '../server/settings/types';
 import type { Sink, SinkInput, SinkTest } from '../server/stream/types';
 import type { CertificateInfo, CertificateState } from '../server/tls/types';
 import { answerWords } from './answer';
+import { BOM, utf8Text } from './fileText';
 
 /** Where a list of runs goes on after a run: what `before` takes for the next page. */
 export { runCursor } from '../server/runs/cursor';
@@ -181,6 +183,15 @@ export type {
   Workspace,
   WorkspaceAction,
 };
+
+/** What a check of a launch answers: what would run. */
+export interface LaunchCheck {
+  launch: PreparedLaunch;
+  form: LaunchForm;
+  /** AFS-436: the facts it would run with, and their fingerprint to launch with. */
+  plan: Record<string, unknown> & { stepDevices?: StepDevices[] };
+  expect: string;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -529,7 +540,7 @@ export const api = {
   pushes: (id: string) => call<Push[]>('GET', `/projects/${id}/pushes?limit=20`),
   /** AFS-78: the files of the project's branch, or of `branch`. */
   files: (id: string, branch?: string) =>
-    call<{ branch: string; commit?: string; files: FileEntry[] }>(
+    call<{ branch: string; commit?: string; files: FileEntry[]; missingFiles?: string }>(
       'GET',
       `/projects/${id}/files${branch ? `?branch=${encodeURIComponent(branch)}` : ''}`,
     ),
@@ -615,13 +626,21 @@ export const api = {
       { path, ...(commit ? { commit } : {}) },
     ),
   /** AFS-109: a file's text at a commit (a flow to copy). */
+  /** The file's text, to make another of it: refused when it is not UTF-8 (AFS-503). */
   fileText: async (id: string, path: string, commit: string): Promise<string> => {
     const reply = await fetch(
       `/api/v2/projects/${encodeURIComponent(id)}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
       { credentials: 'same-origin' },
     );
     if (!reply.ok) throw new Error(`The file could not be read (${reply.status})`);
-    return reply.text();
+    const text = utf8Text(new Uint8Array(await reply.arrayBuffer()));
+    if (text === undefined)
+      throw new ApiError(
+        422,
+        'refused',
+        `${path} is not UTF-8 text: a copy would lose characters. Save it as UTF-8 first`,
+      );
+    return text.startsWith(BOM) ? text.slice(1) : text;
   },
   /** AFS-76: the project's drafts (flows being edited in the pages). */
   drafts: (id: string) => call<Draft[]>('GET', `/projects/${id}/drafts`),
@@ -886,13 +905,7 @@ export const api = {
     query: { mode?: string; ref?: string; commit?: string; dev?: string } = {},
   ) => call<LaunchForm>('GET', `/operations/${encodeURIComponent(id)}/form?${queryOf(query)}`),
   checkLaunch: (id: string, request: LaunchRequest) =>
-    call<{
-      launch: PreparedLaunch;
-      form: LaunchForm;
-      /** AFS-436: the facts it would run with, and their fingerprint to launch with. */
-      plan: Record<string, unknown>;
-      expect: string;
-    }>('POST', `/operations/${encodeURIComponent(id)}/check`, request),
+    call<LaunchCheck>('POST', `/operations/${encodeURIComponent(id)}/check`, request),
   // AFS-67: the hosts a launch would touch, read from the inventory in its image.
   launchFacts: (id: string, request: LaunchRequest) =>
     call<FactsReply>('POST', `/operations/${encodeURIComponent(id)}/facts`, request),
@@ -987,6 +1000,8 @@ export const api = {
     again?: boolean,
     /** AFS-422: the devices the person confirmed (a flow that wraps a playbook). */
     devices?: string[],
+    /** AFS-481: the fingerprint of the form the page showed. */
+    seen?: string,
   ) =>
     call<{ id: string; number: number; state: string; progress: string }>(
       'POST',
@@ -996,6 +1011,7 @@ export const api = {
         ...(from ? { link: true, ...(from.reply ? { reply: from.reply } : {}) } : {}),
         ...(again ? { again: true } : {}),
         ...(devices ? { devices } : {}),
+        ...(seen ? { seen } : {}),
       },
     ),
   /** AFS-176: what a link to an action gives (its query as the link has it). Nothing runs. */

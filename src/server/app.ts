@@ -217,7 +217,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerV1Facade(app, { db: deps.database.db });
   registerCatalog(app, { db: deps.database.db });
   // After the catalog: a resent run start is answered only once its rights are checked again.
-  registerIdempotency(app, { db: deps.database.db });
+  const made = deps.runs;
+  registerIdempotency(app, {
+    db: deps.database.db,
+    ...(made ? { run: (id: string) => made.get(id) } : {}),
+  });
   // AFS-409: a person's home page and starred operations.
   registerPreferences(app, { db: deps.database.db });
   registerAudit(app, {

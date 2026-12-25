@@ -39,17 +39,19 @@ import { serverMeta } from '../../src/server/meta';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
+import { followContainer } from '../../src/server/runs/container';
 import { RunHub } from '../../src/server/runs/hub';
 import { RunQueue } from '../../src/server/runs/queue';
 import { createCredential } from '../../src/server/secrets/credentials';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { selfSignedCertificate } from '../../src/server/tls/certificates';
-import { imagesOf, WorkerAgent } from '../../src/server/worker/agent';
+import { type AgentOptions, imagesOf, WorkerAgent } from '../../src/server/worker/agent';
 import { ServerClient, trusted, Unreachable } from '../../src/server/worker/client';
 import { loadWorkerConfig, normalFingerprint } from '../../src/server/worker/config';
 import { Outbox, SpoolBudget } from '../../src/server/worker/outbox';
 import { WorkerJobs } from '../../src/server/workers/jobs';
 import { WorkerRegistry } from '../../src/server/workers/registry';
+import { FakeEngine } from './helpers/engine';
 import { type TestRepo, testRepo } from './helpers/repo';
 
 const VERSION = serverMeta().version;
@@ -275,8 +277,13 @@ async function registered(name: string) {
 type Fake = (request: RunFlowRequest, hooks: RunFlowHooks) => Promise<Partial<RunView>>;
 
 /** A worker process (in this one) against the server at `at`, with Ansible played by `fake`. */
-function worker(registration: string, fake: Fake, at = port) {
-  const dataDir = join(root, `worker-${++n}`);
+function worker(
+  registration: string,
+  fake: Fake,
+  at = port,
+  engine: AgentOptions['engine'] = undefined,
+  dataDir = join(root, `worker-${++n}`),
+) {
   const cfg = loadWorkerConfig({
     AFS_SERVER_URL: `http://127.0.0.1:${at}`,
     AFS_REGISTRATION_TOKEN: registration,
@@ -288,6 +295,7 @@ function worker(registration: string, fake: Fake, at = port) {
     heartbeatMs: 150,
     claimWaitSec: 1,
     pauseMs: 50,
+    ...(engine ? { engine } : {}),
     runner: async (request, hooks) => {
       const answer = await fake(request, hooks);
       return {
@@ -503,6 +511,56 @@ describe('afs worker', () => {
     await until(() => !existsSync(join(dataDir, 'spool', run.id)));
     await agent.stop();
     await relay.cut();
+  }, 30_000);
+
+  it('AFS-464: a worker that stops while its engine is away says no end, and sends what it knows after the container is gone', async () => {
+    const w = await registered('dc-east-9');
+    const engine = new FakeEngine();
+    engine.status = 'running';
+    const follow: NonNullable<AgentOptions['engine']>['follow'] = (spec, env, log, o) =>
+      followContainer(spec, env, log, { ...o, cli: engine, waits: [5] });
+    const spec = { command: 'docker', args: ['run', 'img', 'sh', '-c', 'ansible-playbook x'] };
+    const first = worker(
+      w.token,
+      async (request, hooks) => {
+        const going = await hooks.execute?.(spec as never, {}, () => false);
+        request.signal?.addEventListener('abort', () => going?.terminate());
+        return { rc: await going?.exit, state: 'error', error: 'Stopped by the user' };
+      },
+      port,
+      { follow, leaveMs: 50 },
+    );
+    await first.agent.start();
+    const run = await launch(w.id, 'dc-east-9');
+    await until(() => engine.ran.length > 0);
+    engine.away = true;
+    engine.cut();
+    await until(async () => !!(await queue.get(run.id))?.engineAway);
+    await first.agent.stop();
+    expect(await stateOf(run.id)).toBe('running');
+    expect(existsSync(join(first.dataDir, 'spool', run.id, 'job.json'))).toBe(true);
+
+    // Started again: nothing is said while the container may still run.
+    const ask = async (args: string[]) => await engine.ask(args);
+    const again = worker(
+      w.token,
+      async () => ({ rc: 0 }),
+      port,
+      { ask, againMs: 20 },
+      first.dataDir,
+    );
+    const started = again.agent.start();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await stateOf(run.id)).toBe('running');
+    engine.away = false;
+    await started;
+    await until(async () => (await stateOf(run.id)) !== 'running');
+    expect(engine.status).toBe('none');
+    expect(await queue.get(run.id)).toMatchObject({
+      state: 'failed',
+      error: expect.stringContaining('the rest of the run is not known'),
+    });
+    await again.agent.stop();
   }, 30_000);
 
   it('a token rotated in the middle of a job: the job reports with the new one', async () => {

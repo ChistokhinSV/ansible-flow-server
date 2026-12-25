@@ -177,6 +177,11 @@ const VERDICT = of('passed', 'failed', 'simulated', 'not-checked');
 const CHECK_STATE = of('queued', 'running', 'passed', 'failed', 'error', 'dropped');
 
 const mode = of('check', 'real');
+const MISSING_FILES = {
+  ...str,
+  description:
+    'Why runs of this commit are refused: submodules or Git LFS files, whose content the server does not have (absent: it has every file)',
+};
 const runState = of('queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled', 'lost');
 const flowError = open(
   obj({ message: str }, { node: str, step: str, path: str, level: str, code: str }),
@@ -640,7 +645,13 @@ export const SCHEMAS = {
       hookSigned: bool,
       library: bool,
     },
-    { gitUrl: str, gitCredential: str, commit: str, description: str },
+    {
+      gitUrl: str,
+      gitCredential: str,
+      commit: str,
+      description: str,
+      missingFiles: MISSING_FILES,
+    },
     'A project: a git repository of flows',
   ),
   TokenInfo: BASES.TokenInfo,
@@ -758,6 +769,11 @@ export const SCHEMAS = {
         ...obj({ lostAt: time, limit: time, worker: str }, { step: str }),
         description:
           'Out of contact: its worker was last heard at lostAt; lost at limit if nothing comes',
+      },
+      engineAway: {
+        ...obj({ since: time }),
+        description:
+          'The container engine its worker runs it with has not answered since then: whether Ansible still runs is not known, and the run is held until the engine says how it ended',
       },
       lost: {
         ...obj(
@@ -1267,8 +1283,11 @@ export const SCHEMAS = {
       editPage: str,
       runOnOpen: bool,
       replies: of('netbox', 'zabbix'),
+      commit: str,
+      inventory: str,
+      seen: str,
     },
-    "A published operation's form: the inputs it asks, and what will happen",
+    "A published operation's form: the inputs it asks, and what will happen; `commit` and `inventory`: what it runs with; `seen`: the fingerprint of all of it, to send back with a run",
   ),
   OperationGrant: obj(
     {
@@ -1819,6 +1838,7 @@ export const ANSWERS = {
     {
       limitHosts: listOf(str),
       inventoryText: { ...str, description: "AFS-424: the run's workspace inventory (YAML)" },
+      inventoryProblem: { ...str, description: 'AFS-489: why the run cannot have its inventory' },
       gate: open(obj({})),
       approvals: open(obj({})),
       earlierEvents: listOf(str),
@@ -2423,7 +2443,7 @@ export const ANSWERS = {
         obj({ path: str, size: int }, { executable: { const: true }, link: { const: true } }),
       ),
     },
-    { commit: str },
+    { commit: str, missingFiles: MISSING_FILES },
     "A branch's files",
   ),
   fileHistory: listOf(

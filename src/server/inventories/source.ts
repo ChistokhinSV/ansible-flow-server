@@ -1,5 +1,6 @@
 // AFS-426: what a dynamic inventory's text is: an inventory plugin's YAML configuration, or a
 // script; and the file name it is read as.
+import { isMap, parseDocument } from 'yaml';
 
 /** Credential kinds a read may name, for the variables they give the plugin. */
 export const READ_KINDS = ['env', 'netbox'] as const;
@@ -23,5 +24,11 @@ export function sourceProblem(text: string): string | undefined {
   if (text.startsWith('#!')) return undefined;
   if (!/^plugin:\s*["']?[\w.]+["']?\s*$/m.test(text))
     return 'A plugin\'s configuration names its plugin on a line of its own, e.g. "plugin: netbox.netbox.nb_inventory"';
+  // AFS-488: what does not read cannot be shown without its secrets, nor read by the plugin.
+  const doc = parseDocument(text, { uniqueKeys: false, prettyErrors: false, logLevel: 'error' });
+  const error = doc.errors[0];
+  if (error)
+    return `The configuration does not read as YAML at line ${text.slice(0, error.pos[0]).split('\n').length}`;
+  if (!isMap(doc.contents)) return "A plugin's configuration is names and their values";
   return undefined;
 }

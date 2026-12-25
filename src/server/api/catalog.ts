@@ -978,7 +978,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'may run the published operation',
     C,
   )(
-    "`expect` (from `check` with the same body) runs only that plan: 409 `plan_changed` with the plan now when it moved; a real run by a person's token at /api/v2 must send it (428), a signed link need not. Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only",
+    "`expect` (from `check` with the same body) runs only that plan: 409 `plan_changed` with the plan now when it moved; a real run by a person's token at /api/v2 must send it (428), a signed link need not. `seen` (from the form) runs only what that form showed: 409 `operation_changed` with the `form` now when the mode, the commit, the inventory or the form moved; a real run by a signed-in page must send `seen` or `expect` (428 `page_outdated`). Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only",
     json(ANSWERS.publishedRunStarted, 201),
   ),
   'GET /api/v1/operations/published/runs/:id': S(
@@ -1540,7 +1540,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     I,
   )(
-    "One inventory: its YAML text (values of vaulted and secret-looking names masked) and its model, the groups as a tree, hosts with their groups and variables; ?host= reads one host's variables of a large inventory",
+    "One inventory: its YAML text (vaulted and secret-looking values masked; a script only for who may change it) and its model, the groups as a tree, hosts with their groups and variables; ?host= reads one host's variables of a large inventory",
     json(ANSWERS.workspaceInventory),
   ),
   'PATCH /api/v1/inventories/:id': S(
@@ -1548,7 +1548,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     I,
   )(
-    "Rename an inventory or change its description; of a dynamic one (AFS-426) also `environment` (null: the server's default image), `credentials` (env and NetBox ones) and `everyMinutes` (5 to 10080, 0: only when asked), and it is read again soon",
+    "Rename an inventory or change its description; of a dynamic one (AFS-426) also `environment` (null: the server's default image), `credentials` (env and NetBox ones) and `everyMinutes` (5 to 10080, 0: only when asked), and it is read again soon. With `updatedAt` (the inventory's, as it was read): 409 when it was changed since",
     one('WorkspaceInventory'),
   ),
   'POST /api/v1/inventories/:id/read': S(
@@ -1564,7 +1564,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     I,
   )(
-    "Change an inventory, as a new version made at `base` (the version it was read at): the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var, remove_var; variables are written in the inventory), all or none, or the whole `text` (a line still showing a hidden value keeps the value it hid). `note` says what it did, else the lines of the change. With `preview`: the diff (masked), the lines and the inventory as it would be; nothing is written. 409 when it was saved since `base`; 422 with the reason for a change that cannot be made",
+    "Change an inventory, as a new version made at `base` (the version it was read at): the `inventory` tool's ops (add_host, remove_host, rename_host, move_host, add_group, remove_group, rename_group, move_group, set_var, remove_var; variables are written in the inventory), all or none, or the whole `text` (a value still shown hidden is the one of the same host or group and name; 422 naming it where that is not certain). `note` says what it did, else the lines of the change. With `preview`: the diff (masked), the lines and the inventory as it would be; nothing is written. 409 when it was saved since `base`; 422 with the reason for a change that cannot be made",
     { ...json(ANSWERS.workspaceInventoryChanged, 201), also: 200 },
   ),
   'GET /api/v1/inventories/:id/versions': S(

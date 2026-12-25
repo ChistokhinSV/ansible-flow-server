@@ -112,8 +112,11 @@ Administrators configure external sign-in under **Govern › Settings › Sign-i
   **Test** and **Sync now** say when **Where people are** names an entry the directory does not
   have (or an anonymous search may not see); a sync that cannot read it disables nobody.
   - **Directory sync** runs every `60` minutes by default (`0` syncs only at sign-in), and on demand
-    with **Sync now**. Users who left the directory or were disabled in Active Directory are
-    disabled here (ending open sessions and tokens immediately) and re-enabled if they return. **A
+    with **Sync now**. Users who left the directory, were disabled in Active Directory or no longer
+    match the **Person filter** are disabled here (ending open sessions and tokens immediately) and
+    re-enabled if they return. After a change to the filter, press **Sync now** and read how many it
+    disabled: a filter that matches nobody disables everyone the directory made (accounts made on
+    this server stay as they are), and a corrected filter enables them at the next sync. **A
     directory that does not answer disables nobody, and an account disabled here manually stays
     disabled.**
 - **How mapped groups and rights behave (OIDC and LDAP)**: at each sign-in (and LDAP sync), mapped

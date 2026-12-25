@@ -6,7 +6,7 @@ import { accessOf, atLeast } from '../access/grants';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import type { Git } from './git';
-import { Library } from './library';
+import { Library, LibraryDamaged } from './library';
 
 export function registerLibrary(
   app: FastifyInstance,
@@ -44,7 +44,15 @@ export function registerLibrary(
     },
     async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
-      const found = await library.subflow(await mayRead(request), request.query.from);
+      const may = await mayRead(request);
+      let found: Awaited<ReturnType<Library['subflow']>>;
+      try {
+        found = await library.subflow(may, request.query.from);
+      } catch (e) {
+        if (e instanceof LibraryDamaged)
+          return reply.code(422).send({ error: 'refused', message: e.message });
+        throw e;
+      }
       // Not offered and not readable look the same: a library one may not read stays unknown.
       if (!found)
         return reply

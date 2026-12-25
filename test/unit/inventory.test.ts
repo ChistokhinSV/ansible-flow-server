@@ -12,11 +12,12 @@ import { listAudit } from '../../src/server/audit/store';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { deepMasked, lineDiff, maskLine, maskText } from '../../src/server/inventory/inventory';
+import { deepMasked, lineDiff, maskText } from '../../src/server/inventory/inventory';
 import { listInventory, maskListed } from '../../src/server/inventory/mcp';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { ProjectSync } from '../../src/server/projects/sync';
+import { VarIndexes } from '../../src/server/projects/vars';
 import { grant } from './helpers/grant';
 
 const root = mkdtempSync(join(tmpdir(), 'afs-inventory-'));
@@ -240,6 +241,28 @@ describe("a project's inventory", () => {
     expect(clash.json()).toMatchObject({ error: 'conflict', files: ['inventories/lab.yml'] });
   });
 
+  it('refuses to change a file that is not UTF-8, and leaves its bytes (AFS-503)', async () => {
+    const path = 'inventories/old.yml';
+    const bytes = Buffer.from('# caf\u00e9\nall:\n  hosts:\n    fw-01:\n', 'latin1');
+    const made = await call(dana, 'POST', `/api/v2/projects/${project.id}/files`, {
+      message: 'Add an old inventory',
+      changes: [{ op: 'write', path, base64: bytes.toString('base64') }],
+    });
+    expect(made.statusCode).toBe(201);
+    const reply = await change(omar, {
+      inventory: path,
+      ops: [{ op: 'add_host', group: 'all', host: 'fw-02' }],
+    });
+    expect(reply.statusCode).toBe(422);
+    expect(reply.json().message).toMatch(/old\.yml is not UTF-8 text/);
+    const now = await git.read(project.id, made.json().commit, path);
+    expect(now?.equals(bytes)).toBe(true);
+    await call(dana, 'POST', `/api/v2/projects/${project.id}/files`, {
+      message: 'Remove it',
+      changes: [{ op: 'delete', path }],
+    });
+  });
+
   it('makes a new YAML inventory', async () => {
     expect(
       (await change(omar, { inventory: 'inventories/new.ini', create: true, ops: [] })).statusCode,
@@ -260,6 +283,7 @@ describe("a project's inventory", () => {
 });
 
 describe('masking a diff', () => {
+  const maskLine = (line: string) => maskText(line)[0];
   it('hides values of secret-looking names and vaulted lines', () => {
     expect(maskLine('  admin_password: x1')).toBe(
       '  admin_password: (hidden: the name looks like a secret)',
@@ -346,7 +370,7 @@ describe('masking a whole file', () => {
       '- leak-item-one',
       '- leak-item-two',
       'snmp_token: "leak-quoted',
-      'leak-quoted-tail"',
+      '  leak-quoted-tail"',
       'note: !vault |',
       '  $ANSIBLE_VAULT;1.1;AES256',
       '  6c65616b6c65616b6c65616b6c65616b',
@@ -456,6 +480,53 @@ describe("the MCP tool's answer", () => {
     const r = await call(lina, 'GET', url.replace(/^\/api\/v1\//, '/api/v2/'));
     return { status: r.statusCode, json: r.json(), text: r.body };
   };
+
+  it('shows no secret of a name the designer does not know, nor one behind an anchor', async () => {
+    const head = (await read(lina)).json().commit;
+    const written = await call(dana, 'POST', `/api/v2/projects/${project.id}/files`, {
+      base: head,
+      message: 'More secrets',
+      changes: [
+        {
+          op: 'write',
+          path: 'inventories/more.yml',
+          text: [
+            'all:',
+            '  hosts:',
+            '    fw-01:',
+            '      lab: &pw leak-anchor',
+            '      ansible_password: *pw',
+            '      ansible_ssh_pass: leak-own-name',
+            '      db: {pass: leak-inside, user: dana}',
+            '      site: lab-a',
+            '',
+          ].join('\n'),
+        },
+      ],
+    });
+    expect(written.statusCode).toBe(201);
+    const inventory = 'inventories/more.yml';
+    const listed = await listInventory(git, get, project.id, {
+      project: 'net/edge',
+      inventory,
+      host: 'fw-01',
+    });
+    expect(listed.text).toContain('site');
+    expect(listed.text).not.toContain('leak');
+    const view = await read(lina, `?inventory=${inventory}`);
+    expect(view.body).not.toContain('leak');
+    expect(view.body).toContain('lab-a');
+    const vars = await new VarIndexes(git).index(project.id, written.json().commit, { inventory });
+    expect(vars.defs.site?.[0]?.value).toBe('lab-a');
+    expect(JSON.stringify(vars)).not.toContain('leak');
+    const preview = await change(omar, {
+      inventory,
+      preview: true,
+      ops: [{ op: 'set_var', host: 'fw-01', key: 'site', value: 'lab-b', where: 'inventory' }],
+    });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.body).not.toContain('leak');
+  });
 
   it('says where inventories change, and refuses an argument it does not take', async () => {
     const listed = await listInventory(git, get, project.id, { project: 'net/edge' });

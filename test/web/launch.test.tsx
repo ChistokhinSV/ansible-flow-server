@@ -126,7 +126,30 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
+const EXPECT = `sha256:${'a'.repeat(64)}`;
+/** What the server's check answers for a form: the plan that form shows. */
+const checkOf = (f: typeof form, plan: object = {}, expect = EXPECT) => ({
+  body: {
+    launch: { flow, commit: f.commit, mode: f.mode, inputs: {}, targets: [], credentials: ['k1'] },
+    form: f,
+    plan: {
+      commit: f.commit,
+      flow: { file: flow.file, key: flow.key, version: flow.version },
+      mode: f.mode,
+      targets: ['fw-edge-01'],
+      inventory: { file: f.inventory },
+      inputs: {},
+      credentials: ['k1'],
+      approvals: [],
+      realInCheck: [],
+      ...plan,
+    },
+    expect,
+  },
+});
 const common = (me: object) => ({
+  'POST /operations/c1/check': (body?: unknown) =>
+    checkOf({ ...form, mode: (body as { mode?: string }).mode ?? 'check' }),
   'GET /session': () => ({ body: me }),
   'GET /workspaces/net/projects': () => ({ body: [project] }),
   'GET /projects/p1/branches': () => ({ body: { branches: ['main', 'try/idea'] } }),
@@ -203,6 +226,7 @@ describe("a flow's draft checked before it is saved (AFS-403)", () => {
       [`GET /operations/c1/form?mode=check&commit=${KEPT}&dev=b1`]: () => ({
         body: { ...form, commit: KEPT },
       }),
+      'POST /operations/c1/check': () => checkOf({ ...form, commit: KEPT }),
       'POST /operations/c1/launch': () => ({
         status: 201,
         body: { id: 'r9', number: 9, state: 'queued' },
@@ -1428,8 +1452,9 @@ describe('AFS-208: launching says what it is about', () => {
     routes = {
       ...common(dana),
       'POST /operations/c1/facts': () => facts(2),
-      'POST /operations/c1/check': () => ({
+      'POST /operations/c1/check': (body) => ({
         body: {
+          ...checkOf({ ...form, mode: (body as { mode?: string }).mode ?? 'check' }).body,
           launch: {
             operation: 'c1',
             project: 'p1',
@@ -2009,8 +2034,7 @@ describe('AFS-401: the Launch tab uses the launch form', () => {
 
 // AFS-436: the launch runs the plan its check showed, or nothing.
 describe('a launch runs the plan it was shown', () => {
-  const EXPECT = `sha256:${'a'.repeat(64)}`;
-  const PLAN = { commit: 'c'.repeat(40), targets: ['fw-01'], inputs: { site: 'berlin' } };
+  const PLAN = checkOf(form, { targets: ['fw-01'], inputs: { site: 'berlin' } }).body.plan;
   const launchWith = async (launch: () => { status?: number; body?: unknown }) => {
     routes = {
       ...common(dana),
@@ -2027,6 +2051,118 @@ describe('a launch runs the plan it was shown', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /^(Launch|Check)/ }));
   };
+
+  it('AFS-463: names the devices its steps reach on their own, in the question and in What would run', async () => {
+    const confirm = vi.fn((_question: string) => false);
+    vi.stubGlobal('confirm', confirm);
+    const stepDevices = [
+      { steps: ['Keep a copy'], by: 'delegate', to: 'sw-core-01', hosts: ['sw-core-01'] },
+    ];
+    const real = { ...form, mode: 'real' };
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?': () => ({ body: real }),
+      'POST /operations/c1/check': () => ({
+        body: {
+          launch: {
+            flow: form.flow,
+            commit: form.commit,
+            mode: 'real',
+            targets: ['fw-01'],
+            inputs: {},
+            credentials: [],
+          },
+          form: real,
+          plan: { ...PLAN, commit: form.commit, mode: 'real', stepDevices },
+          expect: EXPECT,
+        },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/api_password/), {
+      target: { value: 's3cret-value' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'What would run' }));
+    const row = await waitFor(() => {
+      const found = document.querySelector('[data-step-devices]');
+      if (!found) throw new Error('not yet');
+      return found;
+    });
+    expect(row.textContent).toBe('Keep a copy: delegates to sw-core-01');
+    fireEvent.click(screen.getByRole('button', { name: /^Run on/ }));
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(confirm.mock.calls[0]?.[0]).toMatch(/Also: Keep a copy: delegates to sw-core-01\./);
+  });
+
+  // AFS-482 (R1T7-1, R1T7-2): the page read the plan afresh at the press and sent that, so what
+  // the person had on the screen was compared with nothing.
+  const NEW = 'b'.repeat(40);
+  const changing = (first: ReturnType<typeof checkOf> | undefined) => {
+    let now = false;
+    let checks = 0;
+    const fresh = () => ({ ...form, mode: 'real', commit: now ? NEW : COMMIT });
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?': () => ({ body: fresh() }),
+      'POST /operations/c1/check': () => {
+        checks++;
+        if (first && checks === 1) return first;
+        now = true;
+        return checkOf(fresh(), {}, `sha256:${'b'.repeat(64)}`);
+      },
+      'POST /operations/c1/launch': () => ({ status: 201, body: { id: 'r9', number: 9 } }),
+    };
+  };
+  const launches = () => asked.filter((a) => a.key === 'POST /operations/c1/launch');
+  const opened = async () => {
+    const confirm = vi.fn((_question: string) => true);
+    vi.stubGlobal('confirm', confirm);
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/api_password/), {
+      target: { value: 's3cret-value' },
+    });
+    return confirm;
+  };
+
+  it.each([true, false])(
+    'AFS-482: another commit than on the screen (What would run pressed: %s): nothing starts, it is shown, and the next press asks about it',
+    async (pressed) => {
+      changing(pressed ? checkOf({ ...form, mode: 'real' }) : undefined);
+      const confirm = await opened();
+      if (pressed) {
+        fireEvent.click(screen.getByRole('button', { name: 'What would run' }));
+        await waitFor(() => expect(document.querySelector('#would-run')).toBeTruthy());
+      }
+      fireEvent.click(screen.getByRole('button', { name: /^Run on/ }));
+      expect(
+        await screen.findByText(/Nothing ran: the commit changed since this page showed it/),
+      ).toBeTruthy();
+      expect(screen.getByText(/commit 9f2c1e7 → bbbbbbb/)).toBeTruthy();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(launches()).toHaveLength(0);
+      expect(document.querySelector('#would-run')?.closest('section')?.textContent).toMatch(
+        /bbbbbbb/,
+      );
+      fireEvent.click(await screen.findByRole('button', { name: /^Run on/ }));
+      await waitFor(() => expect(launches()).toHaveLength(1));
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(launches()[0]?.body).toMatchObject({ expect: `sha256:${'b'.repeat(64)}` });
+    },
+  );
+
+  it('AFS-482: a plan that cannot be read starts nothing', async () => {
+    changing(undefined);
+    routes['POST /operations/c1/check'] = () => ({
+      status: 503,
+      body: { error: 'busy', message: 'The repository cannot be read now' },
+    });
+    const confirm = await opened();
+    fireEvent.click(screen.getByRole('button', { name: /^Run on/ }));
+    expect(await screen.findByText(/The repository cannot be read now/)).toBeTruthy();
+    expect([confirm.mock.calls.length, launches().length]).toEqual([0, 0]);
+  });
 
   it('sends the fingerprint of the plan its check answered', async () => {
     await launchWith(() => ({ status: 201, body: { id: 'r9', number: 9, state: 'queued' } }));

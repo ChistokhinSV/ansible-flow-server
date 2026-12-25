@@ -390,6 +390,82 @@ for (const [name, config] of databases) {
       ]);
     });
 
+    it('AFS-504: a value nobody edited runs as it is; an edited one keeps its kind', async () => {
+      const values = {
+        vlans: [
+          { id: 10, name: 'users' },
+          { id: 20, name: 'voice' },
+        ],
+        words: ['a, b', 'c'],
+        flags: [false],
+        nothing: null,
+        ratio: 1.5,
+      };
+      const type = (v: unknown) => (Array.isArray(v) ? 'list' : 'any');
+      const inputs = Object.entries(values)
+        .map(([n, v]) => `    ${n}:\n      type: ${type(v)}\n      default: ${JSON.stringify(v)}\n`)
+        .join('');
+      source.commit(
+        {
+          'values.flow.yaml': fixture('hello.flow.yaml').replace(
+            '    devices:',
+            `${inputs}    devices:`,
+          ),
+        },
+        'Values',
+      );
+      await sync.sync(project.id);
+      const made = await configs.create(project.id, {
+        name: 'Values',
+        flowFile: 'values.flow.yaml',
+        inputs: { devices: ['fw-edge-01'] },
+      });
+      const run = async (request: Parameters<typeof prepareLaunch>[2]) => {
+        const got = await prepareLaunch(deps(), made, request);
+        if (!got.ok) throw new Error(JSON.stringify(got.problems));
+        const { devices: _, ...rest } = got.launch.inputs;
+        return { rest, form: got.form };
+      };
+      const { rest, form } = await run({});
+      expect(rest).toEqual(values);
+      // As the pages send it: every field's text.
+      const texts = Object.fromEntries(form.fields.map((f) => [f.name, f.text]));
+      expect((await run({ inputs: texts })).rest).toEqual(values);
+      const edited = {
+        ...texts,
+        vlans: `${texts.vlans?.replace('voice', 'phones')}`,
+        ratio: '2.5',
+      };
+      expect((await run({ inputs: edited })).rest).toMatchObject({
+        vlans: [{ id: 10 }, { id: 20, name: 'phones' }],
+        ratio: 2.5,
+      });
+      // A run again: the values it had, whatever the default is now.
+      const had = { ratio: '1.5', nothing: [1] };
+      expect(
+        (await run({ inputs: { ratio: '1.5', nothing: '[1]' }, values: had })).rest,
+      ).toMatchObject(had);
+      // Saved as texts, as a client of the API may: each is of its input's own type.
+      source.commit(
+        {
+          'texts.flow.yaml': fixture('hello.flow.yaml').replace(
+            '    devices:',
+            '    on: {type: boolean, default: true}\n    num: {type: integer, default: 1}\n    vlans: {type: list, default: []}\n    devices:',
+          ),
+        },
+        'Texts',
+      );
+      await sync.sync(project.id);
+      const saved = await configs.create(project.id, {
+        name: 'Texts',
+        flowFile: 'texts.flow.yaml',
+        inputs: { devices: ['fw-edge-01'], on: 'no', num: '5', vlans: '[{"id": 1}]' },
+      });
+      const got = await prepareLaunch(deps(), saved, {});
+      if (!got.ok) throw new Error(JSON.stringify(got.problems));
+      expect(got.launch.inputs).toMatchObject({ on: false, num: 5, vlans: [{ id: 1 }] });
+    });
+
     it('lists everything that stands in the way of a launch', async () => {
       const [config] = await configs.list(project.id);
       const why = async (request: Parameters<typeof prepareLaunch>[2]) => {

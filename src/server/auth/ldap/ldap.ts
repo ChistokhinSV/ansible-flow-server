@@ -2,7 +2,8 @@
 // (AFS-31). Sign-in: the service account finds the person by the typed login, then the person's
 // own DN and password are bound: the directory checks the password, the server never keeps it.
 // Their groups become server groups (and administrator) by the directory's mappings. A sync, on
-// a schedule, does the same for everyone the directory made, and disables those it no longer has.
+// a schedule, does the same for everyone the directory made, and disables those it no longer has
+// or whom the directory's user filter excludes now (AFS-491).
 import type { Kysely } from 'kysely';
 import type { Schema } from '../../db/schema';
 import type { Logger } from '../../log';
@@ -140,6 +141,38 @@ export class LdapSignIn {
   }
 
   /**
+   * AFS-491: whether the user filter still lets this entry sign in. The sync finds people by their
+   * id, which says nothing of the filter. What they type at sign-in is not known here (a filter
+   * may take a mail address or more than one attribute), so any login will do (`*`); a directory
+   * that cannot compare the attribute that way is asked with the logins known of them.
+   * Asked of the entry itself: an id that is bytes cannot stand in a filter with others
+   * (binaryEquality).
+   */
+  private async allowed(
+    d: Directory,
+    conn: DirectoryConnection,
+    entry: DirectoryEntry,
+    login: string,
+  ): Promise<boolean> {
+    const known = [entry.attrs[d.loginAttr.toLowerCase()]?.[0], login]
+      .concat(entry.attrs[d.emailAttr.toLowerCase()] ?? [])
+      .filter((v): v is string => !!v)
+      .map(escapeFilter);
+    for (const value of ['*', ...new Set(known)]) {
+      const found = await conn.search(
+        entry.dn,
+        d.userFilter.replaceAll('{login}', value),
+        ['1.1'],
+        {
+          scope: 'base',
+        },
+      );
+      if (found.length) return true;
+    }
+    return false;
+  }
+
+  /**
    * Signs a person in with the directories, in order. Resolves with the account, or undefined when
    * no directory knows the login; rejects (DirectoryRefused) when one knows it and says no.
    */
@@ -258,8 +291,8 @@ export class LdapSignIn {
 
   /**
    * Brings everyone a directory made in step with it: name, email, groups, administrator; those it
-   * no longer has (or has disabled) are disabled here. A directory that does not answer disables
-   * nobody.
+   * no longer has (or has disabled), or whom the user filter excludes now, are disabled here. A
+   * directory that does not answer disables nobody.
    */
   async sync(id: string): Promise<{ checked: number; disabled: number; message: string }> {
     const d = await getDirectory(this.deps.db, id);
@@ -287,6 +320,7 @@ export class LdapSignIn {
       for (const p of people) {
         const binary = BINARY.has(d.idAttr.toLowerCase());
         let found: DirectoryEntry[];
+        let excluded = false;
         try {
           found = await conn.search(
             d.userBase,
@@ -297,6 +331,7 @@ export class LdapSignIn {
               limit: 2,
             },
           );
+          excluded = !!found[0] && !(await this.allowed(d, conn, found[0], p.login));
         } catch (e) {
           // One search that fails is not a person who left.
           this.deps.log.warn(
@@ -307,7 +342,7 @@ export class LdapSignIn {
         }
         checked++;
         const entry = found[0];
-        const person = entry ? await this.personOf(d, conn, entry) : undefined;
+        const person = entry && !excluded ? await this.personOf(d, conn, entry) : undefined;
         if (!person || person.disabled) {
           if (!p.disabled) {
             await this.deps.db
@@ -318,7 +353,9 @@ export class LdapSignIn {
             disabled++;
             this.deps.log.info(
               { login: p.login, directory: d.key },
-              'Disabled: the directory no longer has this person',
+              excluded
+                ? "Disabled: the directory's user filter does not match this person any more"
+                : 'Disabled: the directory no longer has this person',
             );
           }
           continue;

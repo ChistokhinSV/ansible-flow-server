@@ -31,6 +31,12 @@ export async function runLimit(
   return `@${CONTAINER.run}/${LIMIT_FILE}`;
 }
 
+/** AFS-466: whether localhost is in the limit a run got only because the server put it there. */
+export const addsController = (limit: string | undefined, hosts: readonly string[] | undefined) =>
+  hosts?.length
+    ? !hosts.some((h) => CONTROLLER_NAMES.includes(h))
+    : withController(limit) !== limit;
+
 const CONTROLLER_NAMES = ['localhost', '127.0.0.1', '::1'];
 
 /**

@@ -74,7 +74,17 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   devices a launch picks are worked out on the inventory the run would use, and a launch that
   reaches a device outside the scope, more devices than the count, no device at all, or a name or
   pattern that cannot be checked against the inventory is refused before it starts, naming the
-  devices. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
+  devices. It holds for every step: a step with a target of its own (its own or its subflow's
+  **inventory_target**) and a step or a role task delegated to another host count with the devices
+  picked, and are named in **What would run**. Whatever sends a task to another address than the
+  inventory's is refused: `ansible_host` or the ssh arguments (`ansible_ssh_common_args` and its
+  like) set by a step, a role with its variable files or a wrapped playbook, or built in the
+  inventory from an input or from something the run sets. A step whose devices only the run can
+  tell (a template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role
+  the repository does not have, `add_host`, `include_vars` of a file named by anything but the
+  host's facts, variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
+  in an input. The controller (`localhost`) is not a device. What a script or a shell command
+  connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
   marks that run. The form offers its runners only the devices and groups inside the scope (a
@@ -110,6 +120,11 @@ given back, it is a favourite again.
 Runners open **Work › Operations**, fill the short form, review **What will happen** (mode, what it may
 change in the editor's words, step titles and any approvals ahead), and press **Run** (identical submissions within 30 seconds ask before
 running twice).
+
+A page runs only what it shows. When the operation changed since the page was opened (it runs for
+real now, another commit, another inventory, other questions or fixed values), **Run** starts
+nothing: the page says what changed, shows the operation as it is now and asks again on the next
+press. A page left open since before an upgrade of the server is told to reload before a real run.
 
 A host input is picked, not typed. Its picker lists the hosts and groups the operation allows (only
 the group's hosts when it is narrowed to a group), with a search box (**Enter** takes the only

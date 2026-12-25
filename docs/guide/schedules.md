@@ -33,6 +33,9 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
 - **Downtime and overlap**: choose whether to run **one catch-up run** (default) or skip missed
   fires after server downtime, and whether to **skip** (default) or queue when the previous
   scheduled run is still active.
+- **After a restore from a backup** there is no catch-up run: a one-time schedule whose time has
+  passed is turned off and says why, a repeating one goes on from its next time
+  ([Operations](operations.md#backup-and-restore)).
 - **Flow errors, renames and removals**:
   - **Adding a new schedule or re-enabling a disabled one is refused while the flow has validation
     errors or is missing** (an existing schedule on a broken or missing flow can still be paused,

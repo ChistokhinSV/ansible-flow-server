@@ -11,7 +11,6 @@
 // commit than the configuration names or for a dev run, and its inputs read again as the flow's
 // types. Approvals are asked again: a run's approvals are its own. `{}` is 1.1's Run again.
 
-import { inputText } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
 import { scopeRefusal } from '../actions/scope';
@@ -28,9 +27,11 @@ import {
   type StepAsked,
   withoutSecrets,
 } from '../launch/prepare';
+import { valueText } from '../launch/values';
 import { getProject } from '../projects/store';
 import { notFinished } from './contact';
 import { lostReportOf } from './contactRoutes';
+import { cutOf, type ViewOfEnd } from './cut';
 import {
   named as aHost,
   chosenHosts,
@@ -49,7 +50,7 @@ import {
   reasonsOf,
   type ViewOfHosts,
 } from './hostSets';
-import { countsText, runResults, stoppedAtOf } from './outcomes';
+import { countsText, runResults } from './outcomes';
 import { pointsOnSteps } from './pointSteps';
 import {
   ACTIVE,
@@ -216,12 +217,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const nodes = flow?.nodes ?? fallback ?? [];
     // AFS-458: a run that ended before its hosts reached an approval stopped there, as its results
     // say (runs of earlier releases included).
-    const stoppedAt = stoppedAtOf(run, view, nodes);
+    // AFS-462: one whose Ansible was killed stopped where it was.
+    const cut = cutOf(run, view as ViewOfEnd | undefined, nodes);
+    const stoppedAt = cut?.stoppedAt;
     const sets = hostSets(
       stoppedAt && view && !view.stoppedAt ? { ...view, stoppedAt } : view,
       nodes,
       // AFS-349: a lost run stopped short as a stopped one did.
-      run.state === 'cancelled' || run.state === 'lost' || stoppedAt !== undefined,
+      !!cut,
       flow?.edges ?? [],
     );
     const results = view?.summary
@@ -428,7 +431,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
 
     // The launch's checks, with the run's inputs, at its commit or the newest.
     const inputs = (await queue.inputsOf(id)) ?? {};
-    const typed = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, inputText(v)]));
+    const typed = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, valueText(v)]));
     const {
       environment: _environment,
       inventory: _inventory,
@@ -452,6 +455,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
               commit: old.commit,
               mode,
               inputs: typed,
+              values: inputs,
               limit: old.limit ?? '',
               ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
             },
@@ -464,6 +468,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
               ...(ownBranch && old.ref ? { ref: old.ref } : {}),
               mode,
               inputs: typed,
+              values: inputs,
               limit: old.limit ?? '',
               ...(old.typedHosts ? { typedHosts: old.typedHosts } : {}),
             },
@@ -656,7 +661,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     };
     // AFS-436: the facts it runs with, the hosts it is limited to among them.
     const runPlan: RunPlan = {
-      ...planOf(launch, prepared.form),
+      ...planOf(names ? { ...launch, limitedTo: names } : launch, prepared.form),
       again: { run: old.id, ...(names ? { hosts: names } : {}) },
     };
     return { plan, runPlan, ...(names ? { names } : {}) };
@@ -733,7 +738,13 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
             }
           : {}),
       };
-      const run = await queue.relaunch(request.params.id, me, plan);
+      const run = await queue.relaunch(
+        request.params.id,
+        me,
+        plan,
+        new Date(),
+        request.idempotency,
+      );
       if (!run) return reply.code(404).send(NONE);
       await keepPlan(deps.db, run.id, runPlan);
       request.log.info(
