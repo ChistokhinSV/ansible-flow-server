@@ -43,8 +43,8 @@ sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-serv
   `master.key` (or `AFS_MASTER_KEY`) separately, or pass `--with-key` and protect the archive like a
   secret.
 - **Restore**: stop the server and restore into an empty data directory and database (`--force`
-  overwrites existing data) with the matching master key in place (mismatched keys or backups from a
-  newer server version are refused):
+  overwrites existing data) with the matching master key in place. Mismatched keys and backups from
+  a newer server version are refused before anything is replaced:
 
 ```sh
 docker compose run --rm -v ./backup.tar.gz:/b.tar.gz server restore /b.tar.gz
