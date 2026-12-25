@@ -94,6 +94,10 @@ export interface JobLink {
   outOfContact?(): boolean;
   /** AFS-338: the remote worker's name, as its runs' words say it. */
   readonly workerName?: string;
+  /** AFS-464: since when the container engine has not answered; null: it does again. */
+  engine?(away: { since: string } | null): void;
+  /** AFS-464: the worker stops and the run's end is not known: what it said is kept, no end is. */
+  leave?(): Promise<void> | void;
   /** Who asked the run to stop, by name; undefined: nobody. */
   stoppedBy(): Promise<string | undefined>;
   /** A person's name by their login. */
@@ -294,6 +298,13 @@ export class LocalLink implements JobLink {
     // What the run did so far is in its record while it waits: a server that goes away leaves
     // the run's page that much.
     if (title && view) void this.deps.queue.saveView(this.id, view).catch(() => undefined);
+  }
+
+  engine(away: { since: string } | null): void {
+    void this.deps.queue
+      .keepEngineAway(this.id, away)
+      .catch(() => undefined)
+      .then(() => this.deps.hub?.publish(this.id, { kind: 'state' }));
   }
 
   keepControl(control: StepRecord['control']) {

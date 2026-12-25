@@ -18,6 +18,7 @@ import { validateFlow } from '@ansible-flow/core/flow/validate';
 import type { RoleInfo, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { Environment } from '@ansible-flow/core/run/environment';
+import { createSummarizer } from '@ansible-flow/core/run/events';
 import { REDACTED } from '@ansible-flow/core/run/redact';
 import type {
   FailureFilters,
@@ -30,7 +31,7 @@ import {
   type ScenarioResult,
   scenariosFileName,
 } from '@ansible-flow/core/scenario/scenarios';
-import { startProcess } from '@ansible-flow/node/run/exec';
+import { type Execution, startProcess } from '@ansible-flow/node/run/exec';
 import { stamp } from '@ansible-flow/node/run/ids';
 import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import {
@@ -76,12 +77,15 @@ import type { ProjectSync } from '../projects/sync';
 import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
+import { type Following, followContainer } from './container';
 import { AGENT_FAILURES, CredentialProblem } from './credentials';
+import { NO_EVENTS } from './cut';
 import { keepInspected } from './debugStore';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
-import { runLimit, withLimit } from './limit';
+import { addsController, runLimit, withLimit } from './limit';
+import { GUARD_REFUSED, guardHosts, withGuard, writeGuard } from './limitGuard';
 import { failStranded, strandedHosts } from './outcomes';
 import {
   type InventoryAnswer,
@@ -109,7 +113,6 @@ import { rootFromGenerated, type Workdir, Workdirs, writeGenerated } from './wor
 /** How often the worker says it still has a run. */
 export const HEARTBEAT_MS = 15_000;
 /** What runFlow says when Ansible wrote no event. */
-const NO_EVENTS = 'The run produced no events';
 /**
  * An output line that says why a container or Ansible could not start ("[ERROR]: Specified
  * inventory, host pattern and/or --limit leaves us with no hosts to target." is Ansible's own).
@@ -130,6 +133,10 @@ const hostsFailed = (view: RunView) =>
 const POLL_MS = 2_000;
 /** AFS-426: a dynamic inventory's read stops after this long. */
 const INVENTORY_READ_MS = 5 * 60_000;
+/** AFS-464: how often it is tried again to remove what a stopped server left. */
+const SWEEP_MS = 5_000;
+/** AFS-464: how long a stopping server waits for an engine that does not answer. */
+const LEAVE_MS = 10_000;
 /** A run's output is kept up to this size. */
 const MAX_OUTPUT = 20 * 1024 * 1024;
 /** AFS-196: how long the end of a run waits for the targets the inventory does not have. */
@@ -203,6 +210,11 @@ export interface ExecutorOptions {
   missingTargets?: (q: Omit<InventoryQuestion, 'image'> & { image: string }) => Promise<string[]>;
   /** AFS-333: where a remote worker's inventory probes get the commit and credentials. */
   probeSource?: ProbeSource;
+  /** AFS-464, tests: what runs and follows a run's container, and what asks the engine. */
+  follow?: typeof followContainer;
+  ask?: (args: string[]) => Promise<string>;
+  sweepMs?: number;
+  leaveMs?: number;
   /** Tests: how often the lease is kept alive. */
   heartbeatMs?: number;
   pollMs?: number;
@@ -354,6 +366,15 @@ export class Executor implements Stepper {
   >();
   private timer: NodeJS.Timeout | undefined;
   private filling = false;
+  /** AFS-464: the containers of the runs going here, to leave them to an engine that is away. */
+  private readonly followed = new Set<Following>();
+  private sweeping: NodeJS.Timeout | undefined;
+  private isSwept = false;
+  private settled: () => void = () => undefined;
+  /** AFS-464: nothing a stopped server left runs any more (or this one stops). */
+  readonly ready = new Promise<void>((resolve) => {
+    this.settled = resolve;
+  });
   private stopping = false;
   private engine: Engine | undefined;
   /** AFS-76: module catalogs read from images, for editing in the pages. */
@@ -652,14 +673,11 @@ export class Executor implements Stepper {
     await rm(this.probeDir, { recursive: true, force: true });
     await cp(assetsProbe(), this.probeDir, { recursive: true });
     await mkdir(this.outputDir, { recursive: true });
-    if (!this.options.runner) {
-      const left = await run(this.engine, ['ps', '-aq', '--filter', `label=${this.label}`]).catch(
-        () => '',
-      );
-      const ids = left.split(/\s+/).filter(Boolean);
-      if (ids.length) await run(this.engine, ['rm', '-f', ...ids]).catch(() => undefined);
-      if (ids.length)
-        this.deps.log.warn({ containers: ids.length }, 'Removed containers a stopped server left');
+    if (this.options.ask || !this.options.runner) {
+      await this.sweep(this.engine);
+    } else {
+      this.isSwept = true;
+      this.settled();
     }
     const folders = (await this.workdirs?.sweep()) ?? 0;
     if (folders) this.deps.log.info({ folders }, 'Removed run folders a stopped server left');
@@ -676,10 +694,39 @@ export class Executor implements Stepper {
     return this.engine;
   }
 
+  /**
+   * Removes the containers a stopped server left. AFS-464: until the engine shows that none is left
+   * no run is taken: one of them may still be changing the devices the next run is for. Asked
+   * again until then; `ready` says when.
+   */
+  private async sweep(engine: Engine): Promise<void> {
+    const ask = this.options.ask ?? ((args: string[]) => run(engine, args));
+    const list = async () =>
+      (await ask(['ps', '-aq', '--filter', `label=${this.label}`])).split(/\s+/).filter(Boolean);
+    try {
+      const ids = await list();
+      if (ids.length) {
+        await ask(['rm', '-f', '-v', ...ids]);
+        if ((await list()).length) throw new Error('some are still there');
+        this.deps.log.warn({ containers: ids.length }, 'Removed containers a stopped server left');
+      }
+      this.isSwept = true;
+      this.settled();
+      void this.fill();
+    } catch (e) {
+      this.deps.log.error(
+        { why: e instanceof Error ? e.message : String(e) },
+        'The containers a stopped server may have left could not be removed: no run is taken until they are',
+      );
+      if (this.stopping) return;
+      this.sweeping = setTimeout(() => void this.sweep(engine), this.options.sweepMs ?? SWEEP_MS);
+    }
+  }
+
   /** Takes queued runs while there is room. */
   async fill(): Promise<void> {
     const queue = this.deps.queue;
-    if (this.filling || this.stopping || !this.engine || !queue) return;
+    if (this.filling || this.stopping || !this.engine || !this.isSwept || !queue) return;
     this.filling = true;
     try {
       // AFS-163: kept fresh for the module catalogs, which cannot wait to ask.
@@ -846,8 +893,15 @@ export class Executor implements Stepper {
   async stop(): Promise<void> {
     this.stopping = true;
     clearInterval(this.timer);
+    clearTimeout(this.sweeping);
+    this.settled();
     for (const going of this.active.values()) going.abort('shutdown');
+    // AFS-464: an engine that does not answer is not waited for without end.
+    const leave = setTimeout(() => {
+      for (const one of this.followed) one.leave();
+    }, this.options.leaveMs ?? LEAVE_MS);
     await Promise.allSettled([...this.active.values()].map((g) => g.done));
+    clearTimeout(leave);
     await this.probes?.stop();
   }
 
@@ -1014,6 +1068,16 @@ export class Executor implements Stepper {
      * step, so a run stopped mid-step lost where it was (that step read "not reached").
      */
     let lastRunning: string | undefined;
+    /**
+     * AFS-462, AFS-465: the step Ansible was in when it ended, from its events (the view as the
+     * run goes is a moment behind), and whether it ended without its last word.
+     */
+    let endedIn: string | undefined;
+    let cutOff = false;
+    /** AFS-464: this program stopped before the engine said that the container ended. */
+    let left = false;
+    const runningAtEnd = () =>
+      endedIn ?? this.deps.hub?.live(r.id)?.summary?.running ?? lastRunning;
     /** AFS-177: a step-by-step run: what it was asked for, and what its driver said last. */
     const stepRec = r.step ? await link.stepRecord().catch(() => undefined) : undefined;
     let control: StepRecord['control'] | undefined = stepRec?.control;
@@ -1109,6 +1173,15 @@ export class Executor implements Stepper {
         say.warn('The run was given to another worker or lost: its end is not recorded here');
         return;
       }
+      // AFS-464: its container may still be changing devices: no end is made up for it. Its lease
+      // runs out and it reads as lost (a remote worker says so as it starts again).
+      if (left) {
+        say.warn(
+          'Stopped while the container engine did not answer: how the run ended is not known',
+        );
+        await link.leave?.();
+        return;
+      }
       await addMissing();
       const ended = new Date();
       // AFS-147: the step a stopped run was in (the canvas marks it), and the targets it skipped.
@@ -1116,13 +1189,18 @@ export class Executor implements Stepper {
         outcome === 'cancelled'
           ? said
             ? (view?.stoppedAt ?? pausedAt?.node)
-            : (this.deps.hub?.live(r.id)?.summary?.running ?? lastRunning)
-          : undefined;
+            : runningAtEnd()
+          : outcome === 'failed' && (cutOff || why)
+            ? runningAtEnd()
+            : undefined;
       const kept =
-        view && (at || skipped.size)
+        view && (at || skipped.size || cutOff || why)
           ? {
               ...view,
               ...(at ? { stoppedAt: at } : {}),
+              // AFS-462: its results read it as stopped short, whatever the exit code says.
+              ...(cutOff || (why && outcome === 'failed') ? { cutOff: true } : {}),
+              ...(why && pausedAt ? { endedPaused: true } : {}),
               ...(skipped.size ? { skippedTargets: [...skipped] } : {}),
             }
           : view;
@@ -1147,7 +1225,7 @@ export class Executor implements Stepper {
     };
     const stoppedWhy = (): [Outcome, string] => {
       if (why === 'cancel') {
-        const step = titleOf(steps, this.deps.hub?.live(r.id)?.summary?.running ?? lastRunning);
+        const step = titleOf(steps, runningAtEnd());
         return ['cancelled', `Stopped on request${step ? ` during ${step}` : ''}`];
       }
       // AFS-177: a paused run waited for a person: it ends as stopped, and cannot go on later.
@@ -1382,15 +1460,16 @@ export class Executor implements Stepper {
         // paused (its line once, in order with the step before).
         link.paused(pausedAt?.title ?? null, pause?.kind === 'failure', view);
       };
-      const runOnce = (
+      const runOnce = async (
         runId: string,
         playbookPath: string,
         runInputs: Record<string, unknown>,
         shown: (v: RunView) => RunView,
         /** AFS-177: the approval step a later segment starts inside (after a decision). */
         inside?: string,
-      ) =>
-        runner(
+      ) => {
+        endedIn = undefined;
+        const view = await runner(
           {
             id: runId,
             startedAt: new Date().toISOString(),
@@ -1457,16 +1536,33 @@ export class Executor implements Stepper {
               if (owner) await chown(folder(runId), owner.uid, owner.gid);
               // The key's agent script says why it stopped before Ansible: that is the run's error.
               const said = (text: string) => {
-                const failure = AGENT_FAILURES.find((f) => text.includes(f));
+                const failure =
+                  AGENT_FAILURES.find((f) => text.includes(f)) ??
+                  // AFS-466: so does the check of the limit.
+                  (text.startsWith(GUARD_REFUSED) ? hide(text, hidden).trim() : undefined);
                 if (failure) agentFailure = failure;
                 // AFS-205: a pause's line in plain words (an older designer's in its own).
                 line(stepRec ? plainStepLine(text) : text);
               };
               // AFS-240: a run again of some hosts is limited by a file in the run's folder.
               // AFS-444: a run with approvals carries its host sets in plays on localhost.
+              const carries = r.mode !== 'check' && (code.segments?.length ?? 0) > 0;
               const limit = await runLimit(r.limit, job.limitHosts, folder(runId), {
-                controller: r.mode !== 'check' && (code.segments?.length ?? 0) > 0,
+                controller: carries,
               });
+              // AFS-466: localhost the server put there must be the controller, never a device of
+              // that name: the run asks its inventory before Ansible starts. A wrapped playbook's
+              // limit file has it from the launch, for its plays on the controller.
+              const wraps =
+                !!playbookSteps(doc).length &&
+                !!job.limitHosts?.some((h) => ['localhost', '127.0.0.1', '::1'].includes(h));
+              const guarded = wraps || (carries && addsController(r.limit, job.limitHosts));
+              if (guarded)
+                await writeGuard(folder(runId), {
+                  ...(inventoryArg ? { inventory: inventoryArg } : {}),
+                  ...(!job.limitHosts?.length && r.limit ? { limit: r.limit } : {}),
+                  ...guardHosts(doc, r.targets, inputs),
+                });
               const inventoryFile = ownInventory ? join(folder(runId), INVENTORY_FILE) : undefined;
               if (inventoryFile) {
                 await writeFile(inventoryFile, job.inventoryText as string, { mode: 0o600 });
@@ -1477,20 +1573,50 @@ export class Executor implements Stepper {
                 await writeFile(typedFile, typedHostsText(typedHosts), { mode: 0o600 });
                 if (owner) await chown(typedFile, owner.uid, owner.gid);
               }
-              const started = startProcess(
-                { ...spec, args: withLimit(rewriteMounts(spec.args, this.toHost), limit) },
+              // AFS-464: the end of the `docker run` client is not the end of the container.
+              const started = (this.options.follow ?? followContainer)(
+                {
+                  ...spec,
+                  args: withLimit(
+                    rewriteMounts(guarded ? withGuard(spec.args) : spec.args, this.toHost),
+                    limit,
+                  ),
+                },
                 { ...processEnv, ...creds.processEnv, ...serverEnv },
                 said,
+                {
+                  label: `afs.job=${runId}`,
+                  engine: (away) => {
+                    if (away)
+                      say.warn(
+                        { why: away.why },
+                        'The container engine does not answer: the run is held, its end is not known',
+                      );
+                    else say.info('The container engine answers again');
+                    link.engine?.(away ? { since: away.since } : null);
+                  },
+                },
               );
+              this.followed.add(started);
+              const exit = started.exit.finally(() => {
+                this.followed.delete(started);
+                left ||= started.left;
+              });
               // It may hold variables of the hosts: not kept in the run's folder after the run.
-              if (!inventoryFile) return started;
               return {
-                ...started,
-                exit: started.exit.finally(() => rm(inventoryFile, { force: true })),
-              };
+                terminate: () => started.terminate(),
+                exit: inventoryFile ? exit.finally(() => rm(inventoryFile, { force: true })) : exit,
+              } satisfies Execution;
             },
           },
         );
+        const events = await readFile(join(folder(runId), 'events.jsonl'), 'utf8').catch(() => '');
+        const at = unfinishedAt(events, code.routes);
+        // AFS-177: a run stopped at a step boundary has its own words for where.
+        cutOff = !!at && !view.step?.stopped;
+        endedIn = view.stoppedAt ?? at?.step;
+        return view;
+      };
       /** How a run that has ended is recorded, from the view of how it went. */
       const ended = async (seen: RunView, whole = false, decided?: string) => {
         let view = seen;
@@ -1615,9 +1741,22 @@ export class Executor implements Stepper {
           return await finish('succeeded', undefined, view);
         if (view.state === 'done' && view.error) return await finish('failed', view.error, view);
         // AFS-147: "1 of 4 hosts failed at Pre-checks", then the exit code in words (AFS-170).
+        // AFS-462: Ansible that did not get to its end says so, and where it was.
+        const during = titleOf(steps, endedIn);
+        const partWay = cutOff
+          ? `. It ended${during ? ` during ${during}` : ''}, before its last word: devices may be part-way through a step`
+          : '';
         if (view.state === 'done')
-          return await finish('failed', failedWhy(view, steps, view.rc, errorLines.at(-1)), view);
-        return await finish('failed', view.error ?? 'The run could not be started', view);
+          return await finish(
+            'failed',
+            `${failedWhy(view, steps, view.rc, errorLines.at(-1))}${partWay}`,
+            view,
+          );
+        return await finish(
+          'failed',
+          `${view.error ?? 'The run could not be started'}${partWay}`,
+          view,
+        );
       };
 
       // AFS-111: a check (skeleton) run changes nothing, so it asks nobody: the whole playbook
@@ -1771,7 +1910,8 @@ export class Executor implements Stepper {
         }
         // AFS-444: its hosts did not get past the approval: they read as stopped there, not as
         // hosts that went well.
-        if (current.gate)
+        // AFS-462: unless Ansible was killed in a step before it, or left no word of what it did.
+        if (current.gate && !cutOff && !agentFailure && view.error !== NO_EVENTS)
           return await finish(
             'failed',
             view.error ?? `The segment ${current.name} ended before its hosts reached the approval`,
@@ -1804,8 +1944,32 @@ export class Executor implements Stepper {
   }
 }
 
+/**
+ * AFS-462: for a run that ended without Ansible's own last word (`stats`): the step whose play was
+ * going. Undefined when Ansible got to its end, or wrote nothing.
+ */
+function unfinishedAt(
+  events: string,
+  routes: Parameters<typeof createSummarizer>[0],
+): { step?: string } | undefined {
+  const lines = events.split('\n').filter((l) => l.trim());
+  if (!lines.length) return undefined;
+  const last = (l: string) => {
+    try {
+      return (JSON.parse(l) as { event?: string }).event === 'stats';
+    } catch {
+      return false;
+    }
+  };
+  if (lines.some(last)) return undefined;
+  const live = createSummarizer(routes);
+  for (const l of lines) live.push(l);
+  const step = live.summary({ partial: true }).running;
+  return step ? { step } : {};
+}
+
 /** A live segment's summary added to what the segments before it did. */
-function mergeSummaries(
+export function mergeSummaries(
   earlier: NonNullable<RunView['summary']>,
   live: NonNullable<RunView['summary']>,
 ): NonNullable<RunView['summary']> {
@@ -1823,8 +1987,31 @@ function mergeSummaries(
     failures: [...earlier.failures, ...live.failures],
     outcome: { ...earlier.outcome, ...live.outcome },
     unreachable: [...new Set([...earlier.unreachable, ...live.unreachable])],
+    // AFS-465: what the steps before did stays known: a lost run keeps this summary, and a change
+    // left out of it would read as no change.
+    ...withEarlier(earlier, live),
     // AFS-182: the input values the segments before recorded, and this one's so far.
     ...(earlier.inputs || live.inputs ? { inputs: mergeInputs(earlier.inputs, live.inputs) } : {}),
+  };
+}
+
+/** The per-step facts of the segments before, beside this one's: a step runs in one segment. */
+function withEarlier(
+  earlier: NonNullable<RunView['summary']>,
+  live: NonNullable<RunView['summary']>,
+): Partial<NonNullable<RunView['summary']>> {
+  const both = <T>(a: Record<string, T> | undefined, b: Record<string, T> | undefined) => ({
+    ...a,
+    ...b,
+  });
+  // Whether anything changed is known only when every segment says.
+  const knows = earlier.hosts.length === 0 || (!!earlier.changed && !!live.changed);
+  return {
+    changed: knows ? both(earlier.changed, live.changed) : undefined,
+    ...(earlier.exits ? { exits: both(earlier.exits, live.exits) } : {}),
+    ...(earlier.skipped ? { skipped: both(earlier.skipped, live.skipped) } : {}),
+    ...(earlier.timings ? { timings: both(earlier.timings, live.timings) } : {}),
+    ...(earlier.problems ? { problems: both(earlier.problems, live.problems) } : {}),
   };
 }
 

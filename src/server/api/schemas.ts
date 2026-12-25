@@ -770,6 +770,11 @@ export const SCHEMAS = {
         description:
           'Out of contact: its worker was last heard at lostAt; lost at limit if nothing comes',
       },
+      engineAway: {
+        ...obj({ since: time }),
+        description:
+          'The container engine its worker runs it with has not answered since then: whether Ansible still runs is not known, and the run is held until the engine says how it ended',
+      },
       lost: {
         ...obj(
           { reason: of('limit', 'given-up', 'revoked'), at: time },

@@ -640,12 +640,23 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
                 properties: {
                   kind: {
                     type: 'string',
-                    enum: ['output', 'view', 'state', 'events', 'paused', 'answer', 'scenario'],
+                    enum: [
+                      'output',
+                      'view',
+                      'state',
+                      'events',
+                      'paused',
+                      'answer',
+                      'scenario',
+                      'engine',
+                    ],
                   },
                   text: { type: 'string' },
                   view: { type: 'object' },
                   dir: text(200, 1),
                   at: text(40),
+                  // AFS-464: since when the worker's container engine has not answered.
+                  since: { type: ['string', 'null'], maxLength: 40 },
                   // AFS-333: a pause (its step's title; null: going on), a command's answer.
                   title: { type: ['string', 'null'], maxLength: 300 },
                   after: { type: 'boolean' },

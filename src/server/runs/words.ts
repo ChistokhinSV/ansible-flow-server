@@ -90,6 +90,8 @@ export const EXIT_CODES: Readonly<Record<number, string>> = {
   4: 'Ansible could not read the playbook or the inventory, or found no host to run on',
   5: 'Ansible was given options it does not accept',
   99: 'The run was interrupted',
+  137: 'Ansible was killed',
+  143: 'Ansible was told to end',
   250: 'Ansible stopped on an unexpected error',
 };
 

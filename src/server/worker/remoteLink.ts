@@ -113,6 +113,15 @@ export class RemoteLink implements JobLink {
     this.deps.outbox.paused(title, after, view);
   }
 
+  engine(away: { since: string } | null): void {
+    this.deps.outbox.engine(away?.since ?? null);
+  }
+
+  async leave(): Promise<void> {
+    await this.sendEvents(true);
+    this.deps.outbox.leave();
+  }
+
   async keepControl(): Promise<void> {}
 
   async workdir(): Promise<Workdir | undefined> {

@@ -58,6 +58,7 @@ import {
   type WorkerSnap,
   waitReason,
 } from './targets';
+import { tieKey } from './tieKey';
 import { stoppedBy } from './words';
 
 export type { LastRun };
@@ -207,6 +208,11 @@ export interface Run {
    * step it was in (on one run's page).
    */
   contact?: { lostAt: string; limit: string; worker: string; step?: string };
+  /**
+   * AFS-464: since when the container engine under the run has not answered: Ansible may still be
+   * running, and nobody knows; the run is held until the engine says.
+   */
+  engineAway?: { since: string };
   /** AFS-332: a run lost with its worker: why, when, who gave up on it, its last contact. */
   lost?: {
     reason: LostReason;
@@ -993,6 +999,8 @@ export class RunQueue {
         limit: new Date(this.limitOf(row)).toISOString(),
         worker: row.worker_name ?? row.worker_id ?? '',
       };
+    // AFS-464: a run that ended or was lost says so instead.
+    if (row.state === 'running' && record.engineAway) out.engineAway = record.engineAway;
     if (row.state === 'lost' && record.lost) {
       const { report: _report, byName, by, ...lost } = record.lost;
       out.lost = { ...lost, ...(by ? { by: byName ?? by } : {}) };
@@ -1012,6 +1020,8 @@ export class RunQueue {
     by: { id: string; login: string },
     configName?: string,
     now = new Date(),
+    /** AFS-467: the request's Idempotency-Key row, tied to the run as it is made. */
+    key?: string,
   ): Promise<Run> {
     return this.locked(async (trx) => {
       const last = await trx
@@ -1084,6 +1094,7 @@ export class RunQueue {
         ...freshRun(targets, at),
       };
       await trx.insertInto('run').values(row).execute();
+      if (key) await tieKey(trx, key, id);
       return this.of(row);
     });
   }
@@ -1711,6 +1722,14 @@ export class RunQueue {
     });
   }
 
+  /** AFS-464: the container engine under a going run does not answer (null: it does again). */
+  async keepEngineAway(id: string, away: { since: string } | null): Promise<void> {
+    await this.keepContact(id, ({ engineAway: _, ...rest }) => ({
+      ...rest,
+      ...(away ? { engineAway: { since: away.since } } : {}),
+    }));
+  }
+
   /**
    * AFS-332 (ADR-0041 §3): Give up on it. An out-of-contact run is lost now, so it can be run again
    * elsewhere before its contact limit. `report`: how far it got, as the server knows it now.
@@ -2122,6 +2141,8 @@ export class RunQueue {
     by: { id: string; login: string },
     plan?: RelaunchPlan,
     now = new Date(),
+    /** AFS-467: as in `enqueue`. */
+    key?: string,
   ): Promise<Run | undefined> {
     return this.locked(async (trx) => {
       const old = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
@@ -2220,6 +2241,7 @@ export class RunQueue {
         ...freshRun(withoutWorker(targets, plan?.relaunchOf?.avoidWorker?.id), at),
       };
       await trx.insertInto('run').values(row).execute();
+      if (key) await tieKey(trx, key, fresh);
       return this.of(row);
     });
   }
@@ -2891,6 +2913,9 @@ export function failedView(view: unknown, state: string, error: string | null): 
   // AFS-332: a lost run's last view (as its worker last said it) no longer reads as going.
   if (state === 'lost' && v?.state === 'running')
     return { ...v, state: 'error', error: error ?? 'The run was lost' };
+  // AFS-462: nor does one whose worker restarted: it ended with no view of its own.
+  if (state === 'failed' && v?.state === 'running')
+    return { ...v, state: 'error', errorCode: 'cancelled', error: error ?? 'The run failed' };
   if (state !== 'failed' || !v || v.state !== 'done' || v.rc !== 0 || v.error) return view;
   const { rc: _rc, ...rest } = v;
   return { ...rest, state: 'error', error: error ?? 'The run failed' };

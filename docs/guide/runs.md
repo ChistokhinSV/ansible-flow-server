@@ -338,6 +338,11 @@ Each host of a run that ended gets one line:
 | `fw-02: not reached`                                                       | The run never got to it (a host named for the run, which ended first)                                                                                                                                  |
 | `sw-edge-06: stopped before Validate`                                      | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
 
+- **A run cut off in the middle** (Ansible was killed, the engine or the server stopped, the time
+  was up, someone stopped the run inside a step) did not go well for the hosts that had reached no
+  end: they read `stopped before` the step they were in, their effect is **unknown** when that
+  step may change them, and a recovery verified earlier reads **not verified**. The run's reason
+  names the step. A host that had reached its end keeps its own line.
 - **Change reported** and **no change reported** are what the flow's steps told Ansible, not an
   effect checked on the device. Ansible's PLAY RECAP counts more: its `changed=` also counts the
   flow's own bookkeeping tasks (routing hosts between steps, recording where each ended), so a host
@@ -410,7 +415,11 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   file, so those plays still run; `localhost` is never counted as one of the hosts.
   So does a real run of a flow with approvals, which passes the hosts on from one part of the run
   to the next on `localhost`; a limit typed in the form gets `localhost` added too, unless it has
-  `&` or `!` parts. If a run still ends before its hosts reach the approval, they read **stopped
+  `&` or `!` parts. Before Ansible starts, the run asks its inventory whether that `localhost` is
+  only the controller. When the inventory has a host named `localhost`, `127.0.0.1` or `::1`, or a
+  group named `localhost`, that a step would then reach outside the limit, the run is **not
+  started** and says which host: add it to the limit, or take it out of the group the run takes
+  (the controller's own entry needs `ansible_connection: local`). If a run still ends before its hosts reach the approval, they read **stopped
   at** that approval, never as gone well, runs from before 2.0.0-rc.2 included.
 - **Debug this failure…** (`rw`, or operators when allowed): runs those problem hosts under the
   [debugger](debugging.md), pausing before the step where they failed. Defaults to **Check** mode,
@@ -457,6 +466,24 @@ got…** opens a table of each host's last known place (with a late report, wher
   has an item, and the audit log records `run.changed-twice`. Check those devices.
 - The MCP tool `run_status` says when a run is out of contact or lost, with its worker, why, and
   the hosts that were part-way.
+
+### When the container engine stops answering
+
+A run's Ansible works in a container, which goes on when the server's connection to Docker or Podman
+breaks. The run then follows the container again: its output goes on where it broke off, and the
+exit code is the container's own.
+
+While the engine does not answer at all (its service restarts, its socket is gone), the run stays
+`running` and keeps its place, so no other run of the project takes its devices. A line under its
+title and in its output says since when, that Ansible may still be changing hosts, and that the end
+is not known. The API gives `engineAway.since`, and the MCP tool `run_status` says `engine-away`.
+**Stop** and the run timeout are carried out as soon as the engine answers: the run ends only when
+its container is gone.
+
+A server that stops meanwhile records no end: the run reads **lost** at the next start, as what it
+did is not known. After any start, the server (and each worker) first removes the containers its last
+start left, and takes no run until the engine confirms that none is left; its log says so. A run
+whose container was removed this way was cut off: check its hosts.
 
 ## Step by step
 

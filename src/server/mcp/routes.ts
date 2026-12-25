@@ -1222,6 +1222,7 @@ function contactWords(run: {
   state?: string;
   ranOn?: { name: string };
   contact?: { lostAt: string; limit: string; worker: string };
+  engineAway?: { since: string };
   lost?: { reason: string; at: string; paused?: { step: string; after?: true } };
   lostReport?: { hosts: { host: string; place: string; step?: string }[] };
   lateReport?: { receivedAt: string; outcome?: string };
@@ -1236,6 +1237,14 @@ function contactWords(run: {
         lastContact: run.contact.lostAt,
         lostAt: run.contact.limit,
         ...(partWay.length ? { partWay } : {}),
+      },
+    };
+  if (run.state === 'running' && run.engineAway)
+    return {
+      contact: {
+        state: 'engine-away',
+        said: `The container engine on ${worker} has not answered since ${run.engineAway.since}: Ansible may still be running and changing hosts. The run is held until the engine says how it ended; do not run it again before that.`,
+        since: run.engineAway.since,
       },
     };
   if (run.state === 'lost' && run.lost)

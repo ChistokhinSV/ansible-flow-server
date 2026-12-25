@@ -31,6 +31,7 @@ import {
 import { getProject } from '../projects/store';
 import { notFinished } from './contact';
 import { lostReportOf } from './contactRoutes';
+import { cutOf, type ViewOfEnd } from './cut';
 import {
   named as aHost,
   chosenHosts,
@@ -49,7 +50,7 @@ import {
   reasonsOf,
   type ViewOfHosts,
 } from './hostSets';
-import { countsText, runResults, stoppedAtOf } from './outcomes';
+import { countsText, runResults } from './outcomes';
 import { pointsOnSteps } from './pointSteps';
 import {
   ACTIVE,
@@ -216,12 +217,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     const nodes = flow?.nodes ?? fallback ?? [];
     // AFS-458: a run that ended before its hosts reached an approval stopped there, as its results
     // say (runs of earlier releases included).
-    const stoppedAt = stoppedAtOf(run, view, nodes);
+    // AFS-462: one whose Ansible was killed stopped where it was.
+    const cut = cutOf(run, view as ViewOfEnd | undefined, nodes);
+    const stoppedAt = cut?.stoppedAt;
     const sets = hostSets(
       stoppedAt && view && !view.stoppedAt ? { ...view, stoppedAt } : view,
       nodes,
       // AFS-349: a lost run stopped short as a stopped one did.
-      run.state === 'cancelled' || run.state === 'lost' || stoppedAt !== undefined,
+      !!cut,
       flow?.edges ?? [],
     );
     const results = view?.summary
@@ -733,7 +736,13 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
             }
           : {}),
       };
-      const run = await queue.relaunch(request.params.id, me, plan);
+      const run = await queue.relaunch(
+        request.params.id,
+        me,
+        plan,
+        new Date(),
+        request.idempotency,
+      );
       if (!run) return reply.code(404).send(NONE);
       await keepPlan(deps.db, run.id, runPlan);
       request.log.info(

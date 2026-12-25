@@ -36,6 +36,7 @@ import {
 } from '../runs/contact';
 import { eventsOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
+import { endedShort, type ViewOfEnd } from '../runs/cut';
 import { hide } from '../runs/executor';
 import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from '../runs/hostSets';
 import type { RunHub } from '../runs/hub';
@@ -108,6 +109,8 @@ export type EventItem =
   | { kind: 'paused'; title: string | null; after?: boolean; view?: RunView; at?: string }
   /** AFS-333: the answer to a command (`step`, `points`, `inspect`) about this run. */
   | { kind: 'answer'; id: string; body: unknown; at?: string }
+  /** AFS-464: its container engine has not answered since then; null: it does again. */
+  | { kind: 'engine'; since: string | null; at?: string }
   /** AFS-45: a scenario check's job: one scenario's result, as it ended. */
   | { kind: 'scenario'; result: ScenarioResult; at?: string };
 
@@ -469,7 +472,11 @@ export class WorkerJobs {
         hub?.publish(id, { kind: 'view', view });
         lastView = view;
       } else if (item.kind === 'state') hub?.publish(id, { kind: 'state' });
-      else if (item.kind === 'paused') {
+      else if (item.kind === 'engine') {
+        const since = item.since && Date.parse(item.since);
+        await queue.keepEngineAway(id, since ? { since: new Date(since).toISOString() } : null);
+        hub?.publish(id, { kind: 'state' });
+      } else if (item.kind === 'paused') {
         // AFS-333: as the built-in worker's link does: the record says the pause both ways, and
         // what the run did so far is kept while it waits.
         await queue.setPaused(id, token, item.title, !!item.after).catch(() => undefined);
@@ -744,7 +751,11 @@ export class WorkerJobs {
     // AFS-349: a report of a run the worker stopped (told to, as the run was lost) or that ended
     // early: its hosts in the last step are part-way, not finished.
     const summary = view?.summary as (SummaryOfPlaces & { stoppedEarly?: boolean }) | undefined;
-    const cut = body.outcome === 'cancelled' || !!summary?.stoppedEarly;
+    // AFS-462: so are those of a run whose Ansible was killed.
+    const cut =
+      body.outcome === 'cancelled' ||
+      !!summary?.stoppedEarly ||
+      (body.outcome === 'failed' && endedShort(view as ViewOfEnd | undefined));
     const places = view ? hostPlaces(summary, titles, [], cut) : undefined;
     // AFS-362 (R1E3-1): hosts that reached no end of the flow are where its host list says.
     const doc =
