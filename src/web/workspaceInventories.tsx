@@ -57,6 +57,8 @@ export const workspaceInventoryApi = {
       environment?: string | null;
       credentials?: string[];
       everyMinutes?: number;
+      /** The inventory's, as this page read it: refused when it was changed since. */
+      updatedAt?: string;
     },
   ) => apiCall<WorkspaceInventory>('PATCH', `/inventories/${enc(id)}`, body),
   /** AFS-426: a dynamic inventory read now. */
@@ -682,12 +684,13 @@ function Reading({
   const change = async (body: Parameters<typeof workspaceInventoryApi.rename>[1]) => {
     setProblem(undefined);
     try {
-      await workspaceInventoryApi.rename(inventory.id, body);
+      // AFS-487: made on what this page shows; refused when someone changed it since.
+      await workspaceInventoryApi.rename(inventory.id, { ...body, updatedAt: inventory.updatedAt });
       setSaid('Saved: it is read again with this soon.');
-      onChanged();
     } catch (e) {
       setProblem(messageOf(e));
     }
+    onChanged();
   };
   return (
     <section className="panel" aria-label="Reading">

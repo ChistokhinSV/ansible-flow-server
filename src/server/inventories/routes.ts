@@ -130,7 +130,11 @@ export function registerWorkspaceInventories(
     }),
   );
 
-  app.patch<P & { Body: { name?: string; description?: string | null } & DynamicSettings }>(
+  app.patch<
+    P & {
+      Body: { name?: string; description?: string | null; updatedAt?: string } & DynamicSettings;
+    }
+  >(
     '/api/v1/inventories/:id',
     {
       schema: {
@@ -144,6 +148,7 @@ export function registerWorkspaceInventories(
             environment: { type: ['string', 'null'], maxLength: 64 },
             credentials: { type: 'array', maxItems: 20, items: text(64, 1) },
             everyMinutes: { type: 'integer', minimum: 0, maximum: 10080 },
+            updatedAt: text(40, 1),
           },
         },
       },

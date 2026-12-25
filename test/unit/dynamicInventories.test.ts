@@ -287,6 +287,25 @@ describe('dynamic workspace inventories', () => {
     expect(after.json.items.some((i: { kind: string }) => i.kind === 'inventory')).toBe(false);
   });
 
+  it('refuses settings chosen on a page that someone changed since', async () => {
+    const seen = (await call('GET', `/inventories/${inventory}`)).json.inventory;
+    const mine = await call('PATCH', `/inventories/${inventory}`, {
+      everyMinutes: 120,
+      updatedAt: seen.updatedAt,
+    });
+    expect(mine.status).toBe(200);
+    const late = await call('PATCH', `/inventories/${inventory}`, {
+      credentials: [],
+      updatedAt: seen.updatedAt,
+    });
+    expect(late.status).toBe(409);
+    expect((await call('GET', `/inventories/${inventory}`)).json.inventory.dynamic).toMatchObject({
+      credentials: [envCredential],
+      everyMinutes: 120,
+    });
+    await call('PATCH', `/inventories/${inventory}`, { everyMinutes: 60 });
+  });
+
   it('reads what is due on its schedule, and sets the next time', async () => {
     answer = { 'fw-01': '192.0.2.10', 'sw-edge-01': '192.0.2.21', 'sw-edge-02': '192.0.2.22' };
     await db()

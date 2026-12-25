@@ -453,10 +453,21 @@ export class WorkspaceInventories {
 
   async rename(
     id: string,
-    input: { name?: string; description?: string | null } & DynamicSettings,
+    input: {
+      name?: string;
+      description?: string | null;
+      /** AFS-487: the `updatedAt` the change was made against: refused once it is another. */
+      updatedAt?: string;
+    } & DynamicSettings,
     by: string,
   ): Promise<WorkspaceInventory> {
     const row = await this.row(id);
+    const stale = () =>
+      new InventoryError(
+        'conflict',
+        'The inventory was changed by someone else since: begin again from it',
+      );
+    if (input.updatedAt !== undefined && input.updatedAt !== row.updated_at) throw stale();
     const name = input.name !== undefined ? checkName(input.name) : row.name;
     const asked =
       input.environment !== undefined ||
@@ -484,7 +495,11 @@ export class WorkspaceInventories {
       if (taken)
         throw new InventoryError('taken', `The workspace has an inventory ${name}`, 'name');
     }
-    await this.db
+    // Later than the last change even within one millisecond: `updatedAt` names one change.
+    const now = new Date(
+      Math.max(Date.now(), new Date(row.updated_at).getTime() + 1),
+    ).toISOString();
+    const done = await this.db
       .updateTable('workspace_inventory')
       .set({
         name,
@@ -493,16 +508,27 @@ export class WorkspaceInventories {
           : {}),
         ...settings,
         updated_by: by,
-        updated_at: new Date().toISOString(),
+        updated_at: now,
       })
       .where('id', '=', id)
-      .execute();
+      .$if(input.updatedAt !== undefined, (q) =>
+        q.where('updated_at', '=', input.updatedAt as string),
+      )
+      .executeTakeFirst();
+    if (Number(done.numUpdatedRows) !== 1) throw stale();
     return this.get(id);
   }
 
   /** What a change would make, nothing written. */
   async plan(id: string, change: InventoryChange): Promise<InventoryPlanned & { next: string }> {
-    const row = await this.row(id);
+    return this.planOn(await this.row(id), change);
+  }
+
+  /** The change on this row, read once: a save writes over the version it was planned on. */
+  private async planOn(
+    row: WorkspaceInventoryTable,
+    change: InventoryChange,
+  ): Promise<InventoryPlanned & { next: string }> {
     if (change.base !== row.version)
       throw new InventoryError(
         'conflict',
@@ -570,8 +596,10 @@ export class WorkspaceInventories {
     change: InventoryChange,
     by: string,
   ): Promise<{ inventory: WorkspaceInventory; lines: string[]; unchanged?: boolean }> {
-    const planned = await this.plan(id, change);
+    // AFS-487: one read of the row for the plan and for what the write guards on. Read again
+    // after the plan, a save in between would be written over by text that does not have it.
     const row = await this.row(id);
+    const planned = await this.planOn(row, change);
     if (planned.next === row.text)
       return { inventory: await this.view(row), lines: planned.lines, unchanged: true };
     const note = change.note?.trim() || planned.lines.join(' ') || 'Edited.';

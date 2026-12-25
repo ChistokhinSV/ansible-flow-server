@@ -1548,7 +1548,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     I,
   )(
-    "Rename an inventory or change its description; of a dynamic one (AFS-426) also `environment` (null: the server's default image), `credentials` (env and NetBox ones) and `everyMinutes` (5 to 10080, 0: only when asked), and it is read again soon",
+    "Rename an inventory or change its description; of a dynamic one (AFS-426) also `environment` (null: the server's default image), `credentials` (env and NetBox ones) and `everyMinutes` (5 to 10080, 0: only when asked), and it is read again soon. With `updatedAt` (the inventory's, as it was read): 409 when it was changed since",
     one('WorkspaceInventory'),
   ),
   'POST /api/v1/inventories/:id/read': S(

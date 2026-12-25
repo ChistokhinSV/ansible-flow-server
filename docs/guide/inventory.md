@@ -177,7 +177,9 @@ An inventory's page has three tabs:
   text (masked), **Restore** saves it again as the newest version.
 
 If someone saved the inventory since you began, your save is refused: **Begin from the newest
-version** keeps your changes and applies them again.
+version** keeps your changes and applies them again. Of several people saving at the same moment,
+one save is taken and the others are told so; the same goes for the settings of a dynamic
+inventory.
 
 To use one, open an operation's **Settings** and pick it under **Hosts from** (shown when the
 workspace has inventories); the **Inventory** file field is then not used. A launch takes the

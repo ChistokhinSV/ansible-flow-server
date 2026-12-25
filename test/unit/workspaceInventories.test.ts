@@ -14,7 +14,7 @@ import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { restoreMasked } from '../../src/server/inventories/store';
+import { restoreMasked, WorkspaceInventories } from '../../src/server/inventories/store';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
@@ -201,6 +201,48 @@ describe('workspace inventories', () => {
     expect(versions.json.map((v: Loose) => v.version)).toEqual([3, 2, 1]);
     const one = await call('GET', `/inventories/${inventory}/versions/1`);
     expect(one.json.text).not.toContain(HIDDEN);
+  });
+
+  it('takes one of several saves made at once against one version, whatever kind each is', async () => {
+    const made = await call('POST', `/workspaces/net/inventories`, { name: 'Busy', text: TEXT });
+    const id = made.json.id as string;
+    const store = new WorkspaceInventories(db());
+    const text = async () =>
+      (
+        await db()
+          .selectFrom('workspace_inventory')
+          .select('text')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).text;
+    for (let round = 0; round < 8; round++) {
+      const { version: base } = await store.get(id);
+      const was = await text();
+      const host = (n: number) => `new-${round}-${n}`;
+      const add = (n: number) => ({ op: 'add_host' as const, host: host(n), group: 'fw' });
+      const saves = [
+        store.save(id, { base, ops: [add(0)] }, 'dana'),
+        store.save(
+          id,
+          { base, text: was.replace('fw-01: {}', `fw-01: {}\n        ${host(1)}: {}`) },
+          'omar',
+        ),
+        store.save(id, { base, ops: [add(2)] }, 'dana'),
+        ...(base > 1 ? [store.restore(id, 1, base, 'omar')] : []),
+        store.save(id, { base, ops: [add(4)] }, 'omar'),
+      ];
+      const done = await Promise.allSettled(saves);
+      const said = done.flatMap((r, n) => (r.status === 'fulfilled' ? [n] : []));
+      expect(said, `round ${round}`).toHaveLength(1);
+      for (const r of done)
+        if (r.status === 'rejected') expect(r.reason).toMatchObject({ code: 'conflict' });
+      expect((await store.get(id)).version).toBe(base + 1);
+      // What the one told "saved" made is there.
+      const n = said[0] as number;
+      if (base > 1 && n === 3) expect(await text()).toBe(TEXT);
+      else expect(await text()).toContain(host(base > 1 ? n : n === 3 ? 4 : n));
+    }
+    expect((await call('DELETE', `/inventories/${id}`)).status).toBe(200);
   });
 
   it('runs an operation with its newest version, and the job gets the text it was launched with', async () => {
