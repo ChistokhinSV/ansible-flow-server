@@ -181,7 +181,7 @@ function of(row: Row, now = new Date()): Schedule {
 }
 
 /** When a schedule fires next after `after`, by its own rule; null: never again. */
-function nextTime(
+export function nextTime(
   row: Pick<Row, 'kind' | 'cron' | 'timezone' | 'once_at'>,
   after: Date,
 ): string | null {

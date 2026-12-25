@@ -35,6 +35,7 @@ import { Notifier } from './notify/notifier';
 import { netboxChannel, type ReplyCredential, zabbixChannel } from './notify/replies';
 import { smtpForSending, webhookKey } from './notify/settings';
 import { Metrics } from './ops/metrics';
+import { settleRestored } from './ops/restored';
 import { Git } from './projects/git';
 import { ProjectSync } from './projects/sync';
 import { lostReportOf } from './runs/contactRoutes';
@@ -220,6 +221,8 @@ export async function startServer(
       },
       'Database ready',
     );
+    // AFS-474: before anything takes work from the database: after a restore, the backup's is held.
+    await settleRestored(database.db, log);
     settings = await ServerSettings.start({
       db: database.db,
       env: options.env ?? {},

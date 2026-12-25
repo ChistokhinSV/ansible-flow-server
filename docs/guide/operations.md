@@ -50,6 +50,25 @@ sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-serv
 docker compose run --rm -v ./backup.tar.gz:/b.tar.gz server restore /b.tar.gz
 ```
 
+**A restored server does not go on with the work the backup had under way**, because the server it
+was taken from may have finished it. At the first start after a restore:
+
+- **Runs** that were queued, going or waiting for an approval become `lost`, with the reason. Look
+  at their devices, then run them again yourself.
+- **One-time schedules** whose time has passed are turned off, with the reason. To run one, give it
+  a new time. One whose time is still ahead stays on.
+- **Repeating schedules** go on from their next time, without a catch-up run.
+- **Messages** not sent yet stay in the delivery log as failed; an administrator can send them.
+- **Environment builds** not finished are failed: build them again.
+- A program that sends a run start again with an `Idempotency-Key` the backup holds gets the first
+  answer, for a day from the restore. The server knows nothing of what was started **after** the
+  backup: such a request starts a new run, so check before you let programs send again.
+
+The log and the [audit log](audit.md) say what was held. Only `restore` does this: a copy of the
+data folder or of the database put back by other means looks like an ordinary restart, and the
+server goes on with its queue. A worker that still runs a run of before the restore is told to stop
+when it connects: let such runs end before you restore, when you can.
+
 ## Upgrades and rollback
 
 1. Take a backup and verify your master key copy is stored safely outside the container/folder.
