@@ -26,6 +26,7 @@ import { InsertFromLibrary, LibraryCopies } from './library';
 import { LiveStream } from './liveStream';
 import { OperationsButton } from './makeOperation';
 import { decidedOutcomes, quietEndOrigins } from './outputText';
+import { isRefusal, refusedNow } from './refused';
 import { roleEditAddress } from './roleEdit';
 import { Link, navigate, useSearch } from './router';
 import { tellFrame, useFrameAsked, useFrameForward, useRunFeed } from './runFeed';
@@ -222,7 +223,7 @@ export function FlowPage({
   };
   // AFS-139: the canvas launched a run or one it shows ended: Latest runs is read again.
   const reloadRuns = useRef<() => void>(() => undefined);
-  reloadRuns.current = runs.reload;
+  reloadRuns.current = runs.poll;
   // A run listed there that has not ended (launched anywhere) is looked at until it ends.
   const runsGoing = !!runs.data?.some((r) => ACTIVE.includes(r.state));
   // AFS-147: a queued run is taken in a moment: looked at sooner, so the list does not say
@@ -452,7 +453,7 @@ export function FlowPage({
   usePollWhile(
     checking(scenarios.data?.check?.state) ||
       freshCheckAwaited(scenarios.data, movedAt.current.at, Date.now()),
-    scenarios.reload,
+    scenarios.poll,
   );
   const mayRunScenarios = exists && atLeast(flowLevel(access, file), 'operator');
   // AFS-358 R1E3-5 (here too): "being checked in Ansible now" gives way to the verdict.
@@ -669,7 +670,7 @@ export function FlowPage({
   useEffect(() => {
     if (!waitsWhileEditing) return;
     setClock(Date.now());
-    const timer = setInterval(() => setClock(Date.now()), 15_000);
+    const timer = setInterval(() => refusedNow() ?? setClock(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, [waitsWhileEditing]);
   // AFS-287: a canvas loaded again while a debug run is in place here (after Stop editing, in
@@ -1687,9 +1688,10 @@ export function DraftBar({
           setSummary(s);
           if (!typed.current) setMessage(summaryWords(s).subject);
         })
-        .catch(() => undefined);
-    read();
+        // AFS-461: a draft gone, or no longer this person's to read, is not asked for again.
+        .catch((e) => e instanceof ApiError && isRefusal(e.status) && clearInterval(timer));
     const timer = setInterval(read, SUMMARY_MS);
+    read();
     return () => {
       live = false;
       clearInterval(timer);

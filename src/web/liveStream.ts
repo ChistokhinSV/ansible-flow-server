@@ -9,6 +9,11 @@
 // A stream is opened again here, not by the browser: at an address that may have changed
 // (AFS-484: a run's output from where it was), and also after an answer such as a proxy's 502
 // while the server restarts, which the browser takes as final.
+//
+// AFS-461: not after the server took it away (its last event is `refused`, or it answers 401, 403,
+// 404 or 410): the stream is over then, and the page says so. Each stream is refused by itself; a
+// sign-in that ended concerns all of them, so the others, in every tab, ask whether theirs did.
+import { isRefusal, type Refusal, refusalOf, sayRefused } from './refused';
 
 /** Streams held open by all tabs together: with one opened for a moment, two connections are free. */
 export const HELD = 3;
@@ -47,8 +52,13 @@ export interface LiveOptions {
   yields?(): void;
   /** It was closed after a moment, until the next one. */
   left?(): void;
-  /** The server has nothing there for this person any more: it is not opened again. */
+  /**
+   * The server has nothing there any more (404, 410) and the page has its own words for it: it is
+   * not opened again. Without this, such an answer is a refusal like the others.
+   */
   gone?(status: number): void;
+  /** Taken away from this person: not opened again, and said on the page (refused.ts). */
+  refused?(refusal: Refusal): void;
 }
 
 interface Wanted {
@@ -124,11 +134,50 @@ function giveTurn(id: string): void {
   }
 }
 
+/** When a tab was last told that its sign-in ended: the others look whether theirs did. */
+const SIGNED_OUT = 'afs.signed-out';
+const SAID_MS = 5_000;
+
 const open = new Set<LiveStream>();
 let since = 0;
 /** The tab is going or put to sleep: nothing is opened until it is there again. */
 let asleep = false;
 let ticking: ReturnType<typeof setInterval> | undefined;
+
+/**
+ * Asks whether anyone is signed in here still; if nobody is, every stream of this tab is over.
+ * Asked, not taken from the stream that was refused: it says the same when only this person's
+ * rights changed, and the other pages may go on then.
+ */
+let asking = false;
+async function stillSignedIn(): Promise<void> {
+  if (asking || !open.size) return;
+  asking = true;
+  try {
+    const { status } = await fetch('/api/v2/session', {
+      credentials: 'same-origin',
+      headers: { 'x-afs-session': 'optional' },
+    });
+    if (status === 204 || status === 401)
+      for (const stream of [...open]) stream.refuse(refusalOf(401), false);
+  } catch {
+    // Not reached: each stream learns it when it is opened next.
+  } finally {
+    asking = false;
+  }
+}
+/** Tells this tab's other streams and the other tabs. */
+function signedOut(): void {
+  void stillSignedIn();
+  try {
+    // Several tabs hear it at the same moment: one of them tells the rest.
+    const last = Number(window.localStorage.getItem(SIGNED_OUT));
+    if (Math.abs(Date.now() - last) > SAID_MS)
+      window.localStorage.setItem(SIGNED_OUT, String(Date.now()));
+  } catch {
+    // Blocked: the other tabs hear it from their own streams.
+  }
+}
 
 /** Looks again at which of this tab's streams may stay open. */
 function share(): void {
@@ -170,6 +219,7 @@ const onVisible = () => {
 };
 const onStorage = (event: StorageEvent) => {
   if (event.key === null || event.key.startsWith(PREFIX)) share();
+  if (event.key === SIGNED_OUT && event.newValue) void stillSignedIn();
 };
 /** The tab goes, or is put to sleep: its connections must not stay with it. */
 const onAsleep = () => {
@@ -271,6 +321,15 @@ export class LiveStream {
     part(this);
   }
 
+  /** It is over, as this person may not follow it any more; `tell`: the other streams look too. */
+  refuse(refusal: Refusal, tell = true): void {
+    if (this.over) return;
+    this.close();
+    this.o.refused?.(refusal);
+    sayRefused(refusal);
+    if (tell && refusal.error === 'unauthorized') signedOut();
+  }
+
   /** Closed until the tab is there again. */
   sleep(): void {
     this.stop();
@@ -338,6 +397,21 @@ export class LiveStream {
       this.later(wait);
       if (refused) void this.whyRefused(url);
     });
+    source.addEventListener('refused', (event) => {
+      if (!mine()) return;
+      let said: Partial<Refusal> | null = null;
+      try {
+        said = JSON.parse((event as MessageEvent).data) as Partial<Refusal>;
+      } catch {
+        // Refused without words: ours are said.
+      }
+      const error = said?.error ?? 'forbidden';
+      const message = said?.message?.replace(/([^.!?])$/, '$1.');
+      this.refuse({
+        ...refusalOf(error === 'unauthorized' ? 401 : 403),
+        ...(message ? { message } : {}),
+      });
+    });
     for (const [kind, hear] of Object.entries(this.o.on))
       source.addEventListener(kind, (event) => {
         if (!mine()) return;
@@ -353,9 +427,11 @@ export class LiveStream {
     const asked = new AbortController();
     try {
       const { status } = await fetch(url, { credentials: 'same-origin', signal: asked.signal });
-      if (this.over || ![401, 403, 404, 410].includes(status)) return;
-      this.close();
-      this.o.gone?.(status);
+      if (this.over || !isRefusal(status)) return;
+      if (this.o.gone && (status === 404 || status === 410)) {
+        this.close();
+        this.o.gone(status);
+      } else this.refuse(refusalOf(status));
     } catch {
       // Not reached: it is opened again later.
     } finally {

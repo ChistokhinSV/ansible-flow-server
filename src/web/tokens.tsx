@@ -57,7 +57,7 @@ export function TokensPanel({
 }) {
   const list = useLoad(load, []);
   // AFS-139: Last used follows a token's use elsewhere (the API, an MCP client).
-  useRefresh(list.reload, 30_000);
+  useRefresh(list.poll, 30_000);
   const workspaces = useLoad(api.workspaces, []);
   const fresh = {
     name: '',

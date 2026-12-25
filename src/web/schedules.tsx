@@ -449,7 +449,7 @@ export function SchedulesSection({
   const list = useLoad(() => api.schedules(config), [config]);
   // AFS-139: live while open: read again when the next fire is due (Next moves on, Last says
   // what it did), every few seconds while a fired run goes, and on coming back to the page.
-  useRefresh(list.reload);
+  useRefresh(list.poll);
   const soonest = Math.min(
     ...(list.data ?? []).flatMap((s) =>
       s.enabled && s.upcoming[0] ? [Date.parse(s.upcoming[0])] : [],
@@ -460,14 +460,14 @@ export function SchedulesSection({
     if (!Number.isFinite(soonest)) return;
     // A moment after the fire, for the server to have taken it; at most a day ahead.
     const wait = Math.min(Math.max(soonest - Date.now() + 2000, 1000), 86_400_000);
-    const timer = setTimeout(list.reload, wait);
+    const timer = setTimeout(list.poll, wait);
     return () => clearTimeout(timer);
-  }, [soonest, list.reload]);
+  }, [soonest, list.poll]);
   useEffect(() => {
     if (!runGoing) return;
-    const timer = setInterval(list.reload, 5000);
+    const timer = setInterval(list.poll, 5000);
     return () => clearInterval(timer);
-  }, [runGoing, list.reload]);
+  }, [runGoing, list.poll]);
   const [open, setOpen] = useState<'new' | string>();
   const [error, setError] = useState<string>();
   // AFS-309: after Delete its button is gone: the focus goes to the heading and the change is said.

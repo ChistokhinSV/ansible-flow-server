@@ -370,8 +370,8 @@ export function FlowScenariosPanel({
     !busy &&
       ((!ownReading && checking(other.data?.check?.state)) || pages.some((c) => checking(c.state))),
     () => {
-      if (!ownReading) other.reload();
-      if (skip === 0) history.reload();
+      if (!ownReading) other.poll();
+      if (skip === 0) history.poll();
     },
   );
   const runButton = useRef<HTMLButtonElement>(null);
@@ -511,7 +511,7 @@ export function LaunchScenarios({
     () => api.scenarios(project, flow, { commit }),
     [project, flow, commit, asked, changed],
   );
-  usePollWhile(checking(now.data?.check?.state), now.reload);
+  usePollWhile(checking(now.data?.check?.state), now.poll);
   const [said, setSaid] = useState<CheckSaid>();
   const [busy, setBusy] = useState(false);
   const status = useRef<HTMLSpanElement>(null);
