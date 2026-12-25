@@ -11,6 +11,8 @@ import { createHash } from 'node:crypto';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import type { LaunchForm, PreparedLaunch } from './prepare';
+import { withinLimit } from './reach';
+import type { StepDevices } from './stepDevices';
 
 export const PLAN_VERSION = 1;
 
@@ -24,6 +26,11 @@ export interface RunPlan {
   targets: string[];
   /** A flow that wraps a playbook: the devices it runs on, in order. */
   devices?: string[];
+  /**
+   * AFS-463: the devices steps reach besides those: where a step has a target of its own, what it
+   * delegates to, or why that is known only when it runs. Absent: no step does.
+   */
+  stepDevices?: StepDevices[];
   limit?: string;
   typedHosts?: PreparedLaunch['typedHosts'];
   /**
@@ -65,6 +72,7 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
     else if (field.stored) inputs[name] = 'stored';
   }
   const own = launch.workspaceInventory;
+  const stepDevices = withinLimit(launch.stepDevices, launch.limitedTo);
   return {
     version: PLAN_VERSION,
     operation: launch.operation,
@@ -73,6 +81,7 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
     mode: launch.mode,
     targets: [...launch.targets],
     ...(launch.devices ? { devices: [...launch.devices] } : {}),
+    ...(stepDevices.length ? { stepDevices } : {}),
     ...(launch.limit ? { limit: launch.limit } : {}),
     ...(launch.typedHosts ? { typedHosts: launch.typedHosts } : {}),
     ...(own

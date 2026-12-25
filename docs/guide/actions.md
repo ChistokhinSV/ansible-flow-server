@@ -74,7 +74,13 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   devices a launch picks are worked out on the inventory the run would use, and a launch that
   reaches a device outside the scope, more devices than the count, no device at all, or a name or
   pattern that cannot be checked against the inventory is refused before it starts, naming the
-  devices. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
+  devices. It holds for every step: a step with a target of its own (its own or its subflow's
+  **inventory_target**) and a step or a role task delegated to another host count with the devices
+  picked, and are named in **What would run**. A step whose devices only the run can tell (a
+  template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role the
+  repository does not have, `add_host`) is refused with the reason: name the host in the flow or
+  in an input. The controller (`localhost`) is not a device. What a script or a shell command
+  connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can
   still run outside it on purpose from the API (`engineering: true` on a launch); the audit log
   marks that run. The form offers its runners only the devices and groups inside the scope (a

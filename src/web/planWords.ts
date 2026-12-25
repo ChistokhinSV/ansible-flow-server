@@ -6,6 +6,7 @@
 const WORDS: [string, string][] = [
   ['devices', 'the devices'],
   ['targets', 'the devices'],
+  ['stepDevices', 'the devices'],
   ['limit', 'the devices'],
   ['typedHosts', 'the devices'],
   ['again', 'the devices'],
@@ -16,6 +17,7 @@ const WORDS: [string, string][] = [
   ['inputs', 'the inputs'],
   ['credentials', 'the credentials'],
   ['image', 'the image'],
+  ['workers', 'where it runs'],
   ['approvals', 'the approvals'],
   ['realInCheck', 'the steps that change devices in a check'],
 ];

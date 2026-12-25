@@ -1,0 +1,371 @@
+// AFS-463: a publication's device scope holds for every step: one with a target of its own, one
+// inside a subflow with a target, one that delegates, a role that delegates. The plan names those
+// devices; what cannot be worked out before the run is refused, on every path that starts one.
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import type { InventoryNames } from '../../src/server/actions/store';
+import { buildApp } from '../../src/server/app';
+import { createToken } from '../../src/server/auth/tokens';
+import { createUser } from '../../src/server/auth/users';
+import { type Database, openDatabase } from '../../src/server/db/database';
+import { migrate } from '../../src/server/db/migrations';
+import { stepDevicesOf, withinLimit } from '../../src/server/launch/reach';
+import { createLogger } from '../../src/server/log';
+import { Git } from '../../src/server/projects/git';
+import { ProjectSync } from '../../src/server/projects/sync';
+import { RunQueue } from '../../src/server/runs/queue';
+import { Schedules } from '../../src/server/schedules/schedules';
+import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
+
+const HELLO = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8').replace(
+  '    devices:',
+  '    where:\n      type: string\n    devices:',
+);
+const PING = '    ref: ansible.builtin.ping\n';
+/** The flow with its first step changed: `settings`, `keywords`, or another binding. */
+const flowWith = (step: string) => HELLO.replace(PING, `${PING}${step}`);
+const TARGET = (to: string) => flowWith(`  settings:\n    inventory_target: '${to}'\n`);
+const DELEGATE = (to: string, more = '') =>
+  flowWith(`    keywords:\n      delegate_to: "${to}"\n${more}`);
+const ROLE = HELLO.replace(`    kind: module\n${PING}`, '    kind: role\n    ref: backup\n');
+
+const INVENTORY: InventoryNames = {
+  hosts: ['fw-01', 'fw-02', 'sw-core-01', 'sw-edge-01'],
+  groups: {
+    all: { parents: [], hosts: [] },
+    edge: { parents: [], hosts: ['fw-01', 'fw-02'] },
+    core: { parents: [], hosts: ['sw-core-01', 'sw-edge-01'] },
+  },
+};
+const reached = (
+  text: string,
+  inputs: Record<string, unknown> = {},
+  more: { inventory?: InventoryNames; read?: (path: string) => Promise<string | undefined> } = {},
+) =>
+  stepDevicesOf({
+    doc: parse(text) as FlowDocument,
+    inputs: { devices: ['fw-01'], ...inputs },
+    inventory: async () => more.inventory ?? INVENTORY,
+    ...(more.read ? { read: more.read } : {}),
+  });
+
+describe('the devices the steps reach on their own', () => {
+  it('a flow with none has none; localhost is the controller, not a device', async () => {
+    expect(await reached(HELLO)).toEqual([]);
+    for (const text of [TARGET('localhost'), DELEGATE('localhost'), DELEGATE('127.0.0.1')])
+      expect(withinLimit(await reached(text), undefined)).toEqual([]);
+    expect(await reached(DELEGATE('{{ inventory_hostname }}'))).toEqual([]);
+  });
+
+  it('a target and a delegation, fixed or from an input', async () => {
+    const steps = ['Check the host answers'];
+    const core = ['sw-core-01', 'sw-edge-01'];
+    expect(await reached(TARGET('core'))).toEqual([
+      { steps, by: 'target', to: 'core', hosts: core },
+    ]);
+    expect(await reached(TARGET('{{ where }}'), { where: 'core' })).toEqual([
+      { steps, by: 'target', to: '{{ where }}', hosts: core },
+    ]);
+    expect(await reached(DELEGATE('sw-core-01'))).toEqual([
+      { steps, by: 'delegate', to: 'sw-core-01', hosts: ['sw-core-01'] },
+    ]);
+  });
+
+  it('a step inside a subflow runs on the target of the subflow; a disabled step nowhere', async () => {
+    const doc = parse(HELLO) as FlowDocument;
+    const ping = doc.nodes.find((n) => n.key === 'ping');
+    if (!ping) throw new Error('no ping');
+    const { impl, ...around } = ping;
+    const inner = { ...ping, id: '01M6GPM979RJPCDJ0XFF22GBSW', key: 'inner', title: 'Inside' };
+    const sub = {
+      ...around,
+      type: 'subflow' as const,
+      settings: { inventory_target: 'core' },
+      subflow: { nodes: [inner], edges: [] },
+    };
+    const of = (nodes: FlowDocument['nodes']) =>
+      stepDevicesOf({ doc: { ...doc, nodes }, inputs: {}, inventory: async () => INVENTORY });
+    expect(impl).toBeTruthy();
+    expect(await of([sub])).toMatchObject([
+      { steps: ['Inside'], hosts: ['sw-core-01', 'sw-edge-01'] },
+    ]);
+    expect(await of([{ ...sub, disabled: true }])).toEqual([]);
+  });
+
+  it('what only the run can know is said, never guessed', async () => {
+    const why = async (...args: Parameters<typeof reached>) => (await reached(...args))[0]?.unknown;
+    expect(await why(TARGET('{{ where }}'))).toMatch(/known only when it runs/);
+    expect(await why(TARGET('{{ groups.core[0] }}'))).toMatch(/known only when it runs/);
+    expect(await why(TARGET('{{ where }}'), { where: '{{ x }}' })).toMatch(/only when it runs/);
+    expect(await why(TARGET('all:!edge'))).toMatch(/is a pattern/);
+    expect(await why(TARGET('{{ where }}'), { where: 'lab' })).toMatch(/not in the inventory/);
+    // A delegation names one host: a group's name is an address Ansible would try.
+    expect(await why(DELEGATE('core'))).toMatch(/not a host of the inventory/);
+    // The loop's own variable wins over an input of the same name.
+    expect(
+      await why(DELEGATE('{{ item }}', '      loop: [sw-core-01]\n'), { item: 'fw-01' }),
+    ).toMatch(/known only when it runs/);
+    // A source that finds its hosts at run time: a name it has is known, a group is not.
+    const dynamic = { inventory: { ...INVENTORY, dynamic: true } };
+    expect(await why(TARGET('core'), {}, dynamic)).toMatch(/known only when it runs/);
+    expect(await why(TARGET('fw-02'), {}, dynamic)).toBeUndefined();
+    expect(
+      await why(flowWith('    keywords:\n      vars:\n        ansible_host: 192.0.2.9\n')),
+    ).toMatch(/another device/);
+  });
+
+  it('a role is read for what it delegates to; one that cannot be read is said', async () => {
+    const files: Record<string, string> = {
+      'roles/backup/tasks/main.yml': '- include_tasks: copy.yml\n',
+      'roles/backup/tasks/copy.yml':
+        '- name: Keep a copy\n  copy: {dest: /srv/x, content: y}\n  delegate_to: sw-core-01\n',
+    };
+    const read = async (path: string) => files[path];
+    expect(await reached(ROLE, {}, { read })).toMatchObject([
+      { by: 'delegate', to: 'sw-core-01', hosts: ['sw-core-01'] },
+    ]);
+    expect((await reached(ROLE, {}, { read: async () => undefined }))[0]?.unknown).toMatch(
+      /role backup is not in the repository/,
+    );
+    files['roles/backup/tasks/copy.yml'] = '- &a\n  ping:\n  delegate_to: sw-core-01\n- *a\n';
+    expect(
+      (await reached(ROLE, {}, { read })).some((u) => /YAML alias/.test(u.unknown ?? '')),
+    ).toBe(true);
+  });
+
+  it('a limit narrows where a step runs, never where it delegates', async () => {
+    const uses = [...(await reached(TARGET('core'))), ...(await reached(DELEGATE('sw-core-01')))];
+    expect(withinLimit(uses, ['fw-01', 'sw-edge-01']).map((u) => u.hosts)).toEqual([
+      ['sw-edge-01'],
+      ['sw-core-01'],
+    ]);
+  });
+});
+
+const root = mkdtempSync(join(tmpdir(), 'afs-step-scope-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const PASSWORD = 'correct horse battery staple';
+const bytes = newKey();
+const key: MasterKey = { key: bytes, id: keyId(bytes), source: 'env' };
+const FILE = 'flows/hello/scoped.flow.yaml';
+const INI = '[edge]\nfw-01\nfw-02\n\n[core]\nsw-core-01\nsw-edge-01\n';
+
+let database: Database;
+let app: FastifyInstance;
+let schedules: Schedules;
+let project: string;
+let config: string;
+let token: string;
+const cookies: Record<string, string> = {};
+
+function call(who: string, method: 'GET' | 'POST' | 'PUT', url: string, body?: unknown) {
+  return app.inject({
+    method,
+    url,
+    headers: {
+      ...(who === 'token'
+        ? { authorization: `Bearer ${token}`, 'idempotency-key': randomUUID() }
+        : { cookie: cookies[who] ?? '' }),
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
+    ...(body !== undefined ? { payload: JSON.stringify(body) } : {}),
+  });
+}
+
+const save = async (text: string) => {
+  const saved = await call('dana', 'POST', `/api/v2/projects/${project}/files`, {
+    changes: [
+      { op: 'write', path: FILE, text },
+      { op: 'write', path: 'scope.ini', text: INI },
+    ],
+  });
+  expect(saved.statusCode, saved.body).toBe(201);
+};
+const runs = async () => (await database.db.selectFrom('run').select('id').execute()).length;
+
+beforeAll(async () => {
+  database = openDatabase({ kind: 'sqlite', file: ':memory:' });
+  await migrate(database.db as never);
+  const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
+  const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
+  const sync = new ProjectSync(database.db, git, log);
+  const queue = new RunQueue(database.db, database.kind, key, { maxRuns: 90, perProject: 90 });
+  schedules = new Schedules({ db: database.db, git, sync, queue, log });
+  app = buildApp({
+    log,
+    database,
+    instance: 'test',
+    masterKey: key,
+    runs: queue,
+    projects: { git, sync, allowLocal: true },
+    schedules,
+  });
+  for (const [login, admin] of [
+    ['dana', true],
+    ['omar', false],
+  ] as const) {
+    const user = await createUser(database.db, {
+      login,
+      name: `${login} Whitfield`,
+      password: PASSWORD,
+      admin,
+    });
+    if (admin) token = (await createToken(database.db, user.id, { name: 'ci' })).token;
+    const reply = await app.inject({
+      method: 'POST',
+      url: '/api/v2/session',
+      payload: { login, password: PASSWORD },
+    });
+    cookies[login] =
+      /afs_session=[^;]*/.exec([reply.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
+  }
+  await call('dana', 'POST', '/api/v2/workspaces', { key: 'net', name: 'Network' });
+  project = (
+    await call('dana', 'POST', '/api/v2/workspaces/net/projects', {
+      key: 'edge',
+      name: 'Edge',
+      sample: 'hello',
+    })
+  ).json().id;
+  await save(HELLO);
+  config = (
+    await call('dana', 'POST', `/api/v2/projects/${project}/operations`, {
+      name: 'Scoped',
+      flowFile: FILE,
+      mode: 'check',
+      inventory: 'scope.ini',
+      inputs: { devices: ['fw-01'] },
+    })
+  ).json().id;
+  const published = await call('dana', 'PUT', `/api/v2/operations/${config}/publication`, {
+    title: 'Reload a firewall',
+    summary: 'Reloads one edge firewall.',
+    asked: [
+      { name: 'devices', label: 'Firewall' },
+      { name: 'where', label: 'Backup host' },
+    ],
+    mode: 'check',
+    scope: { allow: ['edge'], max: 2 },
+  });
+  expect(published.statusCode, published.body).toBe(200);
+  await call('dana', 'POST', `/api/v2/operations/${config}/publication/grants`, { user: 'omar' });
+});
+afterAll(async () => {
+  await app.close();
+  await database.close();
+});
+
+const op = () => `/api/v2/operations/${config}`;
+const published = () => `/api/v2/operations/published/${config}`;
+
+describe('a scope holds for every step (R1T2-4)', () => {
+  let before: number;
+  beforeEach(async () => {
+    before = await runs();
+  });
+
+  it('a target typed in a text field, in the form, as a launch, by a token', async () => {
+    await save(TARGET('{{ where }}'));
+    const outside = { inputs: { devices: 'fw-01', where: 'core' } };
+    for (const [who, url] of [
+      ['omar', `${published()}/run`],
+      ['omar', `${published()}/check`],
+      ['dana', `${op()}/launch`],
+      ['dana', `${op()}/check`],
+      ['token', `${op()}/launch`],
+      ['token', `${published()}/run`],
+    ] as const) {
+      const reply = await call(who, 'POST', url, outside);
+      expect(reply.statusCode, `${who} ${url} ${reply.body}`).toBe(409);
+      expect(reply.json()).toMatchObject({
+        error: 'outside_scope',
+        hosts: ['sw-core-01', 'sw-edge-01'],
+      });
+    }
+    expect(await runs()).toBe(before);
+    // Inside the scope it runs, and the plan names the step's devices.
+    const inside = { inputs: { devices: 'fw-01', where: 'fw-02' } };
+    const check = await call('omar', 'POST', `${published()}/check`, inside);
+    expect(check.json().plan.stepDevices).toEqual([
+      { steps: ['Check the host answers'], by: 'target', to: '{{ where }}', hosts: ['fw-02'] },
+    ]);
+    const run = await call('omar', 'POST', `${published()}/run`, inside);
+    expect(run.statusCode, run.body).toBe(201);
+  });
+
+  it('a fixed target and a delegation, also past a limit; the devices count to the maximum', async () => {
+    await save(TARGET('core'));
+    const pick = { inputs: { devices: 'fw-01' } };
+    expect((await call('dana', 'POST', `${op()}/launch`, pick)).statusCode).toBe(409);
+    // The limit keeps the step's own target empty: nothing outside the scope runs.
+    expect(
+      (await call('dana', 'POST', `${op()}/launch`, { ...pick, limit: 'fw-01' })).statusCode,
+    ).toBe(201);
+    await save(DELEGATE('sw-core-01'));
+    for (const limit of [{}, { limit: 'fw-01' }]) {
+      const reply = await call('dana', 'POST', `${op()}/launch`, { ...pick, ...limit });
+      expect(reply.json(), reply.body).toMatchObject({ hosts: ['sw-core-01'] });
+    }
+    await database.db
+      .updateTable('launch_config')
+      .set({ form_scope: JSON.stringify({ allow: ['edge'], max: 1 }) })
+      .where('id', '=', config)
+      .execute();
+    await save(DELEGATE('fw-02'));
+    expect((await call('omar', 'POST', `${published()}/run`, pick)).json().message).toMatch(
+      /reaches 2 devices; this operation runs on at most 1/,
+    );
+    await database.db
+      .updateTable('launch_config')
+      .set({ form_scope: JSON.stringify({ allow: ['edge'], max: 2 }) })
+      .where('id', '=', config)
+      .execute();
+  });
+
+  it('what cannot be worked out is refused, in plain words; engineering goes past it', async () => {
+    await save(DELEGATE("{{ groups['core'] | first }}"));
+    const pick = { inputs: { devices: 'fw-01' } };
+    const reply = await call('omar', 'POST', `${published()}/run`, pick);
+    expect(reply.statusCode, reply.body).toBe(409);
+    expect(reply.json().message).toMatch(
+      /cannot be checked against the scope: Check the host answers: delegates to .*known only when it runs/,
+    );
+    const own = await call('dana', 'POST', `${op()}/launch`, { ...pick, engineering: true });
+    expect(own.statusCode, own.body).toBe(201);
+  });
+
+  it('a schedule and Run again are held to it, once the flow has such a step', async () => {
+    await save(HELLO);
+    const pick = { inputs: { devices: 'fw-01' } };
+    const run = (await call('dana', 'POST', `${op()}/launch`, pick)).json().id;
+    await call('dana', 'POST', `/api/v2/runs/${run}/cancel`, {});
+    const schedule = await call('dana', 'POST', `${op()}/schedules`, {
+      name: 'Nightly',
+      kind: 'cron',
+      cron: '0 3 * * *',
+      ...pick,
+    });
+    expect(schedule.statusCode, schedule.body).toBe(201);
+    await save(TARGET('core'));
+    before = await runs();
+    const again = await call('dana', 'POST', `/api/v2/runs/${run}/relaunch`, { commit: 'newest' });
+    expect(again.json(), again.body).toMatchObject({ error: 'outside_scope' });
+    await database.db
+      .updateTable('schedule')
+      .set({ next_at: new Date(Date.now() - 1000).toISOString() })
+      .where('id', '=', schedule.json().id)
+      .execute();
+    await schedules.tick();
+    expect((await call('dana', 'GET', `${op()}/schedules`)).json()[0].last).toMatchObject({
+      result: 'refused',
+      detail: expect.stringMatching(/outside this operation's scope/),
+    });
+    expect(await runs()).toBe(before);
+  });
+});

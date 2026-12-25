@@ -2028,6 +2028,49 @@ describe('a launch runs the plan it was shown', () => {
     fireEvent.click(screen.getByRole('button', { name: /^(Launch|Check)/ }));
   };
 
+  it('AFS-463: names the devices its steps reach on their own, in the question and in What would run', async () => {
+    const confirm = vi.fn((_question: string) => false);
+    vi.stubGlobal('confirm', confirm);
+    const stepDevices = [
+      { steps: ['Keep a copy'], by: 'delegate', to: 'sw-core-01', hosts: ['sw-core-01'] },
+    ];
+    const real = { ...form, mode: 'real' };
+    routes = {
+      ...common(dana),
+      'GET /operations/c1/form?': () => ({ body: real }),
+      'POST /operations/c1/check': () => ({
+        body: {
+          launch: {
+            flow: form.flow,
+            commit: form.commit,
+            mode: 'real',
+            targets: ['fw-01'],
+            inputs: {},
+            credentials: [],
+          },
+          form: real,
+          plan: { ...PLAN, commit: form.commit, mode: 'real', stepDevices },
+          expect: EXPECT,
+        },
+      }),
+    };
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/api_password/), {
+      target: { value: 's3cret-value' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'What would run' }));
+    const row = await waitFor(() => {
+      const found = document.querySelector('[data-step-devices]');
+      if (!found) throw new Error('not yet');
+      return found;
+    });
+    expect(row.textContent).toBe('Keep a copy: delegates to sw-core-01');
+    fireEvent.click(screen.getByRole('button', { name: /^Run on/ }));
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(confirm.mock.calls[0]?.[0]).toMatch(/Also: Keep a copy: delegates to sw-core-01\./);
+  });
+
   it('sends the fingerprint of the plan its check answered', async () => {
     await launchWith(() => ({ status: 201, body: { id: 'r9', number: 9, state: 'queued' } }));
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));

@@ -14,6 +14,7 @@ import {
 } from '@ansible-flow/core/run/launch';
 import type { FailureFilters, PointSpec } from '@ansible-flow/core/run/step';
 import type { Kysely } from 'kysely';
+import { hostsOf, type InventoryNames } from '../actions/store';
 import type { ActionField } from '../actions/types';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
@@ -32,6 +33,8 @@ import type { RunQueue } from '../runs/queue';
 import type { ScenarioChecks } from '../scenarios/checks';
 import { type ConfigTarget, flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
+import { stepDevicesOf } from './reach';
+import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
 import {
   type DroppedDevice,
@@ -135,6 +138,10 @@ export interface PreparedLaunch {
    */
   devices?: string[];
   limitHosts?: string[];
+  /** AFS-463: the devices some steps reach besides those the run starts on, before any limit. */
+  stepDevices?: StepDevices[];
+  /** AFS-463: the hosts the limit names, when it is names and groups: it narrows `stepDevices`. */
+  limitedTo?: string[];
 }
 
 /** AFS-177: what a launch asks for: `{every: true}` pauses before each step, `points` at those. */
@@ -523,21 +530,26 @@ export async function prepareLaunch(
 
   // AFS-422: a wrapped playbook names its own hosts: the run is held to the picked devices.
   const targets = targetsOf(flow.doc, read.inputs);
+  const readText = async (path: string) =>
+    (await deps.git.read(project.id, commit, path).catch(() => undefined))?.toString('utf8');
+  let inventoryNames: Promise<InventoryNames | undefined> | undefined;
+  const namesOf = () => {
+    inventoryNames ??= (
+      kept
+        ? buildVarIndex(memoryFs({ [INVENTORY_FILE]: kept.text }), { inventory: INVENTORY_FILE })
+        : varsFor(deps).index(project.id, commit, { inventory: inventory ?? '' })
+    ).catch(() => undefined);
+    return inventoryNames;
+  };
   let wrapped: { devices: string[]; limitHosts: string[] } | undefined;
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
-    const readText = async (path: string) =>
-      (await deps.git.read(project.id, commit, path).catch(() => undefined))?.toString('utf8');
     const readings = await Promise.all(
       [...new Set(playbooks.map((n) => n.impl?.ref ?? ''))].map((ref) =>
         readPlaybook(readText, ref),
       ),
     );
-    const vars = varsFor(deps);
-    const names = await (kept
-      ? buildVarIndex(memoryFs({ [INVENTORY_FILE]: kept.text }), { inventory: INVENTORY_FILE })
-      : vars.index(project.id, commit, { inventory: inventory ?? '' })
-    ).catch(() => undefined);
+    const names = await namesOf();
     const inventoryName = kept?.name ?? inventory;
     const held = wrappedDevices({
       pick: targets,
@@ -571,6 +583,34 @@ export async function prepareLaunch(
     wrapped = { devices: held.devices, limitHosts: held.limit };
   }
 
+  // AFS-463: the devices steps reach on their own. An operation held to a device scope has the
+  // roles and task files of its steps read too: a delegation in one leaves the scope as well.
+  const held = await deps.db
+    .selectFrom('launch_config')
+    .select('form_scope')
+    .where('id', '=', config.id)
+    .executeTakeFirst();
+  const secret = new Set(fields.filter((f) => f.secret).map((f) => f.name));
+  const stepDevices = await stepDevicesOf({
+    doc: flow.doc,
+    inputs: Object.fromEntries(
+      [
+        // An input left empty runs with the flow's own default.
+        ...Object.entries(flow.doc.flow.inputs ?? {}).map(([n, f]) => [n, f?.default] as const),
+        ...Object.entries(read.inputs),
+      ].filter(([n, v]) => !secret.has(n) && v !== undefined),
+    ),
+    inventory: namesOf,
+    ...(held?.form_scope ? { read: readText } : {}),
+  });
+  const limitNames = stepDevices.length && limit ? await namesOf() : undefined;
+  const limited = limit && limitNames ? hostsOf(limit, limitNames) : undefined;
+  const limitedTo =
+    wrapped?.devices ??
+    (limited && !limited.patterns.length && !limitNames?.dynamic && !limitNames?.cut
+      ? [...limited.hosts, ...limited.unknown]
+      : undefined);
+
   return {
     ok: true,
     form,
@@ -591,6 +631,7 @@ export async function prepareLaunch(
       credentials: config.credentials,
       ...(route(config) ?? {}),
       ...(wrapped ?? {}),
+      ...(stepDevices.length ? { stepDevices, ...(limitedTo ? { limitedTo } : {}) } : {}),
     },
   };
 }

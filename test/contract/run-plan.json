@@ -7,6 +7,7 @@
     "mode (check or real)",
     "targets as typed, in order",
     "the devices they resolve to, in order, by inventory name",
+    "the devices steps reach besides those (their own inventory_target, delegate_to), or that they are known only when it runs (AFS-463)",
     "inventory id and version (or git path and commit, or dynamic source and read)",
     "inputs, secret ones as changed or not",
     "worker or worker target",

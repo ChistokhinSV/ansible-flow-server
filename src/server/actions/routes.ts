@@ -41,6 +41,8 @@ import {
   refusedStatus,
   withoutSecrets,
 } from '../launch/prepare';
+import { withinLimit } from '../launch/reach';
+import { stepDevicesWords } from '../launch/stepDevices';
 import { getProject, getWorkspace } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
@@ -462,6 +464,10 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
               : 'It reports what would change. Only steps set to run even in a check change anything.',
           ]),
     ];
+    // AFS-463: the devices its steps reach besides the ones picked, as far as they are known now.
+    if (prepared.ok)
+      for (const use of withinLimit(prepared.launch.stepDevices, prepared.launch.limitedTo))
+        happens.push(`It also reaches other hosts. ${stepDevicesWords(use)}.`);
     if (doc) {
       const steps = flowSteps(doc).filter((s) => s.onPath);
       if (steps.length)

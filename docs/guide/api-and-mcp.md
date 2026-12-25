@@ -113,7 +113,9 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   left out of a `PUT`, it stays as it is). Every launch of the operation, its check, a published run,
   **Run again** and a schedule answer 409 `outside_scope` with the `hosts` outside it when the
   devices they resolve to on the run's inventory leave it, exceed `max`, are none, or cannot be
-  checked. Someone with `rw` on the workspace may send `"engineering": true` on
+  checked. The devices steps reach on their own (a step's `inventory_target`, `delegate_to`) count
+  too; a plan lists them in `stepDevices` (`steps`, `by` target or delegate, `to`, `hosts`, or
+  `unknown` with why they are known only when it runs). Someone with `rw` on the workspace may send `"engineering": true` on
   `POST /api/v2/operations/<id>/launch` (or `check`) to run outside it; the audit entry says
   `engineering`. `runOnOpen` is retired: it reads `false`, and a value sent is ignored.
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.

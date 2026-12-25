@@ -18,6 +18,7 @@ import {
 } from 'react';
 import { errorsLead, type FlowError } from '../server/flowErrors';
 import type { FactsReply } from '../server/launch/facts';
+import { type StepDevices, stepDevicesWords } from '../server/launch/stepDevices';
 import { type CredentialKind, KIND_NAME as KIND_LABEL } from '../server/secrets/kinds';
 import { atLeast, flowLevel, useProjectAccess } from './access';
 import { LaunchFormSection } from './actionEdit';
@@ -26,6 +27,7 @@ import {
   ApiError,
   api,
   type Credential,
+  type LaunchCheck,
   type LaunchConfig,
   type LaunchConfigInput,
   type LaunchForm,
@@ -800,7 +802,10 @@ function WouldRun({
   hosts,
   names,
   reader,
+  steps,
 }: {
+  /** AFS-463: the devices steps reach besides the ones it starts on. */
+  steps?: readonly StepDevices[] | undefined;
   launch: PreparedLaunch;
   form: LaunchForm;
   hosts?: HostsState;
@@ -836,6 +841,18 @@ function WouldRun({
         <dd>{launch.mode === 'check' ? 'check (shows what would change)' : 'real'}</dd>
         <dt>Starts on</dt>
         <dd>{launch.targets.length ? launch.targets.join(', ') : 'no hosts'}</dd>
+        {!!steps?.length && (
+          <>
+            <dt>Steps on other devices</dt>
+            <dd>
+              <ul data-step-devices>
+                {steps.map((s) => (
+                  <li key={`${s.by} ${s.to} ${s.unknown ?? ''}`}>{stepDevicesWords(s)}</li>
+                ))}
+              </ul>
+            </dd>
+          </>
+        )}
         {launch.limit && (
           <>
             <dt>Limit</dt>
@@ -1438,7 +1455,7 @@ export function LaunchConfigPage({
   const [noScenarios, setNoScenarios] = useState(false);
   const scenariosSaidRef = useRef<HTMLParagraphElement>(null);
   const [checkingScenarios, setCheckingScenarios] = useState(false);
-  const [result, setResult] = useState<{ launch: PreparedLaunch; form: LaunchForm }>();
+  const [result, setResult] = useState<LaunchCheck>();
   const [hosts, setHosts] = useState<HostsState>();
   const [busy, setBusy] = useState<'check' | 'launch' | 'debug' | 'save'>();
   // A launch from its start to its end, questions included: `busy` is not set while a question is
@@ -1820,9 +1837,13 @@ export function LaunchConfigPage({
             ? ' It pauses at your pause points until you say Step or Continue.'
             : ' It pauses before each step until you say Step or Continue.'
           : '';
+      // AFS-463: and the devices its steps reach besides those.
+      const stepsToo = (shown?.plan?.stepDevices ?? [])
+        .map((s) => ` Also: ${stepDevicesWords(s)}.`)
+        .join('');
       if (
         !(await ask(
-          `Run ${form.data?.flow.name ?? c.name} for real${on}${where}? It changes the hosts it reaches.${pauses}${skipped}`,
+          `Run ${form.data?.flow.name ?? c.name} for real${on}${where}? It changes the hosts it reaches.${stepsToo}${pauses}${skipped}`,
           { yes: 'Run for real', cancelFirst: true },
         ))
       )
@@ -2726,6 +2747,7 @@ export function LaunchConfigPage({
           {result && result.launch.mode === chosen && (
             <WouldRun
               launch={result.launch}
+              steps={result.plan?.stepDevices}
               form={result.form}
               hosts={hosts}
               reader={c.where?.reader}
