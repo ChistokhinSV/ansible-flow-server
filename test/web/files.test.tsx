@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
+import { forgetFileChanges } from '../../src/web/fileChanges';
 import {
   addChange,
   applyChanges,
@@ -34,7 +35,10 @@ const files = [
 ];
 
 let asked: { key: string; body?: unknown }[];
-let routes: Record<string, (body?: unknown) => { status?: number; body?: unknown; text?: string }>;
+let routes: Record<
+  string,
+  (body?: unknown) => { status?: number; body?: unknown; text?: string; bytes?: Uint8Array }
+>;
 beforeEach(() => {
   asked = [];
   window.scrollTo = () => undefined;
@@ -45,6 +49,7 @@ beforeEach(() => {
   try {
     window.localStorage.clear();
   } catch {}
+  forgetFileChanges();
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
@@ -59,10 +64,13 @@ beforeEach(() => {
       status,
       headers: new Headers({
         'content-type':
-          answer.text !== undefined ? 'text/plain; charset=utf-8' : 'application/json',
+          answer.text !== undefined || answer.bytes
+            ? 'text/plain; charset=utf-8'
+            : 'application/json',
       }),
       json: async () => answer.body,
       text: async () => answer.text ?? '',
+      arrayBuffer: async () => (answer.bytes ?? new TextEncoder().encode(answer.text ?? '')).buffer,
     } as Response;
   });
   routes = {
@@ -410,7 +418,7 @@ describe('the files page', () => {
         head: HEAD,
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save to main' }));
     expect(await screen.findByText(/changed the same files/)).toBeTruthy();
     // The refusal is kept with the change set (a reload keeps it), and the list is read again.
     expect(JSON.parse(window.localStorage.getItem('afs.files.p1.main') ?? '{}').conflict).toEqual({

@@ -241,6 +241,28 @@ describe("a project's inventory", () => {
     expect(clash.json()).toMatchObject({ error: 'conflict', files: ['inventories/lab.yml'] });
   });
 
+  it('refuses to change a file that is not UTF-8, and leaves its bytes (AFS-503)', async () => {
+    const path = 'inventories/old.yml';
+    const bytes = Buffer.from('# caf\u00e9\nall:\n  hosts:\n    fw-01:\n', 'latin1');
+    const made = await call(dana, 'POST', `/api/v2/projects/${project.id}/files`, {
+      message: 'Add an old inventory',
+      changes: [{ op: 'write', path, base64: bytes.toString('base64') }],
+    });
+    expect(made.statusCode).toBe(201);
+    const reply = await change(omar, {
+      inventory: path,
+      ops: [{ op: 'add_host', group: 'all', host: 'fw-02' }],
+    });
+    expect(reply.statusCode).toBe(422);
+    expect(reply.json().message).toMatch(/old\.yml is not UTF-8 text/);
+    const now = await git.read(project.id, made.json().commit, path);
+    expect(now?.equals(bytes)).toBe(true);
+    await call(dana, 'POST', `/api/v2/projects/${project.id}/files`, {
+      message: 'Remove it',
+      changes: [{ op: 'delete', path }],
+    });
+  });
+
   it('makes a new YAML inventory', async () => {
     expect(
       (await change(omar, { inventory: 'inventories/new.ini', create: true, ops: [] })).statusCode,

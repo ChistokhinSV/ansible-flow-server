@@ -4,6 +4,7 @@
 // applies the `inventory` tool's ops to the files in memory, all or none. The server only feeds
 // them the repository, keeps what the page sees free of secrets (the model masks values; the diff
 // of a preview is masked here, line by line) and turns a plan into one commit (`saveFiles`).
+import { isUtf8 } from 'node:buffer';
 import {
   type InventoryData,
   type InventoryFs,
@@ -62,6 +63,8 @@ interface Held {
 export class Overlay {
   private readonly files: Map<string, Held>;
   private reads = 0;
+  /** The files read whose bytes are not UTF-8. */
+  private readonly lossy = new Set<Held>();
 
   constructor(
     private readonly git: Git,
@@ -104,7 +107,25 @@ export class Overlay {
     if (++this.reads > INVENTORY_MAX_FILES) return undefined;
     const bytes = await this.git.read(this.project, this.commit, path).catch(() => undefined);
     held.text = bytes?.toString('utf8');
+    if (bytes && !isUtf8(bytes)) this.lossy.add(held);
     return held.text;
+  }
+
+  /**
+   * AFS-503: the read files a plan writes that are not UTF-8: written back from their text, every
+   * other byte in them would be lost.
+   */
+  notUtf8(plan: Pick<InventoryPlan, 'writes' | 'renames'>): string[] {
+    const before = (path: string) => {
+      const move = plan.renames.find(([, to]) => path === to || path.startsWith(`${to}/`));
+      return move ? move[0] + path.slice(move[1].length) : path;
+    };
+    return plan.writes
+      .flatMap((w) => [w.path, before(w.path)])
+      .filter((path, i, all) => {
+        const held = this.files.get(path);
+        return !!held && this.lossy.has(held) && all.indexOf(path) === i;
+      });
   }
 
   /** The designer's file interface over this overlay. */
@@ -560,6 +581,12 @@ export async function planAt(
     ? planInventoryChanges(data, ops)
     : { writes: [], renames: [], lines: [] };
   if ('error' in planned) throw new InventoryRefused('refused', planned.error, planned.choose);
+  const lossy = work.notUtf8(planned);
+  if (lossy.length)
+    throw new InventoryRefused(
+      'refused',
+      `${lossy.join(', ')} ${lossy.length === 1 ? 'is' : 'are'} not UTF-8 text: a change here would damage other characters. Save it as UTF-8 first`,
+    );
   // The new file's text, changed by the ops, is one write.
   const writes = [
     ...before.writes.filter((w) => !planned.writes.some((p) => p.path === w.path)),

@@ -6,6 +6,7 @@
 // changed the same place since; redo (AFS-172) brings back what undo took, the same way. Save makes one commit on the branch (merged first when the branch
 // moved on), by the person who saves, with everyone else who edited as co-authors.
 
+import { isUtf8 } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { CommandError, type FlowCommand, planCommand } from '@ansible-flow/core/flow/commands';
 import { parseFlow } from '@ansible-flow/core/flow/document';
@@ -28,10 +29,12 @@ import { FLOW_FILE } from '../projects/flows';
 import type { Git } from '../projects/git';
 import { getProject, type Project, recordPushes } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
+import { notUtf8 } from '../projects/utf8';
 import {
   openRoleDraft,
   type RoleDraft,
   RoleRefusal,
+  readRoleFiles,
   roleCheckFlow,
   roleName,
   roleWrites,
@@ -487,6 +490,8 @@ export class Drafts {
     if (!project.commit) throw new DraftError('refused', 'The project has no commit yet');
     const bytes = await this.deps.git.read(project.id, project.commit, file);
     if (!bytes) throw new DraftError('not_found', 'The project has no such flow at its commit');
+    // AFS-503: the draft is this text, and Save writes it back.
+    if (!isUtf8(bytes)) throw new DraftError('refused', notUtf8([file]));
     const text = bytes.toString('utf8');
     if (!parseFlow(text).doc)
       throw new DraftError('refused', 'The flow cannot be read: fix it in git');
@@ -832,6 +837,24 @@ export class Drafts {
     });
   }
 
+  /** AFS-503: the files the draft was read from that are not UTF-8: its text lost characters. */
+  async lossyFiles(id: string): Promise<ReadonlySet<string>> {
+    const draft = await this.row(id);
+    if (!draft) return new Set();
+    const { git } = this.deps;
+    const role = roleOf(draft);
+    if (role)
+      return (await readRoleFiles(git, draft.project_id, draft.base_commit, role.dir)).lossy;
+    const bytes = await git.read(draft.project_id, draft.base_commit, draft.file);
+    return new Set(bytes && !isUtf8(bytes) ? [draft.file] : []);
+  }
+
+  /** A flow's draft opened before `open` refused a file that is not UTF-8 is not written. */
+  private async refuseLossy(id: string): Promise<void> {
+    const lossy = await this.lossyFiles(id);
+    if (lossy.size) throw new DraftError('refused', notUtf8(lossy));
+  }
+
   /**
    * AFS-403: the draft as a commit of its own, for a check run before it is saved: the flow as
    * the draft has it (and the files a start from a sample brings) on top of the commit the draft
@@ -849,6 +872,7 @@ export class Drafts {
       const base = draft.base_commit;
       const role = roleOf(draft);
       if (role) return this.roleAsCommit(draft, role, by);
+      await this.refuseLossy(id);
       const adds: DraftFile[] = [];
       const there = new Map<string, Promise<boolean>>();
       for (const f of await this.files(id)) {
@@ -961,6 +985,8 @@ export class Drafts {
         const headBytes = await git.read(project.id, head, draft.file);
         if (!headBytes)
           throw new DraftError('refused', 'The flow is gone from the branch: discard the draft');
+        if (!isUtf8(headBytes)) throw new DraftError('refused', notUtf8([draft.file]));
+        await this.refuseLossy(id);
         const headText = headBytes.toString('utf8');
         let text = draft.text;
         if (head !== draft.base_commit) {

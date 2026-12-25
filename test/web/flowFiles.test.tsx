@@ -58,12 +58,13 @@ function Page() {
 }
 
 let saved: unknown[];
+let flowBytes: Uint8Array<ArrayBuffer>;
 beforeEach(() => {
+  flowBytes = new TextEncoder().encode(FLOW);
   saved = [];
   window.history.replaceState(null, '', '/w/net/edge');
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-    if (url.includes('/files/content'))
-      return { ok: true, status: 200, text: async () => FLOW } as Response;
+    if (url.includes('/files/content')) return new Response(flowBytes);
     saved.push(JSON.parse(String(init.body)));
     return {
       ok: true,
@@ -188,6 +189,24 @@ describe('flows in the pages', () => {
       changes: [{ op: 'delete', path: 'flows/patch-web.flow.yaml' }],
     });
   });
+  it('AFS-503: a flow that is not UTF-8 is not copied: the copy would lose characters', async () => {
+    flowBytes = Uint8Array.from(Buffer.from(FLOW.replace('Patch', 'Caf\u00e9'), 'latin1'));
+    render(<Page />);
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy the flow…' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Patch db servers' } });
+    const answer = globalThis.fetch;
+    // The form reads the branch's newest commit when the first read fails.
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) =>
+      (init.method ?? 'GET') === 'GET' && url.endsWith('/projects')
+        ? Response.json([project])
+        : answer(url, init),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Make the copy' }));
+    expect(await screen.findByText(/patch-web\.flow\.yaml is not UTF-8 text/)).toBeTruthy();
+    expect(saved).toHaveLength(0);
+  });
+
   it('AFS-150: Delete names the schedules that fire it and turns them off with it', async () => {
     const asked: { key: string; body?: unknown }[] = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {

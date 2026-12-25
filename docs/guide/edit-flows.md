@@ -72,6 +72,8 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   every other contributor as `Co-authored-by`, bumping `flow.version` when logic changed. If the
   branch moved while the draft was open, the server merges non-overlapping changes automatically and
   lets you choose between draft and branch values for any conflict.
+- **UTF-8 only**: a flow file that is not UTF-8 text is not opened, copied or saved over, since
+  other characters in it would be lost; the message names the file. Save it as UTF-8 first.
 - **Leaving or discarding**: **Stop editing** leaves the draft saved on the server so you or a
   teammate can resume with **Open the draft**. While a draft waits, the flow's page says whose
   unsaved edits it holds, and anyone with Edit access can **Discard the draft** there without
@@ -120,6 +122,9 @@ a note says which.
   key order stay as written. If someone changed the role's files on the branch since the draft
   began, both changes are merged line by line; when both changed the same lines, Save refuses and
   names the file: discard the draft and open the role again.
+- **A file that is not UTF-8 text** is named in a note when the role opens. Changes to it are
+  refused at Save, since other characters in it would be lost; changes to the role's other files
+  are saved. Save the file as UTF-8 first.
 - **What a role cannot hold is refused**, with nothing saved: a decision, an approval or another
   kind of step that is not a task, for example. Take it out, or edit a flow instead.
 - **Check…** runs the role as edited before you save it: it offers the project's operations, and

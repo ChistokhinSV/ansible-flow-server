@@ -5,7 +5,7 @@ import { createIdFactory } from '@ansible-flow/core/flow/ids';
 import { newFlowText } from '@ansible-flow/core/flow/template';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
-import { fromPlaybook, repositoryIO } from '../drafts/startFrom';
+import { fromPlaybook, refuseDamaged, repositoryIO } from '../drafts/startFrom';
 import { rootInventories } from '../inventory/found';
 import { type FilesDeps, saveFiles } from '../projects/files';
 import type { Git } from '../projects/git';
@@ -128,7 +128,10 @@ export async function flowOfPlaybook(
 ): Promise<{ text: string; notes: string[]; steps: number }> {
   const newId = createIdFactory();
   const current = newFlowText(name, key, newId);
-  return fromPlaybook(repositoryIO(git, projectId, commit), playbook, current, file, newId);
+  const io = repositoryIO(git, projectId, commit);
+  const made = await fromPlaybook(io, playbook, current, file, newId);
+  refuseDamaged(made.text, io);
+  return made;
 }
 
 /** One commit with new files on `branch`, by the person, as the Files tab's Save makes it. */

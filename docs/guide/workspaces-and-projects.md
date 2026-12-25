@@ -124,6 +124,22 @@ keeps showing its own text and says that another tab changed the file too; **Sav
 you choose **Keep this tab's text** or **Show the other tab's text**, so it never commits a text the
 tab does not show.
 
+If the other tab saves or discards first, the text you typed stays in your tab and in **Changes not
+saved** until you choose **Keep this tab's text** or **Show the file as on** the branch. Until then
+only your tab has it, so leaving the page asks first.
+
+Changes not saved belong to the branch they were made on: another branch picked in **Branch** shows
+its own files, text and changes, and the first branch's are there when you go back.
+
+The browser keeps these changes over a reload. When they are too large for it (a few megabytes of
+uploads, usually) or it keeps nothing, the page says so: everything can still be saved, but a reload
+or closing the tab loses it, so save first.
+
+An edit changes only what you type: line ends (LF, CRLF or mixed) and a byte order mark stay as the
+file has them, and a new line ends as the line it was made in does. A file that is not UTF-8 text
+opens read-only and says so, because saving it as text would damage its other characters: download
+it, change it and upload it.
+
 **New folder** makes an empty folder. Git keeps no empty folder, so the folder holds a `.gitkeep`
 file, which the tree does not list. A folder whose files are all deleted or moved away stays the
 same way (the changes say **Folders left empty stay**); **Delete the folder** removes the folder

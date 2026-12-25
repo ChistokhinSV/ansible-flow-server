@@ -26,6 +26,7 @@ import { exists, type SourceIO } from '@ansible-flow/core/import/read';
 import { type PlaybookForm, readPlaybook } from '@ansible-flow/core/import/source';
 import type { Git } from '../projects/git';
 import { sampleFiles } from '../projects/start';
+import { isDamaged, notUtf8, textOf } from '../projects/utf8';
 
 export class StartFromError extends Error {
   constructor(
@@ -172,19 +173,30 @@ export async function sampleBindings(
 const andList = (items: string[]): string =>
   items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 
+/** AFS-503: `lossy`: the files read so far that are not UTF-8 text. */
+export interface RepositoryIO extends SourceIO {
+  lossy: Set<string>;
+}
+
+/** Refuses what was made of the files `io` read when it has a character lost in it (AFS-503). */
+export function refuseDamaged(made: string, io: RepositoryIO): void {
+  if (isDamaged(made, io.lossy)) throw new StartFromError('refused', notUtf8(io.lossy));
+}
+
 /** The project's files at a commit, as the designer's importers read them. */
-export function repositoryIO(git: Git, projectId: string, commit: string): SourceIO {
+export function repositoryIO(git: Git, projectId: string, commit: string): RepositoryIO {
+  const lossy = new Set<string>();
   let files: Promise<string[]> | undefined;
   const all = () => {
     files ??= git.files(projectId, commit);
     return files;
   };
   return {
+    lossy,
     async read(path) {
-      const bytes = await git
-        .read(projectId, commit, path.replace(/^\.?\//, ''))
-        .catch(() => undefined);
-      return bytes?.toString('utf8');
+      const file = path.replace(/^\.?\//, '');
+      const bytes = await git.read(projectId, commit, file).catch(() => undefined);
+      return bytes && textOf(bytes, file, lossy);
     },
     async list(dir) {
       const prefix = dir ? `${dir.replace(/\/+$/, '')}/` : '';
