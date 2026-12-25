@@ -5,6 +5,7 @@
 // changes nothing. The inventory says which devices.
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { type ImpactCode, impactCodes, impactLines, impactOf } from '@ansible-flow/core/run/impact';
+import type { InsideSteps } from './insideSteps';
 
 export interface Happens {
   /**
@@ -14,6 +15,11 @@ export interface Happens {
   contact: 'yes' | 'no' | 'unknown';
   /** Steps set to run for real in a check run (`check_mode` not true), by title. */
   realInCheck: string[];
+  /**
+   * AFS-505: steps whose role, playbook or included file changes devices in a check too, and those
+   * it is not known of, with where or why. Absent: none.
+   */
+  inside?: InsideSteps;
   /** Steps whose effect the flow cannot show (playbooks, scripts, shell, command, raw), by title. */
   unknowable: string[];
   /** The impact's codes in a check run and a real one, in the order the lines say them. */
@@ -22,13 +28,32 @@ export interface Happens {
   lines: { check: string[]; real: string[] };
 }
 
-export function happensOf(doc: FlowDocument): Happens {
+export function happensOf(doc: FlowDocument, inside?: InsideSteps): Happens {
   const impact = impactOf(doc);
   return {
     contact: impact.contact,
     realInCheck: impact.runsInCheck.map((s) => s.title),
+    ...(inside ? { inside } : {}),
     unknowable: impact.unknown.map((s) => s.title),
     codes: { check: impactCodes(impact, 'check'), real: impactCodes(impact, 'real') },
-    lines: { check: impactLines(impact, 'check'), real: impactLines(impact, 'real') },
+    lines: {
+      check: [...impactLines(impact, 'check'), ...insideLines(inside)],
+      real: impactLines(impact, 'real'),
+    },
   };
+}
+
+/** AFS-505: what a check run does that the flow itself does not show, a sentence a line. */
+function insideLines(inside: InsideSteps | undefined): string[] {
+  if (!inside) return [];
+  const lines: string[] = [];
+  if (inside.steps.length)
+    lines.push(
+      `Tasks inside these steps change devices even in a check: ${inside.steps.join(', ')}`,
+    );
+  if (inside.unknown.length)
+    lines.push(
+      `Not known whether these change something in a check (one with no reason beside it is not in the repository): ${inside.unknown.join(', ')}`,
+    );
+  return lines;
 }

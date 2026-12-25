@@ -2032,6 +2032,23 @@ export function mergeSummaries(
   };
 }
 
+type Work = NonNullable<NonNullable<RunView['summary']>['work']>;
+
+/** The work of the segments before, and this one's after it: a later step reads as later. */
+function mergeWork(a: Work, b: Work): Work {
+  const ends = Object.values(a.steps)
+    .flat()
+    .map((g) => g.last);
+  const after = ends.reduce((x, y) => Math.max(x, y), 0) + 1;
+  const steps: Work['steps'] = { ...a.steps };
+  for (const [id, groups] of Object.entries(b.steps))
+    steps[id] = [
+      ...(steps[id] ?? []),
+      ...groups.map((g) => ({ ...g, first: g.first + after, last: g.last + after })),
+    ];
+  return { ...(a.told && b.told ? { told: true as const } : {}), steps };
+}
+
 /** The per-step facts of the segments before, beside this one's: a step runs in one segment. */
 function withEarlier(
   earlier: NonNullable<RunView['summary']>,
@@ -2045,6 +2062,11 @@ function withEarlier(
   const knows = earlier.hosts.length === 0 || (!!earlier.changed && !!live.changed);
   return {
     changed: knows ? both(earlier.changed, live.changed) : undefined,
+    // AFS-505: what each step did, in order. Until a segment has said something, or when one never
+    // does, there is none: the ports are read instead, which claims less.
+    ...(earlier.hosts.length === 0
+      ? {}
+      : { work: earlier.work && live.work ? mergeWork(earlier.work, live.work) : undefined }),
     ...(earlier.exits ? { exits: both(earlier.exits, live.exits) } : {}),
     ...(earlier.skipped ? { skipped: both(earlier.skipped, live.skipped) } : {}),
     ...(earlier.timings ? { timings: both(earlier.timings, live.timings) } : {}),
