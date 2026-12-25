@@ -1705,6 +1705,7 @@ function Variables({
             isHost={!!host}
             ini={ini}
             {...(oneFile ? { oneFile: true } : {})}
+            vars={vars}
             onCancel={() => setForm(undefined)}
             onAdd={(key, value, where) =>
               onOps([{ op: 'set_var', ...target, key, value, ...(where ? { where } : {}) }])
@@ -1743,7 +1744,8 @@ function VarRow({
   useEffect(() => setText(shown), [shown]);
   const commit = () => {
     if (text === shown) return;
-    onSet(parseValue(text));
+    // AFD-507: over a text the typing stays a text (`0600` changed to `120` is no number).
+    onSet(parseValue(text, v.value));
   };
   return (
     <tr>
@@ -2039,6 +2041,7 @@ function AddVariable({
   isHost,
   ini,
   oneFile,
+  vars,
   onCancel,
   onAdd,
 }: {
@@ -2046,6 +2049,8 @@ function AddVariable({
   ini: boolean;
   /** AFS-424: one file: a variable is written in it, nowhere else. */
   oneFile?: boolean;
+  /** The variables there are: a name typed again replaces that one's value. */
+  vars: readonly ModelVar[];
   onCancel(): void;
   onAdd(key: string, value: unknown, where?: 'file' | 'inventory'): void;
 }) {
@@ -2055,7 +2060,7 @@ function AddVariable({
   const [value, setValue] = useState('');
   const [where, setWhere] = useState<'' | 'file' | 'inventory'>('');
   // AFS-302: a name Ansible refuses is said here, not by the server's refusal of the change set.
-  const parsed = parseValue(value);
+  const parsed = parseValue(value, vars.find((v) => v.key === key.trim())?.value);
   // AFS-313: an INI line holds simple values: a list or mapping "next to the others" goes to
   // host_vars/ or group_vars/ instead of being refused when the change set is saved.
   const nested = ini && parsed !== null && typeof parsed === 'object';
