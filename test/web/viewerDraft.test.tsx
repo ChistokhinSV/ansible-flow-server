@@ -92,6 +92,55 @@ describe("the draft's frame", () => {
     });
   });
 
+  it('tells the page which fields hold text the draft does not, and never says it is in (AFD-505)', async () => {
+    const told: Record<string, unknown>[] = [];
+    const page = { postMessage: (m: Record<string, unknown>) => told.push(m) };
+    vi.stubGlobal('parent', page);
+    const root = document.createElement('div');
+    document.body.append(root);
+    editDraft({ root, draft: 'd1', me: 'dana', theme: 'dark', stateKey: 'k', tab: 'tab-b' });
+    expect(told.at(-1)).toEqual({ type: 'afs-draft-typing', texts: [] });
+    const source = FakeSource.last as FakeSource;
+    source.emit('draft', {
+      snapshot: { doc: { nodes: [{ id: 'n1', title: 'Read the version' }] } },
+    });
+    const list = (state: string) =>
+      transport?.post({
+        type: 'unsavedText',
+        texts: [{ field: 'What it does', node: 'n1', state }],
+      });
+    list('typed');
+    expect(told.at(-1)).toEqual({
+      type: 'afs-draft-typing',
+      texts: [{ field: 'What it does', step: 'Read the version', state: 'typed' }],
+    });
+    // Mia saves: the field is left, and the server refuses its text.
+    list('refused');
+    source.emit('saving', { by: { login: 'mia', name: 'Mia Ortega' }, flush: 'f1', stream: 's2' });
+    const saving = () => told.filter((m) => m.type === 'afs-draft-saving');
+    expect(saving()).toEqual([expect.objectContaining({ sent: false })]);
+    await vi.waitFor(() => expect(saving()).toHaveLength(2));
+    expect(saving()[1]).toMatchObject({
+      sent: false,
+      fields: ['What it does of Read the version'],
+    });
+    // Taken in this time: said only once it is.
+    list('saving');
+    source.emit('saving', { by: { login: 'mia', name: 'Mia Ortega' }, flush: 'f2', stream: 's2' });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(saving()).toHaveLength(3);
+    transport?.post({ type: 'unsavedText', texts: [] });
+    await vi.waitFor(() => expect(saving()).toHaveLength(4));
+    expect(saving()[3]).toMatchObject({ sent: true });
+    list('refused');
+    source.emit('saved', { by: { login: 'mia', name: 'Mia Ortega' }, commit: 'c1' });
+    expect(told.at(-1)).toMatchObject({
+      type: 'afs-draft-saved',
+      unsent: true,
+      fields: ['What it does of Read the version'],
+    });
+  });
+
   it('selects the step it was opened at once the flow shows (AFS-164)', async () => {
     const root = document.createElement('div');
     document.body.append(root);

@@ -6,7 +6,15 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { atLeast, useProjectAccess } from './access';
 import { api, type Draft } from './api';
 import { AWAY_WORDS } from './draftWords';
-import { type Activity, addActivity, coAuthorWords, DraftBar, DraftInfo } from './flow';
+import {
+  type Activity,
+  addActivity,
+  coAuthorWords,
+  DraftBar,
+  DraftInfo,
+  unsentWords,
+  useHeldCanvas,
+} from './flow';
 import { launchAddress } from './launch';
 import { Link, navigate } from './router';
 import { useSaveKey } from './saveKey';
@@ -112,6 +120,8 @@ export function RoleEditPage({
         away?: boolean;
         commit?: string;
         coAuthors?: string[];
+        unsent?: boolean;
+        fields?: string[];
         path?: string;
       } | null;
       // A role step in this role (another role it runs): that role's page.
@@ -136,7 +146,7 @@ export function RoleEditPage({
                 as <code>{data.commit.slice(0, 12)}</code>
               </>
             ) : null}
-            {coAuthorWords(data.coAuthors)}.
+            {coAuthorWords(data.coAuthors)}.{unsentWords(data)}
           </>,
         );
       if (data?.type === 'afs-draft-gone' && !data.here)
@@ -145,7 +155,7 @@ export function RoleEditPage({
             ? AWAY_WORDS
             : data.mine
               ? 'You discarded the draft in another tab.'
-              : `${data.by ?? 'Someone'} discarded the draft.`,
+              : `${data.by ?? 'Someone'} discarded the draft.${unsentWords(data)}`,
         );
     };
     window.addEventListener('message', heard);
@@ -158,6 +168,7 @@ export function RoleEditPage({
     `/viewer.html?draft=${encodeURIComponent(draft.id)}&tab=${encodeURIComponent(tab)}&theme=${
       theme === 'system' ? 'auto' : theme
     }`;
+  const canvas = useHeldCanvas({ key: draft?.id ?? '', src: viewer || '' }, !!draft);
   return (
     <div className="flow-page">
       <div className="flow-head">
@@ -251,9 +262,9 @@ export function RoleEditPage({
       ) : (
         <div className="flow-stage" ref={stage}>
           <iframe
-            key={draft?.id}
+            key={canvas.key}
             className="flow-frame"
-            src={viewer}
+            src={canvas.src}
             title={`The role ${name} as a flow, on the designer's canvas`}
           />
         </div>
