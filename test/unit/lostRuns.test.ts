@@ -529,11 +529,7 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
       hosts: 'not-finished',
     });
     expect(again.status, JSON.stringify(again.json)).toBe(201);
-    expect(again.json.hostLimit?.hosts).toEqual([
-      'sw-edge-01',
-      'sw-edge-02',
-      'fw-01',
-    ]);
+    expect(again.json.hostLimit?.hosts).toEqual(['sw-edge-01', 'sw-edge-02', 'fw-01']);
     await queue.cancel(again.json.id, 'dana');
   });
 
