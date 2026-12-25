@@ -26,8 +26,9 @@
 // names the hosts that failed at the pause by name (`step.stopped.failed`); a set never holds a
 // host with no name.
 //
-// Hosts the run never reached are not in the summary, so they cannot be listed; a run stopped
-// before its first step names the hosts waiting there (its step state).
+// Hosts the run never reached are not in the summary: Run again adds them from the run's results
+// (`notReached`); a run stopped before its first step names the hosts waiting there (its step
+// state).
 //
 // Where a host went wrong is its earliest failing node: inside a subflow the inner step (a pause
 // point works there), except in a rolling subflow, which is one play: the subflow itself.
@@ -84,6 +85,8 @@ export interface ViewOfHosts {
     };
   };
   stoppedAt?: string;
+  /** The run's approvals, by node: a decided one lets its hosts go on by its port. */
+  approvals?: Record<string, { status?: string }>;
 }
 
 /** One host of a set, with the step it went wrong at (its id, as a pause point, and title). */
@@ -115,7 +118,9 @@ export interface HostSets {
   unreachable: HostAt[];
   stopped: HostAt[];
   handled: HostAt[];
-  /** failed + unreachable + stopped, by name. */
+  /** AFS-516: the hosts it was for and never came to (batches that had not started). */
+  notReached?: HostAt[];
+  /** failed + unreachable + stopped + not reached, by name. */
   notOk: string[];
 }
 
@@ -266,7 +271,18 @@ export function hostSets(
       )
       .sort(([a], [b]) => (s.timings?.[b]?.start ?? 0) - (s.timings?.[a]?.start ?? 0))[0];
     if (!last) return undefined;
-    const to = edges.find((e) => e.from.node === last[0] && e.from.port === last[1])?.to.node;
+    const along = (node: string, port: string) =>
+      edges.find((e) => e.from.node === node && e.from.port === port)?.to.node;
+    let to = along(last[0], last[1]);
+    // AFS-515: past an approval that was decided, though no step after it was heard of yet.
+    for (const seen = new Set<string>(); to && !seen.has(to); ) {
+      seen.add(to);
+      const status = view?.approvals?.[to]?.status;
+      if (to === view?.stoppedAt || !status || status === 'waiting') break;
+      const next = along(to, status === 'timed out' ? 'timeout' : status);
+      if (!next) break;
+      to = next;
+    }
     return to && steps.get(to)?.step.type !== 'end' ? to : undefined;
   };
   /** The approval that did not let the host on, and how: rejected, or nobody decided in time. */

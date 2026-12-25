@@ -349,8 +349,8 @@ const HOST_PLACE = obj(
     place: of('in', 'not-reached', 'changed', 'ran', 'failed'),
     finished: bool,
   },
-  { step: str, at: time },
-  'Where a host was: in a step (may be part-way), not reached, changed at, through, or failed at a step',
+  { step: str, at: time, changeUnknown: { const: true } },
+  'Where a host was: in a step (may be part-way), not reached, changed at, through, or failed at a step; finished only when it failed or was at an end of the flow; changeUnknown: whether it was changed is not known',
 );
 const TARGET_WORKER = obj(
   {
@@ -2393,19 +2393,22 @@ export const ANSWERS = {
   relaunchOffer: obj(
     { risks: strings, approvals: strings },
     {
-      sets: obj({
-        total: int,
-        failed: listOf(HOST_AT),
-        unreachable: listOf(HOST_AT),
-        stopped: listOf(HOST_AT),
-        handled: listOf(HOST_AT),
-        notOk: strings,
-      }),
+      sets: obj(
+        {
+          total: int,
+          failed: listOf(HOST_AT),
+          unreachable: listOf(HOST_AT),
+          stopped: listOf(HOST_AT),
+          handled: listOf(HOST_AT),
+          notOk: strings,
+        },
+        { notReached: listOf(HOST_AT) },
+      ),
       line: str,
       reasons: listOf(obj({ code: str, hosts: listOf(HOST_AT), preselected: bool })),
       may: obj({ again: bool, change: bool, debug: bool }, { why: str }),
     },
-    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals and stops',
+    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals, stops and hosts not reached',
   ),
   repositoryCheck: obj(
     { ok: bool },

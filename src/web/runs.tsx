@@ -1101,6 +1101,7 @@ export function hostLines(
   // running (it was stopped while it waited, or before its last view was written).
   const going = state === 'running' || state === 'queued' || state === 'waiting';
   const stopped = new Map((sets?.stopped ?? []).map((h) => [h.host, h]));
+  const never = new Set((sets?.notReached ?? []).map((h) => h.host));
   const all = [
     ...new Set([
       ...(summary?.hosts ?? []),
@@ -1112,26 +1113,28 @@ export function hostLines(
     .filter((h) => !problem.has(h))
     .map(
       (host): HostLine =>
-        state === 'cancelled'
-          ? {
-              host,
-              words: stopped.get(host)?.title
-                ? `stopped ${stoppedWord(stopped.get(host) as HostAt)} ${stopped.get(host)?.title}`
-                : 'stopped',
-              tone: 'muted',
-            }
-          : // AFS-146: a run held at an approval: its hosts wait for the decision, they are
-            // not in progress.
-            state === 'waiting'
-            ? { host, words: 'waiting for a decision', tone: 'muted' }
-            : // AFS-205: a host waiting at a step-by-step run's pause waits for Step or Continue.
-              going && view.step?.paused?.hosts.includes(host)
-              ? { host, words: 'waiting for Step or Continue', tone: 'muted' }
-              : going && view.state === 'running'
-                ? { host, words: 'in progress', tone: 'muted' }
-                : going
-                  ? { host, words: 'waiting', tone: 'muted' }
-                  : { host, words: 'went well', tone: 'ok-text' },
+        never.has(host)
+          ? { host, words: 'not reached', tone: 'muted' }
+          : state === 'cancelled'
+            ? {
+                host,
+                words: stopped.get(host)?.title
+                  ? `stopped ${stoppedWord(stopped.get(host) as HostAt)} ${stopped.get(host)?.title}`
+                  : 'stopped',
+                tone: 'muted',
+              }
+            : // AFS-146: a run held at an approval: its hosts wait for the decision, they are
+              // not in progress.
+              state === 'waiting'
+              ? { host, words: 'waiting for a decision', tone: 'muted' }
+              : // AFS-205: a host waiting at a step-by-step run's pause waits for Step or Continue.
+                going && view.step?.paused?.hosts.includes(host)
+                ? { host, words: 'waiting for Step or Continue', tone: 'muted' }
+                : going && view.state === 'running'
+                  ? { host, words: 'in progress', tone: 'muted' }
+                  : going
+                    ? { host, words: 'waiting', tone: 'muted' }
+                    : { host, words: 'went well', tone: 'ok-text' },
     );
   return [...problem.values(), ...rest];
 }
