@@ -189,7 +189,7 @@ All notable changes to Ansible Flow Server.
 - A new theme or a push to the branch no longer drops what you are typing on the canvas.
 - Run again sent several times at once starts one run; the others say which run already goes.
 - An approval cannot be decided after its time ran out, and a run whose approval was decided just before a server crash no longer waits for ever: it goes on within 15 minutes of the decision, and later it ends as failed and says why.
-- A run lost when the server stopped lists its devices with the step each was in, and can be run again on them.
+- A run lost when the server stopped lists its devices with the step each was in, and can be run again on them, also when it stopped in the run's first seconds.
 - A device that a playbook step changed reads "change reported"; a script step no longer reads "no change reported".
 - A signed link starts a real run as the guide shows.
 - Live pages stop within about a second when access is taken away, a token is revoked or expires, an account is disabled or someone signs out.
@@ -199,7 +199,7 @@ All notable changes to Ansible Flow Server.
 - A full disk on a worker no longer stops the worker or loses what its runs say while it goes on.
 - Two workers with the same name on one machine no longer remove each other's run containers.
 - A revoked worker, or an old token in a script, hook or signed link, no longer locks out others behind the same address.
-- A run lost with its worker no longer says "nothing changed" or "finished" of a device when that is not known, for example right after an approval. **Not finished** takes every device that had not reached an end of the flow.
+- A run lost with its worker no longer says "nothing changed" or "finished" of a device when that is not known, for example right after an approval. Devices nobody had heard of yet, such as those of later batches, read as not known instead of "not reached". **Not finished** takes every device that had not reached an end of the flow.
 - A run that ends before every batch of a rolling subflow started names the devices of the later batches as **not reached**, and **Run again** offers them.
 - A killed run no longer gives an earlier failure, which the flow had handled, as its reason.
 - A server restored from a backup no longer stops the runs of the original on the same Docker or podman.

@@ -36,21 +36,32 @@ export async function eventsOf(queue: RunQueue, id: string): Promise<string> {
 }
 
 /**
- * The devices a run that ended never came to: as its worker said at its end, or, for a run nobody
- * saw end, from its events. None for a run that went well: its plays went through their hosts.
+ * The devices a run that ended never came to, as its worker said at its end. None for a run that
+ * went well: its plays went through their hosts. Nor for a lost one: nobody saw its end, and it
+ * may have gone on to every one of them (AFS-516).
  */
-export async function neverReachedOf(
-  queue: RunQueue,
-  run: Pick<Run, 'id' | 'state'>,
-  view: unknown,
-): Promise<string[]> {
-  if (run.state === 'succeeded') return [];
-  const v = view as { neverReached?: unknown; summary?: { hosts?: string[] } } | undefined;
-  if (Array.isArray(v?.neverReached))
-    return v.neverReached.filter((h): h is string => typeof h === 'string' && h !== '');
-  if (run.state !== 'lost') return [];
-  return neverReached([await eventsOf(queue, run.id)], v?.summary?.hosts ?? []);
+export function neverReachedOf(run: Pick<Run, 'state'>, view: unknown): string[] {
+  if (run.state === 'succeeded' || run.state === 'lost') return [];
+  const v = view as { neverReached?: unknown } | undefined;
+  return Array.isArray(v?.neverReached)
+    ? v.neverReached.filter((h): h is string => typeof h === 'string' && h !== '')
+    : [];
 }
+
+/** The events without those of the given steps. */
+const eventsWithout = (events: string, steps: ReadonlySet<string>) =>
+  !steps.size
+    ? events
+    : events
+        .split('\n')
+        .filter((l) => {
+          try {
+            return !steps.has((JSON.parse(l) as { node?: string }).node ?? '');
+          } catch {
+            return true;
+          }
+        })
+        .join('\n');
 
 /**
  * How far a run got by what the server heard last (its live view, or the one kept), per host.
@@ -67,7 +78,14 @@ export async function lostReportOf(
   const view = (hub?.live(run.id) ?? (await queue.view(run.id))) as
     | { summary?: SummaryOfPlaces }
     | undefined;
-  const events = await eventsOf(queue, run.id);
+  const all = await eventsOf(queue, run.id);
+  const doc = await queue.flowOf?.(run).catch(() => undefined);
+  // A run that goes is past its approvals: a view kept while it waited at one is not where its
+  // devices were, and hid the change made before it.
+  const events = eventsWithout(
+    all,
+    new Set((doc?.nodes ?? []).filter((n) => n.type === 'approval').map((n) => n.id)),
+  );
   const titles = titlesOf(events);
   // AFS-515: what the view does not know of changes, the events of the segments before may say.
   const changed = view?.summary?.changed ?? changesIn(events);
@@ -87,14 +105,19 @@ export async function lostReportOf(
   const report = reachedBy(places, events, titles, CONTROLLERS);
   // AFS-515: only a host at an end of the flow is finished. One past its last step known was on
   // its way into the next, which the server had not heard of. Without the flow none is.
-  const doc = await queue.flowOf?.(run).catch(() => undefined);
   const { stopped } = hostSets(
     view as ViewOfHosts | undefined,
     (doc?.nodes ?? []) as unknown as FlowStep[],
     true,
     (doc?.edges ?? []) as unknown as FlowEdge[],
   );
-  return asFarAsKnown(report, stopped);
+  const known = asFarAsKnown(report, stopped);
+  // A device that failed at an approval (rejected there) is named with its title all the same.
+  const every = titlesOf(all);
+  return {
+    ...known,
+    hosts: known.hosts.map((h) => (h.step ? { ...h, step: every.get(h.step) ?? h.step } : h)),
+  };
 }
 
 export function registerContact(

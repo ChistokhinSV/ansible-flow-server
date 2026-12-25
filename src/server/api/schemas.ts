@@ -350,7 +350,7 @@ const HOST_PLACE = obj(
     finished: bool,
   },
   { step: str, at: time, changeUnknown: { const: true } },
-  'Where a host was: in a step (may be part-way), not reached, changed at, through, or failed at a step; finished only when it failed or was at an end of the flow; changeUnknown: whether it was changed is not known',
+  'Where a host was: in a step (may be part-way), not reached (when contact was lost: nothing was heard of it, so it may be changed too), changed at, through, or failed at a step; finished only when it failed or was at an end of the flow; changeUnknown: whether it was changed is not known',
 );
 const TARGET_WORKER = obj(
   {

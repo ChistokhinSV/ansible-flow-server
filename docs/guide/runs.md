@@ -360,9 +360,10 @@ Each host of a run that ended gets one line:
   it (Ansible reports no change for one whatever it did, unless the step's **changed when** says
   so), or a playbook step in a run recorded before its changes were read. Look at the device or the
   step's output. What a playbook step's own tasks report is counted as any other step's.
-- **A run that ended before every batch of a rolling subflow had started** (stopped, killed, lost,
+- **A run that ended before every batch of a rolling subflow had started** (stopped, killed,
   or its first batch failed) names the hosts of the later batches as **not reached**, with a limit
-  or without one. Hosts no step that started was for are not listed.
+  or without one. A **lost** run may have gone on to them, so there they read **stopped**, with
+  their effect unknown. Hosts no step that started was for are not listed.
 - **Change reported** and **no change reported** are what the flow's steps told Ansible, not an
   effect checked on the device. Ansible's PLAY RECAP counts more: its `changed=` also counts the
   flow's own bookkeeping tasks (routing hosts between steps, recording where each ended), so a host
@@ -472,8 +473,9 @@ got…** opens a table of each host's last known place (with a late report, wher
   then be changed twice.
 - A **lost** run says why: given up on (by whom), past its contact limit, or its worker was revoked.
   **How far it got** lists each host: in the step the run was in when contact was lost (it may be
-  part-way, first in the list), not reached, changed at a step, through a step that reported no
-  change, or failed. A host still in a step reads "in" it even if Ansible had not begun it there:
+  part-way, first in the list), "nothing was heard of it: whether it changed is not known" (the run
+  may have gone on to it; in the API `place: "not-reached"`), changed at a step, through a step that
+  reported no change, or failed. A host still in a step reads "in" it even if Ansible had not begun it there:
   the run's events say results, not what was about to happen. Only a host that failed or was at an
   end of the flow counts as finished. One that was changed on its way reads "changed at Apply
   config; what it did after that is not known", and where the run said nothing of changes, "whether

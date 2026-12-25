@@ -39,7 +39,7 @@ import {
   placeWords,
   titlesOf,
 } from '../../src/server/runs/contact';
-import { eventsOf } from '../../src/server/runs/contactRoutes';
+import { eventsOf, lostReportOf } from '../../src/server/runs/contactRoutes';
 import { hostSets } from '../../src/server/runs/hostSets';
 import { RunHub } from '../../src/server/runs/hub';
 import { type Run, RunQueue } from '../../src/server/runs/queue';
@@ -533,6 +533,24 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
     await queue.cancel(again.json.id, 'dana');
   });
 
+  it('AFS-469: one lost before its first view was kept lists the hosts its events name', async () => {
+    const run = await launch([{ id: 'server', name: 'server' }]);
+    const job = await queue.claim('afs-1');
+    const dir = join(root, 'built-in', run.id);
+    mkdirSync(dir, { recursive: true });
+    await queue.start(run.id, job?.token as string, new Date(), dir);
+    const event = (e: object) => `${JSON.stringify(e)}\n`;
+    writeFileSync(
+      join(dir, 'events.jsonl'),
+      `${event({ event: 'play_hosts', hosts: HOSTS })}${EVENTS}${event({ event: 'result', status: 'ok', host: 'fw-01', node: FACTS, changed: true })}`,
+    );
+    await queue.expire(new Date(Date.now() + 5 * 60_000));
+    const { hosts } = (await api('GET', `/api/v2/runs/${run.id}/hosts`)).json as unknown as {
+      hosts: { name: string; outcome: string }[];
+    };
+    expect(hosts.map((h) => [h.name, h.outcome]).sort()).toEqual(HOSTS.map((h) => [h, 'stopped']));
+  });
+
   it('AFS-469: a run cut off before a word of its hosts says that, not that it reached none', async () => {
     const run = await launch([{ id: 'server', name: 'server' }]);
     const job = await queue.claim('afs-1');
@@ -723,14 +741,14 @@ describe('a run lost before its next step was heard of (AFS-515)', () => {
     expect(lost.lostReport?.step).toBe('Read a few facts');
     expect(lost.lostReport?.hosts.map((h) => [h.host, placeWords(h), h.finished])).toEqual([
       ['sw-edge-01', 'in Read a few facts when contact was lost', false],
-      // AFS-516: its batch had not started: Ansible named it as the play did.
-      ['sw-edge-02', 'not reached', false],
+      // AFS-516: its batch had not started when it was last heard of. It may have since.
+      ['sw-edge-02', 'nothing was heard of it: whether it changed is not known', false],
       ['fw-01', 'changed at Check the host answers; what it did after that is not known', false],
     ]);
     const { hosts } = (await api('GET', `/api/v2/runs/${run.id}/hosts`)).json as unknown as {
       hosts: { name: string; outcome: string }[];
     };
-    expect(hosts.find((h) => h.name === 'sw-edge-02')?.outcome).toBe('not reached');
+    expect(hosts.map((h) => [h.name, h.outcome]).sort()).toEqual(HOSTS.map((h) => [h, 'stopped']));
     // Run again files them all under "Not finished when contact was lost", and takes them.
     const offer = (await api('GET', `/api/v2/runs/${run.id}/relaunch`, 'omar')).json as unknown as {
       reasons: { code: string; hosts: { host: string }[] }[];
@@ -747,7 +765,7 @@ describe('a run lost before its next step was heard of (AFS-515)', () => {
       items: { kind: string; id: string; failure?: { partWay?: string[] } }[];
     };
     const item = inbox.items.find((i) => i.kind === 'failed' && i.id === run.id);
-    expect([...(item?.failure?.partWay ?? [])].sort()).toEqual(['fw-01', 'sw-edge-01']);
+    expect([...(item?.failure?.partWay ?? [])].sort()).toEqual(HOSTS);
     await relay.open();
     await until(async () => !!(await runOf(run.id)).lateReport?.endedAt);
     await east1.stop();
@@ -790,6 +808,41 @@ describe('a run lost before its next step was heard of (AFS-515)', () => {
 });
 
 describe('how far each host got (pure)', () => {
+  it('a run lost just after its approval was not at the approval: the change before it is named', async () => {
+    const doc = parseYaml(readFileSync(join(__dirname, '../fixtures/approval.flow.yaml'), 'utf8'));
+    const id = (key: string) => doc.nodes.find((x: { key: string }) => x.key === key).id;
+    const dir = join(root, 'after-approval');
+    mkdirSync(dir, { recursive: true });
+    const play = (key: string, name: string) =>
+      JSON.stringify({ event: 'play', node: id(key), name: `[${key}] ${name}` });
+    writeFileSync(
+      join(dir, 'events.jsonl'),
+      `${play('check', 'Check first')}\n${play('gate', 'Approve the change')}\n${JSON.stringify({ event: 'host', host: 'fw-01', node: id('gate') })}\n`,
+    );
+    const report = await lostReportOf(
+      {
+        contactRecord: async () => ({}),
+        view: async () => ({
+          summary: {
+            hosts: ['fw-01'],
+            running: id('gate'),
+            nodes: { [id('check')]: { ok_hosts: ['fw-01'] } },
+            changed: { [id('check')]: ['fw-01'] },
+            timings: { [id('check')]: { start: 1, end: 2 }, [id('gate')]: { start: 3 } },
+          },
+          approvals: { [id('gate')]: { status: 'approved' } },
+        }),
+        segments: async () => [],
+        runDir: async () => dir,
+        flowOf: async () => doc,
+      } as unknown as RunQueue,
+      { id: 'r1', state: 'lost' } as never,
+    );
+    expect(report?.hosts).toMatchObject([
+      { host: 'fw-01', place: 'changed', step: 'Check first', finished: false },
+    ]);
+  });
+
   it('puts the hosts part-way first, then those not reached, then the rest', () => {
     const titles = titlesOf(EVENTS);
     const report = hostPlaces(AT_LOSS, titles, ['fw-02']);
