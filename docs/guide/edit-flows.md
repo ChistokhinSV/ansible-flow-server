@@ -87,6 +87,11 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   opening it. **Discard** drops unsaved edits, with **Bring back** available for 15 minutes;
   **Bring back** puts the focus on the canvas. From the keyboard, **Edit** leaves the focus on the
   canvas, **Stop editing** and **Save** on **Edit**, and **Discard** on **Bring back**.
+- **What you are typing** counts too: **Save**, **Check…**, **Stop editing** and **Discard** send it
+  to the draft first and wait for the server's answer. When a text cannot go in (a value the server
+  refuses, or one a teammate changed while you typed), the draft is not saved and the page names the
+  field: save the text or drop it there, then save again. Leaving the page asks first while a text is
+  not in the draft, and a new theme or a push to the branch waits until it is.
 - **Code mode** (design against code) needs the repository compiled in an Ansible environment,
   which VS Code does: in the pages, **Re-sync from Git** says to open the flow in VS Code.
 - **Check before saving**: **Check…** keeps the draft as it is at that moment and offers the

@@ -189,6 +189,103 @@ describe("a flow's draft on its page (AFS-149)", () => {
     expect(link.textContent).toBe(SAVED.slice(0, 12));
   });
 
+  describe('text typed on the canvas and not in the draft (AFD-505)', () => {
+    const typing = (...states: string[]) =>
+      tell({
+        type: 'afs-draft-typing',
+        texts: states.map((state) => ({ field: 'What it does', step: 'Read the version', state })),
+      });
+    const saveButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
+
+    it('Save waits for it, and is refused while it is held back', async () => {
+      routes = {
+        ...base(),
+        'POST /drafts/d1/save': () => ({ body: { commit: SAVED, coAuthors: [] } }),
+      };
+      await editing();
+      tell({ type: 'afs-draft-changed', changed: false });
+      expect(saveButton().disabled).toBe(true);
+      // The only change is the text being typed: Save is there for it.
+      typing('typed');
+      expect(saveButton().disabled).toBe(false);
+      fireEvent.click(saveButton());
+      const said = await screen.findByRole('alert');
+      expect(said.textContent).toMatch(
+        /The draft is not saved: what you typed in What it does of Read the version is not in it/,
+      );
+      expect(screen.queryByRole('form', { name: 'Save the draft' })).toBeNull();
+      // On its way: Save opens once it is in, and not before.
+      typing('saving');
+      fireEvent.click(saveButton());
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(screen.queryByRole('form', { name: 'Save the draft' })).toBeNull();
+      typing();
+      tell({ type: 'afs-draft-changed', changed: true });
+      expect(await screen.findByRole('form', { name: 'Save the draft' })).toBeTruthy();
+      expect(screen.queryByText(/The draft is not saved/)).toBeNull();
+      // Held back again before the commit is made: nothing is sent.
+      typing('refused');
+      fireEvent.click(within(saveForm()).getByRole('button', { name: 'Save' }));
+      expect(await within(saveForm()).findByText(/The draft is not saved/)).toBeTruthy();
+      expect(bodies['POST /drafts/d1/save']).toBeUndefined();
+      typing();
+      fireEvent.click(within(saveForm()).getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText(/Saved as/)).toBeTruthy();
+    });
+
+    it('Stop editing, Discard and leaving the page ask first', async () => {
+      routes = { ...base(), 'POST /drafts/d1/leave': () => ({ body: {} }) };
+      const asked: string[] = [];
+      vi.stubGlobal('confirm', (words: string) => {
+        asked.push(words);
+        return false;
+      });
+      await editing();
+      typing('refused');
+      fireEvent.click(screen.getByRole('button', { name: 'Stop editing' }));
+      await waitFor(() =>
+        expect(asked).toEqual([expect.stringMatching(/^Stop editing\? What you typed in What it/)]),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+      await waitFor(() =>
+        expect(asked[1]).toMatch(/What it does of Read the version is not in the draft/),
+      );
+      navigate('/runs');
+      await waitFor(() => expect(asked[2]).toMatch(/^Leave this page\?/));
+      expect(screen.getByRole('button', { name: 'Stop editing' })).toBeTruthy();
+      expect(window.location.pathname).not.toBe('/runs');
+      // On its way and taken in meanwhile: nothing to ask.
+      typing('saving');
+      navigate('/runs');
+      typing();
+      await waitFor(() => expect(window.location.pathname).toBe('/runs'));
+      expect(asked).toHaveLength(3);
+    });
+
+    it('another theme does not load the canvas again until the text is in', async () => {
+      routes = base();
+      const page = (theme: 'dark' | 'light') => (
+        <FlowPage
+          me={{ login: 'dana', name: 'Dana Whitfield' }}
+          workspace="net"
+          project="core"
+          file={FILE}
+          theme={theme}
+        />
+      );
+      const { rerender } = render(page('dark'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      await screen.findByRole('button', { name: 'Stop editing' });
+      const before = document.querySelector('iframe');
+      typing('typed');
+      rerender(page('light'));
+      expect(document.querySelector('iframe')).toBe(before);
+      expect(before?.getAttribute('src')).toContain('theme=dark');
+      typing();
+      expect(document.querySelector('iframe')?.getAttribute('src')).toContain('theme=light');
+    });
+  });
+
   it('names what others did on one line, and the earlier ones open on asking', async () => {
     routes = base();
     await editing();

@@ -15,6 +15,7 @@ import { followPageColours, pageColours } from './palette';
 import { isRefusal, refusalOf } from './refused';
 import { isSaveKey } from './saveKey';
 import { typingInField } from './typing';
+import { type TypingNotice, type UnsavedText, unsavedName } from './unsavedTexts';
 import { withFileFindings } from './viewerRepoFiles';
 import { scenarioMessages } from './viewerScenarios';
 import { flowInventory, openCodeIn, projectKeys, type RepoVars, repoVars } from './viewerVars';
@@ -43,6 +44,8 @@ interface Edit {
 
 /** What the frame tells the page around it. */
 export type DraftNotice =
+  /** AFD-505: the fields that hold text the draft does not. */
+  | TypingNotice
   | { type: 'afs-draft-people'; people: { login: string; name: string; tabs?: number }[] }
   | { type: 'afs-draft-edit'; by: string; steps: string[]; what: string }
   | {
@@ -54,11 +57,15 @@ export type DraftNotice =
       coAuthors?: string[];
       /** AFS-149: a field here still had the focus: what was typed in it may not be saved. */
       unsent?: boolean;
+      /** AFD-505: those fields, by name, where the designer tells them. */
+      fields?: string[];
     }
   | {
       type: 'afs-draft-saving';
       by: string;
       sent: boolean;
+      /** AFD-505: what was typed in these is not in it (told once the typing was sent). */
+      fields?: string[];
       mine?: boolean;
       /** AFS-186: a discard is coming, not a save. */
       what?: 'discard';
@@ -67,7 +74,15 @@ export type DraftNotice =
   | { type: 'afs-draft-changed'; changed: boolean }
   | { type: 'afs-draft-undone' }
   /** `away`: saved or discarded while this tab was not told (AFS-483). */
-  | { type: 'afs-draft-gone'; by?: string; mine?: boolean; here?: boolean; away?: boolean }
+  | {
+      type: 'afs-draft-gone';
+      by?: string;
+      mine?: boolean;
+      here?: boolean;
+      away?: boolean;
+      /** AFD-505: what was typed in these was never in the draft: Bring back does not have it. */
+      fields?: string[];
+    }
   /** AFS-79: Insert Shared Subflow… on the canvas: the page picks from the library. */
   | { type: 'afs-draft-insert-shared'; level: string; at?: { x: number; y: number } }
   /** AFS-126: the empty canvas's Import / Open Sample: the page picks what to start from. */
@@ -200,6 +215,14 @@ export function editDraft(options: {
   let titles = new Map<string, string>();
   /** AFS-149: the designer's commands on their way to the server. */
   const sending = new Set<Promise<unknown>>();
+  /**
+   * AFD-505: the fields that hold text the draft does not, as the designer tells them; undefined:
+   * it never did (an older one), and only the field in use is known.
+   */
+  let typed: UnsavedText[] | undefined;
+  const heldFields = () => (typed?.length ? { fields: typed.map(unsavedName) } : {});
+  // A new canvas holds nothing: what the page knew of the one before is over.
+  tellPage({ type: 'afs-draft-typing', texts: [] });
 
   let revealing = options.reveal;
   /** AFS-164: the step asked for, selected once the flow is on the canvas. */
@@ -377,23 +400,43 @@ export function editDraft(options: {
       what?: 'discard';
     };
     if (!news.by) return;
+    const { name, login } = news.by;
     const typing = typingIn();
+    const held = !!typed?.length;
     typing?.blur();
-    tellPage({
-      type: 'afs-draft-saving',
-      by: news.by.name,
-      sent: !!typing,
-      mine: news.by.login === me,
-      ...(news.what ? { what: news.what } : {}),
-    });
+    const tell = (sent: boolean, left = {}) =>
+      tellPage({
+        type: 'afs-draft-saving',
+        by: name,
+        sent,
+        ...left,
+        mine: login === me,
+        ...(news.what ? { what: news.what } : {}),
+      });
+    // AFD-505: a designer that names its unsaved fields is believed once they were sent, not
+    // before: one may be refused.
+    if (typed) tell(false);
+    else tell(!!typing);
     void (async () => {
       await nextTask();
       await Promise.allSettled([...sending]);
+      if (held)
+        void allSent().then(() => {
+          if (!over) tell(!typed?.length, heldFields());
+        });
       if (news.flush && news.stream)
         await json('POST', `${base}/flushed`, { flush: news.flush, stream: news.stream }).catch(
           () => undefined,
         );
     })();
+  };
+  /** AFD-505: the fields sent were answered, or a while went by. */
+  const allSent = async () => {
+    const start = Date.now();
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 50));
+    // A field just left says so a moment later.
+    while (typed?.length && Date.now() - start < 400) await wait();
+    while (typed?.some((t) => t.state === 'saving') && Date.now() - start < 12_000) await wait();
   };
   on.saved = (data) => {
     const news = data as {
@@ -408,7 +451,8 @@ export function editDraft(options: {
       by: news.by?.name,
       mine: news.by?.login === me,
       coAuthors: news.coAuthors ?? [],
-      unsent: !!typingIn(),
+      unsent: typed ? typed.length > 0 : !!typingIn(),
+      ...heldFields(),
     });
   };
   on.discarded = (data) => {
@@ -424,6 +468,7 @@ export function editDraft(options: {
       by: news.by?.name,
       mine: news.by?.login === me,
       ...(news.tab && news.tab === tab ? { here: true } : {}),
+      ...heldFields(),
     });
   };
 
@@ -529,6 +574,19 @@ export function editDraft(options: {
         if (asked.type === 'saveToLibrary') {
           if (saveToLibrary && asked.node)
             tellPage({ type: 'afs-draft-save-to-library', node: asked.node });
+          return;
+        }
+        // AFD-505: loosely too: the pinned designer may not know it.
+        if (asked.type === 'unsavedText') {
+          const said = (message as unknown as { texts?: unknown }).texts;
+          if (!Array.isArray(said)) return;
+          typed = (said as { field: string; node?: string; state: UnsavedText['state'] }[]).map(
+            ({ field, node, state }) => {
+              const step = node && titles.get(node);
+              return { field, ...(step ? { step } : {}), state };
+            },
+          );
+          tellPage({ type: 'afs-draft-typing', texts: typed });
           return;
         }
         switch (message.type) {
