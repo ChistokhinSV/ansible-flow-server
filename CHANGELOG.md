@@ -185,6 +185,10 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- Before a check run, the server also looks at the action plugins and collections in your repository. What sits behind a link out of the repository is reported as not known.
+- An inventory value that is text, such as 0600, stays text when you type another value over it.
+- Undo and redo give a flow back as it was written.
+- Making an operation from a script: options with a yes and a no form keep both.
 - Text you are still typing on the canvas is sent before a save, a check, Stop editing or Discard. If it cannot go into the draft, the draft is not saved and the page names the field. Leaving the page asks first.
 - A new theme or a push to the branch no longer drops what you are typing on the canvas.
 - Run again sent several times at once starts one run; the others say which run already goes.
