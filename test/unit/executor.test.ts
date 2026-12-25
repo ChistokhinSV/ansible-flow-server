@@ -1119,6 +1119,57 @@ describe('a run', () => {
       });
     });
 
+    it('keeps how far each device got when the server stops meanwhile (N7)', async () => {
+      const engine = new FakeEngine();
+      engine.status = 'running';
+      const summary = (hosts: string[]) =>
+        ({
+          hosts,
+          nodes: {},
+          outcome: {},
+          failures: [],
+          unreachable: [],
+          stoppedEarly: false,
+        }) as const;
+      let report: (hosts: string[]) => void = () => undefined;
+      const { ex } = executor(
+        async (request, hooks) => {
+          report = (hosts) =>
+            hooks.report({
+              id: request.id,
+              mode: request.mode,
+              startedAt: request.startedAt,
+              state: 'running',
+              summary: summary(hosts),
+            } as never);
+          return contained(request, hooks);
+        },
+        {
+          engine: {
+            leaveMs: 50,
+            follow: (spec, env, log, o) =>
+              followContainer(spec, env, log, { ...o, cli: engine, waits: [5] }),
+          },
+        },
+      );
+      const run = await launch();
+      await ex.start();
+      await until(async () => engine.ran.length > 0);
+      const hostsKept = async () =>
+        ((await queue.view(run.id)) as RunView | undefined)?.summary?.hosts;
+      // Kept on the way (a killed server says nothing more), and the newest as it leaves.
+      report(['fw-01']);
+      await until(async () => !!(await hostsKept()));
+      report(['fw-01', 'fw-02']);
+      engine.away = true;
+      engine.cut();
+      await until(async () => !!(await away(run.id)));
+      await ex.stop();
+      await queue.expire(new Date(Date.now() + 5 * 60_000));
+      expect((await queue.get(run.id))?.state).toBe('lost');
+      expect(await hostsKept()).toEqual(['fw-01', 'fw-02']);
+    });
+
     it('takes no run until the containers a stopped server left are gone', async () => {
       let state = 'away' as 'away' | 'left' | 'gone';
       const { ex, seen } = executor(async () => ({ rc: 0 }), {
