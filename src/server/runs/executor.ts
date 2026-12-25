@@ -1911,7 +1911,7 @@ export class Executor implements Stepper {
         // AFS-444: its hosts did not get past the approval: they read as stopped there, not as
         // hosts that went well.
         // AFS-462: unless Ansible was killed in a step before it, or left no word of what it did.
-        if (current.gate && !cutOff && view.error !== NO_EVENTS)
+        if (current.gate && !cutOff && !agentFailure && view.error !== NO_EVENTS)
           return await finish(
             'failed',
             view.error ?? `The segment ${current.name} ended before its hosts reached the approval`,
