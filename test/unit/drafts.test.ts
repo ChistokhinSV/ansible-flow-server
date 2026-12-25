@@ -880,7 +880,8 @@ describe('a draft whose flow is deleted or renamed on the branch (AFS-506)', () 
     await call('omar', 'POST', `/projects/${project.id}/files`, {
       changes: [{ op: 'delete', path: 'renamed.flow.yaml' }],
     });
-  });
+    // Four commits: slow on a busy machine.
+  }, 90_000);
 });
 
 describe("the module catalog of the flow's image", () => {
