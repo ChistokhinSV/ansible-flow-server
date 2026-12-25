@@ -423,6 +423,7 @@ describe('dynamic workspace inventories', () => {
     expect(refused.status).toBe(422);
     expect(refused.json.field).toBe('readInventory');
     expect(refused.json.message).not.toContain(TOKEN);
+    expect(refused.json.message).toMatch(/Launch without reading it again/);
     expect((await call('POST', `/operations/${operation}/launch`, {})).status).toBe(201);
     expect((await claimed())?.run.workspaceInventory?.read).toBe(2);
 
@@ -509,6 +510,11 @@ describe('dynamic workspace inventories', () => {
       const refused = await call('POST', `/operations/${operation}/launch`, {});
       expect(refused.status).toBe(422);
       expect(refused.json.message).toMatch(/no such filter/);
+      // Asked to read it again: the way out is not the launch just refused.
+      const asked = call('POST', `/operations/${operation}/launch`, { readInventory: true });
+      await source.next();
+      expect((await asked).json.message).toMatch(/no such filter.*No launch can run with it until/);
+      expect((await asked).json.message).not.toMatch(/Launch without reading/);
 
       // The same for other credentials; how often it is read changes no host.
       await configure('sw-new-01');

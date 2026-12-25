@@ -294,8 +294,9 @@ well again. Values of the credentials it read with never show in the error.
 For a device just added at the source, open **Another branch or commit, a limit, a fresh read of
 the inventory** on the launch form and tick **Read the inventory again before the run**: the
 launch reads it first and the run uses that answer. A read already going on when you ask is waited
-for and another one follows, as it may have begun before the device was added. If that read fails, the launch is refused;
-launch without it to run with the last good answer.
+for and another one follows, as it may have begun before the device was added. If that read fails,
+the launch is refused; launch without it to run with the last good answer. When there is none a run
+may use (the configuration was changed since), the refusal says so: correct it and read it first.
 
 ### Hosts not in the inventory, for one check run
 
