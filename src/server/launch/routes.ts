@@ -22,7 +22,12 @@ import { versionOf } from '../api/versions';
 import { signedIn } from '../auth/guards';
 import { environmentImage } from '../environments/image';
 import type { InventoryReads } from '../inventories/reader';
-import { inventoryConnections, inventoryTextAt, PROBE_INVENTORY } from '../inventories/store';
+import {
+  inventoryConnections,
+  inventoryForLaunch,
+  inventoryTextAt,
+  PROBE_INVENTORY,
+} from '../inventories/store';
 import { GitError } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
@@ -244,7 +249,7 @@ export function registerLaunch(
     /** AFS-402: how long what an inventory said is kept (tests shorten it). */
     factsKeptMs?: number;
     /** AFS-426: reads dynamic workspace inventories, for a launch that asks for a fresh answer. */
-    inventoryReads?: Pick<InventoryReads, 'read'>;
+    inventoryReads?: Pick<InventoryReads, 'readFresh'>;
   },
 ): void {
   const dev = deps.dev ?? { maxBytes: 50 * 1024 * 1024, keepHours: 24 };
@@ -1004,19 +1009,26 @@ export function registerLaunch(
       if (body.readInventory && config.inventoryId && !body.dev) {
         const inv = await deps.db
           .selectFrom('workspace_inventory')
-          .select(['kind', 'name'])
+          .select(['kind', 'name', 'workspace_id'])
           .where('id', '=', config.inventoryId)
           .executeTakeFirst();
         if (inv?.kind === 'dynamic') {
           const outcome = deps.inventoryReads
-            ? await deps.inventoryReads.read(config.inventoryId)
+            ? await deps.inventoryReads.readFresh(config.inventoryId)
             : { ok: false as const, error: 'This server reads no inventories' };
-          if (!outcome.ok)
+          if (!outcome.ok) {
+            // AFS-490: that advice only while there is an answer a launch takes.
+            const last = await inventoryForLaunch(deps.db, config.inventoryId, inv.workspace_id);
+            const next =
+              last && !last.unread
+                ? 'Launch without reading it again to run with its last good answer'
+                : 'No launch can run with it until a read succeeds: correct what is wrong, then read it on its page';
             return reply.code(422).send({
               error: 'not_ready',
-              message: `The inventory ${inv.name} could not be read again: ${outcome.error}. Launch without reading it again to run with its last good answer`,
+              message: `The inventory ${inv.name} could not be read again: ${outcome.error}. ${next}`,
               field: 'readInventory',
             });
+          }
         }
       }
       // AFS-401 (ADR-0042 §6): who may not change the flow launches within its launch form.
@@ -1073,6 +1085,8 @@ export function registerLaunch(
         shown,
         me,
         config.name,
+        new Date(),
+        request.idempotency,
       );
       await keepPlan(deps.db, run.id, plan);
       // AFS-232: a run launched by a run of the same project that holds its only place says why it

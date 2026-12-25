@@ -16,7 +16,7 @@ import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql } from 'kysely';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
-import { inventoryTextAt } from '../inventories/store';
+import { inventoryProblem, inventoryTextAt } from '../inventories/store';
 import { DRAFT_PREFIX } from '../launch/dev';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
 import { keepStoredInputs, openStoredInputs } from '../launch/storedInputs';
@@ -58,6 +58,7 @@ import {
   type WorkerSnap,
   waitReason,
 } from './targets';
+import { tieKey } from './tieKey';
 import { stoppedBy } from './words';
 
 export type { LastRun };
@@ -207,6 +208,11 @@ export interface Run {
    * step it was in (on one run's page).
    */
   contact?: { lostAt: string; limit: string; worker: string; step?: string };
+  /**
+   * AFS-464: since when the container engine under the run has not answered: Ansible may still be
+   * running, and nobody knows; the run is held until the engine says.
+   */
+  engineAway?: { since: string };
   /** AFS-332: a run lost with its worker: why, when, who gave up on it, its last contact. */
   lost?: {
     reason: LostReason;
@@ -320,6 +326,8 @@ export interface Job {
   limitHosts?: string[];
   /** AFS-424: the text of its workspace inventory, at the version it was launched with. */
   inventoryText?: string;
+  /** AFS-489: why it has none though it names an inventory, and what to do. */
+  inventoryProblem?: string;
 }
 
 export interface QueueLimits {
@@ -593,6 +601,9 @@ export class RunQueue {
     return keepStoredInputs(this.db, this.key, config, changes);
   }
 
+  /** AFS-464: why the built-in worker of this server takes no run now (its executor says). */
+  builtInWaits?: () => string | undefined;
+
   /** AFS-330: the targeting settings now, with their defaults. */
   private settings(): TargetSettings & { queueWaitMinutes: number } {
     const t = this.targeting;
@@ -639,6 +650,7 @@ export class RunQueue {
     // AFS-338: the built-in worker's switch and tags are settings, read now: turned off, it is
     // offline to the queue (its runs fall back as from any offline worker), and says why.
     const builtInOff = this.targeting.builtInWorker === false;
+    const waits = this.builtInWaits?.();
     const builtInTags = this.targeting.builtInTags?.length
       ? this.targeting.builtInTags
       : [BUILT_IN];
@@ -653,6 +665,7 @@ export class RunQueue {
         name: row.name,
         builtIn,
         ...(builtIn && builtInOff ? { off: true } : {}),
+        ...(builtIn && waits ? { waits } : {}),
         tags: builtIn ? builtInTags : (parse(row.tags_json) ?? []),
         workspaces: parse(row.workspaces_json),
         slots: builtIn ? this.limits.maxRuns : (row.slots ?? 1),
@@ -669,6 +682,7 @@ export class RunQueue {
         name: BUILT_IN,
         builtIn: true,
         ...(builtInOff ? { off: true } : {}),
+        ...(waits ? { waits } : {}),
         tags: builtInTags,
         workspaces: null,
         slots: this.limits.maxRuns,
@@ -993,6 +1007,8 @@ export class RunQueue {
         limit: new Date(this.limitOf(row)).toISOString(),
         worker: row.worker_name ?? row.worker_id ?? '',
       };
+    // AFS-464: a run that ended or was lost says so instead.
+    if (row.state === 'running' && record.engineAway) out.engineAway = record.engineAway;
     if (row.state === 'lost' && record.lost) {
       const { report: _report, byName, by, ...lost } = record.lost;
       out.lost = { ...lost, ...(by ? { by: byName ?? by } : {}) };
@@ -1012,6 +1028,8 @@ export class RunQueue {
     by: { id: string; login: string },
     configName?: string,
     now = new Date(),
+    /** AFS-467: the request's Idempotency-Key row, tied to the run as it is made. */
+    key?: string,
   ): Promise<Run> {
     return this.locked(async (trx) => {
       const last = await trx
@@ -1084,6 +1102,7 @@ export class RunQueue {
         ...freshRun(targets, at),
       };
       await trx.insertInto('run').values(row).execute();
+      if (key) await tieKey(trx, key, id);
       return this.of(row);
     });
   }
@@ -1488,6 +1507,15 @@ export class RunQueue {
         row.inventory_id && row.inventory_version !== null
           ? await inventoryTextAt(trx, row.inventory_id, row.inventory_version, row.inventory_read)
           : undefined;
+      const why =
+        row.inventory_id && row.inventory_version !== null && inventoryText === undefined
+          ? await inventoryProblem(trx, {
+              id: row.inventory_id,
+              name: row.inventory_name ?? '',
+              version: row.inventory_version,
+              read: row.inventory_read,
+            })
+          : undefined;
       return {
         run: this.of(row),
         token,
@@ -1500,6 +1528,7 @@ export class RunQueue {
           ? { limitHosts: JSON.parse(row.limit_hosts_json) as string[] }
           : {}),
         ...(inventoryText !== undefined ? { inventoryText } : {}),
+        ...(why ? { inventoryProblem: why } : {}),
       };
     });
   }
@@ -1709,6 +1738,14 @@ export class RunQueue {
         .where('id', '=', id)
         .execute();
     });
+  }
+
+  /** AFS-464: the container engine under a going run does not answer (null: it does again). */
+  async keepEngineAway(id: string, away: { since: string } | null): Promise<void> {
+    await this.keepContact(id, ({ engineAway: _, ...rest }) => ({
+      ...rest,
+      ...(away ? { engineAway: { since: away.since } } : {}),
+    }));
   }
 
   /**
@@ -2122,6 +2159,8 @@ export class RunQueue {
     by: { id: string; login: string },
     plan?: RelaunchPlan,
     now = new Date(),
+    /** AFS-467: as in `enqueue`. */
+    key?: string,
   ): Promise<Run | undefined> {
     return this.locked(async (trx) => {
       const old = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
@@ -2220,6 +2259,7 @@ export class RunQueue {
         ...freshRun(withoutWorker(targets, plan?.relaunchOf?.avoidWorker?.id), at),
       };
       await trx.insertInto('run').values(row).execute();
+      if (key) await tieKey(trx, key, fresh);
       return this.of(row);
     });
   }
@@ -2891,6 +2931,9 @@ export function failedView(view: unknown, state: string, error: string | null): 
   // AFS-332: a lost run's last view (as its worker last said it) no longer reads as going.
   if (state === 'lost' && v?.state === 'running')
     return { ...v, state: 'error', error: error ?? 'The run was lost' };
+  // AFS-462: nor does one whose worker restarted: it ended with no view of its own.
+  if (state === 'failed' && v?.state === 'running')
+    return { ...v, state: 'error', errorCode: 'cancelled', error: error ?? 'The run failed' };
   if (state !== 'failed' || !v || v.state !== 'done' || v.rc !== 0 || v.error) return view;
   const { rc: _rc, ...rest } = v;
   return { ...rest, state: 'error', error: error ?? 'The run failed' };

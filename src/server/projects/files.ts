@@ -11,6 +11,7 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { defaultBody, defaultMessage } from './changeWords';
 import { type Git, GitError, MAX_FILE_BYTES, refProblem, type TreeEntry } from './git';
+import { missingFiles } from './notHeld';
 import { archiveFiles, MAX_FILES } from './start';
 import { type Project, recordPushes } from './store';
 import type { ProjectSync } from './sync';
@@ -116,7 +117,7 @@ export async function listFiles(
   deps: FilesDeps,
   project: Project,
   branch?: string,
-): Promise<{ branch: string; commit?: string; files: FileEntry[] }> {
+): Promise<{ branch: string; commit?: string; files: FileEntry[]; missingFiles?: string }> {
   const head = await branchHead(deps, project, branch);
   if (!head.commit) return { ...head, files: [] };
   const files = (await deps.git.tree(project.id, head.commit)).map((e) => ({
@@ -125,7 +126,14 @@ export async function listFiles(
     ...(e.mode === '100755' ? { executable: true } : {}),
     ...(e.mode === '120000' ? { link: true } : {}),
   }));
-  return { branch: head.branch, commit: head.commit, files };
+  // AFS-492: submodules and LFS files the server has not: runs of this commit are refused.
+  const missing = await missingFiles(deps.git, project.id, head.commit).catch(() => undefined);
+  return {
+    branch: head.branch,
+    commit: head.commit,
+    files,
+    ...(missing ? { missingFiles: missing } : {}),
+  };
 }
 
 /** What a file in the change set is: an existing object, or new bytes. */

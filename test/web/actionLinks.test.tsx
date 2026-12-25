@@ -117,6 +117,39 @@ describe('a link to an action', () => {
     expect(screen.queryByText(/The link started/)).toBeNull();
   });
 
+  it('AFS-481: an operation changed since the link opened starts nothing and is shown as it is now', async () => {
+    const [old, now] = ['a', 'b'].map((c) => `sha256:${c.repeat(64)}`);
+    const first = link();
+    const shown = (seen: string | undefined, happens: string[]) => ({
+      ...first,
+      form: { ...first.form, seen, happens },
+    });
+    let reads = 0;
+    routes = {
+      ...base(),
+      [`GET /operations/published/c1/link${QUERY}`]: () => ({
+        body: reads++ ? shown(now, ['It runs for real, twice.']) : shown(old, first.form.happens),
+      }),
+      'POST /operations/published/c1/run': () => ({
+        status: 409,
+        body: {
+          error: 'operation_changed',
+          message: 'changed',
+          form: shown(now, ['It runs for real, twice.']).form,
+        },
+      }),
+    };
+    window.history.replaceState(null, '', `/a/c1${QUERY}`);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Run' }));
+    expect(await screen.findByText(/Nothing ran: .*What will happen changed/)).toBeTruthy();
+    expect(await screen.findByText('It runs for real, twice.')).toBeTruthy();
+    expect(runs()[0]?.body).toMatchObject({ seen: old });
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(runs()).toHaveLength(2));
+    expect(runs()[1]?.body).toMatchObject({ seen: now });
+  });
+
   it('AFS-254: a link with no values says it gives none', async () => {
     routes = {
       ...base(),

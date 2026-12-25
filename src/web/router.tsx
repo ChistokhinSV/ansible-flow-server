@@ -29,6 +29,8 @@ const subscribe = (listener: () => void) => {
 const unsaved = new Map<object, string | undefined>();
 const LEAVE = 'Leave this page? What you typed is not saved.';
 let shownPath = typeof window === 'undefined' ? '/' : window.location.pathname;
+/** AFS-501: the query last drawn by a page that follows it (useSearch), with that page's path. */
+let shownQuery = { path: '', query: '' };
 
 /** The unsaved forms that are in the way of going to `to`. */
 const inTheWay = (to?: string) =>
@@ -83,7 +85,9 @@ if (typeof window !== 'undefined') {
     }
     // AFS-171: the page stays where it was while the person is asked; leaving goes on after.
     event.stopImmediatePropagation();
-    window.history.pushState(null, '', shownPath);
+    // AFS-501: with its query: a page that follows it would else show another branch on Stay.
+    const query = shownQuery.path === shownPath ? shownQuery.query : '';
+    window.history.pushState(null, '', `${shownPath}${query}`);
     void mayLeave(to.split(/[?#]/)[0]).then((leave) => {
       if (leave) navigate(to);
     });
@@ -132,7 +136,13 @@ export const noteHere = (): string | undefined => {
 export const usePath = () => useSyncExternalStore(subscribe, () => window.location.pathname);
 
 /** AFS-123: the query the address bar shows (`?commit=…`), for a page that follows it. */
-export const useSearch = () => useSyncExternalStore(subscribe, () => window.location.search);
+export function useSearch(): string {
+  const query = useSyncExternalStore(subscribe, () => window.location.search);
+  useEffect(() => {
+    shownQuery = { path: window.location.pathname, query };
+  }, [query]);
+  return query;
+}
 
 /**
  * AFS-361 (R2E5-1): the hash the address bar shows (`#AFS_RUN_TIMEOUT_MINUTES`): a link to another

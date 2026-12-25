@@ -100,6 +100,8 @@ Carries Ansible Flow Designer 2.0.0-rc.3.
 
 ### Changed
 
+- An inventory script is shown only to people who may change the inventory.
+- Runs of a commit with Git submodules or Git LFS files are refused, with the paths. The server does not fetch their content, and such a run could end well without it. If no flow uses them, mark the paths `export-ignore` in `.gitattributes`.
 - The Ansible collection uses `/api/v2` and needs a server of 2.0 or newer; on an older one it stops before it changes anything. Its `run` and `run_relaunch` start only the plan the server showed right before, and a start whose answer was lost is sent again without starting a second run.
 - `/api/v1` keeps only what 1.3 clients still need: the 14 routes the 1.3 Ansible collection and scripts use, at their 1.3 addresses (launch configurations and actions included) and in their 1.3 answers, the worker protocol, git push hooks, sign-in methods and the identity provider's callback, and `GET /api/v1/meta`. Every other `/api/v1` address answers 410 with its `/api/v2` address and does nothing. Every `/api/v1` answer says it is deprecated; `/api/v1` is removed in 2.1. `GET /api/meta` lists the `/api/v1` routes that are left. **Govern › Settings › Upgrade report** lists who still calls `/api/v1`, by route and caller, with how often and when last.
 - What a run may change is said in the same words on the launch form, a published operation's form, the API's check, MCP's `run_check` and the editor. Shell, command and raw steps are named as steps whose changes cannot be known from the flow, like playbooks and scripts, and a flow with no step bound to code says so. The API's launch form also gives these lines and their codes for a check and a real run.
@@ -181,6 +183,41 @@ Carries Ansible Flow Designer 2.0.0-rc.3.
 
 ### Fixed
 
+- A device reads **effect verified** or **recovery verified** only when a check ran on it and passed after its last change or rollback. A check that was skipped, ignored its failure or ran for another device no longer counts, and more devices read **effect unknown** than before.
+- An **all** join lets a device through when the branches it took have arrived; before, two wires that exclude each other stopped every device there. Generate such flows again.
+- Values such as `yes`, `off` and `0600` in flows, playbooks and inventories are read as Ansible reads them. Generate flows with such unquoted values again.
+- Before a check run, **What will happen**, an operation's form, the API and the MCP tools name the steps whose role, playbook or included file changes devices even in a check. A step whose files are not in the repository or cannot be read is named as not known.
+- A server that starts while Docker or Podman is away takes runs once it is back, without another restart. The queue says that it waits for it.
+- Runs no longer fail with "the playbook could not be found" when Docker or Podman stopped answering as the server or a worker started.
+- A run whose container never started because Docker or Podman was away says that nothing ran.
+- A run lost with the server lists its devices as far as they got, and can be run again for them.
+- A start value nobody edited runs as it is written: a list of maps, an item with a comma, `null` or `1.5` no longer reaches the run as another value.
+- A run whose Ansible was killed, or that was stopped inside a step, says its devices stopped there with an unknown effect. It no longer says they went well or were not changed.
+- When the connection to Docker or Podman breaks, a run goes on with its container and takes its real result. It is no longer marked failed while Ansible still changes devices. While the engine does not answer, the run says so and is held.
+- After a restart, the server and workers take no run until the containers left from before are gone.
+- `localhost`, which the server adds to the limit of a flow with approvals, no longer lets in a device of that name: such a run is not started and says why.
+- A launch sent again with the same Idempotency-Key never starts a second run, also when the server died in between.
+- Saving an inventory's YAML gives every hidden password back to its own host or group, also after hosts were moved or removed; where that is not certain the save is refused and says which value.
+- Two people saving the same inventory at the same moment no longer lose one of the changes.
+- Inventory pages, previews and the MCP tool hide secrets in one-line maps, lists, anchors, comments and under all of Ansible's password names, such as `ansible_ssh_pass`.
+- Hosts and variables of a dynamic inventory reach a run exactly as the source gave them; text typed in NetBox is never evaluated as a template.
+- After a change of a dynamic inventory's configuration, launches wait for hosts read with it instead of using the old ones.
+- A run that waited through an upgrade with hosts an older version had read says why it stops and what to do. Before you upgrade, let runs on a dynamic inventory that are queued or wait for an approval finish, or cancel them.
+- When a dynamic inventory cannot be read again before a launch, the advice given is one that works.
+- Passwords in `curl -u`, `Authorization` headers, comments in plain words and pairs of a name and a value are hidden in inventories.
+- An operation's device scope now holds for every step: steps with a target of their own, subflows, delegated tasks and tasks that set `ansible_host` (in a step, a role and its variable files, a wrapped playbook) count with the devices picked. A step whose devices cannot be known before the run is refused with the reason.
+- What would run, the real-run question and the operation's page name the devices steps reach besides the ones picked.
+- An operation's page starts only what it shows. When the mode, commit, inventory or form changed since it was opened, nothing runs: the page says what changed and asks again. Pages opened before the upgrade ask to be reloaded before a real run.
+- The launch page and Run on the canvas start only the plan that was on the screen. When it changed, nothing runs and the page shows the difference.
+- Files: uploads and text too large for the browser's storage are no longer dropped; the page says a reload would lose them.
+- Files: picking a branch shows that branch's files, and changes not saved stay on the branch they were made on.
+- Files: when two tabs type into one file, the tab that did not save keeps its text and warning until you choose.
+- Files: an edit keeps the file's line ends and byte order mark; a file that is not UTF-8 text opens read-only and says why.
+- Inventory: picking another inventory shows it; a file that is not UTF-8 text is no longer changed.
+- Flows and roles: a file that is not UTF-8 text is refused by name where editing, copying, importing or saving to the library would have lost characters in it.
+- A server restored from a backup does not start the backup's unfinished runs or overdue schedules by itself. Those runs are shown as lost, overdue one-time schedules are turned off, and recurring ones go on from their next time.
+- A person the LDAP person filter no longer matches loses access at the next sync, with their sessions and API tokens.
+- A project's status line and Files page say when runs are refused because of submodules or Git LFS files.
 - With the same file open in two browser tabs, a **Save** in one tab could commit the text typed in the other, while the tab showed its own text: that text was lost without a word. Each tab now says when another tab changed the file too, and **Save** waits until you choose which text to keep. A file a tab has not typed into shows the other tab's text at once.
 - Real runs made before this version that ended before their hosts reached an approval still listed those hosts as gone well, in the pages, both API versions and the CSV, so **Run again** did not offer them. They now read stopped at the approval, as newer runs do.
 - On a run's page, **Show in the output** from **Problems** kept the output on another host picked there, so the error it opened at was hidden; it now shows all hosts again. A link to a run's output (`#output`) opened the top of the page once the run had loaded; it now stays at the output while the page loads, and opens the panel on the Terminal also for a failed run.

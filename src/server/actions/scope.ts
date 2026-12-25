@@ -6,6 +6,7 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import type { LaunchConfig } from '../launch/configs';
 import { type LaunchForm, type PrepareDeps, type PreparedLaunch, varsFor } from '../launch/prepare';
+import { stepDevicesWords } from '../launch/stepDevices';
 import { inventoryOf } from './form';
 import { hostsOf, type InventoryNames } from './store';
 import { type ActionHosts, type PublicationScope, scopeOfText } from './types';
@@ -58,7 +59,10 @@ const refusal = (message: string, field?: string, hosts?: string[]): ScopeRefusa
  */
 export function scopeProblem(
   scope: PublicationScope,
-  launch: Pick<PreparedLaunch, 'targets' | 'devices' | 'limit' | 'typedHosts' | 'inputs'>,
+  launch: Pick<
+    PreparedLaunch,
+    'targets' | 'devices' | 'limit' | 'typedHosts' | 'inputs' | 'stepDevices'
+  >,
   fields: readonly { name: string; type?: string; targets?: boolean }[],
   inventory: InventoryNames | undefined,
 ): ScopeRefusal | undefined {
@@ -84,7 +88,14 @@ export function scopeProblem(
       .filter((n) => n && !typed.has(n))
       .join(',');
     const got = hostsOf(text, inventory);
-    const unclear = [...got.patterns, ...got.unknown];
+    // A group (or "all") of a source read only when it runs may have more hosts then.
+    const open =
+      inventory.dynamic || inventory.cut
+        ? list.names
+            .map((n) => n.trim())
+            .filter((n) => n === 'all' || (inventory.groups[n] && !inventory.hosts.includes(n)))
+        : [];
+    const unclear = [...got.patterns, ...got.unknown, ...open];
     if (unclear.length)
       return refusal(
         `${shown(unclear)} cannot be checked against the scope: name hosts or groups of the inventory`,
@@ -93,14 +104,31 @@ export function scopeProblem(
     for (const h of got.hosts) if (!CONTROLLER.has(h)) devices.add(h);
   }
   for (const h of typed) devices.add(h);
+  // AFS-463: a step with a target of its own, or one that delegates, reaches devices the pick
+  // does not name. What cannot be worked out now is refused.
+  const own = launch.stepDevices ?? [];
+  const hidden = own.find((u) => u.unknown);
+  if (hidden)
+    return refusal(
+      `The devices of a step cannot be checked against the scope: ${stepDevicesWords(hidden)}`,
+    );
+  // A wrapped playbook's run is limited to its devices, its other steps too.
+  if (!launch.devices)
+    for (const u of own) if (u.by === 'target') for (const h of u.hosts) devices.add(h);
   if (launch.limit) {
     const limit = hostsOf(launch.limit, inventory);
     // A pattern in the limit narrows by rules only Ansible applies: the devices stay as picked.
-    if (!limit.patterns.length) {
+    // Nor does a group whose hosts are found only when it runs: it may keep more than is known.
+    const open =
+      (inventory.dynamic || inventory.cut) &&
+      launch.limit.split(',').some((n) => !inventory.hosts.includes(n.trim()));
+    if (!limit.patterns.length && !open) {
       const keep = new Set([...limit.hosts, ...limit.unknown]);
       for (const h of [...devices]) if (!keep.has(h) && !typed.has(h)) devices.delete(h);
     }
   }
+  // A limit never holds a delegation back.
+  for (const u of own) if (u.by === 'delegate') for (const h of u.hosts) devices.add(h);
   // An empty selection is never "all": a run that reaches no device is not one this scope allows.
   if (!devices.size)
     return refusal('This launch names no devices: pick the devices it runs on', 'targets');

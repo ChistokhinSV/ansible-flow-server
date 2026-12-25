@@ -3,10 +3,8 @@
 // here; the answer is what a run is made from, or everything that stands in its way.
 
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
-import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
 import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
 import {
-  inputText,
   type LaunchField,
   launchFields,
   readFields,
@@ -14,6 +12,7 @@ import {
 } from '@ansible-flow/core/run/launch';
 import type { FailureFilters, PointSpec } from '@ansible-flow/core/run/step';
 import type { Kysely } from 'kysely';
+import { hostsOf, type InventoryNames } from '../actions/store';
 import type { ActionField } from '../actions/types';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
@@ -22,9 +21,11 @@ import {
   INVENTORY_FILE,
   type InventoryAtLaunch,
   inventoryForLaunch,
+  inventoryFs,
   modelOfText,
 } from '../inventories/store';
 import { type Git, GitError, refProblem } from '../projects/git';
+import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { VarIndexes } from '../projects/vars';
@@ -32,7 +33,11 @@ import type { RunQueue } from '../runs/queue';
 import type { ScenarioChecks } from '../scenarios/checks';
 import { type ConfigTarget, flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
+import { insideSteps } from './insideSteps';
+import { stepDevicesOf } from './reach';
+import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
+import { givenValue, valueText } from './values';
 import {
   type DroppedDevice,
   playbookSteps,
@@ -52,6 +57,8 @@ export interface LaunchRequest {
   commit?: string;
   /** AFS-26: a dev bundle's id: its commit runs, in check mode only. */
   dev?: string;
+  /** AFS-504: the values some of the texts were made of (an earlier run's): a text left as it was is its value. */
+  values?: Record<string, unknown>;
   /** The inputs as typed: text per input, read as the input's type. */
   inputs?: Record<string, string>;
   limit?: string;
@@ -135,6 +142,10 @@ export interface PreparedLaunch {
    */
   devices?: string[];
   limitHosts?: string[];
+  /** AFS-463: the devices some steps reach besides those the run starts on, before any limit. */
+  stepDevices?: StepDevices[];
+  /** AFS-463: the hosts the limit names, when it is names and groups: it narrows `stepDevices`. */
+  limitedTo?: string[];
 }
 
 /** AFS-177: what a launch asks for: `{every: true}` pauses before each step, `points` at those. */
@@ -392,11 +403,7 @@ export async function prepareLaunch(
   if (!ownFile && config.inventoryId && !kept)
     return fail("The operation's workspace inventory is gone: pick another", 'inventory');
   // AFS-426: a dynamic one runs with its newest good answer; it has none until a read went well.
-  if (kept?.unread)
-    return fail(
-      `The inventory ${kept.name} has not been read yet: read it on its page, or see why its reads fail`,
-      'inventory',
-    );
+  if (kept?.unread) return fail(kept.unread, 'inventory');
   const workspaceInventory = kept
     ? {
         id: kept.id,
@@ -417,12 +424,21 @@ export async function prepareLaunch(
   const fields: FormField[] = launchFields(flow.doc, config.inputs, mode === 'check', false);
   markTargets(flow.doc, fields);
   for (const field of fields) {
+    // The editor's launch dialog has it; here the text and AFS-504's rule say the same.
+    delete field.value;
     const given = flow.doc.flow.inputs?.[field.name]?.default;
-    if (given !== undefined && !field.secret) field.flowDefault = inputText(given);
+    if (field.secret) continue;
+    if (given !== undefined) field.flowDefault = valueText(given);
+    // AFS-504: the text of its value, from which the same value is read again.
+    const start = config.inputs[field.name] ?? given;
+    if (start !== undefined) field.text = valueText(start);
   }
   const steps = stepsOf(flow.doc);
   const approvals = approvalsOf(flow.doc);
-  const happens = happensOf(flow.doc);
+  const happens = happensOf(
+    flow.doc,
+    await insideSteps(deps.git, project.id, commit, config.flowFile, flow.doc),
+  );
   const form: LaunchForm = {
     commit,
     ...(pinned ? {} : { ref: ref ?? project.gitRef }),
@@ -439,6 +455,12 @@ export async function prepareLaunch(
   };
 
   const problems: Problem[] = [];
+  // AFS-492: files the commit names and the server has not: a run would not notice.
+  const missing = await missingFiles(deps.git, project.id, commit).catch((e) => {
+    if (!(e instanceof GitError)) throw e;
+    return `The files of commit ${commit.slice(0, 12)} could not be checked: ${e.message}`;
+  });
+  if (missing) problems.push({ message: missing });
   const known = new Set(fields.map((f) => f.name));
   for (const name of Object.keys(request.inputs ?? {}))
     if (!known.has(name))
@@ -463,6 +485,19 @@ export async function prepareLaunch(
     if (field.required && !texts[field.name]?.trim())
       problems.push({ field: field.name, message: `${field.name} is required` });
   const read = readFields(fields, texts);
+  if ('inputs' in read)
+    for (const field of fields)
+      if (!field.secret && field.name in read.inputs)
+        read.inputs[field.name] = givenValue(
+          field.type,
+          texts[field.name] ?? '',
+          read.inputs[field.name],
+          [
+            request.values?.[field.name],
+            config.inputs[field.name],
+            flow.doc.flow.inputs?.[field.name]?.default,
+          ],
+        );
   if ('error' in read && !problems.some((p) => p.field === read.field))
     problems.push({ field: read.field, message: read.error });
   // AFS-427: hosts typed at launch join a named inventory: a workspace one or a file.
@@ -523,21 +558,36 @@ export async function prepareLaunch(
 
   // AFS-422: a wrapped playbook names its own hosts: the run is held to the picked devices.
   const targets = targetsOf(flow.doc, read.inputs);
+  const readText = async (path: string) =>
+    (await deps.git.read(project.id, commit, path).catch(() => undefined))?.toString('utf8');
+  let inventoryNames: Promise<InventoryNames | undefined> | undefined;
+  const namesOf = () => {
+    inventoryNames ??= (
+      kept
+        ? buildVarIndex(inventoryFs(kept.text), { inventory: INVENTORY_FILE })
+        : varsFor(deps).index(project.id, commit, { inventory: inventory ?? '' })
+    ).catch(() => undefined);
+    return inventoryNames;
+  };
+  const scoped = !!(
+    await deps.db
+      .selectFrom('launch_config')
+      .select('form_scope')
+      .where('id', '=', config.id)
+      .executeTakeFirst()
+  )?.form_scope;
+  const files = () => deps.git.files(project.id, commit);
   let wrapped: { devices: string[]; limitHosts: string[] } | undefined;
+  const sets = new Set<string>();
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
-    const readText = async (path: string) =>
-      (await deps.git.read(project.id, commit, path).catch(() => undefined))?.toString('utf8');
     const readings = await Promise.all(
       [...new Set(playbooks.map((n) => n.impl?.ref ?? ''))].map((ref) =>
-        readPlaybook(readText, ref),
+        readPlaybook(readText, ref, scoped ? files : undefined),
       ),
     );
-    const vars = varsFor(deps);
-    const names = await (kept
-      ? buildVarIndex(memoryFs({ [INVENTORY_FILE]: kept.text }), { inventory: INVENTORY_FILE })
-      : vars.index(project.id, commit, { inventory: inventory ?? '' })
-    ).catch(() => undefined);
+    for (const r of readings) for (const name of r.sets ?? []) sets.add(name);
+    const names = await namesOf();
     const inventoryName = kept?.name ?? inventory;
     const held = wrappedDevices({
       pick: targets,
@@ -571,6 +621,29 @@ export async function prepareLaunch(
     wrapped = { devices: held.devices, limitHosts: held.limit };
   }
 
+  // AFS-463: the devices steps reach on their own. An operation held to a device scope has the
+  // roles and task files of its steps read too: a delegation in one leaves the scope as well.
+  const secret = new Set(fields.filter((f) => f.secret).map((f) => f.name));
+  const stepDevices = await stepDevicesOf({
+    doc: flow.doc,
+    inputs: Object.fromEntries(
+      [
+        // An input left empty runs with the flow's own default.
+        ...Object.entries(flow.doc.flow.inputs ?? {}).map(([n, f]) => [n, f?.default] as const),
+        ...Object.entries(read.inputs),
+      ].filter(([n, v]) => !secret.has(n) && v !== undefined),
+    ),
+    inventory: namesOf,
+    ...(scoped ? { read: readText, files, sets } : {}),
+  });
+  const limitNames = stepDevices.length && limit ? await namesOf() : undefined;
+  const limited = limit && limitNames ? hostsOf(limit, limitNames) : undefined;
+  const limitedTo =
+    wrapped?.devices ??
+    (limited && !limited.patterns.length && !limitNames?.dynamic && !limitNames?.cut
+      ? [...limited.hosts, ...limited.unknown]
+      : undefined);
+
   return {
     ok: true,
     form,
@@ -591,6 +664,7 @@ export async function prepareLaunch(
       credentials: config.credentials,
       ...(route(config) ?? {}),
       ...(wrapped ?? {}),
+      ...(stepDevices.length ? { stepDevices, ...(limitedTo ? { limitedTo } : {}) } : {}),
     },
   };
 }

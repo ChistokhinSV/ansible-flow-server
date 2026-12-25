@@ -33,6 +33,7 @@ import { DraftError, type Drafts, type Editor } from '../drafts/drafts';
 import { branchHead, type FileChange, type FilesDeps, saveFiles } from '../projects/files';
 import { LIBRARY_SCHEME } from '../projects/library';
 import { listProjects, listWorkspaces, type Project } from '../projects/store';
+import { isDamaged, notUtf8 } from '../projects/utf8';
 
 export class LibrarySaveRefused extends Error {
   constructor(
@@ -207,6 +208,12 @@ export async function planLibrarySave(
     errorNodes(validateFlow(doc).findings),
   );
   if (refusal) throw new LibrarySaveRefused('invalid', refusal);
+  // AFS-503: a role's draft, or a flow's from before, read from a file that is not UTF-8.
+  if (!isSent(draft)) {
+    const lossy = await deps.drafts.lossyFiles(draft.id);
+    if (isDamaged(JSON.stringify(sub.node), lossy))
+      throw new LibrarySaveRefused('invalid', notUtf8(lossy));
+  }
   const key = (ask.key ?? sub.node.key).trim();
   if (!SLUG.test(key) || key.length > 64)
     throw new LibrarySaveRefused(

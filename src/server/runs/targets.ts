@@ -91,6 +91,8 @@ export interface WorkerSnap {
   online: boolean;
   draining: boolean;
   updateNeeded: boolean;
+  /** AFS-464: online, and takes no run now: why, as words after its name. */
+  waits?: string;
 }
 
 /** What about a job decides who may take it. */
@@ -339,9 +341,14 @@ export interface WaitContext {
 
 /** Why a queued run waits, in one line (the queue view and the run's page say it). */
 export function waitReason(c: WaitContext): string {
+  const takers = c.workers.filter((w) => mayTake(w, c.targets, c.reached, c.job));
+  const taking = takers.filter((w) => !w.waits);
+  const waiting = taking.length ? '' : takers.map((w) => `${w.name} ${w.waits}`).join('; ');
   if (c.projectFull) {
     const n = c.projectFull.limit;
-    return `the project ${c.projectFull.name} runs ${n} of ${n} at once (AFS_MAX_RUNS_PER_PROJECT)`;
+    const full = `the project ${c.projectFull.name} runs ${n} of ${n} at once (AFS_MAX_RUNS_PER_PROJECT)`;
+    // AFS-464: a free place in the project alone would not start it.
+    return waiting ? `${full}; ${waiting}` : full;
   }
   const parts: string[] = [];
   const last = c.moves.at(-1);
@@ -351,10 +358,10 @@ export function waitReason(c: WaitContext): string {
     parts.push(
       `moved to ${labelOf(lastTo)} after ${plural(last.minutes, 'minute')}: ${labelOf(lastFrom)} was ${WAS[last.condition]}`,
     );
-  const takers = c.workers.filter((w) => mayTake(w, c.targets, c.reached, c.job));
   const at = c.targets[c.reached];
-  if (takers.length)
-    parts.push(`next in line for ${takers.map((w) => w.name).join(', ')}: older runs go first`);
+  if (taking.length)
+    parts.push(`next in line for ${taking.map((w) => w.name).join(', ')}: older runs go first`);
+  else if (waiting) parts.push(waiting);
   else if (at) parts.push(stateWords(at, c.workers, c.job));
   const next = c.targets[c.reached + 1];
   if (at && next) {

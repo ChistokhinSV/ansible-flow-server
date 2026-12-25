@@ -3,9 +3,12 @@
 // root, and the roles, playbooks and task files the flow runs (designer core/inventory/varIndex).
 // Read from git, never from a checkout; a commit never changes, so an index is kept per commit
 // and request. Within the designer's limits (files and time) and this file's (bytes per file);
-// the index holds no secret value (the designer keeps none of a vaulted or secret-looking one).
+// the index holds no secret value (the designer keeps none of a vaulted or secret-looking one, and
+// `withoutSecrets` takes out those it does not know).
 import type { InventoryFs } from '@ansible-flow/core/inventory/files';
 import { buildVarIndex, type VarIndex } from '@ansible-flow/core/inventory/varIndex';
+import { type HiddenAt, hiddenByAnchor } from '../inventory/mask';
+import { secretInText, secretLooking } from '../inventory/secretNames';
 import type { Git, TreeEntry } from './git';
 
 /** A file larger than this is not read: variables files are small, and a big one is not one. */
@@ -64,6 +67,32 @@ export function gitFs(git: Git, project: string, commit: string, tree: TreeEntry
   };
 }
 
+/**
+ * AFS-488: the index without the secrets the designer does not know: its names are fewer, and it
+ * does not look inside a value (`creds: {password: …}`). A mapping cut in the middle may have lost
+ * the name that would say so: it is taken out too.
+ */
+export function withoutSecrets(index: VarIndex, hiddenAt?: HiddenAt): VarIndex {
+  const defs: VarIndex['defs'] = {};
+  for (const [name, list] of Object.entries(index.defs))
+    defs[name] = list.map((d) => {
+      const shown = d.value ?? d.template;
+      if (d.secret || shown === undefined) return d;
+      const inside = /["']([\w.-]+)["']\s*:/g;
+      const secret =
+        secretLooking(name) ||
+        hiddenAt?.(d.file, d.line, name) ||
+        secretInText(shown) ||
+        (/^[[{]/.test(shown) &&
+          (shown.includes('…') ||
+            [...shown.matchAll(inside)].some(([, key = '']) => secretLooking(key))));
+      if (!secret) return d;
+      const { value: _v, template: _t, ...rest } = d;
+      return { ...rest, secret: true as const };
+    });
+  return { ...index, defs };
+}
+
 /** The index of a project's repository at a commit, built once per commit and request. */
 export class VarIndexes {
   private readonly kept = new Map<string, Promise<VarIndex>>();
@@ -92,13 +121,31 @@ export class VarIndexes {
     }
     const built = (async () => {
       const tree = await this.git.tree(project, commit);
-      return buildVarIndex(gitFs(this.git, project, commit, tree), {
-        inventory,
-        roles,
-        files,
-        maxFiles: this.limits.maxFiles ?? VARS_MAX_FILES,
-        budgetMs: this.limits.budgetMs ?? VARS_BUDGET_MS,
-      });
+      const fs = gitFs(this.git, project, commit, tree);
+      const texts = new Map<string, string>();
+      const index = await buildVarIndex(
+        {
+          ...fs,
+          read: async (path) => {
+            const text = await fs.read(path);
+            // Those with an anchor used again (AFS-488).
+            if (text?.includes('&') && text.includes('*'))
+              texts.set(path.replace(/^\.\//, ''), text);
+            return text;
+          },
+        },
+        {
+          inventory,
+          roles,
+          files,
+          maxFiles: this.limits.maxFiles ?? VARS_MAX_FILES,
+          budgetMs: this.limits.budgetMs ?? VARS_BUDGET_MS,
+        },
+      );
+      return withoutSecrets(
+        index,
+        hiddenByAnchor([...texts].map(([path, text]) => ({ path, text }))),
+      );
     })();
     this.kept.set(key, built);
     // A failure is not kept: the next ask tries again.

@@ -82,6 +82,8 @@ export interface ContactRecord {
   };
   late?: LateReport;
   changedTwice?: ChangedTwice[];
+  /** AFS-464: since when the container engine of its worker has not answered, while it runs. */
+  engineAway?: { since: string };
 }
 
 /** The part of a run's view summary this reads (the designer's RunSummary). */

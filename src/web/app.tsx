@@ -33,6 +33,7 @@ import { CertificateBanner, CertificatePage } from './certificate';
 import { useNarrow } from './debugger';
 import { Entry, Setup, SignIn } from './entry';
 import { EnvironmentPage } from './environments';
+import { forgetFileChanges } from './fileChanges';
 import { FilesPage } from './files';
 import { FlowPage } from './flow';
 import { GuidePage } from './guidePage';
@@ -1390,6 +1391,7 @@ export function App() {
             await api.signOut().catch(() => undefined);
             // AFS-302: change sets kept in this browser are not left for the next person.
             forgetKeptChanges();
+            forgetFileChanges();
             // AFS-134: the next person starts at the start page, not this one's last page.
             window.history.replaceState(null, '', '/');
             setSession({ state: 'signed-out' });

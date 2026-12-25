@@ -236,8 +236,9 @@ All calls carry the worker token. Calls about one job carry the job's lease toke
 
 - **Snapshots, not git.** The worker never clones. It needs no git credential, and hosted projects
   (which live only on the server) work the same as mirrored ones. Library copies are inside the
-  flow file already (ADR-0027), so the snapshot is enough. A repository with Git LFS files is
-  archived with them, as a checkout has them.
+  flow file already (ADR-0027), so the snapshot is enough. Submodules and
+  Git LFS files are in neither the snapshot nor the server's own checkout: a commit that names any
+  is refused at launch (AFS-492).
 - **Images:** the job names its image as the run does today. A private registry's sign-in comes in
   the secrets answer and goes to the engine on its input, as `registry.ts` does. An image built on
   the server (an environment) can be pulled by a worker only from a registry, which AFS-71 adds

@@ -1,24 +1,31 @@
 // AFS-426 (ADR-0043 stage 2): dynamic workspace inventories. Their text is an inventory plugin's
 // configuration (or a script); this server reads it with `ansible-inventory --list --export` in an
 // environment's image, with the variables the credentials it names give, on its schedule, on Read
-// now, and before a launch that asks for a fresh answer. The answer is kept as a YAML inventory:
+// now, and before a launch that asks for a fresh answer. The answer is kept as a YAML inventory (answer.ts):
 // runs and the launch form read that, as they read a static one, and no container starts for them.
 // A failed read keeps the last good answer and says why on the inventory and in the inbox.
 import { createHash } from 'node:crypto';
-import type { Kysely } from 'kysely';
-import { stringify } from 'yaml';
-import type { Schema } from '../db/schema';
+import type { Kysely, UpdateQueryBuilder, UpdateResult } from 'kysely';
+import type { Schema, WorkspaceInventoryTable } from '../db/schema';
+import { hiddenValues } from '../inventory/mask';
 import type { Logger } from '../log';
 import { revealAll } from '../runs/credentials';
 import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
+import { ANSWER_FORM, answerText } from './answer';
 import { sourceFile } from './source';
 
+export { answerText } from './answer';
 export { READ_KINDS, sourceFile, sourceProblem } from './source';
 
 /** Different answers kept of one inventory; a run of an older one is told to launch again. */
 export const READS_KEPT = 50;
+/** A read is begun again this often when its configuration keeps changing under it. */
+const MOVED_TRIES = 5;
+/** The configuration changed while it was read: what the read said is of another one. */
+class Moved extends Error {}
+
 /** How often the schedule is looked at. */
 const TICK_MS = 60_000;
 /** An answer is at most this large. */
@@ -51,66 +58,6 @@ export interface ReaderDeps {
 export type ReadOutcome =
   | { ok: true; number: number; changed: boolean; hosts: number; groups: number }
   | { ok: false; error: string };
-
-interface Listed {
-  _meta?: { hostvars?: Record<string, Record<string, unknown>> };
-  [group: string]: unknown;
-}
-
-const sortedObject = <T>(o: Record<string, T>): Record<string, T> =>
-  Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
-
-/**
- * The YAML inventory of an `ansible-inventory --list --export` answer: every host with its
- * variables under `all`, every group with its hosts, variables and child groups under it. Sorted,
- * so the same answer is the same text.
- */
-export function answerText(json: string): { text: string; hosts: number; groups: number } {
-  let listed: Listed;
-  try {
-    listed = JSON.parse(json) as Listed;
-  } catch {
-    throw new Error('ansible-inventory did not answer with JSON');
-  }
-  if (!listed || typeof listed !== 'object') throw new Error('ansible-inventory answered nothing');
-  const hostvars = listed._meta?.hostvars ?? {};
-  const hosts = new Map<string, Record<string, unknown>>();
-  for (const [h, vars] of Object.entries(hostvars)) hosts.set(h, vars ?? {});
-  const groups: Record<string, Record<string, unknown>> = {};
-  let allVars: Record<string, unknown> | undefined;
-  for (const [name, value] of Object.entries(listed)) {
-    if (name === '_meta' || !value || typeof value !== 'object') continue;
-    const g = value as { hosts?: string[]; vars?: Record<string, unknown>; children?: string[] };
-    for (const h of g.hosts ?? []) if (!hosts.has(h)) hosts.set(h, {});
-    if (name === 'all') {
-      if (g.vars && Object.keys(g.vars).length) allVars = sortedObject(g.vars);
-      continue;
-    }
-    if (name === 'ungrouped') continue;
-    const entry: Record<string, unknown> = {};
-    if (g.hosts?.length)
-      entry.hosts = Object.fromEntries([...g.hosts].sort().map((h) => [h, null]));
-    if (g.vars && Object.keys(g.vars).length) entry.vars = sortedObject(g.vars);
-    const children = (g.children ?? []).filter((c) => c !== 'ungrouped');
-    if (children.length)
-      entry.children = Object.fromEntries([...children].sort().map((c) => [c, null]));
-    groups[name] = entry;
-  }
-  const all: Record<string, unknown> = {};
-  if (hosts.size)
-    all.hosts = Object.fromEntries(
-      [...hosts]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([h, vars]) => [h, Object.keys(vars).length ? sortedObject(vars) : null]),
-    );
-  if (allVars) all.vars = allVars;
-  if (Object.keys(groups).length) all.children = sortedObject(groups);
-  return {
-    text: stringify({ all }, { lineWidth: 0, nullStr: '' }),
-    hosts: hosts.size,
-    groups: Object.keys(groups).length,
-  };
-}
 
 /** The variables a read gives the plugin: an env credential's, a NetBox address and token. */
 export function readEnv(credentials: Revealed[]): Record<string, string> {
@@ -145,9 +92,25 @@ function shortError(message: string): string {
   return text.length > 1000 ? `…${text.slice(-1000)}` : text || 'The read failed';
 }
 
+/** The update only while the inventory is set up as `row` was: text, image, credentials, how often. */
+function sameConfiguration(
+  update: UpdateQueryBuilder<Schema, 'workspace_inventory', 'workspace_inventory', UpdateResult>,
+  row: WorkspaceInventoryTable,
+) {
+  return update
+    .where('id', '=', row.id)
+    .where('version', '=', row.version)
+    .where('every_minutes', row.every_minutes === null ? 'is' : '=', row.every_minutes)
+    .where('environment_id', row.environment_id === null ? 'is' : '=', row.environment_id)
+    .where('credentials_json', row.credentials_json === null ? 'is' : '=', row.credentials_json);
+}
+
 export class InventoryReads {
   private timer: NodeJS.Timeout | undefined;
-  private readonly reading = new Map<string, Promise<ReadOutcome>>();
+  private readonly reading = new Map<
+    string,
+    { now: Promise<ReadOutcome>; next?: Promise<ReadOutcome> }
+  >();
   private ticking = false;
 
   constructor(private readonly deps: ReaderDeps) {}
@@ -160,7 +123,42 @@ export class InventoryReads {
     if (this.timer) return;
     this.timer = setInterval(() => void this.tick(), TICK_MS);
     this.timer.unref();
-    void this.tick();
+    void this.renewOld().finally(() => this.tick());
+  }
+
+  /**
+   * AFS-489, AFS-490: an answer an older server kept, or kept for an older configuration, is not
+   * run with: such inventories are read now.
+   */
+  private async renewOld(): Promise<void> {
+    try {
+      await this.deps.db
+        .updateTable('workspace_inventory')
+        .set({ next_read_at: this.now().toISOString() })
+        .where('kind', '=', 'dynamic')
+        .where((eb) =>
+          eb.exists(
+            eb
+              .selectFrom('workspace_inventory_read')
+              .select('number')
+              .whereRef('inventory_id', '=', 'workspace_inventory.id')
+              .whereRef('number', '=', 'workspace_inventory.last_read')
+              .where((or) =>
+                or.or([
+                  or('text', 'not like', `${ANSWER_FORM}%`),
+                  or(
+                    'workspace_inventory_read.version',
+                    '!=',
+                    or.ref('workspace_inventory.version'),
+                  ),
+                ]),
+              ),
+          ),
+        )
+        .execute();
+    } catch (e) {
+      this.deps.log.warn({ err: (e as Error).message }, 'inventory schedule');
+    }
   }
 
   stop(): void {
@@ -194,17 +192,48 @@ export class InventoryReads {
     }
   }
 
-  /** Reads it now; a read already going on is the one waited for. Never throws. */
+  /** Reads it as its schedule does; a read already going on is the one waited for. Never throws. */
   read(id: string): Promise<ReadOutcome> {
-    let going = this.reading.get(id);
-    if (!going) {
-      going = this.readOnce(id).finally(() => this.reading.delete(id));
-      this.reading.set(id, going);
-    }
-    return going;
+    return this.reading.get(id)?.now ?? this.begin(id);
   }
 
-  private async readOnce(id: string): Promise<ReadOutcome> {
+  /**
+   * AFS-490: reads it now, for someone who asked: a read that began before does not have what was
+   * changed since, so another follows it. Those who ask meanwhile share that one.
+   */
+  readFresh(id: string): Promise<ReadOutcome> {
+    const going = this.reading.get(id);
+    if (!going) return this.begin(id);
+    going.next ??= going.now.then(() => this.read(id));
+    return going.next;
+  }
+
+  private begin(id: string): Promise<ReadOutcome> {
+    const now = this.readLatest(id).finally(() => this.reading.delete(id));
+    this.reading.set(id, { now });
+    return now;
+  }
+
+  /** Reads with the configuration there is when the answer comes: one changed meanwhile again. */
+  private async readLatest(id: string): Promise<ReadOutcome> {
+    try {
+      for (let tries = 0; tries < MOVED_TRIES; tries++) {
+        const outcome = await this.readOnce(id);
+        if (outcome) return outcome;
+      }
+      return {
+        ok: false,
+        error: 'Its configuration keeps changing while it is read: read it again',
+      };
+    } catch (e) {
+      // The database: nothing was kept, and the next read tries again.
+      this.deps.log.warn({ err: (e as Error).message }, 'inventory read');
+      return { ok: false, error: 'The read could not be kept: try again' };
+    }
+  }
+
+  /** Undefined: its configuration changed while it was read, and nothing was kept. */
+  private async readOnce(id: string): Promise<ReadOutcome | undefined> {
     const { db } = this.deps;
     const row = await db
       .selectFrom('workspace_inventory')
@@ -244,15 +273,19 @@ export class InventoryReads {
       if (Buffer.byteLength(out) > ANSWER_MAX_BYTES)
         throw new Error('The answer is larger than 32 MiB');
       const answer = answerText(out);
-      const kept = await this.keep(row.id, row.version, answer, next, started);
+      const kept = await this.keep(row, answer, next, started);
       return { ok: true, ...kept, hosts: answer.hosts, groups: answer.groups };
     } catch (e) {
-      const error = hide(shortError((e as Error).message), secrets);
-      await db
-        .updateTable('workspace_inventory')
-        .set({ failed_at: started.toISOString(), read_error: error, next_read_at: next })
-        .where('id', '=', id)
-        .execute();
+      if (e instanceof Moved) return undefined;
+      // Hidden before it is cut: half a secret is one too. AFS-488: those of its text as well.
+      const error = shortError(hide((e as Error).message, [...secrets, ...hiddenValues(row.text)]));
+      const done = await sameConfiguration(
+        db
+          .updateTable('workspace_inventory')
+          .set({ failed_at: started.toISOString(), read_error: error, next_read_at: next }),
+        row,
+      ).executeTakeFirst();
+      if (Number(done.numUpdatedRows) !== 1) return undefined;
       this.deps.log.warn({ inventory: row.name, error }, 'inventory read failed');
       return { ok: false, error };
     }
@@ -260,14 +293,22 @@ export class InventoryReads {
 
   /** Keeps an answer: the same as the newest moves its time, another is a new read. */
   private async keep(
-    id: string,
-    version: number,
+    row: WorkspaceInventoryTable,
     answer: { text: string; hosts: number; groups: number },
     next: string | null,
     at: Date,
   ): Promise<{ number: number; changed: boolean }> {
     const now = at.toISOString();
+    const { id, version } = row;
     return this.deps.db.transaction().execute(async (trx) => {
+      // First, so a change of the configuration comes before this or after it, never within.
+      const held = await sameConfiguration(
+        trx
+          .updateTable('workspace_inventory')
+          .set({ failed_at: null, read_error: null, next_read_at: next }),
+        row,
+      ).executeTakeFirst();
+      if (Number(held.numUpdatedRows) !== 1) throw new Moved();
       const newest = await trx
         .selectFrom('workspace_inventory_read')
         .select(['number', 'text'])
@@ -309,7 +350,7 @@ export class InventoryReads {
       }
       await trx
         .updateTable('workspace_inventory')
-        .set({ last_read: number, failed_at: null, read_error: null, next_read_at: next })
+        .set({ last_read: number })
         .where('id', '=', id)
         .execute();
       return { number, changed };

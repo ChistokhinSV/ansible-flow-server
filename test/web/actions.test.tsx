@@ -309,6 +309,48 @@ describe('actions', () => {
     expect(window.location.pathname).toBe('/operations/runs/r1');
   });
 
+  it('AFS-481: the operation changed under an open page: says what, asks again, then runs what it shows', async () => {
+    const confirm = vi.fn((_question: string) => true);
+    vi.stubGlobal('confirm', confirm);
+    const [old, now] = ['a', 'b'].map((c) => `sha256:${c.repeat(64)}`);
+    const check = { ...form, mode: 'check', happens: ['It runs as a check.'], seen: old };
+    routes = {
+      ...actionOnly(),
+      'GET /operations/published/c1': () => ({ body: check }),
+      'POST /operations/published/c1/run': (body) =>
+        (body as { seen?: string }).seen === now
+          ? { status: 201, body: { id: 'r1', number: 12, progress: '/operations/runs/r1' } }
+          : {
+              status: 409,
+              body: {
+                error: 'operation_changed',
+                message: 'changed',
+                form: { ...form, seen: now },
+              },
+            },
+      'GET /operations/published/runs/r1': () => ({ body: progress() }),
+    };
+    window.history.replaceState(null, '', '/operations/c1');
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'sw-edge-02' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /Nothing ran: .*It runs for real now; it ran as a check when you opened it/,
+    );
+    expect(confirm.mock.calls[0]?.[0]).toMatch(/as a check now\?/);
+    // The page shows what it is now, and what was picked is kept.
+    expect(screen.getByText('It runs for real: it changes the machines it runs on.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+    expect(confirm.mock.calls[1]?.[0]).toMatch(/for real now\? Switch on 1 host: sw-edge-02/);
+    await waitFor(() => expect(window.location.pathname).toBe('/operations/runs/r1'));
+    expect(
+      asked
+        .filter((a) => a.key === 'POST /operations/published/c1/run')
+        .map((a) => (a.body as { seen: string }).seen),
+    ).toEqual([old, now]);
+  });
+
   // AFS-215 (ADR-0040 §5): the host picker.
   const pickerForm = (field: object) => ({
     ...form,

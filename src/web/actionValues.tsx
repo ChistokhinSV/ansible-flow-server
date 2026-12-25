@@ -3,8 +3,8 @@
 // runs with the operation's start values, changed here in place with the launch form's
 // widgets and saved to the configuration (one set of values, two places to change it). A secret is
 // never kept in an operation: it is said where it comes from instead.
-import { inputText } from '@ansible-flow/core/run/launch';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { valueText } from '../server/launch/values';
 import { atLeast, useProjectAccess } from './access';
 import { type Action, ApiError, api } from './api';
 import { holdUnsaved, Link } from './router';
@@ -52,15 +52,15 @@ function startLine(
         {own.length
           ? `The form starts with ${own.join(', ')} picked (the form's own start hosts, set under Settings).`
           : `The form starts with no host picked: who runs it picks.${
-              a.name in startValues && inputText(startValues[a.name]).trim()
-                ? ` The operation's start value (${inputText(startValues[a.name]).trim()}) is not used for a host list.`
+              a.name in startValues && valueText(startValues[a.name]).trim()
+                ? ` The operation's start value (${valueText(startValues[a.name]).trim()}) is not used for a host list.`
                 : ''
             } To start with hosts picked, give them under Operation's form.`}
       </div>
     );
   }
   if (!(a.name in startValues)) return null;
-  const text = inputText(startValues[a.name]);
+  const text = valueText(startValues[a.name]);
   if (!text.trim()) return null;
   const outside = !!a.choices?.length && !a.choices.includes(text.trim());
   return (
@@ -118,7 +118,7 @@ export function ActionValues({
   });
   const fixed = inputs.filter((i) => !action.asked.some((a) => a.name === i.name));
   const textOf = (i: ValueInput) =>
-    typed[i.name] ?? (i.name in startValues ? inputText(startValues[i.name]) : '');
+    typed[i.name] ?? (i.name in startValues ? valueText(startValues[i.name]) : '');
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -155,7 +155,7 @@ export function ActionValues({
     const value = textOf(i);
     const set = (text: string) => {
       setSaved(undefined);
-      const was = i.name in startValues ? inputText(startValues[i.name]) : '';
+      const was = i.name in startValues ? valueText(startValues[i.name]) : '';
       const next = { ...typed };
       if (text === was) delete next[i.name];
       else next[i.name] = text;

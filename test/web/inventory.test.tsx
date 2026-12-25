@@ -243,6 +243,35 @@ describe('the inventory tab', () => {
     await waitFor(() => expect(screen.queryByText('2 changes')).toBeNull());
   });
 
+  it('picking another inventory shows it (AFS-501)', async () => {
+    const other = 'inventories/spare.yml';
+    const both = [{ path: FILE, named: true }, { path: other }];
+    const view = (inventory: string, host: string) => () => ({
+      body: {
+        branch: 'main',
+        commit: COMMIT,
+        inventory,
+        inventories: both,
+        model: model({
+          edgeHosts: [host],
+          hosts: [{ name: host, written: true, groups: ['edge'], vars: [] }],
+        }),
+        mayChange: true,
+      },
+    });
+    routes['GET /projects/p1/inventory'] = view(FILE, 'sw-edge-07');
+    routes[`GET /projects/p1/inventory?inventory=${encodeURIComponent(other)}`] = view(
+      other,
+      'sw-spare-01',
+    );
+    window.history.replaceState(null, '', '/w/net/edge/inventory');
+    render(<App />);
+    const list = (await screen.findByDisplayValue(/lab\.yml/)) as HTMLSelectElement;
+    fireEvent.change(list, { target: { value: other } });
+    expect(await screen.findByDisplayValue(/spare\.yml/)).toBeTruthy();
+    await waitFor(() => expect(document.body.textContent).toContain('sw-spare-01'));
+  });
+
   it('is read-only for ro, and says why', async () => {
     routes['GET /projects/p1/access'] = () => ({
       body: { admin: false, workspace: 'ro', approve: false, flows: {} },

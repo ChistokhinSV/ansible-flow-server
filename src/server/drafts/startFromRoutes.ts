@@ -28,6 +28,7 @@ import {
   fromAwx,
   fromPlaybook,
   playbooksIn,
+  refuseDamaged,
   repositoryIO,
   StartFromError,
   sampleBindings,
@@ -211,6 +212,7 @@ export function registerStartFrom(
               'playbook' in body ? body.playbook : `AWX ${body.awx.kind} template ${body.awx.id}`;
             notes = result.notes;
             made = result.text;
+            refuseDamaged(made, io);
             return made;
           },
         );
@@ -257,13 +259,11 @@ export function registerStartFrom(
         const step = { key: node.key, impl: node.expanded_from?.step.impl ?? node.impl };
         if (step.impl?.kind !== 'role')
           throw new DraftError('refused', 'Only a step that runs a role expands into a subflow');
-        const read = await expandRoleSource(
-          repositoryIO(git, project.id, draft.baseCommit),
-          step,
-          newId,
-        );
+        const io = repositoryIO(git, project.id, draft.baseCommit);
+        const read = await expandRoleSource(io, step, newId);
         if (!read.source || !read.expanded)
           throw new DraftError('refused', read.error ?? 'The role could not be read');
+        refuseDamaged(JSON.stringify(read.source), io);
         const done = await drafts.apply(
           draft.id,
           { id: me.id, login: me.login, name: me.name },

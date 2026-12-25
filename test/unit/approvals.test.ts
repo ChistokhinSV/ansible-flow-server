@@ -2,12 +2,12 @@
 // waits at it holding no worker; only someone allowed decides it (the approve grant, the
 // approval's approvers, not who launched it); the run goes on with the segment the decision
 // picks, also after a restart; a gate whose time ran out times out; a stopped run asks nobody.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunView } from '@ansible-flow/core/protocol';
 import { runsDir } from '@ansible-flow/node/run/pastRuns';
-import type { RunFlowRequest } from '@ansible-flow/node/run/runFlow';
+import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createGrant } from '../../src/server/access/grants';
@@ -38,7 +38,7 @@ import {
   updateWorkspace,
 } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
-import { Executor } from '../../src/server/runs/executor';
+import { Executor, type ExecutorOptions } from '../../src/server/runs/executor';
 import { RunQueue } from '../../src/server/runs/queue';
 import { seal } from '../../src/server/secrets/crypto';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
@@ -150,7 +150,7 @@ afterAll(async () => {
 });
 
 /** Ansible: the start segment carries the hosts waiting at the gate; the others end. */
-function executor(dataDir: string) {
+function executor(dataDir: string, follow?: ExecutorOptions['follow']) {
   return new Executor(
     {
       db: database.db,
@@ -170,7 +170,8 @@ function executor(dataDir: string) {
       heartbeatMs: 30,
       pollMs: 20,
       server: () => ({ url: 'https://afs.example.net', verifyTls: false }),
-      runner: async (request: RunFlowRequest) => {
+      ...(follow ? { follow } : {}),
+      runner: async (request: RunFlowRequest, hooks: RunFlowHooks) => {
         // AFS-116: what the run's container gets to reach the server, and its token meanwhile.
         const env = request.env as { options?: string[] };
         const tokens = await database.db
@@ -186,6 +187,21 @@ function executor(dataDir: string) {
         });
         const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
         mkdirSync(dir, { recursive: true });
+        if (follow) {
+          const spec = {
+            command: 'docker',
+            args: ['run', 'img', 'sh', '-c', "ansible-playbook 'x'"],
+          };
+          const going = await hooks.execute?.(spec as never, {}, () => false);
+          const rc = await going?.exit;
+          return {
+            id: request.id,
+            mode: request.mode,
+            state: 'done',
+            rc,
+            error: 'The run produced no events',
+          } as RunView;
+        }
         writeFileSync(
           join(dir, 'events.jsonl'),
           request.playbook.endsWith('seg_start.yml') ? stats(carried) : stats({}),
@@ -202,11 +218,11 @@ function executor(dataDir: string) {
   );
 }
 
-async function launch(which = config, by = 'dana') {
+async function launch(which = config, by = 'dana', request: { limit?: string } = {}) {
   const c = (await new LaunchConfigs(database.db, git).get(which)) as NonNullable<
     Awaited<ReturnType<LaunchConfigs['get']>>
   >;
-  const prepared = await prepareLaunch({ db: database.db, git, sync }, c, {});
+  const prepared = await prepareLaunch({ db: database.db, git, sync }, c, request);
   if (!prepared.ok) throw new Error(JSON.stringify(prepared.problems));
   return queue.enqueue(
     prepared.launch,
@@ -305,6 +321,36 @@ describe('a run of a flow with an approval', () => {
     // The whole playbook, once: no segment, no gate, nobody asked.
     expect(ran.map((r) => segmentOf(r.playbook))).toEqual([undefined]);
     expect(await gatesOf(database.db, run.id)).toEqual([]);
+  });
+
+  it('AFS-466: asks before Ansible starts whether the localhost it adds is a device, and says why it did not start', async () => {
+    const why =
+      'Not started: part of this run works on the controller, and the inventory has localhost as a host this run would reach';
+    let command = '';
+    let facts: Record<string, unknown> = {};
+    const ex = executor(join(root, 'data-guard'), (spec, _env, log) => {
+      command = spec.args.at(-1) ?? '';
+      const [dir] = readdirSync(join(root, 'data-guard'), { recursive: true })
+        .map(String)
+        .filter((f) => f.endsWith('limit_guard.json'));
+      facts = JSON.parse(readFileSync(join(root, 'data-guard', dir as string), 'utf8'));
+      log(why);
+      return {
+        exit: Promise.resolve(5),
+        terminate() {},
+        leave() {},
+        left: false,
+        notStarted: false,
+      };
+    });
+    const run = await launch(config, 'dana', { limit: 'fw-01' });
+    await ex.start();
+    await stateIs(run.id, 'failed');
+    await ex.stop();
+    expect(command).toMatch(/limit_guard\.py && ansible-playbook 'x' --limit fw-01,localhost$/);
+    // The limit as it was given: what localhost lets in beyond it is what the check looks for.
+    expect(facts).toMatchObject({ limit: 'fw-01', hosts: expect.arrayContaining(run.targets) });
+    expect((await queue.get(run.id))?.error).toBe(why);
   });
 
   it('waits at it, holding no worker; the right person approves, and it goes on', async () => {

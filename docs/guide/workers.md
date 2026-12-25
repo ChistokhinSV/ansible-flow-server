@@ -213,6 +213,10 @@ that cannot reach the server.
   the restart cut the run off when the job had not ended. A spool that does not fit
   `AFS_WORKER_SPOOL_MB` at that start is not sent: the worker's log says so, and the run stays
   lost on the server.
+- A worker that starts again removes the run containers its last start left before anything else.
+  While its container engine does not confirm that they are gone, it takes no job and sends no
+  heartbeat, so the server still says **out of contact**: one of them may be changing devices. See
+  [When the container engine stops answering](runs.md#when-the-container-engine-stops-answering).
 - A report that comes after its run was lost (given up on, or past the contact limit) is still
   taken: the worker is told to stop the run, and what it sends is kept beside the lost run as a
   **late report** (`run.late-report` in the audit log), not as the run's result.

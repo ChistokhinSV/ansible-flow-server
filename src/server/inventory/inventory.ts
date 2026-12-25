@@ -4,13 +4,17 @@
 // applies the `inventory` tool's ops to the files in memory, all or none. The server only feeds
 // them the repository, keeps what the page sees free of secrets (the model masks values; the diff
 // of a preview is masked here, line by line) and turns a plan into one commit (`saveFiles`).
-import { maskedValue, secretName } from '@ansible-flow/core/inventory/edit';
+import { isUtf8 } from 'node:buffer';
 import {
   type InventoryData,
   type InventoryFs,
   readInventory,
 } from '@ansible-flow/core/inventory/files';
-import { type InventoryModel, inventoryModel } from '@ansible-flow/core/inventory/model';
+import {
+  type InventoryModel,
+  inventoryModel,
+  type ModelVar,
+} from '@ansible-flow/core/inventory/model';
 import { defaultInventory, newInventoryText } from '@ansible-flow/core/inventory/origins';
 import {
   type InventoryChangeOp,
@@ -20,6 +24,17 @@ import {
 import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
 import { rootInventories } from './found';
+import { type HiddenAt, hiddenByAnchor, maskText } from './mask';
+import {
+  NAME_MASK,
+  namedSecret,
+  secretInText,
+  secretLooking,
+  VALUE_MASK,
+  VAULT_MASK,
+} from './secretNames';
+
+export { maskText } from './mask';
 
 /** Ops in one save (ADR-0040 §1). */
 export const INVENTORY_MAX_OPS = 200;
@@ -55,6 +70,8 @@ interface Held {
 export class Overlay {
   private readonly files: Map<string, Held>;
   private reads = 0;
+  /** The files read whose bytes are not UTF-8. */
+  private readonly lossy = new Set<Held>();
 
   constructor(
     private readonly git: Git,
@@ -97,7 +114,25 @@ export class Overlay {
     if (++this.reads > INVENTORY_MAX_FILES) return undefined;
     const bytes = await this.git.read(this.project, this.commit, path).catch(() => undefined);
     held.text = bytes?.toString('utf8');
+    if (bytes && !isUtf8(bytes)) this.lossy.add(held);
     return held.text;
+  }
+
+  /**
+   * AFS-503: the read files a plan writes that are not UTF-8: written back from their text, every
+   * other byte in them would be lost.
+   */
+  notUtf8(plan: Pick<InventoryPlan, 'writes' | 'renames'>): string[] {
+    const before = (path: string) => {
+      const move = plan.renames.find(([, to]) => path === to || path.startsWith(`${to}/`));
+      return move ? move[0] + path.slice(move[1].length) : path;
+    };
+    return plan.writes
+      .flatMap((w) => [w.path, before(w.path)])
+      .filter((path, i, all) => {
+        const held = this.files.get(path);
+        return !!held && this.lossy.has(held) && all.indexOf(path) === i;
+      });
   }
 
   /** The designer's file interface over this overlay. */
@@ -199,24 +234,26 @@ export const firstChoice = (choices: InventoryChoice[]): string | undefined =>
   (choices.find((c) => c.named) ?? choices.find((c) => c.usedBy) ?? choices[0])?.path;
 
 /** No value of a masked variable reaches a page, whatever the model put beside it. */
-function withoutMasked(model: InventoryModel): InventoryModel {
-  const clean = <T extends { masked?: string; value?: unknown; text: string }>(v: T): T => {
+function withoutMasked(model: InventoryModel, hiddenAt: HiddenAt): InventoryModel {
+  const clean = (v: ModelVar): ModelVar => {
     if (v.masked) {
       const { value: _v, ...rest } = v;
-      return rest as T;
+      return rest;
     }
     // AFS-225 review: the designer masks a variable by its own name; a mapping or list under
     // another name (`creds: {password: …}`) keeps its secrets inside. Such a value is masked
     // as a whole: shown with its secrets hidden, and not editable in place (Replace or Remove).
-    const deep = deepMasked(v.value);
+    // AFS-488: names the designer does not know (`ansible_ssh_pass`) are masked here.
+    const named = secretLooking(v.key) || hiddenAt(v.file, v.line, v.key);
+    const deep = named ? { value: NAME_MASK, changed: true } : deepMasked(v.value);
     if (!deep.changed) return v;
     const { value: _v, ...rest } = v;
     const text = typeof deep.value === 'string' ? deep.value : JSON.stringify(deep.value);
     return {
       ...rest,
       text: text.length > 200 ? `${text.slice(0, 199)}…` : text,
-      masked: '(hidden: a value in it looks like a secret)',
-    } as T;
+      masked: named ? NAME_MASK : VALUE_MASK,
+    };
   };
   return {
     ...model,
@@ -225,26 +262,40 @@ function withoutMasked(model: InventoryModel): InventoryModel {
   };
 }
 
-/** A value with the secrets inside it masked: secret-looking keys at any depth, vault text. */
+/** AFS-488: Ansible's refusal of a host with a value names the value: not a secret one. */
+export function withoutSecret<T extends { message: string }>(problem: T): T {
+  const said = /^(.+?) has the value (.*?): a host's variables/s.exec(problem.message);
+  if (!said || !(secretLooking(said[1] as string) || secretInText(said[2] as string)))
+    return problem;
+  return {
+    ...problem,
+    message: `${said[1]} has a value: a host's variables go under it, on the next line, indented`,
+  };
+}
+
+/** A value with the secrets inside it masked: secret-looking names at any depth, secret text. */
 export function deepMasked(value: unknown): { value: unknown; changed: boolean } {
   let changed = false;
   const walk = (v: unknown): unknown => {
-    if (typeof v === 'string' && /\$ANSIBLE_VAULT/.test(v)) {
-      changed = true;
-      return '(vaulted)';
+    if (typeof v === 'string') {
+      const mask = secretInText(v);
+      if (mask) changed = true;
+      return mask ?? v;
     }
     if (Array.isArray(v)) return v.map(walk);
-    if (v && typeof v === 'object')
+    if (v && typeof v === 'object') {
+      const named = namedSecret(v);
       return Object.fromEntries(
         Object.entries(v).map(([k, inner]) => {
-          const mask = maskedValue({ key: k });
-          if (mask) {
-            changed = true;
-            return [k, mask];
-          }
-          return [k, walk(inner)];
+          if (!secretLooking(k) && !(named && k === 'value')) return [k, walk(inner)];
+          changed = true;
+          return [
+            k,
+            typeof inner === 'string' && inner.includes('$ANSIBLE_VAULT') ? VAULT_MASK : NAME_MASK,
+          ];
         }),
       );
+    }
     return v;
   };
   const out = walk(value);
@@ -266,7 +317,8 @@ export async function modelOfFs(
   inventory: string,
   host?: string,
 ): Promise<{ data: InventoryData; model: InventoryModel; hostVarsLeftOut: boolean }> {
-  const data = await readInventory(fs, inventory);
+  const read = await readInventory(fs, inventory);
+  const data = { ...read, problems: read.problems.map(withoutSecret) };
   const overview = inventoryModel(data, { hostVars: false });
   const large = overview.hosts.length > INVENTORY_HOST_VARS_UP_TO;
   const model = large
@@ -274,7 +326,11 @@ export async function modelOfFs(
       ? inventoryModel(data, { hostVars: [host] })
       : overview
     : inventoryModel(data);
-  return { data, model: withoutMasked(model), hostVarsLeftOut: large && !host };
+  return {
+    data,
+    model: withoutMasked(model, hiddenByAnchor([...data.texts, ...data.varFiles])),
+    hostVarsLeftOut: large && !host,
+  };
 }
 
 /** The answer of GET …/inventory, kept per project, commit, inventory and host asked. */
@@ -365,111 +421,6 @@ export function opNames(op: InventoryChangeOp): string {
   ].join(' ');
 }
 
-/**
- * One line on its own, masked: INI's `name=value`, and a YAML key whose value is on the line. A
- * file's text is masked with `maskText`, which also hides the lines a value goes on over.
- */
-export function maskLine(line: string): string {
-  if (/\$ANSIBLE_VAULT/.test(line) || /^\s*[0-9a-f]{20,}\s*$/i.test(line))
-    return line.replace(/\S.*$/, '(vaulted)');
-  // YAML `key: value`, a list item's `- key: value` too.
-  const yaml = /^(\s*(?:-\s+)?)(["']?)([^\s:"'#=]+)\2(\s*:\s+)(.+)$/.exec(line);
-  if (yaml) {
-    const [, lead, q, key, sep, value] = yaml as unknown as string[];
-    const mask = maskedValue({
-      key: key as string,
-      ...(/^!vault\b/.test((value as string).trim()) ? { vaulted: true as const } : {}),
-    });
-    if (mask) return `${lead}${q}${key}${q}${sep}${mask}`;
-    return line;
-  }
-  // INI `name=value`, one or several on a host's line.
-  return line.replace(/([^\s=]+)=("[^"]*"|'[^']*'|\S+)/g, (all, key: string) =>
-    secretName(key) ? `${key}=${maskedValue({ key }) ?? '(hidden)'}` : all,
-  );
-}
-
-/** What a value the page must not see is replaced with, keeping the line's indentation. */
-const hideLine = (line: string, mask: string) => line.replace(/\S.*$/, mask);
-
-/**
- * Every line of a file's text, masked as a whole (AFS-225 review): a secret-looking key's value
- * is hidden on its own line and on every line that belongs to it: a block scalar (`|`, `>`, with
- * chomping and indentation indicators), a nested mapping or list, a plain scalar continued on more
- * indented lines, a quoted scalar until it closes, a vaulted value. A line is only as safe as the
- * lines above it say, so a diff masks whole files, never lines alone. INI lines stand alone.
- */
-export function maskText(text: string): string[] {
-  const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n');
-  const out: string[] = [];
-  /** Hiding a value: lines more indented than its key (or `- ` items at its indent) are it. */
-  let hiding: { indent: number; mask: string } | undefined;
-  /** Inside a quoted scalar that has not closed yet. */
-  let quote: { char: string; mask: string } | undefined;
-  for (const line of lines) {
-    if (quote) {
-      out.push(hideLine(line, quote.mask));
-      if (closesQuote(line, quote.char)) quote = undefined;
-      continue;
-    }
-    const indent = line.length - line.trimStart().length;
-    if (hiding) {
-      const blank = line.trim() === '';
-      const item = indent === hiding.indent && /^\s*-(\s|$)/.test(line);
-      if (blank || indent > hiding.indent || item) {
-        out.push(blank ? line : hideLine(line, hiding.mask));
-        continue;
-      }
-      hiding = undefined;
-    }
-    if (/\$ANSIBLE_VAULT/.test(line) || /^\s*[0-9a-f]{20,}\s*$/i.test(line)) {
-      out.push(hideLine(line, '(vaulted)'));
-      continue;
-    }
-    // YAML `key: value` or `key:`, a list item's `- key: value` too.
-    const yaml = /^(\s*(?:-\s+)?)(["']?)([^\s:"'#=]+)\2(\s*:)(?:(\s+)(.*))?$/.exec(line);
-    if (yaml) {
-      const [, lead = '', q = '', key = '', colon = '', space = '', raw = ''] = yaml;
-      const value = raw.trim();
-      const vaulted = /^!vault\b/.test(value);
-      const mask = maskedValue({ key, ...(vaulted ? { vaulted: true as const } : {}) });
-      if (!mask) {
-        out.push(line);
-        continue;
-      }
-      out.push(value ? `${lead}${q}${key}${q}${colon}${space}${mask}` : line);
-      // What follows, more indented, is this value: a block, a mapping, a list, a continuation.
-      hiding = { indent: lead.length, mask };
-      const opens = /^(?:!\S+\s+)?(["'])/.exec(value);
-      if (opens) {
-        const char = opens[1] as string;
-        if (!closesQuote(value.slice(value.indexOf(char) + 1), char)) quote = { char, mask };
-      }
-      continue;
-    }
-    out.push(maskLine(line));
-  }
-  return out;
-}
-
-/** The quoted scalar ends on this text: a closing quote not escaped (`\"`, or `''` in single). */
-function closesQuote(text: string, char: string): boolean {
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (char === '"' && c === '\\') {
-      i++;
-      continue;
-    }
-    if (c !== char) continue;
-    if (char === "'" && text[i + 1] === "'") {
-      i++;
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
 /** A line of a diff: kept (` `), taken out (`-`) or put in (`+`); `line` one-based, after. */
 export interface DiffLine {
   type: ' ' | '-' | '+';
@@ -491,13 +442,13 @@ const CONTEXT = 2;
 
 /**
  * The lines that changed between two texts, with a little around them. Compared as written, shown
- * as each whole file masks them (`maskText`), context lines too.
+ * as each whole file masks them (`maskText`), context lines too. `path`: what the file is.
  */
-export function lineDiff(before: string, after: string): DiffLine[] {
+export function lineDiff(before: string, after: string, path = ''): DiffLine[] {
   const a = before === '' ? [] : before.replace(/\n$/, '').split('\n');
   const b = after === '' ? [] : after.replace(/\n$/, '').split('\n');
-  const shownA = maskText(before);
-  const shownB = maskText(after);
+  const shownA = maskText(before, path);
+  const shownB = maskText(after, path);
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let endA = a.length;
@@ -576,7 +527,7 @@ export async function planDiffs(overlay: Overlay, plan: InventoryPlan): Promise<
       path: w.path,
       ...(from ? { from } : {}),
       ...(was === undefined ? { added: true } : {}),
-      lines: lineDiff(was ?? '', w.text),
+      lines: lineDiff(was ?? '', w.text, w.path),
     });
   }
   // A rename with no write: the file moves as it is.
@@ -639,6 +590,12 @@ export async function planAt(
     ? planInventoryChanges(data, ops)
     : { writes: [], renames: [], lines: [] };
   if ('error' in planned) throw new InventoryRefused('refused', planned.error, planned.choose);
+  const lossy = work.notUtf8(planned);
+  if (lossy.length)
+    throw new InventoryRefused(
+      'refused',
+      `${lossy.join(', ')} ${lossy.length === 1 ? 'is' : 'are'} not UTF-8 text: a change here would damage other characters. Save it as UTF-8 first`,
+    );
   // The new file's text, changed by the ops, is one write.
   const writes = [
     ...before.writes.filter((w) => !planned.writes.some((p) => p.path === w.path)),

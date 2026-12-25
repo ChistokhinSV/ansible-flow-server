@@ -1,0 +1,110 @@
+// AFS-505: a check run's real changes inside roles, playbooks and included files are named before
+// it starts, and what cannot be read is said to be not known, never left out.
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { afterAll, describe, expect, it } from 'vitest';
+import { happensOf } from '../../src/server/launch/happens';
+import { insideSteps } from '../../src/server/launch/insideSteps';
+import { Git } from '../../src/server/projects/git';
+import { type TestRepo, testRepo } from './helpers/repo';
+
+const root = mkdtempSync(join(tmpdir(), 'afs-inside-test-'));
+const repos: TestRepo[] = [];
+afterAll(() => {
+  for (const r of repos) r.remove();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const step = (key: string, impl: object) => ({ id: key, key, title: key, type: 'task', impl });
+const flow = (...nodes: object[]) =>
+  ({
+    format: 2,
+    flow: { key: 'site', name: 'Site', version: 1 },
+    nodes: [{ id: 'start', key: 'start', title: 'Start', type: 'start' }, ...nodes],
+    edges: [],
+  }) as unknown as FlowDocument;
+const FILE = 'flows/site/site.flow.yaml';
+const REAL = '- name: Save\n  cisco.ios.ios_config:\n    save_when: always\n  check_mode: false\n';
+
+async function held(files: Record<string, string>, more?: (repo: TestRepo) => string) {
+  const repo = testRepo(files);
+  repos.push(repo);
+  const git = new Git({ reposDir: mkdtempSync(join(root, 'repos-')), allowLocal: true });
+  const branch = execFileSync('git', ['branch', '--show-current'], { cwd: repo.dir })
+    .toString()
+    .trim();
+  let commit = more?.(repo);
+  const newest = await git.sync('edge', repo.dir, branch);
+  commit ??= newest;
+  return { git, commit };
+}
+
+describe('AFS-505: what a check run does inside its steps', () => {
+  it('names the step whose role changes devices in a check, through the roles it uses', async () => {
+    const { git, commit } = await held({
+      'roles/site/tasks/main.yml': '- ansible.builtin.include_role:\n    name: base\n',
+      'roles/base/tasks/main.yml': REAL,
+      'roles/quiet/tasks/main.yml': '- ansible.builtin.debug:\n    msg: hello\n',
+    });
+    const doc = flow(
+      step('apply', { kind: 'role', ref: 'site' }),
+      step('greet', { kind: 'role', ref: 'quiet' }),
+    );
+    const said = await insideSteps(git, 'edge', commit, FILE, doc);
+    expect(said?.steps).toHaveLength(1);
+    expect(said?.steps[0]).toMatch(/^apply \(role site: .*check_mode/);
+    expect(said?.unknown).toEqual([]);
+    const { lines, inside } = happensOf(doc, said);
+    expect(inside).toEqual(said);
+    expect(lines.check.join('\n')).toMatch(/even in a check: apply \(role site/);
+    expect(lines.real.join('\n')).not.toMatch(/even in a check/);
+  });
+
+  it('says a role that is not in the repository is not known, and nothing of a plain flow', async () => {
+    const { git, commit } = await held({ 'README.md': 'Flows\n' });
+    const doc = flow(step('harden', { kind: 'role', ref: 'acme.net.harden' }));
+    const said = await insideSteps(git, 'edge', commit, FILE, doc);
+    expect(said).toEqual({ steps: [], unknown: [expect.stringMatching(/^harden \(role acme/)] });
+    expect(happensOf(doc, said).lines.check.join('\n')).toMatch(/Not known whether .*harden/);
+    const plain = flow(step('ntp', { kind: 'module', ref: 'cisco.ios.ios_ntp_global' }));
+    expect(await insideSteps(git, 'edge', commit, FILE, plain)).toBeUndefined();
+  });
+
+  it('files that cannot be read leave the step not known', async () => {
+    const { git } = await held({ 'README.md': 'Flows\n' });
+    const doc = flow(step('apply', { kind: 'role', ref: 'site' }));
+    expect(await insideSteps(git, 'edge', 'f'.repeat(40), FILE, doc)).toEqual({
+      steps: [],
+      unknown: ['apply (its files could not be read)'],
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    "a link out of the repository is not followed to the server's own files",
+    async () => {
+      const outside = join(root, 'outside.yml');
+      writeFileSync(outside, REAL);
+      const { git, commit } = await held({ 'README.md': 'Flows\n' }, (repo) => {
+        const run = (args: string[], input?: string) =>
+          execFileSync('git', args, { cwd: repo.dir, input }).toString().trim();
+        const blob = run(['hash-object', '-w', '--stdin'], outside);
+        run(['update-index', '--add', '--cacheinfo', `120000,${blob},roles/site/tasks/main.yml`]);
+        run([
+          '-c',
+          'user.name=Dana Whitfield',
+          '-c',
+          'user.email=dana@example.net',
+          'commit',
+          '-qm',
+          'Link',
+        ]);
+        return run(['rev-parse', 'HEAD']);
+      });
+      const doc = flow(step('apply', { kind: 'role', ref: 'site' }));
+      expect((await insideSteps(git, 'edge', commit, FILE, doc))?.steps ?? []).toEqual([]);
+    },
+  );
+});

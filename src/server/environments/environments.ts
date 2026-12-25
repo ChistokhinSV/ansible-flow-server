@@ -202,6 +202,7 @@ export interface EnvironmentDeps {
 export class Environments {
   private readonly run: Runner;
   private engine?: Engine;
+  private again: NodeJS.Timeout | undefined;
   private building?: Promise<void>;
   private stopped = false;
 
@@ -630,13 +631,30 @@ export class Environments {
       .set({ state: 'failed', error: 'The server stopped during the build', ended_at: now() })
       .where('state', '=', 'building')
       .execute();
-    if (!this.engine) this.deps.log.warn('No container engine answers: environments are not built');
+    if (!this.engine) {
+      this.deps.log.warn('No container engine answers: environments are not built');
+      if (this.deps.engine !== 'off') this.askAgain();
+    }
     this.kick();
     return this.engine;
   }
 
+  /** AFS-464: an engine that was away as the server started is found once it is back. */
+  private askAgain(): void {
+    this.again = setTimeout(async () => {
+      const found = await findEngine(this.deps.engine);
+      if (this.stopped) return;
+      if (!found) return this.askAgain();
+      this.engine = found;
+      this.deps.log.info({ engine: found }, 'Building environments');
+      this.kick();
+    }, 15_000);
+    this.again.unref();
+  }
+
   async stop(): Promise<void> {
     this.stopped = true;
+    clearTimeout(this.again);
     await this.building?.catch(() => undefined);
   }
 

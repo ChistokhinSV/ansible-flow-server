@@ -5,7 +5,9 @@
 import { inventoryTool } from '@ansible-flow/core/ai/inventory';
 import { readInventory } from '@ansible-flow/core/inventory/files';
 import type { Git } from '../projects/git';
-import { deepMasked, Overlay } from './inventory';
+import { deepMasked, Overlay, withoutSecret } from './inventory';
+import { type HiddenAt, hiddenByAnchor } from './mask';
+import { NAME_MASK, secretInText, secretLooking } from './secretNames';
 
 export const INVENTORY_TOOL = {
   name: 'inventory',
@@ -75,12 +77,17 @@ export async function listInventory(
     await git.tree(projectId, answer.commit),
   );
   const chosen = answer.inventory;
+  let hiddenAt: HiddenAt | undefined;
   const result = await inventoryTool(
     {
-      read: async () => ({
-        data: await readInventory(overlay.fs(), chosen),
-        label: `${chosen} at ${answer.commit?.slice(0, 12)}`,
-      }),
+      read: async () => {
+        const data = await readInventory(overlay.fs(), chosen);
+        hiddenAt = hiddenByAnchor([...data.texts, ...data.varFiles]);
+        return {
+          data: { ...data, problems: data.problems.map(withoutSecret) },
+          label: `${chosen} at ${answer.commit?.slice(0, 12)}`,
+        };
+      },
       write: async () => {
         throw new Error('Inventories change in git or on the Inventory tab, not here');
       },
@@ -97,15 +104,17 @@ export async function listInventory(
     'Details: action list with host or group. Changes: action edit with ops.',
     "Details: host or group. Changes: on the project's Inventory tab, or in git.",
   );
-  return { ...result, text: maskListed(text) };
+  return { ...result, text: maskListed(text, hiddenAt) };
 }
+
+const NOT_WHOLE = '(hidden: a long value, not shown in part)';
 
 /**
  * AFS-225 review: the designer's list masks a variable by its own name, so a mapping or list under
  * another name (`creds = {"password": ...}`) would show the secret inside it. Each listed value is
  * read back and masked as the Inventory tab masks it; vault text never goes out.
  */
-export function maskListed(text: string): string {
+export function maskListed(text: string, hiddenAt?: HiddenAt): string {
   return text
     .split('\n')
     .map((line) => {
@@ -113,11 +122,17 @@ export function maskListed(text: string): string {
       const listed = /^(\s*- [^=\s]+ = )(.*?)(\s{2}\([^()]*:\d+\))?$/.exec(line);
       if (!listed) return line;
       const [, head = '', shown = '', where = ''] = listed;
+      const name = head.replace(/^\s*- | = $/g, '');
+      const [, file = '', at = ''] = /\(([^()]*):(\d+)\)$/.exec(where) ?? [];
+      const secret = secretLooking(name) || hiddenAt?.(file, Number(at) - 1, name);
+      if (secret && !/^\((vaulted|hidden)/.test(shown)) return `${head}${NAME_MASK}${where}`;
       let value: unknown = shown;
       try {
         value = JSON.parse(shown);
       } catch {
-        return line;
+        // A long value is cut: what is left of its names cannot be trusted to say.
+        const mask = /^[[{]/.test(shown) ? NOT_WHOLE : secretInText(shown);
+        return mask ? `${head}${mask}${where}` : line;
       }
       const deep = deepMasked(value);
       return deep.changed ? `${head}${JSON.stringify(deep.value)}${where}` : line;

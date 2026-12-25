@@ -58,6 +58,9 @@ export interface JobSecrets {
   close(): Promise<void>;
 }
 
+/** How often the view of a going run is kept in its record. */
+export const VIEW_KEPT_MS = 3_000;
+
 export interface JobLink {
   /** In process (the built-in worker): this server's probes read the inventory beside the run. */
   readonly local: boolean;
@@ -94,6 +97,10 @@ export interface JobLink {
   outOfContact?(): boolean;
   /** AFS-338: the remote worker's name, as its runs' words say it. */
   readonly workerName?: string;
+  /** AFS-464: since when the container engine has not answered; null: it does again. */
+  engine?(away: { since: string } | null): void;
+  /** AFS-464: the worker stops and the run's end is not known: what it said is kept, no end is. */
+  leave?(): Promise<void> | void;
   /** Who asked the run to stop, by name; undefined: nobody. */
   stoppedBy(): Promise<string | undefined>;
   /** A person's name by their login. */
@@ -151,6 +158,11 @@ export interface LocalLinkDeps {
 export class LocalLink implements JobLink {
   readonly local = true;
   private readonly out: WriteStream;
+  /** The newest view not kept yet, when one was kept, and the keeping of it. */
+  private last: RunView | undefined;
+  private keptAt = 0;
+  private later: NodeJS.Timeout | undefined;
+  private keeping: Promise<void> = Promise.resolve();
   private project: Awaited<ReturnType<typeof getProject>> | undefined;
 
   constructor(
@@ -178,6 +190,37 @@ export class LocalLink implements JobLink {
 
   view(view: RunView): void {
     this.deps.hub?.publish(this.id, { kind: 'view', view });
+    this.last = view;
+    // AFS-464: kept as a remote worker's is: a server that goes away leaves how far each device got.
+    const due = this.keptAt + VIEW_KEPT_MS - Date.now();
+    if (due <= 0) this.keepLast();
+    // A long step says nothing for a while: what was last known is kept all the same.
+    else this.later ??= setTimeout(() => this.keepLast(), due).unref();
+  }
+
+  private keepLast(): void {
+    clearTimeout(this.later);
+    this.later = undefined;
+    const view = this.last;
+    if (!view) return;
+    this.last = undefined;
+    this.keptAt = Date.now();
+    this.keeping = this.keeping
+      .then(() => this.deps.queue.saveView(this.id, view))
+      .catch(() => undefined);
+  }
+
+  /** The record's own last view comes after every view kept on the way. */
+  private async lastKept(): Promise<void> {
+    clearTimeout(this.later);
+    this.later = undefined;
+    this.last = undefined;
+    await this.keeping;
+  }
+
+  async leave(): Promise<void> {
+    this.keepLast();
+    await this.keeping;
   }
 
   state(): void {
@@ -192,6 +235,13 @@ export class LocalLink implements JobLink {
     const r = this.job.run;
     this.project = await getProject(this.deps.db, r.project);
     if (!this.project) return undefined;
+    // AFS-492: the launch refused it already, unless the run was queued before the server could
+    // tell. A scenario check plays its steps and needs none of the files.
+    const missing =
+      r.kind === 'scenarios'
+        ? undefined
+        : await this.deps.workdirs.missing(this.project.id, r.commit);
+    if (missing) throw new Error(missing);
     // The commit's files: the project's own folder for its branch, else one for this run.
     const lasting = r.ref === this.project.gitRef && r.commit === this.project.commit;
     return this.deps.workdirs.checkout(this.project.id, r.commit, lasting, r.id);
@@ -289,6 +339,13 @@ export class LocalLink implements JobLink {
     if (title && view) void this.deps.queue.saveView(this.id, view).catch(() => undefined);
   }
 
+  engine(away: { since: string } | null): void {
+    void this.deps.queue
+      .keepEngineAway(this.id, away)
+      .catch(() => undefined)
+      .then(() => this.deps.hub?.publish(this.id, { kind: 'state' }));
+  }
+
   keepControl(control: StepRecord['control']) {
     return this.deps.queue.keepControl(this.id, control);
   }
@@ -348,6 +405,7 @@ export class LocalLink implements JobLink {
       state: 'running',
       approvals: approvalsOf(await gatesOf(db, this.id)),
     };
+    await this.lastKept();
     await queue.saveView(this.id, waiting);
     // AFS-177: what the driver said last goes on in the segment after the decision.
     if (control) await queue.keepControl(this.id, control);
@@ -367,6 +425,7 @@ export class LocalLink implements JobLink {
 
   async finish(outcome: Outcome, error: string | undefined, ended: Date, view?: RunView) {
     const r = this.job.run;
+    await this.lastKept();
     const done = await this.deps.queue.finish(this.id, this.job.token, outcome, error, ended, view);
     this.deps.hub?.ended(this.id);
     if (r.kind === 'scenarios') return done;

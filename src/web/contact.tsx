@@ -50,7 +50,8 @@ export function ContactNotices({
   const [giving, setGiving] = useState(false);
   const out = run.state === 'running' && run.contact;
   const lost = run.state === 'lost';
-  if (!out && !lost && !run.changedTwice?.length) return null;
+  const engineAway = run.state === 'running' && !out ? run.engineAway : undefined;
+  if (!out && !lost && !engineAway && !run.changedTwice?.length) return null;
   const worker = run.contact?.worker || run.lost?.worker || run.ranOn?.name || 'its worker';
   const giveUp = async () => {
     const partWay = partWayOf(run);
@@ -92,6 +93,16 @@ export function ContactNotices({
             </button>
           )}
           {(run.lostReport?.hosts.length ?? 0) > 0 && <LostReport run={run} />}
+        </p>
+      )}
+      {engineAway && (
+        <p className="notice warn contact-line" role="status" data-engine-away>
+          <span>
+            The container engine on {worker} has not answered since {hhmm(engineAway.since)}.
+            Ansible may still be running and changing hosts: the run is held until the engine says
+            how it ended.
+            {run.cancelRequested && ' Stop was asked: it is done as soon as the engine answers.'}
+          </span>
         </p>
       )}
       {lost && (

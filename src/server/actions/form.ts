@@ -1,14 +1,14 @@
 // AFS-401 (ADR-0042 §5, §6): a configuration's launch form outside the card view: the names its
 // host lists offer, the checks a value given for it must pass, and a launch by someone who may
 // not change the flow held to it. One set of checks for the card, a link and the Launch tab.
-import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
 import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
-import { inputText, parseInput } from '@ansible-flow/core/run/launch';
+import { parseInput } from '@ansible-flow/core/run/launch';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
-import { INVENTORY_FILE, inventoryTextAt } from '../inventories/store';
+import { INVENTORY_FILE, inventoryFs, inventoryTextAt } from '../inventories/store';
 import type { LaunchConfig } from '../launch/configs';
 import type { LaunchForm } from '../launch/prepare';
+import { valueText } from '../launch/values';
 import type { VarIndexes } from '../projects/vars';
 import {
   actionFields,
@@ -44,7 +44,7 @@ export async function inventoryOf(
       if (!deps.db) return undefined;
       const text = await inventoryTextAt(deps.db, kept.id, kept.version, kept.read);
       if (text === undefined) return undefined;
-      return await buildVarIndex(memoryFs({ [INVENTORY_FILE]: text }), {
+      return await buildVarIndex(inventoryFs(text), {
         inventory: INVENTORY_FILE,
       });
     }
@@ -159,7 +159,7 @@ export async function heldToForm(
   const given: Record<string, string> = {};
   const others: Record<string, string> = {};
   for (const [name, value] of Object.entries(inputs ?? {})) {
-    const text = typeof value === 'string' ? value : inputText(value);
+    const text = typeof value === 'string' ? value : valueText(value);
     if (asked.has(name)) {
       given[name] = text;
       continue;

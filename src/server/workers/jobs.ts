@@ -24,6 +24,7 @@ import { flowAt } from '../launch/configs';
 import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import type { Git } from '../projects/git';
+import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
 import {
   type ContactRecord,
@@ -35,10 +36,11 @@ import {
 } from '../runs/contact';
 import { eventsOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
+import { endedShort, type ViewOfEnd } from '../runs/cut';
 import { hide } from '../runs/executor';
 import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from '../runs/hostSets';
 import type { RunHub } from '../runs/hub';
-import type { GateSpec, LastGate } from '../runs/jobLink';
+import { type GateSpec, type LastGate, VIEW_KEPT_MS } from '../runs/jobLink';
 import type { Outcome, Run, RunQueue, StepRecord } from '../runs/queue';
 import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
@@ -54,8 +56,6 @@ export const MAX_WAIT_SEC = 25;
 const DIR_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 /** What an event batch may carry. */
 export const MAX_ITEMS = 500;
-/** AFS-332: a remote run's view is kept at most this often (its lost report is read from it). */
-const VIEW_KEPT_MS = 3_000;
 
 /** A job as a remote worker gets it from `claim`: the run, its lease, and what it needs. */
 export interface WorkerJob {
@@ -72,6 +72,8 @@ export interface WorkerJob {
   limitHosts?: string[];
   /** AFS-424: its workspace inventory's text, at the version it was launched with. */
   inventoryText?: string;
+  /** AFS-489: why it has none though the run names one. An older worker says it in its own words. */
+  inventoryProblem?: string;
   timeoutMinutes: number;
   recordInputs: boolean;
   /** A resumed run: the approval it goes on from, and the approvals so far. */
@@ -107,6 +109,8 @@ export type EventItem =
   | { kind: 'paused'; title: string | null; after?: boolean; view?: RunView; at?: string }
   /** AFS-333: the answer to a command (`step`, `points`, `inspect`) about this run. */
   | { kind: 'answer'; id: string; body: unknown; at?: string }
+  /** AFS-464: its container engine has not answered since then; null: it does again. */
+  | { kind: 'engine'; since: string | null; at?: string }
   /** AFS-45: a scenario check's job: one scenario's result, as it ended. */
   | { kind: 'scenario'; result: ScenarioResult; at?: string };
 
@@ -168,6 +172,17 @@ export class WorkerJobs {
     if (!job) return undefined;
     const r = job.run;
     try {
+      // AFS-492: as the built-in worker does (runs/jobLink.ts): not run without its files.
+      const missing =
+        r.kind === 'scenarios' ? undefined : await missingFiles(this.deps.git, r.project, r.commit);
+      if (missing) {
+        await queue.finish(r.id, job.token, 'failed', missing);
+        await appendFile(this.deps.outputFile(r.id), `Error: ${missing}\n`, { mode: 0o600 }).catch(
+          () => undefined,
+        );
+        this.deps.hub?.ended(r.id);
+        return undefined;
+      }
       // AFS-163: a run without its own image gets the server's default now, kept on the run.
       const image = r.eeImage ?? (await this.deps.defaultImage());
       if (!r.eeImage) await queue.keepImage(r.id, image);
@@ -195,6 +210,7 @@ export class WorkerJobs {
         inputs,
         ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
         ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
+        ...(job.inventoryProblem ? { inventoryProblem: job.inventoryProblem } : {}),
         timeoutMinutes: this.deps.timeoutMinutes(),
         recordInputs: this.deps.recordInputs(),
         ...(gate
@@ -457,7 +473,11 @@ export class WorkerJobs {
         hub?.publish(id, { kind: 'view', view });
         lastView = view;
       } else if (item.kind === 'state') hub?.publish(id, { kind: 'state' });
-      else if (item.kind === 'paused') {
+      else if (item.kind === 'engine') {
+        const since = item.since && Date.parse(item.since);
+        await queue.keepEngineAway(id, since ? { since: new Date(since).toISOString() } : null);
+        hub?.publish(id, { kind: 'state' });
+      } else if (item.kind === 'paused') {
         // AFS-333: as the built-in worker's link does: the record says the pause both ways, and
         // what the run did so far is kept while it waits.
         await queue.setPaused(id, token, item.title, !!item.after).catch(() => undefined);
@@ -486,12 +506,24 @@ export class WorkerJobs {
 
   /** When each remote run's view was last kept. */
   private readonly viewKept = new Map<string, number>();
+  /** When the newest view of a remote run is kept, if it is not yet. */
+  private readonly viewLater = new Map<string, NodeJS.Timeout>();
 
   private async keepView(id: string, view: unknown): Promise<void> {
-    const last = this.viewKept.get(id) ?? 0;
-    if (Date.now() - last < VIEW_KEPT_MS) return;
+    const due = (this.viewKept.get(id) ?? 0) + VIEW_KEPT_MS - Date.now();
+    this.dropLater(id);
+    if (due > 0) {
+      // AFS-464: a long step says nothing for a while: what was last known is kept all the same.
+      this.viewLater.set(id, setTimeout(() => void this.keepView(id, view), due).unref());
+      return;
+    }
     this.viewKept.set(id, Date.now());
     await this.deps.queue.saveView(id, view).catch(() => undefined);
+  }
+
+  private dropLater(id: string): void {
+    clearTimeout(this.viewLater.get(id));
+    this.viewLater.delete(id);
   }
 
   /** AFS-332: "-- Received from dc-east-2 at 06:40, after the run was lost --". */
@@ -656,6 +688,7 @@ export class WorkerJobs {
       state: 'running',
       approvals: approvalsOf(await gatesOf(db, id)),
     } as RunView;
+    this.dropLater(id);
     await queue.saveView(id, waiting);
     if (body.control) await queue.keepControl(id, body.control);
     if (!(await queue.wait(id, token))) throw new JobRefused(409, 'not_held', LOST);
@@ -692,6 +725,7 @@ export class WorkerJobs {
       await appendFile(this.deps.outputFile(id), text, { mode: 0o600 });
       hub?.publish(id, { kind: 'output', text });
     }
+    this.dropLater(id);
     if (!(await queue.finish(id, token, body.outcome, error, ended, view)))
       throw new JobRefused(409, 'not_held', LOST);
     hub?.ended(id);
@@ -732,7 +766,11 @@ export class WorkerJobs {
     // AFS-349: a report of a run the worker stopped (told to, as the run was lost) or that ended
     // early: its hosts in the last step are part-way, not finished.
     const summary = view?.summary as (SummaryOfPlaces & { stoppedEarly?: boolean }) | undefined;
-    const cut = body.outcome === 'cancelled' || !!summary?.stoppedEarly;
+    // AFS-462: so are those of a run whose Ansible was killed.
+    const cut =
+      body.outcome === 'cancelled' ||
+      !!summary?.stoppedEarly ||
+      (body.outcome === 'failed' && endedShort(view as ViewOfEnd | undefined));
     const places = view ? hostPlaces(summary, titles, [], cut) : undefined;
     // AFS-362 (R1E3-1): hosts that reached no end of the flow are where its host list says.
     const doc =
@@ -814,6 +852,7 @@ export class WorkerJobs {
     this.written.delete(id);
     void this.remote.forget(id);
     this.viewKept.delete(id);
+    this.dropLater(id);
     void revokeRunTokens(this.deps.db, id).catch(() => undefined);
   }
 

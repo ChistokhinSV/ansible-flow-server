@@ -10,12 +10,14 @@ import {
   ActionRefused,
   actionAddress,
   linkWithValues,
+  movedForm,
   progressAddress,
   startAction,
   valueWords,
 } from './actions';
 import { type Action, type ActionLink, type ActionToken, ApiError, api } from './api';
 import { ask } from './confirm';
+import { formChangedWords } from './planWords';
 import { Link, navigate } from './router';
 import { Fold, Labelled, Loading, messageOf, PageHead, Time, useLoad } from './ui';
 
@@ -48,9 +50,12 @@ export function ActionLinkPage({ id }: { id: string }) {
     setError(undefined);
     const from = { link: true as const, reply: l.reply };
     try {
-      navigate(await startAction(id, l.values, from));
+      navigate(await startAction(id, l.values, from, l.form.seen));
     } catch (e) {
-      setError(messageOf(e));
+      // AFS-481: the operation is another than this page showed: it is read again and shown.
+      const now = movedForm(e);
+      setError(now ? formChangedWords(l.form, now) : messageOf(e));
+      if (now) link.reload();
     } finally {
       setBusy(false);
     }
@@ -112,6 +117,11 @@ export function ActionLinkPage({ id }: { id: string }) {
                 : 'The link gives no values: fill in what it asks, then Run.'}
           </p>
         )}
+        {error && (
+          <p className="notice error" role="alert">
+            {error}
+          </p>
+        )}
         {notes}
         <ActionFormView
           id={id}
@@ -168,7 +178,14 @@ export function ActionLinkPage({ id }: { id: string }) {
             {busy ? 'Starting…' : 'Run'}
           </button>
           {f.fields.length > 0 && (
-            <button type="button" disabled={busy} onClick={() => setChange(true)}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setError(undefined);
+                setChange(true);
+              }}
+            >
               Change the values
             </button>
           )}

@@ -23,6 +23,42 @@ const inventory: InventoryNames = {
 };
 
 describe('readPlaybook', () => {
+  it('AFS-463: reads what Ansible would take beside the playbook, and every way to set an address', async () => {
+    const held = async (files: Record<string, string>) =>
+      (await readPlaybook(repo(files), 'pb/site.yml', async () => Object.keys(files))).refused;
+    const play = (more: string) => `- hosts: edge\n${more}`;
+    const ADDRESS = "{ansible_host: '{{ where }}'}";
+    const roles = play('  roles: [app]\n');
+    const near = '- ping:\n';
+    for (const files of [
+      {
+        'pb/site.yml': `- import_playbook: two.yml\n  vars: ${ADDRESS}\n`,
+        'pb/two.yml': play('  tasks: [{ping: }]\n'),
+      },
+      { 'pb/site.yml': play("  vars_prompt: [{name: ansible_host, default: '{{ where }}'}]\n") },
+      {
+        'pb/site.yml': roles,
+        'pb/roles/app/meta/main.yml': 'dependencies: [base]\n',
+        'pb/roles/base/tasks/main.yml': '- ping:\n  delegate_to: sw-core-01\n',
+        'roles/base/tasks/main.yml': near,
+      },
+      {
+        'pb/site.yml': roles,
+        'pb/roles/app/tasks/main.yml': "- include_vars: '{{ ansible_os_family }}.yml'\n",
+        'pb/vars/Debian.yml': "ansible_host: '{{ where }}'\n",
+      },
+    ] as Record<string, string>[])
+      expect((await held(files)).length, JSON.stringify(files)).toBeGreaterThan(0);
+    expect(
+      await held({
+        'pb/site.yml': `${roles}  tasks: [{include_vars: 'vars/{{ ansible_os_family }}.yml'}]\n`,
+        'pb/roles/app/meta/main.yml': 'dependencies: [base]\n',
+        'pb/roles/base/tasks/main.yml': near,
+        'pb/vars/Debian.yml': 'package: x\n',
+      }),
+    ).toEqual([]);
+  });
+
   it('follows imports and roles, and finds controller work, delegation and added hosts', async () => {
     const read = repo({
       'site.yml':
@@ -42,6 +78,20 @@ describe('readPlaybook', () => {
       'plays/fw.yml:4: a task delegated to sw-edge-01',
       'roles/backup/tasks/main.yml:2: add_host adds hosts while it runs',
     ]);
+  });
+
+  it('finds an applied delegation, and in a device scope an address that is set (AFS-463)', async () => {
+    const files: Record<string, string> = {
+      'site.yml':
+        '- hosts: all\n  vars_files: [net.yml]\n  tasks:\n    - include_tasks:\n        file: two.yml\n        apply: {delegate_to: sw-edge-01}\n',
+      'two.yml': '- set_fact: {ansible_host: 192.0.2.9}\n',
+      'net.yml': 'ansible_host: 192.0.2.8\n',
+    };
+    const applied = 'site.yml:4: a task delegated to sw-edge-01';
+    expect((await readPlaybook(repo(files), 'site.yml')).refused).toEqual([applied]);
+    const held = await readPlaybook(repo(files), 'site.yml', async () => Object.keys(files));
+    expect(held.refused).toContain(applied);
+    expect(held.refused.join()).toMatch(/net\.yml:1: it sets ansible_host.*two\.yml:1: it sets/);
   });
 
   it('refuses what it cannot read now', async () => {

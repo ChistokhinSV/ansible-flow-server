@@ -19,6 +19,7 @@ import { type Database, openDatabase } from '../db/database';
 import { appliedMigrations, migrate, migrateTo, migrationNames } from '../db/migrations';
 import { serverMeta } from '../meta';
 import { KEY_FILE, keyId, loadMasterKey, MasterKeyError, parseKey } from '../secrets/masterKey';
+import { markRestored } from './restored';
 
 /** Folders of the data folder a backup takes. */
 export const FOLDERS = ['repos', 'tls', 'output', 'runs', 'environments'] as const;
@@ -205,7 +206,8 @@ export interface RestoreResult {
 /**
  * Restores a backup into this server's data folder and database. The server must be stopped.
  * The database must have no data, or `force` drops its tables first; the data folder's
- * folders a backup holds must not be there, or `force` replaces them.
+ * folders a backup holds must not be there, or `force` replaces them. The first start after it
+ * holds the work the backup had under way (restored.ts).
  */
 export async function restore(
   config: Config,
@@ -309,6 +311,9 @@ export async function restore(
         }
         await flush();
       }
+      // AFS-474: with the rows or not at all: whatever fails after this, a server that starts on
+      // them knows they are a backup's and does not go on with their work.
+      await markRestored(trx as never, manifest.createdAt);
     });
     const migrated = await migrate(db as never);
 

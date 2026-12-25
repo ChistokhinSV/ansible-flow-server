@@ -52,6 +52,10 @@ cannot be done (an input the flow needs a value for, say), the sheet says what w
 left, with a link to finish it. Check mode reports what would change on the hosts; tasks marked
 `check_mode: false` still run.
 
+A playbook or role file that is not UTF-8 text is refused by name when the flow made of it would
+lose characters, here and everywhere a flow is made of it (an empty flow's start, **Expand into
+Subflow**, the AWX import): save the file as UTF-8 first.
+
 Runs search the repository's top-level `roles/` and `collections/` folders, so a standard layout
 needs no `ansible.cfg` for them; an `ansible.cfg` that names its own paths still wins.
 

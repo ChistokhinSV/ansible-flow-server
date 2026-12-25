@@ -38,6 +38,23 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+const FLOW = { file: 'flows/hello.flow.yaml', key: 'hello', version: 1 };
+const COMMIT = 'a'.repeat(40);
+const EXPECT = `sha256:${'e'.repeat(64)}`;
+const checked = (commit = COMMIT) => ({
+  body: {
+    plan: {
+      commit,
+      flow: FLOW,
+      mode: 'real',
+      inventory: { file: 'inventory/prod/hosts.yaml' },
+      approvals: [],
+      realInCheck: [],
+    },
+    expect: EXPECT,
+  },
+});
+
 const setUp = (
   configs: object[],
   choose = vi.fn(),
@@ -50,12 +67,14 @@ const setUp = (
     'GET /projects/p1/operations': () => ({ body: configs }),
     'GET /operations/c1/form?mode=real': () => ({
       body: {
-        flow: { name: 'Hello' },
+        commit: COMMIT,
+        flow: { ...FLOW, name: 'Hello' },
         fields: FIELDS,
         inventory: 'inventory/prod/hosts.yaml',
         origins: { devices: 'Read by Ping.' },
       },
     }),
+    'POST /operations/c1/check': () => checked(),
     'POST /operations/c1/facts': (body) => {
       const devices = (body as { inputs: Record<string, string> }).inputs.devices;
       return {
@@ -296,6 +315,7 @@ describe('Run on the canvas', () => {
     expect(asked.at(-1)?.body).toEqual({
       mode: 'real',
       inputs: { devices: 'fw-edge-01, fw-edge-02', api_password: 'S3CR3T' },
+      expect: EXPECT,
     });
 
     routes['POST /operations/c1/launch'] = () => ({ status: 201, body: { id: 'r7' } });
@@ -304,6 +324,27 @@ describe('Run on the canvas', () => {
     expect(launched).toEqual(['r7']);
     // A token is used once.
     await l.launch(plan?.token as string, { devices: ['fw-edge-01'] });
+    expect(launched).toEqual(['r7']);
+  });
+
+  it('AFS-482: another commit than the dialog showed: nothing runs, the dialog is read again and says so', async () => {
+    const { l, sent, launched } = setUp([config('c1', 'Edge')]);
+    routes['POST /operations/c1/launch'] = () => ({ status: 201, body: { id: 'r7' } });
+    await l.run('real');
+    const token = (sent.at(-1) as Extract<HostMessage, { type: 'launch' }>).plan?.token as string;
+    const form = routes['GET /operations/c1/form?mode=real'] as () => { body: object };
+    const NEW = 'b'.repeat(40);
+    routes['GET /operations/c1/form?mode=real'] = () => ({
+      body: { ...form().body, commit: NEW, flow: { ...FLOW, name: 'Hello again' } },
+    });
+    routes['POST /operations/c1/check'] = () => checked(NEW);
+    await l.launch(token, { devices: ['fw-edge-02'] });
+    expect(launched).toEqual([]);
+    const again = sent.at(-1) as Extract<HostMessage, { type: 'launch' }>;
+    expect(again.notice).toMatch(/Nothing ran: the commit changed .*aaaaaaa → bbbbbbb/);
+    expect(again.plan?.flow).toBe('Hello again · Edge');
+    expect(again.plan?.fields[0]?.text).toBe('fw-edge-02');
+    await l.launch(token, { devices: ['fw-edge-02'] });
     expect(launched).toEqual(['r7']);
   });
 

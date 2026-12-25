@@ -98,6 +98,7 @@ export class Outbox {
    */
   private held = true;
   private dropped = false;
+  private left = false;
   /** Past the spool's size: the job's last output, in memory, and the lines left out. */
   private tail: string[] = [];
   private tailBytes = 0;
@@ -144,6 +145,13 @@ export class Outbox {
   state(): void {
     if (this.dropped) return;
     this.add({ kind: 'state', at: new Date().toISOString() });
+  }
+
+  /** AFS-464: since when the container engine has not answered (null: it does again). */
+  engine(since: string | null): void {
+    if (this.dropped) return;
+    this.items.push({ kind: 'engine', since, at: new Date().toISOString() });
+    void this.gather();
   }
 
   /**
@@ -412,6 +420,14 @@ export class Outbox {
     await rm(this.deps.dir, { recursive: true, force: true });
   }
 
+  /**
+   * AFS-464: the worker stops and does not know how the job ended: its spool stays, and the next
+   * start sends it with an end that says so (`resume`), once the job's container is gone.
+   */
+  leave(): void {
+    this.left = true;
+  }
+
   /** The job is over here: what is left is sent, then its spool folder goes. */
   async close(): Promise<void> {
     // Never started and never ended (lost before its start): there is no one to tell.
@@ -425,6 +441,7 @@ export class Outbox {
     }
     this.closed = true;
     await this.sent();
+    if (this.left) return;
     await rm(this.deps.dir, { recursive: true, force: true });
   }
 
