@@ -2,6 +2,9 @@
 // Save dialog and the commit message made of it), in the words of the designer's forms, not the
 // file's field names: "changed the description of Rollback", not "changed Rollback (intent)".
 
+/** AFS-483: the draft ended while this tab, in the background, was not told how. */
+export const AWAY_WORDS = 'The draft was saved or discarded while this tab was in the background.';
+
 /** One place a draft changes, as the server says it (a step, a note, or the flow itself). */
 export interface DraftChange {
   step?: string;

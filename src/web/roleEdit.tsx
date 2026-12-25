@@ -5,6 +5,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { atLeast, useProjectAccess } from './access';
 import { api, type Draft } from './api';
+import { AWAY_WORDS } from './draftWords';
 import { type Activity, addActivity, coAuthorWords, DraftBar, DraftInfo } from './flow';
 import { launchAddress } from './launch';
 import { Link, navigate } from './router';
@@ -108,6 +109,7 @@ export function RoleEditPage({
         what?: string;
         mine?: boolean;
         here?: boolean;
+        away?: boolean;
         commit?: string;
         coAuthors?: string[];
         path?: string;
@@ -139,9 +141,11 @@ export function RoleEditPage({
         );
       if (data?.type === 'afs-draft-gone' && !data.here)
         done.current(
-          data.mine
-            ? 'You discarded the draft in another tab.'
-            : `${data.by ?? 'Someone'} discarded the draft.`,
+          data.away
+            ? AWAY_WORDS
+            : data.mine
+              ? 'You discarded the draft in another tab.'
+              : `${data.by ?? 'Someone'} discarded the draft.`,
         );
     };
     window.addEventListener('message', heard);

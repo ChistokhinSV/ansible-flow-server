@@ -5,6 +5,7 @@
 import type { RunView } from '@ansible-flow/core/protocol';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, type Run } from './api';
+import { LiveStream } from './liveStream';
 
 /** The output a page keeps; the rest is in the run's output file. */
 export const KEEP_OUTPUT = 2 * 1024 * 1024;
@@ -15,20 +16,26 @@ type Listener = (kind: FeedKind, data: unknown) => void;
 
 /** One run's event stream, with the last record and view kept for whoever joins later. */
 export class Feed {
-  private readonly source: EventSource;
+  private readonly source: LiveStream;
   private readonly listeners = new Set<Listener>();
   private last: { run?: unknown; view?: unknown; end?: unknown } = {};
   closed = false;
 
-  constructor(readonly id: string) {
-    this.source = new EventSource(`/api/v2/runs/${encodeURIComponent(id)}/events`);
-    for (const kind of ['run', 'view', 'output', 'end'] as const)
-      this.source.addEventListener(kind, (event) => {
-        const data = JSON.parse((event as MessageEvent).data || 'null') as unknown;
-        if (kind !== 'output') this.last[kind] = data;
-        for (const listener of this.listeners) listener(kind, data);
-        if (kind === 'end') this.source.close();
-      });
+  /** `gone`: the run is not there for this person any more. */
+  constructor(
+    readonly id: string,
+    gone?: () => void,
+  ) {
+    const hear = (kind: FeedKind) => (data: unknown) => {
+      if (kind !== 'output') this.last[kind] = data;
+      for (const listener of this.listeners) listener(kind, data);
+    };
+    this.source = new LiveStream({
+      url: () => `/api/v2/runs/${encodeURIComponent(id)}/events`,
+      on: { run: hear('run'), view: hear('view'), output: hear('output'), end: hear('end') },
+      end: 'end',
+      ...(gone ? { gone } : {}),
+    });
   }
 
   /** Listens from now on; `replay`: first the record, the view and the end heard so far. */
@@ -74,34 +81,35 @@ export function useRunFeed(id: string | undefined): RunFeedState & {
     if (!id) return;
     let live = true;
     let feed: Feed | undefined;
-    api.run(id).then(
-      (found) => {
-        if (!live) return;
-        feed = new Feed(id);
-        setState((s) => ({ ...s, run: found, feed }));
-        let lastStep = '';
-        feed.listen((kind, data) => {
-          if (kind === 'run') setState((s) => ({ ...s, run: keepWaits(s.run, data as Run) }));
-          else if (kind === 'view') {
-            const said = data as RunView;
-            // AFS-258: the view of a run that ended comes here (not from /view, which has none
-            // for a run that never started).
-            const text = JSON.stringify(said.step ?? null);
-            const changed = !!found.step && text !== lastStep;
-            lastStep = text;
-            setState((s) => ({ ...s, view: said, ...(changed ? { step: said.step } : {}) }));
-          } else if (kind === 'output') {
-            const { text } = data as { text: string };
-            setState((s) => ({ ...s, output: kept(s.output + text) }));
-          }
-        });
-      },
-      (e: Error) => {
-        if (!live) return;
-        if (e instanceof ApiError && e.status === 404) setState((s) => ({ ...s, missing: true }));
-        else setState((s) => ({ ...s, error: e.message }));
-      },
-    );
+    const refused = (e: Error) => {
+      if (!live) return;
+      if (e instanceof ApiError && e.status === 404) setState((s) => ({ ...s, missing: true }));
+      else setState((s) => ({ ...s, error: e.message }));
+    };
+    api.run(id).then((found) => {
+      if (!live) return;
+      // Taken away while it is followed: its record says how.
+      feed = new Feed(id, () => {
+        api.run(id).then(() => undefined, refused);
+      });
+      setState((s) => ({ ...s, run: found, feed }));
+      let lastStep = '';
+      feed.listen((kind, data) => {
+        if (kind === 'run') setState((s) => ({ ...s, run: keepWaits(s.run, data as Run) }));
+        else if (kind === 'view') {
+          const said = data as RunView;
+          // AFS-258: the view of a run that ended comes here (not from /view, which has none
+          // for a run that never started).
+          const text = JSON.stringify(said.step ?? null);
+          const changed = !!found.step && text !== lastStep;
+          lastStep = text;
+          setState((s) => ({ ...s, view: said, ...(changed ? { step: said.step } : {}) }));
+        } else if (kind === 'output') {
+          const { text } = data as { text: string };
+          setState((s) => ({ ...s, output: kept(s.output + text) }));
+        }
+      });
+    }, refused);
     return () => {
       live = false;
       feed?.close();

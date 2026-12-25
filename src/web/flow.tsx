@@ -16,13 +16,14 @@ import {
 } from './api';
 import { ask } from './confirm';
 import { useNarrow } from './debugger';
-import { allFit, changeWords, subjectOf } from './draftWords';
+import { AWAY_WORDS, allFit, changeWords, subjectOf } from './draftWords';
 import { CheckFlowButton, useFirstCheckOffer } from './firstCheck';
 import { FlowFileActions, FlowFileMenu } from './flowFiles';
 import { MissingProject } from './help';
 import { FlowHistory, flowAt } from './history';
 import { launchAddress } from './launch';
 import { InsertFromLibrary, LibraryCopies } from './library';
+import { LiveStream } from './liveStream';
 import { OperationsButton } from './makeOperation';
 import { decidedOutcomes, quietEndOrigins } from './outputText';
 import { roleEditAddress } from './roleEdit';
@@ -348,6 +349,7 @@ export function FlowPage({
         sent?: boolean;
         mine?: boolean;
         here?: boolean;
+        away?: boolean;
         coAuthors?: string[];
         unsent?: boolean;
         id?: string;
@@ -402,9 +404,11 @@ export function FlowPage({
         // AFS-232: this page discarded it: its own Discard said so already.
         if (data.here) return;
         stop.current(
-          data.mine
-            ? 'You discarded the draft in another tab.'
-            : `${data.by ?? 'Someone'} discarded the draft.`,
+          data.away
+            ? `${AWAY_WORDS} If it was discarded:`
+            : data.mine
+              ? 'You discarded the draft in another tab.'
+              : `${data.by ?? 'Someone'} discarded the draft.`,
           true,
         );
       }
@@ -567,9 +571,10 @@ export function FlowPage({
     setOutside(undefined);
     if (!editing || !project || typeof EventSource === 'undefined') return;
     const base = editing.baseCommit;
-    const events = new EventSource(`/api/v2/projects/${encodeURIComponent(project.id)}/events`);
+    let last: string | undefined;
     const moved = (to?: string) => {
-      if (!to || to === base) return;
+      if (!to || to === base || to === last) return;
+      last = to;
       void api
         .changes(project.id, base, to)
         .then((c) => {
@@ -588,14 +593,20 @@ export function FlowPage({
               mine: byMe && !others.length,
             });
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // Asked again when the stream says it next.
+          last = undefined;
+        });
     };
     // `commit` comes at once and after each reconnect: the branch may have moved meanwhile.
-    for (const kind of ['commit', 'moved'])
-      events.addEventListener(kind, (event) => {
-        const data = JSON.parse((event as MessageEvent).data) as { commit?: string; to?: string };
-        moved(data.to ?? data.commit);
-      });
+    const heard = (data: unknown) => {
+      const news = data as { commit?: string; to?: string };
+      moved(news.to ?? news.commit);
+    };
+    const events = new LiveStream({
+      url: () => `/api/v2/projects/${encodeURIComponent(project.id)}/events`,
+      on: { commit: heard, moved: heard },
+    });
     return () => events.close();
   }, [editing?.id, project?.id, file]);
   // AFS-113: `?edit=1` (a flow just made) opens it for editing once, then leaves the address.

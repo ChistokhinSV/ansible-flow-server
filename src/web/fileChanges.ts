@@ -357,6 +357,7 @@ export function forgetFileChanges(): void {
 
 if (typeof window !== 'undefined')
   window.addEventListener('storage', (event) => {
-    for (const [key, one] of all) if (event.key === key || event.key === null) one.sync();
-    tell();
+    const those = [...all].filter(([key]) => event.key === key || event.key === null);
+    for (const [, one] of those) one.sync();
+    if (those.length) tell();
   });

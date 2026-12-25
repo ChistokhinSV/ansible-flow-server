@@ -216,6 +216,24 @@ describe("the draft's frame", () => {
     }
   });
 
+  it('says so when the draft ended while the tab was not told (AFS-483)', async () => {
+    const told: unknown[] = [];
+    // In a frame of the flow's page.
+    const parent = vi
+      .spyOn(window, 'parent', 'get')
+      .mockReturnValue({ postMessage: (m: unknown) => told.push(m) } as never);
+    const root = document.createElement('div');
+    document.body.append(root);
+    editDraft({ root, draft: 'd6', me: 'dana', theme: 'dark', stateKey: 'k', tab: 't' });
+    vi.stubGlobal('fetch', async () => ({ ok: false, status: 404, json: async () => ({}) }));
+    // Opened again, the draft is not there: the stream is refused.
+    const source = FakeSource.last as FakeSource & { readyState?: number };
+    source.readyState = 2;
+    source.emit('error', null);
+    await vi.waitFor(() => expect(told).toContainEqual({ type: 'afs-draft-gone', away: true }));
+    parent.mockRestore();
+  });
+
   it('AFS-224: tells the designer who an approval with an empty Approvers asks', async () => {
     vi.stubGlobal('fetch', async (url: string) => {
       const body = url.includes('/approvers?')

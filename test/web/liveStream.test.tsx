@@ -1,0 +1,182 @@
+// AFS-483: the event streams of all tabs share the connections a browser has for one server. The
+// other tabs are played by what they write in the browser's storage.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HELD, heldOf, LiveStream } from '../../src/web/liveStream';
+
+class FakeSource {
+  static all: FakeSource[] = [];
+  static get open() {
+    return FakeSource.all.filter((s) => s.readyState !== 2);
+  }
+  static get last() {
+    return FakeSource.all.at(-1) as FakeSource;
+  }
+  readyState = 0;
+  private readonly listeners = new Map<string, ((e: MessageEvent) => void)[]>();
+  constructor(readonly url: string) {
+    FakeSource.all.push(this);
+  }
+  addEventListener(kind: string, listener: (e: MessageEvent) => void) {
+    this.listeners.set(kind, [...(this.listeners.get(kind) ?? []), listener]);
+  }
+  emit(kind: string, data: unknown = null) {
+    if (kind === 'open') this.readyState = 1;
+    for (const l of this.listeners.get(kind) ?? [])
+      l(new MessageEvent(kind, { data: JSON.stringify(data) }));
+  }
+  /** The connection breaks; `refused`: answered, but not with a stream. */
+  fail(refused = false) {
+    this.readyState = refused ? 2 : 0;
+    this.emit('error');
+  }
+  close() {
+    this.readyState = 2;
+  }
+}
+
+let state: 'visible' | 'hidden';
+const show = (now: typeof state) => {
+  state = now;
+  document.dispatchEvent(new Event('visibilitychange'));
+};
+/** Another tab wants a stream, or (undefined) no longer does. */
+const otherTab = (id: string, w?: { hidden?: boolean; first?: boolean; since?: number }) => {
+  const key = `afs.stream.${id}`;
+  if (w)
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({ at: Date.now(), since: Date.now(), hidden: false, first: false, ...w }),
+    );
+  else window.localStorage.removeItem(key);
+  window.dispatchEvent(new StorageEvent('storage', { key }));
+};
+let streams: { close(): void }[];
+const stream = (o: Partial<ConstructorParameters<typeof LiveStream>[0]> = {}) => {
+  const one = new LiveStream({ url: () => '/events', on: {}, ...o });
+  streams.push(one);
+  return one;
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  window.localStorage.clear();
+  FakeSource.all = [];
+  streams = [];
+  state = 'visible';
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state);
+  vi.stubGlobal('EventSource', FakeSource);
+});
+afterEach(() => {
+  for (const s of streams) s.close();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('the streams of all tabs', () => {
+  it('are held three at a time, tabs in sight and drafts first', () => {
+    const at = 1;
+    const all = new Map([
+      ['old hidden', { at, since: 1, hidden: true, first: false }],
+      ['new hidden', { at, since: 5, hidden: true, first: false }],
+      ['hidden draft', { at, since: 1, hidden: true, first: true }],
+      ['seen', { at, since: 2, hidden: false, first: false }],
+      ['seen draft', { at, since: 1, hidden: false, first: true }],
+    ]);
+    expect(HELD).toBe(3);
+    expect([...heldOf(all)]).toEqual(['seen draft', 'seen', 'hidden draft']);
+  });
+
+  it('a hidden tab lets go for a newer one, looks now and then, and catches up once shown', () => {
+    const heard: unknown[] = [];
+    const yields = vi.fn();
+    stream({ on: { run: (d) => heard.push(d) }, yields });
+    FakeSource.last.emit('open');
+    show('hidden');
+    // Few tabs: it stays, so a hidden tab still says at once that its run waits.
+    expect(FakeSource.open).toHaveLength(1);
+    vi.advanceTimersByTime(10);
+    for (const id of ['a', 'b', 'c']) otherTab(id, {});
+    expect(FakeSource.open).toHaveLength(0);
+    expect(yields).toHaveBeenCalledTimes(1);
+    // Now and then: opened, told how things are, closed again.
+    vi.advanceTimersByTime(31_000);
+    expect(FakeSource.open).toHaveLength(1);
+    FakeSource.last.emit('open');
+    FakeSource.last.emit('run', { state: 'waiting' });
+    expect(heard).toEqual([{ state: 'waiting' }]);
+    vi.advanceTimersByTime(600);
+    expect(FakeSource.open).toHaveLength(0);
+    // Shown again: open at once, and it stays.
+    show('visible');
+    expect(FakeSource.open).toHaveLength(1);
+    FakeSource.last.emit('open');
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSource.open).toHaveLength(1);
+  });
+
+  it('a stream comes back to stay when another tab closes', () => {
+    show('hidden');
+    for (const id of ['a', 'b', 'c']) otherTab(id, {});
+    stream();
+    expect(FakeSource.open).toHaveLength(0);
+    otherTab('a');
+    expect(FakeSource.open).toHaveLength(1);
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSource.open).toHaveLength(1);
+  });
+
+  it('without storage only a tab in sight holds its stream', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'key').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'length', 'get').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    stream();
+    expect(FakeSource.open).toHaveLength(1);
+    show('hidden');
+    expect(FakeSource.open).toHaveLength(0);
+    show('visible');
+    expect(FakeSource.open).toHaveLength(1);
+  });
+
+  it('only one stream over all tabs is opened for a moment at a time', () => {
+    for (const id of ['a', 'b', 'c']) otherTab(id, { since: Date.now() + 1000 });
+    const turn = (until: number) =>
+      window.localStorage.setItem('afs.turn', JSON.stringify({ id: 'a', until }));
+    turn(Date.now() + 2_000);
+    stream();
+    expect(FakeSource.open).toHaveLength(0);
+    // The other tab went without giving its turn back: it runs out.
+    vi.advanceTimersByTime(3_000);
+    expect(FakeSource.open).toHaveLength(1);
+    expect(window.localStorage.getItem('afs.turn')).not.toContain('"a"');
+    FakeSource.last.emit('open');
+    vi.advanceTimersByTime(400);
+    expect(FakeSource.open).toHaveLength(0);
+    expect(window.localStorage.getItem('afs.turn')).toBeNull();
+  });
+
+  it('is opened again after a proxy’s 502, and not once the server says it is not there', async () => {
+    let status = 502;
+    vi.stubGlobal('fetch', async () => ({ status }));
+    const gone = vi.fn();
+    stream({ gone });
+    FakeSource.last.fail(true);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(FakeSource.all).toHaveLength(2);
+    expect(gone).not.toHaveBeenCalled();
+    status = 404;
+    FakeSource.last.fail(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(gone).toHaveBeenCalledWith(404);
+    expect(FakeSource.all).toHaveLength(2);
+  });
+});
