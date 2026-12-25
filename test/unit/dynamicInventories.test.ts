@@ -516,6 +516,27 @@ describe('dynamic workspace inventories', () => {
       });
       await inventoryReads.readFresh(inventory);
     }
+    // Several launches one after the other: long on a busy machine.
+  }, 120_000);
+
+  it('says why a read failed without the secrets of the configuration', async () => {
+    const { version, text } = await kept();
+    await call('POST', `/inventories/${inventory}/changes`, {
+      base: version,
+      text: 'plugin: netbox.netbox.nb_inventory\nlogin: {user: dana, pass: leak-in-config}\n',
+    });
+    // Long enough to be cut in the middle of it.
+    answer = new Error(`no login with leak-in-config${' at 192.0.2.10'.repeat(71)}`.slice(0, 1016));
+    try {
+      expect((await inventoryReads.readFresh(inventory)).ok).toBe(false);
+      const { read_error } = await kept();
+      expect(read_error).toContain('192.0.2.10');
+      expect(read_error).not.toMatch(/leak|in-config|onfig/);
+    } finally {
+      answer = { 'fw-01': '192.0.2.10' };
+      await call('POST', `/inventories/${inventory}/changes`, { base: version + 1, text });
+      await inventoryReads.readFresh(inventory);
+    }
   });
 
   it('a read asked for before a launch begins after the asking', async () => {

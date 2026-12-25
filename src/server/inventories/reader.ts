@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import type { Kysely, UpdateQueryBuilder, UpdateResult } from 'kysely';
 import type { Schema, WorkspaceInventoryTable } from '../db/schema';
+import { hiddenValues } from '../inventory/mask';
 import type { Logger } from '../log';
 import { revealAll } from '../runs/credentials';
 import type { Revealed } from '../secrets/credentials';
@@ -276,7 +277,8 @@ export class InventoryReads {
       return { ok: true, ...kept, hosts: answer.hosts, groups: answer.groups };
     } catch (e) {
       if (e instanceof Moved) return undefined;
-      const error = hide(shortError((e as Error).message), secrets);
+      // Hidden before it is cut: half a secret is one too. AFS-488: those of its text as well.
+      const error = shortError(hide((e as Error).message, [...secrets, ...hiddenValues(row.text)]));
       const done = await sameConfiguration(
         db
           .updateTable('workspace_inventory')

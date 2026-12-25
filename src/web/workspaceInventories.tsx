@@ -466,8 +466,8 @@ function YamlText({
         {dynamic
           ? 'The configuration of its inventory plugin, or a script starting with "#!". Put tokens in the credentials it reads with, not here. A saved change is read again at once.'
           : ''}{' '}
-        Values of secret-looking names and vaulted values show as a mark: leave those lines as they
-        are and the value is kept.
+        Secrets and vaulted values show as a mark: leave it under the same host and name and the
+        value is kept.
       </p>
       <Labelled label={dynamic ? 'Configuration' : 'inventory.yml'} name="inventory-text">
         {(props) => (

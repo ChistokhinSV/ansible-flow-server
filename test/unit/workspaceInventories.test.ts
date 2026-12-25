@@ -203,6 +203,89 @@ describe('workspace inventories', () => {
     expect(one.json.text).not.toContain(HIDDEN);
   });
 
+  it('gives back hidden values by host over the API, and answers none in any way', async () => {
+    const host = (name: string, n: number) =>
+      `    ${name}:\n      ansible_ssh_pass: leak-${n}\n      login: {user: dana, password: leak-in-${n}}\n`;
+    const text = `all:\n  hosts:\n${host('fw-01', 1)}${host('fw-02', 2)}`;
+    const made = await call('POST', '/workspaces/net/inventories', { name: 'Secrets', text });
+    const id = made.json.id as string;
+    const stored = async () =>
+      (
+        await db()
+          .selectFrom('workspace_inventory')
+          .select('text')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).text;
+    const said: string[] = [];
+    const ask = async (method: string, path: string, body?: unknown, who?: string) => {
+      const reply = await call(method, path, body, who);
+      said.push(JSON.stringify(reply.json));
+      return reply;
+    };
+    for (let round = 0; round < 2; round++) {
+      const read = (await ask('GET', `/inventories/${id}`)).json;
+      const base = read.inventory.version as number;
+      const lines = (read.text as string).split('\n');
+      // The first host after the second, by hand.
+      const turned = [...lines.slice(0, 2), ...lines.slice(5, 8), ...lines.slice(2, 5), ''].join(
+        '\n',
+      );
+      const change = { base, text: turned };
+      const planned = await ask('POST', `/inventories/${id}/changes`, {
+        ...change,
+        preview: true,
+      });
+      expect(planned.status).toBe(200);
+      expect((await ask('POST', `/inventories/${id}/changes`, change)).status).toBe(201);
+      const now = await stored();
+      expect(now).toContain(host('fw-01', 1));
+      expect(now).toContain(host('fw-02', 2));
+      // On another host: refused, naming it.
+      const other = await ask('POST', `/inventories/${id}/changes`, {
+        base: base + 1,
+        text: turned.replace('fw-02:', 'fw-03:'),
+      });
+      expect(other.status).toBe(422);
+      expect(other.json).toMatchObject({ field: 'text' });
+      expect(other.json.message).toMatch(/ansible_ssh_pass of host fw-03/);
+      expect(await stored()).toBe(now);
+    }
+    await ask('GET', `/inventories/${id}/versions/1`);
+    await ask('GET', `/inventories/${id}`, undefined, 'omar');
+    const high = 'all:\n  hosts:\n    ansible_ssh_pass: leak\n';
+    expect((await ask('POST', `/inventories/${id}/changes`, { base: 3, text: high })).status).toBe(
+      422,
+    );
+    const audit = await db().selectFrom('audit_entry').selectAll().execute();
+    said.push(JSON.stringify(audit));
+    expect(said.filter((t) => t.includes('leak'))).toEqual([]);
+    expect((await call('DELETE', `/inventories/${id}`)).status).toBe(200);
+  });
+
+  it('shows a script only to who may change it', async () => {
+    const script = '#!/usr/bin/env python3\nurl = open_it("leak")\nTOKEN = "leak"\n';
+    const made = await call('POST', '/workspaces/net/inventories', {
+      name: 'Script',
+      kind: 'dynamic',
+      text: script,
+    });
+    const id = made.json.id as string;
+    expect((await call('GET', `/inventories/${id}`)).json.text).toContain('open_it');
+    for (const path of [`/inventories/${id}`, `/inventories/${id}/versions/1`]) {
+      const read = await call('GET', path, undefined, 'omar');
+      expect(read.status).toBe(200);
+      expect(JSON.stringify(read.json)).not.toContain('leak');
+    }
+    const broken = await call('POST', `/inventories/${id}/changes`, {
+      base: 1,
+      text: 'plugin: amazon.aws.aws_ec2\nsecret_key: "leak\n',
+    });
+    expect(broken.status).toBe(422);
+    expect(broken.json.message).toMatch(/does not read as YAML at line/);
+    expect((await call('DELETE', `/inventories/${id}`)).status).toBe(200);
+  });
+
   it('takes one of several saves made at once against one version, whatever kind each is', async () => {
     const made = await call('POST', `/workspaces/net/inventories`, { name: 'Busy', text: TEXT });
     const id = made.json.id as string;

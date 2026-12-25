@@ -1,23 +1,24 @@
 // AFS-424 (ADR-0043 stage 2): a workspace's own inventories, kept on the server. A static one is
 // one YAML text, read and changed with the designer's code as the project's Inventory tab reads a
 // file: in memory, as `inventory.yml`. Each save is a version with who made it and what it did.
-// No secret-looking value leaves here: the model masks values, the text is masked line by line
-// (`maskText`), and a text saved back gets the hidden values it still shows from the version it
-// was read from.
+// No secret-looking value leaves here: the model masks values, the text is masked as it reads
+// (inventory/mask.ts), and a text saved back gets the hidden values it still shows from the version
+// it was read from.
 import { randomUUID } from 'node:crypto';
 import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
 import type { InventoryModel } from '@ansible-flow/core/inventory/model';
 import { newInventoryText } from '@ansible-flow/core/inventory/origins';
 import { type InventoryChangeOp, planInventoryChanges } from '@ansible-flow/core/inventory/plan';
 import type { Kysely } from 'kysely';
+import { isAlias, parseDocument, visit } from 'yaml';
 import type { Schema, WorkspaceInventoryTable } from '../db/schema';
 import {
   type FileDiff,
   INVENTORY_MAX_FILE_BYTES,
   lineDiff,
-  maskText,
   modelOfFs,
 } from '../inventory/inventory';
+import { NotRestored, restoreHidden, shownText } from '../inventory/mask';
 import { type Revealed, reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { SecretResolver } from '../secrets/providers/resolver';
@@ -57,9 +58,6 @@ group_by:
  * so are its failures. The answers stay for the runs that have them.
  */
 const NO_ANSWER = { last_read: null, failed_at: null, read_error: null };
-/** What `maskText` writes in place of a value the pages must not see. */
-const MASKS = ['(hidden: the name looks like a secret)', '(vaulted)'];
-
 export class InventoryError extends Error {
   constructor(
     readonly code: 'invalid' | 'not_found' | 'taken' | 'in_use' | 'conflict',
@@ -141,6 +139,8 @@ export interface InventoryPlanned {
   text: string;
 }
 
+export { shownText } from '../inventory/mask';
+
 export const modelOfText = (text: string, host?: string) =>
   modelOfFs(memoryFs({ [INVENTORY_FILE]: text }), INVENTORY_FILE, host);
 
@@ -167,39 +167,17 @@ async function textLines(before: string, after: string): Promise<string[]> {
   return lines.length ? lines : ['Edit the text: variables or layout.'];
 }
 
-const masked = (text: string) => {
-  const lines = maskText(text);
-  return lines.length ? `${lines.join('\n')}\n` : '';
-};
-
 /**
- * A text saved back from the page: each line the page was shown masked and sent unchanged is the
- * line it hid, in order. A hidden value still there after that was never the page's to see: the
- * save is refused rather than writing the mask as the value.
+ * AFS-486: a text saved back from the page: each hidden value it still shows is the one of the same
+ * host or group and name. Where that is not certain the save is refused, naming the place.
  */
 export function restoreMasked(next: string, old: string): string {
-  const raw = old === '' ? [] : old.replace(/\n$/, '').split('\n');
-  const shown = maskText(old);
-  const hidden = new Map<string, string[]>();
-  shown.forEach((line, i) => {
-    const was = raw[i] as string;
-    if (line === was) return;
-    const list = hidden.get(line) ?? [];
-    list.push(was);
-    hidden.set(line, list);
-  });
-  const out = next
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((line) => hidden.get(line)?.shift() ?? line);
-  const left = out.findIndex((line) => MASKS.some((m) => line.includes(m)));
-  if (left >= 0)
-    throw new InventoryError(
-      'invalid',
-      `Line ${left + 1} keeps a hidden value whose line changed: type the value again, or put the line back as it was`,
-      'text',
-    );
-  return out.join('\n');
+  try {
+    return restoreHidden(next, old);
+  } catch (e) {
+    if (e instanceof NotRestored) throw new InventoryError('invalid', e.message, 'text');
+    throw e;
+  }
 }
 
 /** AFS-426: what a dynamic inventory reads with. */
@@ -392,7 +370,7 @@ export class WorkspaceInventories {
     const { model, hostVarsLeftOut } = await modelOfText(tree, host);
     return {
       inventory: await this.view(row),
-      text: masked(row.text),
+      text: shownText(row.text),
       model,
       ...(hostVarsLeftOut ? { hostVarsLeftOut: true } : {}),
     };
@@ -564,9 +542,11 @@ export class WorkspaceInventories {
       return {
         base: row.version,
         lines,
-        files: [{ path: sourceFile(next).file, lines: lineDiff(row.text, next) }],
+        files: [
+          { path: sourceFile(next).file, lines: lineDiff(row.text, next, sourceFile(next).file) },
+        ],
         model: (await modelOfText(answer?.text ?? 'all: {}\n')).model,
-        text: masked(next),
+        text: shownText(next),
         next,
       };
     }
@@ -598,9 +578,9 @@ export class WorkspaceInventories {
     return {
       base: row.version,
       lines,
-      files: [{ path: INVENTORY_FILE, lines: lineDiff(row.text, next) }],
+      files: [{ path: INVENTORY_FILE, lines: lineDiff(row.text, next, INVENTORY_FILE) }],
       model,
-      text: masked(next),
+      text: shownText(next),
       next,
     };
   }
@@ -692,7 +672,7 @@ export class WorkspaceInventories {
       .where('inventory_id', '=', id)
       .where('version', '=', version)
       .executeTakeFirstOrThrow();
-    return { version, note: row.note, by: row.by_login, at: row.at, text: masked(text) };
+    return { version, note: row.note, by: row.by_login, at: row.at, text: shownText(text) };
   }
 
   async delete(id: string): Promise<WorkspaceInventory> {
@@ -723,6 +703,24 @@ function checkName(raw: string): string {
   return name;
 }
 
+/** `*name` without its `&name`, as when the line with the anchor was taken out: Ansible refuses it. */
+function refuseLooseAliases(text: string): void {
+  const doc = parseDocument(text, { uniqueKeys: false, logLevel: 'error' });
+  const anchors = new Set<string>();
+  visit(doc, {
+    Node: (_key, node) => {
+      if (isAlias(node)) {
+        if (!anchors.has(node.source))
+          throw new InventoryError(
+            'invalid',
+            `Line ${text.slice(0, node.range?.[0] ?? 0).split('\n').length} uses *${node.source}, which no &${node.source} before it says`,
+            'text',
+          );
+      } else if (node.anchor) anchors.add(node.anchor);
+    },
+  });
+}
+
 /** The text is something Ansible reads as an inventory, and not too large to keep. */
 async function checkText(
   text: string,
@@ -745,6 +743,7 @@ async function checkText(
       `Ansible would refuse line ${first.line + 1}: ${first.message}`,
       'text',
     );
+  refuseLooseAliases(text);
   // AFS-425: the credentials it names are the workspace's, of a kind a group or host may name.
   try {
     await checkBindings(db, workspace, bindingsOf(model));

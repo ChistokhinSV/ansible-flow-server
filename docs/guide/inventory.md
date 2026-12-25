@@ -56,9 +56,9 @@ known only when a run starts, so they are not listed.
 
 ### Secrets are never shown
 
-A value that is vaulted reads "(vaulted)". A value whose name looks like a secret (it has
-`password`, `passwd`, `secret`, `token` or `key` in it) reads "(hidden: the name looks like a
-secret)". The server masks both before it answers, so the value never reaches the browser. A
+A value that is vaulted reads "(vaulted)". A value whose name looks like a secret (such as
+`password`, `ansible_ssh_pass`, `api_token` or `snmp_community`; the whole list is under
+[Workspace inventories](#workspace-inventories)) reads "(hidden: the name looks like a secret)". The server masks both before it answers, so the value never reaches the browser. A
 value written over several lines (a `|` or `>` block, a mapping, a list, a quoted text) is masked
 on every line, in **Review** too. A mapping or list whose own name is not a secret but has one in
 it (`creds:` with a `password:` inside) reads "(hidden: a value in it looks like a secret)", with
@@ -169,12 +169,23 @@ An inventory's page has three tabs:
   workspace inventory is one YAML file, so every variable is written in it: there is no
   `host_vars/` or `group_vars/`, and **Add variable** does not ask where.
 - **YAML**: the whole inventory as text. **Check** says what the text changes (hosts and groups
-  added or removed) or why Ansible refuses it; **Save as a new version** saves it. Values of
-  secret-looking names and vaulted values show as `(hidden: the name looks like a secret)` or
-  `(vaulted)`: leave those lines as they are and the value is kept. A hidden value whose line was
-  changed is refused; set it again on **Hosts and groups** with **Replace**.
+  added or removed) or why Ansible refuses it; **Save as a new version** saves it. Secrets show
+  as `(hidden: the name looks like a secret)`, `(vaulted)`, `(hidden: a value in it looks like a
+  secret)` or, in a comment, `(hidden: comment 1)`. Leave them as they are and the values are kept:
+  each goes back to the same host or group and the same name, wherever you move that host. Where
+  that is not certain (another host or name, a changed list item, a host with several different
+  values) the save is refused and says which value, of which host and on which line: type it again,
+  or set it on **Hosts and groups** with **Replace**.
 - **Versions**: every save, newest first, with its note, who and when. **Show** gives a version's
   text (masked), **Restore** saves it again as the newest version.
+
+What counts as a secret: a name with `password`, `passwd`, `pass`, `secret`, `token`, `key`, `psk`,
+`pwd`, `passphrase` or `community` (not `bgp_community`), so all of Ansible's own, such as
+`ansible_ssh_pass` and `ansible_become_pass`; everything under such a name; vaulted values; private
+keys; a password in a URL or in an option such as `sshpass -p`; and a value used under such a name
+through an anchor. A text that does not read as YAML shows nothing. An inventory script shows only
+to those who may change the inventory, with the lines that look like a secret hidden. The
+**Inventory** tab of a project, its previews and the MCP tool hide the same.
 
 If someone saved the inventory since you began, your save is refused: **Begin from the newest
 version** keeps your changes and applies them again. Of several people saving at the same moment,
