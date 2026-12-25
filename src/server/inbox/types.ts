@@ -72,7 +72,7 @@ export interface InboxItem {
     hosts?: { total: number; failed: number };
     lost?: true;
     /** AFS-332: why it was lost, on which worker, and the hosts part-way through a step then. */
-    why?: 'limit' | 'given-up' | 'revoked';
+    why?: 'limit' | 'given-up' | 'revoked' | 'stopped';
     worker?: string;
     partWay?: string[];
     /** A later run of the same flow or configuration was made: a lost run stays until read. */

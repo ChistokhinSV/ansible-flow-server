@@ -17,7 +17,7 @@ import type { ActionReply } from '../actions/types';
 import { waitingHosts, wouldDecide } from '../approvals/gates';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
-import { type LostReport, lostWords, placeWords } from '../runs/contact';
+import { type LostReason, type LostReport, lostWords, placeWords } from '../runs/contact';
 import { countsText, type OutcomeCount } from '../runs/counts';
 import { summaryPlain } from '../runs/summaries';
 import { STATE_WORDS } from '../runs/words';
@@ -116,7 +116,7 @@ export class Notifier {
     | {
         report?: LostReport;
         lost?: {
-          reason: 'limit' | 'given-up' | 'revoked';
+          reason: LostReason;
           by?: string;
           worker?: string;
           lastContact?: string;
@@ -913,7 +913,7 @@ function lostLines(
     | {
         report?: LostReport;
         lost?: {
-          reason: 'limit' | 'given-up' | 'revoked';
+          reason: LostReason;
           by?: string;
           worker?: string;
           lastContact?: string;

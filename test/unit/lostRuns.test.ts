@@ -119,6 +119,7 @@ let git: Git;
 let sync: ProjectSync;
 let queue: RunQueue;
 let registry: WorkerRegistry;
+let jobs: WorkerJobs;
 let app: FastifyInstance;
 let source: TestRepo;
 let project: Project;
@@ -167,7 +168,7 @@ beforeAll(async () => {
   await createGrant(db, workspace, { user: 'omar', level: 'operator', ...flow }, 'dana');
   await createGrant(db, workspace, { user: 'rita', level: 'ro', ...flow }, 'dana');
   const hub = new RunHub();
-  const jobs = new WorkerJobs({
+  jobs = new WorkerJobs({
     db,
     queue,
     git,
@@ -459,6 +460,104 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
     await west1.stop();
     await relay.cut();
   }, 60_000);
+
+  it('AFS-469: a run lost with the server lists its hosts, and those not finished run again', async () => {
+    const run = await launch([{ id: 'server', name: 'server' }]);
+    const job = await queue.claim('afs-1');
+    expect(job?.run.id).toBe(run.id);
+    const dir = join(root, 'built-in', run.id);
+    mkdirSync(dir, { recursive: true });
+    await queue.start(run.id, job?.token as string, new Date(), dir);
+    // The view kept last knows of two hosts at the first step; the events went further.
+    await queue.saveView(run.id, {
+      id: run.id,
+      state: 'running',
+      summary: {
+        ...NOTHING,
+        hosts: ['fw-01', 'sw-edge-01'],
+        nodes: { [PING]: { ok_hosts: ['fw-01', 'sw-edge-01'] } },
+        changed: { [PING]: ['fw-01'] },
+        timings: { [PING]: { start: 1_800_000_000, end: 1_800_000_060 } },
+      },
+    });
+    const event = (e: object) => `${JSON.stringify(e)}\n`;
+    writeFileSync(
+      join(dir, 'events.jsonl'),
+      `${EVENTS}${event({ event: 'host', host: 'sw-edge-01', node: FACTS })}${event({
+        event: 'result',
+        status: 'ok',
+        host: 'sw-edge-02',
+        node: FACTS,
+        changed: true,
+      })}${event({ event: 'host', host: 'localhost', node: FACTS })}`,
+    );
+    expect((await queue.expire(new Date(Date.now() + 5 * 60_000))).lost).toBe(1);
+    const lost = await runOf(run.id);
+    expect(lost.lost).toMatchObject({ reason: 'stopped', worker: 'server' });
+    expect(lost.lostReport).toMatchObject({
+      step: 'Read a few facts',
+      hosts: [
+        { host: 'sw-edge-01', place: 'in', finished: false },
+        { host: 'sw-edge-02', place: 'in', finished: false },
+        { host: 'fw-01', place: 'changed', finished: true },
+      ],
+    });
+    // The server is back: a run kept from it could wait for ever.
+    const away = await api('POST', `/api/v2/runs/${run.id}/relaunch`, 'omar', {
+      hosts: 'not-finished',
+      avoidWorker: true,
+    });
+    expect(away.status).toBe(422);
+    const again = await api('POST', `/api/v2/runs/${run.id}/relaunch`, 'omar', {
+      hosts: 'not-finished',
+    });
+    expect(again.status, JSON.stringify(again.json)).toBe(201);
+    expect(again.json.hostLimit?.hosts).toEqual(['sw-edge-01', 'sw-edge-02']);
+    await queue.cancel(again.json.id, 'dana');
+  });
+
+  it('AFS-469: a run cut off before a word of its hosts says that, not that it reached none', async () => {
+    const run = await launch([{ id: 'server', name: 'server' }]);
+    const job = await queue.claim('afs-1');
+    await queue.start(run.id, job?.token as string);
+    await queue.expire(new Date(Date.now() + 5 * 60_000));
+    for (const hosts of ['not-finished', 'not-ok']) {
+      const no = await api('POST', `/api/v2/runs/${run.id}/relaunch`, 'omar', { hosts });
+      expect(no.status).toBe(422);
+      expect(no.json.message).toContain('which ones it reached is not known');
+    }
+    // All of its hosts still go.
+    const all = await api('POST', `/api/v2/runs/${run.id}/relaunch`, 'omar', {});
+    expect(all.status).toBe(201);
+    await queue.cancel(all.json.id, 'dana');
+  });
+
+  it('AFS-469: a job ended by a restarted worker keeps the newest view it had sent', async () => {
+    const east = await registered('dc-east-9');
+    await database.db
+      .updateTable('worker')
+      .set({ state: 'active', last_seen_at: new Date().toISOString(), version: VERSION })
+      .where('id', '=', east.id)
+      .execute();
+    const run = await launch([east]);
+    const job = await queue.claim(east.name, new Date(), east.id);
+    const lease = job?.token as string;
+    await queue.start(run.id, lease);
+    const at = (hosts: string[]) =>
+      ({ id: run.id, state: 'running', summary: { ...NOTHING, hosts, nodes: {} } }) as never;
+    const by = { id: east.id, name: east.name } as never;
+    // The first is kept at once, the second is due in a few seconds.
+    await jobs.events(by, run.id, lease, 1, [{ kind: 'view', view: at(['fw-01']) }]);
+    await jobs.events(by, run.id, lease, 2, [{ kind: 'view', view: at(HOSTS) }]);
+    await jobs.finish(by, run.id, lease, {
+      outcome: 'failed',
+      error: 'The worker restarted while the run was going: what it did is not known',
+    });
+    const rows = (await api('GET', `/api/v2/runs/${run.id}/hosts`)).json as unknown as {
+      hosts: { name: string }[];
+    };
+    expect(rows.hosts.map((h) => h.name).sort()).toEqual(HOSTS);
+  });
 
   it('Give up: only a run out of contact, by an operator; its worker is told to stop and its report is kept late', async () => {
     const east = await registered('dc-east-3');

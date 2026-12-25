@@ -455,6 +455,10 @@ got…** opens a table of each host's last known place (with a late report, wher
   part-way, first in the list), not reached, changed at a step, through a step with nothing
   changed, or failed. A host still in a step reads "in" it even if Ansible had not begun it there:
   the run's events say results, not what was about to happen.
+- A run is also lost when the **server itself stopped** while its built-in worker ran it. It has the
+  same **How far it got**, and **Run again…** with **Not finished**, **All** or **Choose** (on any
+  worker its targets name, the server's own included). Hosts the server heard nothing of before
+  the end are said to be unknown, never "not reached" as a fact: check them first.
 - **Run again on another worker…** runs it again, never on the worker it was lost with:
   **Not finished** (the hosts in a step or not reached, the default), **All**, or **Choose**. A real
   run over hosts that were part-way asks first, naming them, and offers **Check run instead**.

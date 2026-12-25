@@ -31,7 +31,7 @@ import { valueText } from '../launch/values';
 import { getProject } from '../projects/store';
 import { notFinished } from './contact';
 import { lostReportOf } from './contactRoutes';
-import { cutOf, type ViewOfEnd } from './cut';
+import { cutOf, endedShort, type ViewOfEnd } from './cut';
 import {
   named as aHost,
   chosenHosts,
@@ -63,6 +63,7 @@ import {
   type RunQueue,
 } from './queue';
 import { debugRefusal, STEP_SCHEMA, STEP_TIMEOUT_MINUTES, stepAsked } from './stepping';
+import { BUILT_IN } from './targets';
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
@@ -96,6 +97,10 @@ export const RELAUNCH_BODY = {
 };
 
 type Refusal = { status: number; error: string; message: string; field?: string };
+/** AFS-469: a run that was cut off before it said a word of its hosts. */
+const unknownHosts = (number: number) =>
+  `Run #${number} was cut off before the server heard of its hosts: which ones it reached is not known. Check the devices, then run it again on all of its hosts`;
+
 const refuse = (status: number, message: string, field?: string): Refusal => ({
   status,
   error: status === 409 ? 'conflict' : status === 403 ? 'forbidden' : 'not_ready',
@@ -527,11 +532,13 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       };
     }
     // AFS-332 (ADR-0041 §3): a run lost with its worker, again on another worker.
-    const lostWorker = old.state === 'lost' && old.lost && old.ranOn ? old.ranOn : undefined;
-    if (body.avoidWorker && !lostWorker)
+    // AFS-469: or with the server itself, also in a release that kept no reason of it.
+    const lostWorker = old.state === 'lost' && old.ranOn ? old.ranOn : undefined;
+    // The built-in worker is back when it answers this: a run kept from it could wait for ever.
+    if (body.avoidWorker && (!lostWorker || lostWorker.id === BUILT_IN))
       return refuse(
         422,
-        `Run #${old.number} was not lost with a worker: it runs again where its targets say`,
+        `Run #${old.number} was not lost with a remote worker: it runs again where its targets say`,
         'avoidWorker',
       );
     if (body.reasons) {
@@ -549,6 +556,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         ? { hosts: record.late.hosts }
         : await lostReportOf(queue, old);
       names = notFinished(report).filter(aHost);
+      if (!report?.hosts.length) return refuse(422, unknownHosts(old.number), 'hosts');
       if (!names.length)
         return refuse(
           422,
@@ -570,13 +578,19 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
             ...(view?.summary?.hosts ?? []),
             ...(view?.step?.stopped?.hosts ?? []),
             ...sets.notOk,
+            // AFS-469: a lost run's hosts that only its events name.
+            ...(lostWorker
+              ? ((await lostReportOf(queue, old))?.hosts ?? []).map((h) => h.host)
+              : []),
           ].filter(aHost),
         ),
       ];
       if (!hosts.length)
         return refuse(
           422,
-          `Run #${old.number} has no hosts to choose from: it reached none`,
+          old.state === 'lost' || endedShort(view as ViewOfEnd | undefined)
+            ? unknownHosts(old.number)
+            : `Run #${old.number} has no hosts to choose from: it reached none`,
           'hosts',
         );
       if (Array.isArray(choice)) {

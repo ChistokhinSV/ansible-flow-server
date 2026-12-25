@@ -777,7 +777,7 @@ export const SCHEMAS = {
       },
       lost: {
         ...obj(
-          { reason: of('limit', 'given-up', 'revoked'), at: time },
+          { reason: of('limit', 'given-up', 'revoked', 'stopped'), at: time },
           {
             by: str,
             lastContact: time,
@@ -787,7 +787,7 @@ export const SCHEMAS = {
           },
         ),
         description:
-          'Lost with its worker: why, when, who gave up on it; paused: a step-by-step or debug run waited at that step then',
+          'Lost with its worker: why (stopped: the server itself stopped while it ran the run), when, who gave up on it; paused: a step-by-step or debug run waited at that step then',
       },
       lostReport: {
         ...obj({ hosts: listOf(HOST_PLACE) }, { step: str }),
@@ -931,7 +931,7 @@ export const SCHEMAS = {
                 error: str,
                 hosts: obj({ total: int, failed: int }),
                 lost: bool,
-                why: of('limit', 'given-up', 'revoked'),
+                why: of('limit', 'given-up', 'revoked', 'stopped'),
                 worker: str,
                 partWay: strings,
                 later: bool,

@@ -7,9 +7,9 @@ import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
-import { hostPlaces, type LostReport, type SummaryOfPlaces, titlesOf } from './contact';
+import { hostPlaces, type LostReport, reachedBy, type SummaryOfPlaces, titlesOf } from './contact';
 import type { RunHub } from './hub';
-import type { Run, RunQueue } from './queue';
+import { CONTROLLERS, type Run, type RunQueue } from './queue';
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
@@ -39,10 +39,11 @@ export async function lostReportOf(
   const view = (hub?.live(run.id) ?? (await queue.view(run.id))) as
     | { summary?: SummaryOfPlaces }
     | undefined;
-  const titles = titlesOf(await eventsOf(queue, run.id));
+  const events = await eventsOf(queue, run.id);
+  const titles = titlesOf(events);
   // AFS-432: every device of the limit, not the 20 the pages show, and never the controller.
   const limited = run.hostLimit ? await queue.limitDevicesOf(run.id) : [];
-  return hostPlaces(view?.summary, titles, limited, true);
+  return reachedBy(hostPlaces(view?.summary, titles, limited, true), events, titles, CONTROLLERS);
 }
 
 export function registerContact(

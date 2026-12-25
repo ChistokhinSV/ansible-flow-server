@@ -34,7 +34,7 @@ import {
   stoppedShort,
   titlesOf,
 } from '../runs/contact';
-import { eventsOf } from '../runs/contactRoutes';
+import { eventsOf, lostReportOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
 import { endedShort, type ViewOfEnd } from '../runs/cut';
 import { hide } from '../runs/executor';
@@ -507,14 +507,15 @@ export class WorkerJobs {
   /** When each remote run's view was last kept. */
   private readonly viewKept = new Map<string, number>();
   /** When the newest view of a remote run is kept, if it is not yet. */
-  private readonly viewLater = new Map<string, NodeJS.Timeout>();
+  private readonly viewLater = new Map<string, { timer: NodeJS.Timeout; view: unknown }>();
 
   private async keepView(id: string, view: unknown): Promise<void> {
     const due = (this.viewKept.get(id) ?? 0) + VIEW_KEPT_MS - Date.now();
     this.dropLater(id);
     if (due > 0) {
       // AFS-464: a long step says nothing for a while: what was last known is kept all the same.
-      this.viewLater.set(id, setTimeout(() => void this.keepView(id, view), due).unref());
+      const timer = setTimeout(() => void this.keepView(id, view), due).unref();
+      this.viewLater.set(id, { timer, view });
       return;
     }
     this.viewKept.set(id, Date.now());
@@ -522,7 +523,7 @@ export class WorkerJobs {
   }
 
   private dropLater(id: string): void {
-    clearTimeout(this.viewLater.get(id));
+    clearTimeout(this.viewLater.get(id)?.timer);
     this.viewLater.delete(id);
   }
 
@@ -631,14 +632,7 @@ export class WorkerJobs {
   private async lostNow(id: string) {
     const { queue } = this.deps;
     const run = await queue.get(id);
-    if (!run) return undefined;
-    const view = (await queue.view(id)) as { summary?: SummaryOfPlaces } | undefined;
-    return hostPlaces(
-      view?.summary,
-      titlesOf(await eventsOf(queue, id)),
-      run.hostLimit ? await queue.limitDevicesOf(id) : [],
-      true,
-    );
+    return run && lostReportOf(queue, run);
   }
 
   /**
@@ -725,8 +719,11 @@ export class WorkerJobs {
       await appendFile(this.deps.outputFile(id), text, { mode: 0o600 });
       hub?.publish(id, { kind: 'output', text });
     }
+    // AFS-469: a worker that restarted ends its job without a view: the newest it had sent is how
+    // far the run got, also when it was still to be kept.
+    const last = view ?? this.viewLater.get(id)?.view;
     this.dropLater(id);
-    if (!(await queue.finish(id, token, body.outcome, error, ended, view)))
+    if (!(await queue.finish(id, token, body.outcome, error, ended, last)))
       throw new JobRefused(409, 'not_held', LOST);
     hub?.ended(id);
     const r = held.run;

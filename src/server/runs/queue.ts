@@ -2774,7 +2774,7 @@ export class RunQueue {
   }> {
     const gone: string[] = [];
     const contact: ContactChange[] = [];
-    const lostNow: ContactChange[] = [];
+    const lostNow: (ContactChange & { reason: LostReason })[] = [];
     const result = await this.locked(async (trx) => {
       const rows = await trx
         .selectFrom('run')
@@ -2860,6 +2860,7 @@ export class RunQueue {
               run: { id: row.id, number: row.number, flow: row.flow_name },
               worker: { id: row.worker_id as string, name: row.worker_name ?? '' },
               lostAt: lastContact,
+              reason: 'limit',
             });
           } else if (!row.contact_lost_at) {
             await trx
@@ -2904,6 +2905,18 @@ export class RunQueue {
               ...released,
               state: 'lost',
               ended_at: iso(now),
+              // AFS-469: lost like a remote worker's, so its page lists its hosts and Run again
+              // can take those that did not finish.
+              lost_reason: 'stopped',
+              late_report_json: JSON.stringify({
+                ...contactOf(row.late_report_json),
+                lost: {
+                  reason: 'stopped',
+                  at: iso(now),
+                  ...(row.lease_until ? { lastContact: row.lease_until } : {}),
+                  ...(row.worker_name ? { worker: row.worker_name } : {}),
+                },
+              } satisfies ContactRecord),
               error:
                 `The worker ${row.lease_owner ?? ''} stopped answering while the run was going: what it did is not known`.replace(
                   '  ',
@@ -2935,6 +2948,13 @@ export class RunQueue {
             .set({ ...released, state: 'queued' })
             .where('id', '=', row.id)
             .execute();
+        if (begun && !row.step_paused)
+          lostNow.push({
+            run: { id: row.id, number: row.number, flow: row.flow_name },
+            worker: { id: row.worker_id ?? BUILT_IN, name: row.worker_name ?? BUILT_IN },
+            lostAt: row.lease_until as string,
+            reason: 'stopped',
+          });
         if (begun && row.step_paused) counts.cancelled++;
         else if (begun || (row.cancel_requested !== 1 && row.attempts >= MAX_ATTEMPTS))
           counts.lost++;
@@ -2957,8 +2977,8 @@ export class RunQueue {
       this.onOutOfContact?.(c);
     }
     for (const c of lostNow) {
-      await this.auditLost(c.run, c.worker.name, 'limit', now);
-      this.onLost?.(c.run.id, 'limit');
+      await this.auditLost(c.run, c.worker.name, c.reason, now);
+      this.onLost?.(c.run.id, c.reason);
     }
     this.ended(gone);
     return result;

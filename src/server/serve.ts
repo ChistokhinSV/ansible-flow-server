@@ -538,7 +538,7 @@ export async function startServer(
       const at = new Date().toISOString().slice(11, 16);
       said(
         id,
-        `-- ${at} UTC ${why === 'given-up' ? `given up by ${by ?? 'someone'}` : why === 'revoked' ? 'its worker was revoked' : 'nothing came by the contact limit'}; run lost --${NL}`,
+        `-- ${at} UTC ${why === 'given-up' ? `given up by ${by ?? 'someone'}` : why === 'revoked' ? 'its worker was revoked' : why === 'stopped' ? 'the server stopped while it was going' : 'nothing came by the contact limit'}; run lost --${NL}`,
       );
       // Give up keeps its own report; lost at the limit or by a revoke keeps how far it got now,
       // before a late report replaces the view it is read from.

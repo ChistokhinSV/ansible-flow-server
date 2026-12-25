@@ -15,6 +15,9 @@ const list = (names: string[], max = 5) =>
 const partWayOf = (run: Run) =>
   (run.lostReport?.hosts ?? []).filter((h) => h.place === 'in').map((h) => h.host);
 
+/** AFS-469: lost with the server's own worker, which is back: it may run it again. */
+const onServer = (run: Run) => run.ranOn?.id === 'server';
+
 /** Why a run was lost, in words. */
 export function lostWhy(run: Run): string {
   const lost = run.lost;
@@ -22,6 +25,8 @@ export function lostWhy(run: Run): string {
   if (!lost) return `Lost with ${worker}`;
   if (lost.reason === 'given-up')
     return `${lost.by ?? 'Someone'} gave up on it at ${hhmm(lost.at)}: ${worker} was out of contact`;
+  if (lost.reason === 'stopped')
+    return `Lost at ${hhmm(lost.at)}: the server stopped while it was going`;
   if (lost.reason === 'revoked') return `Lost: ${worker} was revoked at ${hhmm(lost.at)}`;
   return `Lost at ${hhmm(lost.at)}: nothing came from ${worker} by the contact limit`;
 }
@@ -122,7 +127,7 @@ export function ContactNotices({
               onClick={() => setElsewhere(true)}
               data-run-elsewhere
             >
-              Run again on another worker…
+              {onServer(run) ? 'Run again…' : 'Run again on another worker…'}
             </button>
           )}
           {(run.lostReport?.hosts.length ?? 0) > 0 && <LostReport run={run} />}
@@ -294,7 +299,7 @@ function ElsewhereDialog({
   const partWay = partWayOf(run).filter((h) => hosts.includes(h));
   const body = (mode: 'check' | 'real'): RelaunchBody => ({
     hosts: which === 'chosen' ? chosen : which,
-    avoidWorker: true,
+    ...(onServer(run) ? {} : { avoidWorker: true }),
     mode,
   });
   const start = () => {
@@ -317,7 +322,7 @@ function ElsewhereDialog({
       }}
       data-elsewhere
     >
-      <h2 id={`${uid}-h`}>Run again on another worker</h2>
+      <h2 id={`${uid}-h`}>{onServer(run) ? 'Run again' : 'Run again on another worker'}</h2>
       {sure ? (
         <>
           <p className="warn-text" role="alert">
@@ -341,8 +346,8 @@ function ElsewhereDialog({
       ) : (
         <>
           <p>
-            The same commit, inputs and credentials as run #{run.number}, never on {worker}.
-            Approvals are asked again.
+            The same commit, inputs and credentials as run #{run.number}
+            {onServer(run) ? '' : `, never on ${worker}`}. Approvals are asked again.
           </p>
           <fieldset className="run-again-mode">
             <legend>Hosts</legend>
