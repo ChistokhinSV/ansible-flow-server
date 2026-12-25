@@ -9,8 +9,8 @@
 // Nothing a worker sends is trusted to be masked: the server masks it again with the values it
 // sent, while it remembers them (in memory, for the attempt).
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
@@ -56,6 +56,27 @@ export const MAX_WAIT_SEC = 25;
 const DIR_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 /** What an event batch may carry. */
 export const MAX_ITEMS = 500;
+
+/** AFS-472: what a worker reports of a job; each may also come in pieces. */
+export type Report = 'segments' | 'events' | 'wait' | 'finish';
+/** The largest of each, whole or put together (none: the server's own limit on a body). */
+export const REPORT_BYTES: Record<Report, number | undefined> = {
+  segments: undefined,
+  events: 64 * 1024 * 1024,
+  wait: 16 * 1024 * 1024,
+  finish: 16 * 1024 * 1024,
+};
+/** One report in at most this many pieces. */
+export const MAX_PIECES = 4096;
+/** AFS-472: a piece of a report: base64 of its JSON's bytes. */
+export interface ReportPiece {
+  entry: Report;
+  /** Names this sending of the report: one begun again has another. */
+  upload: string;
+  index: number;
+  of: number;
+  data: string;
+}
 
 /** A job as a remote worker gets it from `claim`: the run, its lease, and what it needs. */
 export interface WorkerJob {
@@ -117,7 +138,7 @@ export type EventItem =
 /** A refusal, with its status. */
 export class JobRefused extends Error {
   constructor(
-    readonly status: 404 | 409 | 422,
+    readonly status: 404 | 409 | 413 | 422,
     readonly code: string,
     message: string,
   ) {
@@ -424,6 +445,52 @@ export class WorkerJobs {
     if (!(await this.deps.queue.addSegment(id, token, { name, dir: folder })))
       throw new JobRefused(409, 'not_held', LOST);
     this.deps.hub?.publish(id, { kind: 'state' });
+  }
+
+  /**
+   * AFS-472: a piece of a report too large for a proxy before this server. The last one gives the
+   * whole report, to be taken as if it had come at once; undefined: more is to come. Kept on the
+   * disk, not in memory: another server on the same data folder may get the next one.
+   */
+  async piece(
+    worker: Worker,
+    id: string,
+    token: string,
+    p: ReportPiece,
+  ): Promise<string | undefined> {
+    const at =
+      (await this.deps.queue.lateAttempt(id, token, worker.id)) ??
+      (await this.held(worker, id, token));
+    const max = REPORT_BYTES[p.entry] ?? 1024 * 1024;
+    const data = Buffer.from(p.data, 'base64');
+    // Every piece but the last is of one size: a report past its limit is refused at its first.
+    if (p.index >= p.of || (p.index < p.of - 1 && data.length * (p.of - 1) > max))
+      throw new JobRefused(413, 'too_large', 'The report is larger than the server takes');
+    const dir = join(this.folder(at.projectId, id, 'pieces'), p.upload);
+    const name = (index: number) => join(dir, String(index));
+    if (p.index === 0) {
+      // What an upload broken off before left.
+      await rm(dirname(dir), { recursive: true, force: true });
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+    }
+    const lost = () =>
+      new JobRefused(409, 'pieces', 'The server misses pieces of this report: send it again');
+    await writeFile(name(p.index), data, { mode: 0o600 }).catch((e: NodeJS.ErrnoException) => {
+      throw e.code === 'ENOENT' ? lost() : e;
+    });
+    if (p.index < p.of - 1) return undefined;
+    const parts: Buffer[] = [];
+    let bytes = 0;
+    for (let i = 0; i < p.of; i++) {
+      const part = await readFile(name(i)).catch(() => undefined);
+      if (!part) throw lost();
+      bytes += part.length;
+      if (bytes > max)
+        throw new JobRefused(413, 'too_large', 'The report is larger than the server takes');
+      parts.push(part);
+    }
+    await rm(dirname(dir), { recursive: true, force: true }).catch(() => undefined);
+    return Buffer.concat(parts).toString('utf8');
   }
 
   /** Masks what a worker sends with the values the server sent it. */

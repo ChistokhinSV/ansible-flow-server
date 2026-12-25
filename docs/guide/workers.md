@@ -231,6 +231,22 @@ that cannot reach the server.
 - A pause that times out while the worker cannot reach the server says so: "Stopped by the step
   timeout on dc-east-1 while out of contact".
 
+### A lost answer, a refused report, a full disk
+
+- **The answer to a run's start is lost:** the worker asks again for up to 2 minutes, under the same
+  lease, so the run starts once or not at all. With no answer, nothing runs, and the run ends as
+  **failed** with "Not started: … nothing ran on any device" as soon as the server can be told. If
+  the server never had it started, it goes back to the queue instead.
+- **A proxy in front of the server takes only small requests** (nginx takes 1 MB unless
+  `client_max_body_size` says more): the worker sends a large report in pieces and the server puts
+  them together, so nothing is missing. A proxy that takes less than about 22 KB gets a shortened report:
+  the run's output says how many lines are missing. An end whose results are refused altogether
+  makes the run **failed** and says to check its devices, also when it had ended well on the worker.
+- **The worker's disk is full:** its runs go on. What they say is kept in memory (up to 10 MB of
+  output per run, then the newest) and sent; the output says so once. It is lost if the worker
+  stops before it was sent. A run that has not begun is not started: it says why. A new worker
+  does not spend its registration token before it can write to its data folder.
+
 ## Debug runs and the launch dialog on a worker
 
 - A step-by-step or [debug run](debugging.md) on a worker pauses there: the paused run keeps its

@@ -170,6 +170,13 @@ export class LocalLink implements JobLink {
     private readonly deps: LocalLinkDeps,
   ) {
     this.out = createWriteStream(deps.outputFile, { flags: 'a', mode: 0o600 });
+    // AFS-472: a full disk must not end the server: the run goes on, its output is cut short.
+    this.out.on('error', (e: NodeJS.ErrnoException) =>
+      deps.log.error(
+        { why: e.code ?? e.message },
+        "The run's output could not be written to the disk: the rest of it is not kept",
+      ),
+    );
   }
 
   private get id(): string {

@@ -1,6 +1,6 @@
 // AFS-331 (ADR-0041 §1.3): what a worker keeps between starts, in its data folder: its id, its
 // worker token (mode 0600) and the certificate fingerprints its server named. Nothing of a job.
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface WorkerState {
@@ -38,4 +38,19 @@ export function writeState(dataDir: string, state: WorkerState): void {
   // A file made before under a looser umask keeps its mode on rename: set it again.
   chmodSync(temp, 0o600);
   renameSync(temp, join(dataDir, FILE));
+}
+
+/** AFS-472: throws, in words, when the data folder does not take a state file now. */
+export function checkSpace(dataDir: string): void {
+  const temp = join(dataDir, `${FILE}.new`);
+  try {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    writeFileSync(temp, ' '.repeat(16 * 1024), { mode: 0o600 });
+  } catch (e) {
+    throw new Error(
+      `The worker cannot write to its data folder (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}): free space there and start it again. Its registration token was not spent`,
+    );
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }

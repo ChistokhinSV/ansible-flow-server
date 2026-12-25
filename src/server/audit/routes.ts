@@ -308,6 +308,7 @@ export const READS = new Set([
   'POST /api/v1/worker/jobs/:id/events',
   'POST /api/v1/worker/jobs/:id/wait',
   'POST /api/v1/worker/jobs/:id/finish',
+  'POST /api/v1/worker/jobs/:id/pieces',
   // AFS-333: a launch's inventory read on a worker; what it was sent is audited by name
   // (worker.probe-secrets).
   'POST /api/v1/worker/probes/:id/secrets',

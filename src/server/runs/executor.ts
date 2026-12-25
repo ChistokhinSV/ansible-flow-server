@@ -1815,6 +1815,8 @@ export class Executor implements Stepper {
           why ??= 'lost';
           return;
         }
+        // AFS-472: a stop that came while the server was asked: nothing of it runs.
+        if (controller.signal.aborted) return await finish(...stoppedWhy());
         link.state();
         eventsAtEnd = async () => [
           await readFile(join(folder(runId), 'events.jsonl'), 'utf8').catch(() => ''),
@@ -1871,6 +1873,8 @@ export class Executor implements Stepper {
           why ??= 'lost';
           return;
         }
+        // AFS-472: as above.
+        if (controller.signal.aborted) return await finish(...stoppedWhy());
         link.state();
         line(`Segment ${current.name}`);
         const earlier = segmentsSummary(await allEvents(), code.routes);

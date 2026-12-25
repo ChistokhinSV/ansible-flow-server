@@ -32,8 +32,9 @@ import { type Reply, ServerClient, Unreachable } from './client';
 import { normalFingerprint, type WorkerConfig } from './config';
 import { Outbox, type Route, type Sent, SpoolBudget } from './outbox';
 import { RemoteLink } from './remoteLink';
+import { Reports } from './reports';
 import { Snapshots } from './snapshots';
-import { readState, type WorkerState, writeState } from './state';
+import { checkSpace, readState, type WorkerState, writeState } from './state';
 
 /** The process ends with this when the server refuses the worker's token for good. */
 export const EXIT_REFUSED = 3;
@@ -76,6 +77,8 @@ export interface AgentOptions {
   heartbeatMs?: number;
   claimWaitSec?: number;
   pauseMs?: number;
+  /** AFS-472, tests: how long an unanswered start is asked again. */
+  startTryMs?: number;
 }
 
 interface Going {
@@ -94,6 +97,9 @@ interface Command {
 
 export class WorkerAgent {
   readonly client: ServerClient;
+  private readonly reports: Reports;
+  /** AFS-472: the state (a new token) is not on the disk yet: it is written again. */
+  private unsaved = false;
   private state: WorkerState | undefined;
   private readonly pins = new Set<string>();
   private executor: Executor | undefined;
@@ -137,6 +143,7 @@ export class WorkerAgent {
       pins: () => this.pins,
       token: () => this.state?.token,
     });
+    this.reports = new Reports(this.client, log);
     this.snapshots = new Snapshots(config.dataDir, config.cacheBytes);
     this.budget = new SpoolBudget(config.spoolBytes);
     this.done = new Promise((resolve) => {
@@ -227,7 +234,8 @@ export class WorkerAgent {
     if (this.refusedWhy) return;
     await this.resumeSpools();
     const tick = setInterval(
-      () => void this.heartbeat(),
+      () =>
+        void this.heartbeat().catch((e) => this.log.error({ err: e }, 'A heartbeat went wrong')),
       this.options.heartbeatMs ?? this.heartbeatMs,
     );
     // AFS-335: not unref'd: out of contact with no job going, the loops only pause on unref'd
@@ -243,6 +251,8 @@ export class WorkerAgent {
       throw new Error(
         'This worker has no token yet: give it its registration token (AFS_REGISTRATION_TOKEN) from the Workers page',
       );
+    // AFS-472: the token can be spent once: not before what it gives can be kept.
+    checkSpace(this.config.dataDir);
     const reply = await this.client.call<{
       id: string;
       name: string;
@@ -412,7 +422,7 @@ export class WorkerAgent {
         changed = true;
       }
     }
-    if (changed) writeState(this.config.dataDir, this.state);
+    if (changed || this.unsaved) this.keepState(this.state);
     if (answer.settings?.heartbeatSec) this.heartbeatMs = answer.settings.heartbeatSec * 1000;
     this.slots = Math.max(1, Math.min(32, answer.slots ?? this.slots));
     if (answer.drain !== this.drain)
@@ -428,6 +438,22 @@ export class WorkerAgent {
     for (const j of answer.jobs ?? []) {
       if (!j.ok) this.executor?.abort(j.id, 'lost');
       else if (j.cancel) this.executor?.abort(j.id, 'cancel');
+    }
+  }
+
+  /** AFS-472: a full disk must not end the worker: it goes on with what it has in memory. */
+  private keepState(state: WorkerState): void {
+    try {
+      writeState(this.config.dataDir, state);
+      if (this.unsaved) this.log.info("The worker's token is on its disk now");
+      this.unsaved = false;
+    } catch (e) {
+      if (!this.unsaved)
+        this.log.error(
+          { why: (e as NodeJS.ErrnoException).code ?? (e as Error).message },
+          "The worker's token could not be written to its disk: it is tried again. If the worker stops before there is space, it must be registered again",
+        );
+      this.unsaved = true;
     }
   }
 
@@ -583,16 +609,27 @@ export class WorkerAgent {
     const answer = hidden.length
       ? (JSON.parse(hide(JSON.stringify(read), hidden)) as InventoryAnswer)
       : read;
-    const reply = await this.client
-      .call<{ message?: string }>(
-        'POST',
-        `/api/v1/worker/probes/${encodeURIComponent(c.id)}/answer`,
-        { body: { answer } },
-      )
-      .catch((e) => {
-        if (e instanceof Unreachable) return undefined;
-        throw e;
+    const tell = (said: InventoryAnswer) =>
+      this.client
+        .call<{ message?: string }>(
+          'POST',
+          `/api/v1/worker/probes/${encodeURIComponent(c.id)}/answer`,
+          { body: { answer: said } },
+        )
+        .catch((e) => {
+          if (e instanceof Unreachable) return undefined;
+          throw e;
+        });
+    let reply = await tell(answer);
+    if (reply?.status === 413) {
+      // AFS-472: said, not left to time out: the launch dialog names what is in the way.
+      const why = `The inventory was read on ${this.name ?? 'the worker'}, but its answer is too large for the server or a proxy before it: ask for a higher limit on the size of a request in the proxy`;
+      reply = await tell({
+        factsError: why,
+        ...(q.groups ? { groups: [], groupHosts: {}, groupsError: why } : {}),
+        environment: answer.environment,
       });
+    }
     if (reply && reply.status !== 200)
       this.log.warn(
         { status: reply.status, why: reply.body?.message },
@@ -645,40 +682,18 @@ export class WorkerAgent {
       );
       const { outbox } = resumed;
       this.sending.add(outbox);
-      void outbox.close().finally(() => this.sending.delete(outbox));
+      void outbox
+        .close()
+        .catch((e) => say.error({ err: e }, 'Sending a run report ended badly'))
+        .finally(() => this.sending.delete(outbox));
     }
   }
 
   /** Sends one entry of a job's outbox: how the server took it. */
-  private async send(job: WorkerJob, route: Route, body: unknown): Promise<Sent> {
-    const reply = await this.client
-      .call<{ message?: string }>(
-        'POST',
-        `/api/v1/worker/jobs/${encodeURIComponent(job.run.id)}/${route}`,
-        {
-          body,
-          lease: job.token,
-        },
-      )
-      .catch((e) => {
-        if (e instanceof Unreachable) return undefined;
-        throw e;
-      });
-    if (!reply) return 'unreachable';
-    if (reply.status === 200) return 'ok';
-    if (reply.status === 401) {
-      this.refused('The server refused the worker token');
-      return 'gone';
-    }
-    if (reply.status === 409) {
-      this.log.warn(
-        { run: job.run.id, why: reply.body?.message },
-        "The server says the job is not this worker's any more",
-      );
-      return 'gone';
-    }
-    if (reply.status === 429 || reply.status >= 500) return 'unreachable';
-    return 'refused';
+  private send(job: WorkerJob, route: Route, body: unknown): Promise<Sent> {
+    return this.reports.send(job.run.id, job.token, route, body, () =>
+      this.refused('The server refused the worker token'),
+    );
   }
 
   private launch(job: WorkerJob): void {
@@ -703,6 +718,7 @@ export class WorkerAgent {
       log: say,
       hidden,
       outOfContact: () => !this.contact,
+      ...(this.options.startTryMs ? { startTryMs: this.options.startTryMs } : {}),
       ...(this.name ? { workerName: this.name } : {}),
     });
     this.going.set(job.run.id, { job, link, outbox });
@@ -723,10 +739,13 @@ export class WorkerAgent {
       .finally(() => {
         // The slot is free; what the job said is still being sent, also out of contact.
         this.going.delete(job.run.id);
-        void outbox.close().finally(() => {
-          this.sending.delete(outbox);
-          hidden.length = 0;
-        });
+        void outbox
+          .close()
+          .catch((e) => say.error({ err: e }, 'Sending a run report ended badly'))
+          .finally(() => {
+            this.sending.delete(outbox);
+            hidden.length = 0;
+          });
       });
   }
 

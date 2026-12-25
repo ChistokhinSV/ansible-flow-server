@@ -2011,6 +2011,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     'How the job ended (`outcome`, `error`, `view`, `endedAt`; `output`: what a job that never started said): the server writes the record',
     json(ANSWERS.workerOk),
   ),
+  'POST /api/v1/worker/jobs/:id/pieces': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    'One of the reports `events`, `segments`, `wait` or `finish` (`entry`) in pieces, for a proxy that takes only small requests: `upload` names the sending, `index` (from 0) and `of` the piece, `data` is base64 of a part of the report’s JSON, all but the last of one size. The last piece is answered as the report itself; 409 `pieces`: send all of it again',
+    json(ANSWERS.workerPiece),
+  ),
   // AFS-333 (ADR-0041 §3): the launch dialog's inventory read on a worker; the `probe` command's
   // id stands for a lease.
   'GET /api/v1/worker/probes/:id/snapshot': S(

@@ -1864,6 +1864,11 @@ export const ANSWERS = {
     "The job's secrets: sent once per attempt, never kept on the worker's disk",
   ),
   workerEvents: obj({ kept: int }, {}, 'The last batch the server kept'),
+  workerPiece: obj(
+    {},
+    { ok: bool, kept: int },
+    'The piece is kept; the last one: as the report itself',
+  ),
   // AFS-333: what a launch's inventory needs of its credentials, for a probe on a worker.
   workerProbeSecrets: obj(
     { vars: obj({ options: listOf(str), processEnv: open(obj({})) }) },

@@ -2106,7 +2106,9 @@ export class RunQueue {
     return this.locked(async (trx) => {
       const row = await this.leased(trx, id, token, now);
       if (!row) return false;
-      const list = row.segments_json ? JSON.parse(row.segments_json) : [];
+      const list: { dir?: string }[] = row.segments_json ? JSON.parse(row.segments_json) : [];
+      // AFS-472: sent again by a worker that did not get the answer: kept already.
+      if (list.at(-1)?.dir === segment.dir) return true;
       // AFS-330: each segment says the worker it ran on (an approval's next one may go elsewhere).
       const on = row.worker_name ? { worker: row.worker_name } : {};
       await trx
