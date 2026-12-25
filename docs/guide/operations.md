@@ -78,7 +78,8 @@ when it connects: let such runs end before you restore, when you can.
      command: `up -d` reads `.env` and would keep the previous version).
    - **Linux service**: unpack the new release bundle and run `sudo ./install.sh`.
 3. Forward-only database migrations run automatically on startup (`changes=` in the startup log);
-   check `/readyz`.
+   check `/readyz`. They are made all together or not at all: when the start is interrupted (a
+   killed container, a power cut), start the server again and they begin anew.
 4. **Rollback**: because database migrations are forward-only, stop the server, restore your
    pre-upgrade backup into a clean data folder/database, and start the previous version.
 
