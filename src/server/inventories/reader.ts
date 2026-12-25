@@ -1,20 +1,21 @@
 // AFS-426 (ADR-0043 stage 2): dynamic workspace inventories. Their text is an inventory plugin's
 // configuration (or a script); this server reads it with `ansible-inventory --list --export` in an
 // environment's image, with the variables the credentials it names give, on its schedule, on Read
-// now, and before a launch that asks for a fresh answer. The answer is kept as a YAML inventory:
+// now, and before a launch that asks for a fresh answer. The answer is kept as a YAML inventory (answer.ts):
 // runs and the launch form read that, as they read a static one, and no container starts for them.
 // A failed read keeps the last good answer and says why on the inventory and in the inbox.
 import { createHash } from 'node:crypto';
 import type { Kysely } from 'kysely';
-import { stringify } from 'yaml';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
 import { revealAll } from '../runs/credentials';
 import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
+import { ANSWER_FORM, answerText } from './answer';
 import { sourceFile } from './source';
 
+export { answerText } from './answer';
 export { READ_KINDS, sourceFile, sourceProblem } from './source';
 
 /** Different answers kept of one inventory; a run of an older one is told to launch again. */
@@ -51,66 +52,6 @@ export interface ReaderDeps {
 export type ReadOutcome =
   | { ok: true; number: number; changed: boolean; hosts: number; groups: number }
   | { ok: false; error: string };
-
-interface Listed {
-  _meta?: { hostvars?: Record<string, Record<string, unknown>> };
-  [group: string]: unknown;
-}
-
-const sortedObject = <T>(o: Record<string, T>): Record<string, T> =>
-  Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
-
-/**
- * The YAML inventory of an `ansible-inventory --list --export` answer: every host with its
- * variables under `all`, every group with its hosts, variables and child groups under it. Sorted,
- * so the same answer is the same text.
- */
-export function answerText(json: string): { text: string; hosts: number; groups: number } {
-  let listed: Listed;
-  try {
-    listed = JSON.parse(json) as Listed;
-  } catch {
-    throw new Error('ansible-inventory did not answer with JSON');
-  }
-  if (!listed || typeof listed !== 'object') throw new Error('ansible-inventory answered nothing');
-  const hostvars = listed._meta?.hostvars ?? {};
-  const hosts = new Map<string, Record<string, unknown>>();
-  for (const [h, vars] of Object.entries(hostvars)) hosts.set(h, vars ?? {});
-  const groups: Record<string, Record<string, unknown>> = {};
-  let allVars: Record<string, unknown> | undefined;
-  for (const [name, value] of Object.entries(listed)) {
-    if (name === '_meta' || !value || typeof value !== 'object') continue;
-    const g = value as { hosts?: string[]; vars?: Record<string, unknown>; children?: string[] };
-    for (const h of g.hosts ?? []) if (!hosts.has(h)) hosts.set(h, {});
-    if (name === 'all') {
-      if (g.vars && Object.keys(g.vars).length) allVars = sortedObject(g.vars);
-      continue;
-    }
-    if (name === 'ungrouped') continue;
-    const entry: Record<string, unknown> = {};
-    if (g.hosts?.length)
-      entry.hosts = Object.fromEntries([...g.hosts].sort().map((h) => [h, null]));
-    if (g.vars && Object.keys(g.vars).length) entry.vars = sortedObject(g.vars);
-    const children = (g.children ?? []).filter((c) => c !== 'ungrouped');
-    if (children.length)
-      entry.children = Object.fromEntries([...children].sort().map((c) => [c, null]));
-    groups[name] = entry;
-  }
-  const all: Record<string, unknown> = {};
-  if (hosts.size)
-    all.hosts = Object.fromEntries(
-      [...hosts]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([h, vars]) => [h, Object.keys(vars).length ? sortedObject(vars) : null]),
-    );
-  if (allVars) all.vars = allVars;
-  if (Object.keys(groups).length) all.children = sortedObject(groups);
-  return {
-    text: stringify({ all }, { lineWidth: 0, nullStr: '' }),
-    hosts: hosts.size,
-    groups: Object.keys(groups).length,
-  };
-}
 
 /** The variables a read gives the plugin: an env credential's, a NetBox address and token. */
 export function readEnv(credentials: Revealed[]): Record<string, string> {
@@ -160,7 +101,30 @@ export class InventoryReads {
     if (this.timer) return;
     this.timer = setInterval(() => void this.tick(), TICK_MS);
     this.timer.unref();
-    void this.tick();
+    void this.renewOld().finally(() => this.tick());
+  }
+
+  /** AFS-489: an answer an older server kept is not run with: such inventories are read now. */
+  private async renewOld(): Promise<void> {
+    try {
+      await this.deps.db
+        .updateTable('workspace_inventory')
+        .set({ next_read_at: this.now().toISOString() })
+        .where('kind', '=', 'dynamic')
+        .where((eb) =>
+          eb.exists(
+            eb
+              .selectFrom('workspace_inventory_read')
+              .select('number')
+              .whereRef('inventory_id', '=', 'workspace_inventory.id')
+              .whereRef('number', '=', 'workspace_inventory.last_read')
+              .where('text', 'not like', `${ANSWER_FORM}%`),
+          ),
+        )
+        .execute();
+    } catch (e) {
+      this.deps.log.warn({ err: (e as Error).message }, 'inventory schedule');
+    }
   }
 
   stop(): void {

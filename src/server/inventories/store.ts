@@ -21,6 +21,7 @@ import {
 import { type Revealed, reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { SecretResolver } from '../secrets/providers/resolver';
+import { isOldAnswer } from './answer';
 import {
   allNames,
   bindingsOf,
@@ -773,7 +774,7 @@ export async function inventoryForLaunch(
 
 /**
  * The text of one version, for a run or a probe of it; undefined when it is gone. AFS-426: with
- * `read`, that answer of a dynamic inventory.
+ * `read`, that answer of a dynamic inventory; undefined too when an older server kept it.
  */
 export async function inventoryTextAt(
   db: Kysely<Schema>,
@@ -788,7 +789,8 @@ export async function inventoryTextAt(
       .where('inventory_id', '=', id)
       .where('number', '=', read)
       .executeTakeFirst();
-    return answer?.text;
+    // AFS-489: kept by an older server, its texts may be changed and its unsafe marks lost.
+    return answer && !isOldAnswer(answer.text) ? answer.text : undefined;
   }
   const row = await db
     .selectFrom('workspace_inventory_version')

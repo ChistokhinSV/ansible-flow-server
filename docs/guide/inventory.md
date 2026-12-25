@@ -260,6 +260,12 @@ when it was read. Launches and the launch form use the newest good answer, and a
 answer it started with, shown in its details as "NetBox sites (workspace inventory, version 2,
 read 7)". Until a read goes well, launches with it are refused.
 
+A run gets the answer as the source gave it: `no`, `0600` or `12:30` stay the texts they are, and
+a group `no` or a host `on` keeps its name. Text the plugin marks as unsafe, as NetBox's does with
+everything typed into NetBox, stays marked, so a run never evaluates it as a template. A host
+whose name Ansible reads as a pattern (`sw-[01:03]`, `sw-01:22`) is refused at the read, because a
+run would work on other hosts. Hosts and groups are sorted by name.
+
 A read that fails keeps the last good answer. The inventory says when and why, and the Home inbox
 of whoever may change it shows "The inventory NetBox sites could not be read" until a read goes
 well again. Values of the credentials it read with never show in the error.

@@ -7,11 +7,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { buildApp } from '../../src/server/app';
 import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { runInventory } from '../../src/server/inventories/credentials';
 import {
   answerText,
   InventoryReads,
@@ -64,6 +66,135 @@ describe('an inventory plugin answer as a YAML inventory', () => {
     const again = answerText(listed({ 'fw-01': '192.0.2.10', 'sw-edge-01': '192.0.2.21' }));
     expect(again.text).toBe(a.text);
     expect(() => answerText('Traceback (most recent call last)')).toThrow(/did not answer/);
+  });
+
+  // AFS-489. Ansible reads YAML 1.1, so the answer is read here as that, with Ansible's own tags.
+  const asAnsible = (text: string) =>
+    parse(text, {
+      version: '1.1',
+      customTags: (tags) => [
+        ...tags,
+        { tag: '!unsafe', resolve: (v: string) => ({ unsafe: v }) },
+        { tag: '!vault', resolve: (v: string) => ({ vaulted: v }) },
+      ],
+    });
+  const VALUES = {
+    no: 'no',
+    yes: 'Yes',
+    mode: '0600',
+    time: '12:30',
+    seconds: '12:30:45',
+    mac: '10:20:30:40:50:10',
+    under: '1_000',
+    equals: '=',
+    merge: '<<',
+    nothing: 'null',
+    tilde: '~',
+    empty: '',
+    date: '2026-12-25',
+    lines: 'a\nb\n',
+    odd: `a${String.fromCharCode(0x2028)}b${String.fromCharCode(0x85)}c`,
+    comment: 'a # b: c',
+    port: 22,
+    list: ['on', { off: 'y', '=': '1' }],
+  };
+
+  it('reaches Ansible unchanged: values, a group no, a host on, empty and nested groups', () => {
+    const { text } = answerText(
+      JSON.stringify({
+        _meta: { hostvars: { on: VALUES, 'fw-01': { ansible_host: '192.0.2.10' } } },
+        all: { children: ['no', 'sites', 'ungrouped'], vars: { umask: '022' } },
+        no: { hosts: ['on'], vars: { country: 'NO' } },
+        sites: { children: ['branch', 'empty', 'no'] },
+        branch: { hosts: ['fw-01'] },
+        ungrouped: { vars: { u: 'y' } },
+      }),
+    );
+    expect(asAnsible(text)).toEqual({
+      all: {
+        hosts: { on: VALUES, 'fw-01': { ansible_host: '192.0.2.10' } },
+        vars: { umask: '022' },
+        children: {
+          no: { hosts: { on: null }, vars: { country: 'NO' } },
+          sites: { children: { branch: { hosts: { 'fw-01': null } }, empty: null, no: null } },
+          ungrouped: { vars: { u: 'y' } },
+        },
+      },
+    });
+  });
+
+  it('keeps numbers as they came', () => {
+    const { text } = answerText(
+      '{"_meta":{"hostvars":{"fw-01":{"f":1.0,"small":1e-05,"serial":12345678901234567890}}}}',
+    );
+    expect(text).toContain('"f": 1.0\n');
+    // YAML 1.1 reads a float only with a dot.
+    expect(text).toContain('"small": 1.0e-05\n');
+    expect(text).toContain('"serial": 12345678901234567890\n');
+  });
+
+  it("keeps the source's unsafe text unsafe, at any depth, and a vaulted value vaulted", async () => {
+    const lookup = "{{ lookup('pipe', 'id') }}";
+    const vault = '$ANSIBLE_VAULT;1.1;AES256\n6162\n';
+    const { text } = answerText(
+      JSON.stringify({
+        _meta: {
+          hostvars: {
+            'fw-01': {
+              ansible_host: { __ansible_unsafe: '192.0.2.10' },
+              description: { __ansible_unsafe: lookup },
+              tags: ['a', { note: { __ansible_unsafe: lookup } }],
+              motd: { __ansible_vault: vault },
+              afs_credential: { __ansible_unsafe: 'fw-login' },
+            },
+          },
+        },
+        all: { children: ['ungrouped'] },
+      }),
+    );
+    const vars = {
+      ansible_host: { unsafe: '192.0.2.10' },
+      description: { unsafe: lookup },
+      tags: ['a', { note: { unsafe: lookup } }],
+      motd: { vaulted: vault },
+    };
+    expect(asAnsible(text).all.hosts['fw-01']).toMatchObject(vars);
+    expect(text).not.toContain('__ansible');
+    // The pages and the launch form read it too: the address is the address.
+    const { model } = await modelOfText(text);
+    expect(model.hosts[0]?.vars?.find((v) => v.key === 'ansible_host')?.value).toBe('192.0.2.10');
+    // A run that writes named credentials into it keeps the marks.
+    const run = await runInventory(
+      modelOfText,
+      text,
+      [
+        {
+          id: 'c1',
+          name: 'fw-login',
+          kind: 'login',
+          fields: { username: 'netops' },
+          secret: { password: 'no' },
+        } as never,
+      ],
+      {},
+      '/tmp/none',
+      '/tmp/none',
+      undefined,
+    );
+    expect(asAnsible(run?.text as string).all.hosts['fw-01']).toEqual({
+      ...vars,
+      ansible_user: 'netops',
+      ansible_password: 'no',
+    });
+  });
+
+  it('refuses an answer Ansible would read as other hosts, or not at all', () => {
+    const of = (host: string, vars = {}) =>
+      JSON.stringify({ _meta: { hostvars: { [host]: vars } } });
+    expect(() => answerText(of('sw-edge-[01:03]'))).toThrow(/pattern/);
+    expect(() => answerText(of('fw-01:22'))).toThrow(/pattern/);
+    expect(answerText(of('2001:db8::1')).hosts).toBe(1);
+    expect(() => answerText(of('fw-01', { a: String.fromCharCode(0xd83d) }))).toThrow(/Unicode/);
   });
 
   it('names the file as the plugin expects, and wants a plugin or a script', () => {
@@ -306,6 +437,37 @@ describe('dynamic workspace inventories', () => {
     await call('PATCH', `/inventories/${inventory}`, { everyMinutes: 60 });
   });
 
+  it('does not run with an answer an older server kept: it is read again at the start', async () => {
+    const kept = await db()
+      .selectFrom('workspace_inventory')
+      .select('last_read')
+      .where('id', '=', inventory)
+      .executeTakeFirstOrThrow();
+    const old =
+      'all:\n  hosts:\n    fw-01:\n      description:\n        __ansible_unsafe: "{{ 1 }}"\n';
+    await db()
+      .updateTable('workspace_inventory_read')
+      .set({ text: old })
+      .where('inventory_id', '=', inventory)
+      .where('number', '=', kept.last_read as number)
+      .execute();
+    const refused = await call('POST', `/operations/${operation}/launch`, {});
+    expect(refused.status).toBe(422);
+    expect(refused.json.field ?? refused.json.problems?.[0]?.field).toBe('inventory');
+    const count = reads.length;
+    inventoryReads.start();
+    try {
+      await expect.poll(() => reads.length).toBe(count + 1);
+      await expect
+        .poll(async () => (await call('GET', `/inventories/${inventory}`)).json.inventory.dynamic)
+        .toMatchObject({ lastRead: { number: (kept.last_read as number) + 1 } });
+    } finally {
+      inventoryReads.stop();
+    }
+    expect((await call('POST', `/operations/${operation}/launch`, {})).status).toBe(201);
+    await claimed();
+  });
+
   it('reads what is due on its schedule, and sets the next time', async () => {
     answer = { 'fw-01': '192.0.2.10', 'sw-edge-01': '192.0.2.21', 'sw-edge-02': '192.0.2.22' };
     await db()
@@ -320,7 +482,7 @@ describe('dynamic workspace inventories', () => {
       .select(['last_read', 'next_read_at'])
       .where('id', '=', inventory)
       .executeTakeFirstOrThrow();
-    expect(row.last_read).toBe(3);
+    expect(row.last_read).toBe(4);
     // Hourly: the next read is an hour after this one.
     expect(new Date(row.next_read_at as string).getTime() - before).toBeGreaterThan(59 * 60_000);
     // Nothing else is due: another look reads nothing.
