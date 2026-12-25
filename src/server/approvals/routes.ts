@@ -4,7 +4,7 @@
 //   POST /api/v1/runs/:id/approvals/:node     decide one: approved or rejected, with a comment
 //   GET  /api/v1/projects/:id/approvers?path=  who an approval of a flow with no approvers asks
 // The run then goes back to the queue and continues with the segment the decision picks.
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { type Access, accessOf } from '../access/grants';
 import { signedIn } from '../auth/guards';
@@ -22,6 +22,8 @@ import {
   decidersOf,
   type Gate,
   gatesOf,
+  pastDeadline,
+  timeOutGate,
   whyNot,
 } from './gates';
 import { decidersWords, type WaitingApproval } from './types';
@@ -37,6 +39,8 @@ export interface ApprovalDeps {
   /** AFS-29: told of each decision. */
   decided?: (run: string, gate: string) => void;
 }
+
+const LATE = 'Its time to decide ran out: the run goes on as undecided';
 
 /** AFS-212: what the approvals routes offer other routes. */
 export interface ApprovalLists {
@@ -68,19 +72,34 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
     run: { project: string; flow: { file: string }; requestedBy: { id: string } },
     place: { workspace: string; self_approve: number },
   ) =>
-    gate.status === 'waiting'
-      ? whyNot(
-          who,
-          gate,
-          {
-            workspace: place.workspace,
-            project: run.project,
-            flowFile: run.flow.file,
-            requestedBy: run.requestedBy.id,
-          },
-          place.self_approve === 1,
-        )
-      : 'It is decided';
+    gate.status === 'waiting' && pastDeadline(gate)
+      ? LATE
+      : gate.status === 'waiting'
+        ? whyNot(
+            who,
+            gate,
+            {
+              workspace: place.workspace,
+              project: run.project,
+              flowFile: run.flow.file,
+              requestedBy: run.requestedBy.id,
+            },
+            place.self_approve === 1,
+          )
+        : 'It is decided';
+
+  /** AFS-470: a decision that came after the deadline: the gate times out, and it is said so. */
+  const tooLate = async (gate: Gate, number: number, reply: FastifyReply) => {
+    if (await timeOutGate(queue, gate)) {
+      deps.hub?.publish(gate.run, { kind: 'state' });
+      deps.decided?.(gate.run, gate.id);
+    }
+    const at = `${gate.deadline?.slice(0, 16).replace('T', ' ')} UTC`;
+    return reply.code(409).send({
+      error: 'decided',
+      message: `Your decision was not taken: the time to decide ${gate.node.title} ran out at ${at}. Run #${number} goes on by the path for no decision in time, not as approved or rejected`,
+    });
+  };
 
   /**
    * AFS-146: a gate as the pages show it: while it waits, who may decide it (by name). AFS-271:
@@ -238,6 +257,9 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
       const who = await deciderFor(request);
       const place = await placeOf(run.project);
       if (!who || !place) return reply;
+      // AFS-470: the time ran out but the server has not come to it yet: it times out now, and
+      // what the person sent is not taken for a decision made in time.
+      if (pastDeadline(gate)) return tooLate(gate, run.number, reply);
       const why = judge(who, gate, run, place);
       if (why) {
         // AFS-211: the launcher is told who decides it, as the pages tell them.
@@ -288,17 +310,22 @@ export function registerApprovals(app: FastifyInstance, deps: ApprovalDeps): App
       // kept with it, or the decision would read "not recorded" (legacy) once made.
       const shown = gate.evidence?.state === 'legacy' && evidence?.version ? evidence : undefined;
       if (
-        !(await decideGate(db, gate.id, {
-          status: decision,
-          by: me.login,
-          comment,
-          ...(shown ? { evidence: shown } : {}),
-        }))
-      )
-        return reply
-          .code(409)
-          .send({ error: 'decided', message: 'Someone decided it a moment ago' });
-      await queue.resume(run.id);
+        !(await queue.resumeWhen(run.id, (trx) =>
+          decideGate(trx, gate.id, {
+            status: decision,
+            by: me.login,
+            comment,
+            ...(shown ? { evidence: shown } : {}),
+          }),
+        ))
+      ) {
+        if (pastDeadline(gate)) return tooLate(gate, run.number, reply);
+        return reply.code(409).send({
+          error: 'decided',
+          message:
+            'Someone decided it or stopped the run a moment ago: your decision was not taken',
+        });
+      }
       deps.hub?.publish(run.id, { kind: 'state' });
       deps.decided?.(run.id, gate.id);
       request.log.info(

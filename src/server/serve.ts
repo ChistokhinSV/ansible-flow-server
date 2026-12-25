@@ -10,7 +10,7 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { buildModel } from '@ansible-flow/core/flow/model';
 import { buildApp } from './app';
-import { timeOutDue } from './approvals/gates';
+import { resumeDecided, timeOutDue } from './approvals/gates';
 import { auditStream, pruneAudit, recordAudit } from './audit/store';
 import { DirectorySync, LdapSignIn } from './auth/ldap/ldap';
 import { sweepSessions } from './auth/sessions';
@@ -558,16 +558,20 @@ export async function startServer(
     // A worker that stops answering lets its runs go: back to the queue, or lost (runs/queue.ts).
     leases = setInterval(() => {
       // AFS-28: approvals whose time ran out time out, and their runs go on.
-      void timeOutDue(
-        database.db,
-        (id) => runs.resume(id),
-        new Date(),
-        (run, gate) => notify.approvalDecided(run, gate),
+      void timeOutDue(database.db, runs, new Date(), (run, gate) =>
+        notify.approvalDecided(run, gate),
       ).then(
         (went) => {
           if (went.length) log.info({ runs: went.length }, 'Approvals timed out: runs go on');
         },
         (e) => log.error({ err: e }, 'Timing out approvals failed'),
+      );
+      void resumeDecided(database.db, runs).then(
+        (went) => {
+          if (went.length)
+            log.warn({ runs: went }, 'Runs that waited at a decided approval: they go on');
+        },
+        (e) => log.error({ err: e }, 'Looking for runs that wait at a decided approval failed'),
       );
       // AFS-328: a worker silent for 10 minutes is told to the administrators, once per outage.
       void workers.offlineDue().then(

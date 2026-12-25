@@ -2420,7 +2420,26 @@ export class RunQueue {
    * segment is a job of its own: it starts again at the main target and walks the list by itself.
    */
   resume(id: string, now = new Date()): Promise<boolean> {
+    return this.resumeWhen(id, async () => true, now);
+  }
+
+  /**
+   * AFS-470: a waiting run goes on because of what `decide` writes, both or neither: a server that
+   * dies in between left a decided approval whose run waited for ever. `decide` works in the same
+   * transaction (`trx`); false from it leaves the run as it is. False when the run does not wait.
+   */
+  resumeWhen(
+    id: string,
+    decide: (trx: Kysely<Schema>) => Promise<boolean>,
+    now = new Date(),
+  ): Promise<boolean> {
     return this.locked(async (trx) => {
+      const row = await trx
+        .selectFrom('run')
+        .select('state')
+        .where('id', '=', id)
+        .executeTakeFirst();
+      if (row?.state !== 'waiting' || !(await decide(trx))) return false;
       const done = await trx
         .updateTable('run')
         .set({

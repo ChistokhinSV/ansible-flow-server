@@ -31,7 +31,8 @@ Before you decide, each gate shows what happens next:
 - **If nobody decides (`settings.timeout`)**: when an approval step configures `settings.timeout`
   and nobody decides in time, the gate times out and sends waiting hosts through its **`timeout`
   port, or through `rejected` when `timeout` is not wired**. A gate with no timeout says it has no
-  time limit and waits until someone decides.
+  time limit and waits until someone decides. A decision sent after the time ran out is refused
+  and says so: the run takes the path for no decision, never the approved one.
 - **This run found**: what this run found before the approval. When the approval step has a
   **Summary** in the flow, it is what the run computed for the approvers when the hosts got there,
   for example which hosts will change and from which version to which. Then the hosts that wait
