@@ -1,6 +1,6 @@
 // Starts the server and says how to stop it. main.ts calls it with the settings and stops it on a
 // signal; tests call it with their own.
-import { existsSync, type FSWatcher, mkdirSync, readFileSync, watch } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { appendFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { createServer as createTcpServer, isIP } from 'node:net';
@@ -54,6 +54,7 @@ import { type Env, ServerSettings, type StartProbe } from './settings/settings';
 import { Streamer } from './stream/streamer';
 import { type CertificateInfo, certificateProblems, certificatesOf } from './tls/certificates';
 import { CertificateStore } from './tls/store';
+import { watchCertificates } from './tls/watch';
 import { inventoryReader } from './workers/commands';
 import { WorkerJobs } from './workers/jobs';
 import { WorkerRegistry } from './workers/registry';
@@ -283,7 +284,7 @@ export async function startServer(
 
   let app: ReturnType<typeof buildApp> | undefined;
   let redirect: Server | undefined;
-  let watcher: FSWatcher | undefined;
+  let unwatch: (() => void) | undefined;
   let daily: NodeJS.Timeout | undefined;
   let sweep: NodeJS.Timeout | undefined;
   let leases: NodeJS.Timeout | undefined;
@@ -976,19 +977,10 @@ export async function startServer(
         warnOfExpiry();
         return true;
       };
-      // A change made by the cert commands, or by another process, is picked up here. The folder
-      // is watched, not the file: the store replaces its files by renaming.
+      // A change made by the cert commands, or by another process, is picked up here.
       mkdirSync(join(config.dataDir, 'tls'), { recursive: true });
-      let timer: NodeJS.Timeout | undefined;
       const reload = reloadCertificate;
-      watcher = watch(join(config.dataDir, 'tls'), () => {
-        clearTimeout(timer);
-        timer = setTimeout(reload, 300);
-      });
-      watcher.on('error', (e) => log.warn({ err: e }, 'The certificate folder is not watched'));
-      // The server answers before it is fully started: a change made meanwhile is looked for once.
-      timer = setTimeout(reload, 300);
-      timer.unref();
+      unwatch = watchCertificates(join(config.dataDir, 'tls'), () => void reload(), log);
       daily = setInterval(warnOfExpiry, DAY_MS);
       daily.unref();
     }
@@ -1017,7 +1009,7 @@ export async function startServer(
       stop(why) {
         stopping ??= (async () => {
           log.info({ why }, 'Shutting down');
-          watcher?.close();
+          unwatch?.();
           clearInterval(daily);
           clearInterval(sweep);
           clearInterval(leases);
@@ -1043,7 +1035,7 @@ export async function startServer(
       },
     };
   } catch (e) {
-    watcher?.close();
+    unwatch?.();
     clearInterval(daily);
     clearInterval(sweep);
     clearInterval(leases);

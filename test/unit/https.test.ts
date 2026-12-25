@@ -1,6 +1,7 @@
 // The server over HTTPS: its first certificate, a replacement served without a restart, the
 // plain HTTP port that redirects, and plain HTTP behind a proxy.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, rmSync, type watch, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
@@ -17,6 +18,7 @@ import {
   startServer,
 } from '../../src/server/serve';
 import { selfSignedCertificate } from '../../src/server/tls/certificates';
+import { watchCertificates } from '../../src/server/tls/watch';
 import { testAuthority } from './helpers/ca';
 
 const root = mkdtempSync(join(tmpdir(), 'afs-https-'));
@@ -215,6 +217,36 @@ describe('the server over HTTPS', () => {
       now = await served(running.url);
     }
     expect(now).not.toBe(before);
+  });
+
+  it('starts when the folder cannot be watched, or its watch breaks, and looks at it by time', async () => {
+    const dir = join(root, 'unwatched');
+    mkdirSync(dir, { recursive: true });
+    const refuse = (() => {
+      throw Object.assign(new Error('EMFILE: too many open files, watch'), { code: 'EMFILE' });
+    }) as unknown as typeof watch;
+    const broken = new EventEmitter() as EventEmitter & { close(): void };
+    broken.close = () => undefined;
+    for (const [i, how] of [refuse, (() => broken) as unknown as typeof watch].entries()) {
+      const lines: string[] = [];
+      let changes = 0;
+      const stop = watchCertificates(dir, () => void changes++, logTo(lines), {
+        watch: how,
+        lookMs: 50,
+      });
+      if (i) {
+        broken.emit('error', new Error('EIO'));
+        broken.emit('error', new Error('EIO'));
+      }
+      // The look at the start, then none while nothing changes.
+      await new Promise((r) => setTimeout(r, 700));
+      expect(changes).toBe(1);
+      writeFileSync(join(dir, `server-${i}.crt`), 'x');
+      for (let n = 0; n < 40 && changes === 1; n++) await new Promise((r) => setTimeout(r, 50));
+      expect(changes).toBe(2);
+      expect(lines.filter((l) => l.includes('cannot be watched'))).toHaveLength(1);
+      stop();
+    }
   });
 
   it('warns about a certificate close to its end', async () => {
