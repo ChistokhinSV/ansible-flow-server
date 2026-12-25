@@ -33,6 +33,10 @@ Before you decide, each gate shows what happens next:
   port, or through `rejected` when `timeout` is not wired**. A gate with no timeout says it has no
   time limit and waits until someone decides. A decision sent after the time ran out is refused
   and says so: the run takes the path for no decision, never the approved one.
+- **If the server stops right after a decision**: a run that did not go on before the server
+  stopped goes on by itself only when the decision is at most 15 minutes old. An older one ends as
+  **failed** and says when it was decided and by whom: nothing after the approval ran, and someone
+  may have done the work by hand since. Check its devices, then start it again.
 - **This run found**: what this run found before the approval. When the approval step has a
   **Summary** in the flow, it is what the run computed for the approvers when the hosts got there,
   for example which hosts will change and from which version to which. Then the hosts that wait

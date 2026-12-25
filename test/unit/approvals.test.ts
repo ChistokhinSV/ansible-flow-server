@@ -40,6 +40,7 @@ import {
   updateWorkspace,
 } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
+import { cutOf } from '../../src/server/runs/cut';
 import { Executor, type ExecutorOptions } from '../../src/server/runs/executor';
 import { RunQueue } from '../../src/server/runs/queue';
 import { seal } from '../../src/server/secrets/crypto';
@@ -636,13 +637,75 @@ describe('a run of a flow with an approval', () => {
       .set({ status: 'approved', decided_by: 'omar', decided_at: new Date().toISOString() })
       .where('run_id', '=', run.id)
       .execute();
-    expect(await resumeDecided(database.db, queue)).toEqual([run.id]);
-    expect(await resumeDecided(database.db, queue)).toEqual([]);
+    expect(await resumeDecided(database.db, queue)).toEqual({ went: [run.id], ended: [] });
+    expect(await resumeDecided(database.db, queue)).toEqual({ went: [], ended: [] });
     const next = executor(join(root, 'data-crash'));
     await next.start();
     await stateIs(run.id, 'succeeded');
     await next.stop();
     expect(ran.map((r) => segmentOf(r.playbook))).toEqual(['start', 'gate-approved']);
+  });
+
+  it('AFS-470: a run left behind goes on by itself only for 15 minutes after its decision', async () => {
+    ran.length = 0;
+    const ex = executor(join(root, 'data-old'));
+    const decidedAt = new Date('2026-11-02T09:14:00.000Z');
+    const later = (ms: number) => new Date(decidedAt.getTime() + ms);
+    const left = async (at: string | null) => {
+      const run = await launch();
+      await stateIs(run.id, 'waiting');
+      await database.db
+        .updateTable('run_gate')
+        .set({ status: 'approved', decided_by: 'omar', decided_at: at })
+        .where('run_id', '=', run.id)
+        .execute();
+      return run;
+    };
+    await ex.start();
+    const recent = await left(decidedAt.toISOString());
+    await ex.stop();
+    const limit = 15 * 60_000;
+    expect(await resumeDecided(database.db, queue, later(limit))).toEqual({
+      went: [recent.id],
+      ended: [],
+    });
+    expect((await queue.get(recent.id))?.state).toBe('queued');
+    await queue.cancel(recent.id, 'dana');
+
+    const again = executor(join(root, 'data-old'));
+    await again.start();
+    const old = await left(decidedAt.toISOString());
+    const undated = await left(null);
+    await again.stop();
+    const told: string[] = [];
+    const onEnded = queue.onEnded;
+    queue.onEnded = (id) => told.push(id);
+    const looked = await resumeDecided(database.db, queue, later(limit + 1000));
+    queue.onEnded = onEnded;
+    expect(looked.went).toEqual([]);
+    // One whose decision has no time is not taken for a recent one.
+    expect(looked.ended.map((e) => e.run).sort()).toEqual([old.id, undated.id].sort());
+    expect(told.sort()).toEqual([old.id, undated.id].sort());
+    const run = await queue.get(old.id);
+    expect(run?.state).toBe('failed');
+    expect(run?.endedAt).toBe(later(limit + 1000).toISOString());
+    expect(run?.error).toMatch(
+      /^The approval .+ was approved at 2026-11-02 09:14 UTC by .+, but the server stopped before the run went on\. Nothing after the approval ran\. .*start it again$/,
+    );
+    // The decision stays, and what the run shows ends at the approval, not as gone past it.
+    expect((await gatesOf(database.db, old.id))[0]?.status).toBe('approved');
+    const view = (await queue.view(old.id)) as RunView & { stoppedAt?: string };
+    expect(view).toMatchObject({ state: 'error', error: run?.error, stoppedAt: GATE });
+    expect(view.rc).toBeUndefined();
+    expect(view.approvals?.[GATE]?.status).toBe('approved');
+    expect(cutOf({ state: 'failed' }, view, [{ id: GATE, type: 'approval' }])).toEqual({
+      stoppedAt: GATE,
+      approval: true,
+      between: true,
+    });
+    const audit = (await listAudit(database.db, { action: 'run.not-resumed' })).entries;
+    expect(audit.map((a) => a.object?.id).sort()).toEqual([old.id, undated.id].sort());
+    expect(ran.every((r) => segmentOf(r.playbook) === 'start')).toBe(true);
   });
 
   it('a run stopped while it waits asks nobody any more', async () => {
