@@ -57,6 +57,9 @@ sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-serv
 docker compose run --rm -v ./backup.tar.gz:/b.tar.gz server restore /b.tar.gz
 ```
 
+A restore that was cut off (killed, or the disk was full) is not complete: the server refuses to
+start on it and says so. Run the restore again with `--force`.
+
 **A restored server does not go on with the work the backup had under way**, because the server it
 was taken from may have finished it. At the first start after a restore:
 
@@ -86,7 +89,9 @@ when it connects: let such runs end before you restore, when you can.
 
 ## Upgrades and rollback
 
-1. Take a backup and verify your master key copy is stored safely outside the container/folder.
+1. **Finish or cancel the work first**: let going runs end, cancel queued and waiting ones, and turn
+   schedules off, above all one-time ones. A backup with work under way can run that work a second
+   time after a rollback (step 4). Then take a backup and verify your master key copy is stored safely outside the container/folder.
 2. Upgrade the server:
    - **Docker Compose**: set `AFS_VERSION=<version>` **in `.env`**, then run
      `docker compose pull && docker compose up -d` (do not pass `AFS_VERSION=…` only on the first
@@ -97,6 +102,16 @@ when it connects: let such runs end before you restore, when you can.
    killed container, a power cut), start the server again and they begin anew.
 4. **Rollback**: because database migrations are forward-only, stop the server, restore your
    pre-upgrade backup into a clean data folder/database, and start the previous version.
+
+   **Versions before 2.0.0-rc.6 go on with the work the backup had under way**: queued runs start,
+   and schedules that have passed fire, also when the newer version ran them already, so a real
+   change reaches its devices **a second time**. When the backup was taken with work under way:
+   - stop every remote worker, and start the previous version with `AFS_CONTAINER_ENGINE=off`: it
+     runs nothing then;
+   - turn off or delete the schedules, wait a minute, then cancel every queued run and every run
+     waiting for an approval;
+   - look at the devices of those runs, then start the server without that setting, start the
+     workers, and turn the schedules on that you still want.
 
 The [API reference](/docs/api) lists every operational and administrative endpoint and who may call
 it.
