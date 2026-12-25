@@ -37,6 +37,11 @@ const ROLLBACK = '01M6GPM9RBACK0000000000000';
 // Hello, with a Rollback step (purpose rollback) after a failed Read a few facts, which goes on to
 // the Failed end, as the standard Rollback pattern does.
 const FLOW = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8')
+  // A step that can change a device: a debug message can not, however the run was cut off.
+  .replace(
+    'ref: ansible.builtin.debug\n    params:\n      msg: Hello',
+    'ref: ansible.builtin.copy\n    params:\n      dest: /etc/motd\n      content: Hello',
+  )
   .replace(
     '      targets: true',
     '      targets: true\n    api_password:\n      type: string\n      secret: true',
