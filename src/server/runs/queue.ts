@@ -599,6 +599,9 @@ export class RunQueue {
     return keepStoredInputs(this.db, this.key, config, changes);
   }
 
+  /** AFS-464: why the built-in worker of this server takes no run now (its executor says). */
+  builtInWaits?: () => string | undefined;
+
   /** AFS-330: the targeting settings now, with their defaults. */
   private settings(): TargetSettings & { queueWaitMinutes: number } {
     const t = this.targeting;
@@ -645,6 +648,7 @@ export class RunQueue {
     // AFS-338: the built-in worker's switch and tags are settings, read now: turned off, it is
     // offline to the queue (its runs fall back as from any offline worker), and says why.
     const builtInOff = this.targeting.builtInWorker === false;
+    const waits = this.builtInWaits?.();
     const builtInTags = this.targeting.builtInTags?.length
       ? this.targeting.builtInTags
       : [BUILT_IN];
@@ -659,6 +663,7 @@ export class RunQueue {
         name: row.name,
         builtIn,
         ...(builtIn && builtInOff ? { off: true } : {}),
+        ...(builtIn && waits ? { waits } : {}),
         tags: builtIn ? builtInTags : (parse(row.tags_json) ?? []),
         workspaces: parse(row.workspaces_json),
         slots: builtIn ? this.limits.maxRuns : (row.slots ?? 1),
@@ -675,6 +680,7 @@ export class RunQueue {
         name: BUILT_IN,
         builtIn: true,
         ...(builtInOff ? { off: true } : {}),
+        ...(waits ? { waits } : {}),
         tags: builtInTags,
         workspaces: null,
         slots: this.limits.maxRuns,

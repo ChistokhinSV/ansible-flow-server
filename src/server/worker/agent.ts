@@ -71,7 +71,7 @@ export interface AgentOptions {
   /** Tests: the images the engine holds (read with `<engine> images` otherwise). */
   images?: () => Promise<WorkerImage[]>;
   /** Tests: how the engine is asked and a run's container followed. */
-  engine?: Pick<ExecutorOptions, 'follow' | 'ask' | 'sweepMs' | 'leaveMs'>;
+  engine?: Pick<ExecutorOptions, 'follow' | 'ask' | 'containerId' | 'againMs' | 'leaveMs'>;
   /** Tests: faster loops. */
   heartbeatMs?: number;
   claimWaitSec?: number;

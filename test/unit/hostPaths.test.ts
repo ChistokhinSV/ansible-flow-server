@@ -97,6 +97,18 @@ describe('paths as the engine has them', () => {
       containerId: async () => 'c'.repeat(64),
     });
     expect(unknown.how).toBe('none');
+    expect(unknown.why).toContain("does not know the server's own container");
+    // AFS-464: an engine that gives no answer is no "same paths": every run would miss its files.
+    for (const inspect of [
+      async () => {
+        throw new Error('Cannot connect to the Docker daemon');
+      },
+      async () => '',
+      async () => 'null',
+    ])
+      await expect(
+        hostPaths({ dataDir: '/var/lib/afs', inspect, containerId: async () => 'c'.repeat(64) }),
+      ).rejects.toThrow("where the server's data folder is");
 
     // AFS_ENGINE_DATA_DIR wins, without asking.
     const told = await hostPaths({

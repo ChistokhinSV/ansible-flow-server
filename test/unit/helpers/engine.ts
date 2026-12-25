@@ -64,9 +64,9 @@ export class FakeEngine implements EngineCli {
     for (const w of this.wires) w.on[to](Buffer.from(text));
   }
   /** The connection to the engine breaks: the clients end, the container goes on. */
-  cut(code: number | undefined = 125) {
+  cut(code: number | undefined = 125, words = EOF) {
     for (const w of [...this.wires]) {
-      if (code !== undefined) w.on.err(Buffer.from(EOF));
+      if (code !== undefined) w.on.err(Buffer.from(words));
       w.end(code);
     }
   }

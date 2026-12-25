@@ -187,7 +187,17 @@ export interface Following extends Execution {
    */
   leave(): void;
   readonly left: boolean;
+  /**
+   * The engine broke off before it started the container, and shows now that it never did: nothing
+   * ran. False when that is not certain, and when the container did not start for a reason of its
+   * own (no such image, a bad mount).
+   */
+  readonly notStarted: boolean;
 }
+
+/** The client's words when no connection was made: what it asked never got to the engine. */
+const NO_ENGINE = /cannot connect to (?:the docker daemon|podman)|unable to connect to podman/i;
+const HELP = /^(?:See|Run) '(?:docker|podman) run --help'/;
 
 const WAITS = [1_000, 2_000, 5_000, 10_000];
 /** A larger copy of the output is not read again (the run keeps 20 MB of it). */
@@ -212,6 +222,12 @@ export function followContainer(
   const err = new Stream(log, true);
   let ending = false;
   let left = false;
+  let notStarted = false;
+  /** The engine was out of reach as the client ended. */
+  let broke = false;
+  /** What the client said by itself, when that is all there is (kept short). */
+  let words = '';
+  let printed = false;
   let wake: (() => void) | undefined;
   let following: EngineProcess | undefined;
 
@@ -229,13 +245,32 @@ export function followContainer(
       ];
   const client = cli.start(
     args,
-    { out: (c) => out.feed(c), err: (c) => err.feed(c) },
+    {
+      out: (c) => {
+        printed = true;
+        out.feed(c);
+      },
+      err: (c) => {
+        if (words.length < 4_000) words += c.toString();
+        err.feed(c);
+      },
+    },
     { env, cwd: spec.cwd, input: spec.input, temp: spec.temp },
   );
+
+  /** The client got no word to the engine, and nothing else was printed. */
+  const neverAsked = () => {
+    const lines = words
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !HELP.test(l));
+    return !printed && lines.length > 0 && lines.every((l) => NO_ENGINE.test(l));
+  };
 
   let away: string | undefined;
   let tries = 0;
   const noAnswer = async (e: unknown) => {
+    broke = true;
     if (!away) {
       away = new Date().toISOString();
       const why = e instanceof Error ? e.message : 'no answer';
@@ -304,7 +339,9 @@ export function followContainer(
           .filter(Boolean);
         if (!ids.length) {
           answers();
-          // Never made (the client says why), or removed: by this run's stop, or by someone.
+          // Never made (the client says why), or removed: by this run's stop, or by someone. That it
+          // was never made is certain only when the client could not ask for it.
+          notStarted = !seen && !ending && neverAsked();
           return seen ? 137 : code;
         }
         const id = ids[0] as string;
@@ -316,6 +353,7 @@ export function followContainer(
         if (NOT_STARTED.has(status)) {
           answers();
           await remove(ids);
+          notStarted = !ending && (broke || neverAsked());
           return code || 125;
         }
         seen = true;
@@ -399,6 +437,9 @@ export function followContainer(
     },
     get left() {
       return left;
+    },
+    get notStarted() {
+      return notStarted;
     },
   };
 }
