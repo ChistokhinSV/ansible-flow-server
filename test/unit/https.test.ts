@@ -249,6 +249,24 @@ describe('the server over HTTPS', () => {
     }
   });
 
+  it('AFS-512: a folder that was replaced is seen, though its watch says nothing', async () => {
+    const dir = join(root, 'replaced');
+    mkdirSync(dir, { recursive: true });
+    const silent = new EventEmitter() as EventEmitter & { close(): void };
+    silent.close = () => undefined;
+    let changes = 0;
+    const stop = watchCertificates(dir, () => void changes++, logTo([]), {
+      watch: (() => silent) as unknown as typeof watch,
+      lookMs: 50,
+    });
+    await expect.poll(() => changes).toBe(1);
+    rmSync(dir, { recursive: true });
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'server.crt'), 'x');
+    await expect.poll(() => changes, { timeout: 5000 }).toBeGreaterThan(1);
+    stop();
+  });
+
   it('warns about a certificate close to its end', async () => {
     const { config, lines } = settings();
     const store = certificateStore(config, loadMasterKey(config));

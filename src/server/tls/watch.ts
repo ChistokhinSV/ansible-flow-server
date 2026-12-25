@@ -1,7 +1,8 @@
 // A change of the certificate made by the cert commands, or by another process, is noticed here.
 // The folder is watched, not a file: the store replaces its files by renaming. A machine can have
-// no watch left to give (Linux hands out a limited number for all its containers), and a watch can
-// break later: neither is a reason to serve nobody, so the files are then looked at by time.
+// no watch left to give (Linux hands out a limited number for all its containers), a watch can
+// break later, and one on a folder that was replaced goes on watching the old one without a word.
+// So the files are looked at by time in any case; the watch only makes it quick (AFS-512).
 import { type FSWatcher, readdirSync, statSync, watch } from 'node:fs';
 import { join } from 'node:path';
 import type { Logger } from '../log';
@@ -33,7 +34,6 @@ export function watchCertificates(
   options: { watch?: typeof watch; lookMs?: number } = {},
 ): () => void {
   let timer: NodeJS.Timeout | undefined;
-  let looking: NodeJS.Timeout | undefined;
   let watcher: FSWatcher | undefined;
   let stopped = false;
   const soon = () => {
@@ -42,31 +42,31 @@ export function watchCertificates(
     timer = setTimeout(changed, SETTLE_MS);
     timer.unref();
   };
-  const byTime = (e: unknown) => {
+  const everyMs = options.lookMs ?? LOOK_MS;
+  let last = look(dir);
+  const looking = setInterval(() => {
+    const now = look(dir);
+    if (now === last) return;
+    last = now;
+    soon();
+  }, everyMs);
+  looking.unref();
+  let said = false;
+  const unwatched = (e: unknown) => {
     watcher?.close();
     watcher = undefined;
-    if (looking || stopped) return;
-    const everyMs = options.lookMs ?? LOOK_MS;
+    if (said || stopped) return;
+    said = true;
     log.warn(
       { err: e, seconds: everyMs / 1000 },
       'The certificate folder cannot be watched (on Linux: raise fs.inotify.max_user_instances): it is looked at by time instead',
     );
-    let last = look(dir);
-    looking = setInterval(() => {
-      const now = look(dir);
-      if (now === last) return;
-      last = now;
-      soon();
-    }, everyMs);
-    looking.unref();
-    // What changed before the first look.
-    soon();
   };
   try {
     watcher = (options.watch ?? watch)(dir, soon);
-    watcher.on('error', byTime);
+    watcher.on('error', unwatched);
   } catch (e) {
-    byTime(e);
+    unwatched(e);
   }
   // The server answers before it is fully started: a change made meanwhile is looked for once.
   soon();

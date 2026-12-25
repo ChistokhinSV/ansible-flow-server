@@ -31,8 +31,8 @@ on a Linux service):
   that does not read as a certificate (a line cut or changed while copying) is refused in words,
   naming which certificate of the text it is. PFX passphrases are
   read from `--passphrase-file` (never command-line arguments) and discarded immediately.
-  A change made with the CLI is served within a moment. When the machine has no file watches left to
-  give, the log says so once and the files are looked at every 30 seconds instead.
+  A change made with the CLI is served within a moment, or within 30 seconds when the machine has no
+  file watches left to give (the log says so once) or the `tls` folder was replaced.
 - **Sealed private keys**: private keys in `<data>/tls` (`*.sealed`) are encrypted with the
   [master key](credentials.md#the-master-key) and re-sealed on `secrets rotate`. **This protects a
   copied data folder only when the master key is stored elsewhere** (`AFS_MASTER_KEY`, or

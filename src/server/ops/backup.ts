@@ -21,7 +21,7 @@ import { appliedMigrations, migrate, migrateTo, migrationNames } from '../db/mig
 import { getSetting, INSTANCE, setSetting } from '../db/settings';
 import { serverMeta } from '../meta';
 import { KEY_FILE, keyId, loadMasterKey, MasterKeyError, parseKey } from '../secrets/masterKey';
-import { markRestored } from './restored';
+import { markRestored, restoring } from './restored';
 
 /** Folders of the data folder a backup takes. */
 export const FOLDERS = ['repos', 'tls', 'output', 'runs', 'environments'] as const;
@@ -321,6 +321,7 @@ export async function restore(
     foldersFree(config, manifest, options.force);
     // Before the drop too: a place it cannot be written to leaves this server as it was.
     if (key.write) await writeFile(key.write, key.text, { mode: 0o600, flag: 'wx' });
+    const finished = await restoring(config.dataDir, file);
 
     if (existing.length) {
       // Children before parents, then the migrator's own tables.
@@ -374,6 +375,7 @@ export async function restore(
       await setSetting(trx as never, INSTANCE, instance ?? randomUUID());
     });
     const migrated = await migrate(db as never);
+    await finished();
     return { manifest, rows, migrated, ...(key.file ? { keyFile: key.file } : {}) };
   } finally {
     await rm(staging, { recursive: true, force: true }).catch(() => undefined);

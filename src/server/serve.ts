@@ -35,7 +35,7 @@ import { Notifier } from './notify/notifier';
 import { netboxChannel, type ReplyCredential, zabbixChannel } from './notify/replies';
 import { smtpForSending, webhookKey } from './notify/settings';
 import { Metrics } from './ops/metrics';
-import { settleRestored } from './ops/restored';
+import { settleRestored, unfinishedRestore } from './ops/restored';
 import { Git } from './projects/git';
 import { ProjectSync } from './projects/sync';
 import { lostReportOf } from './runs/contactRoutes';
@@ -200,6 +200,9 @@ export async function startServer(
 ): Promise<RunningServer> {
   const meta = serverMeta();
   log.info({ version: meta.version, designer: meta.designer.version }, `${meta.name} starts`);
+
+  const cut = unfinishedRestore(given);
+  if (cut) throw new Error(cut);
 
   // The environment's authorities first: a PostgreSQL database may need them.
   if (given.caFile) trustAuthorities(given.caFile, log);
@@ -806,9 +809,7 @@ export async function startServer(
         `No user yet. Make the first administrator with this setup code: open ${setupAddress(config.publicUrl ?? url, code)} (or POST /api/v1/setup, or: user add --admin)`,
       );
     const running = app;
-    // From now on the projects' sources are looked at when they are due.
-    projects.start();
-    // And runs are taken from the queue, when a container engine answers.
+    // Takes runs from the queue; started below, when nothing can stop this start any more.
     executor = new Executor(
       {
         db: database.db,
@@ -853,10 +854,6 @@ export async function startServer(
       },
     );
     runs.builtInWaits = () => executor?.notTaking;
-    await executor.start();
-    // AFS-34: schedules fire from here: due ones are looked for every half minute.
-    schedules.start();
-    inventoryReads.start();
     // AFS-31: directories bring their people in step on their own schedule (and disable those
     // they no longer have, signed in or not).
     directories = new DirectorySync(
@@ -864,8 +861,6 @@ export async function startServer(
       database.db,
       log,
     );
-    directories.start();
-    await environments.start();
     // Ended runs and audit entries past their keeping go, now and every hour.
     // What is being removed now: a server that stops waits for it before it closes the database
     // (closing SQLite under a query in flight can bring the process down).
@@ -998,6 +993,19 @@ export async function startServer(
       redirectUrl = `http://${httpsAuthority(config.host, port).replace(/:443$/, '')}`;
       log.info({ port }, 'Plain HTTP redirects to HTTPS');
     }
+
+    // AFS-512: work is taken last, after all that can stop this start (a port that is taken, a
+    // folder that cannot be read): a start that fails must not use up a waiting run or a schedule,
+    // and with a restart policy one after the other.
+    await environments.start();
+    // From now on the projects' sources are looked at when they are due.
+    projects.start();
+    // Runs are taken when a container engine answers.
+    await executor.start();
+    // AFS-34: schedules fire from here: due ones are looked for every half minute.
+    schedules.start();
+    inventoryReads.start();
+    directories.start();
 
     let stopping: Promise<void> | undefined;
     return {

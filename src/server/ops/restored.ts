@@ -5,6 +5,9 @@
 //
 // `restore` leaves a mark with the rows, in the same transaction; the first start settles it
 // before anything takes work, and removes it. An ordinary restart finds no mark and does nothing.
+import { existsSync } from 'node:fs';
+import { rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Kysely } from 'kysely';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
@@ -26,6 +29,25 @@ export async function markRestored(db: Db, backupAt: string): Promise<void> {
     .insertInto('setting')
     .values({ name: MARK, value: backupAt, updated_at: new Date().toISOString() })
     .execute();
+}
+
+const CUT = '.afs-restore-unfinished';
+
+/**
+ * AFS-475: `restore` leaves this file from before it drops anything until all is in. One that was
+ * cut off would else start as a healthy server with nothing in it, or half of it.
+ */
+export async function restoring(dataDir: string, file: string): Promise<() => Promise<void>> {
+  const mark = join(dataDir, CUT);
+  await writeFile(mark, `${file}\n`, { mode: 0o600 });
+  return () => rm(mark, { force: true });
+}
+
+/** Why the server must not start on this data folder; undefined when it may. */
+export function unfinishedRestore(config: { dataDir: string }): string | undefined {
+  const mark = join(config.dataDir, CUT);
+  if (!existsSync(mark)) return undefined;
+  return `A restore into this server was cut off, so its data is not complete. Run it again with --force: restore <file> --force. (To start with what is there instead, remove ${mark}.)`;
 }
 
 export interface Settled {
