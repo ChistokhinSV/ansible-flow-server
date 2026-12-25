@@ -1,0 +1,302 @@
+// AFS-500, AFS-501, AFS-502: the changes to a project's files not saved yet, per branch. This tab
+// holds them in memory; the browser's storage has a copy, for a reload and for the other tabs of
+// the branch. A set that does not fit in storage is kept whole here and said to be at risk, and
+// the text this tab typed stays its own until the person decides, whatever another tab does.
+import type { FileChange } from './api';
+
+export interface ChangeSet {
+  /** The commit of the branch when the first change was made. */
+  base?: string;
+  changes: FileChange[];
+  /**
+   * AFS-232: the files a Save was refused over (the branch changed them since `base`) and the
+   * branch's commit then. Once no change touches them, the change set begins at `head`.
+   */
+  conflict?: { files: string[]; head?: string };
+}
+
+const PREFIX = 'afs.files.';
+/** More than any browser keeps for a site: not worth writing out to be refused. */
+const NEVER_FITS = 12_000_000;
+
+function parse(raw: string | null): ChangeSet {
+  try {
+    const parsed = raw ? (JSON.parse(raw) as ChangeSet) : undefined;
+    return parsed && Array.isArray(parsed.changes) ? parsed : { changes: [] };
+  } catch {
+    return { changes: [] };
+  }
+}
+
+const same = (a: FileChange, b: FileChange) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Those of `changes` that are not in `others`. */
+function without(changes: readonly FileChange[], others: readonly FileChange[]): FileChange[] {
+  const gone = new Set(others.map((c) => JSON.stringify(c)));
+  return changes.filter((c) => !gone.has(JSON.stringify(c)));
+}
+
+/**
+ * AFS-452: the change set once a save of `sent` is made: the changes another tab added meanwhile
+ * stay, with the base they were made on, so Save says when they touch what this save changed.
+ */
+function afterSave(stored: ChangeSet, sent: readonly FileChange[]): ChangeSet {
+  const changes = without(stored.changes, sent);
+  return changes.length ? { ...stored, changes } : { changes: [] };
+}
+
+/** AFS-457: the text a set writes into a file (undefined when it writes none there). */
+function writeText(set: ChangeSet, path: string): string | undefined {
+  for (let i = set.changes.length - 1; i >= 0; i--) {
+    const c = set.changes[i];
+    if (c?.op === 'write' && c.path === path) return c.text;
+  }
+  return undefined;
+}
+
+/** The set with `text` written into `path`, in place of the text it wrote there. */
+function withText(set: ChangeSet, path: string, text: string, base?: string): ChangeSet {
+  const changes = set.changes.filter(
+    (c) => !(c.op === 'write' && c.path === path && c.text !== undefined),
+  );
+  const from = set.base ?? base;
+  return {
+    ...set,
+    ...(from ? { base: from } : {}),
+    changes: [...changes, { op: 'write', path, text }],
+  };
+}
+
+/**
+ * What another tab did to the stored copy (`before` to `after`), done to this tab's fuller set:
+ * what it added is added, what it saved or took back goes.
+ */
+function merged(own: ChangeSet, before: ChangeSet, after: ChangeSet): ChangeSet {
+  const added = without(without(after.changes, before.changes), own.changes);
+  const texts = new Set(
+    added.flatMap((c) => (c.op === 'write' && c.text !== undefined ? [c.path] : [])),
+  );
+  const kept = without(own.changes, without(before.changes, after.changes)).filter(
+    (c) => !(c.op === 'write' && c.text !== undefined && texts.has(c.path)),
+  );
+  const changes = [...kept, ...added];
+  if (!changes.length) return { changes: [] };
+  const base = own.base ?? after.base;
+  return { ...own, ...(base ? { base } : {}), changes };
+}
+
+const watchers = new Set<() => void>();
+let version = 0;
+const tell = () => {
+  version++;
+  for (const watcher of watchers) watcher();
+};
+
+/** The changes of one branch, as this tab has them. */
+export class BranchChanges {
+  /** The change set: the truth for this tab. */
+  set: ChangeSet = { changes: [] };
+  /** The changes do not fit in storage (or it is blocked): a reload would lose them. */
+  onlyHere = false;
+  /** How often another tab took changes away (it saved or discarded them): read the branch again. */
+  taken = 0;
+  /** The stored copy as this tab last read or wrote it. */
+  private raw: string | null = null;
+  /** The text typed here, per file, until it is saved or given up. */
+  private readonly typed = new Map<string, string>();
+  /** Per file, how often its text changed other than by typing here (its editor is made again). */
+  private readonly turns = new Map<string, number>();
+
+  constructor(
+    readonly project: string,
+    private readonly key: string,
+  ) {
+    this.sync();
+  }
+
+  /** Takes in what another tab did to the stored copy. */
+  sync(): void {
+    let raw: string | null;
+    try {
+      raw = window.localStorage.getItem(this.key);
+    } catch {
+      return;
+    }
+    if (raw === this.raw) return;
+    const before = this.set;
+    const stored = parse(raw);
+    const next = this.onlyHere ? merged(before, parse(this.raw), stored) : stored;
+    this.raw = raw;
+    if (this.onlyHere) this.put(next);
+    else this.set = next;
+    for (const path of new Set(
+      [...before.changes, ...next.changes].flatMap((c) => (c.op === 'write' ? [c.path] : [])),
+    ))
+      if (!this.typed.has(path) && writeText(before, path) !== writeText(next, path))
+        this.turn(path);
+    if (next.changes.length < before.changes.length || next.base !== before.base) this.taken++;
+  }
+
+  /** The text this tab typed into a file, which is what it shows. */
+  text(path: string): string | undefined {
+    return this.typed.get(path);
+  }
+  turnOf(path: string): number {
+    return this.turns.get(path) ?? 0;
+  }
+  private turn(path: string): void {
+    this.turns.set(path, this.turnOf(path) + 1);
+  }
+
+  /**
+   * AFS-457: the files this tab typed into whose text in the set is another now, or none (another
+   * tab typed there, or saved or discarded the change): Save waits until the person chooses.
+   */
+  clashes(): string[] {
+    return [...this.typed]
+      .filter(([path, text]) => writeText(this.set, path) !== text)
+      .map(([path]) => path);
+  }
+  /** Of those, the ones with no text left in the set: what was typed is in this tab only. */
+  lost(): string[] {
+    return this.clashes().filter((path) => writeText(this.set, path) === undefined);
+  }
+
+  /** A reload or closing the tab would lose something. */
+  get atRisk(): boolean {
+    return this.onlyHere || this.clashes().length > 0;
+  }
+
+  /**
+   * Text typed in the editor. In a file where another tab's text stands in the set it stays with
+   * this tab: which of the two is saved is the person's choice, not the next key's.
+   */
+  type(path: string, text: string, base?: string): void {
+    this.sync();
+    const clash = this.clashes().includes(path);
+    this.typed.set(path, text);
+    if (!clash) this.put(withText(this.set, path, text, base));
+    tell();
+  }
+
+  /** Any other change made in this tab, on the set as it is now. */
+  edit(change: (set: ChangeSet) => ChangeSet): void {
+    this.sync();
+    const clash = new Set(this.clashes());
+    const next = change(this.set);
+    // What this tab no longer writes itself (moved, taken back) is not typed text to keep.
+    for (const [path, text] of this.typed)
+      if (!clash.has(path) && writeText(next, path) !== text) this.typed.delete(path);
+    this.put(next);
+    tell();
+  }
+
+  /** One change taken back, by `how`, wherever it stands in the set now. */
+  takeBack(c: FileChange, at: number, how: (set: ChangeSet, index: number) => ChangeSet): void {
+    this.edit((set) => {
+      const there = set.changes[at];
+      const index = there && same(there, c) ? at : set.changes.findIndex((x) => same(x, c));
+      return index < 0 ? set : how(set, index);
+    });
+  }
+
+  /** A save of `sent` is made: only that goes. */
+  saved(sent: readonly FileChange[]): void {
+    for (const [path, text] of this.typed)
+      if (writeText({ changes: [...sent] }, path) === text) this.typed.delete(path);
+    this.edit((set) => afterSave(set, sent));
+  }
+
+  /** The person keeps the text typed here: the set writes it. */
+  keepTyped(path: string, base?: string): void {
+    const text = this.typed.get(path);
+    if (text !== undefined) this.edit((set) => withText(set, path, text, base));
+  }
+
+  /** The text typed here goes: the file shows what the set, or the branch, has. */
+  dropTyped(path: string): void {
+    if (!this.typed.delete(path)) return;
+    this.turn(path);
+    tell();
+  }
+
+  /** Every change goes, with what was typed. */
+  discard(): void {
+    for (const path of this.typed.keys()) this.turn(path);
+    this.typed.clear();
+    this.edit(() => ({ changes: [] }));
+  }
+
+  /** Takes in the stored copy now, and shows it. */
+  refresh(): void {
+    this.sync();
+    tell();
+  }
+
+  private put(set: ChangeSet): void {
+    this.set = set.changes.length ? set : { changes: [] };
+    try {
+      if (!set.changes.length) {
+        this.onlyHere = false;
+        window.localStorage.removeItem(this.key);
+        this.raw = null;
+        return;
+      }
+      const size = set.changes.reduce(
+        (n, c) =>
+          n +
+          ('base64' in c ? (c.base64?.length ?? 0) : 0) +
+          ('text' in c ? (c.text?.length ?? 0) : 0),
+        0,
+      );
+      this.onlyHere = true;
+      if (size > NEVER_FITS) return;
+      const raw = JSON.stringify(set);
+      window.localStorage.setItem(this.key, raw);
+      this.raw = raw;
+      this.onlyHere = false;
+    } catch {
+      // Blocked or full: `onlyHere` says so, and the page tells the person.
+    }
+  }
+}
+
+const all = new Map<string, BranchChanges>();
+
+/** The changes of a branch: one per tab, so what is typed outlives another branch being shown. */
+export function branchChanges(project: string, branch: string): BranchChanges {
+  const key = `${PREFIX}${project}.${branch}`;
+  let one = all.get(key);
+  if (!one) {
+    one = new BranchChanges(project, key);
+    all.set(key, one);
+  }
+  return one;
+}
+
+/** Whether a reload would lose changes to the project's files, on any of its branches. */
+export const changesAtRisk = (project: string): boolean =>
+  [...all.values()].some((one) => one.project === project && one.atRisk);
+
+/** Another number after each change to any branch's set (for useSyncExternalStore). */
+export const changesVersion = (): number => version;
+
+/** Hears every change to any branch's set, made here or in another tab. */
+export function watchChanges(watcher: () => void): () => void {
+  watchers.add(watcher);
+  return () => {
+    watchers.delete(watcher);
+  };
+}
+
+/** At sign-out: nothing of it is left for the next person. */
+export function forgetFileChanges(): void {
+  all.clear();
+  tell();
+}
+
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', (event) => {
+    for (const [key, one] of all) if (event.key === key || event.key === null) one.sync();
+    tell();
+  });

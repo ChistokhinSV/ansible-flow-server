@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
+import { forgetFileChanges } from '../../src/web/fileChanges';
 
 vi.mock('../../src/web/codeEditor', () => ({
   createEditor: (
@@ -45,6 +46,7 @@ beforeEach(() => {
   try {
     window.localStorage.clear();
   } catch {}
+  forgetFileChanges();
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const key = `${init.method ?? 'GET'} ${url.replace('/api/v2', '')}`;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
@@ -186,5 +188,140 @@ describe('two tabs with the same file (AFS-457)', () => {
     otherTabWrites('notes.txt', 'Dana Whitfield\n');
     await waitFor(async () => expect((await box('notes.txt')).value).toBe('Dana Whitfield\n'));
     expect(screen.queryByText(/Another tab changed this file too/)).toBeNull();
+  });
+
+  /** What the other tab leaves in storage: nothing, once it saved or discarded. */
+  const otherTabEmpties = () => {
+    window.localStorage.removeItem(KEY);
+    window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: null }));
+  };
+  const branchMoves = (text: string) => {
+    const NEXT = 'd'.repeat(40);
+    routes['GET /projects/p1/files?branch=main'] = () => ({
+      body: {
+        branch: 'main',
+        commit: NEXT,
+        files: [
+          { path: PATH, size: text.length },
+          { path: 'notes.txt', size: 5 },
+        ],
+      },
+    });
+    routes[`GET /projects/p1/files/content?commit=${NEXT}&path=templates%2Fweb.conf.j2`] = () => ({
+      text,
+    });
+    routes[`GET /projects/p1/files/content?commit=${NEXT}&path=notes.txt`] = () => ({
+      text: 'old\n',
+    });
+  };
+  const reloadAsks = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const lose = async () => {
+    window.history.replaceState(null, '', `/w/net/core/files?path=${encodeURIComponent(PATH)}`);
+    render(<App />);
+    await typeInto(PATH, 'B text');
+    expect(reloadAsks()).toBe(false);
+    otherTabWrites(PATH, 'A text');
+    await screen.findByText(/Another tab changed this file too/);
+    // The losing tab is on another file when the other one finishes.
+    fireEvent.click(screen.getByRole('button', { name: 'notes.txt' }));
+    await box('notes.txt');
+  };
+
+  it.each([
+    ['saves', 'A text'],
+    ['discards all', 'listen 80;\n'],
+  ])(
+    'the losing tab keeps its text, warning and leave question when the other %s (AFS-502)',
+    async (_, onBranch) => {
+      await lose();
+      branchMoves(onBranch);
+      otherTabEmpties();
+      await waitFor(() =>
+        expect(asked.filter((a) => a.key.includes('d'.repeat(40))).length).toBeGreaterThan(1),
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.getByText(/Changed in another tab too/).textContent).toContain(PATH);
+      expect(screen.getByText('Changes not saved (1)')).toBeTruthy();
+      expect(reloadAsks()).toBe(true);
+      const asks = vi.fn(() => false);
+      vi.stubGlobal('confirm', asks);
+      fireEvent.click(screen.getByRole('link', { name: 'Overview' }));
+      await waitFor(() => expect(asks).toHaveBeenCalled());
+      expect(window.location.pathname).toBe('/w/net/core/files');
+      // Another key does not decide it: the text goes on, and so does the question.
+      fireEvent.click(screen.getByRole('button', { name: `Open ${PATH}` }));
+      await waitFor(async () => expect((await box(PATH)).value).toBe('B text'));
+      await typeInto(PATH, 'B text more');
+      expect(screen.getByText(/only this tab has it/)).toBeTruthy();
+      expect(window.localStorage.getItem(KEY)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: "Keep this tab's text" }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Save to main' }));
+      await waitFor(() => expect(saves()).toHaveLength(1));
+      expect(saves()[0]).toEqual([{ op: 'write', path: PATH, text: 'B text more' }]);
+      await screen.findByText(/Saved 1 change/);
+      expect(reloadAsks()).toBe(false);
+    },
+  );
+
+  it('giving the text up shows the file as saved and asks no more (AFS-502)', async () => {
+    await lose();
+    branchMoves('A text');
+    otherTabEmpties();
+    fireEvent.click(await screen.findByRole('button', { name: `Open ${PATH}` }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Show the file as on main' }));
+    await waitFor(async () => expect((await box(PATH)).value).toBe('A text'));
+    expect(screen.queryByText(/Changes not saved/)).toBeNull();
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it('the text this tab typed, saved as it is by the other tab, needs no choice (AFS-502)', async () => {
+    window.history.replaceState(null, '', `/w/net/core/files?path=${encodeURIComponent(PATH)}`);
+    render(<App />);
+    await typeInto(PATH, 'B text');
+    branchMoves('B text');
+    otherTabEmpties();
+    await waitFor(() => expect(screen.queryByText(/Changes not saved/)).toBeNull());
+    await waitFor(async () => expect((await box(PATH)).value).toBe('B text'));
+    expect(screen.queryByRole('button', { name: "Keep this tab's text" })).toBeNull();
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it('a file the other tab saved away still shows the text typed here (AFS-502)', async () => {
+    await lose();
+    branchMoves('x');
+    routes['GET /projects/p1/files?branch=main'] = () => ({
+      body: { branch: 'main', commit: 'd'.repeat(40), files: [{ path: 'notes.txt', size: 5 }] },
+    });
+    otherTabEmpties();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'web.conf.j2' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: `Open ${PATH}` }));
+    expect((await box(PATH)).value).toBe('B text');
+    fireEvent.click(screen.getByRole('button', { name: "Keep this tab's text" }));
+    expect(await screen.findByText(`Add ${PATH}`)).toBeTruthy();
+  });
+
+  it('a file typed into and renamed in this tab is saved, not called another tab’s', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files?path=notes.txt');
+    render(<App />);
+    await box('notes.txt');
+    fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'New file' }), {
+      target: { value: 'one.yml' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    await typeInto('one.yml', 'x: 1\n');
+    fireEvent.click(screen.getByRole('button', { name: 'Rename or move' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'New path' }), {
+      target: { value: 'two.yml' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    await waitFor(async () => expect((await box('two.yml')).value).toBe('x: 1\n'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(saves()[0]).toEqual([{ op: 'write', path: 'two.yml', text: 'x: 1\n' }]);
   });
 });

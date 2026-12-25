@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
+import { forgetFileChanges } from '../../src/web/fileChanges';
 import { holdUnsaved } from '../../src/web/router';
 
 vi.mock('../../src/web/codeEditor', () => ({
@@ -31,6 +32,7 @@ beforeEach(() => {
   slow = undefined;
   window.scrollTo = () => undefined;
   window.localStorage.clear();
+  forgetFileChanges();
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const at = new URL(url, 'http://afs.example.com');
     const path = at.pathname.replace('/api/v2', '');
@@ -151,6 +153,28 @@ describe('the Branch picker of Files (AFS-501)', () => {
     await waitFor(() => expect(screen.queryByRole('textbox', { name: /^Text of/ })).toBeNull());
     go();
     await shows('a.yml', 'a: dev\n');
+  });
+
+  it('an upload read slowly lands on the branch it was picked on', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files?path=a.yml');
+    render(<App />);
+    await shows('a.yml', 'a: main\n');
+    let give: (b: ArrayBuffer) => void = () => undefined;
+    const file = new File(['x'], 'big.bin');
+    file.arrayBuffer = () =>
+      new Promise((r) => {
+        give = r;
+      });
+    fireEvent.change(screen.getByLabelText('Files to upload'), { target: { files: [file] } });
+    await pick('dev');
+    await shows('a.yml', 'a: dev\n');
+    await act(async () => give(new Uint8Array([120]).buffer));
+    await waitFor(() =>
+      expect(kept('main')).toEqual([{ op: 'write', path: 'big.bin', base64: 'eA==' }]),
+    );
+    expect(kept('dev')).toEqual([]);
+    expect(screen.queryByText('Upload big.bin')).toBeNull();
+    expect(window.location.search).toBe('?branch=dev');
   });
 
   it('Stay after Back keeps the branch in the address', async () => {
