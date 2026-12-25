@@ -39,7 +39,12 @@ import {
 } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
 import { registrySignIn, runCredentials } from '../../src/server/runs/credentials';
-import { Executor, type ExecutorOptions, usernsOptions } from '../../src/server/runs/executor';
+import {
+  Executor,
+  type ExecutorOptions,
+  mergeSummaries,
+  usernsOptions,
+} from '../../src/server/runs/executor';
 import { RunQueue } from '../../src/server/runs/queue';
 import { registryOf } from '../../src/server/runs/registry';
 import { rootFromGenerated, writeGenerated } from '../../src/server/runs/workdir';
@@ -781,6 +786,26 @@ describe('a run', () => {
     expect(readFileSync(late.ex.outputFile(ran.id), 'utf8')).toContain(
       'Asked to stop after its steps had ended',
     );
+  });
+
+  it('keeps what the segments before an approval did in the summary shown as it goes on (AFS-465)', () => {
+    const of = (step: string, changed?: string[]) => ({
+      nodes: { [step]: { ok_hosts: ['fw-01'] } },
+      outcome: {},
+      failures: [],
+      unreachable: [],
+      hosts: ['fw-01'],
+      stoppedEarly: false,
+      timings: { [step]: { start: 1, end: 2 } },
+      ...(changed ? { changed: { [step]: changed } } : {}),
+    });
+    // A run lost after its approval keeps this summary: its first step changed the host.
+    expect(mergeSummaries(of('a', ['fw-01']), of('b', []))).toMatchObject({
+      changed: { a: ['fw-01'], b: [] },
+      timings: { a: { start: 1 }, b: { start: 1 } },
+    });
+    // A segment that does not say what changed leaves it unknown, never "nothing".
+    expect(mergeSummaries(of('a'), of('b', [])).changed).toBeUndefined();
   });
 
   it('says a run whose Ansible was killed ended in its step, whatever the exit code (AFS-462)', async () => {

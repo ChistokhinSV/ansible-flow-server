@@ -1865,7 +1865,7 @@ function unfinishedAt(
 }
 
 /** A live segment's summary added to what the segments before it did. */
-function mergeSummaries(
+export function mergeSummaries(
   earlier: NonNullable<RunView['summary']>,
   live: NonNullable<RunView['summary']>,
 ): NonNullable<RunView['summary']> {
@@ -1883,8 +1883,31 @@ function mergeSummaries(
     failures: [...earlier.failures, ...live.failures],
     outcome: { ...earlier.outcome, ...live.outcome },
     unreachable: [...new Set([...earlier.unreachable, ...live.unreachable])],
+    // AFS-465: what the steps before did stays known: a lost run keeps this summary, and a change
+    // left out of it would read as no change.
+    ...withEarlier(earlier, live),
     // AFS-182: the input values the segments before recorded, and this one's so far.
     ...(earlier.inputs || live.inputs ? { inputs: mergeInputs(earlier.inputs, live.inputs) } : {}),
+  };
+}
+
+/** The per-step facts of the segments before, beside this one's: a step runs in one segment. */
+function withEarlier(
+  earlier: NonNullable<RunView['summary']>,
+  live: NonNullable<RunView['summary']>,
+): Partial<NonNullable<RunView['summary']>> {
+  const both = <T>(a: Record<string, T> | undefined, b: Record<string, T> | undefined) => ({
+    ...a,
+    ...b,
+  });
+  // Whether anything changed is known only when every segment says.
+  const knows = earlier.hosts.length === 0 || (!!earlier.changed && !!live.changed);
+  return {
+    changed: knows ? both(earlier.changed, live.changed) : undefined,
+    ...(earlier.exits ? { exits: both(earlier.exits, live.exits) } : {}),
+    ...(earlier.skipped ? { skipped: both(earlier.skipped, live.skipped) } : {}),
+    ...(earlier.timings ? { timings: both(earlier.timings, live.timings) } : {}),
+    ...(earlier.problems ? { problems: both(earlier.problems, live.problems) } : {}),
   };
 }
 
