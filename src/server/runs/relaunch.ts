@@ -58,6 +58,7 @@ import {
   CONTROLLERS,
   type RelaunchOf,
   type RelaunchPlan,
+  RerunGoing,
   type Run,
   type RunQueue,
 } from './queue';
@@ -630,6 +631,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       ...(launch.limitHosts ?? []).filter((h) => CONTROLLERS.has(h) && !names?.includes(h)),
     ];
 
+    // AFS-471: said here to a check too; the queue holds to it when the run is made.
+    try {
+      await queue.noRerunGoing(old.id, limitFile);
+    } catch (e) {
+      if (e instanceof RerunGoing) return refuse(409, e.message);
+      throw e;
+    }
+
     const plan: RelaunchPlan = {
       commit: launch.commit,
       ...(commit === 'same'
@@ -738,13 +747,15 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
             }
           : {}),
       };
-      const run = await queue.relaunch(
-        request.params.id,
-        me,
-        plan,
-        new Date(),
-        request.idempotency,
-      );
+      let run: Run | undefined;
+      try {
+        run = await queue.relaunch(request.params.id, me, plan, new Date(), request.idempotency);
+      } catch (e) {
+        // Another one started since the check above (several sent at once).
+        if (!(e instanceof RerunGoing)) throw e;
+        const { status, ...refusal } = refuse(409, e.message);
+        return reply.code(status).send(refusal);
+      }
       if (!run) return reply.code(404).send(NONE);
       await keepPlan(deps.db, run.id, runPlan);
       request.log.info(

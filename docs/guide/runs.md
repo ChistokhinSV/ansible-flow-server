@@ -428,6 +428,12 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   [debugger](debugging.md), pausing before the step where they failed. Defaults to **Check** mode,
   or choose **Real run** (which asks to confirm, names the hosts, and asks approvals again).
 
+**One at a time**: while a run again of a run is queued, going or waiting for an approval, another one
+on any of the same hosts is refused, with the number of the one that goes: pressing twice, two people
+at once or a script sending it several times starts one. That counts a run again of a run again too,
+and a check run as well as a real one. Wait until it has ended, or stop it. Runs again on
+different hosts (chosen by name or by reason) go side by side.
+
 **Rules**: every **Run again** validates against the operation **as it stands now**
 (current credentials and environment). **A run whose operation was deleted cannot run
 again** — launch from an active operation instead. Re-running a run of another branch or commit

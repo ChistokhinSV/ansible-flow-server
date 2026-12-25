@@ -618,6 +618,62 @@ describe('run again', () => {
     expect((await post(orphan.id, {})).status).toBe(422);
   });
 
+  // AFS-471: a script or two people send Run again at once: one run works on the devices.
+  it('AFS-471: several sent at once start one; other hosts go beside it', async () => {
+    const run = await ended();
+    const body = { mode: 'real', hosts: ['fw-a', 'fw-b'] };
+    const { expect: plan } = (await (
+      await send(`${run.id}/relaunch/check`, body, tokens.dana)
+    ).json()) as { expect: string };
+    const again = (id: string, more: object, key: string) =>
+      fetch(`${url}/api/v2/runs/${id}/relaunch`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${tokens.dana}`,
+          'content-type': 'application/json',
+          'idempotency-key': key,
+        },
+        body: JSON.stringify(more),
+      });
+    const replies = await Promise.all(
+      ['k-1', 'k-2', 'k-3'].map((k) => again(run.id, { ...body, expect: plan }, `471-${k}`)),
+    );
+    const said = await Promise.all(
+      replies.map(
+        async (r) =>
+          [r.status, await r.json()] as [number, { id: string; number: number; message: string }],
+      ),
+    );
+    expect(said.map(([s]) => s).sort()).toEqual([201, 409, 409]);
+    const made = said.find(([s]) => s === 201)?.[1] as { id: string; number: number };
+    for (const [status, answer] of said)
+      if (status === 409)
+        expect(answer).toMatchObject({
+          error: 'conflict',
+          message: expect.stringContaining(`run #${made.number} runs #${run.number} again already`),
+        });
+    // The key that made it still answers with it, not with a refusal.
+    const won = replies.findIndex((r) => r.status === 201);
+    const resent = await again(run.id, { ...body, expect: plan }, `471-k-${won + 1}`);
+    expect([resent.status, ((await resent.json()) as { id: string }).id]).toEqual([201, made.id]);
+    // The check says it before anyone presses; all hosts, and one of the two, overlap.
+    expect((await send(`${run.id}/relaunch/check`, {}, tokens.omar)).status).toBe(409);
+    expect((await post(run.id, { hosts: ['fw-b'] })).status).toBe(409);
+    // Another host of the run is another device.
+    const beside = await post(run.id, { hosts: ['fw-c'] });
+    expect(beside.status).toBe(201);
+    await jobOf(((await beside.json()) as { id: string }).id);
+    // It ended: it may go again; and a run again of that one counts as the same run.
+    await queue.cancel(made.id, 'dana');
+    const next = await post(made.id, {}, tokens.dana);
+    expect(next.status).toBe(201);
+    expect((await post(run.id, { hosts: ['fw-a'] })).status).toBe(409);
+    await queue.cancel(((await next.json()) as { id: string }).id, 'dana');
+    const free = await post(run.id, { hosts: ['fw-a'] });
+    expect(free.status).toBe(201);
+    await jobOf(((await free.json()) as { id: string }).id);
+  });
+
   it('MCP: run_relaunch takes the same options', async () => {
     const run = await ended();
     const client = new Client({ name: 'test-agent', version: '1.0.0' });
