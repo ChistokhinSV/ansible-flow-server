@@ -222,6 +222,7 @@ export function progressOf(p: ProgressInput): ActionProgress {
       ? { at: step + 1, of: total, title: steps[step]?.title ?? '' }
       : undefined;
   const devices = summary?.hosts?.length;
+  const notChecked = (view as { notChecked?: string[] } | undefined)?.notChecked?.length ?? 0;
   const headline = ((): string => {
     switch (run.state) {
       case 'queued':
@@ -240,6 +241,9 @@ export function progressOf(p: ProgressInput): ActionProgress {
           ? `Waiting for approval at ${waiting.step}${waiting.by.length ? ` by ${list(waiting.by)}` : ''}.`
           : 'Waiting for approval.';
       case 'succeeded':
+        if (notChecked)
+          // AFS-509: a check that skipped a device's every task is no word that it is fine.
+          return `Done, but this check says nothing about ${notChecked === 1 ? '1 device' : `${notChecked} devices`}: a check skips every task the playbook has for ${notChecked === 1 ? 'it' : 'them'} (commands, shells and scripts).`;
         return run.mode === 'check'
           ? // AFS-439: a check reports what would change; steps set to run in a check ran for real.
             'Done: the check went well. It reports what would change; it did not change the devices, except steps set to run even in a check.'

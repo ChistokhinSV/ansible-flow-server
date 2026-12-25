@@ -709,6 +709,54 @@ describe('a run', () => {
     expect(view.summary?.changed).toEqual({ [step]: ['fw-edge-01'] });
   });
 
+  it.each([
+    // As Ansible answers a command in a check.
+    ['a check that skips its commands', 'check', 'Command would have run if not in check mode'],
+    ['a check whose tasks a when left out', 'check', undefined],
+    ['a real run that skips every task', 'real', 'All items skipped'],
+  ] as const)('AFS-509: %s', async (_what, mode, msg) => {
+    const doc = parseYaml(WRAP) as FlowDocument;
+    const step = doc.nodes.find((n) => n.impl?.kind === 'playbook')?.id as string;
+    const events = `${[
+      { event: 'start', tells: true },
+      { event: 'play', name: 'Show the kernel', node: null, steps: [step] },
+      { event: 'result', status: 'ok', host: 'fw-edge-01', task: 'Gathering Facts' },
+      {
+        event: 'result',
+        status: 'skipped',
+        host: 'fw-edge-01',
+        task: 'uname',
+        ...(msg ? { out: { msg } } : {}),
+      },
+      { event: 'stats' },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join('\n')}\n`;
+    const { ex } = executor(async (request) => {
+      const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'events.jsonl'), events);
+      return { rc: 0, summary: summarizeRun(events, {}) };
+    });
+    const run = await launch({ mode }, wrapped);
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    const record = await queue.get(run.id);
+    const view = (await queue.view(run.id)) as RunView & { notChecked?: string[] };
+    if (mode === 'check' && msg) {
+      expect(record).toMatchObject({ state: 'succeeded' });
+      expect(view.notChecked).toEqual(['fw-edge-01']);
+    } else {
+      // No task was for the device: still not a success.
+      expect(record).toMatchObject({
+        state: 'failed',
+        error: expect.stringContaining('Nothing ran for this device: fw-edge-01'),
+      });
+      expect(view.notChecked).toBeUndefined();
+    }
+  });
+
   it('fails when Ansible ended with 0 before hosts that failed reached an end (AFS-301)', async () => {
     // A role a step includes is not found: the step's rescue routes the host on through a wired
     // fail port (to a rollback), then Ansible gives up on the playbook and ends with 0. No later

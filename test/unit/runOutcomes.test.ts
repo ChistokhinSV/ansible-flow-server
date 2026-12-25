@@ -375,6 +375,41 @@ describe('one line per host (AFS-213)', () => {
     });
   });
 
+  it('AFS-509: a device a check learned nothing about is never counted at the good end', async () => {
+    const hosts = ['sw-edge-01', 'sw-edge-02'];
+    const run = await ended(
+      {
+        ...VIEW,
+        rc: 0,
+        notChecked: ['sw-edge-02'],
+        summary: {
+          ...VIEW.summary,
+          hosts,
+          nodes: { [HELLO]: { ok_hosts: hosts }, [DONE]: { in: hosts } },
+          outcome: {},
+          unreachable: [],
+          problems: {},
+          changed: { [HELLO]: [] },
+        },
+      },
+      'succeeded',
+      { file: 'flows/playbook.flow.yaml', key: 'hello', name: 'Hello, Ansible', version: 1 },
+    );
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string }[];
+      counts: unknown[];
+    };
+    expect(body.counts).toEqual([
+      { key: 'end:done', label: 'upgraded', count: 1 },
+      { key: 'not checked', label: 'not checked', count: 1 },
+    ]);
+    const line = body.hosts.find((h) => h.name === 'sw-edge-02');
+    expect(line).toMatchObject({ outcome: 'went well', notChecked: true, effect: 'unknown' });
+    expect(outcomeWords(line as never)).toBe(
+      'sw-edge-02: not checked: its playbook tasks are skipped in a check run',
+    );
+  });
+
   it.each([1, 19, 20, 21])(
     'counts every device of a limit of %i, never localhost, alike in API, CSV and counts (AFS-432)',
     async (n) => {

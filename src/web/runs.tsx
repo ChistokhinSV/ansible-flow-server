@@ -1958,6 +1958,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       {/* AFS-213: after a check run that went well, what it did not test and what comes next. */}
       {run.mode === 'check' && run.state === 'succeeded' && (
         <AfterCheck
+          notChecked={outcomes?.counts?.find((c) => c.key === 'not checked')?.count ?? 0}
           {...(offer?.may?.again
             ? {
                 onReal: async () => {

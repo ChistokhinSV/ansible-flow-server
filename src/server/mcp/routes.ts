@@ -854,6 +854,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                   ...(l.effect ? { effect: l.effect } : {}),
                   ...(l.notApproved ? { notApproved: l.notApproved } : {}),
                   ...(l.rolledBack ? { rolledBack: true } : {}),
+                  ...(l.notChecked ? { notChecked: true } : {}),
                   // AFS-438: the reason line (masked, never stderr); the raw first error as 1.x.
                   ...(l.reason ? { reason: l.reason.text } : l.error ? { error: l.error } : {}),
                 })),

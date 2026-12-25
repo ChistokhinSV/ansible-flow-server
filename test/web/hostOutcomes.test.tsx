@@ -177,6 +177,19 @@ describe('host outcome lines', () => {
     expect(errorLineOf(output, 'sw-edge-0')).toBe(-1);
   });
 
+  it('AFS-509: a host a check learned nothing about never reads as fine', () => {
+    const line: HostOutcomeLine = {
+      name: 'fw-01',
+      outcome: 'went well',
+      ok: true,
+      notChecked: true,
+    };
+    expect(outcomeText(line)).toBe('not checked: its playbook tasks are skipped in a check run');
+    const { container } = render(<AfterCheck notChecked={1} />);
+    expect(container.querySelector('h2')?.textContent).not.toContain('went well');
+    expect(container.textContent).toContain('It says nothing about 1 host.');
+  });
+
   it('after a good check run offers only what the person may do', () => {
     const onReal = vi.fn();
     const { rerender } = render(

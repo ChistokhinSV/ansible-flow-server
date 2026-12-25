@@ -32,6 +32,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { signedIn } from '../auth/guards';
 import { flowAt } from '../launch/configs';
+import { NOT_CHECKED } from '../launch/wrapped';
 import type { Git } from '../projects/git';
 import { countsText, type OutcomeCount } from './counts';
 import { cutOf, effectsOf, type ViewOfEnd } from './cut';
@@ -78,6 +79,11 @@ export interface HostOutcomeLine {
    * Ansible (`outcome` changed or not changed): verified, none expected or unknown.
    */
   effect?: Effect;
+  /**
+   * AFS-509: a check run skipped every task its playbook has for this device (commands, shells,
+   * scripts): the check says nothing about it.
+   */
+  notChecked?: true;
   /** AFS-305: it failed because its approval let it go no further. */
   notApproved?: 'rejected' | 'timed out';
   /**
@@ -139,6 +145,8 @@ export const OUTCOME_PAGE = 500;
 interface ViewOfOutcomes extends Omit<ViewOfEnd, 'summary' | 'step'> {
   summary?: RunSummary;
   step?: { stopped?: { hosts?: string[]; failed?: string[]; after?: boolean } };
+  /** AFS-509: devices a check run learned nothing about. */
+  notChecked?: string[];
 }
 
 /** The lines of a run that ended, or undefined while it goes or when it never reached a host. */
@@ -220,6 +228,7 @@ export async function runResults(
   };
   // AFS-362: where a stopped run stopped (the step it was in, and whether a failure pause after
   // the step was stopped), so its hosts say "stopped before X" as the header does.
+  const notChecked = new Set(v.notChecked ?? []);
   const unsaid = changeUnsaid(doc, summary, run.mode);
   const outcomes = hostOutcomes(doc, summary, {
     hosts,
@@ -229,7 +238,9 @@ export async function runResults(
     secrets,
   }).map((o) =>
     // AFS-507: no word of a change is not "not changed" where the run could not say it.
-    o.outcome === 'not changed' && unsaid(o.name) ? { ...o, outcome: 'went well' as const } : o,
+    o.outcome === 'not changed' && (unsaid(o.name) || notChecked.has(o.name))
+      ? { ...o, outcome: 'went well' as const }
+      : o,
   );
   // AFS-439: the designer's effect model (AFD-476), so the server and the designer say it alike.
   // AFS-465: read once each stopped host has its step: a host stopped inside a step that may
@@ -237,15 +248,21 @@ export async function runResults(
   const effect = effectsOf(doc, summary, run.mode, short, run.state === 'lost');
   const lines = (cut ? stoppedWhere(outcomes, doc, v) : outcomes)
     .map((o) => ({ ...lineOf(o), ...effect(o) }))
+    .map((line) =>
+      notChecked.has(line.name)
+        ? { ...line, effect: 'unknown' as const, notChecked: true as const }
+        : line,
+    )
     .map(notApproved)
     .map((line) => {
       const reason = reasonOf(line);
       return reason ? { ...line, reason } : line;
     });
-  const counts = countsOf(doc, outcomes);
+  const reached = countsOf(doc, outcomes);
+  const counts = withNotChecked(reached, lines);
   if (!sameCounts(run.counts, counts)) await deps.queue.setCounts(run.id, counts).catch(() => {});
   const byKey = new Map(doc.nodes.filter((n) => n.type === 'end').map((n) => [`end:${n.key}`, n]));
-  const ends = counts.flatMap((c): EndReached[] => {
+  const ends = reached.flatMap((c): EndReached[] => {
     const end = byKey.get(c.key);
     return end && c.count > 0
       ? [
@@ -267,6 +284,30 @@ export async function runResults(
     ends,
     ...(outputs ? { outputs } : {}),
   };
+}
+
+/**
+ * AFS-509: the counts with the devices a check learned nothing about in a count of their own: at
+ * the good end they went through, "1 Done" would read as proof that they are fine.
+ */
+function withNotChecked(
+  counts: readonly OutcomeCount[],
+  lines: readonly HostOutcomeLine[],
+): OutcomeCount[] {
+  const out = counts.map((c) => ({ ...c }));
+  let moved = 0;
+  for (const line of lines) {
+    if (!line.notChecked || !line.ok) continue;
+    const at = out.find((c) => c.key === (line.end ? `end:${line.end.key}` : 'unknown'));
+    if (!at?.count) continue;
+    at.count--;
+    moved++;
+  }
+  if (!moved) return out;
+  return [
+    ...out.filter((c) => c.count > 0),
+    { key: 'not checked', label: 'not checked', count: moved },
+  ];
 }
 
 /** AFS-411: the outputs with the run's secret values masked, as its output masks them. */
@@ -506,6 +547,8 @@ export function outcomeWords(line: HostOutcomeLine): string {
 export function outcomePhrase(line: HostOutcomeLine): string {
   if (line.notApproved)
     return `${line.notApproved === 'rejected' ? 'not approved' : 'not decided in time'}${line.step ? ` at ${line.step.title}` : ''}`;
+  // AFS-509: nothing was learned of it; a change another step reported is still said.
+  if (line.notChecked && line.outcome === 'went well') return NOT_CHECKED;
   // AFS-362: the designer's words, as the run's header says them ("stopped before Hold the host").
   return reportedWords(
     outcomeText({

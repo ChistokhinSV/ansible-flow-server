@@ -346,6 +346,8 @@ Each host of a run that ended gets one line:
   end: they read `stopped before` the step they were in, their effect is **unknown** when that
   step may change them, and a recovery verified earlier reads **not verified**. The run's reason
   names the step. A host that had reached its end keeps its own line.
+- **Not checked** (`notChecked` in the API) is a device a check run learned nothing about: every task
+  its playbook has for it is a command, a shell or a script, which Ansible skips in a check.
 - **Went well** alone says that the run cannot tell whether it changed the host: a script ran for
   it (Ansible reports no change for one whatever it did, unless the step's **changed when** says
   so), or a playbook step in a run recorded before its changes were read. Look at the device or the

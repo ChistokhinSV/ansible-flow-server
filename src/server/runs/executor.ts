@@ -1725,10 +1725,11 @@ export class Executor implements Stepper {
           eventsAtEnd
         ) {
           const summary = view.summary;
-          const { served, added } = servedDevices(
-            await eventsAtEnd(),
-            generatedPlayNames(code.files),
-          );
+          const {
+            served,
+            added,
+            skipped: left,
+          } = servedDevices(await eventsAtEnd(), generatedPlayNames(code.files));
           if (added.length)
             return await finish(
               'failed',
@@ -1740,7 +1741,17 @@ export class Executor implements Stepper {
             ...summary.failures.map((f) => f.host),
             ...summary.unreachable,
           ]);
-          const nothing = devices.filter((h) => !served.has(h) && !failedAlready.has(h));
+          const idle = devices.filter((h) => !served.has(h) && !failedAlready.has(h));
+          // AFS-509: Ansible skips a command, shell or script task in a check. There is a task for
+          // the device, so the check did not fail; it learned nothing of it, and says so.
+          const notChecked = idle.filter((h) => r.mode === 'check' && left.has(h));
+          if (notChecked.length) {
+            view = { ...view, notChecked } as RunView;
+            line(
+              `Nothing was learned about ${notChecked.join(', ')}: a check run skips every task the playbook has for ${notChecked.length === 1 ? 'it' : 'them'}`,
+            );
+          }
+          const nothing = idle.filter((h) => !notChecked.includes(h));
           if (nothing.length) {
             // Each at the playbook step it reached, else the first one.
             const stepOf = (h: string) =>
