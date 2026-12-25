@@ -1428,10 +1428,12 @@ export class Executor implements Stepper {
      * AFS-479: a run whose output the disk does not take leaves no events either: what it did
      * would not be known. It is not started then; one that runs already goes on.
      */
-    const cannotKeep = async () => {
+    const cannotKeep = async (earlier = false) => {
       const problem = await link.unwritable?.();
       return problem
-        ? `Not started: what the run says cannot be kept (${problem}), so ${laterPart ? 'nothing ran after the approval' : 'nothing ran on any device'}. Make room, then run it again`
+        ? earlier
+          ? `Stopped before its next part: what the run says cannot be kept (${problem}). What the parts before it did stands, and nothing after them ran. Make room and look at their results before you run it again`
+          : `Not started: what the run says cannot be kept (${problem}), so nothing ran on any device. Make room, then run it again`
         : undefined;
     };
 
@@ -2025,7 +2027,7 @@ export class Executor implements Stepper {
       while (segment) {
         const current = segment;
         const runId = runName(r, current.name);
-        const unkept = await cannotKeep();
+        const unkept = await cannotKeep(laterPart);
         if (unkept) return await finish('failed', unkept);
         if (!(await link.addSegment({ name: current.name, dir: folder(runId) }))) {
           why ??= 'lost';
