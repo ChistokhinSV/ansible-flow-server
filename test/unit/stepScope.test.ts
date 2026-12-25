@@ -139,6 +139,76 @@ describe('the devices the steps reach on their own', () => {
     ).toBe(true);
   });
 
+  it('an address set on the way is another device: by a step, a role, its files, an include', async () => {
+    const why = async (
+      text: string,
+      files: Record<string, string> = {},
+      inventory: InventoryNames = INVENTORY,
+    ) => {
+      const got = await stepDevicesOf({
+        doc: parse(text) as FlowDocument,
+        inputs: { devices: ['fw-01'], where: 'sw-core-01' },
+        inventory: async () => inventory,
+        read: async (path) => files[path],
+        files: async () => Object.keys(files),
+      });
+      return withinLimit(got, undefined)
+        .map((u) => u.unknown ?? u.hosts.join())
+        .join('; ');
+    };
+    const step = (impl: string) => HELLO.replace(`    kind: module\n${PING}`, impl);
+    const ANOTHER = /another device/;
+    const fact = '    kind: module\n    ref: ansible.builtin.set_fact\n    params:\n';
+    expect(await why(step(`${fact}      ansible_host: '{{ where }}'\n`))).toMatch(ANOTHER);
+    expect(await why(step(`${fact}      '{{ where }}': x\n`))).toMatch(/only when it runs/);
+    expect(await why(step(`${fact}      site_name: x\n`))).toBe('');
+    expect(
+      await why(
+        ROLE.replace('ref: backup\n', "ref: backup\n    params: {ansible_host: '{{ where }}'}\n"),
+        {
+          'roles/backup/tasks/main.yml': '- ping:\n',
+        },
+      ),
+    ).toMatch(ANOTHER);
+
+    const role = (tasks: string, more: Record<string, string> = {}) =>
+      why(ROLE, { 'roles/backup/tasks/main.yml': tasks, ...more });
+    expect(await role('- ping:\n', { 'roles/backup/defaults/main.yml': 'keep: 5\n' })).toBe('');
+    for (const file of ['vars/main.yml', 'defaults/main.yaml', 'vars/main/net.yml'])
+      expect(
+        await role('- ping:\n', { [`roles/backup/${file}`]: 'ansible_host: 192.0.2.9\n' }),
+      ).toMatch(ANOTHER);
+    expect(await role('- ping:\n  vars: {ansible_ssh_host: 192.0.2.9}\n')).toMatch(ANOTHER);
+    expect(await role('- set_fact: ansible_host=192.0.2.9\n')).toMatch(ANOTHER);
+    expect(await role('- block:\n    - set_fact: {ansible_host: 192.0.2.9}\n')).toMatch(ANOTHER);
+    expect(
+      await role("- include_tasks: {file: two.yml, apply: {delegate_to: '{{ where }}'}}\n", {
+        'roles/backup/tasks/two.yml': '- ping:\n',
+      }),
+    ).toBe('sw-core-01');
+
+    // The variables of the host's own system are read, whichever they are.
+    const byFacts = "- include_vars: '{{ ansible_os_family | lower }}.yml'\n";
+    expect(await role(byFacts, { 'roles/backup/vars/debian.yml': 'package: x\n' })).toBe('');
+    expect(await role(byFacts, { 'roles/backup/vars/debian.yml': 'ansible_host: x\n' })).toMatch(
+      ANOTHER,
+    );
+    expect(await role("- include_vars: '{{ where }}.yml'\n")).toMatch(/only when it runs/);
+    expect(await role('- include_vars: net.yml\n', { 'roles/backup/vars/net.yml': 'a: 1\n' })).toBe(
+      '',
+    );
+
+    // The inventory's own words: an address from an input, a localhost that is another machine.
+    const ssh = (scope: object, more: object) =>
+      ({ ...INVENTORY, defs: { ansible_host: [{ scope, ...more }] } }) as InventoryNames;
+    const edge = { kind: 'group', group: 'edge' };
+    const local = { kind: 'host', host: 'localhost' };
+    expect(await why(HELLO, {}, ssh(edge, { template: '{{ where }}' }))).toMatch(/input where/);
+    expect(await why(HELLO, {}, ssh(edge, { template: '{{ mgmt }}' }))).toBe('');
+    expect(await why(HELLO, {}, ssh(local, { value: '192.0.2.9' }))).toMatch(/another address/);
+    expect(await why(HELLO, {}, ssh(local, { value: '127.0.0.1' }))).toBe('');
+  });
+
   it('a limit narrows where a step runs, never where it delegates', async () => {
     const uses = [...(await reached(TARGET('core'))), ...(await reached(DELEGATE('sw-core-01')))];
     expect(withinLimit(uses, ['fw-01', 'sw-edge-01']).map((u) => u.hosts)).toEqual([

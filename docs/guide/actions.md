@@ -76,9 +76,11 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   pattern that cannot be checked against the inventory is refused before it starts, naming the
   devices. It holds for every step: a step with a target of its own (its own or its subflow's
   **inventory_target**) and a step or a role task delegated to another host count with the devices
-  picked, and are named in **What would run**. A step whose devices only the run can tell (a
+  picked, and are named in **What would run**. So does whatever sets
+  `ansible_host`, which sends the tasks after it to another address: a step, a role with its
+  variable files, a wrapped playbook, or an inventory address built from an input. A step whose devices only the run can tell (a
   template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role the
-  repository does not have, `add_host`) is refused with the reason: name the host in the flow or
+  repository does not have, `add_host`, `include_vars` of a file named at run time) is refused with the reason: name the host in the flow or
   in an input. The controller (`localhost`) is not a device. What a script or a shell command
   connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can

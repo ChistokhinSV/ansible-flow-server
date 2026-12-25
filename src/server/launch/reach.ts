@@ -8,12 +8,10 @@ import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import { hostsOf, type InventoryNames } from '../actions/store';
 import type { StepDevices } from './stepDevices';
-import { loopVars, OWN_HOST, readCode } from './wrapped';
+import { ADDRESS, loopVars, OWN_HOST, readCode, roleFiles } from './wrapped';
 
 /** Ansible runs these on the controller: they are never devices. */
 const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
-/** Variables that send every task of a host to another address than the inventory's. */
-const ADDRESS = /^ansible_(ssh_)?host$/;
 const TEMPLATE = /\{\{|\{%|\{#/;
 const short = (v: string) => (v.length > 60 ? `${v.slice(0, 57)}...` : v);
 
@@ -76,6 +74,31 @@ function delegated(
     : { hosts: [], unknown: `${short(host)} is not a host of the inventory` };
 }
 
+/**
+ * What in the inventory's own variables leads elsewhere than its names say: an address built from
+ * an input of the run, and a localhost that is another machine.
+ */
+function redirected(
+  inventory: InventoryNames | undefined,
+  inputs: readonly string[],
+): string | undefined {
+  for (const [name, defs] of Object.entries(inventory?.defs ?? {})) {
+    if (!ADDRESS.test(name)) continue;
+    for (const d of defs) {
+      const input = inputs.find((i) => new RegExp(`(?<![\\w.])${i}(?!\\w)`).test(d.template ?? ''));
+      if (input) return `the inventory builds ${name} from the input ${input}`;
+      const host = d.scope.kind === 'host' ? d.scope.host : undefined;
+      if (
+        host &&
+        CONTROLLER.has(host) &&
+        !CONTROLLER.has((d.value ?? '').replace(/^['"]|['"]$/g, ''))
+      )
+        return `the inventory sends ${host} to another address`;
+    }
+  }
+  return undefined;
+}
+
 const moduleOf = (ref: string | undefined) =>
   (ref ?? '').trim().replace(/^ansible\.(builtin|legacy)\./, '');
 
@@ -87,6 +110,8 @@ export interface ReachOf {
   inventory: () => Promise<InventoryNames | undefined>;
   /** Reads a file of the commit: with it, the roles and task files of the steps are followed. */
   read?: (path: string) => Promise<string | undefined>;
+  /** Every file of the commit, for the variable files of those roles. */
+  files?: () => Promise<readonly string[]>;
 }
 
 /** AFS-463: the devices the steps reach besides the run's own, in the order of the flow. */
@@ -130,15 +155,22 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     if (to !== undefined && to !== null && !OWN_HOST.test(String(to)))
       add(node, 'delegate', String(to).trim(), { shadowed });
     const vars = (keywords.vars ?? {}) as Record<string, unknown>;
-    const address = [...Object.keys(vars), ...Object.keys(node.inputs ?? {})].find((n) =>
-      ADDRESS.test(n),
-    );
+    const params = (impl.params ?? {}) as Record<string, unknown>;
+    const ref = moduleOf(impl.ref);
+    // A fact, a role's parameter: every step after it goes to that address too.
+    const given = impl.kind === 'role' || ref === 'set_fact' || /_role$/.test(ref) ? params : {};
+    const sets = typeof given === 'string' ? (given as string).split(/[\s=]+/) : Object.keys(given);
+    const address = [
+      ...Object.keys(vars),
+      ...Object.keys(node.inputs ?? {}),
+      ...Object.keys(node.outputs ?? {}),
+      ...sets,
+      ...(typeof keywords.register === 'string' ? [keywords.register] : []),
+    ].find((n) => ADDRESS.test(n));
     if (address)
       add(node, 'delegate', address, {
         unknown: `the step sets ${address}, so it may connect to another device`,
       });
-    const params = (impl.params ?? {}) as Record<string, unknown>;
-    const ref = moduleOf(impl.ref);
     if (impl.kind === 'module' && ref === 'add_host')
       add(node, 'target', 'add_host', { unknown: 'it adds hosts while it runs' });
     if (
@@ -147,7 +179,21 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       JSON.stringify(impl.params ?? '').includes('refresh_inventory')
     )
       add(node, 'target', 'refresh_inventory', { unknown: 'it reads new hosts while it runs' });
+    if (ref === 'set_fact' && sets.some((n) => TEMPLATE.test(n)))
+      add(node, 'delegate', 'set_fact', { unknown: 'it names its variable only when it runs' });
     if (!opts.read) continue;
+    if (impl.kind === 'module' && ref === 'include_vars')
+      add(node, 'delegate', 'include_vars', {
+        unknown: 'it reads variables while it runs, which may name another device',
+      });
+    const apply = params.apply as Record<string, unknown> | undefined;
+    if (/^include_(tasks|role)$/.test(ref) && apply) {
+      const applied = apply.delegate_to;
+      if (typeof apply !== 'object' || /"ansible_(\w+_)?host"/.test(JSON.stringify(apply)))
+        add(node, 'delegate', 'apply', { unknown: 'it may connect to another device' });
+      else if (applied !== undefined && !OWN_HOST.test(String(applied)))
+        add(node, 'delegate', String(applied).trim(), { shadowed });
+    }
     // A role or a file of tasks: its own tasks may be delegated too.
     const include = impl.kind === 'module' && /^(include|import)_(tasks|role)$/.exec(ref)?.[2];
     const file =
@@ -158,29 +204,26 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
         : undefined;
     const role = impl.kind === 'role' ? impl.ref : include === 'role' ? params.name : undefined;
     if (impl.kind !== 'role' && !include) continue;
-    const from = params.tasks_from;
+    const own = roleFiles((k) => params[k]);
     if (
-      [file ?? role, from].some(
-        (v) => (v !== undefined && typeof v !== 'string') || TEMPLATE.test(v ?? ''),
-      ) ||
-      !(file ?? role)
+      !own ||
+      typeof (file ?? role) !== 'string' ||
+      !(file ?? role) ||
+      TEMPLATE.test(String(file ?? role))
     ) {
       add(node, 'delegate', String(file ?? role ?? impl.ref), {
         unknown: 'its tasks are named only when it runs',
       });
       continue;
     }
-    const got = await readCode(opts.read, {
-      why: `the step ${node.key}`,
-      ...(typeof file === 'string'
-        ? { tasks: file }
-        : {
-            role: {
-              name: String(role),
-              ...(typeof from === 'string' ? { tasks: from.replace(/\.ya?ml$/, '') } : {}),
-            },
-          }),
-    });
+    const got = await readCode(
+      opts.read,
+      {
+        why: `the step ${node.key}`,
+        ...(typeof file === 'string' ? { tasks: file } : { role: { name: String(role), ...own } }),
+      },
+      opts.files ?? (async () => []),
+    );
     for (const why of got.refused) add(node, 'delegate', String(file ?? role), { unknown: why });
     // An outer loop's variable is seen by the tasks inside.
     for (const d of got.delegates)
@@ -196,8 +239,18 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       shadowed: new Set(),
       unknown: `the input ${own} sends every step to that address`,
     });
-  if (!uses.size) return [];
+  if (!uses.size && !opts.read) return [];
   const inventory = await opts.inventory();
+  const redirects = opts.read ? redirected(inventory, Object.keys(inputs)) : undefined;
+  if (redirects)
+    uses.set(redirects, {
+      steps: ['every step'],
+      by: 'delegate',
+      to: 'the inventory',
+      hosts: [],
+      shadowed: new Set(),
+      unknown: redirects,
+    });
   return [...uses.values()].map(({ shadowed, ...use }) => {
     if (use.unknown) return use;
     const text = filledIn(use.to, inputs, shadowed);
