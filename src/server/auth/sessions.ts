@@ -74,12 +74,14 @@ export async function startSession(
 
 /**
  * The person a token belongs to, when its session is still good: not past its end, used within
- * the idle time, and the account not disabled. Using it keeps it alive.
+ * the idle time, and the account not disabled. Using it keeps it alive; `look` only asks (AFS-461:
+ * a stream left open is not a use, or a forgotten tab would keep a session for a week).
  */
 export async function sessionUser(
   db: Db,
   token: string,
   now = new Date(),
+  look = false,
 ): Promise<SessionUser | undefined> {
   const id = sessionId(token);
   const row = await db
@@ -106,7 +108,7 @@ export async function sessionUser(
     await db.deleteFrom('session').where('id', '=', id).execute();
     return undefined;
   }
-  if (at - Date.parse(row.last_seen_at) > TOUCH_MS)
+  if (!look && at - Date.parse(row.last_seen_at) > TOUCH_MS)
     await db
       .updateTable('session')
       .set({ last_seen_at: now.toISOString() })

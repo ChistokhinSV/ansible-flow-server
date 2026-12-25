@@ -48,6 +48,9 @@ says how many are ticked but not saved yet; **Find** says when it matches no one
   cannot contain the login, and are stored as `argon2id` hashes. **After five wrong passwords for a
   login within 15 minutes, sign-in for that login waits.** Sessions expire after 8 hours idle (7
   days max), and the last administrator cannot be demoted, disabled or deleted.
+- **What is open ends too**: when access is taken away (a grant or group, a token revoked or past its
+  end, a sign-out, a disabled account), a run, draft or project someone was following live stops
+  within about a second. The run itself goes on. A page left open does not count as using a session.
 - **CLI recovery** when nobody can sign in — run via `docker compose exec server node dist/server.js
   user …` (Docker Compose) or `sudo /usr/local/bin/ansible-flow-server user …` (Linux service; use
   the full `/usr/local/bin` path with `sudo` on RHEL-family hosts):

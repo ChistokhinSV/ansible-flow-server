@@ -24,12 +24,14 @@ import type { RunView } from '@ansible-flow/core/protocol';
 import { parseInput } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
+import { asNow, endRefused } from '../api/streams';
 import { versionOf } from '../api/versions';
 import { approveHolders, decidersOf, gatesOf } from '../approvals/gates';
 import { changedKeys } from '../audit/changes';
 import { administrator, inSession, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
 import { preferencesOf } from '../auth/preferences';
+import type { SessionUser } from '../auth/sessions';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
 import {
@@ -1068,17 +1070,12 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       },
     );
 
-    /** A run of an action, when this person may follow it: who may run the action, or see the run. */
-    const followable = async (request: FastifyRequest, reply: FastifyReply, id: string) => {
-      const user = signedIn(request, reply);
-      if (!user) return undefined;
+    /** What this person may follow of a run, by the request's rights: undefined is not found. */
+    const follow = async (request: FastifyRequest, user: SessionUser, id: string) => {
       const run = await queue.get(id);
       const access = await accessOf(db, request);
       const project = run && (await getProject(db, run.project));
-      if (!run?.published || !run.operation || !project || !access) {
-        reply.code(404).send(NO_RUN);
-        return undefined;
-      }
+      if (!run?.published || !run.operation || !project || !access) return undefined;
       const scope = user.token?.workspace;
       const place = {
         config: run.operation.id,
@@ -1093,11 +1090,16 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       // who sees the flow's runs (ro or more) follows them all. AFS-207: one's own runs stay
       // one's own record after the grant is taken back, or the action or configuration is gone.
       const mine = run.requestedBy.id === user.id;
-      if ((scope && scope !== project.workspace) || (!seesRun && !mine)) {
-        reply.code(404).send(NO_RUN);
-        return undefined;
-      }
+      if ((scope && scope !== project.workspace) || (!seesRun && !mine)) return undefined;
       return { user, run, access, action, place, seesRun, runs };
+    };
+    /** The same for a request, answered when there is none. */
+    const followable = async (request: FastifyRequest, reply: FastifyReply, id: string) => {
+      const user = signedIn(request, reply);
+      if (!user) return undefined;
+      const got = await follow(request, user, id);
+      if (!got) reply.code(404).send(NO_RUN);
+      return got;
     };
 
     const progress = async (got: NonNullable<Awaited<ReturnType<typeof followable>>>) => {
@@ -1227,9 +1229,19 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         let last = '';
         const send = async () => {
           if (!open) return;
-          const run = await queue.get(id);
-          if (!run) return;
-          const now = await progress({ ...got, run });
+          if (!(await queue.get(id))) return;
+          // AFS-461: said by what the person may see now, not when the stream opened: their grant
+          // on the flow or the operation may be gone since.
+          const asked = await asNow(db, request);
+          const may = asked?.user && (await follow(asked, asked.user, id));
+          if (!open) return;
+          if (!may) {
+            stop();
+            endRefused(raw, !!asked);
+            return;
+          }
+          const { run } = may;
+          const now = await progress(may);
           const said = JSON.stringify(now);
           if (said !== last && open) {
             last = said;

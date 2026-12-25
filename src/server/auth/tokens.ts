@@ -139,12 +139,13 @@ export const looksLikeToken = (text: string) => /^afs_[A-Za-z0-9_-]{43}$/.test(t
 
 /**
  * The person a token acts as, when it is good: known, not past its end, and its owner able to
- * sign in. Using it is noted (at most once a minute).
+ * sign in. Using it is noted (at most once a minute), unless this only looks (AFS-461).
  */
 export async function tokenUser(
   db: Db,
   token: string,
   now = new Date(),
+  look = false,
 ): Promise<SessionUser | undefined> {
   if (!looksLikeToken(token)) return undefined;
   const row = await db
@@ -170,7 +171,7 @@ export async function tokenUser(
     .executeTakeFirst();
   if (!row || row.disabled === 1) return undefined;
   if (row.expires_at && Date.parse(row.expires_at) <= now.getTime()) return undefined;
-  if (!row.last_used_at || now.getTime() - Date.parse(row.last_used_at) > TOUCH_MS)
+  if (!look && (!row.last_used_at || now.getTime() - Date.parse(row.last_used_at) > TOUCH_MS))
     await db
       .updateTable('api_token')
       .set({ last_used_at: now.toISOString() })
