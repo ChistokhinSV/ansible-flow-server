@@ -301,6 +301,39 @@ describe('sign-in with an LDAP directory', () => {
     }
   });
 
+  it('AFS-495: a directory that cannot be asked is not a wrong password, and locks nobody out', async () => {
+    const page = `/api/v2/admin/ldap-directories/${dirId}`;
+    const outage = async () => {
+      // More tries than the lock allows.
+      for (let i = 0; i < 7; i++) {
+        const no = await signIn('mia', 'mia-directory-pw');
+        expect(no.statusCode).toBe(503);
+        expect(no.json()).toMatchObject({
+          error: 'directory_unavailable',
+          message: expect.stringMatching(/not signed in.*does not mean your password is wrong/),
+        });
+      }
+    };
+    ldap.state.down = true;
+    await outage();
+    // An account of this server needs no directory.
+    expect((await signIn('dana', PASSWORD)).statusCode).toBe(200);
+    ldap.state.down = false;
+    // The server's own password for the directory is wrong.
+    await call('PATCH', page, admin, { bindPassword: 'changed-there' });
+    await outage();
+    await call('PATCH', page, admin, { bindPassword: SERVICE.password });
+    // It stops in the middle.
+    ldap.state.failing = 'uid=mia';
+    await outage();
+    ldap.state.failing = undefined;
+    expect((await signIn('mia', 'mia-directory-pw')).statusCode).toBe(200);
+
+    // With the directory there, wrong passwords still lock.
+    for (let i = 0; i < 5; i++) expect((await signIn('mia', 'wrong')).statusCode).toBe(401);
+    expect((await signIn('mia', 'mia-directory-pw')).statusCode).toBe(429);
+  });
+
   it('Active Directory: an account disabled there cannot sign in', async () => {
     const BOB = 'CN=Bob Lane,OU=Staff,DC=corp,DC=example,DC=net';
     ldap.entries.set(BOB, {

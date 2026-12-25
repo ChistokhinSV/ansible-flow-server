@@ -134,10 +134,13 @@ export async function sweepSessions(db: Db, now = new Date()): Promise<number> {
 }
 
 /** The token of a request's session cookie, if it has one. */
-export function tokenOf(cookieHeader: string | undefined): string | undefined {
+export const tokenOf = (cookieHeader: string | undefined) => cookieOf(cookieHeader, SESSION_COOKIE);
+
+/** A cookie that holds a random value this server made; anything else in it is no value. */
+export function cookieOf(cookieHeader: string | undefined, name: string): string | undefined {
   for (const part of (cookieHeader ?? '').split(';')) {
     const at = part.indexOf('=');
-    if (at > 0 && part.slice(0, at).trim() === SESSION_COOKIE) {
+    if (at > 0 && part.slice(0, at).trim() === name) {
       const value = part.slice(at + 1).trim();
       return /^[A-Za-z0-9_-]{20,100}$/.test(value) ? value : undefined;
     }

@@ -11,7 +11,7 @@ import { getWorkspace } from '../projects/store';
 import type { MasterKey } from '../secrets/masterKey';
 import { ExternalError } from './external';
 import { administrator, inSession, signedIn } from './guards';
-import { DirectoryRefused, type LdapSignIn } from './ldap/ldap';
+import { DirectoryRefused, DirectoryUnavailable, type LdapSignIn } from './ldap/ldap';
 import { registerLdap } from './ldap/routes';
 import { FailureLimiter } from './limiter';
 import { localSignIn, registerOidc } from './oidc/routes';
@@ -167,7 +167,19 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
     });
     reply.header('set-cookie', sessionCookie(token, deps.secureCookies));
   };
-  if (deps.oidc) registerOidc(app, { db, ...deps.oidc, signIn });
+  const { oidc } = deps;
+  if (oidc)
+    registerOidc(app, {
+      db,
+      key: oidc.key,
+      log: oidc.log,
+      // Read each time: the address may be changed while the server runs.
+      get publicUrl() {
+        return oidc.publicUrl;
+      },
+      secureCookies: deps.secureCookies,
+      signIn,
+    });
   if (deps.oidc && deps.ldap) registerLdap(app, { db, key: deps.oidc.key, ldap: deps.ldap });
   // --- the first administrator
 
@@ -220,6 +232,20 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
         try {
           found = await deps.ldap.authenticate(request.body.login, request.body.password);
         } catch (e) {
+          // AFS-495: a directory that cannot be asked has not said the password is wrong. It is
+          // not a wrong attempt either, or people stay locked out after it is back.
+          if (e instanceof DirectoryUnavailable) {
+            if (e.guessed) {
+              byLogin.fail(keys[0]);
+              byAddress.fail(keys[1]);
+            }
+            request.log.warn({ login, why: e.message }, 'Sign-in: a directory could not be asked');
+            return reply.code(503).send({
+              error: 'directory_unavailable',
+              message:
+                'The directory that checks your password could not be asked, so you are not signed in. This does not mean your password is wrong. Try again in a few minutes; if it goes on, tell an administrator',
+            });
+          }
           if (!(e instanceof DirectoryRefused) && !(e instanceof ExternalError)) throw e;
           request.log.warn({ login, why: (e as Error).message }, 'Sign-in refused by a directory');
         }
