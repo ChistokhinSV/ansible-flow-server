@@ -243,6 +243,44 @@ describe('the inventory tab', () => {
     await waitFor(() => expect(screen.queryByText('2 changes')).toBeNull());
   });
 
+  it('keeps a change made while a save is under way, on the commit of that save (AFS-506)', async () => {
+    window.history.replaceState(null, '', '/w/net/edge/inventory');
+    render(<App />);
+    const addHost = async (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add host' }));
+      const form = screen.getByRole('form', { name: 'Add host' });
+      fireEvent.change(within(form).getByLabelText('Host'), { target: { value: name } });
+      fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+    };
+    fireEvent.click(await screen.findByRole('button', { name: 'sw-edge-01' }));
+    await addHost('sw-edge-03');
+    await screen.findByText('1 change');
+    let answer = () => undefined as void;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const quick = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const reply = await quick(url, init);
+      if (reply.status === 201) await answered;
+      return reply;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    await addHost('sw-edge-04');
+    const now = routes['GET /projects/p1/inventory']?.().body as Record<string, unknown>;
+    routes['GET /projects/p1/inventory'] = () => ({ body: { ...now, commit: SAVED } });
+    answer();
+    await screen.findByText(/Saved to main as/);
+    expect(await screen.findByText('1 change')).toBeTruthy();
+    await waitFor(() =>
+      expect(sent('POST /projects/p1/inventory/changes').at(-1)).toMatchObject({
+        base: SAVED,
+        ops: [{ op: 'add_host', host: 'sw-edge-04' }],
+      }),
+    );
+  });
+
   it('picking another inventory shows it (AFS-501)', async () => {
     const other = 'inventories/spare.yml';
     const both = [{ path: FILE, named: true }, { path: other }];

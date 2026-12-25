@@ -27,6 +27,7 @@ import { ask } from './confirm';
 import { launchHeld } from './heldDevices';
 import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
+import { LiveStream } from './liveStream';
 import { formChangedWords } from './planWords';
 import { holdUnsaved, Link, navigate, useSearch } from './router';
 import { statusWords } from './runReport';
@@ -1140,15 +1141,11 @@ function useProgress(run: string) {
   useEffect(() => {
     setLive(undefined);
     if (typeof EventSource === 'undefined') return;
-    const events = new EventSource(
-      `/api/v2/operations/published/runs/${encodeURIComponent(run)}/events`,
-    );
-    events.addEventListener('progress', (e) => {
-      try {
-        setLive(JSON.parse((e as MessageEvent).data) as ActionProgress);
-      } catch {}
+    const events = new LiveStream({
+      url: () => `/api/v2/operations/published/runs/${encodeURIComponent(run)}/events`,
+      on: { progress: (now) => setLive(now as ActionProgress), end: () => undefined },
+      end: 'end',
     });
-    events.addEventListener('end', () => events.close());
     return () => events.close();
   }, [run]);
   return { ...first, data: live ?? first.data };

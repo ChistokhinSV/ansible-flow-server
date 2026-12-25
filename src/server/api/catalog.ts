@@ -459,7 +459,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    "The flows that differ between `from` and the project's commit (or `to`): added, changed or removed, and who changed them",
+    "The flows that differ between `from` and the project's commit (or `to`): added, changed or removed (`movedTo`: the file git takes for the same flow under a new name), and who changed them",
     json(ANSWERS.flowChanges),
   ),
   'GET /api/v1/projects/:id/flows/history': S(
@@ -575,7 +575,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base`. Operations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`)',
+    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base` (a change may name the commit it was made on itself, as its own `base`). Operations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`)',
     { ...json(ANSWERS.filesSaved, 201), also: 200 },
   ),
   // AFS-225 (ADR-0040 §1): the inventory editor.
@@ -694,7 +694,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     D,
   )(
-    "Save the draft as one commit on the project's branch (merged first when the branch moved; `choices` keeps the draft's or the branch's side per conflict, `force` the draft's side of the rest)",
+    "Save the draft as one commit on the project's branch (merged first when the branch moved; `choices` keeps the draft's or the branch's side per conflict, `force` the draft's side of the rest). 409 `gone` when the flow was deleted or renamed on the branch since: `putBack` makes the file again with the draft's edits. 409 `values` when the draft was begun by a version before 2.0.0 and holds values that version may have misread (the summary's `oldValues.ask`): `seenValues` saves them as they are",
     json(ANSWERS.draftSaved),
   ),
   'POST /api/v1/drafts/:id/dev-bundle': S(
@@ -726,7 +726,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     D,
   )(
-    "What the draft changes against the commit it began at, step by step (and notes and the flow's fields), with who changed each place, the steps moved on the canvas and by whom (`moves`), the wires sent elsewhere (`rewired`) and the ports a Disconnect left with no wire (`opened`, `fail` for a failure port left open), and the files Save adds (`files`); `changed` says whether there is anything to save",
+    "What the draft changes against the commit it began at, step by step (and notes and the flow's fields), with who changed each place, the steps moved on the canvas and by whom (`moves`), the wires sent elsewhere (`rewired`) and the ports a Disconnect left with no wire (`opened`, `fail` for a failure port left open), and the files Save adds (`files`); `oldValues`, for a draft begun before 2.0.0: the values that went `back` to what the file says and those to look at (`ask`); `changed` says whether there is anything to save",
     json(ANSWERS.draftSummary),
   ),
   'POST /api/v1/drafts/:id/leave': S(

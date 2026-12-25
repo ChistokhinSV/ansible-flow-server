@@ -21,7 +21,11 @@ export const MAX_EDIT_BYTES = 1024 * 1024;
 /** Changes in one save. */
 export const MAX_CHANGES = 5000;
 
-export type FileChange =
+/**
+ * `base` (any change): the commit this change was made on, when it is not the change set's own
+ * `base`: a file typed on after a save made meanwhile (AFS-506).
+ */
+export type FileChange = { base?: string } & (
   | { op: 'write'; path: string; text?: string; base64?: string; executable?: boolean }
   | { op: 'delete'; path: string }
   | { op: 'move'; from: string; to: string }
@@ -34,7 +38,8 @@ export type FileChange =
       /** AFS-367: the archive's file name and (the page's, never sent) the files it holds. */
       name?: string;
       files?: string[];
-    };
+    }
+);
 
 export interface FileEntry {
   path: string;
@@ -301,6 +306,19 @@ export function diffTree(entries: TreeEntry[], tree: Map<string, Planned>) {
   return { writes, removes, touched: [...writes.map((w) => w.path), ...removes].sort() };
 }
 
+/** The paths one change touches: a file it leaves as the branch has it is not among them. */
+function touchedBy(change: FileChange, touched: readonly string[]): string[] {
+  // A move or delete of a folder touches what the branch added in it too.
+  if (change.op === 'move') return [filePath(change.from), filePath(change.to)];
+  if (change.op === 'delete') return [filePath(change.path)];
+  if (change.op === 'write') {
+    const path = filePath(change.path);
+    return touched.includes(path) ? [path] : [];
+  }
+  const folder = folderPath(change.path);
+  return folder ? touched.filter((f) => f.startsWith(`${folder}/`)) : [...touched];
+}
+
 /** Save: one commit on the branch with the change set, by `by`. */
 export async function saveFiles(
   deps: FilesDeps,
@@ -333,12 +351,13 @@ export async function saveFiles(
     if (!touched.length)
       return { branch: head.branch, commit: head.commit, files: [], unchanged: true };
     // The branch moved since the change set began: refused only where it changed the same files.
-    if (input.base && input.base !== head.commit) {
+    // AFS-506: each change from the commit it was made on.
+    const both = new Set<string>();
+    for (const base of new Set(changes.map((c) => c.base ?? input.base))) {
+      if (!base || base === head.commit) continue;
       let since: string[];
       try {
-        since = (await deps.git.changedFiles(project.id, input.base, head.commit)).map(
-          (c) => c.file,
-        );
+        since = (await deps.git.changedFiles(project.id, base, head.commit)).map((c) => c.file);
       } catch (e) {
         if (e instanceof GitError)
           throw new FilesRefused(
@@ -347,24 +366,18 @@ export async function saveFiles(
           );
         throw e;
       }
-      const mine = new Set([
-        ...touched,
-        // A move or delete of a folder touches what the branch added in it too.
-        ...changes.flatMap((c) =>
-          c?.op === 'move' ? [c.from, c.to] : c?.op === 'delete' ? [c.path] : [],
-        ),
-      ]);
-      const both = since.filter(
-        (f) => mine.has(f) || [...mine].some((m) => f.startsWith(`${m.replace(/\/+$/, '')}/`)),
-      );
-      if (both.length)
-        throw new FilesRefused(
-          'conflict',
-          `${head.branch} changed the same files since the change set began`,
-          both.sort(),
-          head.commit,
-        );
+      const mine = changes
+        .filter((c) => (c.base ?? input.base) === base)
+        .flatMap((c) => touchedBy(c, touched));
+      for (const f of since) if (mine.some((m) => f === m || f.startsWith(`${m}/`))) both.add(f);
     }
+    if (both.size)
+      throw new FilesRefused(
+        'conflict',
+        `${head.branch} changed the same files since the change set began`,
+        [...both].sort(),
+        head.commit,
+      );
     const row = await deps.db
       .selectFrom('user_account')
       .select('email')

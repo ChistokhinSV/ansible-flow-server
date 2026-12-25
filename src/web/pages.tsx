@@ -28,6 +28,7 @@ import { guide } from './guide';
 import { Missing, MissingProject } from './help';
 import { ProjectHistory } from './history';
 import { LaunchConfigsSection } from './launch';
+import { LiveStream } from './liveStream';
 import { Link, navigate } from './router';
 import { RunList, RunWords } from './runs';
 import {
@@ -1622,15 +1623,31 @@ export function ProjectPage({
   // changed and who changed them.
   useEffect(() => {
     if (!id || typeof EventSource === 'undefined') return;
-    const events = new EventSource(`/api/v2/projects/${encodeURIComponent(id)}/events`);
-    events.addEventListener('moved', (event) => {
-      const move = JSON.parse((event as MessageEvent).data) as { from?: string; to: string };
+    let last: string | undefined;
+    const moved = (from: string | undefined, to: string | undefined) => {
+      if (!to || to === last) return;
+      last = to;
       found.reload();
-      if (move.from)
+      if (from)
         void api
-          .changes(id, move.from, move.to)
+          .changes(id, from, to)
           .then((c) => c.flows.length && setNews(c))
           .catch(() => undefined);
+    };
+    const events = new LiveStream({
+      url: () => `/api/v2/projects/${encodeURIComponent(id)}/events`,
+      on: {
+        // Said each time the stream opens: the branch may have moved while it was not (AFS-483).
+        commit: (data) => {
+          const { commit } = data as { commit?: string };
+          if (last) moved(last, commit);
+          else last = commit;
+        },
+        moved: (data) => {
+          const move = data as { from?: string; to: string };
+          moved(move.from, move.to);
+        },
+      },
     });
     return () => events.close();
   }, [id, found.reload]);

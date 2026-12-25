@@ -10,6 +10,7 @@ import { answerWords } from './answer';
 import type { FlowScenarios } from './api';
 import { changeWords } from './draftWords';
 import { guide } from './guide';
+import { LiveStream } from './liveStream';
 import { followPageColours, pageColours } from './palette';
 import { isSaveKey } from './saveKey';
 import { typingInField } from './typing';
@@ -64,7 +65,8 @@ export type DraftNotice =
   /** AFS-186: whether the draft changes anything (Save is off while it does not). */
   | { type: 'afs-draft-changed'; changed: boolean }
   | { type: 'afs-draft-undone' }
-  | { type: 'afs-draft-gone'; by?: string; mine?: boolean; here?: boolean }
+  /** `away`: saved or discarded while this tab was not told (AFS-483). */
+  | { type: 'afs-draft-gone'; by?: string; mine?: boolean; here?: boolean; away?: boolean }
   /** AFS-79: Insert Shared Subflow… on the canvas: the page picks from the library. */
   | { type: 'afs-draft-insert-shared'; level: string; at?: { x: number; y: number } }
   /** AFS-126: the empty canvas's Import / Open Sample: the page picks what to start from. */
@@ -282,9 +284,10 @@ export function editDraft(options: {
     }
   };
 
-  const events = new EventSource(`${base}/events?tab=${encodeURIComponent(tab)}`);
-  events.addEventListener('draft', (e) => {
-    const first = JSON.parse((e as MessageEvent).data) as {
+  /** What the draft's stream says, by the event's name. */
+  const on: Record<string, (data: unknown) => void> = {};
+  on.draft = (data) => {
+    const first = data as {
       draft?: { project: string; file: string; baseCommit: string };
       snapshot: Edit['snapshot'];
     };
@@ -339,9 +342,9 @@ export function editDraft(options: {
     }
     show(first.snapshot);
     tellPage({ type: 'afs-draft-changed', changed: !!(first as { changed?: boolean }).changed });
-  });
-  events.addEventListener('edit', (e) => {
-    const edit = JSON.parse((e as MessageEvent).data) as Edit;
+  };
+  on.edit = (data) => {
+    const edit = data as Edit;
     const before = titles;
     show(edit.snapshot);
     if (edit.changed !== undefined) tellPage({ type: 'afs-draft-changed', changed: edit.changed });
@@ -356,15 +359,17 @@ export function editDraft(options: {
         what: editWords({ ...edit, steps }),
       });
     }
-  });
-  events.addEventListener('people', (e) =>
-    tellPage({ type: 'afs-draft-people', people: JSON.parse((e as MessageEvent).data) }),
-  );
+  };
+  on.people = (data) =>
+    tellPage({
+      type: 'afs-draft-people',
+      people: data as Extract<DraftNotice, { type: 'afs-draft-people' }>['people'],
+    });
   // AFS-136: someone is about to save: what is being typed here is sent first (leaving a field
   // commits it), and the page says so. AFS-149: the same person's other tab too (the server tells
   // every page but the saver's), and the server hears once it is sent, so it waits no longer.
-  events.addEventListener('saving', (e) => {
-    const news = JSON.parse((e as MessageEvent).data) as {
+  on.saving = (data) => {
+    const news = data as {
       by?: { login: string; name: string };
       flush?: string;
       stream?: string;
@@ -388,9 +393,9 @@ export function editDraft(options: {
           () => undefined,
         );
     })();
-  });
-  events.addEventListener('saved', (e) => {
-    const news = JSON.parse((e as MessageEvent).data) as {
+  };
+  on.saved = (data) => {
+    const news = data as {
       commit?: string;
       by?: { login: string; name: string };
       coAuthors?: string[];
@@ -404,9 +409,9 @@ export function editDraft(options: {
       coAuthors: news.coAuthors ?? [],
       unsent: !!typingIn(),
     });
-  });
-  events.addEventListener('discarded', (e) => {
-    const news = JSON.parse((e as MessageEvent).data) as {
+  };
+  on.discarded = (data) => {
+    const news = data as {
       by?: { login: string; name: string };
       tab?: string;
     };
@@ -419,7 +424,7 @@ export function editDraft(options: {
       mine: news.by?.login === me,
       ...(news.tab && news.tab === tab ? { here: true } : {}),
     });
-  });
+  };
 
   /** The catalog's state, again every 10 seconds while the image's docs are first read. */
   let watching: ReturnType<typeof setTimeout> | undefined;
@@ -437,11 +442,19 @@ export function editDraft(options: {
   // "I am here", now and every 20 seconds while the page is open. AFS-186: not once the draft
   // ended (saved, discarded, gone: a 404), which would only fail.
   let over = false;
+  /** AFS-483: the draft ended while its stream was not open: nobody said how. */
+  const endedAway = () => {
+    if (over) return;
+    ended();
+    tellPage({ type: 'afs-draft-gone', away: true });
+  };
   const here = () => {
     if (over) return;
     void json('POST', `${base}/here`, { tab })
       .then((r) => {
-        if (r.status === 404) ended();
+        if (r.status !== 404) return;
+        if (events.steady) ended();
+        else endedAway();
       })
       .catch(() => undefined);
   };
@@ -449,16 +462,25 @@ export function editDraft(options: {
   const beat = setInterval(here, 20_000);
   // AFS-209: the server forgets a tab whose stream ended; a stream that comes back says so again.
   let streamed = false;
-  events.addEventListener('open', () => {
-    if (streamed) here();
-    streamed = true;
+  const events = new LiveStream({
+    url: () => `${base}/events?tab=${encodeURIComponent(tab)}`,
+    first: true,
+    on,
+    opened: () => {
+      if (streamed) here();
+      streamed = true;
+    },
+    // AFS-483: another tab's stream takes its place. A save by someone else cannot ask this tab
+    // for its typing then: it is sent now, and this person still counts as in the draft.
+    yields: () => typingIn()?.blur(),
+    left: here,
+    gone: endedAway,
   });
   function ended() {
     over = true;
     clearInterval(beat);
     events.close();
   }
-  window.addEventListener('pagehide', ended);
 
   // AFS-166: on a page of its own the draft has no Save: Ctrl+S says where it is (viewer.ts keeps
   // the browser's dialog away; in a frame, the flow's page saves).

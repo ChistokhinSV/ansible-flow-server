@@ -258,7 +258,12 @@ were shown. The MCP tool `run_status` says why a queued run waits
   present in the inventory); the bottom panel (`Ctrl+J`) streams **Terminal** output (secrets
   masked) and **Problems**. The Terminal follows the end of the output until you scroll up, and
   follows again once you scroll back to the end. A failed run opened after it ended shows
-  **Problems** first; its Terminal opens at the end of the output.
+  **Problems** first; its Terminal opens at the end of the output. After a dropped connection the
+  output goes on where it stopped.
+- **Many tabs**: a browser opens only six connections to a server, so all your tabs together keep
+  three pages live (the ones in sight first). The other tabs look for news about every half minute,
+  a browser may make that a minute, and are brought up to date as soon as you show them. A desktop
+  notice or a tab's title can be that much later with four or more live pages open.
 - **How it ended**: one line under the title counts the run's hosts, each once, by where it ended,
   and the counts add up to the total: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped". After
   it comes only what that line does not say (how Ansible ended, why it was stopped). See

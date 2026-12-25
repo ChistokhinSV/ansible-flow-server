@@ -413,6 +413,8 @@ export function InventoryEditor({
   useEffect(() => {
     setSet(loadSet(keepAs.scope, keepAs.name));
   }, [keepAs.scope, keepAs.name]);
+  const newest = useRef(set);
+  newest.current = set;
   const update = (next: ChangeSet) => {
     setSet(next);
     keepSet(keepAs.scope, keepAs.name, next);
@@ -517,11 +519,22 @@ export function InventoryEditor({
       : undefined,
   );
 
+  // AFS-506: changes made while a save was under way begin at the inventory as that save left it.
+  const savedOver = useRef<{ base?: string }>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once the inventory is read again
+  useEffect(() => {
+    const over = savedOver.current;
+    if (!over || source.base === over.base) return;
+    savedOver.current = undefined;
+    if (set.ops.length && !set.base && source.base) update({ ...set, base: source.base });
+  }, [source.base]);
   const save = async () => {
     setBusy(true);
     try {
       const ok = await src.current.save(set.ops, set.base, message.trim() || undefined);
-      update({ ops: [] });
+      // Only what was sent goes: a change made meanwhile stays.
+      savedOver.current = { base: src.current.base };
+      update({ ops: newest.current.ops.filter((op) => !set.ops.includes(op)) });
       setSaving(false);
       setReview(false);
       setMessage('');

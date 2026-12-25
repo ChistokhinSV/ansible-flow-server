@@ -72,6 +72,13 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   every other contributor as `Co-authored-by`, bumping `flow.version` when logic changed. If the
   branch moved while the draft was open, the server merges non-overlapping changes automatically and
   lets you choose between draft and branch values for any conflict.
+- **A flow deleted or renamed meanwhile**: its draft is kept. The flow's old address still offers
+  **Open the draft**, and **Save** says what happened to the flow; **Put it back and save** makes the
+  file again with the draft's edits. A renamed flow keeps its new file as it is, without the edits.
+- **A draft begun before 2.0.0**: earlier versions read some values another way than Ansible (an
+  unquoted `mode: 0600` became `600`). When such a draft is opened, values nobody changed go back to
+  what the file says. **Save** lists them, and the values that may have been misread when they were
+  typed: look at those and write them again if needed. They are saved as they are otherwise.
 - **UTF-8 only**: a flow file that is not UTF-8 text is not opened, copied or saved over, since
   other characters in it would be lost; the message names the file. Save it as UTF-8 first.
 - **Leaving or discarding**: **Stop editing** leaves the draft saved on the server so you or a

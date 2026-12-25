@@ -2431,7 +2431,7 @@ export const ANSWERS = {
       flows: listOf(
         obj(
           { file: str, change: of('added', 'changed', 'removed'), authors: strings },
-          { at: time, commit: str },
+          { at: time, commit: str, movedTo: str },
           'A flow changed in between, and who changed it',
         ),
       ),
@@ -2649,6 +2649,14 @@ export const ANSWERS = {
       rewired: int,
       wiresBy: strings,
       opened: listOf(obj({ step: str, port: str, fail: bool })),
+      oldValues: obj(
+        {},
+        {
+          back: listOf(obj({ at: str, field: str, had: str, file: str }, { step: str })),
+          ask: listOf(obj({ at: str, field: str, had: str, file: str }, { step: str })),
+          unchecked: bool,
+        },
+      ),
     },
     'What the draft changes against its commit, and who changed each',
   ),

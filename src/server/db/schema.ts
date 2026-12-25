@@ -1,7 +1,7 @@
 // The database's tables, as the query builder knows them. One schema for SQLite and PostgreSQL
 // (ADR-0005): times are ISO 8601 text in UTC, truth values are 0 or 1, structured values are JSON
 // text, ids are text. Nothing here depends on a type only one of the two databases has.
-import type { Generated } from 'kysely';
+import type { ColumnType, Generated } from 'kysely';
 
 /** A time as text: `2026-11-13T08:44:37.512Z`. Sorts as it reads. */
 export type IsoTime = string;
@@ -1182,6 +1182,11 @@ export interface FlowDraftTable {
    * maps to its task, and the flow as first read (JSON). Null for a flow's draft.
    */
   role_json: string | null;
+  /**
+   * AFS-513: null: begun by a version that read YAML another way than Ansible, and not looked at
+   * yet. Else what the look found (OldValues, JSON; `{}` for a draft of this version).
+   */
+  reads_json: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** AFS-76: one edit of a draft: who made it and the text before and after (undo, marks). */
