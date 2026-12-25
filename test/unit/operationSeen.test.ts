@@ -17,6 +17,7 @@ import { Git } from '../../src/server/projects/git';
 import { ProjectSync } from '../../src/server/projects/sync';
 import { RunQueue } from '../../src/server/runs/queue';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
+import { movedWords, screenFacts } from '../../src/web/planWords';
 
 const FLOW = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8');
 const FILE = 'flows/hello/seen.flow.yaml';
@@ -131,6 +132,40 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
   await database.close();
+});
+
+describe('what the launch page compares (AFS-482)', () => {
+  it('an operation nobody changed is the same on the form as in the plan', async () => {
+    const own = await call('dana', 'POST', `/projects/${project}/operations`, {
+      name: 'Placed',
+      flowFile: FILE,
+      mode: 'check',
+      inventory: 'seen.ini',
+      limit: 'fw-01',
+      inputs: { devices: ['fw-01'] },
+    });
+    const url = `/operations/${own.body.id}`;
+    const placed = await app.inject({
+      method: 'PATCH',
+      url: `/api/v2${url}`,
+      headers: { cookie: cookies.dana ?? '' },
+      payload: { targets: [{ tags: ['site-b'], when: ['offline'], waitMinutes: 10 }] },
+    });
+    expect(placed.statusCode, placed.body).toBe(200);
+    for (const [mode, limit] of [
+      ['check', undefined],
+      ['real', 'fw-02'],
+    ] as const) {
+      const form = (await call('dana', 'GET', `${url}/form?mode=${mode}`)).body;
+      const config = (await call('dana', 'GET', url)).body;
+      const { plan } = (
+        await call('dana', 'POST', `${url}/check`, { mode, ...(limit ? { limit } : {}) })
+      ).body;
+      const shown = screenFacts(form, config, { mode, limitTyped: !!limit });
+      expect(movedWords(shown, plan)).toBeUndefined();
+      expect(movedWords({ ...shown, commit: 'a'.repeat(40) }, plan)).toMatch(/the commit changed/);
+    }
+  });
 });
 
 describe('an open page of an operation starts only what it shows (AFS-481)', () => {

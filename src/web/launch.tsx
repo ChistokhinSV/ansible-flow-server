@@ -44,7 +44,7 @@ import { SameAsLine, useSameAs } from './firstCheck';
 import { launchHeld } from './heldDevices';
 import { Missing, MissingProject } from './help';
 import { noHostWhy } from './noHost';
-import { planChangedWords } from './planWords';
+import { movedWords, planChangedWords, screenFacts } from './planWords';
 import { Link, navigate, useUnsaved } from './router';
 import { ModeBadge, OlderRuns, RunList, RunWords, useRunPages } from './runs';
 import { LaunchScenarios, runCheck, scenariosAddress } from './scenarios';
@@ -1456,6 +1456,8 @@ export function LaunchConfigPage({
   const scenariosSaidRef = useRef<HTMLParagraphElement>(null);
   const [checkingScenarios, setCheckingScenarios] = useState(false);
   const [result, setResult] = useState<LaunchCheck>();
+  /** AFS-482: the request that answer is of: the same one launched later is held to it. */
+  const resultOf = useRef<string>(undefined);
   const [hosts, setHosts] = useState<HostsState>();
   const [busy, setBusy] = useState<'check' | 'launch' | 'debug' | 'save'>();
   // A launch from its start to its end, questions included: `busy` is not set while a question is
@@ -1745,6 +1747,7 @@ export function LaunchConfigPage({
     try {
       const asked = request();
       setResult(await api.checkLaunch(c.id, asked));
+      resultOf.current = JSON.stringify(asked);
       land(() => document.getElementById('would-run'));
       // Who may launch also sees the hosts: reading them starts a container in the image.
       if (mayLaunch) {
@@ -1757,6 +1760,21 @@ export function LaunchConfigPage({
     } finally {
       setBusy(undefined);
     }
+  };
+  /**
+   * AFS-482: what a launch would run now is not what this page shows: nothing ran, the page says
+   * what moved and shows it as it is now, and the next press asks about that.
+   */
+  const showMoved = (words: string, fresh?: LaunchCheck, of?: string) => {
+    setProblems([]);
+    setError(words);
+    setResult(fresh);
+    resultOf.current = fresh ? of : undefined;
+    setHosts(undefined);
+    config.reload();
+    form.reload();
+    hostNames.reload();
+    rereadInventory();
   };
   /** AFS-179: `debug` is Debug beside Launch: a debug run (variables at each pause). */
   const launch = async (debug = false) => {
@@ -1811,15 +1829,54 @@ export function LaunchConfigPage({
       setError(why);
       return;
     }
-    // AFS-436: the plan this person is shown (the devices, the commit, the inventory): the launch
-    // runs it or nothing. A check the server cannot answer now leaves it to the launch to say why.
+    // AFS-436, AFS-482: what the server would run now is read once more, and held to what this
+    // person has on the screen: What would run's answer for the same request, else what the form
+    // shows. The launch then runs that plan or nothing; without a plan there is no launch.
     const asked = {
       ...request(),
       ...(adding
         ? { typedHosts: { hosts: unknown, ...(extraGroup ? { group: extraGroup } : {}) } }
         : {}),
     };
-    let shown = await api.checkLaunch(c.id, asked).catch(() => undefined);
+    const launchButton = () =>
+      document.querySelector<HTMLElement>(debug ? '[data-launch-debug]' : '[data-launch]');
+    const key = JSON.stringify(asked);
+    // The form is read again a moment after a branch or commit is typed: until then what it shows
+    // is of the one before, and the question names the commit.
+    const readAt = commit.trim()
+      ? !!form.data?.commit.startsWith(commit.trim())
+      : !ref.trim() || form.data?.ref === ref.trim();
+    const moved = (fresh: LaunchCheck): string | undefined => {
+      if (result && resultOf.current === key)
+        return result.expect === fresh.expect
+          ? undefined
+          : planChangedWords(result.plan, fresh.plan, 'this page showed it');
+      if (!form.data) return undefined;
+      const facts = screenFacts(form.data, c, {
+        mode: mode ?? form.data.mode,
+        limitTyped: limit !== undefined,
+        readAt,
+        readInventory,
+      });
+      return movedWords(facts, fresh.plan);
+    };
+    let shown: LaunchCheck | undefined;
+    try {
+      shown = await api.checkLaunch(c.id, asked);
+    } catch (e) {
+      // A devices question is asked below, with the plan of the devices that remain.
+      if (!(e instanceof ApiError && e.code === 'confirm_devices')) {
+        refused(e);
+        land(launchButton);
+        return;
+      }
+    }
+    const words = shown && moved(shown);
+    if (words) {
+      showMoved(words, shown, key);
+      land(launchButton);
+      return;
+    }
     if (real) {
       const where = limitText.trim() ? ` limited to ${limitText.trim()}` : '';
       // AFS-208: and on how many hosts, when the inventory said.
@@ -1837,13 +1894,15 @@ export function LaunchConfigPage({
             ? ' It pauses at your pause points until you say Step or Continue.'
             : ' It pauses before each step until you say Step or Continue.'
           : '';
+      const commitNow =
+        !readAt && shown?.plan.commit ? ` at commit ${String(shown.plan.commit).slice(0, 7)}` : '';
       // AFS-463: and the devices its steps reach besides those.
       const stepsToo = (shown?.plan?.stepDevices ?? [])
         .map((s) => ` Also: ${stepDevicesWords(s)}.`)
         .join('');
       if (
         !(await ask(
-          `Run ${form.data?.flow.name ?? c.name} for real${on}${where}? It changes the hosts it reaches.${stepsToo}${pauses}${skipped}`,
+          `Run ${form.data?.flow.name ?? c.name} for real${commitNow}${on}${where}? It changes the hosts it reaches.${stepsToo}${pauses}${skipped}`,
           { yes: 'Run for real', cancelFirst: true },
         ))
       )
@@ -1868,15 +1927,17 @@ export function LaunchConfigPage({
       // again (it runs on the devices just confirmed).
       let first = shown?.expect;
       const planned = async (id: string, body: Parameters<typeof api.launch>[1]) => {
-        // A devices question is the launch's to ask; any other refusal the launch says itself.
-        if (!first)
-          shown = await api.checkLaunch(id, body).catch((e: unknown) => {
-            if (e instanceof ApiError && e.code === 'confirm_devices') throw e;
-            return undefined;
-          });
-        const expect = first ?? shown?.expect;
+        let expect = first;
         first = undefined;
-        return api.launch(id, { ...body, ...(expect ? { expect } : {}) });
+        if (!expect) {
+          // `step` is not part of a check.
+          const { step: _step, ...facts } = body;
+          shown = await api.checkLaunch(id, facts);
+          const words = moved(shown);
+          if (words) throw new PlanMoved(words);
+          expect = shown.expect;
+        }
+        return api.launch(id, { ...body, expect });
       };
       const run = await launchHeld(
         c.id,
@@ -1911,15 +1972,14 @@ export function LaunchConfigPage({
       release();
       navigate(`/runs/${run.id}`);
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'plan_changed')
-        setError(planChangedWords(shown?.plan, e.details.plan));
+      if (e instanceof PlanMoved) showMoved(e.message);
+      else if (e instanceof ApiError && e.code === 'plan_changed')
+        showMoved(planChangedWords(shown?.plan, e.details.plan));
       else refused(e);
       setBusy(undefined);
       // AFS-368 (R3E3-2): Launch was disabled while it asked: the focus goes back to it (as a
       // scenarios refusal leaves it), not to the page's body; the refusal is said above it.
-      land(() =>
-        document.querySelector<HTMLElement>(debug ? '[data-launch-debug]' : '[data-launch]'),
-      );
+      land(launchButton);
     }
   };
   /** The typed values of the inputs that are not secret become the configuration's. */
@@ -2762,6 +2822,9 @@ export function LaunchConfigPage({
     </>
   );
 }
+
+/** AFS-482: a plan read after a devices question is not what the page shows. */
+class PlanMoved extends Error {}
 
 /**
  * AFS-208: the repository's inventories at its top (inventory.ini, hosts.yml, an inventory/ folder)

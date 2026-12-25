@@ -165,9 +165,12 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
   known). It is off, with the reason under it, while a required input is empty or no device would
   run. The real-run question names the devices.
   Every question before a real run (here, **Run again ▾**, a published operation's **Run**) starts on **Cancel**,
-  so a stray Enter does not start a real change. The launch runs what the form showed when you
-  pressed it: if the commit, the devices, the inventory, the inputs or the credentials changed
-  before it started, nothing runs and the form says what changed. Look again and launch. Use
+  so a stray Enter does not start a real change. The launch runs what the page showed when you
+  pressed it: the answer of **What would run** when you asked for it, else what the form shows. If
+  the commit, the devices, the inventory, the image or the credentials changed since, nothing
+  runs: the page says what changed (_commit 9f2c1e7 → 4b81c07_), shows it as it is now, and the
+  next press asks about that. **Run** on the canvas does the same in its dialog. When what would
+  run cannot be read, nothing starts. Use
   **Keep as start values** (`rw`) to save non-secret form edits back to the operation. Launching
   another branch or commit than the operation's requires `rw`.
 - **A secret input** (an API token, a licence key) is typed hidden and is never a start value.

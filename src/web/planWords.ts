@@ -2,6 +2,9 @@
 // in the pages' words. The server refuses such a launch (plan_changed) and runs nothing; the
 // person looks again and launches what they see.
 
+import type { LaunchConfig } from '../server/launch/configs';
+import type { LaunchForm } from '../server/launch/prepare';
+
 /** Each fact of a run plan (launch/plan.ts) by the words the launch form uses for it. */
 const WORDS: [string, string][] = [
   ['devices', 'the devices'],
@@ -87,10 +90,91 @@ export function changedFacts(
   return words;
 }
 
+type Facts = Record<string, unknown>;
+
+/**
+ * AFS-482: the facts of a plan the launch form shows before anything is checked: what a plan is
+ * held to when the person never pressed What would run. The devices, the inputs and a typed limit
+ * are the person's own words, sent as they stand. `readAt` false: the form is of another branch
+ * or commit than the one typed now, so what comes of the commit is not compared.
+ */
+export function screenFacts(
+  form: LaunchForm,
+  config: Pick<LaunchConfig, 'credentials' | 'targets' | 'lastResort'>,
+  screen: { mode: string; limitTyped?: boolean; readAt?: boolean; readInventory?: boolean },
+): Facts {
+  const own = form.workspaceInventory;
+  const targets = (config.targets ?? []).map(({ workerName: _shown, ...t }) => t);
+  return {
+    mode: screen.mode,
+    ...(screen.readAt === false
+      ? {}
+      : {
+          commit: form.commit,
+          flow: { file: form.flow.file, key: form.flow.key, version: form.flow.version },
+          approvals: (form.approvals ?? []).map(({ title, approvers }) => ({ title, approvers })),
+          realInCheck: form.happens?.realInCheck ?? [],
+        }),
+    // Read again on purpose at this launch: a newer answer is what was asked for.
+    ...(screen.readInventory
+      ? {}
+      : {
+          inventory: own
+            ? { workspace: own.id, version: own.version, read: own.read }
+            : form.inventory
+              ? { file: form.inventory }
+              : undefined,
+        }),
+    image: form.eeImage,
+    ...(screen.limitTyped ? {} : { limit: form.limit || undefined }),
+    credentials: config.credentials,
+    workers:
+      targets.length || config.lastResort === 'none'
+        ? {
+            ...(targets.length ? { targets } : {}),
+            ...(config.lastResort === 'none' ? { lastResort: 'none' } : {}),
+          }
+        : undefined,
+  };
+}
+
+/**
+ * The sentence for a plan that says something else than what the screen showed; undefined when it
+ * is the same. Only the facts the screen showed are compared: a plan has more.
+ */
+export function movedWords(shown: Facts, plan: Facts): string | undefined {
+  const now = Object.fromEntries(Object.keys(shown).map((k) => [k, plan[k]]));
+  return same(shown, now) ? undefined : planChangedWords(shown, now, 'this page showed it');
+}
+
+/** What some facts were and are, where a short text can say it. */
+function details(before: Facts, now: Facts): string {
+  const said: string[] = [];
+  const line = (word: string, a: unknown, b: unknown) => {
+    if (typeof a === 'string' && typeof b === 'string' && a !== b) said.push(`${word} ${a} → ${b}`);
+  };
+  const names = (v: unknown) =>
+    Array.isArray(v)
+      ? `${v.slice(0, 10).join(', ') || 'none'}${v.length > 10 ? ` and ${v.length - 10} more` : ''}`
+      : undefined;
+  const short = (v: unknown) => (typeof v === 'string' ? v.slice(0, 7) : v);
+  const from = (v: unknown) => {
+    const i = v as { file?: string; version?: number } | undefined;
+    return i?.file ?? (i?.version !== undefined ? `version ${i.version}` : undefined);
+  };
+  line('mode', before.mode, now.mode);
+  line('commit', short(before.commit), short(now.commit));
+  line('inventory', from(before.inventory), from(now.inventory));
+  line('devices', names(before.devices ?? before.targets), names(now.devices ?? now.targets));
+  line('image', before.image, now.image);
+  return said.length ? ` (${said.join('; ')})` : '';
+}
+
 /** The sentence a refused launch says. */
 export function planChangedWords(
-  before: Record<string, unknown> | undefined,
-  now: Record<string, unknown> | undefined,
+  before: Facts | undefined,
+  now: Facts | undefined,
+  since = 'you confirmed',
 ): string {
   const words = changedFacts(before, now);
   const what = words.length
@@ -98,5 +182,5 @@ export function planChangedWords(
       ? words[0]
       : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
     : 'what it would run';
-  return `Nothing ran: ${what} changed since you confirmed. Look at the form again and launch what it shows now.`;
+  return `Nothing ran: ${what} changed since ${since}${before && now ? details(before, now) : ''}. Look at the form again and launch what it shows now.`;
 }
