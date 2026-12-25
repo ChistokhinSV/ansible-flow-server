@@ -4,11 +4,18 @@
 //
 // Written with the schema builder and types both databases have (ADR-0005). A name sorts by its
 // number, which is the order they run in.
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { type Migration, type MigrationProvider, Migrator } from 'kysely/migration';
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-478: a fire that was taken and has not ended (JSON: when it was due, and a sign of life of
+  // the server that has it), so one that a stopping server cut off is found and not lost.
+  '0070_schedule_firing': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('schedule').addColumn('firing_json', 'text').execute();
+    },
+  },
   // AFS-435 (ADR-0044 §2): calls to /api/v1, counted by route and caller (a token, a person, a
   // signed link by hash), so an administrator sees who still calls it before 2.1 removes it.
   '0067_api_v1_use': {
@@ -1583,6 +1590,43 @@ const provider: MigrationProvider = { getMigrations: async () => MIGRATIONS };
  */
 const ORDER = { allowUnorderedMigrations: true } as const;
 
+/** How long a start waits for another server, or a command, that is changing the same file. */
+const BUSY_MS = 120_000;
+
+/**
+ * AFS-475: Kysely runs the changes in one transaction on PostgreSQL but not on SQLite, where a
+ * server killed between two statements of a change left half of it, and no start got past it any
+ * more. SQLite can change a schema in a transaction, so all of them are made, or none. The write
+ * lock is taken first: of two servers started at once, the second waits and finds them made.
+ */
+async function migrated<T extends { error?: unknown }>(
+  db: Kysely<unknown>,
+  work: (migrator: Migrator) => Promise<T>,
+): Promise<T> {
+  const migratorOf = (on: Kysely<unknown>) => new Migrator({ db: on, provider, ...ORDER });
+  if (db.getExecutor().adapter.supportsTransactionalDdl) return work(migratorOf(db));
+  return db.connection().execute(async (connection) => {
+    const until = Date.now() + BUSY_MS;
+    for (;;) {
+      try {
+        await sql`begin immediate`.execute(connection);
+        break;
+      } catch (e) {
+        if (!/locked|busy/i.test((e as Error).message) || Date.now() > until) throw e;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+    try {
+      const done = await work(migratorOf(connection));
+      await (done.error ? sql`rollback` : sql`commit`).execute(connection);
+      return done;
+    } catch (e) {
+      await sql`rollback`.execute(connection).catch(() => undefined);
+      throw e;
+    }
+  });
+}
+
 /** The names of the changes this server knows, in order. */
 export const migrationNames = (): string[] => Object.keys(MIGRATIONS).sort();
 
@@ -1594,7 +1638,7 @@ export async function appliedMigrations(db: Kysely<unknown>): Promise<string[]> 
 
 /** AFS-37: brings a new database up to one change (a restore loads rows of that schema). */
 export async function migrateTo(db: Kysely<unknown>, name: string): Promise<void> {
-  const { error, results } = await new Migrator({ db, provider, ...ORDER }).migrateTo(name);
+  const { error, results } = await migrated(db, (m) => m.migrateTo(name));
   const failed = results?.find((r) => r.status === 'Error');
   if (error || failed)
     throw new Error(
@@ -1604,12 +1648,11 @@ export async function migrateTo(db: Kysely<unknown>, name: string): Promise<void
 
 /**
  * Brings the database up to this server's schema. Resolves with the changes it made now; throws
- * when one fails (the database then has the ones before it) or when the database has a change
+ * when one fails (the database then has none of them) or when the database has a change
  * this server does not know: it was last used by a newer server.
  */
 export async function migrate(db: Kysely<unknown>): Promise<string[]> {
-  const migrator = new Migrator({ db, provider, ...ORDER });
-  const { error, results } = await migrator.migrateToLatest();
+  const { error, results } = await migrated(db, (m) => m.migrateToLatest());
   const failed = results?.find((r) => r.status === 'Error');
   if (error || failed) {
     const why = error instanceof Error ? error.message : String(error ?? 'unknown error');

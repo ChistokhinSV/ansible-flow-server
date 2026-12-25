@@ -4,6 +4,8 @@
 // not up to half a minute late), takes each by moving its next time on (so two servers never fire
 // one twice), and launches it as its owner, whose grants are checked then and there, not when it
 // was made.
+//   A fire is marked on the schedule until it ended (AFS-478): one that a stopping server gives
+// back, or a killed one leaves, is due again at its own time and goes the way of a missed one.
 //   After downtime (a fire found more than two minutes late): one catch-up run, or none (`missed`).
 //   While its last run has not ended: skip this fire, or queue another behind it (`overlap`).
 //   The commit: the newest on the configuration's branch when it fires, or a pinned one.
@@ -346,6 +348,37 @@ export interface ScheduleDeps extends PrepareDeps {
   ) => void;
 }
 
+/**
+ * AFS-478: a fire from the moment it is taken until its result is kept. `beat` is moved on while
+ * the server that took it lives; `id` tells that take from any other.
+ */
+interface Firing {
+  id: string;
+  due: string;
+  beat: string;
+  /** When the schedule was last changed, as it was taken: changed since, its new times hold. */
+  rev: string;
+  /** Cut off once already, and given another go: a second time it is not tried again. */
+  again?: true;
+}
+const BEAT_MS = 10_000;
+/** A fire without a sign of life for this long was cut off. */
+const CUT_OFF_MS = 45_000;
+
+const firingOf = (row: Pick<Row, 'firing_json'>): Firing | undefined => {
+  try {
+    return row.firing_json ? (JSON.parse(row.firing_json) as Firing) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+/** When the fire under way on a schedule was due; undefined without one. */
+export const cutOffDue = (row: Pick<Row, 'firing_json'>): string | undefined => firingOf(row)?.due;
+const inWords = (at: string) => `${at.slice(0, 16).replace('T', ' ')} UTC`;
+
+/** The fire was given back, or taken as cut off: it must launch nothing any more. */
+class GivenBack extends Error {}
+
 export class Schedules {
   private readonly configs: LaunchConfigs;
   private timer?: NodeJS.Timeout;
@@ -353,6 +386,9 @@ export class Schedules {
   private waking?: NodeJS.Timeout;
   private everyMs = 30_000;
   private ticking?: Promise<number>;
+  private stopping = false;
+  /** AFS-478: the fire under way here, until its run is being queued. */
+  private firing?: { row: Row; mark: string; settled: boolean; queueing: boolean };
 
   constructor(private readonly deps: ScheduleDeps) {
     this.configs = new LaunchConfigs(deps.db, deps.git);
@@ -494,6 +530,7 @@ export class Schedules {
       last_run_id: null,
       last_errors_json: null,
       off_why: null,
+      firing_json: null,
       created_by: owner.login,
       created_at: iso(now),
       updated_at: iso(now),
@@ -550,6 +587,8 @@ export class Schedules {
         ? nextTime({ kind, cron: s.cron, timezone: s.timezone, once_at: s.onceAt }, now)
         : null,
       updated_at: iso(now),
+      // What was left of a fire cut off before is over; one under way goes on (AFS-478).
+      ...(firingOf(before)?.due ? {} : { firing_json: null }),
       ...(change.owner ? { owner_id: change.owner.id, owner_login: change.owner.login } : {}),
     };
     await this.db.updateTable('schedule').set(set).where('id', '=', id).execute();
@@ -645,16 +684,35 @@ export class Schedules {
       .catch(() => undefined);
   }
 
+  /**
+   * AFS-478: no schedule is taken from here on. A fire that is still being prepared (its project's
+   * remote may take longer to answer than the server is given to stop) is given back at once: it
+   * is due at the next start. One whose run is being queued ends first.
+   */
   async stop(): Promise<void> {
+    this.stopping = true;
     clearInterval(this.timer);
     clearTimeout(this.waking);
     this.timer = undefined;
     this.waking = undefined;
+    const going = this.firing;
+    if (going && !going.queueing && !going.settled)
+      await this.giveBack(going.row, going.mark).then(
+        (back) => {
+          if (back)
+            this.deps.log.info(
+              { schedule: going.row.name, due: going.row.next_at },
+              'The server stops: this schedule fires after the next start',
+            );
+        },
+        (e) => this.deps.log.error({ err: e }, 'A schedule could not be given back'),
+      );
     await this.ticking?.catch(() => undefined);
   }
 
   /** Fires every schedule due at `now`; resolves with how many it took. */
   async tick(now = new Date()): Promise<number> {
+    await this.findCutOff(now);
     const due = await this.db
       .selectFrom('schedule')
       .selectAll()
@@ -663,32 +721,143 @@ export class Schedules {
       .execute();
     let taken = 0;
     for (const row of due) {
+      if (this.stopping) break;
       // A one-time schedule ends when it fires.
       const next = row.kind === 'once' ? null : nextTime(row, now);
+      const firing: Firing = {
+        id: randomUUID(),
+        due: row.next_at as string,
+        beat: iso(new Date()),
+        rev: row.updated_at,
+        ...(firingOf(row)?.again ? { again: true } : {}),
+      };
+      const mark = JSON.stringify(firing);
       // Taken by moving its next time on: whoever moves it fires it.
       const claim = await this.db
         .updateTable('schedule')
-        .set({ next_at: next, ...(next ? {} : { enabled: 0 }) })
+        .set({ next_at: next, firing_json: mark, ...(next ? {} : { enabled: 0 }) })
         .where('id', '=', row.id)
         .where('next_at', '=', row.next_at)
         .executeTakeFirst();
       if (!claim.numUpdatedRows) continue;
       taken++;
-      const late = now.getTime() - Date.parse(row.next_at as string) > GRACE_MS;
-      if (late && row.missed === 'skip') {
+      const going = { row, mark, settled: false, queueing: false };
+      this.firing = going;
+      const beat = setInterval(() => void this.keep(going, firing).catch(() => false), BEAT_MS);
+      beat.unref();
+      try {
+        // Stopped while it was taken: stop() did not see it.
+        if (this.stopping) await this.giveBack(row, mark);
+        else await this.take(row, now);
+      } catch (e) {
+        if (!(e instanceof GivenBack)) throw e;
+      } finally {
+        clearInterval(beat);
+        this.firing = undefined;
+      }
+    }
+    return taken;
+  }
+
+  /** Moves the sign of life of a fire on; false: it is not this server's any more. */
+  private async keep(going: NonNullable<Schedules['firing']>, firing: Firing): Promise<boolean> {
+    if (going.settled) return false;
+    const before = going.mark;
+    const mark = JSON.stringify({ ...firing, beat: iso(new Date()) });
+    going.mark = mark;
+    const kept = await this.db
+      .updateTable('schedule')
+      .set({ firing_json: mark })
+      .where('id', '=', going.row.id)
+      .where('firing_json', '=', before)
+      .executeTakeFirst();
+    return Number(kept.numUpdatedRows) > 0;
+  }
+
+  private async take(row: Row, now: Date): Promise<void> {
+    const late = now.getTime() - Date.parse(row.next_at as string) > GRACE_MS;
+    if (late && row.missed === 'skip')
+      return this.settle(row, now, 'skipped', `Missed at ${row.next_at} while the server was down`);
+    await this.fire(row, now).catch((e) => {
+      if (e instanceof GivenBack) throw e;
+      return this.settle(row, now, 'failed', (e as Error).message || 'The launch failed');
+    });
+  }
+
+  /**
+   * AFS-478: puts a fire that launched nothing back as it was before it was taken. False when it
+   * is not under way any more, or the schedule was changed since (its new times hold).
+   */
+  private async giveBack(row: Row, mark: string, again = false): Promise<boolean> {
+    const back = await this.db
+      .updateTable('schedule')
+      .set({
+        next_at: row.next_at,
+        enabled: 1,
+        firing_json: again ? JSON.stringify({ again: true }) : row.firing_json,
+      })
+      .where('id', '=', row.id)
+      .where('firing_json', '=', mark)
+      .where('updated_at', '=', row.updated_at)
+      .executeTakeFirst();
+    return Number(back.numUpdatedRows) > 0;
+  }
+
+  /**
+   * AFS-478: fires whose server ended before they did (killed, or out of time as it stopped). One
+   * that had queued its run says so. One that had not is due again at its own time, so the look
+   * that follows treats it as every missed one: a catch-up run, or none, as the schedule asks. Cut
+   * off twice, or on a schedule changed since, it is not run: it is kept as missed.
+   */
+  private async findCutOff(now: Date): Promise<void> {
+    const rows = await this.db
+      .selectFrom('schedule')
+      .selectAll()
+      .where('firing_json', 'is not', null)
+      .execute();
+    for (const row of rows) {
+      const firing = firingOf(row);
+      // Given back already: it waits for its look.
+      if (!firing?.due) continue;
+      // Either way: a clock set back must not hide it. A server that still has it finds out (`keep`).
+      if (Math.abs(now.getTime() - Date.parse(firing.beat)) < CUT_OFF_MS) continue;
+      const run = await this.db
+        .selectFrom('run')
+        .select(['id', 'number'])
+        .where('schedule_id', '=', row.id)
+        // A run it queued was made after the take, and the time it was due before it.
+        .where('created_at', '>=', firing.due)
+        .orderBy('number', 'desc')
+        .executeTakeFirst();
+      const mark = row.firing_json as string;
+      if (run) {
+        await this.settle(row, now, 'ok', `Run ${run.number} queued`, run.id);
+        continue;
+      }
+      const due = inWords(firing.due);
+      if (firing.again)
+        await this.settle(
+          row,
+          now,
+          'failed',
+          `Missed: due at ${due}, and the server stopped twice while it was starting the run. Nothing ran: run the operation yourself if it is still wanted`,
+        );
+      else if (
+        row.updated_at !== firing.rev ||
+        !(await this.giveBack({ ...row, next_at: firing.due }, mark, true))
+      )
         await this.settle(
           row,
           now,
           'skipped',
-          `Missed at ${row.next_at} while the server was down`,
+          `Missed: due at ${due}, the server stopped while it was starting the run, and the schedule was changed since. Nothing ran`,
         );
-        continue;
-      }
-      await this.fire(row, now).catch((e) =>
-        this.settle(row, now, 'failed', (e as Error).message || 'The launch failed'),
-      );
+      else
+        this.deps.log.warn(
+          { schedule: row.name, due: firing.due },
+          'The server stopped while this schedule was starting its run: it is due again',
+        );
     }
-    return taken;
   }
 
   private async fire(row: Row, now: Date): Promise<void> {
@@ -765,6 +934,14 @@ export class Schedules {
     // AFS-437: each fire is held to the scope on the inventory it runs with then.
     const outside = await scopeRefusal(this.deps, config, prepared);
     if (outside) return this.settle(row, now, 'refused', outside.body.message);
+    // AFS-478: given back meanwhile (the server stops), or taken for cut off after a long stall:
+    // the run is queued by whoever fires it next, not by this one too.
+    const going = this.firing;
+    if (going) {
+      const own = firingOf({ firing_json: going.mark }) as Firing;
+      going.queueing = true;
+      if (!(await this.keep(going, own))) throw new GivenBack();
+    }
     const shown = withoutSecrets(prepared.launch, prepared.form.fields).inputs;
     const run = await this.deps.queue.enqueue(
       { ...prepared.launch, schedule: row.id },
@@ -796,6 +973,22 @@ export class Schedules {
     run?: string,
     errors?: FlowError[],
   ) {
+    const going = this.firing;
+    if (going?.row.id === row.id) {
+      if (going.settled) return;
+      // Its marks stop moving; one given back while it was refused is not settled either.
+      going.settled = true;
+      const mine = await this.db
+        .selectFrom('schedule')
+        .select('firing_json')
+        .where('id', '=', row.id)
+        .executeTakeFirst();
+      if (
+        !run &&
+        firingOf(mine ?? { firing_json: null })?.id !== firingOf({ firing_json: going.mark })?.id
+      )
+        throw new GivenBack();
+    }
     await this.db
       .updateTable('schedule')
       .set({
@@ -804,6 +997,7 @@ export class Schedules {
         last_detail: detail,
         last_run_id: run ?? null,
         last_errors_json: errors?.length ? JSON.stringify(errors) : null,
+        firing_json: null,
       })
       .where('id', '=', row.id)
       .execute();

@@ -1,13 +1,19 @@
 // The database layer on both databases the server supports. SQLite always runs; PostgreSQL runs
 // when AFS_TEST_POSTGRES_URL names a database the tests may fill and empty.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sql } from 'kysely';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { Kysely, SqliteDialect, sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
-import { migrate, migrationNames } from '../../src/server/db/migrations';
+import {
+  appliedMigrations,
+  migrate,
+  migrateTo,
+  migrationNames,
+} from '../../src/server/db/migrations';
 import { getSetting, instanceId, setSetting } from '../../src/server/db/settings';
 
 const postgres = process.env.AFS_TEST_POSTGRES_URL;
@@ -91,6 +97,72 @@ for (const [name, config] of databases) {
     });
   });
 }
+
+describe('the changes on SQLite (AFS-475)', () => {
+  /** A database as an older server left it. */
+  const old = async (file: string) => {
+    const database = openDatabase({ kind: 'sqlite', file });
+    const older = migrationNames().filter((n) => n < '0047');
+    await migrateTo(database.db as never, older.at(-1) as string);
+    await database.close();
+    return older;
+  };
+
+  it('a server killed in the middle of them leaves none, and the next start makes them all', async () => {
+    const file = join(dir, 'killed.db');
+    const had = await old(file);
+    const upgrading = new DatabaseSync(file);
+    const copies: string[] = [];
+    let n = 0;
+    const db = new Kysely<unknown>({
+      dialect: new SqliteDialect({
+        database: {
+          close: () => upgrading.close(),
+          prepare(text) {
+            const statement = upgrading.prepare(text);
+            const values = (p: readonly unknown[]) => p as SQLInputValue[];
+            return {
+              reader: statement.columns().length > 0,
+              all: (p) => statement.all(...values(p)),
+              iterate: (p) => statement.iterate(...values(p)),
+              run(p) {
+                const done = statement.run(...values(p));
+                // The files as they are at this moment are what a killed server leaves.
+                if (++n % 5 === 0) {
+                  const copy = join(dir, `killed-${n}.db`);
+                  cpSync(file, copy);
+                  if (existsSync(`${file}-wal`)) cpSync(`${file}-wal`, `${copy}-wal`);
+                  copies.push(copy);
+                }
+                return done;
+              },
+            };
+          },
+        },
+      }),
+    });
+    await migrate(db);
+    await db.destroy();
+    expect(copies.length).toBeGreaterThan(5);
+    for (const copy of copies) {
+      const left = openDatabase({ kind: 'sqlite', file: copy });
+      const has = await appliedMigrations(left.db as never);
+      expect([had, migrationNames()]).toContainEqual(has);
+      await migrate(left.db as never);
+      expect(await appliedMigrations(left.db as never)).toEqual(migrationNames());
+      await left.close();
+    }
+  });
+
+  it('of two servers started at once on an old database one makes them, the other finds them made', async () => {
+    const file = join(dir, 'two.db');
+    const had = await old(file);
+    const servers = [1, 2].map(() => openDatabase({ kind: 'sqlite', file }));
+    const made = await Promise.all(servers.map((s) => migrate(s.db as never)));
+    expect(made.map((m) => m.length).sort()).toEqual([0, migrationNames().length - had.length]);
+    for (const s of servers) await s.close();
+  });
+});
 
 describe('opening a database', () => {
   it('a PostgreSQL that is not there fails the ping, with no password in the reason', async () => {

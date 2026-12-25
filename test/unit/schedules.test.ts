@@ -18,7 +18,7 @@ import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { LaunchConfigs } from '../../src/server/launch/configs';
-import { createLogger } from '../../src/server/log';
+import { createLogger, type Logger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, getProject } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -57,6 +57,9 @@ for (const [name, config] of databases) {
     let commit: string;
     const tokens: Record<string, string> = {};
     const ids: Record<string, string> = {};
+    let log: Logger;
+    let git: Git;
+    let queue: RunQueue;
     const db = () => database.db;
     const call = (
       who: string,
@@ -98,8 +101,8 @@ for (const [name, config] of databases) {
       await emptyWorkspaces(db());
       await emptyPeople(db());
       await db().deleteFrom('schedule').execute();
-      const log = createLogger({ level: 'silent', format: 'json', write: () => undefined });
-      const git = new Git({ reposDir: join(root, `repos-${name}`), allowLocal: true });
+      log = createLogger({ level: 'silent', format: 'json', write: () => undefined });
+      git = new Git({ reposDir: join(root, `repos-${name}`), allowLocal: true });
       sync = new ProjectSync(db(), git, log);
       source = testRepo({
         'flows/hello.flow.yaml': HELLO,
@@ -142,7 +145,7 @@ for (const [name, config] of databases) {
         ids[u.login] = u.id;
         tokens[u.login] = (await createToken(db(), u.id, { name: 't' })).token;
       }
-      const queue = new RunQueue(db(), database.kind, key, { maxRuns: 4, perProject: 4 });
+      queue = new RunQueue(db(), database.kind, key, { maxRuns: 4, perProject: 4 });
       schedules = new Schedules({ db: db(), git, sync, queue, log });
       app = buildApp({
         log,
@@ -328,6 +331,168 @@ for (const [name, config] of databases) {
       expect(ended.next).toBeUndefined();
     });
 
+    describe('AFS-478: a server that ends while it fires a schedule', () => {
+      const once = async (name: string, more: object = {}) =>
+        (
+          await call('rita', 'POST', at(), {
+            name,
+            kind: 'once',
+            onceAt: new Date(Date.now() + 3_600_000).toISOString(),
+            mode: 'real',
+            overlap: 'queue',
+            ...more,
+          })
+        ).json().id as string;
+      const row = (id: string) =>
+        db().selectFrom('schedule').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+      const last = async (id: string) =>
+        (await call('rita', 'GET', at())).json().find((x: { id: string }) => x.id === id).last;
+      const later = (seconds: number) => new Date(Date.now() + seconds * 1000);
+      /** A server whose project's remote does not answer: a fire gets no further. */
+      const slow = () => {
+        let asked: () => void = () => undefined;
+        let answer: () => void = () => undefined;
+        const reached = new Promise<void>((r) => {
+          asked = r;
+        });
+        const wait = new Promise<void>((r) => {
+          answer = r;
+        });
+        const server = new Schedules({
+          db: db(),
+          git,
+          queue,
+          log,
+          sync: {
+            sync: async (id: string) => {
+              asked();
+              await wait;
+              return sync.sync(id);
+            },
+          } as never,
+        });
+        return { server, reached, answer };
+      };
+
+      it('stopped while the remote is slow: the fire is given back and runs once after the start', async () => {
+        const id = await once('Slow remote');
+        await due(id);
+        const { server, reached, answer } = slow();
+        const ticking = server.tick();
+        await reached;
+        // Docker gives a server ten seconds: what must be kept is kept before the remote answers.
+        const stopped = server.stop();
+        await expect.poll(async () => (await row(id)).enabled).toBe(1);
+        expect((await row(id)).next_at).not.toBeNull();
+        answer();
+        await ticking;
+        await stopped;
+        expect(await runsOf(id)).toHaveLength(0);
+        expect((await row(id)).last_result).toBeNull();
+        await schedules.tick();
+        await schedules.tick(later(120));
+        expect(await runsOf(id)).toHaveLength(1);
+      });
+
+      it('killed: one catch-up run, or missed when it is to skip those', async () => {
+        const killed = async (missed: string) => {
+          const id = await once(`Killed, ${missed}`, { missed });
+          await due(id);
+          const { server, reached } = slow();
+          void server.tick();
+          await reached;
+          return id;
+        };
+        const catchUp = await killed('once');
+        const skip = await killed('skip');
+        // Another server on the database, or a quick restart: it may still be at work.
+        await schedules.tick();
+        expect(await runsOf(catchUp)).toHaveLength(0);
+        await schedules.tick(later(300));
+        expect(await runsOf(catchUp)).toHaveLength(1);
+        expect(await last(catchUp)).toMatchObject({ result: 'ok' });
+        expect(await runsOf(skip)).toHaveLength(0);
+        expect(await last(skip)).toMatchObject({
+          result: 'skipped',
+          detail: expect.stringContaining('Missed'),
+        });
+        await schedules.tick(later(600));
+        expect(await runsOf(catchUp)).toHaveLength(1);
+        expect((await row(catchUp)).firing_json).toBeNull();
+      });
+
+      it('that stalled and comes back does not launch what another one took over', async () => {
+        const id = await once('Stalled');
+        await due(id);
+        const { server, reached, answer } = slow();
+        const ticking = server.tick();
+        await reached;
+        await schedules.tick(later(300));
+        answer();
+        await ticking;
+        expect(await runsOf(id)).toHaveLength(1);
+        expect(await last(id)).toMatchObject({ result: 'ok' });
+      });
+
+      it('killed after the run was queued: that run is found, no second one is made', async () => {
+        const id = await once('Queued already');
+        await due(id);
+        const before = await row(id);
+        await schedules.tick();
+        const firing = {
+          id: 'x',
+          due: before.next_at,
+          beat: before.next_at,
+          rev: before.updated_at,
+        };
+        await db()
+          .updateTable('schedule')
+          .set({ firing_json: JSON.stringify(firing), last_result: null, last_run_id: null })
+          .where('id', '=', id)
+          .execute();
+        await schedules.tick(later(300));
+        const runs = await runsOf(id);
+        expect(runs).toHaveLength(1);
+        expect(await last(id)).toMatchObject({ result: 'ok', run: runs[0]?.id });
+      });
+
+      it('changed since, or cut off twice: kept as missed where it is seen, and not run', async () => {
+        const changed = await once('Changed since');
+        const twice = await once('Twice');
+        for (const [id, again] of [
+          [changed, {}],
+          [twice, { again: true }],
+        ] as const) {
+          const at = new Date(Date.now() - 60_000).toISOString();
+          const { updated_at } = await row(id);
+          const rev = id === changed ? '2026-01-01T00:00:00.000Z' : updated_at;
+          await db()
+            .updateTable('schedule')
+            .set({
+              enabled: 0,
+              next_at: null,
+              firing_json: JSON.stringify({ id: 'x', due: at, beat: at, rev, ...again }),
+            })
+            .where('id', '=', id)
+            .execute();
+        }
+        await schedules.tick();
+        expect(await last(changed)).toMatchObject({
+          result: 'skipped',
+          detail: expect.stringMatching(/^Missed: .*changed since\. Nothing ran$/),
+        });
+        expect(await last(twice)).toMatchObject({
+          result: 'failed',
+          detail: expect.stringMatching(/^Missed: .*stopped twice/),
+        });
+        expect([...(await runsOf(changed)), ...(await runsOf(twice))]).toHaveLength(0);
+        const audit = (await listAudit(db(), { action: 'schedule.fire' })).entries;
+        expect(
+          audit.filter((e) => ['Changed since', 'Twice'].includes(e.object?.name ?? '')),
+        ).toHaveLength(2);
+      });
+    });
+
     it('fires at its time, not at the next half-minute look (AFS-139)', async () => {
       const soon = (
         await call('rita', 'POST', at(), {
@@ -339,7 +504,8 @@ for (const [name, config] of databases) {
         })
       ).json();
       // A round of a minute: only the look at the schedule's own time fires it in this test.
-      schedules.start(60_000);
+      const started = new Schedules({ db: db(), git, sync, queue, log });
+      started.start(60_000);
       try {
         const until = Date.now() + 5000;
         while ((await runsOf(soon.id)).length === 0 && Date.now() < until)
@@ -348,7 +514,7 @@ for (const [name, config] of databases) {
         expect(run).toBeDefined();
         expect(Date.parse(run?.created_at as string) - Date.parse(soon.onceAt)).toBeLessThan(1500);
       } finally {
-        await schedules.stop();
+        await started.stop();
       }
     });
 

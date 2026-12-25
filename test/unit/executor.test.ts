@@ -1,7 +1,10 @@
 // The server's worker, with Ansible played by the test: what a run gets (the commit's files,
 // fresh code, credentials) and how it ends (done, failed, cancelled, too long, server stopped).
 // Ansible itself in a container is checked on a machine with a container engine.
+
+import { spawnSync } from 'node:child_process';
 import {
+  createWriteStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -46,6 +49,8 @@ import {
   mergeSummaries,
   usernsOptions,
 } from '../../src/server/runs/executor';
+import { FolderHold } from '../../src/server/runs/folderHold';
+import { OutputFile } from '../../src/server/runs/outputFile';
 import { RunQueue } from '../../src/server/runs/queue';
 import { registryOf } from '../../src/server/runs/registry';
 import { rootFromGenerated, writeGenerated } from '../../src/server/runs/workdir';
@@ -175,7 +180,7 @@ function executor(
     missingTargets?: ExecutorOptions['missingTargets'];
     engine?: Pick<
       ExecutorOptions,
-      'follow' | 'ask' | 'find' | 'containerId' | 'againMs' | 'leaveMs'
+      'follow' | 'ask' | 'find' | 'containerId' | 'againMs' | 'leaveMs' | 'watchMs'
     >;
   } = {},
 ) {
@@ -1158,7 +1163,7 @@ describe('a run', () => {
         (await queue.queueView()).find((q) => q.run.id === run.id)?.reason ?? '';
       expect(await ex.start()).toBeUndefined();
       expect(await why()).toBe('server waits for its container engine, which does not answer');
-      expect(ex.engineName).toBe('test');
+      expect(ex.engineName).toBeUndefined();
       await new Promise((r) => setTimeout(r, 100));
       expect(seen).toHaveLength(0);
       there = true;
@@ -1322,6 +1327,7 @@ describe('a run', () => {
           ask: async (args) => {
             if (state === 'away') throw new Error('Cannot connect to the Docker daemon');
             if (args[0] === 'rm' && state === 'left') state = 'gone';
+            if (args[0] === 'inspect') return '{"id":"c0ffee","labels":{},"mounts":[]}';
             return args[0] === 'ps' && state !== 'gone' ? 'c0ffee' : '';
           },
         },
@@ -1341,6 +1347,187 @@ describe('a run', () => {
       expect(ready).toBe(true);
       await ex.stop();
     });
+  });
+
+  describe('AFS-477: a server beside another one', () => {
+    /** An engine with these containers, which a server's start asks and removes from. */
+    const engineWith = (at: string, containers: { id: string; labels: object; from: string }[]) => {
+      const there = new Map(containers.map((c) => [c.id, c]));
+      return {
+        there: () => [...there.keys()],
+        options: {
+          againMs: 20,
+          containerId: async () => 'c'.repeat(64),
+          ask: async (args: string[]) => {
+            if (args[0] === 'ps') return [...there.keys()].join('\n');
+            if (args[0] === 'rm') for (const id of args.slice(3)) there.delete(id);
+            if (args[0] !== 'inspect') return '';
+            if (args[2] === '{{json .Mounts}}')
+              return JSON.stringify([{ Source: at, Destination: dataDir }]);
+            return args
+              .slice(3)
+              .map((id) => {
+                const c = there.get(id) as (typeof containers)[number];
+                const mounts = [{ Source: c.from }];
+                return JSON.stringify({ id, labels: c.labels, mounts });
+              })
+              .join('\n');
+          },
+        },
+      };
+    };
+
+    it('removes what it left itself, never the containers of a copy with the same id', async () => {
+      const engine = engineWith('/volumes/copy/_data', [
+        // The original's: its data folder said by a label, and by the mounts (an older server).
+        { id: 'a1', labels: { 'afs.data': '/volumes/afs/_data' }, from: '/volumes/afs/_data/x' },
+        { id: 'a2', labels: {}, from: '/volumes/afs/_data/work/p/run-1' },
+        // A folder whose name only begins the same.
+        { id: 'a3', labels: {}, from: '/volumes/copy/_data-old/work' },
+        { id: 'b1', labels: { 'afs.data': '/volumes/copy/_data' }, from: '/elsewhere' },
+        { id: 'b2', labels: {}, from: '/volumes/copy/_data/work/p/run-2' },
+      ]);
+      const { ex, seen } = executor(async () => ({ rc: 0 }), { engine: engine.options });
+      lines.length = 0;
+      const run = await launch();
+      await ex.start();
+      await ended(run.id);
+      expect(engine.there()).toEqual(['a1', 'a2', 'a3']);
+      expect(lines.join('\n')).toContain('work in another data folder');
+      // Its own containers say which folder they work in.
+      const env = seen[0]?.request.env as { options: string[] };
+      expect(env.options).toContain('afs.data=/volumes/copy/_data');
+      await ex.stop();
+    });
+
+    it('on the same data folder takes no run and removes nothing until the other has stopped', async () => {
+      const first = executor(async () => ({ rc: 0 }), { engine: { ask: async () => '' } });
+      await first.ex.start();
+      const engine = engineWith('/volumes/afs/_data', [
+        { id: 'a1', labels: { 'afs.data': '/volumes/afs/_data' }, from: '/volumes/afs/_data/x' },
+      ]);
+      const files = join(dataDir, 'work', project.id, 'run-going');
+      mkdirSync(files, { recursive: true });
+      const second = executor(async () => ({ rc: 0 }), { engine: engine.options });
+      await second.ex.start();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(second.ex.notTaking).toBe('takes no runs: another server runs on its data folder');
+      expect(engine.there()).toEqual(['a1']);
+      expect(existsSync(files)).toBe(true);
+      await first.ex.stop();
+      const run = await launch();
+      await ended(run.id);
+      expect(second.seen).toHaveLength(1);
+      expect(engine.there()).toEqual([]);
+      await second.ex.stop();
+    });
+
+    it('a folder a killed server held is free at once', async () => {
+      mkdirSync(dataDir, { recursive: true });
+      const hold = new FolderHold(dataDir);
+      expect(await hold.take()).toEqual({ state: 'held' });
+      expect(await new FolderHold(dataDir).take()).toEqual({ state: 'taken' });
+      await hold.release();
+      // What a killed process leaves: the socket's file, and nobody behind it.
+      if (process.platform !== 'win32') {
+        const script = `require('node:net').createServer().listen(${JSON.stringify(join(dataDir, 'server.sock'))}, () => process.kill(process.pid, 'SIGKILL'))`;
+        spawnSync(process.execPath, ['-e', script]);
+        expect(existsSync(join(dataDir, 'server.sock'))).toBe(true);
+      }
+      const next = new FolderHold(dataDir);
+      expect(await next.take()).toEqual({ state: 'held' });
+      await next.release();
+    });
+  });
+
+  it('AFS-479: a full disk fails the run that starts, and not the server or the run going', async () => {
+    let release: () => void = () => undefined;
+    const going = new Promise<void>((done) => {
+      release = done;
+    });
+    const { ex, seen } = executor(async () => {
+      await going;
+      return { rc: 0 };
+    });
+    const first = await launch();
+    await ex.start();
+    await until(async () => seen.length === 1);
+    // The next run's output cannot be written: as on a full disk, an error of its stream.
+    const second = await launch();
+    lines.length = 0;
+    mkdirSync(ex.outputFile(second.id), { recursive: true });
+    await ended(second.id);
+    const run = await queue.get(second.id);
+    expect(run?.state).toBe('failed');
+    expect(run?.error).toMatch(/^Not started: .*nothing ran on any device\. Make room/);
+    expect(seen).toHaveLength(1);
+    expect(lines.join('\n')).toContain('output cannot be written');
+    release();
+    await ended(first.id);
+    expect((await queue.get(first.id))?.state).toBe('succeeded');
+    await ex.stop();
+  });
+
+  it('AFS-479: a run going on writes its output again once there is room, and says what is missing', async () => {
+    mkdirSync(dataDir, { recursive: true });
+    const file = join(dataDir, 'run.log');
+    let full = false;
+    const said: string[] = [];
+    const out = new OutputFile(file, {
+      againMs: 0,
+      onFailed: (e) => said.push(e.message),
+      open: ((path: string, o: object) => {
+        const stream = createWriteStream(path, o);
+        const write = stream._write.bind(stream);
+        // One write at a time, so each meets the full disk.
+        stream._writev = undefined;
+        stream._write = (chunk, encoding, done) =>
+          full
+            ? done(Object.assign(new Error('ENOSPC: no space left'), { code: 'ENOSPC' }))
+            : write(chunk, encoding, done);
+        return stream;
+      }) as typeof createWriteStream,
+    });
+    out.write('one\n');
+    expect(await out.problem()).toBeUndefined();
+    full = true;
+    out.write('two\n');
+    expect(await out.problem()).toBe('the disk of the data folder is full');
+    out.write('three\n');
+    await out.problem();
+    full = false;
+    out.write('four\n');
+    expect(await out.problem()).toBeUndefined();
+    await out.end();
+    const kept = readFileSync(file, 'utf8');
+    expect(kept).toMatch(/^one\n\n-- output is missing here: .*is full\) --\nfour\n$/);
+    expect(said).toHaveLength(1);
+  });
+
+  it('AFS-480: an engine that goes is seen, runs wait for it, and go on when it is back', async () => {
+    let there = true;
+    const { ex, seen } = executor(async () => ({ rc: 0 }), {
+      engine: { watchMs: 20, find: async () => (there ? 'docker' : undefined) },
+    });
+    queue.builtInWaits = () => ex.notTaking;
+    await ex.start();
+    expect(ex.engineName).toBe('docker');
+    there = false;
+    // The last answer is taken for a moment: the look at the engine comes after it.
+    await until(async () => ex.engineName === undefined);
+    const run = await launch();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(seen).toHaveLength(0);
+    expect((await queue.queueView()).find((q) => q.run.id === run.id)?.reason).toBe(
+      'server waits for its container engine, which does not answer',
+    );
+    there = true;
+    await ended(run.id);
+    expect((await queue.get(run.id))?.state).toBe('succeeded');
+    expect(ex.engineName).toBe('docker');
+    expect(ex.notTaking).toBeUndefined();
+    await ex.stop();
+    queue.builtInWaits = undefined;
   });
 
   it('takes nothing without a container engine, and clears what a stopped server left', async () => {

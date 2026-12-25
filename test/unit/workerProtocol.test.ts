@@ -825,7 +825,16 @@ describe('AFS-473: a worker that cannot run, and two with one name', () => {
         return (o.left?.[label] ?? []).filter((id) => !gone.has(id)).join('\n');
       }
       if (args[0] === 'inspect')
-        return JSON.stringify([{ Source: o.mounts?.[String(args.at(-1))] ?? '/elsewhere' }]);
+        return args
+          .slice(3)
+          .map((id) =>
+            JSON.stringify({
+              id,
+              labels: {},
+              mounts: [{ Source: o.mounts?.[id] ?? '/elsewhere' }],
+            }),
+          )
+          .join('\n');
       if (args[0] === 'rm') for (const id of args.slice(3)) gone.add(id);
       return '';
     };
@@ -951,14 +960,18 @@ describe('AFS-473: a worker that cannot run, and two with one name', () => {
         // Left by an older version, which labelled them with the name.
         'worker:dc-twin-1': ['mine-before', 'twin'],
       },
-      mounts: { 'mine-before': join(dataDir, 'runs', 'r1'), twin: `${dataDir}-2/runs/r2` },
+      mounts: {
+        mine: join(dataDir, 'runs', 'r2'),
+        'mine-before': join(dataDir, 'runs', 'r1'),
+        twin: `${dataDir}-2/runs/r2`,
+      },
     });
     const again = worker('', async () => ({}), port, engine, dataDir);
     await again.agent.start();
     await again.agent.stop();
     expect(state.asked.some((a) => a.startsWith('rm '))).toBe(true);
     expect([...gone].sort()).toEqual(['mine', 'mine-before']);
-    expect(lines.join('\n')).toContain("taken to be another worker's on this machine");
+    expect(lines.join('\n')).toContain('work in another data folder');
   });
 
   it('a worker renamed on its page learns its name', async () => {

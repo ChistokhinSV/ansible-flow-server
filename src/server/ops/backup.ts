@@ -8,6 +8,7 @@
 // one read transaction; then the files, which only grow (a repository has at least the commits
 // the rows name). Folders the server makes again are left out: checkouts, the probe, temporary
 // secrets, the database file itself.
+import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -17,9 +18,10 @@ import * as tar from 'tar';
 import type { Config } from '../config';
 import { type Database, openDatabase } from '../db/database';
 import { appliedMigrations, migrate, migrateTo, migrationNames } from '../db/migrations';
+import { getSetting, INSTANCE, setSetting } from '../db/settings';
 import { serverMeta } from '../meta';
 import { KEY_FILE, keyId, loadMasterKey, MasterKeyError, parseKey } from '../secrets/masterKey';
-import { markRestored } from './restored';
+import { markRestored, restoring } from './restored';
 
 /** Folders of the data folder a backup takes. */
 export const FOLDERS = ['repos', 'tls', 'output', 'runs', 'environments'] as const;
@@ -97,6 +99,11 @@ async function exportRows(
     for (const name of order) {
       const columns = shape.find((t) => t.name === name)?.columns.map((c) => c.name) as string[];
       const out = createWriteStream(join(dir, `${name}.jsonl`));
+      // AFS-479: a full disk ends the backup with its reason, not the process: end() says it.
+      let failed: Error | undefined;
+      out.on('error', (e) => {
+        failed = e;
+      });
       let rows = 0;
       for (let offset = 0; ; offset += PAGE) {
         // Every column, so pages do not overlap (not every table has a single key).
@@ -104,11 +111,12 @@ async function exportRows(
         for (const c of columns) query = query.orderBy(sql.ref(c));
         const page = await query.limit(PAGE).offset(offset).execute();
         for (const row of page) out.write(`${JSON.stringify(row)}\n`);
+        if (failed) throw failed;
         rows += page.length;
         if (page.length < PAGE) break;
       }
       await new Promise<void>((resolve, reject) =>
-        out.end((e?: Error | null) => (e ? reject(e) : resolve())),
+        out.end((e?: Error | null) => (failed || e ? reject(failed ?? e) : resolve())),
       );
       tables.push({ name, rows });
     }
@@ -203,6 +211,65 @@ export interface RestoreResult {
   keyFile?: string;
 }
 
+/** Refuses folders of the backup that this server has already, unless they are to be replaced. */
+function foldersFree(config: Config, manifest: Manifest, force = false): void {
+  const there = manifest.folders.find((f) => existsSync(join(config.dataDir, f)));
+  if (there && !force)
+    throw new BackupError(
+      `The data folder has ${there}/ already: restore into a new one, or with --force to replace it`,
+    );
+}
+
+/**
+ * The master key the backup's credentials are sealed with: this server's, or the one that comes
+ * with the backup, and then where it goes (`write`: no key is there yet). Refused when this server
+ * has another one: nothing could be read after the restore. Needs the staging folder to be free.
+ */
+async function keyFor(
+  config: Config,
+  file: string,
+  manifest: Manifest,
+): Promise<{ file?: string; write?: string; text: string }> {
+  if (!manifest.withKey) {
+    if (!manifest.keyId) return { text: '' };
+    let have: string | undefined;
+    try {
+      have = loadMasterKey(config, false).id;
+    } catch (e) {
+      if (!(e instanceof MasterKeyError)) throw e;
+    }
+    if (have !== manifest.keyId)
+      throw new BackupError(
+        `The backup's credentials are sealed with the master key ${manifest.keyId}${have ? `, and this server has ${have}` : ', and this server has none'}: put that key in place (${KEY_FILE} in the data folder, AFS_MASTER_KEY or AFS_MASTER_KEY_FILE) and restore again.`,
+      );
+    return { text: '' };
+  }
+  const inside = `${META}/${KEY_FILE}`;
+  await tar.extract({ file, cwd: config.dataDir, strict: true, preservePaths: false }, [inside]);
+  const text = await readFile(join(config.dataDir, inside), 'utf8').catch(() => {
+    throw new BackupError(`${file} says it holds the master key, and it is not in it`);
+  });
+  const key = parseKey(text, 'The backup');
+  if (manifest.keyId && keyId(key) !== manifest.keyId)
+    throw new BackupError(
+      `The master key in ${file} is not the one its credentials are sealed with (${manifest.keyId})`,
+    );
+  if (config.masterKey) {
+    if (keyId(parseKey(config.masterKey, 'AFS_MASTER_KEY')) !== keyId(key))
+      throw new BackupError(
+        "AFS_MASTER_KEY is another key than the backup's: unset it to use the key the backup has, or set it to that key. Nothing was changed",
+      );
+    return { text };
+  }
+  const place = config.masterKeyFile ?? join(config.dataDir, KEY_FILE);
+  if (!existsSync(place)) return { file: place, write: place, text };
+  if (keyId(parseKey(await readFile(place, 'utf8'), place)) !== keyId(key))
+    throw new BackupError(
+      `${place} is another key than the backup's: move it away and restore again. Nothing was changed`,
+    );
+  return { file: place, text };
+}
+
 /**
  * Restores a backup into this server's data folder and database. The server must be stopped.
  * The database must have no data, or `force` drops its tables first; the data folder's
@@ -222,27 +289,19 @@ export async function restore(
       `The backup was made by a newer server (${manifest.server}): its database has ${unknown[0]}, which this server does not know. Restore it with that version or later.`,
     );
 
-  // The key the credentials are sealed with: from the backup, or the one this server has.
-  let keyFile: string | undefined;
-  if (manifest.keyId && !manifest.withKey) {
-    let have: string | undefined;
-    try {
-      have = loadMasterKey(config, false).id;
-    } catch (e) {
-      if (!(e instanceof MasterKeyError)) throw e;
-    }
-    if (have !== manifest.keyId)
-      throw new BackupError(
-        `The backup's credentials are sealed with the master key ${manifest.keyId}${have ? `, and this server has ${have}` : ', and this server has none'}: put that key in place (${KEY_FILE} in the data folder, AFS_MASTER_KEY or AFS_MASTER_KEY_FILE) and restore again.`,
-      );
-  }
-
+  const staging = join(config.dataDir, META);
   const database = openDatabase(config.database);
   try {
+    // AFS-476: all that can refuse the backup comes before anything of this server is dropped.
+    await rm(staging, { recursive: true, force: true });
+    await mkdir(config.dataDir, { recursive: true });
+    const key = await keyFor(config, file, manifest);
     const db = database.db as unknown as AnyDb;
     const existing = (await db.introspection.getTables()).map((t) => t.name);
+    const order = existing.length ? await tablesInOrder(db, database.kind) : [];
+    // Set when this server has started before (below).
+    let instance: string | undefined;
     if (existing.length) {
-      const order = await tablesInOrder(db, database.kind);
       // A server that only started once has its settings (instance id, setup code) and nothing
       // else: that is an empty database too.
       let rows = 0;
@@ -257,6 +316,14 @@ export async function restore(
         throw new BackupError(
           'The database has data: restore into an empty one, or with --force to drop its tables first',
         );
+      if (existing.includes('setting')) instance = await getSetting(db as never, INSTANCE);
+    }
+    foldersFree(config, manifest, options.force);
+    // Before the drop too: a place it cannot be written to leaves this server as it was.
+    if (key.write) await writeFile(key.write, key.text, { mode: 0o600, flag: 'wx' });
+    const finished = await restoring(config.dataDir, file);
+
+    if (existing.length) {
       // Children before parents, then the migrator's own tables.
       for (const t of [...order].reverse())
         await sql`drop table if exists ${sql.ref(t)}${database.kind === 'postgres' ? sql` cascade` : sql``}`.execute(
@@ -268,19 +335,8 @@ export async function restore(
         await sql`drop table if exists ${sql.ref(t)}`.execute(db);
     }
 
-    // The folders: none there, or replaced with --force.
-    for (const f of manifest.folders) {
-      const there = join(config.dataDir, f);
-      if (existsSync(there)) {
-        if (!options.force)
-          throw new BackupError(
-            `The data folder has ${f}/ already: restore into a new one, or with --force to replace it`,
-          );
-        await rm(there, { recursive: true, force: true });
-      }
-    }
-    await mkdir(config.dataDir, { recursive: true });
-    const staging = join(config.dataDir, META);
+    for (const f of manifest.folders)
+      await rm(join(config.dataDir, f), { recursive: true, force: true });
     await rm(staging, { recursive: true, force: true });
     await tar.extract({ file, cwd: config.dataDir, strict: true, preservePaths: false } as never);
 
@@ -314,30 +370,15 @@ export async function restore(
       // AFS-474: with the rows or not at all: whatever fails after this, a server that starts on
       // them knows they are a backup's and does not go on with their work.
       await markRestored(trx as never, manifest.createdAt);
+      // AFS-477: this server's own id, not the one of the server the backup is of, which may still
+      // run on the same engine: each finds its containers by it.
+      await setSetting(trx as never, INSTANCE, instance ?? randomUUID());
     });
     const migrated = await migrate(db as never);
-
-    if (manifest.withKey) {
-      const text = await readFile(join(staging, KEY_FILE), 'utf8');
-      const key = parseKey(text, 'The backup');
-      if (config.masterKey && keyId(parseKey(config.masterKey, 'AFS_MASTER_KEY')) !== keyId(key))
-        throw new BackupError(
-          "AFS_MASTER_KEY is another key than the backup's: unset it to use the key the backup has, or set it to that key",
-        );
-      if (!config.masterKey) {
-        keyFile = config.masterKeyFile ?? join(config.dataDir, KEY_FILE);
-        if (existsSync(keyFile)) {
-          const have = parseKey(await readFile(keyFile, 'utf8'), keyFile);
-          if (keyId(have) !== keyId(key))
-            throw new BackupError(
-              `${keyFile} is another key than the backup's: move it away and restore again`,
-            );
-        } else await writeFile(keyFile, text, { mode: 0o600 });
-      }
-    }
-    await rm(staging, { recursive: true, force: true });
-    return { manifest, rows, migrated, ...(keyFile ? { keyFile } : {}) };
+    await finished();
+    return { manifest, rows, migrated, ...(key.file ? { keyFile: key.file } : {}) };
   } finally {
+    await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     await database.close().catch(() => undefined);
   }
 }
