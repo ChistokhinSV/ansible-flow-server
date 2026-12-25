@@ -9,14 +9,17 @@ import posix from 'node:path/posix';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import type { RunSummary } from '@ansible-flow/core/run/events';
 import {
+  type Document,
   isAlias,
   isMap,
   isScalar,
   isSeq,
   LineCounter,
   type Node,
+  Pair,
   parseDocument,
-  type YAMLMap,
+  Scalar,
+  YAMLMap,
 } from 'yaml';
 import { hostsOf, type InventoryNames } from '../actions/store';
 
@@ -28,9 +31,48 @@ const AFD_HOSTS = /^\s*\{\{\s*afd_hosts\s*\}\}\s*$/;
 export const OWN_HOST = /^\s*\{\{\s*inventory_hostname\s*\}\}\s*$/;
 const TEMPLATED = /\{\{|\{%/;
 /** Variables that send every task of a host to another address than the inventory's. */
-export const ADDRESS = /^ansible_(\w+_)?host$/;
-/** `set_fact: ansible_host=...`, the one-line form. */
-const SETS_ADDRESS = /(^|\s)(ansible_(\w+_)?host)\s*=/;
+const REDIRECTS = [
+  'inventory_hostname',
+  'ansible_(?:\\w+_)?host',
+  // What ssh is called with names the host too (-o HostName=, ProxyCommand).
+  'ansible_(?:ssh|scp|sftp)_(?:(?:common_|extra_)?args|executable)',
+  'ansible_(?:\\w+_)?proxy_command',
+].join('|');
+export const ADDRESS = new RegExp(`^(?:${REDIRECTS})$`);
+/** One of them given a value inside a text: `ansible_host=...`, `{'ansible_host': ...}`. */
+const SETS_ADDRESS = new RegExp(`(?<![\\w.])(${REDIRECTS})['"]?\\s*(?::|=(?!=))`);
+/** The keywords that name the variable they set. */
+const NAMES_VARIABLE = new Set(['loop_var', 'index_var', 'register']);
+
+/** The address a text sets: in its templates, or anywhere in it (`whole`: a one-line `set_fact`). */
+export function addressIn(text: string, whole = false): string | undefined {
+  const parts = whole ? [text] : [...text.matchAll(/\{[{%](.*?)[%}]\}/gs)].map((m) => m[1] ?? '');
+  for (const part of parts) {
+    const found = SETS_ADDRESS.exec(part)?.[1];
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** The first address variable set anywhere in the keywords or parameters of a step. */
+export function addressSet(value: unknown): string | undefined {
+  if (typeof value === 'string') return addressIn(value);
+  if (Array.isArray(value)) {
+    for (const v of value) {
+      const found = addressSet(v);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!value || typeof value !== 'object') return undefined;
+  for (const [k, v] of Object.entries(value)) {
+    if (ADDRESS.test(k)) return k;
+    if (NAMES_VARIABLE.has(k) && typeof v === 'string' && ADDRESS.test(v)) return v;
+    const found = addressIn(k) ?? addressSet(v);
+    if (found) return found;
+  }
+  return undefined;
+}
 /** Files read for one playbook, at most: a chain that goes on longer is not read. */
 const MAX_FILES = 200;
 
@@ -42,6 +84,8 @@ export interface PlaybookReading {
   controller: string[];
   /** What restricted execution cannot hold, each with where it is. */
   refused: string[];
+  /** AFS-463: every name its code may give a value to (more than it does). */
+  sets?: Set<string>;
 }
 
 /** AFS-463: the code a flow's own steps pull in (roles, task files), as read before the run. */
@@ -54,6 +98,8 @@ export interface CodeReading {
   loops: Set<string>;
   /** What cannot be known before the run, each with where it is. */
   refused: string[];
+  /** Every name the code may give a value to (more than it does). */
+  sets: Set<string>;
 }
 
 /**
@@ -65,7 +111,13 @@ export async function readCode(
   code: { role?: { name: string } & RoleFiles; tasks?: string; why: string },
   listed: () => Promise<readonly string[]>,
 ): Promise<CodeReading> {
-  const out: CodeReading = { controller: [], delegates: [], loops: new Set(), refused: [] };
+  const out: CodeReading = {
+    controller: [],
+    delegates: [],
+    loops: new Set(),
+    refused: [],
+    sets: new Set(),
+  };
   const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed);
   if (code.role) await files.role(code.role.name, '', code.why, code.role);
   if (code.tasks) await files.taskFile(posix.normalize(code.tasks), code.why);
@@ -93,14 +145,22 @@ export function roleFiles(get: (name: string) => unknown): RoleFiles | undefined
   return out;
 }
 
-/** A template that reads only the facts of a host, as roles pick their variables by its system. */
-const ofFacts = (template: string) =>
+/** What Ansible finds out of a host: roles pick their variables by it. */
+const FACT =
+  /^ansible_(facts|os_family|distribution\w*|lsb|system|architecture|machine|kernel\w*|network_os|pkg_mgr|service_mgr|python\w*|version|virtualization_\w+)$/;
+const FILTERS =
+  /^(item|role_path|role_name|lookup|query|q|errors|wantlist|true|false|True|False|lower|upper|default|replace|join|split|first|regex_replace)$/;
+
+/** A template that reads only the facts of a host and the task's `own` names. */
+const ofFacts = (template: string, own: ReadonlySet<string>) =>
   !template.includes('{%') &&
   [...template.matchAll(/\{\{(.*?)\}\}/gs)].every((m) =>
-    [...(m[1] ?? '').replace(/'[^']*'|"[^"]*"/g, '').matchAll(/(?<![\w.])[A-Za-z_]\w*/g)].every(
-      ([w]) =>
-        /^(ansible_\w+|item|role_path|lookup|query|lower|upper|default|replace|join)$/.test(w),
-    ),
+    [
+      ...(m[1] ?? '')
+        .replace(/'[^']*'|"[^"]*"/g, '')
+        // An argument's name (paths=) is no variable.
+        .matchAll(/(?<![\w.])[A-Za-z_]\w*(?!\w*\s*=(?!=))/g),
+    ].every(([w]) => FACT.test(w) || FILTERS.test(w) || own.has(w)),
   );
 
 const short = (v: string) => (v.length > 60 ? `${v.slice(0, 57)}...` : v);
@@ -116,7 +176,12 @@ export async function readPlaybook(
   /** The files of the commit, for an operation held to a device scope. */
   listed?: () => Promise<readonly string[]>,
 ): Promise<PlaybookReading> {
-  const out: PlaybookReading = { plays: [], controller: [], refused: [] };
+  const out: PlaybookReading = {
+    plays: [],
+    controller: [],
+    refused: [],
+    ...(listed ? { sets: new Set<string>() } : {}),
+  };
   await codeReader(read, path, out, undefined, listed).playbook(
     posix.normalize(path),
     `The playbook ${path}`,
@@ -138,11 +203,20 @@ function codeReader(
 ) {
   const seen = new Set<string>();
   let count = 0;
+  /** The document being read, for its anchors. */
+  let doc: Document | undefined;
+  /** Reads `n`'s document with `doc` set to it: a file it pulls in has its own. */
+  const within = async (of: Document, body: () => Promise<void>) => {
+    const outer = doc;
+    doc = of;
+    await body();
+    doc = outer;
+  };
 
   const load = async (
     file: string,
     why: string,
-  ): Promise<{ root: Node; at: (n: Node) => string } | undefined> => {
+  ): Promise<{ root: Node; of: Document; at: (n: Node) => string } | undefined> => {
     if (++count > MAX_FILES) {
       if (count === MAX_FILES + 1)
         out.refused.push(`${path} pulls in more than ${MAX_FILES} files`);
@@ -154,31 +228,71 @@ function codeReader(
       return undefined;
     }
     const lines = new LineCounter();
-    const doc = parseDocument(text, { lineCounter: lines });
-    if (doc.errors.length) {
+    const of = parseDocument(text, { lineCounter: lines });
+    if (of.errors.length) {
       out.refused.push(`${file} is not YAML that can be read`);
       return undefined;
     }
     const at = (n: Node) => `${file}:${n.range ? lines.linePos(n.range[0]).line : 1}`;
-    return doc.contents ? { root: doc.contents, at } : undefined;
+    return of.contents ? { root: of.contents, of, at } : undefined;
   };
 
   const text = (n: unknown): string | undefined =>
     isScalar(n) && (typeof n.value === 'string' || typeof n.value === 'number')
       ? String(n.value)
       : undefined;
+  /** A map with what its YAML merge keys (`<<`) bring: its own keys win. */
+  const merged = (m: YAMLMap): YAMLMap => {
+    if (!m.has('<<')) return m;
+    const all = new YAMLMap();
+    all.range = m.range;
+    const take = (from: YAMLMap) => {
+      for (const p of from.items)
+        if (text(p.key) !== '<<' && !all.has(p.key)) all.items.push(p as Pair);
+    };
+    take(m);
+    const bring = (n: unknown, depth: number): void => {
+      const what = isAlias(n) && doc ? n.resolve(doc) : n;
+      if (depth > 20) return;
+      if (isSeq(what)) for (const i of what.items) bring(i, depth + 1);
+      else if (isMap(what)) {
+        take(what);
+        bring(what.get('<<', true), depth + 1);
+      }
+    };
+    bring(m.get('<<', true), 0);
+    return all;
+  };
+  const words = (line: string) => {
+    const map = new YAMLMap();
+    for (const [, k, v] of line.matchAll(/(\w+)=("[^"]*"|'[^']*'|\S+)/g))
+      map.items.push(
+        new Pair(new Scalar(k), new Scalar((v ?? '').replace(/^(['"])(.*)\1$/, '$2'))),
+      );
+    return map;
+  };
+  const bare = (module: string) => module.trim().replace(/^ansible\.(builtin|legacy)\./, '');
+  /** What a task gives a module or a keyword, however the module is named. */
   const key = (m: YAMLMap, ...names: string[]): Node | undefined => {
-    for (const name of names) {
-      const v = m.get(name, true) as Node | undefined;
-      if (v !== undefined) return v;
-      const fq = m.get(`ansible.builtin.${name}`, true) as Node | undefined;
-      if (fq !== undefined) return fq;
+    for (const p of m.items) {
+      const name = text(p.key);
+      if (name === undefined) continue;
+      if (names.includes(bare(name))) {
+        const v = p.value as Node | null;
+        return isMap(v) ? merged(v) : (v ?? new Scalar(null));
+      }
+      // `action: set_fact a=b`, `action: {module: set_fact, a: b}`: the module as a value.
+      if (name !== 'action' && name !== 'local_action') continue;
+      const v = isMap(p.value) ? merged(p.value) : p.value;
+      const line = isMap(v) ? text(v.get('module', true)) : text(v);
+      const [module = '', rest = ''] = (line ?? '').trim().split(/\s+([\s\S]*)/);
+      if (names.includes(bare(module))) return isMap(v) && !rest ? v : new Scalar(rest);
     }
     return undefined;
   };
   /** A file path an import or include names, or undefined (said) when it cannot be known now. */
   const fileOf = (n: Node | undefined, where: string, what: string): string | undefined => {
-    const value = isMap(n) ? text(n.get('file', true)) : text(n);
+    const value = (isMap(n) ? text(n.get('file', true)) : text(n))?.replace(/^file=/, '');
     if (value === undefined || TEMPLATED.test(value)) {
       out.refused.push(`${where}: ${what} names its file only when it runs`);
       return undefined;
@@ -188,17 +302,32 @@ function codeReader(
 
   /** AFS-463: what in here sends a host's tasks to another device: an address set as a variable. */
   const addresses = (n: unknown, at: (n: Node) => string) => {
+    const sets = (where: Node, name: string) =>
+      out.refused.push(`${at(where)}: it sets ${name}, so it may connect to another device`);
+    const inText = (s: Node) => {
+      const found = addressIn(text(s) ?? '');
+      if (found) sets(s, found);
+    };
     // What an alias stands for is in the same file, and read there.
     if (isSeq(n)) for (const i of n.items) addresses(i, at);
+    else if (isScalar(n)) inText(n as Node);
     else if (isMap(n))
       for (const p of n.items) {
         const name = text(p.key) ?? '';
-        if (ADDRESS.test(name))
-          out.refused.push(
-            `${at(p.key as Node)}: it sets ${name}, so it may connect to another device`,
-          );
+        const value = text(p.value) ?? '';
+        note(name);
+        if (ADDRESS.test(name)) sets(p.key as Node, name);
+        else if (isScalar(p.key)) inText(p.key as Node);
+        if (NAMES_VARIABLE.has(name)) {
+          note(value);
+          if (ADDRESS.test(value)) sets(p.key as Node, value);
+        }
         addresses(p.value, at);
       }
+  };
+  /** A name the code may give a value to: an address of the inventory may be built from it. */
+  const note = (name: string) => {
+    if (name) (code ?? out).sets?.add(name);
   };
   const varFile = async (file: string, why: string) => {
     if (seen.has(file)) return;
@@ -222,33 +351,99 @@ function codeReader(
     if (!files) return;
     addresses(item, at);
     const fact = key(item, 'set_fact');
-    const oneLine = SETS_ADDRESS.exec(text(fact) ?? '')?.[2];
+    const line = text(fact) ?? '';
+    for (const [, name] of line.matchAll(/(\w+)=/g)) note(name ?? '');
+    const oneLine = addressIn(line, true);
     if (oneLine)
       out.refused.push(`${where}: it sets ${oneLine}, so it may connect to another device`);
-    if (isMap(fact) && fact.items.some((p) => TEMPLATED.test(text(p.key) ?? '')))
+    const args = text(item.get('args', true)) ?? '';
+    if (
+      (fact !== undefined && (TEMPLATED.test(args) || /^\s*\{[{%]/.test(line))) ||
+      (isMap(fact) && fact.items.some((p) => TEMPLATED.test(text(p.key) ?? '')))
+    )
       out.refused.push(`${where}: set_fact names its variable only when it runs`);
+    const module = text(item.get('action', true)) ?? text(item.get('local_action', true)) ?? '';
+    if (/^\s*\S*\{[{%]/.test(module) && !ofFacts(module, new Set()))
+      out.refused.push(`${where}: it names its module only when it runs`);
     const vars = key(item, 'include_vars');
-    if (vars !== undefined) {
-      const named = isMap(vars) ? text(vars.get('file', true)) : text(vars);
-      const role = /^(.*?roles\/[^/]+)\//.exec(file)?.[1];
-      const from = String(item);
-      const clean = named && !/^\/|(^|\/)\.\.(\/|$)/.test(named);
-      if (clean && TEMPLATED.test(named) && role && ofFacts(from)) {
-        // Which one is the host's: every one it could be.
-        for (const f of await files())
-          if (f.startsWith(`${role}/vars/`) && /\.(ya?ml|json)$/.test(f)) await varFile(f, where);
-      } else if (clean && !TEMPLATED.test(named)) {
-        const near = posix.dirname(file);
-        const found = (await files()).filter((f) =>
-          [...(role ? [`${role}/vars`, role] : []), `${near}/vars`, near, 'vars', '.'].some(
-            (d) => posix.join(d, named.split(/\s+\w+=/)[0] as string) === f,
-          ),
-        );
-        for (const f of found) await varFile(f, where);
-        if (!found.length)
-          out.refused.push(`${where}: include_vars reads a file that is not known`);
-      } else out.refused.push(`${where}: include_vars names its file only when it runs`);
+    if (vars !== undefined) await included(item, vars, file, where);
+  };
+
+  const isVars = (f: string) => /\.(ya?ml|json)$/.test(f);
+  /** AFS-463: the variable files an include_vars may read, each read here for an address. */
+  const included = async (item: YAMLMap, vars: Node, file: string, where: string) => {
+    if (!files) return;
+    const oneLine = isMap(vars) ? undefined : text(vars);
+    const args = oneLine !== undefined && /^\w+=/.test(oneLine) ? words(oneLine) : vars;
+    const dir = isMap(args) ? text(args.get('dir', true)) : undefined;
+    const named =
+      dir ??
+      (isMap(args)
+        ? (text(args.get('file', true)) ?? text(args.get('_raw_params', true)))
+        : oneLine?.split(/\s+\w+=/)[0]);
+    const role = /^(.*?roles\/[^/]+)\//.exec(file)?.[1];
+    const near = posix.dirname(file);
+    // Where Ansible looks, all of them: which one it finds first does not matter here.
+    const folders = [...(role ? [`${role}/vars`, role] : []), `${near}/vars`, near, 'vars', '.'];
+    const all = await files();
+    const take = async (test: (path: string) => boolean) => {
+      const found = all.filter(test);
+      for (const f of found) await varFile(f, where);
+      return found.length;
+    };
+    const at = (d: string, name: string) => posix.normalize(posix.join(d, name));
+    if (named && !TEMPLATED.test(named) && !named.startsWith('/')) {
+      const found =
+        dir === undefined
+          ? await take((f) => folders.some((d) => at(d, named) === f))
+          : await take(
+              (f) =>
+                isVars(f) &&
+                folders.some((d) => f.startsWith(`${at(d, named).replace(/\/$/, '')}/`)),
+            );
+      if (!found) out.refused.push(`${where}: include_vars reads a file that is not known`);
+      return;
     }
+    // Named by the host's facts: every file of the role it could be. Its texts name no other folder.
+    const own = new Set<string>();
+    const texts: string[] = [];
+    const collect = (n: unknown) => {
+      if (isSeq(n)) for (const i of n.items) collect(i);
+      else if (isMap(n))
+        for (const p of n.items) {
+          own.add(text(p.key) ?? '');
+          collect(p.value);
+        }
+      else if (isScalar(n)) texts.push(text(n) ?? '');
+      else if (n) texts.push('{{ unread }}');
+    };
+    for (const p of item.items) {
+      const name = text(p.key) ?? '';
+      if (!['name', 'when', 'tags', 'register', 'notify'].includes(name)) collect(p.value);
+    }
+    const varsFolder = (s: string) =>
+      s.replace(/^\{\{\s*role_path\s*\}\}\//, '').replace(/^(\.\.?\/)?vars(\/|$)/, '');
+    const quoted = texts.flatMap((s) =>
+      [...s.matchAll(/'([^']*)'|"([^"]*)"/g)].map((m) => m[1] ?? m[2] ?? ''),
+    );
+    const safe = [...texts, ...quoted].every((s) => {
+      const rest = varsFolder(s).replace(/\{\{.*?\}\}/gs, '');
+      return !/^\/|\.\./.test(rest) && !/\//.test(rest);
+    });
+    if (!role || dir !== undefined || !safe || !texts.every((s) => ofFacts(s, own))) {
+      out.refused.push(`${where}: include_vars names its file only when it runs`);
+      return;
+    }
+    await take(
+      (f) =>
+        isVars(f) &&
+        f.startsWith(`${role}/`) &&
+        !/^(handlers|templates|files|meta|molecule|tests|tasks)\/(?!vars\/)/.test(
+          f.slice(role.length + 1),
+        ),
+    );
+    for (const s of texts)
+      if (!TEMPLATED.test(s) && isVars(s)) await take((f) => folders.some((d) => at(d, s) === f));
   };
   /** Where a task, a block or an `apply` is delegated to. */
   const delegation = (item: YAMLMap, where: string) => {
@@ -275,11 +470,16 @@ function codeReader(
     const candidates = [near, posix.join('roles', name)];
     for (const dir of candidates) {
       const main = await firstOf(read, [`${dir}/tasks/${tasks}.yml`, `${dir}/tasks/${tasks}.yaml`]);
-      if (!main) continue;
+      // A role may hold only variables, handlers or dependencies.
+      const bareRole =
+        !main && !own.tasks && !!files && (await files()).some((f) => f.startsWith(`${dir}/`));
+      if (!main && !bareRole) continue;
       await roleVars(dir, 'vars', own.vars ?? 'main', where);
       await roleVars(dir, 'defaults', own.defaults ?? 'main', where);
-      if (seen.has(`${main}`)) return;
-      await taskFile(main, where);
+      const once = main ?? `${dir}/`;
+      if (seen.has(once)) return;
+      if (main) await taskFile(main, where);
+      else seen.add(once);
       const handlers = await firstOf(read, [
         `${dir}/handlers/${own.handlers ?? 'main'}.yml`,
         `${dir}/handlers/${own.handlers ?? 'main'}.yaml`,
@@ -307,14 +507,14 @@ function codeReader(
   };
 
   const tasks = async (list: Node | undefined, file: string, at: (n: Node) => string) => {
-    // AFS-463: what an alias or a merge key brings is not followed: never taken as nothing there.
+    // AFS-463: what an alias brings is not followed: never taken as nothing there.
     if (isAlias(list)) out.refused.push(`${at(list)}: tasks given by a YAML alias`);
     if (!isSeq(list)) return;
-    for (const item of list.items) {
-      if (isAlias(item)) out.refused.push(`${at(item)}: a task given by a YAML alias`);
-      if (!isMap(item)) continue;
-      const where = at(item as Node);
-      if (item.has('<<')) out.refused.push(`${where}: a task with a YAML merge key`);
+    for (const given of list.items) {
+      if (isAlias(given)) out.refused.push(`${at(given)}: a task given by a YAML alias`);
+      if (!isMap(given)) continue;
+      const where = at(given as Node);
+      const item = merged(given);
       for (const nested of ['block', 'rescue', 'always']) {
         const inner = item.get(nested, true) as Node | undefined;
         if (inner) await tasks(inner, file, at);
@@ -324,14 +524,14 @@ function codeReader(
       for (const name of ['include_tasks', 'include_role', 'args']) {
         const n = key(item, name);
         const apply = isMap(n) ? n.get('apply', true) : undefined;
-        if (isMap(apply)) delegation(apply, where);
+        if (isMap(apply)) delegation(merged(apply), where);
         else if (apply !== undefined) out.refused.push(`${where}: apply that cannot be read`);
       }
       if (code) {
         const control = item.get('loop_control', true);
-        const words = Object.fromEntries(item.items.map((p) => [text(p.key) ?? '', true]));
+        const keywords = Object.fromEntries(item.items.map((p) => [text(p.key) ?? '', true]));
         const set = {
-          ...words,
+          ...keywords,
           loop_control: isMap(control)
             ? {
                 loop_var: text(control.get('loop_var', true)),
@@ -343,7 +543,9 @@ function codeReader(
       }
       if (key(item, 'local_action')) out.controller.push(`${where}: a local_action`);
       if (key(item, 'add_host')) out.refused.push(`${where}: add_host adds hosts while it runs`);
-      const meta = text(key(item, 'meta'));
+      const meta = text(key(item, 'meta'))
+        ?.replace(/^free_form=/, '')
+        .trim();
       if (meta === 'refresh_inventory')
         out.refused.push(`${where}: refresh_inventory reads new hosts while it runs`);
       for (const name of ['include_tasks', 'import_tasks', 'include']) {
@@ -353,9 +555,10 @@ function codeReader(
         if (f) await taskFile(posix.join(posix.dirname(file), f), where);
       }
       for (const name of ['include_role', 'import_role']) {
-        const n = key(item, name);
-        if (!isMap(n)) continue;
-        const r = text(n.get('name', true));
+        const given = key(item, name);
+        if (given === undefined) continue;
+        const n = isMap(given) ? given : words(text(given) ?? '');
+        const r = text(n.get('name', true)) ?? text(n.get('role', true));
         const own = roleFiles((k) => n.toJSON()?.[k]);
         if (r === undefined) out.refused.push(`${where}: ${name} names no role`);
         else if (!own) out.refused.push(`${where}: ${name} names its tasks only when it runs`);
@@ -368,7 +571,7 @@ function codeReader(
     if (seen.has(file)) return;
     seen.add(file);
     const f = await load(file, why);
-    if (f) await tasks(f.root, file, f.at);
+    if (f) await within(f.of, () => tasks(f.root, file, f.at));
   };
 
   const playbook = async (file: string, why: string) => {

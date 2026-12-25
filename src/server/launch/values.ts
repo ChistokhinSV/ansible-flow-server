@@ -30,7 +30,11 @@ export function givenValue(
 ): unknown {
   const t = text.trim();
   if (type === 'host_list') return read;
-  const same = known.find((v) => v !== undefined && valueText(v).trim() === t);
+  // A value kept as a text ('no', '5', '[1]': saved over the API) is of the input's own type.
+  const texts = type === 'string' || type === 'any' || type === undefined;
+  const same = known.find(
+    (v) => v !== undefined && (texts || typeof v !== 'string') && valueText(v).trim() === t,
+  );
   if (same !== undefined) return same;
   // An input of any kind: a number typed over a number is one, as is a list or a map.
   if (type !== 'any' && type !== undefined) return read;

@@ -445,6 +445,25 @@ for (const [name, config] of databases) {
       expect(
         (await run({ inputs: { ratio: '1.5', nothing: '[1]' }, values: had })).rest,
       ).toMatchObject(had);
+      // Saved as texts, as a client of the API may: each is of its input's own type.
+      source.commit(
+        {
+          'texts.flow.yaml': fixture('hello.flow.yaml').replace(
+            '    devices:',
+            '    on: {type: boolean, default: true}\n    num: {type: integer, default: 1}\n    vlans: {type: list, default: []}\n    devices:',
+          ),
+        },
+        'Texts',
+      );
+      await sync.sync(project.id);
+      const saved = await configs.create(project.id, {
+        name: 'Texts',
+        flowFile: 'texts.flow.yaml',
+        inputs: { devices: ['fw-edge-01'], on: 'no', num: '5', vlans: '[{"id": 1}]' },
+      });
+      const got = await prepareLaunch(deps(), saved, {});
+      if (!got.ok) throw new Error(JSON.stringify(got.problems));
+      expect(got.launch.inputs).toMatchObject({ on: false, num: 5, vlans: [{ id: 1 }] });
     });
 
     it('lists everything that stands in the way of a launch', async () => {

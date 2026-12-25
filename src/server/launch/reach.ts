@@ -8,7 +8,7 @@ import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import { hostsOf, type InventoryNames } from '../actions/store';
 import type { StepDevices } from './stepDevices';
-import { ADDRESS, loopVars, OWN_HOST, readCode, roleFiles } from './wrapped';
+import { ADDRESS, addressIn, addressSet, loopVars, OWN_HOST, readCode, roleFiles } from './wrapped';
 
 /** Ansible runs these on the controller: they are never devices. */
 const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
@@ -75,20 +75,36 @@ function delegated(
 }
 
 /**
- * What in the inventory's own variables leads elsewhere than its names say: an address built from
- * an input of the run, and a localhost that is another machine.
+ * What in the inventory's own variables leads elsewhere than its names say: an address built, also
+ * through other variables, from an input of the run or from what its code sets, and a localhost
+ * that is another machine.
  */
 function redirected(
   inventory: InventoryNames | undefined,
   inputs: readonly string[],
+  sets: ReadonlySet<string>,
 ): string | undefined {
-  for (const [name, defs] of Object.entries(inventory?.defs ?? {})) {
+  const defs = inventory?.defs ?? {};
+  const given = new Set(inputs);
+  for (const [name, own] of Object.entries(defs)) {
     if (!ADDRESS.test(name)) continue;
-    for (const d of defs) {
-      const input = inputs.find((i) => new RegExp(`(?<![\\w.])${i}(?!\\w)`).test(d.template ?? ''));
-      if (input) return `the inventory builds ${name} from the input ${input}`;
+    const seen = new Set([name]);
+    const reads = [name];
+    for (let v = reads.pop(); v !== undefined; v = reads.pop())
+      for (const d of defs[v] ?? [])
+        for (const m of (d.template ?? '').matchAll(/\{[{%](.*?)[%}]\}/gs))
+          for (const [word] of (m[1] ?? '').matchAll(/(?<!\w)[A-Za-z_]\w*/g)) {
+            if (given.has(word)) return `the inventory builds ${name} from the input ${word}`;
+            if (seen.has(word)) continue;
+            if (sets.has(word))
+              return `the inventory builds ${name} from ${word}, which the run sets`;
+            seen.add(word);
+            reads.push(word);
+          }
+    for (const d of own) {
       const host = d.scope.kind === 'host' ? d.scope.host : undefined;
       if (
+        /host$/.test(name) &&
         host &&
         CONTROLLER.has(host) &&
         !CONTROLLER.has((d.value ?? '').replace(/^['"]|['"]$/g, ''))
@@ -112,6 +128,8 @@ export interface ReachOf {
   read?: (path: string) => Promise<string | undefined>;
   /** Every file of the commit, for the variable files of those roles. */
   files?: () => Promise<readonly string[]>;
+  /** The names the playbooks it wraps may give a value to. */
+  sets?: Iterable<string>;
 }
 
 /** AFS-463: the devices the steps reach besides the run's own, in the order of the flow. */
@@ -142,6 +160,8 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     });
   };
 
+  /** Names the run's own code may give a value to. */
+  const assigned = new Set<string>(opts.sets);
   const targets = effectiveTargets(model);
   for (const [id, { node }] of model.nodes) {
     if (disabledBy(model, id)) continue;
@@ -159,14 +179,24 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     const ref = moduleOf(impl.ref);
     // A fact, a role's parameter: every step after it goes to that address too.
     const given = impl.kind === 'role' || ref === 'set_fact' || /_role$/.test(ref) ? params : {};
-    const sets = typeof given === 'string' ? (given as string).split(/[\s=]+/) : Object.keys(given);
-    const address = [
+    const line = typeof given === 'string' ? (given as string) : '';
+    const sets = line
+      ? [...line.matchAll(/([^\s=]+)=/g)].map((m) => m[1] ?? '')
+      : Object.keys(given);
+    const names = [
       ...Object.keys(vars),
       ...Object.keys(node.inputs ?? {}),
       ...Object.keys(node.outputs ?? {}),
       ...sets,
+      ...shadowed,
       ...(typeof keywords.register === 'string' ? [keywords.register] : []),
-    ].find((n) => ADDRESS.test(n));
+    ];
+    for (const name of names) assigned.add(name);
+    const address =
+      names.find((n) => ADDRESS.test(n)) ??
+      addressSet(keywords) ??
+      addressIn(line, true) ??
+      addressSet(given);
     if (address)
       add(node, 'delegate', address, {
         unknown: `the step sets ${address}, so it may connect to another device`,
@@ -179,7 +209,8 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       JSON.stringify(impl.params ?? '').includes('refresh_inventory')
     )
       add(node, 'target', 'refresh_inventory', { unknown: 'it reads new hosts while it runs' });
-    if (ref === 'set_fact' && sets.some((n) => TEMPLATE.test(n)))
+    const args = typeof keywords.args === 'string' ? keywords.args : '';
+    if (ref === 'set_fact' && (TEMPLATE.test(args) || sets.some((n) => TEMPLATE.test(n))))
       add(node, 'delegate', 'set_fact', { unknown: 'it names its variable only when it runs' });
     if (!opts.read) continue;
     if (impl.kind === 'module' && ref === 'include_vars')
@@ -189,7 +220,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     const apply = params.apply as Record<string, unknown> | undefined;
     if (/^include_(tasks|role)$/.test(ref) && apply) {
       const applied = apply.delegate_to;
-      if (typeof apply !== 'object' || /"ansible_(\w+_)?host"/.test(JSON.stringify(apply)))
+      if (typeof apply !== 'object' || addressSet(apply))
         add(node, 'delegate', 'apply', { unknown: 'it may connect to another device' });
       else if (applied !== undefined && !OWN_HOST.test(String(applied)))
         add(node, 'delegate', String(applied).trim(), { shadowed });
@@ -224,6 +255,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       },
       opts.files ?? (async () => []),
     );
+    for (const name of got.sets) assigned.add(name);
     for (const why of got.refused) add(node, 'delegate', String(file ?? role), { unknown: why });
     // An outer loop's variable is seen by the tasks inside.
     for (const d of got.delegates)
@@ -241,7 +273,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
     });
   if (!uses.size && !opts.read) return [];
   const inventory = await opts.inventory();
-  const redirects = opts.read ? redirected(inventory, Object.keys(inputs)) : undefined;
+  const redirects = opts.read ? redirected(inventory, Object.keys(inputs), assigned) : undefined;
   if (redirects)
     uses.set(redirects, {
       steps: ['every step'],

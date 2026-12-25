@@ -488,8 +488,8 @@ export async function prepareLaunch(
           read.inputs[field.name],
           [
             request.values?.[field.name],
-            flow.doc.flow.inputs?.[field.name]?.default,
             config.inputs[field.name],
+            flow.doc.flow.inputs?.[field.name]?.default,
           ],
         );
   if ('error' in read && !problems.some((p) => p.field === read.field))
@@ -572,6 +572,7 @@ export async function prepareLaunch(
   )?.form_scope;
   const files = () => deps.git.files(project.id, commit);
   let wrapped: { devices: string[]; limitHosts: string[] } | undefined;
+  const sets = new Set<string>();
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
     const readings = await Promise.all(
@@ -579,6 +580,7 @@ export async function prepareLaunch(
         readPlaybook(readText, ref, scoped ? files : undefined),
       ),
     );
+    for (const r of readings) for (const name of r.sets ?? []) sets.add(name);
     const names = await namesOf();
     const inventoryName = kept?.name ?? inventory;
     const held = wrappedDevices({
@@ -626,7 +628,7 @@ export async function prepareLaunch(
       ].filter(([n, v]) => !secret.has(n) && v !== undefined),
     ),
     inventory: namesOf,
-    ...(scoped ? { read: readText, files } : {}),
+    ...(scoped ? { read: readText, files, sets } : {}),
   });
   const limitNames = stepDevices.length && limit ? await namesOf() : undefined;
   const limited = limit && limitNames ? hostsOf(limit, limitNames) : undefined;

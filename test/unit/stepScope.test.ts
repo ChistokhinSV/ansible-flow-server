@@ -198,6 +198,71 @@ describe('the devices the steps reach on their own', () => {
       '',
     );
 
+    // However it is written: another name of the module, a loop's variable, what ssh is called with.
+    const evil = { 'roles/backup/evil/v.yml': "ansible_host: '{{ where }}'\n" };
+    for (const [tasks, more] of [
+      ["- ping:\n  loop: ['{{ where }}']\n  loop_control: {loop_var: ansible_host}\n"],
+      ["- set_fact: {ansible_ssh_common_args: '-o HostName={{ where }}'}\n"],
+      ["- ping:\n  vars: {ansible_ssh_extra_args: '-o HostName={{ where }}'}\n"],
+      ['- action: set_fact ansible_host={{ where }}\n'],
+      ["- action: {module: set_fact, ansible_host: '{{ where }}'}\n"],
+      ['- ansible.legacy.set_fact: ansible_host={{ where }}\n'],
+      ['- set_fact:\n  args: "{{ {\'ansible_host\': where} }}"\n'],
+      ["- set_fact:\n  args: '{{ pick }}'\n"],
+      ["- set_fact: '{{ pick }}'\n"],
+      ['- action: include_vars file=../evil/v.yml\n', evil],
+      ["- include_vars: '{{ item }}'\n  loop: [../evil/v.yml]\n", evil],
+      ["- include_vars: '{{ item }}'\n  loop: [evil/v.yml]\n", evil],
+      ["- include_vars: '{{ ansible_pick }}'\n", evil],
+      ['- include_vars: {dir: ../evil}\n', evil],
+      ["- <<: &a {vars: {ansible_host: '{{ where }}'}}\n  ping:\n"],
+    ] as [string, Record<string, string>?][])
+      expect(await role(tasks, more), tasks).toMatch(/another device|only when it runs/);
+    const two = { 'roles/backup/tasks/two.yml': '- ping:\n  delegate_to: sw-core-01\n' };
+    for (const tasks of [
+      '- ansible.legacy.include_tasks: two.yml\n',
+      '- action: include_tasks two.yml\n',
+      '- include_tasks: file=two.yml\n',
+      '- <<: {delegate_to: sw-core-01}\n  ping:\n',
+      '- ping:\n  delegate_to: fw-01\n- x: &far {delegate_to: sw-core-01}\n  ping:\n- <<: *far\n  ping:\n',
+    ])
+      expect(await role(tasks, two), tasks).toMatch(/sw-core-01/);
+    expect(
+      await role('- action: include_role name=other\n', {
+        'roles/other/tasks/main.yml': '- ping:\n  delegate_to: sw-core-01\n',
+      }),
+    ).toBe('sw-core-01');
+    expect(
+      await why(
+        step(
+          `    kind: module\n${PING}    keywords:\n      loop: ['{{ where }}']\n      loop_control: {loop_var: ansible_host}\n`,
+        ),
+      ),
+    ).toMatch(ANOTHER);
+
+    // What roles do every day stays possible.
+    const own = {
+      'roles/backup/vars/Debian.yml': 'package: x\n',
+      'roles/backup/vars/more/a.yml': 'b: 1\n',
+      'roles/backup/vars/default.yml': 'package: y\n',
+      'roles/only/defaults/main.yml': 'c: 1\n',
+      'inventory.yml': 'all: {hosts: {fw-01: {ansible_host: 192.0.2.1}}}\n',
+    };
+    for (const tasks of [
+      "- include_vars: \"{{ lookup('first_found', params) }}\"\n  vars:\n    params:\n      files: ['{{ ansible_distribution }}.yml', default.yml]\n      paths: [vars]\n",
+      "- include_vars: \"{{ lookup('ansible.builtin.first_found', files, paths=['vars']) }}\"\n  vars: {files: [\"{{ ansible_facts['os_family'] }}.yml\", default.yml]}\n",
+      "- include_vars: '{{ item }}'\n  with_first_found:\n    - '{{ ansible_facts.os_family }}.yml'\n    - default.yml\n",
+      '- include_vars: "{{ role_path }}/vars/{{ ansible_facts[\'os_family\'] }}.yml"\n',
+      '- include_vars: {dir: ../vars/more}\n',
+      '- include_vars: {dir: more}\n',
+      '- ping:\n  <<: &c {become: false}\n',
+      '- include_role: {name: only}\n',
+      "- debug: {msg: '{{ ansible_host }} ansible_host: x'}\n",
+      "- set_fact: {my_host: '{{ ansible_host }}'}\n",
+      "- action: '{{ ansible_pkg_mgr }} name=x'\n",
+    ])
+      expect(await role(tasks, own), tasks).toBe('');
+
     // The inventory's own words: an address from an input, a localhost that is another machine.
     const ssh = (scope: object, more: object) =>
       ({ ...INVENTORY, defs: { ansible_host: [{ scope, ...more }] } }) as InventoryNames;
@@ -205,6 +270,18 @@ describe('the devices the steps reach on their own', () => {
     const local = { kind: 'host', host: 'localhost' };
     expect(await why(HELLO, {}, ssh(edge, { template: '{{ where }}' }))).toMatch(/input where/);
     expect(await why(HELLO, {}, ssh(edge, { template: '{{ mgmt }}' }))).toBe('');
+    const chain = ssh(edge, { template: '{{ mgmt }}' });
+    const through = (more: object) => ({
+      ...chain,
+      defs: { ...chain.defs, mgmt: [{ scope: edge, ...more }] },
+    });
+    expect(await why(HELLO, {}, through({ template: '{{ where | trim }}' }))).toMatch(
+      /input where/,
+    );
+    expect(await why(HELLO, {}, through({ value: '192.0.2.9' }))).toBe('');
+    expect(
+      await why(step(`${fact}      mgmt: '{{ where }}'\n`), {}, through({ value: '192.0.2.9' })),
+    ).toMatch(/which the run sets/);
     expect(await why(HELLO, {}, ssh(local, { value: '192.0.2.9' }))).toMatch(/another address/);
     expect(await why(HELLO, {}, ssh(local, { value: '127.0.0.1' }))).toBe('');
   });
