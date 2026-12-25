@@ -173,7 +173,10 @@ function executor(
     defaultImage?: ExecutorOptions['defaultImage'];
     recordInputs?: boolean;
     missingTargets?: ExecutorOptions['missingTargets'];
-    engine?: Pick<ExecutorOptions, 'follow' | 'ask' | 'sweepMs' | 'leaveMs'>;
+    engine?: Pick<
+      ExecutorOptions,
+      'follow' | 'ask' | 'find' | 'containerId' | 'againMs' | 'leaveMs'
+    >;
   } = {},
 ) {
   const seen: Seen[] = [];
@@ -1119,11 +1122,151 @@ describe('a run', () => {
       });
     });
 
+    it('that was away as the server started is asked again, and the queue says so (N2)', async () => {
+      let there = false;
+      const { ex, seen } = executor(async () => ({ rc: 0 }), {
+        engine: { againMs: 20, find: async () => (there ? 'docker' : undefined) },
+      });
+      queue.builtInWaits = () => ex.notTaking;
+      const run = await launch();
+      const why = async () =>
+        (await queue.queueView()).find((q) => q.run.id === run.id)?.reason ?? '';
+      expect(await ex.start()).toBeUndefined();
+      expect(await why()).toBe('server waits for its container engine, which does not answer');
+      expect(ex.engineName).toBe('test');
+      await new Promise((r) => setTimeout(r, 100));
+      expect(seen).toHaveLength(0);
+      there = true;
+      await ended(run.id);
+      expect((await queue.get(run.id))?.state).toBe('succeeded');
+      expect(ex.notTaking).toBeUndefined();
+      await ex.stop();
+      queue.builtInWaits = undefined;
+    });
+
+    it('that does not say where the data folder is, is asked again before any run (N3)', async () => {
+      let there = false;
+      const { ex, seen } = executor(async () => ({ rc: 0 }), {
+        engine: {
+          againMs: 20,
+          containerId: async () => 'c'.repeat(64),
+          ask: async (args) => {
+            if (!there) throw new Error('Cannot connect to the Docker daemon');
+            return args[0] === 'inspect'
+              ? JSON.stringify([{ Source: '/srv/volumes/afs', Destination: dataDir }])
+              : '';
+          },
+        },
+      });
+      const run = await launch();
+      lines.length = 0;
+      await ex.start();
+      await new Promise((r) => setTimeout(r, 150));
+      expect(seen).toHaveLength(0);
+      expect(ex.notTaking).toContain('does not answer everything');
+      // Said once, with what is missing.
+      expect(lines.filter((l) => l.includes("where the server's data folder is"))).toHaveLength(1);
+      there = true;
+      await ended(run.id);
+      expect((await queue.get(run.id))?.state).toBe('succeeded');
+      expect(lines.join('\n')).toContain('/srv/volumes/afs');
+      await ex.stop();
+    });
+
+    it('says that nothing ran when the container was never started (N6)', async () => {
+      const failsToStart: Fake = async (request, hooks) => ({
+        ...(await contained(request, hooks)),
+        error: 'The run produced no events',
+      });
+      const noWire = 'Cannot connect to the Docker daemon at unix:///s/docker.sock.\n';
+      const broken = 'error during connect: unexpected EOF\n';
+      for (const [status, code, words, said] of [
+        // As Docker's client ends when there is no socket to connect to.
+        ['none', 1, noWire, /^Not started: .* nothing ran on any device$/],
+        ['created', 125, broken, /^Not started: .* nothing ran on any device$/],
+        // It may have started and been removed since: not said to be nothing.
+        ['none', 125, broken, /^The run produced no events/],
+        // It ran and left no events.
+        ['exited', 125, broken, /^The run produced no events/],
+      ] as const) {
+        const engine = new FakeEngine();
+        const { ex } = executor(failsToStart, {
+          engine: {
+            follow: (spec, env, log, o) =>
+              followContainer(spec, env, log, { ...o, cli: engine, waits: [5] }),
+          },
+        });
+        const run = await launch();
+        await ex.start();
+        await until(async () => engine.ran.length > 0);
+        engine.away = true;
+        engine.status = status;
+        engine.exitCode = 137;
+        engine.cut(code, words);
+        await until(async () => !!(await away(run.id)));
+        engine.away = false;
+        await ended(run.id);
+        expect((await queue.get(run.id))?.error).toMatch(said);
+        await ex.stop();
+      }
+    });
+
+    it('keeps how far each device got when the server stops meanwhile (N7)', async () => {
+      const engine = new FakeEngine();
+      engine.status = 'running';
+      const summary = (hosts: string[]) =>
+        ({
+          hosts,
+          nodes: {},
+          outcome: {},
+          failures: [],
+          unreachable: [],
+          stoppedEarly: false,
+        }) as const;
+      let report: (hosts: string[]) => void = () => undefined;
+      const { ex } = executor(
+        async (request, hooks) => {
+          report = (hosts) =>
+            hooks.report({
+              id: request.id,
+              mode: request.mode,
+              startedAt: request.startedAt,
+              state: 'running',
+              summary: summary(hosts),
+            } as never);
+          return contained(request, hooks);
+        },
+        {
+          engine: {
+            leaveMs: 50,
+            follow: (spec, env, log, o) =>
+              followContainer(spec, env, log, { ...o, cli: engine, waits: [5] }),
+          },
+        },
+      );
+      const run = await launch();
+      await ex.start();
+      await until(async () => engine.ran.length > 0);
+      const hostsKept = async () =>
+        ((await queue.view(run.id)) as RunView | undefined)?.summary?.hosts;
+      // Kept on the way (a killed server says nothing more), and the newest as it leaves.
+      report(['fw-01']);
+      await until(async () => !!(await hostsKept()));
+      report(['fw-01', 'fw-02']);
+      engine.away = true;
+      engine.cut();
+      await until(async () => !!(await away(run.id)));
+      await ex.stop();
+      await queue.expire(new Date(Date.now() + 5 * 60_000));
+      expect((await queue.get(run.id))?.state).toBe('lost');
+      expect(await hostsKept()).toEqual(['fw-01', 'fw-02']);
+    });
+
     it('takes no run until the containers a stopped server left are gone', async () => {
       let state = 'away' as 'away' | 'left' | 'gone';
       const { ex, seen } = executor(async () => ({ rc: 0 }), {
         engine: {
-          sweepMs: 20,
+          againMs: 20,
           ask: async (args) => {
             if (state === 'away') throw new Error('Cannot connect to the Docker daemon');
             if (args[0] === 'rm' && state === 'left') state = 'gone';

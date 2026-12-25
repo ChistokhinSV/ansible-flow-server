@@ -546,7 +546,7 @@ describe('afs worker', () => {
       w.token,
       async () => ({ rc: 0 }),
       port,
-      { ask, sweepMs: 20 },
+      { ask, againMs: 20 },
       first.dataDir,
     );
     const started = again.agent.start();

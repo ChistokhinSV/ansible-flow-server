@@ -58,6 +58,9 @@ export interface JobSecrets {
   close(): Promise<void>;
 }
 
+/** How often the view of a going run is kept in its record. */
+export const VIEW_KEPT_MS = 3_000;
+
 export interface JobLink {
   /** In process (the built-in worker): this server's probes read the inventory beside the run. */
   readonly local: boolean;
@@ -155,6 +158,10 @@ export interface LocalLinkDeps {
 export class LocalLink implements JobLink {
   readonly local = true;
   private readonly out: WriteStream;
+  /** The newest view not kept yet, when one was kept, and the keeping of it. */
+  private last: RunView | undefined;
+  private keptAt = 0;
+  private keeping: Promise<void> = Promise.resolve();
   private project: Awaited<ReturnType<typeof getProject>> | undefined;
 
   constructor(
@@ -182,6 +189,30 @@ export class LocalLink implements JobLink {
 
   view(view: RunView): void {
     this.deps.hub?.publish(this.id, { kind: 'view', view });
+    this.last = view;
+    // AFS-464: kept as a remote worker's is: a server that goes away leaves how far each device got.
+    if (Date.now() - this.keptAt >= VIEW_KEPT_MS) this.keepLast();
+  }
+
+  private keepLast(): void {
+    const view = this.last;
+    if (!view) return;
+    this.last = undefined;
+    this.keptAt = Date.now();
+    this.keeping = this.keeping
+      .then(() => this.deps.queue.saveView(this.id, view))
+      .catch(() => undefined);
+  }
+
+  /** The record's own last view comes after every view kept on the way. */
+  private async lastKept(): Promise<void> {
+    this.last = undefined;
+    await this.keeping;
+  }
+
+  async leave(): Promise<void> {
+    this.keepLast();
+    await this.keeping;
   }
 
   state(): void {
@@ -366,6 +397,7 @@ export class LocalLink implements JobLink {
       state: 'running',
       approvals: approvalsOf(await gatesOf(db, this.id)),
     };
+    await this.lastKept();
     await queue.saveView(this.id, waiting);
     // AFS-177: what the driver said last goes on in the segment after the decision.
     if (control) await queue.keepControl(this.id, control);
@@ -385,6 +417,7 @@ export class LocalLink implements JobLink {
 
   async finish(outcome: Outcome, error: string | undefined, ended: Date, view?: RunView) {
     const r = this.job.run;
+    await this.lastKept();
     const done = await this.deps.queue.finish(this.id, this.job.token, outcome, error, ended, view);
     this.deps.hub?.ended(this.id);
     if (r.kind === 'scenarios') return done;

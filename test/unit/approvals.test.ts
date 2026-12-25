@@ -335,7 +335,13 @@ describe('a run of a flow with an approval', () => {
         .filter((f) => f.endsWith('limit_guard.json'));
       facts = JSON.parse(readFileSync(join(root, 'data-guard', dir as string), 'utf8'));
       log(why);
-      return { exit: Promise.resolve(5), terminate() {}, leave() {}, left: false };
+      return {
+        exit: Promise.resolve(5),
+        terminate() {},
+        leave() {},
+        left: false,
+        notStarted: false,
+      };
     });
     const run = await launch(config, 'dana', { limit: 'fw-01' });
     await ex.start();

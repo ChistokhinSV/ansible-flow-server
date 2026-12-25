@@ -133,8 +133,8 @@ const hostsFailed = (view: RunView) =>
 const POLL_MS = 2_000;
 /** AFS-426: a dynamic inventory's read stops after this long. */
 const INVENTORY_READ_MS = 5 * 60_000;
-/** AFS-464: how often it is tried again to remove what a stopped server left. */
-const SWEEP_MS = 5_000;
+/** AFS-464: how often an engine that did not answer at the start is asked again. */
+const AGAIN_MS = 5_000;
 /** AFS-464: how long a stopping server waits for an engine that does not answer. */
 const LEAVE_MS = 10_000;
 /** A run's output is kept up to this size. */
@@ -213,7 +213,9 @@ export interface ExecutorOptions {
   /** AFS-464, tests: what runs and follows a run's container, and what asks the engine. */
   follow?: typeof followContainer;
   ask?: (args: string[]) => Promise<string>;
-  sweepMs?: number;
+  find?: () => Promise<Engine | undefined>;
+  containerId?: () => Promise<string | undefined>;
+  againMs?: number;
   leaveMs?: number;
   /** Tests: how often the lease is kept alive. */
   heartbeatMs?: number;
@@ -368,10 +370,13 @@ export class Executor implements Stepper {
   private filling = false;
   /** AFS-464: the containers of the runs going here, to leave them to an engine that is away. */
   private readonly followed = new Set<Following>();
-  private sweeping: NodeJS.Timeout | undefined;
-  private isSwept = false;
+  /** The engine once it answered; `engine` only when all it must say before a run is known. */
+  private found: Engine | undefined;
+  private again: NodeJS.Timeout | undefined;
+  private saidWhy: string | undefined;
+  private isReady = false;
   private settled: () => void = () => undefined;
-  /** AFS-464: nothing a stopped server left runs any more (or this one stops). */
+  /** AFS-464: runs are taken: nothing a stopped server left runs any more (or this one stops). */
   readonly ready = new Promise<void>((resolve) => {
     this.settled = resolve;
   });
@@ -637,96 +642,117 @@ export class Executor implements Stepper {
   }
 
   /**
-   * Finds the engine, puts the designer's files where containers can mount them, removes what a
-   * stopped server left (containers, folders), and starts taking runs. Resolves with the engine,
-   * or undefined when there is none: then nothing is taken and runs wait in the queue.
+   * Finds the engine and the data folder as its machine has it, removes what a stopped server left
+   * (containers, folders), puts the designer's files where containers can mount them, and starts
+   * taking runs. AFS-464: an engine that does not answer all of it is asked again until it does,
+   * and no run is taken before: one started on a guess would not find its files, or would run
+   * beside a container that still changes the same devices. Resolves after the first try with the
+   * engine found by then; `ready` says when runs are taken.
    */
   async start(): Promise<Engine | undefined> {
-    this.engine = this.options.runner ? 'docker' : await findEngine(this.options.engine);
-    if (!this.engine) {
-      this.deps.log.warn(
-        { engine: this.options.engine },
-        'No container engine answers: runs wait in the queue',
-      );
-      return undefined;
+    await mkdir(this.outputDir, { recursive: true });
+    await this.connect();
+    return this.found;
+  }
+
+  /** Why no run is taken now, for people whose run waits; undefined when runs are taken. */
+  get notTaking(): string | undefined {
+    if (this.isReady) return undefined;
+    if (this.options.engine === 'off') return 'runs nothing (AFS_CONTAINER_ENGINE=off)';
+    return this.found
+      ? 'waits for its container engine, which does not answer everything it is asked'
+      : 'waits for its container engine, which does not answer';
+  }
+
+  private async connect(): Promise<void> {
+    let why: string;
+    try {
+      this.found ??= await (
+        this.options.find ??
+        (async () => (this.options.runner ? 'docker' : await findEngine(this.options.engine)))
+      )();
+      if (this.found) {
+        await this.prepare(this.found);
+        return;
+      }
+      why = 'No container engine answers: runs wait in the queue';
+    } catch (e) {
+      why = `The container engine did not answer all it was asked, so no run is taken: ${e instanceof Error ? e.message : String(e)}`;
     }
+    // Said once, not at every try.
+    if (why !== this.saidWhy) this.deps.log.warn({ engine: this.options.engine }, why);
+    this.saidWhy = why;
+    // A remote worker without an engine ends, and is started again (worker/agent.ts).
+    if (this.stopping || this.options.engine === 'off' || (!this.found && !this.deps.queue)) return;
+    this.again = setTimeout(() => void this.connect(), this.options.againMs ?? AGAIN_MS);
+  }
+
+  /** What must hold before a run is taken; rejects when the engine did not say it. */
+  private async prepare(engine: Engine): Promise<void> {
+    const ask = this.options.ask ?? ((args: string[]) => run(engine, args));
+    const real = !!this.options.ask || !this.options.runner;
     // Containers mount files from the data folder only. AFS-35: when the server itself runs in a
     // container, the engine knows that folder by another path: found once, used for every mount.
-    if (!this.options.runner) {
-      const engine = this.engine;
+    if (real) {
       const found = await hostPaths({
         dataDir: this.options.dataDir,
         ...(this.options.engineDataDir ? { engineDataDir: this.options.engineDataDir } : {}),
-        inspect: (id) => run(engine, ['inspect', '--format', '{{json .Mounts}}', id]),
+        ...(this.options.containerId ? { containerId: this.options.containerId } : {}),
+        inspect: (id) => ask(['inspect', '--format', '{{json .Mounts}}', id]),
       });
       this.toHost = found.toHost;
-      if (found.how !== 'none')
+      const paths = { data: this.options.dataDir, engine: found.toHost(this.options.dataDir) };
+      if (found.why)
+        this.deps.log.warn(
+          { ...paths, why: found.why },
+          'The engine is taken to have the data folder at the same path: if runs do not find their files, set AFS_ENGINE_DATA_DIR',
+        );
+      else if (found.how !== 'none')
         this.deps.log.info(
-          {
-            how: found.how,
-            data: this.options.dataDir,
-            engine: found.toHost(this.options.dataDir),
-          },
+          { how: found.how, ...paths },
           "The data folder as the engine's machine has it",
         );
+      await this.sweep(ask);
     }
-    await rm(this.probeDir, { recursive: true, force: true });
-    await cp(assetsProbe(), this.probeDir, { recursive: true });
-    await mkdir(this.outputDir, { recursive: true });
-    if (this.options.ask || !this.options.runner) {
-      await this.sweep(this.engine);
-    } else {
-      this.isSwept = true;
-      this.settled();
-    }
+    // After the containers: one that still ran would have lost its files half-way.
     const folders = (await this.workdirs?.sweep()) ?? 0;
     if (folders) this.deps.log.info({ folders }, 'Removed run folders a stopped server left');
+    await rm(this.probeDir, { recursive: true, force: true });
+    await cp(assetsProbe(), this.probeDir, { recursive: true });
+    if (this.stopping) return;
+    // Known to the rest (inventory reads, catalogs) only now: they mount by the same paths.
+    this.engine = engine;
+    this.isReady = true;
+    this.settled();
     // AFS-331: a remote worker claims over HTTPS (worker/agent.ts) and hands each job to runJob.
     if (this.deps.queue) {
       this.timer = setInterval(() => void this.fill(), this.options.pollMs ?? POLL_MS);
       this.timer.unref();
       void this.fill();
     }
-    this.deps.log.info(
-      { engine: this.engine, image: await this.defaultImage(), slots: this.options.slots },
-      'Taking runs',
-    );
-    return this.engine;
+    // Nothing may fail from here on: a second try would sweep the runs taken since.
+    const image = await this.defaultImage().catch(() => this.options.image);
+    this.deps.log.info({ engine, image, slots: this.options.slots }, 'Taking runs');
   }
 
   /**
-   * Removes the containers a stopped server left. AFS-464: until the engine shows that none is left
-   * no run is taken: one of them may still be changing the devices the next run is for. Asked
-   * again until then; `ready` says when.
+   * Removes the containers a stopped server left. AFS-464: done only when the engine shows that
+   * none is left: one of them may still be changing the devices the next run is for.
    */
-  private async sweep(engine: Engine): Promise<void> {
-    const ask = this.options.ask ?? ((args: string[]) => run(engine, args));
+  private async sweep(ask: (args: string[]) => Promise<string>): Promise<void> {
     const list = async () =>
       (await ask(['ps', '-aq', '--filter', `label=${this.label}`])).split(/\s+/).filter(Boolean);
-    try {
-      const ids = await list();
-      if (ids.length) {
-        await ask(['rm', '-f', '-v', ...ids]);
-        if ((await list()).length) throw new Error('some are still there');
-        this.deps.log.warn({ containers: ids.length }, 'Removed containers a stopped server left');
-      }
-      this.isSwept = true;
-      this.settled();
-      void this.fill();
-    } catch (e) {
-      this.deps.log.error(
-        { why: e instanceof Error ? e.message : String(e) },
-        'The containers a stopped server may have left could not be removed: no run is taken until they are',
-      );
-      if (this.stopping) return;
-      this.sweeping = setTimeout(() => void this.sweep(engine), this.options.sweepMs ?? SWEEP_MS);
-    }
+    const ids = await list();
+    if (!ids.length) return;
+    await ask(['rm', '-f', '-v', ...ids]);
+    if ((await list()).length) throw new Error('containers a stopped server left are still there');
+    this.deps.log.warn({ containers: ids.length }, 'Removed containers a stopped server left');
   }
 
   /** Takes queued runs while there is room. */
   async fill(): Promise<void> {
     const queue = this.deps.queue;
-    if (this.filling || this.stopping || !this.engine || !this.isSwept || !queue) return;
+    if (this.filling || this.stopping || !this.engine || !this.isReady || !queue) return;
     this.filling = true;
     try {
       // AFS-163: kept fresh for the module catalogs, which cannot wait to ask.
@@ -893,7 +919,7 @@ export class Executor implements Stepper {
   async stop(): Promise<void> {
     this.stopping = true;
     clearInterval(this.timer);
-    clearTimeout(this.sweeping);
+    clearTimeout(this.again);
     this.settled();
     for (const going of this.active.values()) going.abort('shutdown');
     // AFS-464: an engine that does not answer is not waited for without end.
@@ -1076,6 +1102,10 @@ export class Executor implements Stepper {
     let cutOff = false;
     /** AFS-464: this program stopped before the engine said that the container ended. */
     let left = false;
+    /** AFS-464: the container of this turn never started, because the engine did not answer. */
+    let notStarted = false;
+    /** An earlier part of the run did something (it goes on after an approval). */
+    let laterPart = false;
     const runningAtEnd = () =>
       endedIn ?? this.deps.hub?.live(r.id)?.summary?.running ?? lastRunning;
     /** AFS-177: a step-by-step run: what it was asked for, and what its driver said last. */
@@ -1598,6 +1628,7 @@ export class Executor implements Stepper {
               const exit = started.exit.finally(() => {
                 this.followed.delete(started);
                 left ||= started.left;
+                notStarted ||= started.notStarted;
               });
               // It may hold variables of the hosts: not kept in the run's folder after the run.
               return {
@@ -1649,6 +1680,13 @@ export class Executor implements Stepper {
               : `Stopped${by ? ` by ${by}` : ''} ${where} ${title}`);
           return await finish('cancelled', words, view, words);
         }
+        // AFS-464: certain: the engine shows that the container was never started.
+        if (view.error === NO_EVENTS && notStarted)
+          return await finish(
+            'failed',
+            `${decided ? `${decided}. ` : ''}Not started: the container engine did not answer as Ansible was about to start, so ${laterPart ? 'nothing ran after the approval' : 'nothing ran on any device'}`,
+            view,
+          );
         // AFS-133: hosts that failed after a rejection (or a timeout) failed because of it: the
         // run says who decided and what they said, not Ansible's exit code.
         if (decided && !(view.state === 'done' && view.rc === 0 && !view.error))
@@ -1799,6 +1837,7 @@ export class Executor implements Stepper {
           : gate.status === 'timed out'
             ? 'timeout'
             : 'rejected';
+      laterPart = !!gate;
       let segment = gate
         ? nextSegment(segments, gate.segment, decision as GateDecision)
         : segments.find((g) => g.name === 'start');
@@ -1864,6 +1903,7 @@ export class Executor implements Stepper {
         if (whole.step?.stopped) return await ended(whole);
         if (current.gate && outcome.empty) {
           line('No host reached the approval: it is skipped');
+          laterPart = true;
           segment = nextSegment(segments, current.name, 'empty');
           segInputs = segmentInputs(inputs, outcome.carried);
           continue;

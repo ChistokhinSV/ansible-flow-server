@@ -851,6 +851,7 @@ export async function startServer(
         },
       },
     );
+    runs.builtInWaits = () => executor?.notTaking;
     await executor.start();
     // AFS-34: schedules fire from here: due ones are looked for every half minute.
     schedules.start();

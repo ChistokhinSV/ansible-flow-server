@@ -40,7 +40,7 @@ import { endedShort, type ViewOfEnd } from '../runs/cut';
 import { hide } from '../runs/executor';
 import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from '../runs/hostSets';
 import type { RunHub } from '../runs/hub';
-import type { GateSpec, LastGate } from '../runs/jobLink';
+import { type GateSpec, type LastGate, VIEW_KEPT_MS } from '../runs/jobLink';
 import type { Outcome, Run, RunQueue, StepRecord } from '../runs/queue';
 import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
@@ -56,8 +56,6 @@ export const MAX_WAIT_SEC = 25;
 const DIR_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 /** What an event batch may carry. */
 export const MAX_ITEMS = 500;
-/** AFS-332: a remote run's view is kept at most this often (its lost report is read from it). */
-const VIEW_KEPT_MS = 3_000;
 
 /** A job as a remote worker gets it from `claim`: the run, its lease, and what it needs. */
 export interface WorkerJob {

@@ -199,6 +199,7 @@ same, with why each waits, such as:
 
 - `dc-east-1 is offline; moves to server in 3 minutes if it stays offline`
 - `waiting for a slot: dc-east-1 runs 2 of 2`
+- `server waits for its container engine, which does not answer`
 - `the project network runs 1 of 1 at once (AFS_MAX_RUNS_PER_PROJECT)`
 - `network-ee is built on the server only: push it to a registry`
 
@@ -481,9 +482,19 @@ is not known. The API gives `engineAway.since`, and the MCP tool `run_status` sa
 its container is gone.
 
 A server that stops meanwhile records no end: the run reads **lost** at the next start, as what it
-did is not known. After any start, the server (and each worker) first removes the containers its last
-start left, and takes no run until the engine confirms that none is left; its log says so. A run
-whose container was removed this way was cut off: check its hosts.
+did is not known. Its devices are listed as far as they got, as for a run lost with its worker.
+After any start, the server (and each worker) first removes the containers its last start left, and
+takes no run until the engine confirms that none is left; its log says so. A run whose container was
+removed this way was cut off: check its hosts.
+
+A server that starts while the engine is away keeps asking for it, every few seconds, and takes runs
+once it is back: no second restart is needed. A server in a container also asks the engine where its
+data folder is on the engine's machine, and takes no run before it knows: runs would not find their
+files. Meanwhile **Why it waits** says that `server` waits for its container engine. A server that
+runs outside a container needs no such answer.
+
+A run that was about to start as the engine went away, and whose container was never started, fails
+with **Not started**: nothing ran on any device, or nothing after the approval.
 
 ## Step by step
 
