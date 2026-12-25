@@ -193,7 +193,7 @@ All notable changes to Ansible Flow Server.
 - A new theme or a push to the branch no longer drops what you are typing on the canvas.
 - Run again sent several times at once starts one run; the others say which run already goes.
 - An approval cannot be decided after its time ran out, and a run whose approval was decided just before a server crash no longer waits for ever: it goes on within 15 minutes of the decision, and later it ends as failed and says why.
-- A run lost when the server stopped lists its devices with the step each was in, and can be run again on them, also when it stopped in the run's first seconds.
+- A run lost when the server stopped lists its devices with the step each was in, and can be run again on them, also when it stopped in the run's first seconds, from the page, the API and the MCP tools.
 - A device that a playbook step changed reads "change reported"; a script step no longer reads "no change reported".
 - A signed link starts a real run as the guide shows.
 - Live pages stop within about a second when access is taken away, a token is revoked or expires, an account is disabled or someone signs out.

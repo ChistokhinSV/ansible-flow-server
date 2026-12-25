@@ -549,6 +549,20 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
       hosts: { name: string; outcome: string }[];
     };
     expect(hosts.map((h) => [h.name, h.outcome]).sort()).toEqual(HOSTS.map((h) => [h, 'stopped']));
+    // AFS-516: Run again takes them too; it said that every host went well.
+    const offer = (await api('GET', `/api/v2/runs/${run.id}/relaunch`)).json as unknown as {
+      sets: { notOk: string[]; total: number };
+      line: string;
+    };
+    expect(offer.sets).toMatchObject({ total: HOSTS.length });
+    expect([...offer.sets.notOk].sort()).toEqual([...HOSTS].sort());
+    expect(offer.line).toContain('stopped');
+    for (const set of ['not-ok', 'stopped']) {
+      const again = await api('POST', `/api/v2/runs/${run.id}/relaunch`, 'omar', { hosts: set });
+      expect(again.status, JSON.stringify(again.json)).toBe(201);
+      expect([...(again.json.hostLimit?.hosts ?? [])].sort()).toEqual([...HOSTS].sort());
+      await queue.cancel(again.json.id, 'dana');
+    }
   });
 
   it('AFS-469: a run cut off before a word of its hosts says that, not that it reached none', async () => {
