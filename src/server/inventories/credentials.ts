@@ -275,7 +275,7 @@ function varsOf(c: Revealed, keyPath: string): Record<string, string> {
   switch (c.kind) {
     case 'ssh_key':
       return {
-        // ssh takes the last of the two, network_cli knows only the first.
+        // ssh takes the last of the two; the option of network_cli and netconf reads only the first.
         ansible_private_key_file: keyPath,
         ansible_ssh_private_key_file: keyPath,
         ...(c.fields.username ? { ansible_user: c.fields.username } : {}),
