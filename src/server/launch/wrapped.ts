@@ -8,13 +8,24 @@
 import posix from 'node:path/posix';
 import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import type { RunSummary } from '@ansible-flow/core/run/events';
-import { isMap, isScalar, isSeq, LineCounter, type Node, parseDocument, type YAMLMap } from 'yaml';
+import {
+  isAlias,
+  isMap,
+  isScalar,
+  isSeq,
+  LineCounter,
+  type Node,
+  parseDocument,
+  type YAMLMap,
+} from 'yaml';
 import { hostsOf, type InventoryNames } from '../actions/store';
 
 /** Names that are the controller, never a device. */
 const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
 /** The variable the generated code gives a wrapped playbook: the devices of the step. */
 const AFD_HOSTS = /^\s*\{\{\s*afd_hosts\s*\}\}\s*$/;
+/** Delegation to the host itself. */
+export const OWN_HOST = /^\s*\{\{\s*inventory_hostname\s*\}\}\s*$/;
 const TEMPLATED = /\{\{|\{%/;
 /** Files read for one playbook, at most: a chain that goes on longer is not read. */
 const MAX_FILES = 200;
@@ -29,6 +40,33 @@ export interface PlaybookReading {
   refused: string[];
 }
 
+/** AFS-463: the code a flow's own steps pull in (roles, task files), as read before the run. */
+export interface CodeReading {
+  /** Work on the controller. */
+  controller: string[];
+  /** Tasks delegated by a name or a template, as written, each with where it is. */
+  delegates: { to: string; at: string }[];
+  /** The loop variables of the tasks: a template that reads one has a value per turn. */
+  loops: Set<string>;
+  /** What cannot be known before the run, each with where it is. */
+  refused: string[];
+}
+
+/**
+ * AFS-463: reads the roles and task files the steps of a flow name, with everything they pull in,
+ * for the hosts their tasks are delegated to.
+ */
+export async function readCode(
+  read: Reader,
+  code: { role?: { name: string; tasks?: string }; tasks?: string; why: string },
+): Promise<CodeReading> {
+  const out: CodeReading = { controller: [], delegates: [], loops: new Set(), refused: [] };
+  const files = codeReader(read, code.why, { ...out, plays: [] }, out);
+  if (code.role) await files.role(code.role.name, '', code.why, code.role.tasks);
+  if (code.tasks) await files.taskFile(posix.normalize(code.tasks), code.why);
+  return out;
+}
+
 type Reader = (path: string) => Promise<string | undefined>;
 
 const short = (v: string) => (v.length > 60 ? `${v.slice(0, 57)}...` : v);
@@ -40,6 +78,15 @@ const short = (v: string) => (v.length > 60 ? `${v.slice(0, 57)}...` : v);
  */
 export async function readPlaybook(read: Reader, path: string): Promise<PlaybookReading> {
   const out: PlaybookReading = { plays: [], controller: [], refused: [] };
+  await codeReader(read, path, out).playbook(posix.normalize(path), `The playbook ${path}`);
+  return out;
+}
+
+/**
+ * Follows playbooks, roles and task files into `out`. With `code` (a step's own role or tasks),
+ * a delegation is noted for the caller to work out; without, it is refused.
+ */
+function codeReader(read: Reader, path: string, out: PlaybookReading, code?: CodeReading) {
   const seen = new Set<string>();
   let files = 0;
 
@@ -125,20 +172,43 @@ export async function readPlaybook(read: Reader, path: string): Promise<Playbook
   };
 
   const tasks = async (list: Node | undefined, file: string, at: (n: Node) => string) => {
+    // AFS-463: what an alias or a merge key brings is not followed: never taken as nothing there.
+    if (isAlias(list)) out.refused.push(`${at(list)}: tasks given by a YAML alias`);
     if (!isSeq(list)) return;
     for (const item of list.items) {
+      if (isAlias(item)) out.refused.push(`${at(item)}: a task given by a YAML alias`);
       if (!isMap(item)) continue;
       const where = at(item as Node);
+      if (item.has('<<')) out.refused.push(`${where}: a task with a YAML merge key`);
       for (const nested of ['block', 'rescue', 'always']) {
         const inner = item.get(nested, true) as Node | undefined;
         if (inner) await tasks(inner, file, at);
       }
-      const delegate = text(item.get('delegate_to', true));
+      const to = item.get('delegate_to', true) as Node | undefined;
+      const delegate = text(to);
+      if (to && delegate === undefined)
+        out.refused.push(`${where}: a task delegated to a host that cannot be read`);
       if (delegate !== undefined) {
         if (CONTROLLER.has(delegate.trim()))
           out.controller.push(`${where}: a task delegated to ${delegate.trim()}`);
-        else if (!/^\s*\{\{\s*inventory_hostname\s*\}\}\s*$/.test(delegate))
-          out.refused.push(`${where}: a task delegated to ${short(delegate)}`);
+        else if (!OWN_HOST.test(delegate)) {
+          if (code) code.delegates.push({ to: delegate, at: where });
+          else out.refused.push(`${where}: a task delegated to ${short(delegate)}`);
+        }
+      }
+      if (code) {
+        const control = item.get('loop_control', true);
+        const words = Object.fromEntries(item.items.map((p) => [text(p.key) ?? '', true]));
+        const set = {
+          ...words,
+          loop_control: isMap(control)
+            ? {
+                loop_var: text(control.get('loop_var', true)),
+                index_var: text(control.get('index_var', true)),
+              }
+            : undefined,
+        };
+        for (const name of loopVars(set)) code.loops.add(name);
       }
       if (key(item, 'local_action')) out.controller.push(`${where}: a local_action`);
       if (key(item, 'add_host')) out.refused.push(`${where}: add_host adds hosts while it runs`);
@@ -210,8 +280,16 @@ export async function readPlaybook(read: Reader, path: string): Promise<Playbook
     }
   };
 
-  await playbook(posix.normalize(path), `The playbook ${path}`);
-  return out;
+  return { playbook, role, taskFile };
+}
+
+/** The variables a task's loop sets, by its keywords. */
+export function loopVars(task: Record<string, unknown>): string[] {
+  if (!Object.keys(task).some((k) => k === 'loop' || /^with_[a-z_]+$/.test(k))) return [];
+  const control = task.loop_control as Record<string, unknown> | undefined;
+  return ['loop_var', 'index_var']
+    .map((k) => (k === 'loop_var' ? (control?.[k] ?? 'item') : control?.[k]))
+    .filter((v): v is string => typeof v === 'string');
 }
 
 async function firstOf(read: Reader, paths: string[]): Promise<string | undefined> {

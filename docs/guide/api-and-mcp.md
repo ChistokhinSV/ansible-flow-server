@@ -84,6 +84,11 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   their plan too. Over MCP, `run_check` answers the `plan` and `expect` too, and `run_relaunch`
   answers them with `check: true`; a real `run_launch` or `run_relaunch` needs that `expect`, so an
   agent shows the person the plan before it changes devices.
+- **A form and its run**: a published operation's form carries `seen`, a fingerprint of what it
+  shows and would run. A page sends it back with the run (and may with `/check`): 409
+  `operation_changed` with the `form` as it is now when the mode, the commit, the inventory or the
+  form moved since, and nothing runs. A real run by a signed-in person's session that sends neither
+  `seen` nor `expect` is refused (428 `page_outdated`: reload the page).
 - **Pinned publications**: a published operation's `commit` is the commit it runs when pinned
   (`follow: true`: its branch's newest, by choice). `GET /api/v2/operations/<id>/publication/update`
   says what an update brings (the commits since, at most 50, and the files they change);
@@ -113,7 +118,9 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   left out of a `PUT`, it stays as it is). Every launch of the operation, its check, a published run,
   **Run again** and a schedule answer 409 `outside_scope` with the `hosts` outside it when the
   devices they resolve to on the run's inventory leave it, exceed `max`, are none, or cannot be
-  checked. Someone with `rw` on the workspace may send `"engineering": true` on
+  checked. The devices steps reach on their own (a step's `inventory_target`, `delegate_to`) count
+  too; a plan lists them in `stepDevices` (`steps`, `by` target or delegate, `to`, `hosts`, or
+  `unknown` with why they are known only when it runs). Someone with `rw` on the workspace may send `"engineering": true` on
   `POST /api/v2/operations/<id>/launch` (or `check`) to run outside it; the audit entry says
   `engineering`. `runOnOpen` is retired: it reads `false`, and a value sent is ignored.
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.

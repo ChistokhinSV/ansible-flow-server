@@ -67,6 +67,7 @@ import type {
   Problem,
   StepRequest,
 } from '../server/launch/prepare';
+import type { StepDevices } from '../server/launch/stepDevices';
 import type {
   Delivery,
   NotifySettings,
@@ -181,6 +182,15 @@ export type {
   Workspace,
   WorkspaceAction,
 };
+
+/** What a check of a launch answers: what would run. */
+export interface LaunchCheck {
+  launch: PreparedLaunch;
+  form: LaunchForm;
+  /** AFS-436: the facts it would run with, and their fingerprint to launch with. */
+  plan: Record<string, unknown> & { stepDevices?: StepDevices[] };
+  expect: string;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -886,13 +896,7 @@ export const api = {
     query: { mode?: string; ref?: string; commit?: string; dev?: string } = {},
   ) => call<LaunchForm>('GET', `/operations/${encodeURIComponent(id)}/form?${queryOf(query)}`),
   checkLaunch: (id: string, request: LaunchRequest) =>
-    call<{
-      launch: PreparedLaunch;
-      form: LaunchForm;
-      /** AFS-436: the facts it would run with, and their fingerprint to launch with. */
-      plan: Record<string, unknown>;
-      expect: string;
-    }>('POST', `/operations/${encodeURIComponent(id)}/check`, request),
+    call<LaunchCheck>('POST', `/operations/${encodeURIComponent(id)}/check`, request),
   // AFS-67: the hosts a launch would touch, read from the inventory in its image.
   launchFacts: (id: string, request: LaunchRequest) =>
     call<FactsReply>('POST', `/operations/${encodeURIComponent(id)}/facts`, request),
@@ -987,6 +991,8 @@ export const api = {
     again?: boolean,
     /** AFS-422: the devices the person confirmed (a flow that wraps a playbook). */
     devices?: string[],
+    /** AFS-481: the fingerprint of the form the page showed. */
+    seen?: string,
   ) =>
     call<{ id: string; number: number; state: string; progress: string }>(
       'POST',
@@ -996,6 +1002,7 @@ export const api = {
         ...(from ? { link: true, ...(from.reply ? { reply: from.reply } : {}) } : {}),
         ...(again ? { again: true } : {}),
         ...(devices ? { devices } : {}),
+        ...(seen ? { seen } : {}),
       },
     ),
   /** AFS-176: what a link to an action gives (its query as the link has it). Nothing runs. */

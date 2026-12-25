@@ -8,7 +8,9 @@ import type { HostMessage } from '@ansible-flow/core/protocol';
 import { inputText, type LaunchField, type LaunchPlan } from '@ansible-flow/core/run/launch';
 import { type FailureFilters, type PointSpec, pointNode } from '@ansible-flow/core/run/step';
 import type { FactsReply } from '../server/launch/facts';
+import type { LaunchCheck, LaunchForm } from './api';
 import { noHostWhy } from './noHost';
+import { movedWords, planChangedWords, screenFacts } from './planWords';
 
 export interface ConfigChoice {
   id: string;
@@ -17,14 +19,7 @@ export interface ConfigChoice {
   mode: 'check' | 'real';
 }
 
-interface Form {
-  flow: { name: string };
-  fields: LaunchField[];
-  inventory?: string;
-  eeImage?: string;
-  /** AFS-183: per input, where it goes in one line. */
-  origins?: Record<string, string>;
-}
+type Form = Omit<LaunchForm, 'fields'> & { fields: LaunchField[] };
 
 export interface LauncherDeps {
   project: string;
@@ -87,7 +82,10 @@ const why = (reply: Reply, fallback: string): string =>
 
 export function launcher(deps: LauncherDeps) {
   /** The dialogs open now, by token: their configuration and plan. */
-  const open = new Map<string, { config: string; plan: LaunchPlan; facts?: FactsReply }>();
+  const open = new Map<
+    string,
+    { config: string; choice: ConfigChoice; plan: LaunchPlan; form: Form; facts?: FactsReply }
+  >();
   /** AFS-177: launched step by step: every step, with the person's pause points. */
   // AFS-179: a debug run pauses at the pause points (before each step when there are none), and
   // where a host fails as the failure filters say. AFS-264: "Pause before the first step" (the
@@ -173,7 +171,13 @@ export function launcher(deps: LauncherDeps) {
         ? { steps: { on: step === true || debug === true, ...(debug ? { debug: true } : {}) } }
         : {}),
     };
-    open.set(token, { config: config.id, plan, facts: answer });
+    open.set(token, {
+      config: config.id,
+      choice: config,
+      plan,
+      form: form.data as Form,
+      facts: answer,
+    });
     deps.send({ type: 'launch', plan });
   }
 
@@ -231,11 +235,50 @@ export function launcher(deps: LauncherDeps) {
       ))
     )
       return again();
-    const reply = await call(`/api/v2/operations/${encodeURIComponent(dialog.config)}/launch`, {
-      mode: dialog.plan.mode,
-      inputs: typed,
-      ...stepBody(step, debug),
-    }).catch(() => undefined);
+    // AFS-482: what the server would run now is held to what the dialog shows, and the launch to
+    // that plan. Moved since: nothing runs, the dialog is read again and asks once more.
+    const at = `/api/v2/operations/${encodeURIComponent(dialog.config)}`;
+    const body = { mode: dialog.plan.mode, inputs: typed };
+    const checked = await call(`${at}/check`, body).catch(() => undefined);
+    if (!checked?.ok)
+      return again(checked ? why(checked, 'The run did not start') : 'The server does not answer');
+    const { plan: now, expect } = checked.data as LaunchCheck;
+    const renew = async (words: string) => {
+      const read = await call(`${at}/form?mode=${dialog.plan.mode}`).catch(() => undefined);
+      const form = read?.ok ? (read.data as Form) : undefined;
+      const hostsRead = await facts(dialog.config, body).catch(() => undefined);
+      const hosts = hostsRead?.ok ? (hostsRead.data as FactsReply) : undefined;
+      if (form && hosts) {
+        dialog.form = form;
+        dialog.facts = hosts;
+        const { facts: _old, factsError: _why, inventory: _file, ...rest } = dialog.plan;
+        dialog.plan = {
+          ...rest,
+          flow: `${form.flow.name} · ${dialog.choice.name}`,
+          fields: form.fields,
+          environment: hosts.environment || form.eeImage || 'the server’s image',
+          ...(hosts.facts ? { facts: hosts.facts } : {}),
+          ...(hosts.factsError ? { factsError: hosts.factsError } : {}),
+          ...((hosts.inventory ?? form.inventory)
+            ? { inventory: hosts.inventory ?? form.inventory }
+            : {}),
+        };
+      }
+      again(words);
+    };
+    // The dialog shows no credentials and no worker targets: the plan just read says them.
+    const {
+      credentials: _c,
+      workers: _w,
+      ...shown
+    } = screenFacts(dialog.form as LaunchForm, { credentials: [] }, { mode: dialog.plan.mode });
+    const moved = movedWords(shown, now);
+    if (moved) return renew(moved);
+    const reply = await call(`${at}/launch`, { ...body, expect, ...stepBody(step, debug) }).catch(
+      () => undefined,
+    );
+    const refused = reply?.data as { error?: string; plan?: Record<string, unknown> } | undefined;
+    if (refused?.error === 'plan_changed') return renew(planChangedWords(now, refused.plan));
     if (reply?.ok) {
       open.delete(token);
       deps.send({ type: 'launch', plan: null });

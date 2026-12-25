@@ -656,7 +656,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     };
     // AFS-436: the facts it runs with, the hosts it is limited to among them.
     const runPlan: RunPlan = {
-      ...planOf(launch, prepared.form),
+      ...planOf(names ? { ...launch, limitedTo: names } : launch, prepared.form),
       again: { run: old.id, ...(names ? { hosts: names } : {}) },
     };
     return { plan, runPlan, ...(names ? { names } : {}) };
