@@ -108,6 +108,8 @@ export type EventItem =
   | { kind: 'paused'; title: string | null; after?: boolean; view?: RunView; at?: string }
   /** AFS-333: the answer to a command (`step`, `points`, `inspect`) about this run. */
   | { kind: 'answer'; id: string; body: unknown; at?: string }
+  /** AFS-464: its container engine has not answered since then; null: it does again. */
+  | { kind: 'engine'; since: string | null; at?: string }
   /** AFS-45: a scenario check's job: one scenario's result, as it ended. */
   | { kind: 'scenario'; result: ScenarioResult; at?: string };
 
@@ -458,7 +460,11 @@ export class WorkerJobs {
         hub?.publish(id, { kind: 'view', view });
         lastView = view;
       } else if (item.kind === 'state') hub?.publish(id, { kind: 'state' });
-      else if (item.kind === 'paused') {
+      else if (item.kind === 'engine') {
+        const since = item.since && Date.parse(item.since);
+        await queue.keepEngineAway(id, since ? { since: new Date(since).toISOString() } : null);
+        hub?.publish(id, { kind: 'state' });
+      } else if (item.kind === 'paused') {
         // AFS-333: as the built-in worker's link does: the record says the pause both ways, and
         // what the run did so far is kept while it waits.
         await queue.setPaused(id, token, item.title, !!item.after).catch(() => undefined);

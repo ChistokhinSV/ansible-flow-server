@@ -31,7 +31,7 @@ import {
   type ScenarioResult,
   scenariosFileName,
 } from '@ansible-flow/core/scenario/scenarios';
-import { startProcess } from '@ansible-flow/node/run/exec';
+import { type Execution, startProcess } from '@ansible-flow/node/run/exec';
 import { stamp } from '@ansible-flow/node/run/ids';
 import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import {
@@ -77,6 +77,7 @@ import type { ProjectSync } from '../projects/sync';
 import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
+import { type Following, followContainer } from './container';
 import { AGENT_FAILURES, CredentialProblem } from './credentials';
 import { NO_EVENTS } from './cut';
 import { keepInspected } from './debugStore';
@@ -132,6 +133,10 @@ const hostsFailed = (view: RunView) =>
 const POLL_MS = 2_000;
 /** AFS-426: a dynamic inventory's read stops after this long. */
 const INVENTORY_READ_MS = 5 * 60_000;
+/** AFS-464: how often it is tried again to remove what a stopped server left. */
+const SWEEP_MS = 5_000;
+/** AFS-464: how long a stopping server waits for an engine that does not answer. */
+const LEAVE_MS = 10_000;
 /** A run's output is kept up to this size. */
 const MAX_OUTPUT = 20 * 1024 * 1024;
 /** AFS-196: how long the end of a run waits for the targets the inventory does not have. */
@@ -205,6 +210,11 @@ export interface ExecutorOptions {
   missingTargets?: (q: Omit<InventoryQuestion, 'image'> & { image: string }) => Promise<string[]>;
   /** AFS-333: where a remote worker's inventory probes get the commit and credentials. */
   probeSource?: ProbeSource;
+  /** AFS-464, tests: what runs and follows a run's container, and what asks the engine. */
+  follow?: typeof followContainer;
+  ask?: (args: string[]) => Promise<string>;
+  sweepMs?: number;
+  leaveMs?: number;
   /** Tests: how often the lease is kept alive. */
   heartbeatMs?: number;
   pollMs?: number;
@@ -356,6 +366,15 @@ export class Executor implements Stepper {
   >();
   private timer: NodeJS.Timeout | undefined;
   private filling = false;
+  /** AFS-464: the containers of the runs going here, to leave them to an engine that is away. */
+  private readonly followed = new Set<Following>();
+  private sweeping: NodeJS.Timeout | undefined;
+  private isSwept = false;
+  private settled: () => void = () => undefined;
+  /** AFS-464: nothing a stopped server left runs any more (or this one stops). */
+  readonly ready = new Promise<void>((resolve) => {
+    this.settled = resolve;
+  });
   private stopping = false;
   private engine: Engine | undefined;
   /** AFS-76: module catalogs read from images, for editing in the pages. */
@@ -654,14 +673,11 @@ export class Executor implements Stepper {
     await rm(this.probeDir, { recursive: true, force: true });
     await cp(assetsProbe(), this.probeDir, { recursive: true });
     await mkdir(this.outputDir, { recursive: true });
-    if (!this.options.runner) {
-      const left = await run(this.engine, ['ps', '-aq', '--filter', `label=${this.label}`]).catch(
-        () => '',
-      );
-      const ids = left.split(/\s+/).filter(Boolean);
-      if (ids.length) await run(this.engine, ['rm', '-f', ...ids]).catch(() => undefined);
-      if (ids.length)
-        this.deps.log.warn({ containers: ids.length }, 'Removed containers a stopped server left');
+    if (this.options.ask || !this.options.runner) {
+      await this.sweep(this.engine);
+    } else {
+      this.isSwept = true;
+      this.settled();
     }
     const folders = (await this.workdirs?.sweep()) ?? 0;
     if (folders) this.deps.log.info({ folders }, 'Removed run folders a stopped server left');
@@ -678,10 +694,39 @@ export class Executor implements Stepper {
     return this.engine;
   }
 
+  /**
+   * Removes the containers a stopped server left. AFS-464: until the engine shows that none is left
+   * no run is taken: one of them may still be changing the devices the next run is for. Asked
+   * again until then; `ready` says when.
+   */
+  private async sweep(engine: Engine): Promise<void> {
+    const ask = this.options.ask ?? ((args: string[]) => run(engine, args));
+    const list = async () =>
+      (await ask(['ps', '-aq', '--filter', `label=${this.label}`])).split(/\s+/).filter(Boolean);
+    try {
+      const ids = await list();
+      if (ids.length) {
+        await ask(['rm', '-f', '-v', ...ids]);
+        if ((await list()).length) throw new Error('some are still there');
+        this.deps.log.warn({ containers: ids.length }, 'Removed containers a stopped server left');
+      }
+      this.isSwept = true;
+      this.settled();
+      void this.fill();
+    } catch (e) {
+      this.deps.log.error(
+        { why: e instanceof Error ? e.message : String(e) },
+        'The containers a stopped server may have left could not be removed: no run is taken until they are',
+      );
+      if (this.stopping) return;
+      this.sweeping = setTimeout(() => void this.sweep(engine), this.options.sweepMs ?? SWEEP_MS);
+    }
+  }
+
   /** Takes queued runs while there is room. */
   async fill(): Promise<void> {
     const queue = this.deps.queue;
-    if (this.filling || this.stopping || !this.engine || !queue) return;
+    if (this.filling || this.stopping || !this.engine || !this.isSwept || !queue) return;
     this.filling = true;
     try {
       // AFS-163: kept fresh for the module catalogs, which cannot wait to ask.
@@ -848,8 +893,15 @@ export class Executor implements Stepper {
   async stop(): Promise<void> {
     this.stopping = true;
     clearInterval(this.timer);
+    clearTimeout(this.sweeping);
+    this.settled();
     for (const going of this.active.values()) going.abort('shutdown');
+    // AFS-464: an engine that does not answer is not waited for without end.
+    const leave = setTimeout(() => {
+      for (const one of this.followed) one.leave();
+    }, this.options.leaveMs ?? LEAVE_MS);
     await Promise.allSettled([...this.active.values()].map((g) => g.done));
+    clearTimeout(leave);
     await this.probes?.stop();
   }
 
@@ -1022,6 +1074,8 @@ export class Executor implements Stepper {
      */
     let endedIn: string | undefined;
     let cutOff = false;
+    /** AFS-464: this program stopped before the engine said that the container ended. */
+    let left = false;
     const runningAtEnd = () =>
       endedIn ?? this.deps.hub?.live(r.id)?.summary?.running ?? lastRunning;
     /** AFS-177: a step-by-step run: what it was asked for, and what its driver said last. */
@@ -1117,6 +1171,15 @@ export class Executor implements Stepper {
     const finish = async (outcome: Outcome, error?: string, view?: RunView, said?: string) => {
       if (why === 'lost') {
         say.warn('The run was given to another worker or lost: its end is not recorded here');
+        return;
+      }
+      // AFS-464: its container may still be changing devices: no end is made up for it. Its lease
+      // runs out and it reads as lost (a remote worker says so as it starts again).
+      if (left) {
+        say.warn(
+          'Stopped while the container engine did not answer: how the run ended is not known',
+        );
+        await link.leave?.();
         return;
       }
       await addMissing();
@@ -1510,7 +1573,8 @@ export class Executor implements Stepper {
                 await writeFile(typedFile, typedHostsText(typedHosts), { mode: 0o600 });
                 if (owner) await chown(typedFile, owner.uid, owner.gid);
               }
-              const started = startProcess(
+              // AFS-464: the end of the `docker run` client is not the end of the container.
+              const started = (this.options.follow ?? followContainer)(
                 {
                   ...spec,
                   args: withLimit(
@@ -1520,13 +1584,29 @@ export class Executor implements Stepper {
                 },
                 { ...processEnv, ...creds.processEnv, ...serverEnv },
                 said,
+                {
+                  label: `afs.job=${runId}`,
+                  engine: (away) => {
+                    if (away)
+                      say.warn(
+                        { why: away.why },
+                        'The container engine does not answer: the run is held, its end is not known',
+                      );
+                    else say.info('The container engine answers again');
+                    link.engine?.(away ? { since: away.since } : null);
+                  },
+                },
               );
+              this.followed.add(started);
+              const exit = started.exit.finally(() => {
+                this.followed.delete(started);
+                left ||= started.left;
+              });
               // It may hold variables of the hosts: not kept in the run's folder after the run.
-              if (!inventoryFile) return started;
               return {
-                ...started,
-                exit: started.exit.finally(() => rm(inventoryFile, { force: true })),
-              };
+                terminate: () => started.terminate(),
+                exit: inventoryFile ? exit.finally(() => rm(inventoryFile, { force: true })) : exit,
+              } satisfies Execution;
             },
           },
         );

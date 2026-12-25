@@ -464,6 +464,24 @@ got…** opens a table of each host's last known place (with a late report, wher
 - The MCP tool `run_status` says when a run is out of contact or lost, with its worker, why, and
   the hosts that were part-way.
 
+### When the container engine stops answering
+
+A run's Ansible works in a container, which goes on when the server's connection to Docker or Podman
+breaks. The run then follows the container again: its output goes on where it broke off, and the
+exit code is the container's own.
+
+While the engine does not answer at all (its service restarts, its socket is gone), the run stays
+`running` and keeps its place, so no other run of the project takes its devices. A line under its
+title and in its output says since when, that Ansible may still be changing hosts, and that the end
+is not known. The API gives `engineAway.since`, and the MCP tool `run_status` says `engine-away`.
+**Stop** and the run timeout are carried out as soon as the engine answers: the run ends only when
+its container is gone.
+
+A server that stops meanwhile records no end: the run reads **lost** at the next start, as what it
+did is not known. After any start, the server (and each worker) first removes the containers its last
+start left, and takes no run until the engine confirms that none is left; its log says so. A run
+whose container was removed this way was cut off: check its hosts.
+
 ## Step by step
 
 Tick **Step by step** on the **Launch** tab (or **Run ▾ › Run Step by Step** on the canvas) to pause

@@ -70,6 +70,8 @@ export interface AgentOptions {
   probe?: (q: InventoryQuestion, source: ProbeSource) => Promise<InventoryAnswer>;
   /** Tests: the images the engine holds (read with `<engine> images` otherwise). */
   images?: () => Promise<WorkerImage[]>;
+  /** Tests: how the engine is asked and a run's container followed. */
+  engine?: Pick<ExecutorOptions, 'follow' | 'ask' | 'sweepMs' | 'leaveMs'>;
   /** Tests: faster loops. */
   heartbeatMs?: number;
   claimWaitSec?: number;
@@ -200,6 +202,7 @@ export class WorkerAgent {
         timeoutMs: 120 * 60_000,
         ...(this.options.runner ? { runner: this.options.runner } : {}),
         ...(this.options.scenarioRunner ? { scenarioRunner: this.options.scenarioRunner } : {}),
+        ...this.options.engine,
         // AFS-333: the launch dialog's inventory, read here with what the server gives.
         probeSource: this.probeSource(),
       },
@@ -208,6 +211,10 @@ export class WorkerAgent {
     if (!this.engine)
       throw new Error('No container engine answers: a worker needs docker or podman');
     this.executor = executor;
+    // AFS-464: a container of the last start may still be changing devices. Nothing is said of its
+    // run and no job is taken until it is gone; until then the server has the worker as silent.
+    await executor.ready;
+    if (this.stopping) return;
 
     if (!this.state) await this.register();
     log.info(

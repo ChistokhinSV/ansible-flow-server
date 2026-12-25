@@ -208,6 +208,11 @@ export interface Run {
    * step it was in (on one run's page).
    */
   contact?: { lostAt: string; limit: string; worker: string; step?: string };
+  /**
+   * AFS-464: since when the container engine under the run has not answered: Ansible may still be
+   * running, and nobody knows; the run is held until the engine says.
+   */
+  engineAway?: { since: string };
   /** AFS-332: a run lost with its worker: why, when, who gave up on it, its last contact. */
   lost?: {
     reason: LostReason;
@@ -994,6 +999,8 @@ export class RunQueue {
         limit: new Date(this.limitOf(row)).toISOString(),
         worker: row.worker_name ?? row.worker_id ?? '',
       };
+    // AFS-464: a run that ended or was lost says so instead.
+    if (row.state === 'running' && record.engineAway) out.engineAway = record.engineAway;
     if (row.state === 'lost' && record.lost) {
       const { report: _report, byName, by, ...lost } = record.lost;
       out.lost = { ...lost, ...(by ? { by: byName ?? by } : {}) };
@@ -1713,6 +1720,14 @@ export class RunQueue {
         .where('id', '=', id)
         .execute();
     });
+  }
+
+  /** AFS-464: the container engine under a going run does not answer (null: it does again). */
+  async keepEngineAway(id: string, away: { since: string } | null): Promise<void> {
+    await this.keepContact(id, ({ engineAway: _, ...rest }) => ({
+      ...rest,
+      ...(away ? { engineAway: { since: away.since } } : {}),
+    }));
   }
 
   /**

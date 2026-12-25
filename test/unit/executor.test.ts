@@ -38,6 +38,7 @@ import {
   type Project,
 } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
+import { followContainer } from '../../src/server/runs/container';
 import { registrySignIn, runCredentials } from '../../src/server/runs/credentials';
 import {
   Executor,
@@ -51,6 +52,7 @@ import { rootFromGenerated, writeGenerated } from '../../src/server/runs/workdir
 import { createCredential } from '../../src/server/secrets/credentials';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { createSecretProvider } from '../../src/server/secrets/providers/store';
+import { FakeEngine } from './helpers/engine';
 import { type TestRepo, testRepo } from './helpers/repo';
 
 const bytes = newKey();
@@ -171,6 +173,7 @@ function executor(
     defaultImage?: ExecutorOptions['defaultImage'];
     recordInputs?: boolean;
     missingTargets?: ExecutorOptions['missingTargets'];
+    engine?: Pick<ExecutorOptions, 'follow' | 'ask' | 'sweepMs' | 'leaveMs'>;
   } = {},
 ) {
   const seen: Seen[] = [];
@@ -190,6 +193,7 @@ function executor(
       ...(options.defaultImage ? { defaultImage: options.defaultImage } : {}),
       ...(options.recordInputs !== undefined ? { recordInputs: options.recordInputs } : {}),
       ...(options.missingTargets ? { missingTargets: options.missingTargets } : {}),
+      ...options.engine,
       runner: async (request, hooks) => {
         const s: Seen = { request, hooks };
         const keyMount = request.env.kind === 'container' ? request.env.mounts[0] : undefined;
@@ -1046,6 +1050,102 @@ describe('a run', () => {
     expect(registryOf('quay.io/ansible/awx-ee:24.6.1')).toBe('quay.io');
     expect(registryOf('ansible/ee:1')).toBe('docker.io');
     expect(registryOf('afd-ee:2.19')).toBe('docker.io');
+  });
+
+  describe('its container engine goes away (AFS-464)', () => {
+    /** Ansible in the container of `engine`, as the designer's pipeline runs and stops it. */
+    const contained: Fake = async (request, hooks) => {
+      const spec = {
+        command: 'docker',
+        args: ['run', '--rm', 'img', 'sh', '-c', 'ansible-playbook x'],
+      };
+      const going = await hooks.execute?.(spec as never, {}, () => false);
+      request.signal?.addEventListener('abort', () => going?.terminate());
+      const rc = await going?.exit;
+      return request.signal?.aborted
+        ? { state: 'error', error: 'Stopped by the user', rc }
+        : { rc, state: rc === undefined ? 'error' : 'done' };
+    };
+    const withEngine = (engine: FakeEngine, leaveMs?: number) =>
+      executor(contained, {
+        engine: {
+          follow: (spec, env, log, o) =>
+            followContainer(spec, env, log, { ...o, cli: engine, waits: [5] }),
+          ...(leaveMs ? { leaveMs } : {}),
+        },
+      });
+    const away = async (id: string) => (await queue.get(id))?.engineAway;
+
+    it('is held, not ended, until the engine says how the container ended', async () => {
+      const engine = new FakeEngine();
+      engine.status = 'running';
+      const { ex } = withEngine(engine);
+      const run = await launch();
+      await ex.start();
+      await until(async () => engine.ran.length > 0);
+      expect(engine.ran.join(' ')).toContain('--label afs.job=');
+      engine.away = true;
+      engine.cut();
+      await until(async () => !!(await away(run.id)));
+      expect((await queue.get(run.id))?.state).toBe('running');
+      expect(readFileSync(ex.outputFile(run.id), 'utf8')).toContain('may still be running');
+      engine.away = false;
+      await until(async () => !(await away(run.id)));
+      expect((await queue.get(run.id))?.state).toBe('running');
+      engine.exits(0);
+      await ended(run.id);
+      // The end is the container's own: the client had said 125.
+      expect(await queue.get(run.id)).toMatchObject({ state: 'succeeded' });
+      await ex.stop();
+    });
+
+    it('is not said to have failed by a server that stops meanwhile', async () => {
+      const engine = new FakeEngine();
+      engine.status = 'running';
+      const { ex } = withEngine(engine, 50);
+      const run = await launch();
+      await ex.start();
+      await until(async () => engine.ran.length > 0);
+      engine.away = true;
+      engine.cut();
+      await until(async () => !!(await away(run.id)));
+      await ex.stop();
+      expect((await queue.get(run.id))?.state).toBe('running');
+      // Nobody holds it any more: it is lost, and what it did is not known.
+      await queue.expire(new Date(Date.now() + 5 * 60_000));
+      expect(await queue.get(run.id)).toMatchObject({
+        state: 'lost',
+        error: expect.stringContaining('what it did is not known'),
+      });
+    });
+
+    it('takes no run until the containers a stopped server left are gone', async () => {
+      let state = 'away' as 'away' | 'left' | 'gone';
+      const { ex, seen } = executor(async () => ({ rc: 0 }), {
+        engine: {
+          sweepMs: 20,
+          ask: async (args) => {
+            if (state === 'away') throw new Error('Cannot connect to the Docker daemon');
+            if (args[0] === 'rm' && state === 'left') state = 'gone';
+            return args[0] === 'ps' && state !== 'gone' ? 'c0ffee' : '';
+          },
+        },
+      });
+      const run = await launch();
+      let ready = false;
+      void ex.ready.then(() => {
+        ready = true;
+      });
+      await ex.start();
+      await new Promise((r) => setTimeout(r, 200));
+      expect(seen).toHaveLength(0);
+      expect(ready).toBe(false);
+      expect((await queue.get(run.id))?.state).toBe('queued');
+      state = 'left';
+      await ended(run.id);
+      expect(ready).toBe(true);
+      await ex.stop();
+    });
   });
 
   it('takes nothing without a container engine, and clears what a stopped server left', async () => {
