@@ -5,8 +5,8 @@
 // runs and the launch form read that, as they read a static one, and no container starts for them.
 // A failed read keeps the last good answer and says why on the inventory and in the inbox.
 import { createHash } from 'node:crypto';
-import type { Kysely } from 'kysely';
-import type { Schema } from '../db/schema';
+import type { Kysely, UpdateQueryBuilder, UpdateResult } from 'kysely';
+import type { Schema, WorkspaceInventoryTable } from '../db/schema';
 import type { Logger } from '../log';
 import { revealAll } from '../runs/credentials';
 import type { Revealed } from '../secrets/credentials';
@@ -20,6 +20,11 @@ export { READ_KINDS, sourceFile, sourceProblem } from './source';
 
 /** Different answers kept of one inventory; a run of an older one is told to launch again. */
 export const READS_KEPT = 50;
+/** A read is begun again this often when its configuration keeps changing under it. */
+const MOVED_TRIES = 5;
+/** The configuration changed while it was read: what the read said is of another one. */
+class Moved extends Error {}
+
 /** How often the schedule is looked at. */
 const TICK_MS = 60_000;
 /** An answer is at most this large. */
@@ -86,9 +91,25 @@ function shortError(message: string): string {
   return text.length > 1000 ? `…${text.slice(-1000)}` : text || 'The read failed';
 }
 
+/** The update only while the inventory is set up as `row` was: text, image, credentials, how often. */
+function sameConfiguration(
+  update: UpdateQueryBuilder<Schema, 'workspace_inventory', 'workspace_inventory', UpdateResult>,
+  row: WorkspaceInventoryTable,
+) {
+  return update
+    .where('id', '=', row.id)
+    .where('version', '=', row.version)
+    .where('every_minutes', row.every_minutes === null ? 'is' : '=', row.every_minutes)
+    .where('environment_id', row.environment_id === null ? 'is' : '=', row.environment_id)
+    .where('credentials_json', row.credentials_json === null ? 'is' : '=', row.credentials_json);
+}
+
 export class InventoryReads {
   private timer: NodeJS.Timeout | undefined;
-  private readonly reading = new Map<string, Promise<ReadOutcome>>();
+  private readonly reading = new Map<
+    string,
+    { now: Promise<ReadOutcome>; next?: Promise<ReadOutcome> }
+  >();
   private ticking = false;
 
   constructor(private readonly deps: ReaderDeps) {}
@@ -104,7 +125,10 @@ export class InventoryReads {
     void this.renewOld().finally(() => this.tick());
   }
 
-  /** AFS-489: an answer an older server kept is not run with: such inventories are read now. */
+  /**
+   * AFS-489, AFS-490: an answer an older server kept, or kept for an older configuration, is not
+   * run with: such inventories are read now.
+   */
   private async renewOld(): Promise<void> {
     try {
       await this.deps.db
@@ -118,7 +142,16 @@ export class InventoryReads {
               .select('number')
               .whereRef('inventory_id', '=', 'workspace_inventory.id')
               .whereRef('number', '=', 'workspace_inventory.last_read')
-              .where('text', 'not like', `${ANSWER_FORM}%`),
+              .where((or) =>
+                or.or([
+                  or('text', 'not like', `${ANSWER_FORM}%`),
+                  or(
+                    'workspace_inventory_read.version',
+                    '!=',
+                    or.ref('workspace_inventory.version'),
+                  ),
+                ]),
+              ),
           ),
         )
         .execute();
@@ -158,17 +191,48 @@ export class InventoryReads {
     }
   }
 
-  /** Reads it now; a read already going on is the one waited for. Never throws. */
+  /** Reads it as its schedule does; a read already going on is the one waited for. Never throws. */
   read(id: string): Promise<ReadOutcome> {
-    let going = this.reading.get(id);
-    if (!going) {
-      going = this.readOnce(id).finally(() => this.reading.delete(id));
-      this.reading.set(id, going);
-    }
-    return going;
+    return this.reading.get(id)?.now ?? this.begin(id);
   }
 
-  private async readOnce(id: string): Promise<ReadOutcome> {
+  /**
+   * AFS-490: reads it now, for someone who asked: a read that began before does not have what was
+   * changed since, so another follows it. Those who ask meanwhile share that one.
+   */
+  readFresh(id: string): Promise<ReadOutcome> {
+    const going = this.reading.get(id);
+    if (!going) return this.begin(id);
+    going.next ??= going.now.then(() => this.read(id));
+    return going.next;
+  }
+
+  private begin(id: string): Promise<ReadOutcome> {
+    const now = this.readLatest(id).finally(() => this.reading.delete(id));
+    this.reading.set(id, { now });
+    return now;
+  }
+
+  /** Reads with the configuration there is when the answer comes: one changed meanwhile again. */
+  private async readLatest(id: string): Promise<ReadOutcome> {
+    try {
+      for (let tries = 0; tries < MOVED_TRIES; tries++) {
+        const outcome = await this.readOnce(id);
+        if (outcome) return outcome;
+      }
+      return {
+        ok: false,
+        error: 'Its configuration keeps changing while it is read: read it again',
+      };
+    } catch (e) {
+      // The database: nothing was kept, and the next read tries again.
+      this.deps.log.warn({ err: (e as Error).message }, 'inventory read');
+      return { ok: false, error: 'The read could not be kept: try again' };
+    }
+  }
+
+  /** Undefined: its configuration changed while it was read, and nothing was kept. */
+  private async readOnce(id: string): Promise<ReadOutcome | undefined> {
     const { db } = this.deps;
     const row = await db
       .selectFrom('workspace_inventory')
@@ -208,15 +272,18 @@ export class InventoryReads {
       if (Buffer.byteLength(out) > ANSWER_MAX_BYTES)
         throw new Error('The answer is larger than 32 MiB');
       const answer = answerText(out);
-      const kept = await this.keep(row.id, row.version, answer, next, started);
+      const kept = await this.keep(row, answer, next, started);
       return { ok: true, ...kept, hosts: answer.hosts, groups: answer.groups };
     } catch (e) {
+      if (e instanceof Moved) return undefined;
       const error = hide(shortError((e as Error).message), secrets);
-      await db
-        .updateTable('workspace_inventory')
-        .set({ failed_at: started.toISOString(), read_error: error, next_read_at: next })
-        .where('id', '=', id)
-        .execute();
+      const done = await sameConfiguration(
+        db
+          .updateTable('workspace_inventory')
+          .set({ failed_at: started.toISOString(), read_error: error, next_read_at: next }),
+        row,
+      ).executeTakeFirst();
+      if (Number(done.numUpdatedRows) !== 1) return undefined;
       this.deps.log.warn({ inventory: row.name, error }, 'inventory read failed');
       return { ok: false, error };
     }
@@ -224,14 +291,22 @@ export class InventoryReads {
 
   /** Keeps an answer: the same as the newest moves its time, another is a new read. */
   private async keep(
-    id: string,
-    version: number,
+    row: WorkspaceInventoryTable,
     answer: { text: string; hosts: number; groups: number },
     next: string | null,
     at: Date,
   ): Promise<{ number: number; changed: boolean }> {
     const now = at.toISOString();
+    const { id, version } = row;
     return this.deps.db.transaction().execute(async (trx) => {
+      // First, so a change of the configuration comes before this or after it, never within.
+      const held = await sameConfiguration(
+        trx
+          .updateTable('workspace_inventory')
+          .set({ failed_at: null, read_error: null, next_read_at: next }),
+        row,
+      ).executeTakeFirst();
+      if (Number(held.numUpdatedRows) !== 1) throw new Moved();
       const newest = await trx
         .selectFrom('workspace_inventory_read')
         .select(['number', 'text'])
@@ -273,7 +348,7 @@ export class InventoryReads {
       }
       await trx
         .updateTable('workspace_inventory')
-        .set({ last_read: number, failed_at: null, read_error: null, next_read_at: next })
+        .set({ last_read: number })
         .where('id', '=', id)
         .execute();
       return { number, changed };

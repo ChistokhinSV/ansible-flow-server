@@ -260,6 +260,11 @@ when it was read. Launches and the launch form use the newest good answer, and a
 answer it started with, shown in its details as "NetBox sites (workspace inventory, version 2,
 read 7)". Until a read goes well, launches with it are refused.
 
+A change of the configuration, the environment or the credentials may give other hosts, so the
+answer kept before it is not used any more: launches are refused, and say so, until a read with
+the new settings went well. A read that was going on when the change was saved is thrown away and
+begun again. How often it is read can change without that.
+
 A run gets the answer as the source gave it: `no`, `0600` or `12:30` stay the texts they are, and
 a group `no` or a host `on` keeps its name. Text the plugin marks as unsafe, as NetBox's does with
 everything typed into NetBox, stays marked, so a run never evaluates it as a template. A host
@@ -272,7 +277,8 @@ well again. Values of the credentials it read with never show in the error.
 
 For a device just added at the source, open **Another branch or commit, a limit, a fresh read of
 the inventory** on the launch form and tick **Read the inventory again before the run**: the
-launch reads it first and the run uses that answer. If that read fails, the launch is refused;
+launch reads it first and the run uses that answer. A read already going on when you ask is waited
+for and another one follows, as it may have begun before the device was added. If that read fails, the launch is refused;
 launch without it to run with the last good answer.
 
 ### Hosts not in the inventory, for one check run

@@ -52,6 +52,11 @@ group_by:
   - device_roles
   - sites
 `;
+/**
+ * AFS-490: a dynamic inventory whose configuration changed: the answer it had is of the old one,
+ * so are its failures. The answers stay for the runs that have them.
+ */
+const NO_ANSWER = { last_read: null, failed_at: null, read_error: null };
 /** What `maskText` writes in place of a value the pages must not see. */
 const MASKS = ['(hidden: the name looks like a secret)', '(vaulted)'];
 
@@ -282,15 +287,18 @@ export class WorkspaceInventories {
     return out;
   }
 
-  /** AFS-426: a dynamic inventory's newest good answer. */
+  /** AFS-426: a dynamic inventory's newest good answer, when launches use it. */
   private async answer(row: WorkspaceInventoryTable) {
     if (row.last_read === null) return undefined;
-    return this.db
+    const answer = await this.db
       .selectFrom('workspace_inventory_read')
       .selectAll()
       .where('inventory_id', '=', row.id)
       .where('number', '=', row.last_read)
       .executeTakeFirst();
+    return answer && answer.version === row.version && !isOldAnswer(answer.text)
+      ? answer
+      : undefined;
   }
 
   private async view(
@@ -480,10 +488,15 @@ export class WorkspaceInventories {
         'A static inventory is not read: it has no such settings',
       );
     // AFS-426: read again soon with what changed.
+    const chosen = asked ? await this.settings(row.workspace_id, input) : {};
+    const other = (key: 'environment_id' | 'credentials_json') =>
+      chosen[key] !== undefined && chosen[key] !== row[key];
     const settings = asked
       ? {
-          ...(await this.settings(row.workspace_id, input)),
+          ...chosen,
           next_read_at: new Date().toISOString(),
+          // AFS-490: another image or other credentials may give other hosts.
+          ...(other('environment_id') || other('credentials_json') ? NO_ANSWER : {}),
         }
       : {};
     if (name !== row.name) {
@@ -637,8 +650,9 @@ export class WorkspaceInventories {
           version,
           updated_by: by,
           updated_at: now,
-          // AFS-426: a dynamic one is read again soon with its new configuration.
-          ...(row.kind === 'dynamic' ? { next_read_at: now } : {}),
+          // AFS-426: a dynamic one is read again soon with its new configuration. AFS-490: until
+          // then it has no answer to run with.
+          ...(row.kind === 'dynamic' ? { next_read_at: now, ...NO_ANSWER } : {}),
         })
         .where('id', '=', row.id)
         .where('version', '=', row.version)
@@ -750,26 +764,41 @@ export interface InventoryAtLaunch {
 
 /**
  * The newest version of a workspace's inventory, for a launch; undefined when it is gone. AFS-426:
- * a dynamic one's newest good answer, `unread` while it has none.
+ * a dynamic one's newest good answer, `unread` (why, in words) while it has none. AFS-490: only an
+ * answer read with the configuration it has now, and the version is the one it was read with.
  */
 export async function inventoryForLaunch(
   db: Kysely<Schema>,
   id: string,
   workspace: string,
-): Promise<(InventoryAtLaunch & { text: string; unread?: boolean }) | undefined> {
+): Promise<(InventoryAtLaunch & { text: string; unread?: string }) | undefined> {
   const row = await db
     .selectFrom('workspace_inventory')
-    .select(['id', 'name', 'version', 'text', 'kind', 'last_read'])
+    .select(['id', 'name', 'version', 'text', 'kind', 'last_read', 'read_error'])
     .where('id', '=', id)
     .where('workspace_id', '=', workspace)
     .executeTakeFirst();
   if (!row) return undefined;
   const at = { id: row.id, name: row.name, version: row.version };
   if (row.kind !== 'dynamic') return { ...at, text: row.text };
-  const text =
-    row.last_read !== null ? await inventoryTextAt(db, row.id, row.version, row.last_read) : '';
-  if (row.last_read === null || text === undefined) return { ...at, text: '', unread: true };
-  return { ...at, read: row.last_read, text };
+  const answer = await db
+    .selectFrom('workspace_inventory_read')
+    .select(['number', 'text', 'version'])
+    .where('inventory_id', '=', row.id)
+    .$if(row.last_read !== null, (q) => q.where('number', '=', row.last_read as number))
+    .orderBy('number', 'desc')
+    .executeTakeFirst();
+  const why = row.read_error ? `: ${row.read_error}` : '';
+  const see = 'read it on its page, or see why its reads fail';
+  const unread = !answer
+    ? `The inventory ${row.name} has not been read yet${why}: ${see}`
+    : row.last_read === null || answer.version !== row.version
+      ? `The inventory ${row.name} was changed and has not been read since${why}: ${see}`
+      : isOldAnswer(answer.text)
+        ? `The inventory ${row.name} was read by an older version of this server${why}: ${see}`
+        : undefined;
+  if (!answer || unread) return { ...at, text: '', unread: unread as string };
+  return { ...at, read: answer.number, text: answer.text };
 }
 
 /**

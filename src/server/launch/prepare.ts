@@ -392,11 +392,7 @@ export async function prepareLaunch(
   if (!ownFile && config.inventoryId && !kept)
     return fail("The operation's workspace inventory is gone: pick another", 'inventory');
   // AFS-426: a dynamic one runs with its newest good answer; it has none until a read went well.
-  if (kept?.unread)
-    return fail(
-      `The inventory ${kept.name} has not been read yet: read it on its page, or see why its reads fail`,
-      'inventory',
-    );
+  if (kept?.unread) return fail(kept.unread, 'inventory');
   const workspaceInventory = kept
     ? {
         id: kept.id,

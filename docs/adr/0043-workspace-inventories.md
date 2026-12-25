@@ -105,6 +105,9 @@ its working folder. Secret-looking variables are masked as run variables are.
 - A schedule looks every minute for inventories due (hourly by default, 0: only when asked). A
   failed read keeps the last good answer, records when and why (secret values hidden), and is an
   inbox item for who has rw on the workspace until a read goes well.
+- An answer belongs to the configuration (text, image, credentials) it was read with (AFS-490): a
+  change of it leaves the inventory without an answer until the next good read, and an answer that
+  comes for an older configuration is not kept.
 - A launch may ask to read again first (`readInventory`); a failed read then refuses that launch.
 
 #### Hosts typed at launch (accepted, AFS-427)

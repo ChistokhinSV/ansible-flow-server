@@ -226,6 +226,8 @@ describe('dynamic workspace inventories', () => {
   const reads: SourceRead[] = [];
   /** What the plugin answers next: devices, or an error. */
   let answer: Record<string, string> | Error = { 'fw-01': '192.0.2.10' };
+  /** Answers instead of `answer`, when set. */
+  let held: ((read: SourceRead) => Promise<string>) | undefined;
   let inventoryReads: InventoryReads;
   const db = () => database.db;
 
@@ -296,6 +298,7 @@ describe('dynamic workspace inventories', () => {
       imageFor: async () => ({ image: 'ee.example.com/network:1' }),
       read: async (r) => {
         reads.push(r);
+        if (held) return held(r);
         if (answer instanceof Error) throw answer;
         return listed(answer);
       },
@@ -418,6 +421,126 @@ describe('dynamic workspace inventories', () => {
     expect(after.json.items.some((i: { kind: string }) => i.kind === 'inventory')).toBe(false);
   });
 
+  /** What the inventory's row holds now. */
+  const kept = () =>
+    db()
+      .selectFrom('workspace_inventory')
+      .selectAll()
+      .where('id', '=', inventory)
+      .executeTakeFirstOrThrow();
+  /** Holds the next reads at the source until let go; each answers what its text names. */
+  const holding = () => {
+    const waiting: (() => void)[] = [];
+    held = (r) =>
+      new Promise((resolve, reject) =>
+        waiting.push(() =>
+          r.text.includes('broken')
+            ? reject(new Error('no such filter'))
+            : resolve(listed({ [/# from (\S+)/.exec(r.text)?.[1] ?? 'fw-01']: '192.0.2.10' })),
+        ),
+      );
+    return {
+      waiting: () => waiting.length,
+      /** Lets go of all that wait, and holds no more. */
+      end: () => {
+        held = undefined;
+        for (const go of waiting.splice(0)) go();
+      },
+      next: async () => {
+        await expect.poll(() => waiting.length).toBeGreaterThan(0);
+        waiting.shift()?.();
+      },
+    };
+  };
+  const configure = async (words: string) => {
+    const saved = await call('POST', `/inventories/${inventory}/changes`, {
+      base: (await kept()).version,
+      text: `plugin: netbox.netbox.nb_inventory\n# from ${words}\n`,
+    });
+    expect(saved.status).toBe(201);
+    return saved.json.inventory.version as number;
+  };
+
+  it('runs with hosts read with the configuration it has, or is refused', async () => {
+    // Only when asked: nothing reads it again later by itself.
+    await call('PATCH', `/inventories/${inventory}`, { everyMinutes: 0 });
+    const source = holding();
+    try {
+      await configure('sw-old-01');
+      const reading = inventoryReads.read(inventory);
+      await expect.poll(source.waiting).toBe(1);
+      // Saved while it is read: what comes is of the old configuration.
+      const version = await configure('sw-new-01');
+      const early = await call('POST', `/operations/${operation}/launch`, {});
+      expect(early.status).toBe(422);
+      expect(early.json.message).toMatch(/changed and has not been read since/);
+      await source.next();
+      await expect.poll(source.waiting).toBe(1);
+      expect((await call('POST', `/operations/${operation}/launch`, {})).status).toBe(422);
+      expect((await kept()).next_read_at).toBeTruthy();
+      await source.next();
+      expect((await reading).ok).toBe(true);
+      expect((await call('POST', `/operations/${operation}/launch`, {})).status).toBe(201);
+      const job = await claimed();
+      expect(job?.run.workspaceInventory).toMatchObject({
+        version,
+        read: (await kept()).last_read,
+      });
+      expect(job?.inventoryText).toContain('sw-new-01');
+      expect(job?.inventoryText).not.toContain('sw-old-01');
+
+      // One that cannot be read: refused, saying why, not run with the hosts of the one before.
+      await configure('sw-new-01 broken');
+      const failing = inventoryReads.read(inventory);
+      await source.next();
+      expect((await failing).ok).toBe(false);
+      const refused = await call('POST', `/operations/${operation}/launch`, {});
+      expect(refused.status).toBe(422);
+      expect(refused.json.message).toMatch(/no such filter/);
+
+      // The same for other credentials; how often it is read changes no host.
+      await configure('sw-new-01');
+      const good = inventoryReads.read(inventory);
+      await source.next();
+      expect((await good).ok).toBe(true);
+      await call('PATCH', `/inventories/${inventory}`, { everyMinutes: 30 });
+      expect((await call('POST', `/operations/${operation}/launch`, {})).status).toBe(201);
+      await claimed();
+      await call('PATCH', `/inventories/${inventory}`, { credentials: [] });
+      expect((await call('POST', `/operations/${operation}/launch`, {})).status).toBe(422);
+    } finally {
+      source.end();
+      await call('PATCH', `/inventories/${inventory}`, {
+        credentials: [envCredential],
+        everyMinutes: 60,
+      });
+      await inventoryReads.readFresh(inventory);
+    }
+  });
+
+  it('a read asked for before a launch begins after the asking', async () => {
+    const source = holding();
+    try {
+      const going = inventoryReads.read(inventory);
+      await expect.poll(source.waiting).toBe(1);
+      const launch = call('POST', `/operations/${operation}/launch`, { readInventory: true });
+      const other = inventoryReads.readFresh(inventory);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(source.waiting()).toBe(1);
+      const at = reads.length;
+      await source.next();
+      await going;
+      // One more read, shared by the two who asked.
+      await source.next();
+      expect((await launch).status).toBe(201);
+      expect((await other).ok).toBe(true);
+      expect(reads.length).toBe(at + 1);
+      await claimed();
+    } finally {
+      source.end();
+    }
+  });
+
   it('refuses settings chosen on a page that someone changed since', async () => {
     const seen = (await call('GET', `/inventories/${inventory}`)).json.inventory;
     const mine = await call('PATCH', `/inventories/${inventory}`, {
@@ -438,18 +561,14 @@ describe('dynamic workspace inventories', () => {
   });
 
   it('does not run with an answer an older server kept: it is read again at the start', async () => {
-    const kept = await db()
-      .selectFrom('workspace_inventory')
-      .select('last_read')
-      .where('id', '=', inventory)
-      .executeTakeFirstOrThrow();
+    const { last_read } = await kept();
     const old =
       'all:\n  hosts:\n    fw-01:\n      description:\n        __ansible_unsafe: "{{ 1 }}"\n';
     await db()
       .updateTable('workspace_inventory_read')
       .set({ text: old })
       .where('inventory_id', '=', inventory)
-      .where('number', '=', kept.last_read as number)
+      .where('number', '=', last_read as number)
       .execute();
     const refused = await call('POST', `/operations/${operation}/launch`, {});
     expect(refused.status).toBe(422);
@@ -460,7 +579,7 @@ describe('dynamic workspace inventories', () => {
       await expect.poll(() => reads.length).toBe(count + 1);
       await expect
         .poll(async () => (await call('GET', `/inventories/${inventory}`)).json.inventory.dynamic)
-        .toMatchObject({ lastRead: { number: (kept.last_read as number) + 1 } });
+        .toMatchObject({ lastRead: { number: (last_read as number) + 1 } });
     } finally {
       inventoryReads.stop();
     }
@@ -470,6 +589,7 @@ describe('dynamic workspace inventories', () => {
 
   it('reads what is due on its schedule, and sets the next time', async () => {
     answer = { 'fw-01': '192.0.2.10', 'sw-edge-01': '192.0.2.21', 'sw-edge-02': '192.0.2.22' };
+    const { last_read } = await kept();
     await db()
       .updateTable('workspace_inventory')
       .set({ next_read_at: '2000-01-01T00:00:00.000Z' })
@@ -482,7 +602,7 @@ describe('dynamic workspace inventories', () => {
       .select(['last_read', 'next_read_at'])
       .where('id', '=', inventory)
       .executeTakeFirstOrThrow();
-    expect(row.last_read).toBe(4);
+    expect(row.last_read).toBeGreaterThan(last_read as number);
     // Hourly: the next read is an hour after this one.
     expect(new Date(row.next_read_at as string).getTime() - before).toBeGreaterThan(59 * 60_000);
     // Nothing else is due: another look reads nothing.

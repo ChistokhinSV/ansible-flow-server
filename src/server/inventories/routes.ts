@@ -177,7 +177,7 @@ export function registerWorkspaceInventories(
           .send({ error: 'unavailable', message: 'This server reads no inventories' });
       request.log.info({ by: me.login, inventory: inv.name }, 'Inventory read asked');
       const outcome = await Promise.race([
-        reads.read(inv.id),
+        reads.readFresh(inv.id),
         new Promise<undefined>((r) => setTimeout(() => r(undefined), READ_WAIT_MS).unref()),
       ]);
       const now = await inventories.get(inv.id);
