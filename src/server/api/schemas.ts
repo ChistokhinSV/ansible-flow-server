@@ -1838,6 +1838,7 @@ export const ANSWERS = {
     {
       limitHosts: listOf(str),
       inventoryText: { ...str, description: "AFS-424: the run's workspace inventory (YAML)" },
+      inventoryProblem: { ...str, description: 'AFS-489: why the run cannot have its inventory' },
       gate: open(obj({})),
       approvals: open(obj({})),
       earlierEvents: listOf(str),

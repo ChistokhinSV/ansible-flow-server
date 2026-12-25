@@ -191,6 +191,9 @@ All notable changes to Ansible Flow Server.
 - Inventory pages, previews and the MCP tool hide secrets in one-line maps, lists, anchors, comments and under all of Ansible's password names, such as `ansible_ssh_pass`.
 - Hosts and variables of a dynamic inventory reach a run exactly as the source gave them; text typed in NetBox is never evaluated as a template.
 - After a change of a dynamic inventory's configuration, launches wait for hosts read with it instead of using the old ones.
+- A run that waited through an upgrade with hosts an older version had read says why it stops and what to do. Before you upgrade, let runs on a dynamic inventory that are queued or wait for an approval finish, or cancel them.
+- When a dynamic inventory cannot be read again before a launch, the advice given is one that works.
+- Passwords in `curl -u`, `Authorization` headers, comments in plain words and pairs of a name and a value are hidden in inventories.
 - An operation's device scope now holds for every step: steps with a target of their own, subflows and delegated tasks count with the devices picked. A step whose devices cannot be known before the run is refused with the reason.
 - What would run, the real-run question and the operation's page name the devices steps reach besides the ones picked.
 - An operation's page starts only what it shows. When the mode, commit, inventory or form changed since it was opened, nothing runs: the page says what changed and asks again. Pages opened before the upgrade ask to be reloaded before a real run.

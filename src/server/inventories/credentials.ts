@@ -11,6 +11,7 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import type { Revealed } from '../secrets/credentials';
 import { KIND_NAME } from '../secrets/kinds';
+import { type AnswerChange, changedAnswer, isAnswer } from './answer';
 
 export const CREDENTIAL_VAR = 'afs_credential';
 /** The kinds a group or host may name: they say how to connect, and nothing run-wide. */
@@ -218,6 +219,7 @@ export async function runInventory(
     return `${seenAs}/${file}`;
   };
   const ops: InventoryChangeOp[] = [];
+  const changes: AnswerChange[] = [];
   for (const b of bindings) {
     const vars: Record<string, string> = {};
     for (const name of b.names) {
@@ -227,6 +229,7 @@ export async function runInventory(
       for (const v of Object.values(c.secret)) if (v) out.secrets.push(v);
     }
     ops.push({ op: 'remove_var', ...b.target, key: CREDENTIAL_VAR } as InventoryChangeOp);
+    changes.push({ ...b.target, remove: CREDENTIAL_VAR, set: vars });
     for (const [key, value] of Object.entries(vars))
       ops.push({ op: 'set_var', ...b.target, key, value, where: 'inventory' } as InventoryChangeOp);
   }
@@ -239,11 +242,17 @@ export async function runInventory(
         value: operationVars[key],
         where: 'inventory',
       } as InventoryChangeOp);
+      changes.push({ group: 'all', set: { [key]: operationVars[key] as string } });
       out.moved.push(key);
     }
-  const plan = planInventoryChanges(data as never, ops);
-  if ('error' in plan) throw new Error(plan.error);
-  out.text = plan.writes[0]?.text ?? text;
+  if (isAnswer(text)) {
+    // AFS-489: a dynamic inventory's answer stays the exact JSON it is.
+    out.text = changedAnswer(text, changes);
+  } else {
+    const plan = planInventoryChanges(data as never, ops);
+    if ('error' in plan) throw new Error(plan.error);
+    out.text = plan.writes[0]?.text ?? text;
+  }
   for (const [name, hosts] of countBy(hostCredentials(model, bindings)))
     out.notes.push(`"${name}" for ${hosts} host${hosts === 1 ? '' : 's'} of the inventory`);
   return out;

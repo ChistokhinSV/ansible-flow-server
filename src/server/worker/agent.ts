@@ -715,6 +715,7 @@ export class WorkerAgent {
       inputs: job.inputs,
       ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
       ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
+      ...(job.inventoryProblem ? { inventoryProblem: job.inventoryProblem } : {}),
     };
     void executor
       .runJob(run, link)

@@ -19,6 +19,7 @@ import {
 } from 'yaml';
 import {
   NAME_MASK,
+  namedSecret,
   secretInLine,
   secretInText,
   secretLooking,
@@ -152,13 +153,21 @@ function readPlaces(text: string, variables = false): Read {
     add(node, token.sep, ['map-value-ind'], at, where);
   };
   const values = (node: unknown, owner: string, path: Key[], full: Key[]) => {
-    if (isMap(node))
-      for (const { pair, name } of pairs(node)) {
-        const under = { owner, path: [...path, name], full: JSON.stringify([...full, name]) };
+    if (isMap(node)) {
+      const own = pairs(node);
+      // `{name: password, value: …}`: known by both, so another name does not bring the value back.
+      const said = Object.fromEntries(
+        own.map(({ pair, name }) => [name, isScalar(pair.value) ? pair.value.value : undefined]),
+      );
+      const secret = path.length ? namedSecret(said) : undefined;
+      const named = secret ? `value (${secret})` : 'value';
+      for (const { pair, name } of own) {
+        const known = name === 'value' ? named : name;
+        const under = { owner, path: [...path, known], full: JSON.stringify([...full, name]) };
         place(pair, under);
         values(pair.value, owner, under.path, [...full, name]);
       }
-    else if (isSeq(node)) {
+    } else if (isSeq(node)) {
       const items = (node as YAMLSeq & { srcToken?: { items?: { start: Token[] }[] } }).srcToken
         ?.items;
       node.items.forEach((item, i) => {

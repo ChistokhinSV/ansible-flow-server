@@ -81,7 +81,7 @@ To vault a value instead:
 3. Give the operation a `vault` [credential](credentials.md) with the same vault id and
    password, so runs can decrypt it.
 
-Masking goes by name, so a secret under another name (`snmp_community`) shows. Vault such values.
+Masking goes by name, so a secret under another name (`note`) shows. Vault such values.
 
 ## Changing it
 
@@ -181,10 +181,12 @@ An inventory's page has three tabs:
   text (masked), **Restore** saves it again as the newest version.
 
 What counts as a secret: a name with `password`, `passwd`, `pass`, `secret`, `token`, `key`, `psk`,
-`pwd`, `passphrase` or `community` (not `bgp_community`), so all of Ansible's own, such as
-`ansible_ssh_pass` and `ansible_become_pass`; everything under such a name; vaulted values; private
-keys; a password in a URL or in an option such as `sshpass -p`; and a value used under such a name
-through an anchor. A text that does not read as YAML shows nothing. An inventory script shows only
+`pwd`, `passphrase` or `community` (not `bgp_community`), or one that ends with `cred` or
+`credentials`, so all of Ansible's own, such as `ansible_ssh_pass` and `ansible_become_pass`;
+everything under such a name, and the value of a pair such as `{name: password, value: …}`; vaulted
+values; private keys; a password in a URL, in an option such as `sshpass -p` or `curl -u user:…`, or
+in an `Authorization: Bearer …` text; a comment such as `# root password is: …`; and a value used
+under such a name through an anchor. A text that does not read as YAML shows nothing. An inventory script shows only
 to those who may change the inventory, with the lines that look like a secret hidden. The
 **Inventory** tab of a project, its previews and the MCP tool hide the same.
 
@@ -283,6 +285,11 @@ everything typed into NetBox, stays marked, so a run never evaluates it as a tem
 whose name Ansible reads as a pattern (`sw-[01:03]`, `sw-01:22`) is refused at the read, because a
 run would work on other hosts. Hosts and groups are sorted by name.
 
+After an upgrade that keeps answers in a new way, each inventory is read again when the server
+starts. A run still queued, or waiting for an approval, with an answer the older version kept does
+not go on: it fails and says so, and is to be launched again. Let such runs finish, or cancel them,
+before you upgrade.
+
 A read that fails keeps the last good answer. The inventory says when and why, and the Home inbox
 of whoever may change it shows "The inventory NetBox sites could not be read" until a read goes
 well again. Values of the credentials it read with never show in the error.
@@ -290,8 +297,9 @@ well again. Values of the credentials it read with never show in the error.
 For a device just added at the source, open **Another branch or commit, a limit, a fresh read of
 the inventory** on the launch form and tick **Read the inventory again before the run**: the
 launch reads it first and the run uses that answer. A read already going on when you ask is waited
-for and another one follows, as it may have begun before the device was added. If that read fails, the launch is refused;
-launch without it to run with the last good answer.
+for and another one follows, as it may have begun before the device was added. If that read fails,
+the launch is refused; launch without it to run with the last good answer. When there is none a run
+may use (the configuration was changed since), the refusal says so: correct it and read it first.
 
 ### Hosts not in the inventory, for one check run
 

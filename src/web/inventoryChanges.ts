@@ -4,7 +4,7 @@
 // and the page says so. Change sets are forgotten at sign-out, so the next person on the browser
 // does not find them.
 import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
-import { secretInText, secretLooking } from '../server/inventory/secretNames';
+import { namedSecret, secretInText, secretLooking } from '../server/inventory/secretNames';
 
 type Op = InventoryChangeOp;
 
@@ -32,7 +32,10 @@ function secretInside(value: unknown): boolean {
   if (typeof value === 'string') return secretInText(value) !== undefined;
   if (Array.isArray(value)) return value.some(secretInside);
   if (value && typeof value === 'object')
-    return Object.entries(value).some(([k, v]) => secretLooking(k) || secretInside(v));
+    return (
+      !!namedSecret(value) ||
+      Object.entries(value).some(([k, v]) => secretLooking(k) || secretInside(v))
+    );
   return false;
 }
 

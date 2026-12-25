@@ -94,14 +94,17 @@ its working folder. Secret-looking variables are masked as run variables are.
   `ANSIBLE_INVENTORY_UNPARSED_FAILED`: an unparsed source otherwise answers an empty inventory with
   exit 0. Env credentials give their variables, a NetBox one `NETBOX_API` and `NETBOX_TOKEN`. Not
   read on remote workers: a server without an engine says so as a failed read.
-- The answer is turned into a YAML inventory (hosts with their variables under `all`, groups with
+- The answer is turned into an inventory file (hosts with their variables under `all`, groups with
   their hosts, variables and children), sorted, so the same answer is the same text. A different
   answer is a new numbered read (the newest 50 kept); the same one moves its time. Runs and the
   launch form read that text as they read a static inventory: no container at launch. A run keeps
   its read's number with the version.
-  Every text in it is quoted, numbers stay as written, unsafe text is `!unsafe` and vaulted values
-  `!vault` (AFS-489): Ansible reads YAML 1.1, where a bare `no` or `12:30` is something else. An
-  answer kept in the older form is not run with; it is read again when the server starts.
+  The file is JSON (AFS-489): Ansible's `yaml` plugin tries JSON before YAML, and only there are
+  the values exact, with Ansible's marks `__ansible_unsafe` and `__ansible_vault`. In YAML, Ansible
+  2.19 to 2.21 resolves an `!unsafe` text again, so an unsafe `no` was false and an unsafe `=` made
+  the file unreadable. The server's own pages read it with the marks left out, never a run. An
+  answer kept in an older form is not run with, and not converted, as what it lost is not known: it
+  is read again when the server starts, and a run queued with it fails, saying so.
 - A schedule looks every minute for inventories due (hourly by default, 0: only when asked). A
   failed read keeps the last good answer, records when and why (secret values hidden), and is an
   inbox item for who has rw on the workspace until a read goes well.
