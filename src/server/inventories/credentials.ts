@@ -330,7 +330,8 @@ const PART_NAME: Record<SecretPart, string> = {
  * (as extra variables they would win over every group). Undefined: the inventory names none.
  *
  * AFS-494: a host connects with the credentials named for it and no others, so where an outer
- * group's or the operation's key or password would reach it too, that part is set empty. What
+ * group's or the operation's key or password would reach it too, that part is set empty. A place
+ * that names only a become password says nothing of how to connect: that stays as it was. What
  * somebody wrote in the inventory itself (`ansible_user`, a key file) is left as it is.
  */
 export async function runInventory(
@@ -414,18 +415,22 @@ export async function runInventory(
   const empty = read.places.map(() => new Set<SecretPart>());
   const without = new Map<SecretPart, number>();
   let withAgent = 0;
+  const connects = (i: number) =>
+    !read.places[i]?.names.length || givesAt[i]?.has('key') || givesAt[i]?.has('password');
   const order = groupsInOrder(model, read.priority);
   for (const h of model.hosts) {
     const all = [...order(h).map((g) => `g ${g}`), `h ${h.name}`];
-    const last = all.findLast((k) => layers.has(k));
-    if (!last) continue;
-    const at = layers.get(last)?.at(-1) as number;
-    const named = (read.places[at]?.names.length ?? 0) > 0;
-    if (named && operation.key === 'agent') withAgent++;
+    const naming = all.flatMap((k) => layers.get(k) ?? []);
+    const last = naming.at(-1);
+    if (last === undefined) continue;
+    const connecting = naming.findLast(connects);
+    const named = (i: number) => (read.places[i]?.names.length ?? 0) > 0;
+    if (connecting !== undefined && named(connecting) && operation.key === 'agent') withAgent++;
     const ownOf = (k: string, part: Part) =>
       (k.startsWith('g ') ? read.own.group : read.own.host).get(k.slice(2))?.has(part) ?? false;
     for (const part of SECRET_PARTS) {
-      if (givesAt[at]?.has(part)) continue;
+      const at = part === 'become' ? last : connecting;
+      if (at === undefined || givesAt[at]?.has(part)) continue;
       // The operation's variables are put on `all` over what is written there; its key is not.
       const source = all.findLast(
         (k) =>
@@ -439,7 +444,7 @@ export async function runInventory(
         !(source === 'g all' && part !== 'key' && operationGives.has(part));
       if (written || (!source && !(part === 'key' && operationGives.has('key')))) continue;
       empty[at]?.add(part);
-      if (named && part === 'become') without.set(part, (without.get(part) ?? 0) + 1);
+      if (named(at) && part === 'become') without.set(part, (without.get(part) ?? 0) + 1);
     }
   }
 
@@ -447,9 +452,11 @@ export async function runInventory(
   const ops: InventoryChangeOp[] = [];
   const changes: AnswerChange[] = [];
   for (const [key, value] of Object.entries(ofOperation)) {
-    // Named on `all`, the credentials are every host's: only a user they do not say is left.
+    // Named on `all`, the credentials are every host's: only a user they do not say is left, and
+    // how to connect when they are for becoming only.
     if (
       onAll >= 0 &&
+      (connects(onAll) || key.startsWith('ansible_become')) &&
       (key !== 'ansible_user' ||
         varsAt[onAll]?.ansible_user !== undefined ||
         read.own.group.get('all')?.has('user'))

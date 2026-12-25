@@ -463,7 +463,13 @@ describe.skipIf(!image || !workerImage)(
       expect(lost.lost).toMatchObject({ reason: 'limit', worker: 'dc-east-1' });
 
       // Run again on the other worker, before the lost run's report comes.
-      const made = await api('POST', `/api/v2/runs/${run.id}/relaunch`, { avoidWorker: true });
+      const check = await api('POST', `/api/v2/runs/${run.id}/relaunch/check`, {
+        avoidWorker: true,
+      });
+      const made = await api('POST', `/api/v2/runs/${run.id}/relaunch`, {
+        avoidWorker: true,
+        expect: check.json.expect,
+      });
       expect(made.status, JSON.stringify(made.json)).toBe(201);
       const again = made.json;
       await targets(again.id, [west]);

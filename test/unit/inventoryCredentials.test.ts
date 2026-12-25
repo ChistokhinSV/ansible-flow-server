@@ -221,6 +221,47 @@ describe('credentials on inventory groups and hosts', () => {
     });
   });
 
+  it('AFS-494: a host that names only a become password still connects as it would without it', async () => {
+    const login: Revealed[] = [
+      {
+        kind: 'login',
+        name: 'ops-login',
+        fields: { username: 'ops' },
+        secret: { password: 'op3' },
+      },
+    ];
+    const only = 'all:\n  hosts:\n    sw-01:\n      afs_credential: lab-become\n';
+    const become = { ansible_become_password: 'b3come-lab', ansible_become_method: 'enable' };
+    // Not emptied: the operation's key (given to every host) and its login reach the host.
+    expect((await runOf(only, OPERATION)).all.hosts['sw-01']).toEqual(become);
+    const byLogin = await runOf(only, login);
+    expect(byLogin.all.hosts['sw-01']).toEqual(become);
+    expect(byLogin.all.vars).toEqual({ ansible_user: 'ops', ansible_password: 'op3' });
+    // The same named on all.
+    const onAll = await runOf(
+      'all:\n  vars:\n    afs_credential: lab-become\n  hosts:\n    sw-01: {}\n',
+      login,
+    );
+    expect(onAll.all.vars).toEqual({ ansible_user: 'ops', ansible_password: 'op3', ...become });
+    // Beneath a group with a key: that group's key, and still not the operation's login.
+    const nested = await runOf(
+      `all:
+  children:
+    edge:
+      vars: {afs_credential: lab-ssh}
+      hosts:
+        sw-01: {afs_credential: lab-become}
+`,
+      login,
+    );
+    expect(nested.all.children.edge.hosts['sw-01']).toEqual(become);
+    expect(nested.all.children.edge.vars).toMatchObject({
+      ansible_user: 'netops',
+      ansible_private_key_file: `${CREDENTIAL_DIR}/inventory-key-1`,
+      ansible_password: '',
+    });
+  });
+
   it('AFS-494: what is written in the inventory itself wins, and is never emptied', async () => {
     const { all } = await runOf(`all:
   vars:

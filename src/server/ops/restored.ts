@@ -47,7 +47,7 @@ export async function restoring(dataDir: string, file: string): Promise<() => Pr
 export function unfinishedRestore(config: { dataDir: string }): string | undefined {
   const mark = join(config.dataDir, CUT);
   if (!existsSync(mark)) return undefined;
-  return `A restore into this server was cut off, so its data is not complete. Run it again with --force: restore <file> --force. (To start with what is there instead, remove ${mark}.)`;
+  return `A restore into this server was cut off, so its data is not complete. Run it again, or restore another backup, with --force: restore <file> --force.`;
 }
 
 export interface Settled {

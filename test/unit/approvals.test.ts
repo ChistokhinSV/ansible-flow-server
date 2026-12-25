@@ -775,6 +775,11 @@ describe('a run of a flow with an approval', () => {
       expect(refused.json().message).toBe(
         'You launched this run, so others decide its approvals (only an administrator can change that). gary (change-board) decides it',
       );
+      // With nobody in it the group cannot decide: an administrator can, and is what is said.
+      await setMembers(database.db, board.id, []);
+      const [none] = (await call('dana', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
+      expect(none.deciders).toEqual([]);
+      await setMembers(database.db, board.id, [ids.omar as string, ids.gary as string]);
       // The same names for everyone: the launcher does not decide it, whoever reads.
       const [theirs] = (await call('gary', 'GET', `/api/v2/runs/${run.id}/approvals`)).json();
       expect(theirs).toMatchObject({ mayDecide: true, deciders: ['gary (change-board)'] });

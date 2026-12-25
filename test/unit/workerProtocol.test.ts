@@ -975,6 +975,24 @@ describe('AFS-473: a worker that cannot run, and two with one name', () => {
     expect(lines.join('\n')).toContain('work in another data folder');
   });
 
+  it('AFS-477: a second worker on a data folder in use leaves its files alone', async () => {
+    const w = await registered('dc-twofold-1');
+    const first = worker(w.token, async () => ({}), port, engineOf().engine);
+    await first.agent.start();
+    const going = ['runs', 'secrets-tmp', 'work'].map((d) => join(first.dataDir, d, 'going'));
+    for (const d of going) mkdirSync(d, { recursive: true });
+    const second = worker('', async () => ({}), port, engineOf().engine, first.dataDir);
+    const started = second.agent.start();
+    try {
+      await until(() => lines.join('\n').includes('Another server runs on the data folder'));
+      expect(going.map((d) => existsSync(d))).toEqual([true, true, true]);
+    } finally {
+      await second.agent.stop();
+      await first.agent.stop();
+    }
+    await Promise.race([started, new Promise((r) => setTimeout(r, 1_000))]);
+  });
+
   it('a worker renamed on its page learns its name', async () => {
     const w = await registered('dc-name-1');
     const { agent, dataDir } = worker(w.token, async () => ({}), port, engineOf().engine);

@@ -711,11 +711,17 @@ export async function decidersOf(
 
 /**
  * AFS-211: a group among the deciders that the launcher is in says who else decides: "Sam Reyes
- * (change-board)", its other members by name; a group with nobody else is left out. A launcher
+ * (change-board)", its other members by name; a group with nobody else, or with no members at
+ * all (AFS-493), is left out. A launcher
  * who reads "change-board decides it" while in change-board cannot tell who can act.
  */
 async function apartFrom(db: Db, names: string[], out: readonly string[]): Promise<string[]> {
-  if (!names.length || !out.length) return names;
+  if (!names.length) return names;
+  const groups = new Set(
+    (await db.selectFrom('user_group').select('name').where('name', 'in', names).execute()).map(
+      (g) => g.name,
+    ),
+  );
   const rows = await db
     .selectFrom('user_group')
     .innerJoin('group_member', 'group_member.group_id', 'user_group.id')
@@ -733,6 +739,7 @@ async function apartFrom(db: Db, names: string[], out: readonly string[]): Promi
   for (const r of rows) members.set(r.group, [...(members.get(r.group) ?? []), r]);
   return names.flatMap((name) => {
     const of = members.get(name);
+    if (groups.has(name) && !of?.some((m) => !m.disabled)) return [];
     if (!of?.some((m) => out.includes(m.user))) return [name];
     const others = of
       .filter((m) => !out.includes(m.user) && !m.disabled)

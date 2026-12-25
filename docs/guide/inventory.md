@@ -235,9 +235,11 @@ on a range such as `sw-[01:03]`, it is that of every host of the range.
 
 A host that has credentials named for it uses **only those**: no key or password of an outer group
 or of the operation is offered to it. So name everything it needs: with only a login or an SSH key
-named, it gets no become password, and the run's output says for how many hosts that is so. Two
+named, it gets no become password, and the run's output says for how many hosts that is so. Three
 things to know:
 
+- A host or group that names only a become password still connects as it would without it: with the
+  key or login of an outer group, else the operation's.
 - An SSH key without a user name signs in as the user the host would have otherwise: the
   inventory's `ansible_user`, or that of an outer credential or of the operation.
 - When the operation's SSH key has a passphrase, it is held by an ssh-agent for the whole run, and
