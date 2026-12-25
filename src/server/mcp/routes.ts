@@ -25,6 +25,7 @@ import { INVENTORY_TOOL, listInventory } from '../inventory/mcp';
 import { serverMeta } from '../meta';
 import { ProjectFlows } from '../projects/flows';
 import type { Git } from '../projects/git';
+import { type LostReport, partWayHosts } from '../runs/contact';
 import { type RunCursor, runCursor } from '../runs/cursor';
 import {
   countsText,
@@ -811,7 +812,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           ranOn?: { name: string };
           contact?: { lostAt: string; limit: string; worker: string };
           lost?: { reason: string; at: string };
-          lostReport?: { hosts: { host: string; place: string; step?: string }[] };
+          lostReport?: LostReport;
           lateReport?: { receivedAt: string; outcome?: string };
         };
         const queued =
@@ -1224,11 +1225,11 @@ function contactWords(run: {
   contact?: { lostAt: string; limit: string; worker: string };
   engineAway?: { since: string };
   lost?: { reason: string; at: string; paused?: { step: string; after?: true } };
-  lostReport?: { hosts: { host: string; place: string; step?: string }[] };
+  lostReport?: LostReport;
   lateReport?: { receivedAt: string; outcome?: string };
 }): { contact?: Record<string, unknown> } {
   const worker = run.contact?.worker || (run.ranOn?.name ?? 'its worker');
-  const partWay = (run.lostReport?.hosts ?? []).filter((h) => h.place === 'in').map((h) => h.host);
+  const partWay = partWayHosts(run.lostReport);
   if (run.state === 'running' && run.contact)
     return {
       contact: {

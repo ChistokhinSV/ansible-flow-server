@@ -10,7 +10,7 @@ import type { ApprovalLists } from '../approvals/routes';
 import type { Schema } from '../db/schema';
 import { summarizeFlow } from '../flows';
 import type { Git } from '../projects/git';
-import { contactOf } from '../runs/contact';
+import { contactOf, partWayHosts } from '../runs/contact';
 import type { RunQueue } from '../runs/queue';
 import type { CertificateInfo } from '../tls/types';
 import { contactItems } from './contact';
@@ -549,7 +549,7 @@ function lostFacts(r: {
 }): NonNullable<InboxItem['failure']> {
   const lost = contactOf(r.late_report_json).lost;
   const why = (lost?.reason ?? r.lost_reason) as 'limit' | 'given-up' | 'revoked' | null;
-  const partWay = (lost?.report?.hosts ?? []).filter((h) => h.place === 'in').map((h) => h.host);
+  const partWay = partWayHosts(lost?.report);
   return {
     ...(why ? { why } : {}),
     ...(r.worker_name ? { worker: r.worker_name } : {}),

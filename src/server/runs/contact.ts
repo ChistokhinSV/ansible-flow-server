@@ -15,7 +15,7 @@ export type LostReason = 'limit' | 'given-up' | 'revoked';
  *   in           in the step the run was in, not through it: it may be part-way
  *   not-reached  the run had not reached it (or nothing of it was said)
  *   changed      a task of its last step changed it, and it went on
- *   ran          it went through its last step, nothing changed there
+ *   ran          it went through its last step, which reported no change
  *   failed       it failed at a step and went no further
  */
 export type HostPlaceKind = 'in' | 'not-reached' | 'changed' | 'ran' | 'failed';
@@ -29,6 +29,8 @@ export interface HostPlace {
   finished: boolean;
   /** When its last change was made (the end of that step), for "changed at 22:16". */
   at?: string;
+  /** AFS-515: whether it was changed is not known: the run said nothing of it. */
+  changeUnknown?: true;
 }
 
 /** How far a lost run got: the step it was in, and each host, those that may be part-way first. */
@@ -99,6 +101,14 @@ export interface SummaryOfPlaces {
   outcome?: Record<string, string>;
 }
 
+const part = (p: HostPlace) => (p.place === 'in' ? 0 : p.place === 'not-reached' ? 1 : 2);
+/** Those that may be part-way first, then those not reached, then the rest as they were. */
+export const sorted = (hosts: HostPlace[]): HostPlace[] =>
+  hosts
+    .map((p, i) => [p, i] as const)
+    .sort(([a, i], [b, j]) => part(a) - part(b) || i - j)
+    .map(([p]) => p);
+
 /** A step's title by its node id, from the designer's events: each play is "[key] Title". */
 export function titlesOf(events: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -108,6 +118,35 @@ export function titlesOf(events: string): Map<string, string> {
       const e = JSON.parse(line) as { event?: string; node?: string; name?: string };
       if (e.event === 'play' && e.node && e.name && !out.has(e.node))
         out.set(e.node, e.name.replace(/^\[[^\]]*\]\s*/, ''));
+    } catch {}
+  }
+  return out;
+}
+
+/**
+ * AFS-515: the hosts each step changed, from the run's events (every segment of it). A view kept
+ * just after an approval has no `changed`: it is not known until the segment after it has spoken,
+ * though the segments before did say. Undefined when no result says whether it changed its host.
+ */
+export function changesIn(events: string): Record<string, string[]> | undefined {
+  let out: Record<string, string[]> | undefined;
+  let play: string | undefined;
+  for (const line of events.split('\n')) {
+    try {
+      const e = JSON.parse(line) as {
+        event?: string;
+        node?: string | null;
+        steps?: string[];
+        host?: string;
+        status?: string;
+        changed?: boolean;
+      };
+      if (e?.event === 'play') play = e.node ?? e.steps?.at(-1);
+      if (e?.event !== 'result' || typeof e.changed !== 'boolean') continue;
+      out ??= {};
+      const step = e.node ?? play;
+      if (!step || !e.host || !e.changed || e.status !== 'ok') continue;
+      out[step] = [...new Set([...(out[step] ?? []), e.host])];
     } catch {}
   }
   return out;
@@ -185,32 +224,33 @@ export function hostPlaces(
         ...(end ? { at: iso(end) } : {}),
       });
     } else if (through)
-      out.push({ host, place: 'ran', step: titles.get(through) as string, finished: true });
+      out.push({
+        host,
+        place: 'ran',
+        step: titles.get(through) as string,
+        finished: true,
+        ...(s.changed ? {} : { changeUnknown: true as const }),
+      });
     else out.push({ host, place: 'not-reached', finished: false });
   }
   for (const host of named)
     if (host && !hosts.includes(host)) out.push({ host, place: 'not-reached', finished: false });
-  const rank = (p: HostPlace) => (p.place === 'in' ? 0 : p.place === 'not-reached' ? 1 : 2);
-  return {
-    ...(running ? { step: titles.get(running) } : {}),
-    hosts: out
-      .map((p, i) => [p, i] as const)
-      .sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j)
-      .map(([p]) => p),
-  };
+  return { ...(running ? { step: titles.get(running) } : {}), hosts: sorted(out) };
 }
 
 /** One host's place in words: "changed at Apply config", "in Apply config when contact was lost". */
-export function placeWords(p: HostPlace, late = false): string {
+export function placeWords(p: HostPlace, late = false, time = ''): string {
+  // AFS-515: a lost run's host that had more to do: nobody heard what happened to it since.
+  const since = p.finished || late ? '' : '; what it did after that is not known';
   switch (p.place) {
     case 'in':
       return late ? `in ${p.step ?? 'a step'}` : `in ${p.step ?? 'a step'} when contact was lost`;
     case 'not-reached':
       return 'not reached';
     case 'changed':
-      return p.step ? `changed at ${p.step}` : 'changed';
+      return `${p.step ? `changed at ${p.step}` : 'changed'}${time && ` (${time})`}${since}`;
     case 'ran':
-      return p.step ? `through ${p.step}, nothing changed` : 'ran, nothing changed';
+      return `${p.step ? `through ${p.step}` : 'ran'}, ${p.changeUnknown ? 'whether it changed is not known' : 'no change reported'}${since}`;
     default:
       return p.step ? `failed at ${p.step}` : 'failed';
   }
@@ -235,6 +275,33 @@ export function stoppedShort(
     return { ...p, finished: false };
   });
 }
+
+/**
+ * AFS-515: how far a lost run got, by the flow: only a host at one of its ends is finished
+ * (`stopped`: the others, with the step each was on its way to). The server may not have heard of
+ * that step, so the report's own last step is not said when no host is in it.
+ */
+export function asFarAsKnown(
+  report: LostReport,
+  stopped: readonly { host: string; title?: string }[],
+): LostReport {
+  const hosts = sorted(stoppedShort(report.hosts, stopped));
+  const steps = new Set(hosts.flatMap((h) => (h.place === 'in' && h.step ? [h.step] : [])));
+  const step =
+    !steps.size || (report.step && steps.has(report.step))
+      ? report.step
+      : steps.size === 1
+        ? [...steps][0]
+        : undefined;
+  return { ...(step ? { step } : {}), hosts };
+}
+
+/**
+ * The hosts that may be half changed: in a step, or on their way to the next one when nobody heard
+ * from them any more (AFS-515).
+ */
+export const partWayHosts = (report: LostReport | undefined): string[] =>
+  (report?.hosts ?? []).filter((h) => !h.finished && h.place !== 'not-reached').map((h) => h.host);
 
 /** The hosts not finished: in progress or not reached (Run again on another worker starts with these). */
 export const notFinished = (report: LostReport | undefined): string[] =>

@@ -34,7 +34,7 @@ import {
   stoppedShort,
   titlesOf,
 } from '../runs/contact';
-import { eventsOf } from '../runs/contactRoutes';
+import { eventsOf, lostReportOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
 import { endedShort, type ViewOfEnd } from '../runs/cut';
 import { hide } from '../runs/executor';
@@ -698,14 +698,7 @@ export class WorkerJobs {
   private async lostNow(id: string) {
     const { queue } = this.deps;
     const run = await queue.get(id);
-    if (!run) return undefined;
-    const view = (await queue.view(id)) as { summary?: SummaryOfPlaces } | undefined;
-    return hostPlaces(
-      view?.summary,
-      titlesOf(await eventsOf(queue, id)),
-      run.hostLimit ? await queue.limitDevicesOf(id) : [],
-      true,
-    );
+    return run && lostReportOf(queue, run);
   }
 
   /**

@@ -3,7 +3,7 @@
 // again on another worker with the hosts that did not finish. Hosts changed by both a lost run and
 // its run again are said on both runs.
 import { useEffect, useId, useRef, useState } from 'react';
-import { type HostPlace, notFinished, placeWords } from '../server/runs/contact';
+import { type HostPlace, notFinished, partWayHosts, placeWords } from '../server/runs/contact';
 import { api, type RelaunchBody, type Run } from './api';
 import { ask } from './confirm';
 import { Link } from './router';
@@ -12,8 +12,14 @@ const hhmm = (at: string | undefined) => (at ? `${at.slice(11, 16)} UTC` : '');
 const hostsWord = (n: number) => `${n} ${n === 1 ? 'host' : 'hosts'}`;
 const list = (names: string[], max = 5) =>
   `${names.slice(0, max).join(', ')}${names.length > max ? ` and ${names.length - max} more` : ''}`;
-const partWayOf = (run: Run) =>
-  (run.lostReport?.hosts ?? []).filter((h) => h.place === 'in').map((h) => h.host);
+const partWayOf = (run: Run) => partWayHosts(run.lostReport);
+/** The step those hosts were in, when it is the one step of them all. */
+const partWayStep = (run: Run) => {
+  const names = new Set(partWayOf(run));
+  const at = (run.lostReport?.hosts ?? []).filter((h) => names.has(h.host));
+  const step = run.lostReport?.step;
+  return step && at.every((h) => h.place === 'in' && h.step === step) ? step : 'a step';
+};
 
 /** Why a run was lost, in words. */
 export function lostWhy(run: Run): string {
@@ -209,7 +215,7 @@ function LostReportDialog({ run, onClose }: { run: Run; onClose(): void }) {
       <p>
         {hostsWord(report.hosts.length)}
         {partWay
-          ? `, ${partWay} part-way through ${report.step ?? 'a step'} when contact was lost: ${partWay === 1 ? 'it' : 'they'} may be half changed.`
+          ? `, ${partWay} part-way through ${partWayStep(run)} when contact was lost: ${partWay === 1 ? 'it' : 'they'} may be half changed.`
           : '.'}
       </p>
       <div className="lost-report-table">
@@ -223,7 +229,10 @@ function LostReportDialog({ run, onClose }: { run: Run; onClose(): void }) {
           </thead>
           <tbody>
             {report.hosts.map((h) => (
-              <tr key={h.host} className={h.place === 'in' ? 'part-way' : undefined}>
+              <tr
+                key={h.host}
+                className={!h.finished && h.place !== 'not-reached' ? 'part-way' : undefined}
+              >
                 <th scope="row">{h.host}</th>
                 <td>{placeText(h)}</td>
                 {late.size > 0 && (
@@ -243,8 +252,7 @@ function LostReportDialog({ run, onClose }: { run: Run; onClose(): void }) {
   );
 }
 
-const placeText = (h: HostPlace, late = false) =>
-  `${placeWords(h, late)}${h.place === 'changed' && h.at ? ` (${hhmm(h.at)})` : ''}`;
+const placeText = (h: HostPlace, late = false) => placeWords(h, late, hhmm(h.at));
 
 /** Opens a dialog as the page's own modal (Escape closes it), the focus back where it was after. */
 function useModal(ref: { current: HTMLDialogElement | null }) {
@@ -322,9 +330,8 @@ function ElsewhereDialog({
         <>
           <p className="warn-text" role="alert">
             {list(partWay, 8)} {partWay.length === 1 ? 'was' : 'were'} part-way through{' '}
-            {report?.step ?? 'a step'} when contact was lost: {partWay.length === 1 ? 'it' : 'they'}{' '}
-            may be half changed, and {worker} may still be running it. A real run changes them
-            again.
+            {partWayStep(run)} when contact was lost: {partWay.length === 1 ? 'it' : 'they'} may be
+            half changed, and {worker} may still be running it. A real run changes them again.
           </p>
           <div className="actions confirm-actions">
             <button type="button" className="danger" onClick={() => onStart(body('real'))}>

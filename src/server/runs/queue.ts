@@ -12,6 +12,7 @@
 // A run whose worker stops answering before the run started is given to another worker; after
 // it started it is "lost", never started again: a real run may have changed machines halfway.
 import { randomBytes, randomUUID } from 'node:crypto';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql } from 'kysely';
 import { recordAudit } from '../audit/store';
@@ -612,6 +613,9 @@ export class RunQueue {
   keepStoredInputs(config: string, changes: Record<string, string | null>): Promise<void> {
     return keepStoredInputs(this.db, this.key, config, changes);
   }
+
+  /** AFS-515: the flow a run ran, at its commit (the app sets it; the queue has no git). */
+  flowOf?: (run: Pick<Run, 'project' | 'commit' | 'flow'>) => Promise<FlowDocument | undefined>;
 
   /** AFS-464: why the built-in worker of this server takes no run now (its executor says). */
   builtInWaits?: () => string | undefined;

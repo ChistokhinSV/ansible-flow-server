@@ -7,7 +7,15 @@ import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
-import { hostPlaces, type LostReport, type SummaryOfPlaces, titlesOf } from './contact';
+import {
+  asFarAsKnown,
+  changesIn,
+  hostPlaces,
+  type LostReport,
+  type SummaryOfPlaces,
+  titlesOf,
+} from './contact';
+import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from './hostSets';
 import type { RunHub } from './hub';
 import type { Run, RunQueue } from './queue';
 
@@ -39,10 +47,24 @@ export async function lostReportOf(
   const view = (hub?.live(run.id) ?? (await queue.view(run.id))) as
     | { summary?: SummaryOfPlaces }
     | undefined;
-  const titles = titlesOf(await eventsOf(queue, run.id));
+  const events = await eventsOf(queue, run.id);
+  const titles = titlesOf(events);
+  // AFS-515: what the view does not know of changes, the events of the segments before may say.
+  const changed = view?.summary?.changed ?? changesIn(events);
+  const summary = view?.summary && { ...view.summary, ...(changed ? { changed } : {}) };
   // AFS-432: every device of the limit, not the 20 the pages show, and never the controller.
   const limited = run.hostLimit ? await queue.limitDevicesOf(run.id) : [];
-  return hostPlaces(view?.summary, titles, limited, true);
+  const report = hostPlaces(summary, titles, limited, true);
+  // AFS-515: only a host at an end of the flow is finished. One past its last step known was on
+  // its way into the next, which the server had not heard of. Without the flow none is.
+  const doc = await queue.flowOf?.(run).catch(() => undefined);
+  const { stopped } = hostSets(
+    view as ViewOfHosts | undefined,
+    (doc?.nodes ?? []) as unknown as FlowStep[],
+    true,
+    (doc?.edges ?? []) as unknown as FlowEdge[],
+  );
+  return asFarAsKnown(report, stopped);
 }
 
 export function registerContact(

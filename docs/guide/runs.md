@@ -446,11 +446,15 @@ got…** opens a table of each host's last known place (with a late report, wher
   then be changed twice.
 - A **lost** run says why: given up on (by whom), past its contact limit, or its worker was revoked.
   **How far it got** lists each host: in the step the run was in when contact was lost (it may be
-  part-way, first in the list), not reached, changed at a step, through a step with nothing
-  changed, or failed. A host still in a step reads "in" it even if Ansible had not begun it there:
-  the run's events say results, not what was about to happen.
+  part-way, first in the list), not reached, changed at a step, through a step that reported no
+  change, or failed. A host still in a step reads "in" it even if Ansible had not begun it there:
+  the run's events say results, not what was about to happen. Only a host that failed or was at an
+  end of the flow counts as finished. One that was changed on its way reads "changed at Apply
+  config; what it did after that is not known", and where the run said nothing of changes, "whether
+  it changed is not known" (in the API `finished: false` and `changeUnknown: true`).
 - **Run again on another worker…** runs it again, never on the worker it was lost with:
-  **Not finished** (the hosts in a step or not reached, the default), **All**, or **Choose**. A real
+  **Not finished** (every host that was not at an end of the flow, the default), **All**, or
+  **Choose**. A real
   run over hosts that were part-way asks first, naming them, and offers **Check run instead**.
   The API: `POST /api/v2/runs/<id>/relaunch` with `"hosts": "not-finished"` and
   `"avoidWorker": true`.

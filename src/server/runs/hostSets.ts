@@ -84,6 +84,8 @@ export interface ViewOfHosts {
     };
   };
   stoppedAt?: string;
+  /** The run's approvals, by node: a decided one lets its hosts go on by its port. */
+  approvals?: Record<string, { status?: string }>;
 }
 
 /** One host of a set, with the step it went wrong at (its id, as a pause point, and title). */
@@ -266,7 +268,18 @@ export function hostSets(
       )
       .sort(([a], [b]) => (s.timings?.[b]?.start ?? 0) - (s.timings?.[a]?.start ?? 0))[0];
     if (!last) return undefined;
-    const to = edges.find((e) => e.from.node === last[0] && e.from.port === last[1])?.to.node;
+    const along = (node: string, port: string) =>
+      edges.find((e) => e.from.node === node && e.from.port === port)?.to.node;
+    let to = along(last[0], last[1]);
+    // AFS-515: past an approval that was decided, though no step after it was heard of yet.
+    for (const seen = new Set<string>(); to && !seen.has(to); ) {
+      seen.add(to);
+      const status = view?.approvals?.[to]?.status;
+      if (to === view?.stoppedAt || !status || status === 'waiting') break;
+      const next = along(to, status === 'timed out' ? 'timeout' : status);
+      if (!next) break;
+      to = next;
+    }
     return to && steps.get(to)?.step.type !== 'end' ? to : undefined;
   };
   /** The approval that did not let the host on, and how: rejected, or nobody decided in time. */
