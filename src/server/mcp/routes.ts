@@ -12,13 +12,14 @@
 //     read; a check asked only with a token that allows run control).
 // The server's tools call the server's own API in-process with the caller's token: the same access
 // checks, the same limits of a token made for one workspace, the same audit entries (source mcp).
+
 import { runTool } from '@ansible-flow/core/ai/handlers';
 import { TOOL_SPECS } from '@ansible-flow/core/ai/specs';
 import { Server, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { Access } from '../access/grants';
-import { comparedLines, evidenceWords, type Gate, waysOut } from '../approvals/types';
+import { comparedLines, evidenceWords, type Gate, throughWords, waysOut } from '../approvals/types';
 import type { Schema } from '../db/schema';
 import type { Inbox, InboxItem, InboxVerb } from '../inbox/types';
 import { INVENTORY_TOOL, listInventory } from '../inventory/mcp';
@@ -996,6 +997,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                 : {}),
               ...(gate.deadline ? { deadline: gate.deadline } : {}),
               launchedBy: a.requestedBy,
+              ...(throughWords(a).length ? { launchedThrough: throughWords(a) } : {}),
               mayDecide: a.mayDecide,
               ...(a.why ? { why: a.why } : {}),
             };

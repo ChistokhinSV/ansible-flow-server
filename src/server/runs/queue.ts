@@ -11,9 +11,12 @@
 //
 // A run whose worker stops answering before the run started is given to another worker; after
 // it started it is "lost", never started again: a real run may have changed machines halfway.
+
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql } from 'kysely';
+import { changersJson, type LaunchedThrough } from '../approvals/shapers';
+import type { RunChanger } from '../approvals/types';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
 import { inventoryProblem, inventoryTextAt } from '../inventories/store';
@@ -112,6 +115,10 @@ export interface Run {
   state: RunState;
   /** AFS-143: `name`, the person's display name, where the API adds it (runs/routes.ts). */
   requestedBy: { id: string; login: string; name?: string };
+  /** AFS-493: who else decided what it does: they do not decide its approvals either. */
+  changedBy?: RunChanger[];
+  /** AFS-493: the signed link it was started through, by name. */
+  signedLink?: string;
   createdAt: string;
   /** When a worker took it last. */
   claimedAt?: string;
@@ -946,6 +953,7 @@ export class RunQueue {
       credentials: JSON.parse(row.credentials_json) as string[],
       state: row.state as RunState,
       requestedBy: { id: row.requested_by, login: row.requested_login },
+      ...(row.shaped_by_json ? (JSON.parse(row.shaped_by_json) as LaunchedThrough) : {}),
       createdAt: row.created_at,
       ...(row.claimed_at ? { claimedAt: row.claimed_at } : {}),
       ...(row.started_at ? { startedAt: row.started_at } : {}),
@@ -1092,6 +1100,7 @@ export class RunQueue {
         segments_json: null,
         dev_bundle: launch.dev ?? null,
         schedule_id: launch.schedule ?? null,
+        shaped_by_json: launch.through ? JSON.stringify(launch.through) : null,
         action_title: launch.published ?? null,
         step_json: launch.step ? JSON.stringify(launch.step) : null,
         step_paused: null,
@@ -1178,6 +1187,7 @@ export class RunQueue {
         segments_json: null,
         dev_bundle: null,
         schedule_id: null,
+        shaped_by_json: null,
         action_title: null,
         step_json: null,
         step_paused: null,
@@ -2230,6 +2240,8 @@ export class RunQueue {
         // A run again is launched by the person who asked for it, never by the old run's
         // schedule: copying schedule_id made it read "scheduled" (AFS-309).
         schedule_id: null,
+        // AFS-493: who chose what the old run did is behind this one too; its signed link is not.
+        shaped_by_json: changersJson(old.shaped_by_json),
         state: 'queued',
         requested_by: by.id,
         requested_login: by.login,

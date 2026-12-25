@@ -480,6 +480,11 @@ export interface RunTable {
   dev_bundle: string | null;
   /** AFS-34: the schedule that launched it. */
   schedule_id: string | null;
+  /**
+   * AFS-493: who else decided what it does, and the signed link it came by
+   * (approvals/shapers.ts LaunchedThrough), as JSON; null: its launcher alone.
+   */
+  shaped_by_json: string | null;
   /** AFS-175: started through an action: the action's title then; null: not through one. */
   action_title: string | null;
   /**
@@ -808,6 +813,18 @@ export interface ScheduleTable {
   updated_at: string;
 }
 
+/** AFS-493: who last changed each setting that decides what a schedule or an operation runs. */
+export interface SettingChangeTable {
+  /** `schedule` or `operation`. */
+  kind: string;
+  object_id: string;
+  /** A setting's name; a start value is `inputs.<name>`; `made`: who made the schedule. */
+  setting: string;
+  user_id: string;
+  login: string;
+  at: IsoTime;
+}
+
 export interface DevBundleTable {
   id: string;
   project_id: string;
@@ -1108,6 +1125,7 @@ export interface Schema {
   flow_draft_edit: FlowDraftEditTable;
   dev_bundle: DevBundleTable;
   schedule: ScheduleTable;
+  setting_change: SettingChangeTable;
   environment: EnvironmentTable;
   workspace_inventory: WorkspaceInventoryTable;
   workspace_inventory_version: WorkspaceInventoryVersionTable;

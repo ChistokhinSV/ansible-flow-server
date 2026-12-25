@@ -218,7 +218,7 @@ export async function unknownNames(db: Db, names: string[]): Promise<string[]> {
 export async function approverContacts(
   db: Db,
   place: { workspace: string; project: string; flowFile: string },
-  except?: string,
+  except: readonly string[] = [],
 ): Promise<Contact[]> {
   const grants = await db
     .selectFrom('access_grant')
@@ -234,22 +234,20 @@ export async function approverContacts(
     .execute();
   const users = grants.filter((g) => g.principal_type === 'user').map((g) => g.principal_id);
   const groups = grants.filter((g) => g.principal_type === 'group').map((g) => g.principal_id);
-  const exceptLogin = except
-    ? (
-        await db
-          .selectFrom('user_account')
-          .select('login')
-          .where('id', '=', except)
-          .executeTakeFirst()
-      )?.login
-    : undefined;
+  const out = new Set(
+    except.length
+      ? (
+          await db.selectFrom('user_account').select('login').where('id', 'in', except).execute()
+        ).map((u) => u.login)
+      : [],
+  );
   return [
     ...(await usersById(
       db,
-      users.filter((u) => u !== except),
+      users.filter((u) => !except.includes(u)),
     )),
     ...(await groupContacts(db, groups)),
-  ].filter((c) => !exceptLogin || c.label !== exceptLogin);
+  ].filter((c) => !out.has(c.label));
 }
 
 /** The administrators: told of what concerns the server (its certificate). */

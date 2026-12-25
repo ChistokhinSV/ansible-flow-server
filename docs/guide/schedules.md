@@ -23,6 +23,9 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   ownership to a [service account](people-and-sign-in.md#service-accounts)). The owner's permissions
   are checked at every fire; if the owner is gone, disabled or lacks `operator` on the flow, the
   fire is refused and recorded.
+- **Approvals**: whoever made the schedule, last changed what it runs, or changed its operation since
+  does not decide the approvals of its runs, as if they had launched them (see
+  [Who may decide](approvals.md#who-may-decide)).
 - **Scenarios**: when its operation says **Real runs need passing scenarios**, a real fire whose
   commit's [scenarios](scenarios.md) did not pass in Ansible is refused, and the owner is told.
 - **Overrides**: a schedule can override the operation's mode (`check` or `real`), non-secret

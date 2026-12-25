@@ -135,7 +135,11 @@ export function registerSchedules(
       }
       // AFS-187: a refused change names the fields it asked to change, not every field sent.
       request.auditDetail = { changed: changedKeys(change, before, change) };
-      const changed = await schedules.update(before.id, { ...change, ...(owner ? { owner } : {}) });
+      const changed = await schedules.update(
+        before.id,
+        { ...change, ...(owner ? { owner } : {}) },
+        { id: me.id, login: me.login },
+      );
       request.auditDetail = { changed: changedKeys(request.body, before, changed) };
       request.log.info(
         { by: me.login, schedule: changed.name, changed: Object.keys(request.body).join(',') },

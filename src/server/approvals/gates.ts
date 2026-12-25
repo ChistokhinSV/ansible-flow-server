@@ -8,6 +8,7 @@
 //   - and, when the approval names approvers, being one of them (by login or by a group);
 //     administrators may always decide, as they may do everything;
 //   - not who launched the run, unless the workspace allows it (self_approve).
+
 import { createHash, randomUUID } from 'node:crypto';
 import type { ApprovalFields } from '@ansible-flow/core/flow/types';
 import type { RunApproval } from '@ansible-flow/core/protocol';
@@ -22,6 +23,7 @@ import type {
   Gate,
   GateEvidence,
   GateStatus,
+  RunChanger,
 } from './types';
 
 export type { Gate, GateStatus };
@@ -677,25 +679,25 @@ export function withNames(gate: Gate, names: Map<string, string>): Gate {
 /**
  * AFS-146: who may decide a gate, by name, for whoever waits on it: the approval's approvers
  * (people by display name, groups by name), else the people and groups holding approve on the
- * flow or its workspace. Who launched the run is left out when the workspace does not let them
- * decide. Administrators may always decide and are not listed.
+ * flow or its workspace. Who launched the run, and who changed what it does (AFS-493), are left out
+ * (`except`) when the workspace does not let them decide. Administrators may always decide and are not listed.
  */
 export async function decidersOf(
   db: Db,
   gate: Gate,
   place: { workspace: string; project: string; flowFile: string },
-  except?: { id: string; login: string },
+  except: readonly { id: string; login: string }[] = [],
 ): Promise<string[]> {
   const out: string[] = [];
+  const ids = except.map((e) => e.id);
   if (gate.approvers.length) {
     const names = await namesOf(db, gate.approvers);
     for (const a of gate.approvers)
-      if (a.toLowerCase() !== except?.login.toLowerCase())
+      if (!except.some((e) => e.login.toLowerCase() === a.toLowerCase()))
         out.push(names.get(a.toLowerCase()) ?? a);
-    return except ? apartFrom(db, out, except.id) : out;
+    return apartFrom(db, out, ids);
   }
-  const holders = await approveHolders(db, place, except?.id);
-  return except ? apartFrom(db, holders, except.id) : holders;
+  return apartFrom(db, await approveHolders(db, place, ids), ids);
 }
 
 /**
@@ -703,8 +705,8 @@ export async function decidersOf(
  * (change-board)", its other members by name; a group with nobody else is left out. A launcher
  * who reads "change-board decides it" while in change-board cannot tell who can act.
  */
-async function apartFrom(db: Db, names: string[], launcher: string): Promise<string[]> {
-  if (!names.length) return names;
+async function apartFrom(db: Db, names: string[], out: readonly string[]): Promise<string[]> {
+  if (!names.length || !out.length) return names;
   const rows = await db
     .selectFrom('user_group')
     .innerJoin('group_member', 'group_member.group_id', 'user_group.id')
@@ -722,9 +724,9 @@ async function apartFrom(db: Db, names: string[], launcher: string): Promise<str
   for (const r of rows) members.set(r.group, [...(members.get(r.group) ?? []), r]);
   return names.flatMap((name) => {
     const of = members.get(name);
-    if (!of?.some((m) => m.user === launcher)) return [name];
+    if (!of?.some((m) => out.includes(m.user))) return [name];
     const others = of
-      .filter((m) => m.user !== launcher && !m.disabled)
+      .filter((m) => !out.includes(m.user) && !m.disabled)
       .map((m) => m.name || m.login)
       .sort((a, b) => a.localeCompare(b));
     if (!others.length) return [];
@@ -737,13 +739,13 @@ async function apartFrom(db: Db, names: string[], launcher: string): Promise<str
 /**
  * AFS-146, AFS-224: who an approval with no approvers asks: the people and groups holding approve
  * on the flow or its workspace, by name (a person by display name, a group by its name), sorted.
- * `except`: a person's id left out (who launched the run, when they may not decide it).
+ * `except`: ids of people left out (who launched the run, when they may not decide it).
  * Administrators may always decide and are not listed.
  */
 export async function approveHolders(
   db: Db,
   place: { workspace: string; project: string; flowFile: string },
-  except?: string,
+  except: readonly string[] = [],
 ): Promise<string[]> {
   const out: string[] = [];
   const grants = await db
@@ -772,7 +774,7 @@ export async function approveHolders(
     .execute();
   for (const g of grants) {
     if (g.type === 'group' && g.group) out.push(g.group);
-    else if (g.type === 'user' && g.login && !g.disabled && g.id !== except)
+    else if (g.type === 'user' && g.login && !g.disabled && !except.includes(g.id))
       out.push(g.person || g.login);
   }
   return [...new Set(out)].sort((a, b) => a.localeCompare(b));
@@ -825,7 +827,13 @@ export async function wouldDecide(
 export function whyNot(
   who: Decider,
   gate: Gate,
-  run: { workspace: string; project: string; flowFile: string; requestedBy: string },
+  run: {
+    workspace: string;
+    project: string;
+    flowFile: string;
+    requestedBy: string;
+    changedBy?: readonly RunChanger[];
+  },
   selfApprove: boolean,
 ): string | undefined {
   if (!who.user.admin) {
@@ -842,6 +850,10 @@ export function whyNot(
     // AFS-193: said to the launcher, who cannot open the setting that changes it: no pointer to
     // a page they do not have, only who can.
     return 'You launched this run, so others decide its approvals (only an administrator can change that)';
+  // AFS-493: nor does who chose what somebody else's schedule or signed link runs.
+  const changed = selfApprove ? undefined : run.changedBy?.find((c) => c.id === who.user.id);
+  if (changed)
+    return `You changed the ${changed.what === 'schedule' ? 'schedule this run comes from' : 'operation this run is of, after it was scheduled or linked'}, so others decide its approvals (only an administrator can change that)`;
   return undefined;
 }
 
