@@ -894,6 +894,19 @@ export async function closeGates(db: Db, run: string, by?: string): Promise<stri
 /** What decides a gate and lets its run go on in one write (`RunQueue.resumeWhen`). */
 export interface GateQueue {
   resumeWhen(run: string, decide: (trx: Db) => Promise<boolean>, now?: Date): Promise<boolean>;
+  endWaiting(
+    run: string,
+    read: (trx: Db) => Promise<EndAtGate | undefined>,
+    now?: Date,
+  ): Promise<string | undefined>;
+}
+
+/** How a waiting run ends at its approval without going on. */
+export interface EndAtGate {
+  error: string;
+  /** The approval's step: its hosts read as stopped there. */
+  at: string;
+  approvals: Record<string, RunApproval>;
 }
 
 /** A gate whose time ran out times out and its run goes on; false when it was decided already. */
@@ -931,11 +944,39 @@ export async function timeOutDue(
 }
 
 /**
- * AFS-470: runs that wait although their newest approval is decided go on. A server that
- * died between the two writes (they were two once) left such runs, and nothing would have woken
- * them.
+ * AFS-470: how old a decision may be for its run to go on by itself after a crash. A server that
+ * restarts is back within minutes, and who decided still expects the run to go. Later, someone may
+ * have done the work by hand, so an old approval must not start changing devices unasked.
  */
-export async function resumeDecided(db: Db, queue: GateQueue, now = new Date()): Promise<string[]> {
+export const GOES_ON_WITHIN_MS = 15 * 60_000;
+
+/** A decision taken a moment ago; one whose time is missing or ahead of the clock is not. */
+const isRecent = (gate: Gate, now: Date): boolean =>
+  Math.abs(now.getTime() - Date.parse(gate.decidedAt ?? '')) <= GOES_ON_WITHIN_MS;
+
+/** Why a run ends at an old decision: what was decided, what ran, what to do now. */
+function tooOld(gate: Gate): string {
+  const when = gate.decidedAt
+    ? `at ${gate.decidedAt.slice(0, 16).replace('T', ' ')} UTC`
+    : 'at a time that was not kept';
+  const who = gate.decidedByName ?? gate.decidedBy;
+  const decided =
+    gate.status === 'timed out'
+      ? `The approval ${gate.node.title} timed out ${when}`
+      : `The approval ${gate.node.title} was ${gate.status} ${when}${who ? ` by ${who}` : ''}`;
+  return `${decided}, but the server stopped before the run went on. Nothing after the approval ran. That was too long ago for the run to go on by itself: check its devices, then start it again`;
+}
+
+/**
+ * AFS-470: runs that wait although their newest approval is decided. A server that died between
+ * the two writes (they were two once) left such runs, and nothing would have woken them. One
+ * decided a moment ago goes on; one decided longer ago ends as failed and says why.
+ */
+export async function resumeDecided(
+  db: Db,
+  queue: GateQueue,
+  now = new Date(),
+): Promise<{ went: string[]; ended: { run: string; why: string }[] }> {
   const waiting = await db
     .selectFrom('run')
     .select('id')
@@ -953,12 +994,34 @@ export async function resumeDecided(db: Db, queue: GateQueue, now = new Date()):
     )
     .execute();
   const went: string[] = [];
+  const ended: { run: string; why: string }[] = [];
   for (const { id } of waiting) {
     const decided = async (trx: Db) => {
       const gate = await lastGate(trx, id);
-      return !!gate && gate.status !== 'waiting' && gate.status !== 'cancelled';
+      return gate && gate.status !== 'waiting' && gate.status !== 'cancelled' ? gate : undefined;
     };
-    if (await queue.resumeWhen(id, decided, now)) went.push(id);
+    const recent = async (trx: Db) => {
+      const gate = await decided(trx);
+      return !!gate && isRecent(gate, now);
+    };
+    if (await queue.resumeWhen(id, recent, now)) {
+      went.push(id);
+      continue;
+    }
+    const why = await queue.endWaiting(
+      id,
+      async (trx) => {
+        const gate = await decided(trx);
+        if (!gate || isRecent(gate, now)) return undefined;
+        return {
+          error: tooOld(gate),
+          at: gate.node.id,
+          approvals: approvalsOf(await gatesOf(trx, id)),
+        };
+      },
+      now,
+    );
+    if (why) ended.push({ run: id, why });
   }
-  return went;
+  return { went, ended };
 }

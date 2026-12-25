@@ -180,6 +180,8 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   // AFS-332: lost runs, late reports, hosts changed by two runs.
   'run.give-up': 'gave up on an out-of-contact run',
   'run.lost': 'lost a run with its worker',
+  // AFS-470: its approval was decided too long before the server came back.
+  'run.not-resumed': 'ended a run that was approved too long ago to go on by itself',
   'run.late-report': "took a lost run's report",
   'run.changed-twice': 'found hosts changed by two runs',
 };
