@@ -14,7 +14,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql } from 'kysely';
-import { tieKey } from '../api/idempotency';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
 import { inventoryTextAt } from '../inventories/store';
@@ -59,6 +58,7 @@ import {
   type WorkerSnap,
   waitReason,
 } from './targets';
+import { tieKey } from './tieKey';
 import { stoppedBy } from './words';
 
 export type { LastRun };

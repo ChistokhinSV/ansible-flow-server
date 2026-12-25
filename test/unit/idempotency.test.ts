@@ -3,12 +3,13 @@
 // the rules run on both databases (PostgreSQL when AFS_TEST_POSTGRES_URL is set).
 import fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { registerIdempotency, tieKey } from '../../src/server/api/idempotency';
+import { registerIdempotency } from '../../src/server/api/idempotency';
 import { routedUrl } from '../../src/server/api/versions';
 import type { SessionUser } from '../../src/server/auth/sessions';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { tieKey } from '../../src/server/runs/tieKey';
 
 const postgres = process.env.AFS_TEST_POSTGRES_URL;
 const databases: [string, Config['database'] | undefined][] = [

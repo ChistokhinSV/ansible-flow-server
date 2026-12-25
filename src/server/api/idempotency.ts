@@ -42,28 +42,6 @@ export const ABANDONED_MS = 15 * 60 * 1000;
 
 const PUBLISHED = 'POST /api/v1/operations/published/:id/run';
 
-/**
- * AFS-467: ties a request's key to the run it makes, in the transaction that makes the run: both
- * are kept or neither is. A key this request no longer holds (its row went, or it made a run
- * already) makes no run.
- */
-export async function tieKey(trx: Kysely<Schema>, id: string, run: string): Promise<void> {
-  const tied = await trx
-    .updateTable('idempotency_key')
-    .set({ answer: run })
-    .where('id', '=', id)
-    .where('status', 'is', null)
-    .where('answer', 'is', null)
-    .executeTakeFirst();
-  if (Number(tied.numUpdatedRows) !== 1)
-    throw Object.assign(
-      new Error(
-        'This request no longer holds its Idempotency-Key, so it started no run: send it again with the same key',
-      ),
-      { statusCode: 409 },
-    );
-}
-
 const KEY = /^[\x21-\x7e]{1,255}$/;
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
