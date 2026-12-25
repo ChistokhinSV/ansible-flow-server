@@ -72,6 +72,8 @@ export interface WorkerJob {
   limitHosts?: string[];
   /** AFS-424: its workspace inventory's text, at the version it was launched with. */
   inventoryText?: string;
+  /** AFS-489: why it has none though the run names one. An older worker says it in its own words. */
+  inventoryProblem?: string;
   timeoutMinutes: number;
   recordInputs: boolean;
   /** A resumed run: the approval it goes on from, and the approvals so far. */
@@ -195,6 +197,7 @@ export class WorkerJobs {
         inputs,
         ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
         ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
+        ...(job.inventoryProblem ? { inventoryProblem: job.inventoryProblem } : {}),
         timeoutMinutes: this.deps.timeoutMinutes(),
         recordInputs: this.deps.recordInputs(),
         ...(gate

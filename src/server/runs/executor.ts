@@ -60,7 +60,7 @@ import { CONTAINER } from '@ansible-flow/core/run/command';
 import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
 import type { SourceRead } from '../inventories/reader';
-import { INVENTORY_FILE, PROBE_INVENTORY } from '../inventories/store';
+import { INVENTORY_FILE, inventoryGone, PROBE_INVENTORY } from '../inventories/store';
 import { typedHostsText } from '../launch/typedHosts';
 import {
   failUnserved,
@@ -1190,10 +1190,7 @@ export class Executor implements Stepper {
       steps = doc.nodes;
       // AFS-424: its workspace inventory's version is let go once enough newer ones are saved.
       if (r.workspaceInventory && job.inventoryText === undefined)
-        return await finish(
-          'failed',
-          `Version ${r.workspaceInventory.version} of the inventory ${r.workspaceInventory.name} is gone: launch it again`,
-        );
+        return await finish('failed', job.inventoryProblem ?? inventoryGone(r.workspaceInventory));
       const errors = validateFlow(doc, schemaIssues(doc)).findings.filter(
         (f) => f.severity === 'error',
       );

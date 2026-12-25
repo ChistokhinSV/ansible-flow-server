@@ -1,14 +1,21 @@
 // AFS-489: what a dynamic inventory's source answered (`ansible-inventory --list --export`), as
-// the YAML a run's Ansible reads. Every text is quoted and every number is written as it came, so
-// YAML 1.1 (Ansible's) has nothing to guess: `no`, `0600` and `12:30` stay texts, a group `no` and
-// a host `on` keep their names. Text the source marked unsafe is written `!unsafe`, Ansible's own
-// tag: it is never rendered as a template. A vaulted value is written `!vault`.
+// the inventory file a run's Ansible reads: JSON, which Ansible's `yaml` inventory plugin reads
+// before it tries YAML. Every value is written as it came, with Ansible's own marks for text that is
+// never rendered (`__ansible_unsafe`) and for vaulted text (`__ansible_vault`). YAML cannot carry
+// them: Ansible 2.19 to 2.21 resolves an `!unsafe` text again and ignores its quotes, so `no`
+// became false, `0600` 384 and a `=` made the whole inventory unreadable.
 
-/** The first line of an answer kept in this form; one without it was kept by an older server. */
-export const ANSWER_FORM = '# ansible-flow-server inventory answer, form 2';
+/**
+ * How an answer begins, spaced as nobody writes JSON (a space before the colon, then a new line):
+ * the text says by itself that it is an answer, as JSON has no comments to say it in, and a static
+ * inventory written as JSON is not taken for one.
+ */
+export const ANSWER_FORM = '{"all" :\n';
 
-/** An answer an older server kept: its texts may have changed and its unsafe marks are lost. */
-export const isOldAnswer = (text: string) => !text.startsWith(`${ANSWER_FORM}\n`);
+/** In the form this server keeps. */
+export const isAnswer = (text: string) => text.startsWith(ANSWER_FORM);
+/** An answer an older server kept: its texts may have changed or change in a run. */
+export const isOldAnswer = (text: string) => !isAnswer(text);
 
 /** A number as the source wrote it: 1.0 stays a float, a long one keeps its digits. */
 class Raw {
@@ -22,78 +29,101 @@ interface Group {
   children?: string[];
 }
 
-/** What YAML refuses in a text or folds, though JSON writes it as it is. */
-const NOT_PLAIN = /[\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/g;
+/** JSON with its numbers as they are written. Throws on what is no JSON. */
+const parseRaw = (json: string): unknown =>
+  JSON.parse(json, ((_key: string, value: unknown, context?: { source?: string }) =>
+    typeof value === 'number' ? new Raw(context?.source ?? String(value)) : value) as (
+    key: string,
+    value: unknown,
+  ) => unknown);
 
-/** A text as a YAML double-quoted scalar, whatever is in it. */
-export function quoted(s: string): string {
-  // Half a character pair (bytes that were no UTF-8): Ansible's YAML reader refuses the file.
+const isMap = (v: unknown): v is Vars =>
+  !!v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Raw);
+
+function quoted(s: string): string {
+  // Half a character pair (bytes that were no UTF-8) cannot be written to a file as it is.
   if (/\p{Surrogate}/u.test(s))
     throw new Error('The answer has a text that is not valid Unicode: correct it at the source');
-  return JSON.stringify(s).replace(
-    NOT_PLAIN,
-    (c) => `\\u${(c.codePointAt(0) as number).toString(16).padStart(4, '0')}`,
-  );
+  return JSON.stringify(s);
 }
 
-/** YAML 1.1 reads a float only with a dot and a signed exponent: `1e-05` would be a text. */
-const numberText = (source: string) =>
-  source.replace(/^(-?\d+)(\.\d+)?[eE]([+-]?)(\d+)$/, (_all, whole, part, sign, exponent) =>
-    [whole, part ?? '.0', 'e', sign || '+', exponent].join(''),
-  );
-
-/** A name longer than YAML reads as a key of one line. */
-const KEY_MAX = 1000;
-const keyText = (name: string) => {
-  const text = quoted(name);
-  if (text.length > KEY_MAX)
-    throw new Error(`A name in the answer is too long for Ansible to read: ${name.slice(0, 60)}…`);
-  return text;
-};
-
-/** A value on one line. `unsafe`: inside a value the source marked unsafe. */
-function valueText(value: unknown, unsafe = false): string {
-  if (typeof value === 'string') return `${unsafe ? '!unsafe ' : ''}${quoted(value)}`;
-  if (value instanceof Raw) return numberText(value.source);
+/** A value on one line, marks and all. */
+function valueText(value: unknown): string {
+  if (typeof value === 'string') return quoted(value);
+  if (value instanceof Raw) return value.source;
   if (typeof value === 'boolean') return String(value);
   if (value === null || value === undefined) return 'null';
-  if (Array.isArray(value)) return `[${value.map((v) => valueText(v, unsafe)).join(', ')}]`;
-  const map = value as Vars;
-  // Ansible's own marks of a value in JSON.
-  if (typeof map.__ansible_vault === 'string') return `!vault ${quoted(map.__ansible_vault)}`;
-  if (Object.hasOwn(map, '__ansible_unsafe')) return valueText(map.__ansible_unsafe, true);
-  return `{${Object.entries(map)
-    .map(([k, v]) => `${keyText(k)}: ${valueText(v, unsafe)}`)
+  if (Array.isArray(value)) return `[${value.map(valueText).join(', ')}]`;
+  return `{${Object.entries(value as Vars)
+    .map(([k, v]) => `${quoted(k)}: ${valueText(v)}`)
+    .join(', ')}}`;
+}
+
+/** The same for this server's own reading of it, which is YAML: marks as tags or left out. */
+function shownValue(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(shownValue).join(', ')}]`;
+  // JavaScript would round a longer number.
+  if (value instanceof Raw)
+    return Number.isInteger(Number(value.source)) && !Number.isSafeInteger(Number(value.source))
+      ? quoted(value.source)
+      : value.source;
+  if (!isMap(value)) return valueText(value);
+  if (typeof value.__ansible_vault === 'string') return `!vault ${quoted(value.__ansible_vault)}`;
+  if (Object.hasOwn(value, '__ansible_unsafe')) return shownValue(value.__ansible_unsafe);
+  return `{${Object.entries(value)
+    .map(([k, v]) => `${quoted(k)}: ${shownValue(v)}`)
     .join(', ')}}`;
 }
 
 const sorted = <T>(entries: [string, T][]) =>
   entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+/** A map whose names are all its own, `__proto__` too. */
+const mapOf = (entries: [string, unknown][]): Vars => Object.fromEntries(entries);
+
+/** A group as an inventory file holds it. */
+interface Written {
+  hosts?: Record<string, Vars>;
+  vars?: Vars;
+  children?: Record<string, Written>;
+}
+
+/** The file: one variable a line, so a person can read it. */
+function layOut(all: Written, value: (v: unknown) => string): string {
+  const block = (entries: [string, unknown][], write: (v: unknown) => string): string =>
+    entries.length
+      ? `{\n${entries.map(([k, v]) => `${quoted(k)}: ${write(v)}`).join(',\n')}\n}`
+      : '{}';
+  const vars = (v: unknown) => block(sorted(Object.entries(v as Vars)), value);
+  const group = (g: unknown): string => {
+    const { hosts, vars: own, children } = g as Written;
+    const parts: string[] = [];
+    if (hosts) parts.push(`"hosts": ${block(sorted(Object.entries(hosts)), vars)}`);
+    if (own) parts.push(`"vars": ${vars(own)}`);
+    if (children) parts.push(`"children": ${block(sorted(Object.entries(children)), group)}`);
+    return parts.length ? `{\n${parts.join(',\n')}\n}` : '{}';
+  };
+  return `${ANSWER_FORM}${group(all)}}\n`;
+}
 
 /**
- * Ansible reads a host's name in a YAML inventory as a pattern: `sw:22` is the host `sw` with a
+ * Ansible reads a host's name in an inventory file as a pattern: `sw:22` is the host `sw` with a
  * port, `sw[1:3]` three hosts. A source's host so named would become another target.
  */
 const isPattern = (host: string) => /[[\]]/.test(host) || /^[\w.-]+:\d+$/.test(host);
 
 /**
- * The YAML inventory of an answer: every host with its variables under `all`, the groups as the
+ * The inventory file of an answer: every host with its variables under `all`, the groups as the
  * source nests them, each written in full once, with its hosts, variables and child groups.
  * Sorted, so the same answer is the same text.
  */
 export function answerText(json: string): { text: string; hosts: number; groups: number } {
-  let listed: Record<string, unknown>;
+  let listed: unknown;
   try {
-    listed = JSON.parse(json, ((_key: string, value: unknown, context?: { source?: string }) =>
-      typeof value === 'number' ? new Raw(context?.source ?? String(value)) : value) as (
-      key: string,
-      value: unknown,
-    ) => unknown) as Record<string, unknown>;
+    listed = parseRaw(json);
   } catch {
     throw new Error('ansible-inventory did not answer with JSON');
   }
-  if (!listed || typeof listed !== 'object' || Array.isArray(listed) || listed instanceof Raw)
-    throw new Error('ansible-inventory answered nothing');
+  if (!isMap(listed)) throw new Error('ansible-inventory answered nothing');
 
   const hosts = new Map<string, Vars>();
   const meta = listed._meta as { hostvars?: Record<string, Vars> } | undefined;
@@ -113,51 +143,77 @@ export function answerText(json: string): { text: string; hosts: number; groups:
       `The host ${pattern} cannot be used: Ansible reads its name as a pattern (a range or a port), so a run would work on other hosts. Rename it at the source, or have the inventory name it another way`,
     );
 
-  const lines = [ANSWER_FORM];
-  const put = (depth: number, text: string) => lines.push(`${'  '.repeat(depth)}${text}`);
-  const putVars = (depth: number, vars: Vars) => {
-    for (const [k, v] of sorted(Object.entries(vars))) put(depth, `${keyText(k)}: ${valueText(v)}`);
-  };
   const written = new Set<string>();
-  const putGroup = (
-    name: string,
-    depth: number,
-    own: { hosts?: boolean; more?: string[] } = {},
-  ) => {
-    put(depth, `${name === 'all' ? 'all' : keyText(name)}:`);
-    if (written.has(name)) return;
+  const group = (name: string, more: string[] = []): Written => {
+    if (written.has(name)) return {};
     written.add(name);
     const g = groups.get(name) ?? {};
-    if (own.hosts && hosts.size) {
-      put(depth + 1, 'hosts:');
-      for (const [h, vars] of sorted([...hosts])) {
-        put(depth + 2, `${keyText(h)}:`);
-        putVars(depth + 3, vars);
-      }
-    } else if (!own.hosts && g.hosts?.length) {
-      put(depth + 1, 'hosts:');
-      for (const h of [...new Set(g.hosts)].sort()) put(depth + 2, `${keyText(h)}:`);
-    }
-    if (g.vars && Object.keys(g.vars).length) {
-      put(depth + 1, 'vars:');
-      putVars(depth + 2, g.vars);
-    }
-    const children = [...new Set([...(g.children ?? []), ...(own.more ?? [])])]
+    const of =
+      name === 'all'
+        ? Object.fromEntries(hosts)
+        : Object.fromEntries((g.hosts ?? []).map((h) => [h, {}]));
+    const children = [...new Set([...(g.children ?? []), ...more])]
       // Ansible's own group of the hosts in no other: it fills it itself.
       .filter((c) => c !== 'ungrouped' || Object.keys(groups.get(c)?.vars ?? {}).length)
       .sort();
-    if (children.length) {
-      put(depth + 1, 'children:');
-      for (const c of children) putGroup(c, depth + 2);
-    }
+    return {
+      ...(Object.keys(of).length ? { hosts: of } : {}),
+      ...(Object.keys(g.vars ?? {}).length ? { vars: g.vars as Vars } : {}),
+      ...(children.length
+        ? { children: Object.fromEntries(children.map((c) => [c, group(c)])) }
+        : {}),
+    };
   };
   const named = new Set([...groups.values()].flatMap((g) => g.children ?? []));
   const top = [...groups.keys()].filter((g) => g !== 'all' && !named.has(g));
-  putGroup('all', 0, { hosts: true, more: top });
-  if (lines.length === 2) lines[1] = 'all: {}';
   return {
-    text: `${lines.join('\n')}\n`,
+    text: layOut(group('all', top), valueText),
     hosts: hosts.size,
     groups: [...groups.keys()].filter((g) => g !== 'all' && g !== 'ungrouped').length,
   };
+}
+
+const read = (text: string): Written => (parseRaw(text) as { all: Written }).all;
+
+/**
+ * An answer as this server's pages, forms and checks read it: the texts without their marks, so an
+ * address is an address, and vaulted values as `!vault`. Never what a run gets.
+ */
+export const answerToRead = (text: string): string => layOut(read(text), shownValue);
+
+/** Variables put on a host or a group of an answer, and one taken off. */
+export interface AnswerChange {
+  host?: string;
+  group?: string;
+  remove?: string;
+  set?: Record<string, string>;
+}
+
+/** The answer with these changes, all else as it was. */
+export function changedAnswer(text: string, changes: AnswerChange[]): string {
+  const all = read(text);
+  const groups = new Map<string, Written>();
+  const walk = (name: string, g: Written) => {
+    // Written in full where it is first named with something in it.
+    if (!groups.has(name) || Object.keys(g).length) groups.set(name, g);
+    for (const [c, child] of Object.entries(g.children ?? {})) walk(c, child);
+  };
+  walk('all', all);
+  for (const { host, group, remove, set = {} } of changes) {
+    const kept = (v: Vars = {}) =>
+      mapOf([
+        ...Object.entries(v).filter(([k]) => k !== remove && !Object.hasOwn(set, k)),
+        ...Object.entries(set),
+      ]);
+    if (host !== undefined) {
+      if (!all.hosts || !Object.hasOwn(all.hosts, host))
+        throw new Error(`The inventory has no host ${host}`);
+      all.hosts[host] = kept(all.hosts[host]);
+    } else {
+      const g = groups.get(group as string);
+      if (!g) throw new Error(`The inventory has no group ${group}`);
+      g.vars = kept(g.vars);
+    }
+  }
+  return layOut(all, valueText);
 }

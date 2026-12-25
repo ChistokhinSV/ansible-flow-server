@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parse } from 'yaml';
 import { buildApp } from '../../src/server/app';
 import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { isAnswer } from '../../src/server/inventories/answer';
 import { runInventory } from '../../src/server/inventories/credentials';
 import {
   answerText,
@@ -68,16 +68,9 @@ describe('an inventory plugin answer as a YAML inventory', () => {
     expect(() => answerText('Traceback (most recent call last)')).toThrow(/did not answer/);
   });
 
-  // AFS-489. Ansible reads YAML 1.1, so the answer is read here as that, with Ansible's own tags.
-  const asAnsible = (text: string) =>
-    parse(text, {
-      version: '1.1',
-      customTags: (tags) => [
-        ...tags,
-        { tag: '!unsafe', resolve: (v: string) => ({ unsafe: v }) },
-        { tag: '!vault', resolve: (v: string) => ({ vaulted: v }) },
-      ],
-    });
+  // AFS-489. Ansible tries JSON first, so the answer is JSON (inventoryAnswerDocker.test.ts reads it
+  // through Ansible itself), with nothing before or after it.
+  const asAnsible = (text: string) => JSON.parse(text);
   const VALUES = {
     no: 'no',
     yes: 'Yes',
@@ -115,8 +108,8 @@ describe('an inventory plugin answer as a YAML inventory', () => {
         hosts: { on: VALUES, 'fw-01': { ansible_host: '192.0.2.10' } },
         vars: { umask: '022' },
         children: {
-          no: { hosts: { on: null }, vars: { country: 'NO' } },
-          sites: { children: { branch: { hosts: { 'fw-01': null } }, empty: null, no: null } },
+          no: { hosts: { on: {} }, vars: { country: 'NO' } },
+          sites: { children: { branch: { hosts: { 'fw-01': {} } }, empty: {}, no: {} } },
           ungrouped: { vars: { u: 'y' } },
         },
       },
@@ -127,10 +120,9 @@ describe('an inventory plugin answer as a YAML inventory', () => {
     const { text } = answerText(
       '{"_meta":{"hostvars":{"fw-01":{"f":1.0,"small":1e-05,"serial":12345678901234567890}}}}',
     );
-    expect(text).toContain('"f": 1.0\n');
-    // YAML 1.1 reads a float only with a dot.
-    expect(text).toContain('"small": 1.0e-05\n');
-    expect(text).toContain('"serial": 12345678901234567890\n');
+    expect(text).toContain('"f": 1.0,\n');
+    expect(text).toContain('"small": 1e-05\n');
+    expect(text).toContain('"serial": 12345678901234567890,\n');
   });
 
   it("keeps the source's unsafe text unsafe, at any depth, and a vaulted value vaulted", async () => {
@@ -153,16 +145,18 @@ describe('an inventory plugin answer as a YAML inventory', () => {
       }),
     );
     const vars = {
-      ansible_host: { unsafe: '192.0.2.10' },
-      description: { unsafe: lookup },
-      tags: ['a', { note: { unsafe: lookup } }],
-      motd: { vaulted: vault },
+      ansible_host: { __ansible_unsafe: '192.0.2.10' },
+      description: { __ansible_unsafe: lookup },
+      tags: ['a', { note: { __ansible_unsafe: lookup } }],
+      motd: { __ansible_vault: vault },
     };
     expect(asAnsible(text).all.hosts['fw-01']).toMatchObject(vars);
-    expect(text).not.toContain('__ansible');
     // The pages and the launch form read it too: the address is the address.
     const { model } = await modelOfText(text);
-    expect(model.hosts[0]?.vars?.find((v) => v.key === 'ansible_host')?.value).toBe('192.0.2.10');
+    const seen = (key: string) => model.hosts[0]?.vars?.find((v) => v.key === key);
+    expect(seen('ansible_host')?.value).toBe('192.0.2.10');
+    expect(seen('description')?.value).toBe(lookup);
+    expect(JSON.stringify(model)).not.toMatch(/6162|__ansible/);
     // A run that writes named credentials into it keeps the marks.
     const run = await runInventory(
       modelOfText,
@@ -195,6 +189,24 @@ describe('an inventory plugin answer as a YAML inventory', () => {
     expect(() => answerText(of('fw-01:22'))).toThrow(/pattern/);
     expect(answerText(of('2001:db8::1')).hosts).toBe(1);
     expect(() => answerText(of('fw-01', { a: String.fromCharCode(0xd83d) }))).toThrow(/Unicode/);
+  });
+
+  it('shows the texts, long numbers and secrets of an answer as of any inventory', async () => {
+    const { text } = answerText(
+      `{"_meta":{"hostvars":{"fw-01":{"serial":9007199254740993,"mode":{"__ansible_unsafe":"0600"},
+        "snmp_community":{"__ansible_unsafe":"fictional-ro"},"login":{"password":{"__ansible_unsafe":"fictional-pw"}}}}}}`,
+    );
+    const { model } = await modelOfText(text);
+    const seen = (key: string) => model.hosts[0]?.vars?.find((v) => v.key === key)?.value;
+    expect([seen('serial'), seen('mode')]).toEqual(['9007199254740993', '0600']);
+    expect(JSON.stringify(model)).not.toMatch(/fictional/);
+  });
+
+  it('does not take a static inventory written as JSON for an answer', async () => {
+    const json = '{"all":\n{"hosts": {"fw-01": {"note": {"__ansible_unsafe": "x"}}}}}\n';
+    expect(isAnswer(json)).toBe(false);
+    expect(isAnswer(answerText(listed({ 'fw-01': '192.0.2.10' })).text)).toBe(true);
+    expect((await modelOfText(json)).model.hosts[0]?.name).toBe('fw-01');
   });
 
   it('names the file as the plugin expects, and wants a plugin or a script', () => {
@@ -583,8 +595,11 @@ describe('dynamic workspace inventories', () => {
 
   it('does not run with an answer an older server kept: it is read again at the start', async () => {
     const { last_read } = await kept();
+    // A run launched before the upgrade, waiting for a free slot (or for an approval).
+    expect((await call('POST', `/operations/${operation}/launch`, {})).status).toBe(201);
+    // As the release before kept it: Ansible 2.19 to 2.21 reads its `no` as false.
     const old =
-      'all:\n  hosts:\n    fw-01:\n      description:\n        __ansible_unsafe: "{{ 1 }}"\n';
+      '# ansible-flow-server inventory answer, form 2\nall:\n  hosts:\n    "fw-01":\n      "a": !unsafe "no"\n';
     await db()
       .updateTable('workspace_inventory_read')
       .set({ text: old })
@@ -594,6 +609,11 @@ describe('dynamic workspace inventories', () => {
     const refused = await call('POST', `/operations/${operation}/launch`, {});
     expect(refused.status).toBe(422);
     expect(refused.json.field ?? refused.json.problems?.[0]?.field).toBe('inventory');
+    const queued = await claimed();
+    expect(queued?.inventoryText).toBeUndefined();
+    expect(queued?.inventoryProblem).toMatch(
+      /^The answer of the inventory NetBox sites .* older version of this server.*Launch it again/,
+    );
     const count = reads.length;
     inventoryReads.start();
     try {

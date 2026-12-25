@@ -22,7 +22,7 @@ import { NotRestored, restoreHidden, shownText } from '../inventory/mask';
 import { type Revealed, reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { SecretResolver } from '../secrets/providers/resolver';
-import { isOldAnswer } from './answer';
+import { answerToRead, isAnswer, isOldAnswer } from './answer';
 import {
   allNames,
   bindingsOf,
@@ -142,7 +142,11 @@ export interface InventoryPlanned {
 export { shownText } from '../inventory/mask';
 
 export const modelOfText = (text: string, host?: string) =>
-  modelOfFs(memoryFs({ [INVENTORY_FILE]: text }), INVENTORY_FILE, host);
+  modelOfFs(inventoryFs(text), INVENTORY_FILE, host);
+
+/** The text as the designer's code reads it: a dynamic inventory's answer without its marks. */
+export const inventoryFs = (text: string) =>
+  memoryFs({ [INVENTORY_FILE]: isAnswer(text) ? answerToRead(text) : text });
 
 /** What a text edit changes, in the words of the ops: the hosts and groups added and removed. */
 async function textLines(before: string, after: string): Promise<string[]> {
@@ -810,15 +814,41 @@ export async function inventoryTextAt(
   version: number,
   read?: number | null,
 ): Promise<string | undefined> {
-  if (read !== undefined && read !== null) {
+  const kept = await inventoryKept(db, id, version, read);
+  // AFS-489: kept by an older server, its texts may be changed and its unsafe marks lost.
+  return kept === undefined || (isDynamicRead(read) && isOldAnswer(kept)) ? undefined : kept;
+}
+
+const isDynamicRead = (read?: number | null): read is number => read !== undefined && read !== null;
+
+/** Why a run cannot have the inventory it was launched with, and what to do, in words. */
+export async function inventoryProblem(
+  db: Kysely<Schema>,
+  at: { id: string; name: string; version: number; read?: number | null },
+): Promise<string> {
+  const kept = await inventoryKept(db, at.id, at.version, at.read);
+  return kept === undefined
+    ? inventoryGone(at)
+    : `The answer of the inventory ${at.name} this run was launched with was kept by an older version of this server, which may have changed its values: the run goes no further. Launch it again, with a new read of the inventory`;
+}
+
+export const inventoryGone = (at: { name: string; version: number }) =>
+  `Version ${at.version} of the inventory ${at.name} is gone: launch it again`;
+
+async function inventoryKept(
+  db: Kysely<Schema>,
+  id: string,
+  version: number,
+  read?: number | null,
+): Promise<string | undefined> {
+  if (isDynamicRead(read)) {
     const answer = await db
       .selectFrom('workspace_inventory_read')
       .select('text')
       .where('inventory_id', '=', id)
       .where('number', '=', read)
       .executeTakeFirst();
-    // AFS-489: kept by an older server, its texts may be changed and its unsafe marks lost.
-    return answer && !isOldAnswer(answer.text) ? answer.text : undefined;
+    return answer?.text;
   }
   const row = await db
     .selectFrom('workspace_inventory_version')

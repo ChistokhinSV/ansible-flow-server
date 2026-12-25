@@ -16,7 +16,7 @@ import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql } from 'kysely';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
-import { inventoryTextAt } from '../inventories/store';
+import { inventoryProblem, inventoryTextAt } from '../inventories/store';
 import { DRAFT_PREFIX } from '../launch/dev';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
 import { keepStoredInputs, openStoredInputs } from '../launch/storedInputs';
@@ -320,6 +320,8 @@ export interface Job {
   limitHosts?: string[];
   /** AFS-424: the text of its workspace inventory, at the version it was launched with. */
   inventoryText?: string;
+  /** AFS-489: why it has none though it names an inventory, and what to do. */
+  inventoryProblem?: string;
 }
 
 export interface QueueLimits {
@@ -1488,6 +1490,15 @@ export class RunQueue {
         row.inventory_id && row.inventory_version !== null
           ? await inventoryTextAt(trx, row.inventory_id, row.inventory_version, row.inventory_read)
           : undefined;
+      const why =
+        row.inventory_id && row.inventory_version !== null && inventoryText === undefined
+          ? await inventoryProblem(trx, {
+              id: row.inventory_id,
+              name: row.inventory_name ?? '',
+              version: row.inventory_version,
+              read: row.inventory_read,
+            })
+          : undefined;
       return {
         run: this.of(row),
         token,
@@ -1500,6 +1511,7 @@ export class RunQueue {
           ? { limitHosts: JSON.parse(row.limit_hosts_json) as string[] }
           : {}),
         ...(inventoryText !== undefined ? { inventoryText } : {}),
+        ...(why ? { inventoryProblem: why } : {}),
       };
     });
   }

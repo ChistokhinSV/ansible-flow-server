@@ -3,7 +3,6 @@
 // here; the answer is what a run is made from, or everything that stands in its way.
 
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
-import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
 import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
 import {
   inputText,
@@ -22,6 +21,7 @@ import {
   INVENTORY_FILE,
   type InventoryAtLaunch,
   inventoryForLaunch,
+  inventoryFs,
   modelOfText,
 } from '../inventories/store';
 import { type Git, GitError, refProblem } from '../projects/git';
@@ -531,7 +531,7 @@ export async function prepareLaunch(
     );
     const vars = varsFor(deps);
     const names = await (kept
-      ? buildVarIndex(memoryFs({ [INVENTORY_FILE]: kept.text }), { inventory: INVENTORY_FILE })
+      ? buildVarIndex(inventoryFs(kept.text), { inventory: INVENTORY_FILE })
       : vars.index(project.id, commit, { inventory: inventory ?? '' })
     ).catch(() => undefined);
     const inventoryName = kept?.name ?? inventory;

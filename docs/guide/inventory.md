@@ -282,6 +282,11 @@ everything typed into NetBox, stays marked, so a run never evaluates it as a tem
 whose name Ansible reads as a pattern (`sw-[01:03]`, `sw-01:22`) is refused at the read, because a
 run would work on other hosts. Hosts and groups are sorted by name.
 
+After an upgrade that keeps answers in a new way, each inventory is read again when the server
+starts. A run still queued, or waiting for an approval, with an answer the older version kept does
+not go on: it fails and says so, and is to be launched again. Let such runs finish, or cancel them,
+before you upgrade.
+
 A read that fails keeps the last good answer. The inventory says when and why, and the Home inbox
 of whoever may change it shows "The inventory NetBox sites could not be read" until a read goes
 well again. Values of the credentials it read with never show in the error.
