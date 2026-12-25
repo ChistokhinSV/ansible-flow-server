@@ -161,6 +161,7 @@ export class LocalLink implements JobLink {
   /** The newest view not kept yet, when one was kept, and the keeping of it. */
   private last: RunView | undefined;
   private keptAt = 0;
+  private later: NodeJS.Timeout | undefined;
   private keeping: Promise<void> = Promise.resolve();
   private project: Awaited<ReturnType<typeof getProject>> | undefined;
 
@@ -191,10 +192,15 @@ export class LocalLink implements JobLink {
     this.deps.hub?.publish(this.id, { kind: 'view', view });
     this.last = view;
     // AFS-464: kept as a remote worker's is: a server that goes away leaves how far each device got.
-    if (Date.now() - this.keptAt >= VIEW_KEPT_MS) this.keepLast();
+    const due = this.keptAt + VIEW_KEPT_MS - Date.now();
+    if (due <= 0) this.keepLast();
+    // A long step says nothing for a while: what was last known is kept all the same.
+    else this.later ??= setTimeout(() => this.keepLast(), due).unref();
   }
 
   private keepLast(): void {
+    clearTimeout(this.later);
+    this.later = undefined;
     const view = this.last;
     if (!view) return;
     this.last = undefined;
@@ -206,6 +212,8 @@ export class LocalLink implements JobLink {
 
   /** The record's own last view comes after every view kept on the way. */
   private async lastKept(): Promise<void> {
+    clearTimeout(this.later);
+    this.later = undefined;
     this.last = undefined;
     await this.keeping;
   }

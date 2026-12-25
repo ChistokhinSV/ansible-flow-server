@@ -1252,6 +1252,9 @@ describe('a run', () => {
       // Kept on the way (a killed server says nothing more), and the newest as it leaves.
       report(['fw-01']);
       await until(async () => !!(await hostsKept()));
+      report(['fw-01', 'fw-02', 'sw-edge-01']);
+      // Nothing is said after it (a long step): it is kept a little later all the same.
+      await until(async () => (await hostsKept())?.length === 3, 6_000);
       report(['fw-01', 'fw-02']);
       engine.away = true;
       engine.cut();

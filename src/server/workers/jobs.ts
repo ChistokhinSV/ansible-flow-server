@@ -506,12 +506,24 @@ export class WorkerJobs {
 
   /** When each remote run's view was last kept. */
   private readonly viewKept = new Map<string, number>();
+  /** When the newest view of a remote run is kept, if it is not yet. */
+  private readonly viewLater = new Map<string, NodeJS.Timeout>();
 
   private async keepView(id: string, view: unknown): Promise<void> {
-    const last = this.viewKept.get(id) ?? 0;
-    if (Date.now() - last < VIEW_KEPT_MS) return;
+    const due = (this.viewKept.get(id) ?? 0) + VIEW_KEPT_MS - Date.now();
+    this.dropLater(id);
+    if (due > 0) {
+      // AFS-464: a long step says nothing for a while: what was last known is kept all the same.
+      this.viewLater.set(id, setTimeout(() => void this.keepView(id, view), due).unref());
+      return;
+    }
     this.viewKept.set(id, Date.now());
     await this.deps.queue.saveView(id, view).catch(() => undefined);
+  }
+
+  private dropLater(id: string): void {
+    clearTimeout(this.viewLater.get(id));
+    this.viewLater.delete(id);
   }
 
   /** AFS-332: "-- Received from dc-east-2 at 06:40, after the run was lost --". */
@@ -676,6 +688,7 @@ export class WorkerJobs {
       state: 'running',
       approvals: approvalsOf(await gatesOf(db, id)),
     } as RunView;
+    this.dropLater(id);
     await queue.saveView(id, waiting);
     if (body.control) await queue.keepControl(id, body.control);
     if (!(await queue.wait(id, token))) throw new JobRefused(409, 'not_held', LOST);
@@ -712,6 +725,7 @@ export class WorkerJobs {
       await appendFile(this.deps.outputFile(id), text, { mode: 0o600 });
       hub?.publish(id, { kind: 'output', text });
     }
+    this.dropLater(id);
     if (!(await queue.finish(id, token, body.outcome, error, ended, view)))
       throw new JobRefused(409, 'not_held', LOST);
     hub?.ended(id);
@@ -838,6 +852,7 @@ export class WorkerJobs {
     this.written.delete(id);
     void this.remote.forget(id);
     this.viewKept.delete(id);
+    this.dropLater(id);
     void revokeRunTokens(this.deps.db, id).catch(() => undefined);
   }
 
