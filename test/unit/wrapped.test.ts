@@ -23,6 +23,42 @@ const inventory: InventoryNames = {
 };
 
 describe('readPlaybook', () => {
+  it('AFS-463: reads what Ansible would take beside the playbook, and every way to set an address', async () => {
+    const held = async (files: Record<string, string>) =>
+      (await readPlaybook(repo(files), 'pb/site.yml', async () => Object.keys(files))).refused;
+    const play = (more: string) => `- hosts: edge\n${more}`;
+    const ADDRESS = "{ansible_host: '{{ where }}'}";
+    const roles = play('  roles: [app]\n');
+    const near = '- ping:\n';
+    for (const files of [
+      {
+        'pb/site.yml': `- import_playbook: two.yml\n  vars: ${ADDRESS}\n`,
+        'pb/two.yml': play('  tasks: [{ping: }]\n'),
+      },
+      { 'pb/site.yml': play("  vars_prompt: [{name: ansible_host, default: '{{ where }}'}]\n") },
+      {
+        'pb/site.yml': roles,
+        'pb/roles/app/meta/main.yml': 'dependencies: [base]\n',
+        'pb/roles/base/tasks/main.yml': '- ping:\n  delegate_to: sw-core-01\n',
+        'roles/base/tasks/main.yml': near,
+      },
+      {
+        'pb/site.yml': roles,
+        'pb/roles/app/tasks/main.yml': "- include_vars: '{{ ansible_os_family }}.yml'\n",
+        'pb/vars/Debian.yml': "ansible_host: '{{ where }}'\n",
+      },
+    ] as Record<string, string>[])
+      expect((await held(files)).length, JSON.stringify(files)).toBeGreaterThan(0);
+    expect(
+      await held({
+        'pb/site.yml': `${roles}  tasks: [{include_vars: 'vars/{{ ansible_os_family }}.yml'}]\n`,
+        'pb/roles/app/meta/main.yml': 'dependencies: [base]\n',
+        'pb/roles/base/tasks/main.yml': near,
+        'pb/vars/Debian.yml': 'package: x\n',
+      }),
+    ).toEqual([]);
+  });
+
   it('follows imports and roles, and finds controller work, delegation and added hosts', async () => {
     const read = repo({
       'site.yml':

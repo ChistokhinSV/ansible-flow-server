@@ -240,12 +240,55 @@ describe('the devices the steps reach on their own', () => {
       ),
     ).toMatch(ANOTHER);
 
+    // Every file Ansible could take is read, not only the first one found.
+    const FAR = '- ping:\n  delegate_to: sw-core-01\n';
+    const NEAR = '- ping:\n';
+    for (const [tasks, more] of [
+      [
+        '- include_tasks: sub/a.yml\n',
+        {
+          'roles/backup/tasks/sub/a.yml': '- include_tasks: b.yml\n',
+          'roles/backup/tasks/sub/b.yml': NEAR,
+          'roles/backup/tasks/b.yml': FAR,
+        },
+      ],
+      [NEAR, { 'roles/backup/tasks/main.json': '[{"ping": null, "delegate_to": "sw-core-01"}]' }],
+      [
+        NEAR,
+        { 'roles/backup/handlers/main.json': '[{"ping": null, "delegate_to": "sw-core-01"}]' },
+      ],
+      [
+        NEAR,
+        {
+          'roles/backup/meta/main.json': '{"dependencies": ["base"]}',
+          'roles/base/tasks/main.yml': FAR,
+        },
+      ],
+      [
+        '- include_role: {name: base}\n',
+        {
+          'ansible.cfg': '[defaults]\nroles_path = shared/roles:roles\n',
+          'roles/base/tasks/main.yml': NEAR,
+          'shared/roles/base/tasks/main.yml': FAR,
+        },
+      ],
+    ] as [string, Record<string, string>][])
+      expect(await role(tasks, more), JSON.stringify(more)).toBe('sw-core-01');
+    expect(await role(byFacts, { 'vars/debian.yml': "ansible_host: '{{ where }}'\n" })).toMatch(
+      ANOTHER,
+    );
+    expect(await role(byFacts, { 'debian.yml': "ansible_host: '{{ where }}'\n" })).toMatch(ANOTHER);
+
     // What roles do every day stays possible.
     const own = {
       'roles/backup/vars/Debian.yml': 'package: x\n',
       'roles/backup/vars/more/a.yml': 'b: 1\n',
       'roles/backup/vars/default.yml': 'package: y\n',
       'roles/only/defaults/main.yml': 'c: 1\n',
+      'ansible.cfg': '[defaults]\nroles_path = shared/roles\n',
+      'shared/roles/shared/tasks/main.yml': '- ping:\n',
+      'roles/backup/tasks/sub/a.yml': '- include_tasks: b.yml\n',
+      'roles/backup/tasks/b.yml': '- ping:\n',
       'inventory.yml': 'all: {hosts: {fw-01: {ansible_host: 192.0.2.1}}}\n',
     };
     for (const tasks of [
@@ -257,6 +300,8 @@ describe('the devices the steps reach on their own', () => {
       '- include_vars: {dir: more}\n',
       '- ping:\n  <<: &c {become: false}\n',
       '- include_role: {name: only}\n',
+      '- include_role: {name: shared}\n',
+      '- include_tasks: sub/a.yml\n',
       "- debug: {msg: '{{ ansible_host }} ansible_host: x'}\n",
       "- set_fact: {my_host: '{{ ansible_host }}'}\n",
       "- action: '{{ ansible_pkg_mgr }} name=x'\n",
@@ -279,6 +324,18 @@ describe('the devices the steps reach on their own', () => {
       /input where/,
     );
     expect(await why(HELLO, {}, through({ value: '192.0.2.9' }))).toBe('');
+    const inMap = ssh(edge, { template: "{{ addrs['mgmt'] }}" });
+    const addrs = [{ scope: edge, value: "{mgmt: '{{ where | trim }}'}" }];
+    expect(
+      await why(HELLO, {}, { ...inMap, defs: { ...inMap.defs, addrs } } as InventoryNames),
+    ).toMatch(/input where/);
+    expect(
+      await why(
+        HELLO.replace('    kind: module\n', '    kind: module\n    register: found\n'),
+        {},
+        ssh(edge, { template: '{{ found.stdout }}' }),
+      ),
+    ).toMatch(/which the run sets/);
     expect(
       await why(step(`${fact}      mgmt: '{{ where }}'\n`), {}, through({ value: '192.0.2.9' })),
     ).toMatch(/which the run sets/);

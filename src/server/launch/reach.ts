@@ -74,6 +74,13 @@ function delegated(
     : { hosts: [], unknown: `${short(host)} is not a host of the inventory` };
 }
 
+/** The names a template reads: an attribute or a text is one only behind `vars` and `hostvars`. */
+function variables(template: string): string[] {
+  const any = /\b(host)?vars\b/.test(template);
+  const text = any ? template : template.replace(/'[^']*'|"[^"]*"/g, ' ');
+  return [...text.matchAll(any ? /[A-Za-z_]\w*/g : /(?<![\w.])[A-Za-z_]\w*/g)].map(([w]) => w);
+}
+
 /**
  * What in the inventory's own variables leads elsewhere than its names say: an address built, also
  * through other variables, from an input of the run or from what its code sets, and a localhost
@@ -91,9 +98,10 @@ function redirected(
     const seen = new Set([name]);
     const reads = [name];
     for (let v = reads.pop(); v !== undefined; v = reads.pop())
+      // A template inside a map or a list is in its value.
       for (const d of defs[v] ?? [])
-        for (const m of (d.template ?? '').matchAll(/\{[{%](.*?)[%}]\}/gs))
-          for (const [word] of (m[1] ?? '').matchAll(/(?<!\w)[A-Za-z_]\w*/g)) {
+        for (const m of (d.template ?? d.value ?? '').matchAll(/\{[{%](.*?)(?:[%}]\}|$)/gs))
+          for (const word of variables(m[1] ?? '')) {
             if (given.has(word)) return `the inventory builds ${name} from the input ${word}`;
             if (seen.has(word)) continue;
             if (sets.has(word))
@@ -189,7 +197,7 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       ...Object.keys(node.outputs ?? {}),
       ...sets,
       ...shadowed,
-      ...(typeof keywords.register === 'string' ? [keywords.register] : []),
+      ...[impl.register, keywords.register].filter((n) => typeof n === 'string'),
     ];
     for (const name of names) assigned.add(name);
     const address =

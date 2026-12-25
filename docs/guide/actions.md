@@ -82,7 +82,7 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   inventory from an input or from something the run sets. A step whose devices only the run can
   tell (a template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role
   the repository does not have, `add_host`, `include_vars` of a file named by anything but the
-  host's facts) is refused with the reason: name the host in the flow or
+  host's facts, variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
   in an input. The controller (`localhost`) is not a device. What a script or a shell command
   connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can

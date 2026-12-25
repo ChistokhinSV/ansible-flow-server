@@ -119,7 +119,7 @@ export async function readCode(
     sets: new Set(),
   };
   const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed);
-  if (code.role) await files.role(code.role.name, '', code.why, code.role);
+  if (code.role) await files.role(code.role.name, code.why, code.role);
   if (code.tasks) await files.taskFile(posix.normalize(code.tasks), code.why);
   return out;
 }
@@ -211,6 +211,38 @@ function codeReader(
     doc = of;
     await body();
     doc = outer;
+  };
+  /**
+   * Where the code being read runs from: the playbook's folder, the role it is in and the folders
+   * of the files that included it. Ansible looks for a role or a file in all of them.
+   */
+  let from: { play: string; role?: string; dirs: string[] } = { play: '.', dirs: [] };
+  const inside = async (at: typeof from, body: () => Promise<void>) => {
+    const outer = from;
+    from = at;
+    await body();
+    from = outer;
+  };
+  /** Those of these paths the repository has: which one Ansible takes first does not matter. */
+  const present = async (paths: string[]) => {
+    const found: string[] = [];
+    for (const p of new Set(paths.map((x) => posix.normalize(x))))
+      if (!p.startsWith('..') && (await read(p)) !== undefined) found.push(p);
+    return found;
+  };
+  let rolesPath: string[] | undefined;
+  /** The folders `ansible.cfg` has roles in, inside the repository. */
+  const rolesPaths = async () => {
+    if (!rolesPath) {
+      const said = /^[ \t]*roles_path[ \t]*[=:][ \t]*(.+)$/m.exec(
+        (await read('ansible.cfg')) ?? '',
+      )?.[1];
+      rolesPath = (said ?? '')
+        .split(':')
+        .map((p) => p.trim().replace(/^\{\{\s*CWD\s*\}\}\//, ''))
+        .filter((p) => p && !/^[~/]/.test(p));
+    }
+    return rolesPath;
   };
 
   const load = async (
@@ -316,6 +348,12 @@ function codeReader(
         const name = text(p.key) ?? '';
         const value = text(p.value) ?? '';
         note(name);
+        if (name === 'vars_prompt' && isSeq(p.value))
+          for (const i of p.value.items) {
+            const asked = isMap(i) ? (text(i.get('name', true)) ?? '') : '';
+            note(asked);
+            if (ADDRESS.test(asked)) sets(i as Node, asked);
+          }
         if (ADDRESS.test(name)) sets(p.key as Node, name);
         else if (isScalar(p.key)) inText(p.key as Node);
         if (NAMES_VARIABLE.has(name)) {
@@ -337,6 +375,19 @@ function codeReader(
     if (isMap(f.root)) addresses(f.root, f.at);
     else if (!isScalar(f.root) || f.root.value !== null)
       out.refused.push(`${file}: variables that cannot be read (encrypted, or no map)`);
+  };
+  /** A file beside the playbooks that may be variables, or an inventory or a playbook as well. */
+  const looseFile = async (file: string, why: string) => {
+    if (seen.has(file) || seen.has(`loose ${file}`)) return;
+    seen.add(`loose ${file}`);
+    const of = parseDocument((await read(file)) ?? '');
+    if (isMap(of.contents))
+      for (const p of of.contents.items) {
+        const name = text(p.key) ?? '';
+        note(name);
+        if (ADDRESS.test(name))
+          out.refused.push(`${why}: ${file} sets ${name}, so it may connect to another device`);
+      }
   };
   /** The variable files of a role that Ansible reads as `kind/name`: a file, or a folder of them. */
   const roleVars = async (dir: string, kind: string, name: string, why: string) => {
@@ -381,10 +432,12 @@ function codeReader(
       (isMap(args)
         ? (text(args.get('file', true)) ?? text(args.get('_raw_params', true)))
         : oneLine?.split(/\s+\w+=/)[0]);
-    const role = /^(.*?roles\/[^/]+)\//.exec(file)?.[1];
-    const near = posix.dirname(file);
+    const { role, play } = from;
     // Where Ansible looks, all of them: which one it finds first does not matter here.
-    const folders = [...(role ? [`${role}/vars`, role] : []), `${near}/vars`, near, 'vars', '.'];
+    const folders = [
+      ...(role ? [`${role}/vars`, role, `${role}/tasks`] : []),
+      ...[posix.dirname(file), ...from.dirs, play, '.'].flatMap((d) => [`${d}/vars`, d]),
+    ];
     const all = await files();
     const take = async (test: (path: string) => boolean) => {
       const found = all.filter(test);
@@ -426,24 +479,35 @@ function codeReader(
     const quoted = texts.flatMap((s) =>
       [...s.matchAll(/'([^']*)'|"([^"]*)"/g)].map((m) => m[1] ?? m[2] ?? ''),
     );
-    const safe = [...texts, ...quoted].every((s) => {
-      const rest = varsFolder(s).replace(/\{\{.*?\}\}/gs, '');
-      return !/^\/|\.\./.test(rest) && !/\//.test(rest);
-    });
-    if (!role || dir !== undefined || !safe || !texts.every((s) => ofFacts(s, own))) {
+    const rests = [...texts, ...quoted].map((s) => varsFolder(s).replace(/\{\{.*?\}\}/gs, '*'));
+    if (
+      dir !== undefined ||
+      rests.some((s) => /\/|\.\./.test(s)) ||
+      !texts.every((s) => ofFacts(s, own))
+    ) {
       out.refused.push(`${where}: include_vars names its file only when it runs`);
       return;
     }
-    await take(
-      (f) =>
-        isVars(f) &&
-        f.startsWith(`${role}/`) &&
-        !/^(handlers|templates|files|meta|molecule|tests|tasks)\/(?!vars\/)/.test(
-          f.slice(role.length + 1),
-        ),
+    if (role)
+      await take(
+        (f) =>
+          isVars(f) &&
+          f.startsWith(`${role}/`) &&
+          !/^(handlers|templates|files|meta|molecule|tests|tasks)\/(?!vars\/)/.test(
+            f.slice(role.length + 1),
+          ),
+      );
+    // Beside the playbook: the files the names given can be; any, when they do not say.
+    const said = rests.filter((s) => isVars(s) && !s.startsWith('.'));
+    const could = said.map(
+      (s) => new RegExp(`^${s.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/]*')}$`),
     );
-    for (const s of texts)
-      if (!TEMPLATED.test(s) && isVars(s)) await take((f) => folders.some((d) => at(d, s) === f));
+    const couldBe = (f: string, d: string) =>
+      isVars(f) &&
+      posix.dirname(f) === posix.normalize(d) &&
+      (!could.length || could.some((c) => c.test(posix.basename(f))));
+    await take((f) => [play, '.'].some((d) => couldBe(f, `${d}/vars`)));
+    for (const f of all) if ([play, '.'].some((d) => couldBe(f, d))) await looseFile(f, where);
   };
   /** Where a task, a block or an `apply` is delegated to. */
   const delegation = (item: YAMLMap, where: string) => {
@@ -460,50 +524,61 @@ function codeReader(
     }
   };
 
-  const role = async (name: string, from: string, where: string, own: RoleFiles = {}) => {
-    const tasks = own.tasks ?? 'main';
+  const PARTS = /^(tasks|handlers|vars|defaults|meta|templates|files|library)\//;
+  const role = async (name: string, where: string, own: RoleFiles = {}) => {
     if (TEMPLATED.test(name)) {
       out.refused.push(`${where}: a role named only when it runs`);
       return;
     }
-    const near = posix.join(posix.dirname(from), 'roles', name);
-    const candidates = [near, posix.join('roles', name)];
-    for (const dir of candidates) {
-      const main = await firstOf(read, [`${dir}/tasks/${tasks}.yml`, `${dir}/tasks/${tasks}.yaml`]);
+    const main = (dir: string, kind: string, file = 'main') =>
+      present(['.yml', '.yaml', '.json', ''].map((x) => `${dir}/${kind}/${file}${x}`));
+    const { play } = from;
+    const folders = [
+      `${play}/roles`,
+      ...from.dirs.map((d) => `${d}/roles`),
+      ...(from.role ? [posix.dirname(from.role)] : []),
+      ...(await rolesPaths()),
+      'roles',
+      play,
+      '.',
+    ];
+    let found = false;
+    for (const dir of new Set(folders.map((d) => posix.normalize(posix.join(d, name))))) {
+      const start = await main(dir, 'tasks', own.tasks);
       // A role may hold only variables, handlers or dependencies.
       const bareRole =
-        !main && !own.tasks && !!files && (await files()).some((f) => f.startsWith(`${dir}/`));
-      if (!main && !bareRole) continue;
+        !own.tasks &&
+        !!files &&
+        (await files()).some((f) => f.startsWith(`${dir}/`) && PARTS.test(f.slice(dir.length + 1)));
+      if (!start.length && !bareRole) continue;
+      found = true;
+      const once = `role ${dir} ${JSON.stringify(own)}`;
+      if (seen.has(once)) continue;
+      seen.add(once);
       await roleVars(dir, 'vars', own.vars ?? 'main', where);
       await roleVars(dir, 'defaults', own.defaults ?? 'main', where);
-      const once = main ?? `${dir}/`;
-      if (seen.has(once)) return;
-      if (main) await taskFile(main, where);
-      else seen.add(once);
-      const handlers = await firstOf(read, [
-        `${dir}/handlers/${own.handlers ?? 'main'}.yml`,
-        `${dir}/handlers/${own.handlers ?? 'main'}.yaml`,
-      ]);
-      if (handlers) await taskFile(handlers, where);
-      const meta = await firstOf(read, [`${dir}/meta/main.yml`, `${dir}/meta/main.yaml`]);
-      if (meta) {
-        const m = await load(meta, where);
-        const deps = m && isMap(m.root) ? m.root.get('dependencies', true) : undefined;
-        if (isSeq(deps))
-          for (const d of deps.items) {
-            const n =
-              text(d) ??
-              (isMap(d) ? (text(d.get('role', true)) ?? text(d.get('name', true))) : undefined);
-            if (m && isMap(d)) {
-              if (files) addresses(d, m.at);
-              delegation(d, m.at(d as Node));
+      await inside({ play, role: dir, dirs: [] }, async () => {
+        for (const f of [...start, ...(await main(dir, 'handlers', own.handlers))])
+          await taskFile(f, where);
+        for (const f of await main(dir, 'meta')) {
+          const m = await load(f, where);
+          const deps = m && isMap(m.root) ? m.root.get('dependencies', true) : undefined;
+          if (m && isSeq(deps))
+            for (const d of deps.items) {
+              const at = m.at(d as Node);
+              const n =
+                text(d) ??
+                (isMap(d) ? (text(d.get('role', true)) ?? text(d.get('name', true))) : undefined);
+              if (isMap(d)) {
+                if (files) addresses(d, m.at);
+                delegation(d, at);
+              }
+              if (n) await role(n, at);
             }
-            if (n) await role(n, meta, m ? m.at(d as Node) : where);
-          }
-      }
-      return;
+        }
+      });
     }
-    out.refused.push(`${where}: the role ${short(name)} is not in the repository`);
+    if (!found) out.refused.push(`${where}: the role ${short(name)} is not in the repository`);
   };
 
   const tasks = async (list: Node | undefined, file: string, at: (n: Node) => string) => {
@@ -552,7 +627,22 @@ function codeReader(
         const n = key(item, name);
         if (n === undefined) continue;
         const f = fileOf(n, where, name);
-        if (f) await taskFile(posix.join(posix.dirname(file), f), where);
+        if (!f) continue;
+        const near = posix.dirname(file);
+        const { role: own, play } = from;
+        const found = await present(
+          [
+            near,
+            ...from.dirs,
+            ...(own ? [`${own}/tasks`, own] : []),
+            play,
+            `${play}/tasks`,
+            '.',
+          ].map((d) => posix.join(d, f)),
+        );
+        if (!found.length) await taskFile(posix.join(near, f), where);
+        for (const one of found)
+          await inside({ ...from, dirs: [near, ...from.dirs] }, () => taskFile(one, where));
       }
       for (const name of ['include_role', 'import_role']) {
         const given = key(item, name);
@@ -562,14 +652,16 @@ function codeReader(
         const own = roleFiles((k) => n.toJSON()?.[k]);
         if (r === undefined) out.refused.push(`${where}: ${name} names no role`);
         else if (!own) out.refused.push(`${where}: ${name} names its tasks only when it runs`);
-        else await role(r, file, where, own);
+        else await role(r, where, own);
       }
     }
   };
 
   const taskFile = async (file: string, why: string) => {
-    if (seen.has(file)) return;
-    seen.add(file);
+    // What it includes is found by where it is included from.
+    const once = `${from.role ?? ''} ${file}`;
+    if (seen.has(once)) return;
+    seen.add(once);
     const f = await load(file, why);
     if (f) await within(f.of, () => tasks(f.root, file, f.at));
   };
@@ -583,9 +675,18 @@ function codeReader(
       out.refused.push(`${file} is not a list of plays`);
       return;
     }
-    for (const item of f.root.items) {
-      if (!isMap(item)) continue;
-      const where = f.at(item as Node);
+    const { root } = f;
+    await within(f.of, () =>
+      inside({ play: posix.dirname(file), dirs: [] }, () => plays(root.items, file, f.at)),
+    );
+  };
+
+  const plays = async (items: unknown[], file: string, at: (n: Node) => string) => {
+    for (const given of items) {
+      if (!isMap(given)) continue;
+      const where = at(given as Node);
+      const item = merged(given);
+      if (files) addresses(item, at);
       const imported = key(item, 'import_playbook');
       if (imported !== undefined) {
         const p = fileOf(imported, where, 'import_playbook');
@@ -601,26 +702,29 @@ function codeReader(
       if (names.length && names.every((h) => CONTROLLER.has(h)))
         out.controller.push(`${where}: a play on ${hosts.trim()}`);
       if (files) {
-        addresses(item, f.at);
         const vars = item.get('vars_files', true);
         const named = isSeq(vars) ? vars.items : vars === undefined ? [] : [vars];
         for (const v of named) {
           const n = text(v);
           if (n === undefined || TEMPLATED.test(n))
             out.refused.push(`${where}: vars_files names its file only when it runs`);
-          else await varFile(posix.normalize(posix.join(posix.dirname(file), n)), where);
+          else {
+            const near = posix.dirname(file);
+            const found = await present([posix.join(near, 'vars', n), posix.join(near, n), n]);
+            for (const f of found.length ? found : [posix.join(near, n)]) await varFile(f, where);
+          }
         }
       }
       for (const section of ['pre_tasks', 'tasks', 'post_tasks', 'handlers'])
-        await tasks(item.get(section, true) as Node | undefined, file, f.at);
+        await tasks(item.get(section, true) as Node | undefined, file, at);
       const roles = item.get('roles', true);
       if (isSeq(roles))
         for (const r of roles.items) {
           const n =
             text(r) ??
             (isMap(r) ? (text(r.get('role', true)) ?? text(r.get('name', true))) : undefined);
-          if (isMap(r)) delegation(r, f.at(r as Node));
-          if (n) await role(n, file, f.at(r as Node));
+          if (isMap(r)) delegation(r, at(r as Node));
+          if (n) await role(n, at(r as Node));
         }
     }
   };
@@ -635,11 +739,6 @@ export function loopVars(task: Record<string, unknown>): string[] {
   return ['loop_var', 'index_var']
     .map((k) => (k === 'loop_var' ? (control?.[k] ?? 'item') : control?.[k]))
     .filter((v): v is string => typeof v === 'string');
-}
-
-async function firstOf(read: Reader, paths: string[]): Promise<string | undefined> {
-  for (const p of paths) if ((await read(p)) !== undefined) return p;
-  return undefined;
 }
 
 /** The enabled playbook steps of a flow, at every level. */
