@@ -191,12 +191,6 @@ export class WorkerAgent {
       setDefaultCACertificates([...getCACertificates('default'), ...extra]);
       log.info({ authorities: extra.length }, 'Also trusting the authorities of AFS_CA_FILE');
     }
-    // Whatever a stopped worker left: run folders, half-fetched snapshots, secret folders of jobs
-    // it was running. Its spool is sent once the worker is known (resumeSpools).
-    await this.snapshots.sweep();
-    await rm(join(config.dataDir, 'secrets-tmp'), { recursive: true, force: true });
-    await rm(join(config.dataDir, 'runs'), { recursive: true, force: true });
-
     this.state = readState(config.dataDir);
     const before = this.state;
     if (this.state && this.state.server !== config.serverUrl.origin) {
@@ -250,6 +244,12 @@ export class WorkerAgent {
     // run and no job is taken until it is gone; until then the server has the worker as silent.
     await executor.ready;
     if (this.stopping) return;
+    // Whatever a stopped worker left: run folders, half-fetched snapshots, secret folders of jobs
+    // it was running. Its spool is sent once the worker is known (resumeSpools). AFS-477: only
+    // now, when the data folder is this worker's: another one on it may have a run going there.
+    await this.snapshots.sweep();
+    await rm(join(config.dataDir, 'secrets-tmp'), { recursive: true, force: true });
+    await rm(join(config.dataDir, 'runs'), { recursive: true, force: true });
 
     if (!this.state) await this.register();
     log.info(

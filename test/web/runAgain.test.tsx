@@ -183,7 +183,7 @@ describe('Run again ▾', () => {
     // The menu offers Debug this failure once the run's offer is read.
     await screen.findByText(offer.line as string);
     fireEvent.click(
-      within(await openMenu()).getByRole('menuitem', { name: 'Debug this failure…' }),
+      await within(await openMenu()).findByRole('menuitem', { name: 'Debug this failure…' }),
     );
     const dialog = await screen.findByRole('dialog', { name: 'Debug this failure' });
     expect(dialog.textContent).toContain(
@@ -219,7 +219,7 @@ describe('Run again ▾', () => {
     render(<App />);
     await screen.findByText(offer.line as string);
     fireEvent.click(
-      within(await openMenu()).getByRole('menuitem', { name: 'Debug this failure…' }),
+      await within(await openMenu()).findByRole('menuitem', { name: 'Debug this failure…' }),
     );
     const dialog = await screen.findByRole('dialog', { name: 'Debug this failure' });
     const check = within(dialog).getByRole('radio', { name: /^Check mode/ });
@@ -362,7 +362,7 @@ describe('Debug this failure, closed', () => {
     // The menu offers Debug this failure once the run's offer is read.
     await screen.findByText(offer.line as string);
     fireEvent.click(
-      within(await openMenu()).getByRole('menuitem', { name: 'Debug this failure…' }),
+      await within(await openMenu()).findByRole('menuitem', { name: 'Debug this failure…' }),
     );
     const dialog = await screen.findByRole('dialog', { name: 'Debug this failure' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -378,7 +378,9 @@ describe('Only the hosts that did not go well, answered no', () => {
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);
     await screen.findByText(offer.line as string);
-    fireEvent.click(within(await openMenu()).getByRole('menuitem', { name: /Only the 3 hosts/ }));
+    fireEvent.click(
+      await within(await openMenu()).findByRole('menuitem', { name: /Only the 3 hosts/ }),
+    );
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Run again ▾' }));
     expect(posted).toEqual([]);
@@ -513,8 +515,8 @@ describe('Run again by reason', () => {
   const open = async () => {
     window.history.replaceState(null, '', '/runs/r1');
     render(<App />);
-    fireEvent.click(within(await openMenu()).getByRole('menuitem', { name: /by reason/ }));
-    return screen.getByRole('dialog', { name: 'Run again by reason' });
+    fireEvent.click(await within(await openMenu()).findByRole('menuitem', { name: /by reason/ }));
+    return await screen.findByRole('dialog', { name: 'Run again by reason' });
   };
 
   it('case 5: ticks only the failed host; rolled-back hosts need a tick of their own', async () => {

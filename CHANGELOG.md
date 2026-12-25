@@ -100,7 +100,7 @@ All notable changes to Ansible Flow Server.
 ### Changed
 
 - Results of scenarios count only for this version's way to check and the image the flow runs in now. Others read as not checked: run the scenarios again before a real run that needs them.
-- Hosts with credentials named in the inventory use only those. If such hosts need a become password, name it there too: the operation's is not used for them any more.
+- Hosts with credentials named in the inventory use only those. If such hosts need a become password, name it there too: the operation's is not used for them any more. Hosts that name only a become password connect as before.
 - Whoever made or changed a schedule, or changed the operation after a schedule or signed link was made, does not decide the approvals of its runs.
 - An inventory script is shown only to people who may change the inventory.
 - Runs of a commit with Git submodules or Git LFS files are refused, with the paths. The server does not fetch their content, and such a run could end well without it. If no flow uses them, mark the paths `export-ignore` in `.gitattributes`.
@@ -207,7 +207,8 @@ All notable changes to Ansible Flow Server.
 - A run that ends before every batch of a rolling subflow started names the devices of the later batches as **not reached**, and **Run again** offers them.
 - A killed run no longer gives an earlier failure, which the flow had handled, as its reason.
 - A server restored from a backup no longer stops the runs of the original on the same Docker or podman.
-- Two servers started on one data folder no longer remove each other's runs: the second waits and says so.
+- Two servers or two workers started on one data folder no longer remove each other's runs: the second waits and says so.
+- An approval whose group has no members says that an administrator decides it.
 - `restore --force` with another server's master key is refused before anything is replaced.
 - An upgrade of a SQLite database that is interrupted can simply be started again.
 - A schedule due while the server stops is started after the restart, or recorded as missed.
