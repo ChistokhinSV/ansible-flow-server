@@ -13,7 +13,8 @@ export type LostReason = 'limit' | 'given-up' | 'revoked' | 'stopped';
 /**
  * Where a host was when contact was lost (or, in a late report, where it ended):
  *   in           in the step the run was in, not through it: it may be part-way
- *   not-reached  the run had not reached it (or nothing of it was said)
+ *   not-reached  nothing was heard of it. In a late report the run ended before it came to it;
+ *                when contact was lost nobody knows whether the run went on to it since
  *   changed      a task of its last step changed it, and it went on
  *   ran          it went through its last step, which reported no change
  *   failed       it failed at a step and went no further
@@ -319,7 +320,7 @@ export function placeWords(p: HostPlace, late = false, time = ''): string {
     case 'in':
       return late ? `in ${p.step ?? 'a step'}` : `in ${p.step ?? 'a step'} when contact was lost`;
     case 'not-reached':
-      return 'not reached';
+      return late ? 'not reached' : 'nothing was heard of it: whether it changed is not known';
     case 'changed':
       return `${p.step ? `changed at ${p.step}` : 'changed'}${time && ` (${time})`}${since}`;
     case 'ran':
@@ -370,11 +371,11 @@ export function asFarAsKnown(
 }
 
 /**
- * The hosts that may be half changed: in a step, or on their way to the next one when nobody heard
- * from them any more (AFS-515).
+ * The hosts that may be half changed when contact was lost: in a step, on their way to the next
+ * one, or not heard of yet, as the run went on without anybody hearing of it (AFS-515, AFS-516).
  */
 export const partWayHosts = (report: LostReport | undefined): string[] =>
-  (report?.hosts ?? []).filter((h) => !h.finished && h.place !== 'not-reached').map((h) => h.host);
+  (report?.hosts ?? []).filter((h) => !h.finished).map((h) => h.host);
 
 /** The hosts not finished: in progress or not reached (Run again on another worker starts with these). */
 export const notFinished = (report: LostReport | undefined): string[] =>

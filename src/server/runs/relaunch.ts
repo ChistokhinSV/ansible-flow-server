@@ -248,21 +248,35 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
           notOk: [...sets.notOk, ...late.map((h) => h.host)],
         }
       : sets;
+    // AFS-516: a lost run's devices nobody heard of: it may have gone on to them.
+    const known = new Set([...withBack.notOk, ...withBack.handled.map((h) => h.host)]);
+    const unheard =
+      run.state === 'lost'
+        ? (results?.lines ?? []).filter((l) => l.outcome === 'stopped' && !known.has(l.name))
+        : [];
+    const withLost = unheard.length
+      ? {
+          ...withBack,
+          total: withBack.total + unheard.length,
+          stopped: [...withBack.stopped, ...unheard.map((l) => ({ host: l.name }))],
+          notOk: [...withBack.notOk, ...unheard.map((l) => l.name)],
+        }
+      : withBack;
     // AFS-516: the hosts the run ended before it came to did not go well either.
     const never =
       run.state === 'succeeded'
         ? []
         : (results?.lines ?? [])
-            .filter((l) => l.outcome === 'not reached' && !withBack.notOk.includes(l.name))
+            .filter((l) => l.outcome === 'not reached' && !withLost.notOk.includes(l.name))
             .map((l) => l.name);
     const withNever = never.length
       ? {
-          ...withBack,
-          total: withBack.total + never.length,
+          ...withLost,
+          total: withLost.total + never.length,
           notReached: never.map((host) => ({ host })),
-          notOk: [...withBack.notOk, ...never],
+          notOk: [...withLost.notOk, ...never],
         }
-      : withBack;
+      : withLost;
     // AFS-438: a run lost with its worker is reconciled first: the hosts that had not finished
     // when contact was lost, by its late report or its worker's last word, are said as such.
     let notReached: string[] = [];

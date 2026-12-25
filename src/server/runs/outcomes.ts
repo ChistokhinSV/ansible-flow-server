@@ -34,7 +34,7 @@ import { signedIn } from '../auth/guards';
 import { flowAt } from '../launch/configs';
 import { NOT_CHECKED } from '../launch/wrapped';
 import type { Git } from '../projects/git';
-import { neverReachedOf } from './contactRoutes';
+import { lostReportOf, neverReachedOf } from './contactRoutes';
 import { countsText, type OutcomeCount } from './counts';
 import { cutOf, effectsOf, type ViewOfEnd } from './cut';
 import { hide } from './executor';
@@ -169,7 +169,22 @@ export async function runResults(
   view?: unknown,
 ): Promise<RunResults | undefined> {
   if (ACTIVE.includes(run.state)) return undefined;
-  const v = (view ?? (await deps.queue.view(run.id))) as ViewOfOutcomes | undefined;
+  let v = (view ?? (await deps.queue.view(run.id))) as ViewOfOutcomes | undefined;
+  // AFS-469: lost before its first view was kept (the server killed in its first seconds): its
+  // events name the devices, and that is all that is known of them.
+  const lost = run.state === 'lost' ? ((await lostReportOf(deps.queue, run))?.hosts ?? []) : [];
+  if (run.state === 'lost' && !v?.summary && lost.some((h) => h.place !== 'not-reached'))
+    v = {
+      ...(v ?? {}),
+      summary: {
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        hosts: [],
+        stoppedEarly: true,
+        nodes: {},
+      },
+    } as ViewOfOutcomes;
   if (!v?.summary) return undefined;
   const flow = await flowAt(deps.git, run.project, run.commit, run.flow.file).catch(
     () => undefined,
@@ -188,7 +203,8 @@ export async function runResults(
       ...(v.step?.stopped?.failed ?? []),
       ...limited,
       // AFS-516: the devices of batches that never started, which the summary does not name.
-      ...(await neverReachedOf(deps.queue, run, v)),
+      ...neverReachedOf(run, v),
+      ...lost.map((h) => h.host),
     ]),
   ].filter((h) => h && !skipped.has(h));
   const secrets = await secretInputs(deps.queue, run);
@@ -239,12 +255,19 @@ export async function runResults(
     ...(short?.approval && short.stoppedAt ? { stoppedAt: short.stoppedAt } : {}),
     ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
     secrets,
-  }).map((o) =>
-    // AFS-507: no word of a change is not "not changed" where the run could not say it.
-    o.outcome === 'not changed' && (unsaid(o.name) || notChecked.has(o.name))
-      ? { ...o, outcome: 'went well' as const }
-      : o,
-  );
+  })
+    // AFS-516: "not reached" of a lost run would be a guess: nobody heard how far it went on.
+    .map((o) =>
+      run.state === 'lost' && o.outcome === 'not reached'
+        ? { ...o, outcome: 'stopped' as const, ok: false }
+        : o,
+    )
+    .map((o) =>
+      // AFS-507: no word of a change is not "not changed" where the run could not say it.
+      o.outcome === 'not changed' && (unsaid(o.name) || notChecked.has(o.name))
+        ? { ...o, outcome: 'went well' as const }
+        : o,
+    );
   // AFS-439: the designer's effect model (AFD-476), so the server and the designer say it alike.
   // AFS-465: read once each stopped host has its step: a host stopped inside a step that may
   // change it has an unknown effect.
