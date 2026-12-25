@@ -17,6 +17,7 @@ import type { Schema } from '../db/schema';
 import { FLOW_FILE, MAX_FLOWS } from './flows';
 import { type Git, GitError } from './git';
 import { listProjects, listWorkspaces, type Project } from './store';
+import { isDamaged, notUtf8, textOf } from './utf8';
 
 export const LIBRARY_SCHEME = 'afs://';
 
@@ -47,7 +48,12 @@ interface Offered extends LibrarySubflow {
   /** The library project's id and workspace id, for access. */
   projectId: string;
   workspaceId: string;
+  /** AFS-503: the flow's file is not UTF-8 and characters of this subflow were lost. */
+  damaged?: boolean;
 }
+
+/** AFS-503: a subflow whose text lost characters: its file is not UTF-8, so no copy is given. */
+export class LibraryDamaged extends Error {}
 
 /** How many library commits are kept read. */
 const KEEP = 50;
@@ -87,8 +93,10 @@ export class Library {
         const out: { entry: Offered; node: FlowNode }[] = [];
         for (const file of files.sort().slice(0, MAX_FLOWS)) {
           let text: string;
+          const lossy = new Set<string>();
           try {
-            text = (await this.deps.git.read(project.id, commit, file))?.toString('utf8') ?? '';
+            const bytes = await this.deps.git.read(project.id, commit, file);
+            text = bytes ? textOf(bytes, file, lossy) : '';
           } catch {
             continue;
           }
@@ -125,6 +133,7 @@ export class Library {
                 commit: last,
                 projectId: project.id,
                 workspaceId: project.workspace,
+                ...(isDamaged(JSON.stringify(s.node), lossy) ? { damaged: true } : {}),
               },
             });
         }
@@ -155,7 +164,7 @@ export class Library {
 
   async list(may: (workspaceId: string) => boolean): Promise<LibrarySubflow[]> {
     return (await this.offered(may)).map(({ entry }) => {
-      const { projectId: _p, workspaceId: _w, ...shown } = entry;
+      const { projectId: _p, workspaceId: _w, damaged: _d, ...shown } = entry;
       return shown;
     });
   }
@@ -193,7 +202,8 @@ export class Library {
     if (!from.startsWith(LIBRARY_SCHEME)) return undefined;
     const found = (await this.offered(may)).find((o) => o.entry.from === from);
     if (!found) return undefined;
-    const { projectId: _p, workspaceId: _w, ...shown } = found.entry;
+    const { projectId: _p, workspaceId: _w, damaged, ...shown } = found.entry;
+    if (damaged) throw new LibraryDamaged(notUtf8([shown.file]));
     return { ...shown, node: found.node };
   }
 }

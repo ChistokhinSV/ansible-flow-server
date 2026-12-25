@@ -15,6 +15,7 @@ import {
 } from '@ansible-flow/core/role/roleFlow';
 import { wrappedFlowText } from '../firstCheck/wrap';
 import type { Git } from '../projects/git';
+import { isDamaged, notUtf8, textOf } from '../projects/utf8';
 import { repositoryIO } from './startFrom';
 
 /** A role folder of the repository: `roles/<name>`, at the top or in a folder. */
@@ -35,8 +36,10 @@ export function roleName(dir: string): string {
   return dir.slice(dir.lastIndexOf('/') + 1);
 }
 
-export function readRoleFiles(git: Git, project: string, commit: string, dir: string) {
-  return roleFiles(repositoryIO(git, project, commit), dir);
+/** The role's files as text; `lossy`: the paths of those that are not UTF-8 (AFS-503). */
+export async function readRoleFiles(git: Git, project: string, commit: string, dir: string) {
+  const io = repositoryIO(git, project, commit);
+  return { files: await roleFiles(io, dir), lossy: io.lossy };
 }
 
 /** The role at `commit`, as a flow: its text, what the draft keeps, and the reader's notes. */
@@ -47,11 +50,13 @@ export async function openRoleDraft(
   dir: string,
 ): Promise<{ text: string; role: RoleDraft; notes: string[] }> {
   if (!ROLE_DIR.test(dir)) throw new RoleRefusal('Not a role folder (roles/<name>)');
-  const files = await readRoleFiles(git, project, commit, dir);
+  const { files, lossy } = await readRoleFiles(git, project, commit, dir);
   const read = roleAsFlow(roleName(dir), files, createIdFactory());
   if ('error' in read) throw new RoleRefusal(read.error);
   const text = flowText(read.doc);
-  return { text, role: { dir, map: read.map, base: text }, notes: read.notes };
+  // Said at once, not first at Save: what the draft changes in the other files can be saved.
+  const notes = lossy.size ? [`${notUtf8(lossy)}.`, ...read.notes] : read.notes;
+  return { text, role: { dir, map: read.map, base: text }, notes };
 }
 
 /**
@@ -68,7 +73,7 @@ export async function roleWrites(
 ): Promise<{ path: string; text: string }[]> {
   const doc = parseFlow(text).doc;
   if (!doc) throw new RoleRefusal('The draft cannot be read');
-  const was = await readRoleFiles(git, project, base, role.dir);
+  const { files: was, lossy } = await readRoleFiles(git, project, base, role.dir);
   const saved = flowToRole(doc, role.map, was);
   if (saved.refused.length)
     throw new RoleRefusal(`Role ${roleName(role.dir)} is not saved: ${saved.refused.join('; ')}`);
@@ -76,7 +81,14 @@ export async function roleWrites(
   for (const f of saved.files as RoleFile[]) {
     const path = `${role.dir}/${f.path}`;
     const before = was.find((w) => w.path === f.path)?.text;
-    const now = head === base ? before : (await git.read(project, head, path))?.toString('utf8');
+    let now = before;
+    if (head !== base) {
+      const bytes = await git.read(project, head, path);
+      now = bytes && textOf(bytes, path, lossy);
+    }
+    if (lossy.has(path)) throw new RoleRefusal(notUtf8([path]));
+    // A step copied here from a file that is not UTF-8 brings its lost characters.
+    if (isDamaged(f.text, lossy)) throw new RoleRefusal(notUtf8(lossy));
     if (now === before) {
       out.push({ path, text: f.text });
       continue;

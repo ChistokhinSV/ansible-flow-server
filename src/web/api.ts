@@ -104,6 +104,7 @@ import type { SettingChange, SettingsView } from '../server/settings/types';
 import type { Sink, SinkInput, SinkTest } from '../server/stream/types';
 import type { CertificateInfo, CertificateState } from '../server/tls/types';
 import { answerWords } from './answer';
+import { BOM, utf8Text } from './fileText';
 
 /** Where a list of runs goes on after a run: what `before` takes for the next page. */
 export { runCursor } from '../server/runs/cursor';
@@ -615,13 +616,21 @@ export const api = {
       { path, ...(commit ? { commit } : {}) },
     ),
   /** AFS-109: a file's text at a commit (a flow to copy). */
+  /** The file's text, to make another of it: refused when it is not UTF-8 (AFS-503). */
   fileText: async (id: string, path: string, commit: string): Promise<string> => {
     const reply = await fetch(
       `/api/v2/projects/${encodeURIComponent(id)}/files/content?commit=${commit}&path=${encodeURIComponent(path)}`,
       { credentials: 'same-origin' },
     );
     if (!reply.ok) throw new Error(`The file could not be read (${reply.status})`);
-    return reply.text();
+    const text = utf8Text(new Uint8Array(await reply.arrayBuffer()));
+    if (text === undefined)
+      throw new ApiError(
+        422,
+        'refused',
+        `${path} is not UTF-8 text: a copy would lose characters. Save it as UTF-8 first`,
+      );
+    return text.startsWith(BOM) ? text.slice(1) : text;
   },
   /** AFS-76: the project's drafts (flows being edited in the pages). */
   drafts: (id: string) => call<Draft[]>('GET', `/projects/${id}/drafts`),
