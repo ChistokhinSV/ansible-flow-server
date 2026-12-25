@@ -233,9 +233,15 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       !!cut,
       flow?.edges ?? [],
     );
-    const results = view?.summary
-      ? await runResults(deps, run, view).catch(() => undefined)
-      : undefined;
+    // AFS-516: a run lost before its first view was kept has results all the same, by its events.
+    const lost = run.state === 'lost';
+    const results =
+      view?.summary || lost ? await runResults(deps, run, view).catch(() => undefined) : undefined;
+    // Without them (its flow cannot be read), its report says who had not finished.
+    const unfinished =
+      lost && !results
+        ? notFinished(await lostReportOf(queue, run).catch(() => undefined)).filter(aHost)
+        : (results?.lines ?? []).filter((l) => l.outcome === 'stopped').map((l) => l.name);
     const rolled = new Map(
       (results?.lines ?? []).filter((l) => l.rolledBack).map((l) => [l.name, l.recovery] as const),
     );
@@ -250,16 +256,13 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       : sets;
     // AFS-516: a lost run's devices nobody heard of: it may have gone on to them.
     const known = new Set([...withBack.notOk, ...withBack.handled.map((h) => h.host)]);
-    const unheard =
-      run.state === 'lost'
-        ? (results?.lines ?? []).filter((l) => l.outcome === 'stopped' && !known.has(l.name))
-        : [];
+    const unheard = lost ? unfinished.filter((h) => !known.has(h)) : [];
     const withLost = unheard.length
       ? {
           ...withBack,
           total: withBack.total + unheard.length,
-          stopped: [...withBack.stopped, ...unheard.map((l) => ({ host: l.name }))],
-          notOk: [...withBack.notOk, ...unheard.map((l) => l.name)],
+          stopped: [...withBack.stopped, ...unheard.map((host) => ({ host }))],
+          notOk: [...withBack.notOk, ...unheard],
         }
       : withBack;
     // AFS-516: the hosts the run ended before it came to did not go well either.
@@ -309,10 +312,11 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         : ((await queue.view(run.id)) as ViewOfHosts | undefined);
       // AFS-247: a run stopped before its first step has its waiting hosts in its step state.
       const got =
-        view?.summary?.hosts?.length || view?.step?.stopped?.hosts?.length
+        view?.summary?.hosts?.length || view?.step?.stopped?.hosts?.length || run.state === 'lost'
           ? await setsOf(run, view, nodes)
           : undefined;
-      const sets = got?.sets;
+      // A lost run no host of which is known says nothing of them, as before.
+      const sets = got?.sets.total || run.state !== 'lost' ? got?.sets : undefined;
       const reasons = got?.reasons;
       // AFS-407: the hosts counted by where they ended, adding up to the total; the sets' line
       // where they cannot be counted (the flow cannot be read).
