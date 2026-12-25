@@ -22,6 +22,48 @@ const WORDS: [string, string][] = [
   ['realInCheck', 'the steps that change devices in a check'],
 ];
 
+/** What an operation's form says of itself (AFS-481): enough of it to say what moved. */
+interface ShownForm {
+  title: string;
+  summary?: string;
+  mode: string;
+  commit?: string;
+  inventory?: string;
+  fields: { name: string; label: string }[];
+  happens: string[];
+}
+
+/** AFS-481: what moved between the form a page showed and the operation as it is now. */
+export function formChangedWords(before: ShownForm, now: ShownForm): string {
+  const kind = (mode: string) => (mode === 'real' ? 'for real' : 'as a check');
+  const said: string[] = [];
+  if (before.mode !== now.mode)
+    said.push(`It runs ${kind(now.mode)} now; it ran ${kind(before.mode)} when you opened it.`);
+  if (before.commit !== now.commit && now.commit)
+    said.push(
+      `It runs commit ${now.commit.slice(0, 7)} now${before.commit ? `, not ${before.commit.slice(0, 7)}` : ''}.`,
+    );
+  if (before.inventory !== now.inventory)
+    said.push(
+      `Its inventory is ${now.inventory ?? 'none'} now${before.inventory ? `, not ${before.inventory}` : ''}.`,
+    );
+  const labels = [...before.fields, ...now.fields]
+    .filter(
+      (x) =>
+        !same(
+          before.fields.find((f) => f.name === x.name),
+          now.fields.find((f) => f.name === x.name),
+        ),
+    )
+    .map((x) => x.label);
+  if (labels.length) said.push(`What it asks changed: ${[...new Set(labels)].join(', ')}.`);
+  if (before.title !== now.title || before.summary !== now.summary)
+    said.push('Its title or summary changed.');
+  if (!same(before.happens, now.happens)) said.push('What will happen changed.');
+  if (!said.length) said.push('Its flow, its fixed values or its inventory were changed.');
+  return `Nothing ran: this operation changed since this page showed it. ${said.join(' ')} Look at it again, then press Run.`;
+}
+
 /** JSON with its keys sorted, so two plans that say the same compare the same. */
 const same = (a: unknown, b: unknown): boolean => {
   const text = (v: unknown): string =>

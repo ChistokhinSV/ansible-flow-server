@@ -117,8 +117,11 @@ export function canonical(value: unknown): string {
 }
 
 /** What a caller sends back as `expect`: `sha256:<hex>` of the plan's canonical JSON. */
-export const fingerprintOf = (plan: RunPlan): string =>
-  `sha256:${createHash('sha256').update(canonical(plan)).digest('hex')}`;
+export const fingerprintOf = (plan: RunPlan): string => factsFingerprint(plan);
+
+/** The same fingerprint of any facts (AFS-481: an operation's form). */
+export const factsFingerprint = (facts: unknown): string =>
+  `sha256:${createHash('sha256').update(canonical(facts)).digest('hex')}`;
 
 /** What a refused launch answers: its status and body. */
 export interface PlanRefusal {

@@ -27,6 +27,7 @@ import { ask } from './confirm';
 import { launchHeld } from './heldDevices';
 import { midnight, runAddress } from './home';
 import { type HostOutcomeLine, HostOutcomes } from './hostOutcomes';
+import { formChangedWords } from './planWords';
 import { holdUnsaved, Link, navigate, useSearch } from './router';
 import { statusWords } from './runReport';
 import { StateBadge, useMarkFailedRead } from './runs';
@@ -858,11 +859,13 @@ export async function startAction(
   id: string,
   values: Record<string, string>,
   from?: { link: true; reply?: string | undefined },
+  /** AFS-481: the fingerprint of the form the page showed: moved since, nothing starts. */
+  seen?: string,
 ): Promise<string> {
   // AFS-422: a pick that only partly survives is confirmed first, then run with those devices.
   const run = (again?: boolean) =>
     launchHeld(id, {} as { devices?: string[] }, (_id, body) =>
-      api.runAction(id, values, from, again, body.devices),
+      api.runAction(id, values, from, again, body.devices, seen),
     );
   try {
     return progressAddress((await run()).id);
@@ -875,6 +878,12 @@ export async function startAction(
   }
 }
 
+/** AFS-481: the operation as it is now, when a run was refused because its page showed another. */
+export const movedForm = (e: unknown): ActionFormData | undefined =>
+  e instanceof ApiError && e.code === 'operation_changed'
+    ? (e.details.form as unknown as ActionFormData | undefined)
+    : undefined;
+
 /**
  * An action's short form: its asked inputs, what will happen, and Run. AFS-176: a link's page
  * gives it the link's values (`start`), shows only the fields still to fill (`only`; the others
@@ -882,9 +891,9 @@ export async function startAction(
  */
 export function ActionFormView({
   id,
-  form: f,
+  form: opened,
   start,
-  only,
+  only: onlyAtFirst,
   problems: firstProblems,
   from,
 }: {
@@ -895,6 +904,11 @@ export function ActionFormView({
   problems?: Record<string, string>;
   from?: { link: true; reply?: string | undefined };
 }) {
+  // AFS-481: the form a refused run came back with. It replaces the one the page opened with, all
+  // its fields are shown, and the next press asks again about what is on the screen then.
+  const [fresh, setFresh] = useState<ActionFormData>();
+  const f = fresh ?? opened;
+  const only = fresh ? undefined : onlyAtFirst;
   /** What was typed or picked; a field not touched has its start value. */
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [problems, setProblems] = useState<Record<string, string>>(firstProblems ?? {});
@@ -911,12 +925,17 @@ export function ActionFormView({
   const needsHosts = shown.some((x) => x.hosts);
   const hosts = useLoad(
     async () => (needsHosts ? api.actionHosts(id) : undefined),
-    [id, needsHosts],
+    [id, needsHosts, fresh?.seen],
   );
   const values = Object.fromEntries(
     f.fields.map((x) => [x.name, typed[x.name] ?? start?.[x.name] ?? x.text]),
   );
   const given = only ? f.fields.filter((x) => !only.includes(x.name)) : [];
+
+  const showMoved = (now: ActionFormData) => {
+    setError(formChangedWords(f, now));
+    setFresh(now);
+  };
 
   const run = async (event: FormEvent) => {
     event.preventDefault();
@@ -939,6 +958,10 @@ export function ActionFormView({
           Object.entries(values).filter(([, v]) => v.trim()) as [string, string][],
         ).toString();
         const checked = await api.actionLink(id, query).catch(() => undefined);
+        if (f.seen && checked?.form.seen && checked.form.seen !== f.seen) {
+          showMoved(checked.form);
+          return;
+        }
         const wrong = Object.fromEntries(
           (checked?.problems ?? []).map((p) => [p.field, p.message]),
         );
@@ -978,8 +1001,13 @@ export function ActionFormView({
           return;
         }
       }
-      navigate(await startAction(id, values, from));
+      navigate(await startAction(id, values, from, f.seen));
     } catch (e) {
+      const now = movedForm(e);
+      if (now) {
+        showMoved(now);
+        return;
+      }
       const field = e instanceof ApiError ? e.details.field : undefined;
       const each = e instanceof ApiError ? (e.details.problems ?? []) : [];
       const at = Object.fromEntries(

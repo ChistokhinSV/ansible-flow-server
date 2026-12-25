@@ -117,6 +117,11 @@ Runners open **Work › Operations**, fill the short form, review **What will ha
 change in the editor's words, step titles and any approvals ahead), and press **Run** (identical submissions within 30 seconds ask before
 running twice).
 
+A page runs only what it shows. When the operation changed since the page was opened (it runs for
+real now, another commit, another inventory, other questions or fixed values), **Run** starts
+nothing: the page says what changed, shows the operation as it is now and asks again on the next
+press. A page left open since before an upgrade of the server is told to reload before a real run.
+
 A host input is picked, not typed. Its picker lists the hosts and groups the operation allows (only
 the group's hosts when it is narrowed to a group), with a search box (**Enter** takes the only
 match, **Esc** clears it). Groups are marked with their size ("edge · group, 12 hosts"). Each pick

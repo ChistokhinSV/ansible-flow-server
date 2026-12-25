@@ -991,6 +991,8 @@ export const api = {
     again?: boolean,
     /** AFS-422: the devices the person confirmed (a flow that wraps a playbook). */
     devices?: string[],
+    /** AFS-481: the fingerprint of the form the page showed. */
+    seen?: string,
   ) =>
     call<{ id: string; number: number; state: string; progress: string }>(
       'POST',
@@ -1000,6 +1002,7 @@ export const api = {
         ...(from ? { link: true, ...(from.reply ? { reply: from.reply } : {}) } : {}),
         ...(again ? { again: true } : {}),
         ...(devices ? { devices } : {}),
+        ...(seen ? { seen } : {}),
       },
     ),
   /** AFS-176: what a link to an action gives (its query as the link has it). Nothing runs. */

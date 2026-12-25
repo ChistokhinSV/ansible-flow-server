@@ -1267,8 +1267,11 @@ export const SCHEMAS = {
       editPage: str,
       runOnOpen: bool,
       replies: of('netbox', 'zabbix'),
+      commit: str,
+      inventory: str,
+      seen: str,
     },
-    "A published operation's form: the inputs it asks, and what will happen",
+    "A published operation's form: the inputs it asks, and what will happen; `commit` and `inventory`: what it runs with; `seen`: the fingerprint of all of it, to send back with a run",
   ),
   OperationGrant: obj(
     {

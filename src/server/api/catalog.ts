@@ -978,7 +978,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'may run the published operation',
     C,
   )(
-    "`expect` (from `check` with the same body) runs only that plan: 409 `plan_changed` with the plan now when it moved; a real run by a person's token at /api/v2 must send it (428), a signed link need not. Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only",
+    "`expect` (from `check` with the same body) runs only that plan: 409 `plan_changed` with the plan now when it moved; a real run by a person's token at /api/v2 must send it (428), a signed link need not. `seen` (from the form) runs only what that form showed: 409 `operation_changed` with the `form` now when the mode, the commit, the inventory or the form moved; a real run by a signed-in page must send `seen` or `expect` (428 `page_outdated`). Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only",
     json(ANSWERS.publishedRunStarted, 201),
   ),
   'GET /api/v1/operations/published/runs/:id': S(

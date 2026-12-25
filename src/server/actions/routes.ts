@@ -32,7 +32,14 @@ import { FailureLimiter } from '../auth/limiter';
 import { preferencesOf } from '../auth/preferences';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
-import { fingerprintOf, keepPlan, planOf, planRefusal, runnerPlan } from '../launch/plan';
+import {
+  factsFingerprint,
+  fingerprintOf,
+  keepPlan,
+  planOf,
+  planRefusal,
+  runnerPlan,
+} from '../launch/plan';
 import {
   type LaunchForm,
   type PrepareDeps,
@@ -216,6 +223,37 @@ export function pinChoice(
   const turnsReal = settings.mode === 'real' && (!before || before.mode !== 'real');
   if (turnsReal && !before?.commit && !before?.follow) return { commit: current, follow: false };
   return undefined;
+}
+
+/**
+ * AFS-481: what an operation's form shows and what a run of it takes that the runner does not
+ * give: the page sends it back with the run, so a page left open while the operation, its commit
+ * or its inventory changed starts nothing. A stored or start value of a secret is never in it.
+ */
+export function seenOf(action: Action, config: LaunchConfig, form: LaunchForm): string {
+  const fields = actionFields(action, form.fields);
+  const asked = new Set(fields.map((f) => f.name));
+  return factsFingerprint({
+    title: action.title,
+    summary: action.summary,
+    mode: action.mode,
+    confirm: action.confirm,
+    reply: action.reply,
+    fields,
+    fixed: form.fields
+      .filter((f) => !asked.has(f.name))
+      .map((f) => [f.name, f.secret ? !!f.stored : f.text]),
+    commit: form.commit,
+    flow: form.flow,
+    inventory: form.workspaceInventory ?? form.inventory,
+    limit: form.limit,
+    image: form.eeImage,
+    credentials: config.credentials,
+    workers: config.targets?.map(({ workerName: _shown, ...t }) => t),
+    lastResort: config.lastResort,
+    approvals: form.approvals,
+    happens: form.happens,
+  });
 }
 
 export interface ActionDeps extends PrepareDeps {
@@ -512,6 +550,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     const asked = new Set(fields.map((f) => f.name));
     const problems = prepared.ok ? [] : prepared.problems;
     const blocking = problems.find((p) => !p.field || !asked.has(p.field));
+    const kept = launchForm?.workspaceInventory;
+    const inventory = kept ? `${kept.name}, version ${kept.version}` : launchForm?.inventory;
     const form: ActionForm = {
       id: action.id,
       title: action.title,
@@ -530,12 +570,16 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       ...(atLeast(access.onFlow(place.workspace, place.project, place.file), 'ro')
         ? {
             operationPage: `/w/${place.workspaceKey}/${place.projectKey}/launch/${place.config}`,
+            // AFS-481: to say what moved; a runner who may not read the flow is not told these.
+            ...(launchForm ? { commit: launchForm.commit } : {}),
+            ...(inventory ? { inventory } : {}),
           }
         : {}),
       ...(atLeast(access.onWorkspace(place.workspace), 'rw')
         ? { editPage: actionEditAddress(place.config) }
         : {}),
       ...(action.reply ? { replies: action.reply.system } : {}),
+      ...(launchForm ? { seen: seenOf(action, config, launchForm) } : {}),
     };
     return { form, fields, launchForm };
   };
@@ -735,6 +779,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       again?: boolean;
       devices?: string[];
       expect?: string;
+      seen?: string;
     };
 
     /** JSON with its keys sorted: two inputs that say the same compare the same. */
@@ -810,6 +855,19 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           error: 'not_ready',
           message: `It cannot run now: ${at.ok ? '' : (at.problems[0]?.message ?? 'the flow cannot be read')}`,
         });
+      // AFS-481: a page sends what it showed. Moved since (looked at before the values, which may
+      // not fit the form as it is now): nothing runs, and the page is given the form to show.
+      const moved = async (form: LaunchForm) => {
+        const seen = request.body?.seen;
+        if (!seen || seen === seenOf(action, settled, form)) return false;
+        reply.code(409).send({
+          error: 'operation_changed',
+          message: `"${action.title}" changed since this page showed it, so nothing ran. It runs ${action.mode === 'real' ? 'for real' : 'as a check'} now: look at it again, then press Run`,
+          form: (await formFor(got)).form,
+        });
+        return true;
+      };
+      if (await moved(at.form)) return undefined;
       const fields = actionFields(action, at.form.fields);
       const filled = fillAction(fields, request.body?.inputs ?? {});
       if ('error' in filled)
@@ -856,6 +914,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         inputs: filled.texts,
         ...(devices ? { devices } : {}),
       });
+      // The repository was looked at again just now: its newest commit may be another.
+      if (prepared.form && (await moved(prepared.form))) return undefined;
       if (!prepared.ok)
         return void reply.code(refusedStatus(prepared)).send({
           error: refusedError(prepared),
@@ -895,6 +955,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
             // AFS-436: the fingerprint of the plan the runner was shown (`check`).
             expect: { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' },
+            // AFS-481: the fingerprint of the form the page showed (`seen` of the form).
+            seen: { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' },
           },
         },
       },
@@ -921,6 +983,19 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         const got = await settleRun(request, reply);
         if (!got) return reply;
         const { user, action, config, prepared, signed, replyTo, system } = got;
+        // AFS-481: a person's page says what it showed; one opened before the server knew this
+        // may show a check that is a real run now. A signed link has no page: its publication says.
+        if (
+          !signed &&
+          !request.user?.token &&
+          prepared.launch.mode === 'real' &&
+          !request.body?.seen &&
+          !request.body?.expect
+        )
+          return reply.code(428).send({
+            error: 'page_outdated',
+            message: `Nothing ran: this page is out of date and does not say what it showed. "${action.title}" runs for real: reload the page, look at it again, then press Run`,
+          });
         // AFS-436: run only what the runner was shown. A person's token at /api/v2 says what it
         // expects for a real run; a signed link runs what its publication allows.
         const plan = planOf(prepared.launch, prepared.form);

@@ -84,6 +84,11 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   their plan too. Over MCP, `run_check` answers the `plan` and `expect` too, and `run_relaunch`
   answers them with `check: true`; a real `run_launch` or `run_relaunch` needs that `expect`, so an
   agent shows the person the plan before it changes devices.
+- **A form and its run**: a published operation's form carries `seen`, a fingerprint of what it
+  shows and would run. A page sends it back with the run (and may with `/check`): 409
+  `operation_changed` with the `form` as it is now when the mode, the commit, the inventory or the
+  form moved since, and nothing runs. A real run by a signed-in person's session that sends neither
+  `seen` nor `expect` is refused (428 `page_outdated`: reload the page).
 - **Pinned publications**: a published operation's `commit` is the commit it runs when pinned
   (`follow: true`: its branch's newest, by choice). `GET /api/v2/operations/<id>/publication/update`
   says what an update brings (the commits since, at most 50, and the files they change);
