@@ -99,6 +99,7 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- Results of scenarios count only for this version's way to check and the image the flow runs in now. Others read as not checked: run the scenarios again before a real run that needs them.
 - Hosts with credentials named in the inventory use only those. If such hosts need a become password, name it there too: the operation's is not used for them any more.
 - Whoever made or changed a schedule, or changed the operation after a schedule or signed link was made, does not decide the approvals of its runs.
 - An inventory script is shown only to people who may change the inventory.
@@ -184,6 +185,8 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- Text you are still typing on the canvas is sent before a save, a check, Stop editing or Discard. If it cannot go into the draft, the draft is not saved and the page names the field. Leaving the page asks first.
+- A new theme or a push to the branch no longer drops what you are typing on the canvas.
 - Run again sent several times at once starts one run; the others say which run already goes.
 - An approval cannot be decided after its time ran out, and a run whose approval was decided just before a server crash no longer waits for ever: it goes on within 15 minutes of the decision, and later it ends as failed and says why.
 - A run lost when the server stopped lists its devices with the step each was in, and can be run again on them.
