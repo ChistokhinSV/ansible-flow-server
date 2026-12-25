@@ -366,7 +366,8 @@ function worker(
     heartbeatMs: 150,
     claimWaitSec: 1,
     pauseMs: 50,
-    ...(engine ? { engine } : {}),
+    // Not asked where it runs: in a container the fake engine would be asked about that one.
+    ...(engine ? { engine: { containerId: async () => undefined, ...engine } } : {}),
     ...more,
     runner: async (request, hooks) => {
       const answer = await fake(request, hooks);

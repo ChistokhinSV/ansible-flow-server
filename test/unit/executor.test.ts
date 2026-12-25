@@ -222,6 +222,7 @@ function executor(
       ...(options.defaultImage ? { defaultImage: options.defaultImage } : {}),
       ...(options.recordInputs !== undefined ? { recordInputs: options.recordInputs } : {}),
       ...(options.missingTargets ? { missingTargets: options.missingTargets } : {}),
+      containerId: async () => undefined,
       ...options.engine,
       runner: async (request, hooks) => {
         const s: Seen = { request, hooks };
