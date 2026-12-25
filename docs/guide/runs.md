@@ -338,7 +338,7 @@ Each host of a run that ended gets one line:
 | `sw-edge-05: failed at Apply config`                                       | It failed there, and no rollback ran for it                                                                                                                                                            |
 | `sw-edge-07: not approved at Change approval`                              | Its approval was rejected (or `not decided in time` when nobody decided)                                                                                                                               |
 | `fw-01: unreachable`                                                       | Ansible could not reach it                                                                                                                                                                             |
-| `fw-02: not reached`                                                       | The run never got to it (a host named for the run, which ended first)                                                                                                                                  |
+| `fw-02: not reached`                                                       | The run never got to it (a host of its limit, or of a batch that had not started)                                                                                                                      |
 | `sw-edge-06: stopped before Validate`                                      | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
 
 - **A run cut off in the middle** (Ansible was killed, the engine or the server stopped, the time
@@ -346,6 +346,9 @@ Each host of a run that ended gets one line:
   end: they read `stopped before` the step they were in, their effect is **unknown** when that
   step may change them, and a recovery verified earlier reads **not verified**. The run's reason
   names the step. A host that had reached its end keeps its own line.
+- **A run that ended before every batch of a rolling subflow had started** (stopped, killed, lost,
+  or its first batch failed) names the hosts of the later batches as **not reached**, with a limit
+  or without one. Hosts no step that started was for are not listed.
 - **Change reported** and **no change reported** are what the flow's steps told Ansible, not an
   effect checked on the device. Ansible's PLAY RECAP counts more: its `changed=` also counts the
   flow's own bookkeeping tasks (routing hosts between steps, recording where each ended), so a host
@@ -375,7 +378,9 @@ Each host of a run that ended gets one line:
   the host after its rollback and went well; **recovery failed** when that step or the rollback
   failed; otherwise **recovery not verified** (also when the verifying step was skipped for it).
   When several rollbacks ran for a host, only a check after the last one verifies: a later
-  rollback may undo what an earlier check saw.
+  rollback may undo what an earlier check saw. The recovery is about the rollback only: a change
+  that a later step made is said by the effect, which then reads **effect unknown** beside
+  "recovery verified" until a step verifies that change.
 - **A rolled-back host did not go well**, even when the rollback led to an end that is not a
   failure: the change did not land. **Choose hosts by reason…** lists it under **Rolled back**
   (or **Rolled back, recovery failed or not verified**), never ticked by itself.
@@ -403,7 +408,8 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   inputs).
 - **Choose hosts by reason…**: each host of the run under one reason, with a box per reason:
   **Failed**, **Unreachable** (only when Ansible itself said so), **Stopped before the end**,
-  **Not finished when contact was lost** (a run lost with its worker), **Rolled back**, **Rolled
+  **Not reached** (the run ended before it came to them; for a run lost with its worker, **Not
+  finished when contact was lost**), **Rolled back**, **Rolled
   back, recovery failed or not verified**, **Not approved** and **Failure handled by the flow**.
   Only **Failed** and **Unreachable** are ticked to start with: a rollback, a missing approval, a
   stop or a lost contact needs a tick of its own, and the dialog says what to weigh first. Under

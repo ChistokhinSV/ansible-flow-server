@@ -17,6 +17,7 @@ import {
 } from './contact';
 import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from './hostSets';
 import type { RunHub } from './hub';
+import { neverReached } from './playHosts';
 import type { Run, RunQueue } from './queue';
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
@@ -30,6 +31,23 @@ export async function eventsOf(queue: RunQueue, id: string): Promise<string> {
   return (
     await Promise.all(dirs.map((d) => readFile(join(d, 'events.jsonl'), 'utf8').catch(() => '')))
   ).join('\n');
+}
+
+/**
+ * The devices a run that ended never came to: as its worker said at its end, or, for a run nobody
+ * saw end, from its events. None for a run that went well: its plays went through their hosts.
+ */
+export async function neverReachedOf(
+  queue: RunQueue,
+  run: Pick<Run, 'id' | 'state'>,
+  view: unknown,
+): Promise<string[]> {
+  if (run.state === 'succeeded') return [];
+  const v = view as { neverReached?: unknown; summary?: { hosts?: string[] } } | undefined;
+  if (Array.isArray(v?.neverReached))
+    return v.neverReached.filter((h): h is string => typeof h === 'string' && h !== '');
+  if (run.state !== 'lost') return [];
+  return neverReached([await eventsOf(queue, run.id)], v?.summary?.hosts ?? []);
 }
 
 /**
@@ -54,7 +72,9 @@ export async function lostReportOf(
   const summary = view?.summary && { ...view.summary, ...(changed ? { changed } : {}) };
   // AFS-432: every device of the limit, not the 20 the pages show, and never the controller.
   const limited = run.hostLimit ? await queue.limitDevicesOf(run.id) : [];
-  const report = hostPlaces(summary, titles, limited, true);
+  // AFS-516: and those of the batches that never started.
+  const later = neverReached([events], view?.summary?.hosts ?? []);
+  const report = hostPlaces(summary, titles, [...new Set([...limited, ...later])], true);
   // AFS-515: only a host at an end of the flow is finished. One past its last step known was on
   // its way into the next, which the server had not heard of. Without the flow none is.
   const doc = await queue.flowOf?.(run).catch(() => undefined);

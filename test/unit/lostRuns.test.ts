@@ -595,7 +595,7 @@ describe('a run lost before its next step was heard of (AFS-515)', () => {
         mkdirSync(dir, { recursive: true });
         writeFileSync(
           join(dir, 'events.jsonl'),
-          `${EVENTS.split('\n')[0]}\n${result('fw-01', true)}\n${result('sw-edge-01', false)}\n`,
+          `${EVENTS.split('\n')[0]}\n${JSON.stringify({ event: 'play_hosts', hosts: [...HOSTS, 'localhost'] })}\n${result('fw-01', true)}\n${result('sw-edge-01', false)}\n`,
         );
         // As a view kept just after an approval is: what changed is not known yet.
         const summary = {
@@ -623,14 +623,20 @@ describe('a run lost before its next step was heard of (AFS-515)', () => {
     expect(lost.lostReport?.step).toBe('Read a few facts');
     expect(lost.lostReport?.hosts.map((h) => [h.host, placeWords(h), h.finished])).toEqual([
       ['sw-edge-01', 'in Read a few facts when contact was lost', false],
+      // AFS-516: its batch had not started: Ansible named it as the play did.
+      ['sw-edge-02', 'not reached', false],
       ['fw-01', 'changed at Check the host answers; what it did after that is not known', false],
     ]);
-    // Run again files both under "Not finished when contact was lost", and takes both.
+    const { hosts } = (await api('GET', `/api/v2/runs/${run.id}/hosts`)).json as unknown as {
+      hosts: { name: string; outcome: string }[];
+    };
+    expect(hosts.find((h) => h.name === 'sw-edge-02')?.outcome).toBe('not reached');
+    // Run again files them all under "Not finished when contact was lost", and takes them.
     const offer = (await api('GET', `/api/v2/runs/${run.id}/relaunch`, 'omar')).json as unknown as {
       reasons: { code: string; hosts: { host: string }[] }[];
     };
     expect(offer.reasons.map((r) => [r.code, r.hosts.map((h) => h.host).sort()])).toEqual([
-      ['not-reached', ['fw-01', 'sw-edge-01']],
+      ['not-reached', HOSTS],
     ]);
     const again = await api('POST', `/api/v2/runs/${run.id}/relaunch`, 'omar', {
       hosts: 'not-finished',

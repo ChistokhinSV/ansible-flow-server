@@ -855,8 +855,10 @@ describe('a run', () => {
       ]
         .map((e) => JSON.stringify(e))
         .join('\n');
+    let handled = false;
     const run = async (text: string, rc: number) => {
-      const { ex } = executor(async (request) => {
+      const { ex } = executor(async (request, hooks) => {
+        if (handled) hooks.log?.('fatal: [fw-edge-01]: FAILED! => {"cmd": "mkdir /srv/new"}');
         const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, 'events.jsonl'), text);
@@ -881,6 +883,18 @@ describe('a run', () => {
       );
       expect(killed.view).toMatchObject({ cutOff: true, stoppedAt: facts });
     }
+    // AFS-516: a failure the flow handled earlier is not why Ansible was killed.
+    handled = true;
+    const later = await run(events(), 137);
+    expect(later.run?.error).toBe(
+      'Ansible was killed (Ansible ended with code 137). It ended during Read a few facts, before its last word: devices may be part-way through a step',
+    );
+    handled = false;
+    // AFS-516: the devices of batches that never started are kept; the controller is not one.
+    const batch = { event: 'play_hosts', hosts: ['localhost', 'fw-edge-01', 'fw-edge-02'] };
+    const rolling = await run(events(batch), 137);
+    expect(rolling.view.neverReached).toEqual(['fw-edge-02']);
+    expect((rolling.view.summary as { hosts: string[] }).hosts).toEqual(['fw-edge-01']);
     // Ansible that got to its end is not called cut off, also when it failed.
     const failed = await run(events({ event: 'stats', hosts: {}, ts: 5 }), 1);
     expect(failed.view.cutOff).toBeUndefined();

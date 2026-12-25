@@ -774,6 +774,39 @@ describe('one line per host (AFS-213)', () => {
     },
   );
 
+  it.each(['cancelled', 'failed'] as const)(
+    'the devices of batches that never started read not reached, and Run again offers them: %s (AFS-516)',
+    async (outcome) => {
+      const run = await ended(midway({ neverReached: ['sw-edge-03'] }), outcome);
+      const lines = await linesOf(run.id);
+      expect(lines.map((l) => [l.name, l.outcome, l.ok])).toContainEqual([
+        'sw-edge-03',
+        'not reached',
+        false,
+      ]);
+      expect((await queue.get(run.id))?.counts).toContainEqual(
+        expect.objectContaining({ label: 'not reached', count: 1 }),
+      );
+      const offer = (await (await get(`/api/v2/runs/${run.id}/relaunch`)).json()) as {
+        sets: { total: number; notOk: string[]; notReached: { host: string }[] };
+        reasons: { code: string; hosts: { host: string }[]; preselected: boolean }[];
+      };
+      expect(offer.sets.total).toBe(3);
+      expect(offer.sets.notOk).toEqual(['sw-edge-01', 'sw-edge-03']);
+      expect(offer.sets.notReached).toEqual([{ host: 'sw-edge-03' }]);
+      expect(offer.reasons.find((r) => r.code === 'not-reached')).toEqual({
+        code: 'not-reached',
+        hosts: [{ host: 'sw-edge-03' }],
+        preselected: false,
+      });
+    },
+  );
+
+  it('a run that went well names no device its playbook did not serve (AFS-516)', async () => {
+    const run = await ended(midway({ rc: 0, neverReached: ['sw-edge-03'] }), 'succeeded');
+    expect((await linesOf(run.id)).map((l) => l.name)).toEqual(['sw-edge-01', 'sw-edge-02']);
+  });
+
   it('a run that failed by itself, or was stopped between two steps, reads as before (AFS-465)', async () => {
     const plain = await ended(midway({ rc: 2 }));
     expect((await linesOf(plain.id))[0]).toMatchObject({ ok: true, effect: 'none expected' });

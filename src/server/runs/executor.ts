@@ -87,6 +87,7 @@ import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
 import { addsController, runLimit, withLimit } from './limit';
 import { GUARD_REFUSED, guardHosts, withGuard, writeGuard } from './limitGuard';
 import { failStranded, strandedHosts } from './outcomes';
+import { addPlayHosts, neverReached } from './playHosts';
 import {
   type InventoryAnswer,
   InventoryProbes,
@@ -731,6 +732,7 @@ export class Executor implements Stepper {
     if (folders) this.deps.log.info({ folders }, 'Removed run folders a stopped server left');
     await rm(this.probeDir, { recursive: true, force: true });
     await cp(assetsProbe(), this.probeDir, { recursive: true });
+    await addPlayHosts(this.probeDir);
     if (this.stopping) return;
     // Known to the rest (inventory reads, catalogs) only now: they mount by the same paths.
     this.engine = engine;
@@ -1291,8 +1293,13 @@ export class Executor implements Stepper {
           : outcome === 'failed' && (cutOff || why)
             ? runningAtEnd()
             : undefined;
+      // AFS-516: the devices of batches that never started; a run that went well had none.
+      const later =
+        view && outcome !== 'succeeded' && eventsAtEnd
+          ? neverReached(await eventsAtEnd(), view.summary?.hosts ?? [])
+          : [];
       const kept =
-        view && (at || skipped.size || cutOff || why)
+        view && (at || skipped.size || cutOff || why || later.length)
           ? {
               ...view,
               ...(at ? { stoppedAt: at } : {}),
@@ -1300,6 +1307,7 @@ export class Executor implements Stepper {
               ...(cutOff || (why && outcome === 'failed') ? { cutOff: true } : {}),
               ...(why && pausedAt ? { endedPaused: true } : {}),
               ...(skipped.size ? { skippedTargets: [...skipped] } : {}),
+              ...(later.length ? { neverReached: later } : {}),
             }
           : view;
       // AFS-147: a stopped run's output ends saying who stopped it and where, as its page does.

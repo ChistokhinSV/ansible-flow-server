@@ -831,7 +831,8 @@ export class WorkerJobs {
       body.outcome === 'cancelled' ||
       !!summary?.stoppedEarly ||
       (body.outcome === 'failed' && endedShort(view as ViewOfEnd | undefined));
-    const places = view ? hostPlaces(summary, titles, [], cut) : undefined;
+    const later = (view as { neverReached?: string[] } | undefined)?.neverReached ?? [];
+    const places = view ? hostPlaces(summary, titles, later, cut) : undefined;
     // AFS-362 (R1E3-1): hosts that reached no end of the flow are where its host list says.
     const doc =
       places && cut

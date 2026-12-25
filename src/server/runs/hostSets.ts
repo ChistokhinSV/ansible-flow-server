@@ -26,8 +26,9 @@
 // names the hosts that failed at the pause by name (`step.stopped.failed`); a set never holds a
 // host with no name.
 //
-// Hosts the run never reached are not in the summary, so they cannot be listed; a run stopped
-// before its first step names the hosts waiting there (its step state).
+// Hosts the run never reached are not in the summary: Run again adds them from the run's results
+// (`notReached`); a run stopped before its first step names the hosts waiting there (its step
+// state).
 //
 // Where a host went wrong is its earliest failing node: inside a subflow the inner step (a pause
 // point works there), except in a rolling subflow, which is one play: the subflow itself.
@@ -117,7 +118,9 @@ export interface HostSets {
   unreachable: HostAt[];
   stopped: HostAt[];
   handled: HostAt[];
-  /** failed + unreachable + stopped, by name. */
+  /** AFS-516: the hosts it was for and never came to (batches that had not started). */
+  notReached?: HostAt[];
+  /** failed + unreachable + stopped + not reached, by name. */
   notOk: string[];
 }
 
