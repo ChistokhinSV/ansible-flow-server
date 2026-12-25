@@ -1424,6 +1424,17 @@ export class Executor implements Stepper {
       return ['failed', `The ${link.local ? 'server' : 'worker'} stopped during the run`];
     };
 
+    /**
+     * AFS-479: a run whose output the disk does not take leaves no events either: what it did
+     * would not be known. It is not started then; one that runs already goes on.
+     */
+    const cannotKeep = async () => {
+      const problem = await link.unwritable?.();
+      return problem
+        ? `Not started: what the run says cannot be kept (${problem}), so ${laterPart ? 'nothing ran after the approval' : 'nothing ran on any device'}. Make room, then run it again`
+        : undefined;
+    };
+
     let workdir: Workdir | undefined;
     let cleanup: (() => Promise<void>) | undefined;
     /** AFS-241: the run's secrets, read once; closed as the run ends. */
@@ -1956,6 +1967,8 @@ export class Executor implements Stepper {
       }
       if (segments.length === 0) {
         const runId = runName(r);
+        const unkept = await cannotKeep();
+        if (unkept) return await finish('failed', unkept);
         if (!(await link.start(folder(runId)))) {
           why ??= 'lost';
           return;
@@ -2012,6 +2025,8 @@ export class Executor implements Stepper {
       while (segment) {
         const current = segment;
         const runId = runName(r, current.name);
+        const unkept = await cannotKeep();
+        if (unkept) return await finish('failed', unkept);
         if (!(await link.addSegment({ name: current.name, dir: folder(runId) }))) {
           why ??= 'lost';
           return;

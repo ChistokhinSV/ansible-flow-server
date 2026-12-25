@@ -4,6 +4,7 @@
 
 import { spawnSync } from 'node:child_process';
 import {
+  createWriteStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -49,6 +50,7 @@ import {
   usernsOptions,
 } from '../../src/server/runs/executor';
 import { FolderHold } from '../../src/server/runs/folderHold';
+import { OutputFile } from '../../src/server/runs/outputFile';
 import { RunQueue } from '../../src/server/runs/queue';
 import { registryOf } from '../../src/server/runs/registry';
 import { rootFromGenerated, writeGenerated } from '../../src/server/runs/workdir';
@@ -1412,6 +1414,70 @@ describe('a run', () => {
       expect(await next.take()).toEqual({ state: 'held' });
       await next.release();
     });
+  });
+
+  it('AFS-479: a full disk fails the run that starts, and not the server or the run going', async () => {
+    let release: () => void = () => undefined;
+    const going = new Promise<void>((done) => {
+      release = done;
+    });
+    const { ex, seen } = executor(async () => {
+      await going;
+      return { rc: 0 };
+    });
+    const first = await launch();
+    await ex.start();
+    await until(async () => seen.length === 1);
+    // The next run's output cannot be written: as on a full disk, an error of its stream.
+    const second = await launch();
+    lines.length = 0;
+    mkdirSync(ex.outputFile(second.id), { recursive: true });
+    await ended(second.id);
+    const run = await queue.get(second.id);
+    expect(run?.state).toBe('failed');
+    expect(run?.error).toMatch(/^Not started: .*nothing ran on any device\. Make room/);
+    expect(seen).toHaveLength(1);
+    expect(lines.join('\n')).toContain('output cannot be written');
+    release();
+    await ended(first.id);
+    expect((await queue.get(first.id))?.state).toBe('succeeded');
+    await ex.stop();
+  });
+
+  it('AFS-479: a run going on writes its output again once there is room, and says what is missing', async () => {
+    mkdirSync(dataDir, { recursive: true });
+    const file = join(dataDir, 'run.log');
+    let full = false;
+    const said: string[] = [];
+    const out = new OutputFile(file, {
+      againMs: 0,
+      onFailed: (e) => said.push(e.message),
+      open: ((path: string, o: object) => {
+        const stream = createWriteStream(path, o);
+        const write = stream._write.bind(stream);
+        // One write at a time, so each meets the full disk.
+        stream._writev = undefined;
+        stream._write = (chunk, encoding, done) =>
+          full
+            ? done(Object.assign(new Error('ENOSPC: no space left'), { code: 'ENOSPC' }))
+            : write(chunk, encoding, done);
+        return stream;
+      }) as typeof createWriteStream,
+    });
+    out.write('one\n');
+    expect(await out.problem()).toBeUndefined();
+    full = true;
+    out.write('two\n');
+    expect(await out.problem()).toBe('the disk of the data folder is full');
+    out.write('three\n');
+    await out.problem();
+    full = false;
+    out.write('four\n');
+    expect(await out.problem()).toBeUndefined();
+    await out.end();
+    const kept = readFileSync(file, 'utf8');
+    expect(kept).toMatch(/^one\n\n-- output is missing here: .*is full\) --\nfour\n$/);
+    expect(said).toHaveLength(1);
   });
 
   it('AFS-480: an engine that goes is seen, runs wait for it, and go on when it is back', async () => {

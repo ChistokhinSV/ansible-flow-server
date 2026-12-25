@@ -21,6 +21,10 @@ for a restart under `restartNeeded`.
   runs, `/readyz` says so within about 15 seconds, runs and environment builds wait in the queue,
   and both go on by themselves when it is back. The same holds for a server started before its
   engine.
+
+  When the disk of the data folder fills up, runs already going go on, and the part of their output
+  that could not be written is marked in it. A run that is about to start is not started: it fails
+  and says that nothing ran on any device. Make room, then run it again.
 - **`GET /metrics`**: set `AFS_METRICS_TOKEN` (`openssl rand -hex 24`) to expose Prometheus metrics
   with `Authorization: Bearer <token>` (`404` when unset, `401` on wrong token) — covering runs by
   state (`afs_runs`), queue depth, run and EE build duration histograms, waiting approvals,
