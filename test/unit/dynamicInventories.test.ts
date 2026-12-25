@@ -170,7 +170,7 @@ describe('an inventory plugin answer as a YAML inventory', () => {
           secret: { password: 'no' },
         } as never,
       ],
-      {},
+      { vars: {} },
       '/tmp/none',
       '/tmp/none',
       undefined,

@@ -229,8 +229,23 @@ all:
 
 Every operation that uses the inventory then connects to those hosts with them; the operation's
 own credentials apply where no group or host names one. A host takes what Ansible would give it:
-its own, else that of its deepest group (of groups as deep, the last by name). Its own variables
-such as `ansible_user` still win over a named credential.
+its own, else that of its deepest group. Of groups as deep, the one with the higher
+`ansible_group_priority`, else the last by name (capital letters come before small ones). Written
+on a range such as `sw-[01:03]`, it is that of every host of the range.
+
+A host that has credentials named for it uses **only those**: no key or password of an outer group
+or of the operation is offered to it. So name everything it needs: with only a login or an SSH key
+named, it gets no become password, and the run's output says for how many hosts that is so. Two
+things to know:
+
+- An SSH key without a user name signs in as the user the host would have otherwise: the
+  inventory's `ansible_user`, or that of an outer credential or of the operation.
+- When the operation's SSH key has a passphrase, it is held by an ssh-agent for the whole run, and
+  ssh may offer it to these hosts too. The run's output says so.
+
+What you write in the inventory yourself, such as `ansible_user` on the same host or group, wins
+over a named credential. An empty list (`afs_credential: []`) means the operation's own
+credentials, also for a host in a group that names others.
 
 A save is refused when a name is not a credential of the workspace, is not one of those three
 kinds, or names two to connect (or two to become) with. A credential an inventory names cannot be

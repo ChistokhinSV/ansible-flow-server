@@ -739,7 +739,7 @@ async function checkText(
     if (problem) throw new InventoryError('invalid', problem, 'text');
     return;
   }
-  const { data, model } = await modelOfText(text);
+  const { data } = await modelOfText(text);
   const first = data.problems[0];
   if (first)
     throw new InventoryError(
@@ -750,7 +750,7 @@ async function checkText(
   refuseLooseAliases(text);
   // AFS-425: the credentials it names are the workspace's, of a kind a group or host may name.
   try {
-    await checkBindings(db, workspace, bindingsOf(model));
+    await checkBindings(db, workspace, bindingsOf(text));
   } catch (e) {
     throw new InventoryError('invalid', (e as Error).message, 'text');
   }
@@ -880,7 +880,7 @@ export async function inventoryNaming(
     if (!row.text.includes(CREDENTIAL_VAR) || !row.text.includes(name)) continue;
     let bindings: ReturnType<typeof bindingsOf>;
     try {
-      bindings = bindingsOf((await modelOfText(row.text)).model);
+      bindings = bindingsOf(row.text);
     } catch {
       continue;
     }
@@ -906,7 +906,7 @@ export async function boundCredentials(
   resolver?: SecretResolver,
 ): Promise<Revealed[]> {
   if (!text?.includes(CREDENTIAL_VAR)) return [];
-  const bindings = bindingsOf((await modelOfText(text)).model);
+  const bindings = bindingsOf(text);
   const names = allNames(bindings);
   const ids = await checkBindings(db, workspace, bindings);
   const out: Revealed[] = [];
@@ -933,7 +933,7 @@ export async function inventoryConnections(
   const { model } = await modelOfText(text);
   let named: Map<string, string[]>;
   try {
-    named = hostCredentials(model, bindingsOf(model));
+    named = hostCredentials(model, text);
   } catch {
     return undefined;
   }

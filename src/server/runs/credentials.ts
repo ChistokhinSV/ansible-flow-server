@@ -339,12 +339,18 @@ export async function credentialsFor(
   // connection variables go to the inventory's `all`, where those win over them.
   if (inventory) {
     let made: Awaited<ReturnType<typeof runInventory>>;
+    const ownKey = revealed.find((c) => c.kind === 'ssh_key');
     try {
       made = await runInventory(
         modelOfText,
         inventory.text,
         inventory.bound,
-        result.vars,
+        {
+          vars: result.vars,
+          ...(ownKey
+            ? { key: ownKey.secret.passphrase ? 'agent' : { file: `${CREDENTIAL_DIR}/ssh_key` } }
+            : {}),
+        },
         secretsDir,
         CREDENTIAL_DIR,
         owner,
