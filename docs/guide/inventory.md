@@ -287,7 +287,8 @@ The server reads it with `ansible-inventory` in a container on its own engine:
 The answer is kept: **Hosts and groups** shows it (read-only: change hosts at their source), with
 when it was read. Launches and the launch form use the newest good answer, and a run keeps the
 answer it started with, shown in its details as "NetBox sites (workspace inventory, version 2,
-read 7)". Until a read goes well, launches with it are refused.
+read 7)". The last 50 different answers are kept, and older ones as long as a run that has not
+ended needs them: a run may wait for its approval for days. Until a read goes well, launches with it are refused.
 
 A change of the configuration, the environment or the credentials may give other hosts, so the
 answer kept before it is not used any more: launches are refused, and say so, until a read with
@@ -305,7 +306,13 @@ starts. A run still queued, or waiting for an approval, with an answer the older
 not go on: it fails and says so, and is to be launched again. Let such runs finish, or cancel them,
 before you upgrade.
 
-A read that fails keeps the last good answer. The inventory says when and why, and the Home inbox
+A source that answers with no hosts is a good read: the inventory then has none, and a run with it
+finds no hosts, so check the filter when **Hosts and groups** is empty. A plugin that stops with an
+error, as NetBox's does for a site it does not know, is a failed read.
+
+A read that fails keeps the last good answer. The inventory says when and why, in the words of the
+plugin or script: a refused token, a source that does not answer, a script that is not there or
+answers something other than JSON. The Home inbox
 of whoever may change it shows "The inventory NetBox sites could not be read" until a read goes
 well again. Values of the credentials it read with never show in the error.
 
