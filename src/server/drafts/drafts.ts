@@ -827,7 +827,8 @@ export class Drafts {
           'refused',
           `Someone changed the same place since: ${merged.conflicts.map((c) => fieldWords(c.label)).join('; ')}`,
         );
-      const text = writeMergedFlow(current.text, merged.doc);
+      // AFD-508: nothing else changed since: the text goes back as it was written.
+      const text = writeMergedFlow(current.text, merged.doc, [last.before_text]);
       // AFS-172: an undo of a start says so, for its redo.
       const kind = last.kind === 'start' ? 'undo-start' : 'undo';
       const revision = await this.write(id, by, kind, current, text);
@@ -891,7 +892,8 @@ export class Drafts {
           'refused',
           `Someone changed the same place since: ${merged.conflicts.map((c) => fieldWords(c.label)).join('; ')}`,
         );
-      const text = writeMergedFlow(current.text, merged.doc);
+      // AFD-508: nothing else changed since: the text goes back as it was written.
+      const text = writeMergedFlow(current.text, merged.doc, [last.before_text]);
       const started = last.kind === 'undo-start';
       // AFS-173: a start brought back brings back the sample's files of the start its undo took.
       const files = started ? await this.startFiles(id, by, last.revision) : undefined;

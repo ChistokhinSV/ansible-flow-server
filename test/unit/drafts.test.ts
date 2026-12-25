@@ -411,6 +411,36 @@ describe('saving a draft open in several tabs (AFS-149)', () => {
     await call('omar', 'DELETE', `/drafts/${draft}`);
   });
 
+  it('undo gives a flow kept as JSON back as it was written (AFD-508)', async () => {
+    const file = 'flows/kept.flow.yaml';
+    const written = `${JSON.stringify(parse(fixture), null, 2)}\n`;
+    const saved = await call('omar', 'POST', `/projects/${project.id}/files`, {
+      changes: [{ op: 'write', path: file, text: written }],
+    });
+    expect(saved.status).toBe(201);
+    const id = (await call('omar', 'POST', `/projects/${project.id}/drafts?path=${file}`)).json.id;
+    const text = async () =>
+      (
+        await database.db
+          .selectFrom('flow_draft')
+          .select('text')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).text;
+    const before = await text();
+    const removed = await call('omar', 'POST', `/drafts/${id}/commands`, {
+      command: { kind: 'deleteNodes', ids: [PING] },
+    });
+    expect(removed.status, JSON.stringify(removed.json)).toBe(200);
+    const after = await text();
+    expect(after).not.toBe(before);
+    expect((await call('omar', 'POST', `/drafts/${id}/undo`)).status).toBe(200);
+    expect(await text()).toBe(before);
+    expect((await call('omar', 'POST', `/drafts/${id}/redo`)).status).toBe(200);
+    expect(await text()).toBe(after);
+    await call('omar', 'DELETE', `/drafts/${id}`);
+  });
+
   it('answers "nothing to undo" without a refusal', async () => {
     const draft = (await call('lena', 'GET', `/projects/${project.id}/drafts`)).json;
     expect(draft).toEqual([]);
