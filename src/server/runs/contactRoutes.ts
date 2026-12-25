@@ -7,9 +7,19 @@ import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
-import { hostPlaces, type LostReport, reachedBy, type SummaryOfPlaces, titlesOf } from './contact';
+import {
+  asFarAsKnown,
+  changesIn,
+  hostPlaces,
+  type LostReport,
+  reachedBy,
+  type SummaryOfPlaces,
+  titlesOf,
+} from './contact';
+import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from './hostSets';
 import type { RunHub } from './hub';
 import { changesByPlaybook } from './playbookChanges';
+import { neverReached } from './playHosts';
 import { CONTROLLERS, type Run, type RunQueue } from './queue';
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
@@ -23,6 +33,23 @@ export async function eventsOf(queue: RunQueue, id: string): Promise<string> {
   return (
     await Promise.all(dirs.map((d) => readFile(join(d, 'events.jsonl'), 'utf8').catch(() => '')))
   ).join('\n');
+}
+
+/**
+ * The devices a run that ended never came to: as its worker said at its end, or, for a run nobody
+ * saw end, from its events. None for a run that went well: its plays went through their hosts.
+ */
+export async function neverReachedOf(
+  queue: RunQueue,
+  run: Pick<Run, 'id' | 'state'>,
+  view: unknown,
+): Promise<string[]> {
+  if (run.state === 'succeeded') return [];
+  const v = view as { neverReached?: unknown; summary?: { hosts?: string[] } } | undefined;
+  if (Array.isArray(v?.neverReached))
+    return v.neverReached.filter((h): h is string => typeof h === 'string' && h !== '');
+  if (run.state !== 'lost') return [];
+  return neverReached([await eventsOf(queue, run.id)], v?.summary?.hosts ?? []);
 }
 
 /**
@@ -42,14 +69,32 @@ export async function lostReportOf(
     | undefined;
   const events = await eventsOf(queue, run.id);
   const titles = titlesOf(events);
-  // AFS-507: a playbook a step runs says what it changed in the events only.
-  const summary = view?.summary && { ...view.summary, changed: { ...view.summary.changed } };
-  if (summary)
+  // AFS-515: what the view does not know of changes, the events of the segments before may say.
+  const changed = view?.summary?.changed ?? changesIn(events);
+  const summary = view?.summary && {
+    ...view.summary,
+    ...(changed ? { changed: { ...changed } } : {}),
+  };
+  // AFS-507: a playbook a step runs says what it changed in the events only. Not known stays so.
+  if (summary?.changed)
     for (const [step, hosts] of changesByPlaybook([events]))
       summary.changed[step] = [...new Set([...(summary.changed[step] ?? []), ...hosts])];
   // AFS-432: every device of the limit, not the 20 the pages show, and never the controller.
   const limited = run.hostLimit ? await queue.limitDevicesOf(run.id) : [];
-  return reachedBy(hostPlaces(summary, titles, limited, true), events, titles, CONTROLLERS);
+  // AFS-516: and those of the batches that never started.
+  const later = neverReached([events], view?.summary?.hosts ?? []);
+  const places = hostPlaces(summary, titles, [...new Set([...limited, ...later])], true);
+  const report = reachedBy(places, events, titles, CONTROLLERS);
+  // AFS-515: only a host at an end of the flow is finished. One past its last step known was on
+  // its way into the next, which the server had not heard of. Without the flow none is.
+  const doc = await queue.flowOf?.(run).catch(() => undefined);
+  const { stopped } = hostSets(
+    view as ViewOfHosts | undefined,
+    (doc?.nodes ?? []) as unknown as FlowStep[],
+    true,
+    (doc?.edges ?? []) as unknown as FlowEdge[],
+  );
+  return asFarAsKnown(report, stopped);
 }
 
 export function registerContact(

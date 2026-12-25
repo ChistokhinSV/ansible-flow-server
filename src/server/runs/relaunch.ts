@@ -248,6 +248,21 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
           notOk: [...sets.notOk, ...late.map((h) => h.host)],
         }
       : sets;
+    // AFS-516: the hosts the run ended before it came to did not go well either.
+    const never =
+      run.state === 'succeeded'
+        ? []
+        : (results?.lines ?? [])
+            .filter((l) => l.outcome === 'not reached' && !withBack.notOk.includes(l.name))
+            .map((l) => l.name);
+    const withNever = never.length
+      ? {
+          ...withBack,
+          total: withBack.total + never.length,
+          notReached: never.map((host) => ({ host })),
+          notOk: [...withBack.notOk, ...never],
+        }
+      : withBack;
     // AFS-438: a run lost with its worker is reconciled first: the hosts that had not finished
     // when contact was lost, by its late report or its worker's last word, are said as such.
     let notReached: string[] = [];
@@ -260,9 +275,9 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     }
     // The reasons read the sets as the run reported them: a rollback is its own reason.
     return {
-      sets: withBack,
+      sets: withNever,
       counts: results?.counts,
-      reasons: reasonsOf(sets, rolled, notReached),
+      reasons: reasonsOf(sets, rolled, [...new Set([...notReached, ...never])]),
     };
   };
 

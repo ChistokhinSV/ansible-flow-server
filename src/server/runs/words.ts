@@ -98,10 +98,12 @@ export const EXIT_CODES: Readonly<Record<number, string>> = {
 /**
  * AFS-167: "One or more hosts could not be reached: fatal: [sw-edge-01]: UNREACHABLE! (Ansible
  * ended with code 3)". The meaning of the code, and Ansible's last error line, which names the
- * host or the file, when there is one.
+ * host or the file, when there is one. AFS-516: not for a code that something outside Ansible gave
+ * it (interrupted, killed): what it said last is then no reason, often a failure the flow handled.
  */
 export function exitWords(rc: number | undefined, error?: string): string {
-  const said = error?.replace(/^(ERROR!|\[?error\]?:?)\s*/i, '').trim();
+  const outside = rc === 99 || (rc !== undefined && rc > 127 && rc < 250);
+  const said = outside ? undefined : error?.replace(/^(ERROR!|\[?error\]?:?)\s*/i, '').trim();
   const code =
     rc === undefined ? 'Ansible ended without an exit code' : `Ansible ended with code ${rc}`;
   const meaning = rc === undefined ? undefined : EXIT_CODES[rc];

@@ -34,6 +34,7 @@ import { signedIn } from '../auth/guards';
 import { flowAt } from '../launch/configs';
 import { NOT_CHECKED } from '../launch/wrapped';
 import type { Git } from '../projects/git';
+import { neverReachedOf } from './contactRoutes';
 import { countsText, type OutcomeCount } from './counts';
 import { cutOf, effectsOf, type ViewOfEnd } from './cut';
 import { hide } from './executor';
@@ -186,6 +187,8 @@ export async function runResults(
       ...(v.step?.stopped?.hosts ?? []),
       ...(v.step?.stopped?.failed ?? []),
       ...limited,
+      // AFS-516: the devices of batches that never started, which the summary does not name.
+      ...(await neverReachedOf(deps.queue, run, v)),
     ]),
   ].filter((h) => h && !skipped.has(h));
   const secrets = await secretInputs(deps.queue, run);

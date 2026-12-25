@@ -3,6 +3,7 @@
 // breaks goes on where the output heard so far ends.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HELD, heldOf, LiveStream } from '../../src/web/liveStream';
+import { clearRefused, refusedNow } from '../../src/web/refused';
 import { Feed } from '../../src/web/runFeed';
 
 class FakeSource {
@@ -70,6 +71,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const s of streams) s.close();
+  clearRefused();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -180,6 +182,72 @@ describe('the streams of all tabs', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(gone).toHaveBeenCalledWith(404);
     expect(FakeSource.all).toHaveLength(2);
+  });
+});
+
+describe('a stream the server took away (AFS-461)', () => {
+  const words = { error: 'forbidden', message: 'Your access was taken away' };
+  /** How the server answers: the session, and any stream asked for again. */
+  const answers = (session: number, stream = 200) => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      asked.push(url);
+      return { status: url.endsWith('/session') ? session : stream };
+    });
+    return asked;
+  };
+
+  it('is over, said in the words of the server, and the other streams go on', async () => {
+    const asked = answers(200);
+    const refused = vi.fn();
+    stream({ url: () => '/a', refused });
+    stream({ url: () => '/b' });
+    const [a, b] = FakeSource.all as [FakeSource, FakeSource];
+    a.emit('open');
+    a.emit('refused', words);
+    // The server then ends it, which the browser would answer by connecting again.
+    a.fail();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(FakeSource.all).toHaveLength(2);
+    expect(b.readyState).not.toBe(2);
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(refusedNow()).toEqual({ ...words, message: 'Your access was taken away.' });
+    expect(document.documentElement.classList.contains('not-live')).toBe(true);
+    expect(asked).toEqual([]);
+  });
+
+  it('a sign-in that ended ends the other streams here and tells the other tabs', async () => {
+    const asked = answers(204);
+    stream({ url: () => '/a' });
+    stream({ url: () => '/b' });
+    FakeSource.all[0]?.emit('refused', { error: 'unauthorized', message: 'Signed out.' });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(FakeSource.open).toHaveLength(0);
+    expect(FakeSource.all).toHaveLength(2);
+    expect(asked).toEqual(['/api/v2/session']);
+    expect(window.localStorage.getItem('afs.signed-out')).toBeTruthy();
+    expect(refusedNow()?.message).toBe('Signed out.');
+  });
+
+  it.each([
+    ['is signed out too', 204, 0],
+    ['is signed in (only rights changed)', 200, 1],
+  ])('a tab told by another one looks for itself: it %s', async (_, session, left) => {
+    answers(session);
+    stream();
+    window.dispatchEvent(new StorageEvent('storage', { key: 'afs.signed-out', newValue: '1' }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(FakeSource.open).toHaveLength(left);
+    expect(refusedNow()?.error).toBe(left ? undefined : 'unauthorized');
+  });
+
+  it.each([401, 403, 404, 410])('is over at a %i of a server without the event', async (status) => {
+    answers(200, status);
+    stream();
+    FakeSource.last.fail(true);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(FakeSource.all).toHaveLength(1);
+    expect(refusedNow()?.message).toMatch(/no longer follow .* Reload the page/);
   });
 });
 

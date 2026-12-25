@@ -35,7 +35,7 @@ import type { InventoryReads } from './inventories/reader';
 import { registerWorkspaceInventories } from './inventories/routes';
 import { WorkspaceInventories } from './inventories/store';
 import { registerInventory } from './inventory/routes';
-import { LaunchConfigs } from './launch/configs';
+import { flowAt, LaunchConfigs } from './launch/configs';
 import { type InventoryReader, registerLaunch } from './launch/routes';
 import { registerLibrarySave } from './library/routes';
 import type { Logger } from './log';
@@ -347,6 +347,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       },
       vars,
     });
+    if (deps.runs) {
+      const { git } = deps.projects;
+      // AFS-515: how far a lost run got is read against its flow, wherever it is said.
+      deps.runs.flowOf = async (run) =>
+        (await flowAt(git, run.project, run.commit, run.flow.file)).doc;
+    }
     // AFS-214, AFS-240: Run again, of some hosts, step by step: through the launch's checks.
     if (deps.runs)
       registerRelaunch(app, {

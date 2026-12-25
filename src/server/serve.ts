@@ -571,9 +571,13 @@ export async function startServer(
         (e) => log.error({ err: e }, 'Timing out approvals failed'),
       );
       void resumeDecided(database.db, runs).then(
-        (went) => {
+        ({ went, ended }) => {
           if (went.length)
             log.warn({ runs: went }, 'Runs that waited at a decided approval: they go on');
+          for (const { run, why } of ended) {
+            log.warn({ run }, 'A run whose approval was decided too long ago ended: not gone on');
+            said(run, `-- ${why} --${NL}`);
+          }
         },
         (e) => log.error({ err: e }, 'Looking for runs that wait at a decided approval failed'),
       );

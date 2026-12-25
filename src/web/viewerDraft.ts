@@ -12,6 +12,7 @@ import { changeWords } from './draftWords';
 import { guide } from './guide';
 import { LiveStream } from './liveStream';
 import { followPageColours, pageColours } from './palette';
+import { isRefusal, refusalOf } from './refused';
 import { isSaveKey } from './saveKey';
 import { typingInField } from './typing';
 import { type TypingNotice, type UnsavedText, unsavedName } from './unsavedTexts';
@@ -497,9 +498,10 @@ export function editDraft(options: {
     if (over) return;
     void json('POST', `${base}/here`, { tab })
       .then((r) => {
-        if (r.status !== 404) return;
-        if (events.steady) ended();
-        else endedAway();
+        if (r.status === 404) {
+          if (events.steady) ended();
+          else endedAway();
+        } else if (isRefusal(r.status)) events.refuse(refusalOf(r.status));
       })
       .catch(() => undefined);
   };
@@ -520,6 +522,8 @@ export function editDraft(options: {
     yields: () => typingIn()?.blur(),
     left: here,
     gone: endedAway,
+    // AFS-461: the draft goes on without this person.
+    refused: () => ended(),
   });
   function ended() {
     over = true;

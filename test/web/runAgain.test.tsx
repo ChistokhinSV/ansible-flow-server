@@ -21,9 +21,11 @@ import {
   debugPoints,
   namedSets,
   onlyQuestion,
+  reasonWords,
   relaunchWords,
   steppedWords,
 } from '../../src/web/runAgain';
+import { hostLines } from '../../src/web/runs';
 
 const dana = { id: 'u1', login: 'dana', name: 'Dana Whitfield', admin: true, groups: [] };
 const APPLY = '01JZAPPLY0000000000000000A';
@@ -550,6 +552,21 @@ describe('Run again by reason', () => {
       'Tick a reason: no host is picked.',
     );
     expect(document.querySelector('[data-run-failed-again]')).toBeNull();
+  });
+
+  it('names a device whose batch never started as not reached, never as gone well (AFS-516)', () => {
+    const later = { host: 'edge-09.lab.example' };
+    const with9 = { ...sets, total: 41, notReached: [later], notOk: [...sets.notOk, later.host] };
+    expect(namedSets(with9)).toContain('edge-09.lab.example (not reached)');
+    expect(debuggable(with9).map((h) => h.host)).not.toContain(later.host);
+    const view = { state: 'done', summary: { hosts: ['edge-01.lab.example'], outcome: {} } };
+    for (const state of ['failed', 'cancelled'] as const)
+      expect(
+        hostLines(view as never, state, undefined, with9).find((l) => l.host === later.host)?.words,
+      ).toBe('not reached');
+    // Only a lost run's hosts may have changed since they were heard of.
+    expect(reasonWords('not-reached', 'cancelled').label).toBe('Not reached');
+    expect(reasonWords('not-reached', 'lost').label).toBe('Not finished when contact was lost');
   });
 
   it('says what a run again by reason was of', () => {

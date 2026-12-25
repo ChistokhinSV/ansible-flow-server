@@ -35,6 +35,7 @@ import {
 } from 'react';
 import { ApiError, api, type Run } from './api';
 import { ask } from './confirm';
+import { refusedNow } from './refused';
 import { type ShownStep, stepKey, stepLine, stepName, stopsIn } from './stepBar';
 import { Icon, Time } from './ui';
 import { debugStopQuestion } from './viewerRuns';
@@ -777,7 +778,7 @@ export function useDebugSession({
 
   useEffect(() => {
     if (!pause) return;
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    const timer = setInterval(() => refusedNow() ?? setNow(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, [pause]);
 

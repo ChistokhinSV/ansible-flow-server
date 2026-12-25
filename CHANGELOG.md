@@ -6,6 +6,7 @@ All notable changes to Ansible Flow Server.
 
 ### Added
 
+- A worker whose container engine does not answer, or whose disk is full, is shown as not ready with the reason. It takes no run; runs wait or go to their next target.
 - The API is also served at `/api/v2`, with the same routes, rights and answers as `/api/v1`. `GET /api/meta` says which API versions the server speaks and what each offers. An unknown address under `/api` answers 404 in JSON, also under `/api/v2`. Addresses that moved in 1.4 now point to their `/api/v2` place.
 - An operation's check over the API says the plan a launch would run (the commit, the devices in order, the inventory version, the inputs, approvals) with a fingerprint. A launch that sends the fingerprint runs only that plan: when something changed since, it is refused with the plan as it is now and nothing runs. A real run started with a token at `/api/v2` must send it. **Run again** and a published operation's run have the same check and fingerprint; a published operation's runner sees the plan without its credentials. Each run keeps the plan it was launched with, scheduled runs included. The launch form runs what it showed: when something changed before the run started, nothing runs and the form says what changed. Over MCP, an agent's real run needs the fingerprint of the plan it showed.
 - A new published operation with real runs runs the commit it was published at. Its Settings say when its branch has moved on; **Update to latest** lists the commits and files that would change, then runs that commit. Following the branch is a choice in the form. Published operations made before keep following their branch until someone chooses. **Govern › Settings › Upgrade report** lists the published operations and schedules with real runs that still follow a branch, each with the commit it runs now.
@@ -98,6 +99,9 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- Results of scenarios count only for this version's way to check and the image the flow runs in now. Others read as not checked: run the scenarios again before a real run that needs them.
+- Hosts with credentials named in the inventory use only those. If such hosts need a become password, name it there too: the operation's is not used for them any more.
+- Whoever made or changed a schedule, or changed the operation after a schedule or signed link was made, does not decide the approvals of its runs.
 - An inventory script is shown only to people who may change the inventory.
 - Runs of a commit with Git submodules or Git LFS files are refused, with the paths. The server does not fetch their content, and such a run could end well without it. If no flow uses them, mark the paths `export-ignore` in `.gitattributes`.
 - The Ansible collection uses `/api/v2` and needs a server of 2.0 or newer; on an older one it stops before it changes anything. Its `run` and `run_relaunch` start only the plan the server showed right before, and a start whose answer was lost is sent again without starting a second run.
@@ -181,7 +185,52 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
-- A device reads **effect verified** or **recovery verified** only when a check ran on it and passed after its last change or rollback. A check that was skipped, ignored its failure or ran for another device no longer counts, and more devices read **effect unknown** than before.
+- Text you are still typing on the canvas is sent before a save, a check, Stop editing or Discard. If it cannot go into the draft, the draft is not saved and the page names the field. Leaving the page asks first.
+- A new theme or a push to the branch no longer drops what you are typing on the canvas.
+- Run again sent several times at once starts one run; the others say which run already goes.
+- An approval cannot be decided after its time ran out, and a run whose approval was decided just before a server crash no longer waits for ever: it goes on within 15 minutes of the decision, and later it ends as failed and says why.
+- A run lost when the server stopped lists its devices with the step each was in, and can be run again on them.
+- A device that a playbook step changed reads "change reported"; a script step no longer reads "no change reported".
+- A signed link starts a real run as the guide shows.
+- Live pages stop within about a second when access is taken away, a token is revoked or expires, an account is disabled or someone signs out.
+- A check run of a playbook with only commands, shells or scripts no longer fails: its devices read "not checked".
+- A run on a worker no longer hangs or starts without control when the answer to its start is lost.
+- Large reports of a worker pass a proxy that takes only small requests.
+- A full disk on a worker no longer stops the worker or loses what its runs say while it goes on.
+- Two workers with the same name on one machine no longer remove each other's run containers.
+- A revoked worker, or an old token in a script, hook or signed link, no longer locks out others behind the same address.
+- A run lost with its worker no longer says "nothing changed" or "finished" of a device when that is not known, for example right after an approval. **Not finished** takes every device that had not reached an end of the flow.
+- A run that ends before every batch of a rolling subflow started names the devices of the later batches as **not reached**, and **Run again** offers them.
+- A killed run no longer gives an earlier failure, which the flow had handled, as its reason.
+- A server restored from a backup no longer stops the runs of the original on the same Docker or podman.
+- Two servers started on one data folder no longer remove each other's runs: the second waits and says so.
+- `restore --force` with another server's master key is refused before anything is replaced.
+- An upgrade of a SQLite database that is interrupted can simply be started again.
+- A schedule due while the server stops is started after the restart, or recorded as missed.
+- A full data disk no longer stops the server: runs going go on, and new ones say that nothing ran.
+- The server notices when its container engine goes away or comes back; runs and environment builds wait for it.
+- A server on a machine with no file watches left starts, and still picks up a new certificate, also after the `tls` folder was replaced.
+- A start that fails no longer uses up waiting runs or schedules.
+- After a restore that was cut off, the server says so instead of starting empty.
+- The guide says that a rollback to an older version runs waiting work a second time, and how to prevent it.
+- A sign-in through an identity provider ends only in the browser that began it.
+- A directory that does not answer is said as such, not as a wrong password, and locks nobody out.
+- A host is no longer offered the key or password of an outer group or of the operation when it has its own credential.
+- A user name written in the inventory wins over the named credential's; credentials can be named on a range of hosts; the launch form and the run name the credential that is really used.
+- Credentials named on hosts of an inventory with more than 2000 hosts are used.
+- A failed read of a dynamic inventory says why it failed.
+- A run that waits long for its approval keeps the inventory it was launched with.
+- A push that arrives while the server looks at the source is no longer missed.
+- Files: a Save is no longer refused because of your own earlier save, and text typed while saving is kept.
+- Files: text typed and undone no longer counts as a change.
+- Inventory: a change made while a save is under way is kept.
+- The draft of a flow that was deleted or renamed can be opened and saved; Save says it puts the file back.
+- Many open tabs no longer block Approve, Stop or loading pages. With four or more live pages open, tabs in the background are updated about every half minute, and at once when shown.
+- A run's output is no longer shown twice after a dropped connection.
+- Live pages reconnect by themselves after a server restart behind a proxy.
+- A live page stops and says why, with Reload, when your access was taken away or you are signed out; it no longer looks as if it were still followed.
+- A draft begun before 2.0.0 no longer saves misread values such as `mode: 600` for `mode: 0600`: values nobody changed go back to what the file says, and Save lists those to look at.
+- A device reads **effect verified** only when a check ran on it and passed after its last change, and **recovery verified** only when a check of the recovery passed after its last rollback. A change made after that leaves the effect **unknown**. A check that was skipped, ignored its failure or ran for another device no longer counts, and more devices read **effect unknown** than before.
 - An **all** join lets a device through when the branches it took have arrived; before, two wires that exclude each other stopped every device there. Generate such flows again.
 - Values such as `yes`, `off` and `0600` in flows, playbooks and inventories are read as Ansible reads them. Generate flows with such unquoted values again.
 - Before a check run, **What will happen**, an operation's form, the API and the MCP tools name the steps whose role, playbook or included file changes devices even in a check. A step whose files are not in the repository or cannot be read is named as not known.

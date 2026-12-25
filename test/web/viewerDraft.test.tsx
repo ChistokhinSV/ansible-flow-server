@@ -14,6 +14,7 @@ vi.mock('@ansible-flow/designer', () => ({
   },
 }));
 
+const { clearRefused, refusedNow } = await import('../../src/web/refused');
 const { editDraft, editWords, redoOrUndo, redoWords } = await import('../../src/web/viewerDraft');
 
 class FakeSource {
@@ -282,6 +283,39 @@ describe("the draft's frame", () => {
     await vi.waitFor(() => expect(told).toContainEqual({ type: 'afs-draft-gone', away: true }));
     parent.mockRestore();
   });
+
+  it.each(['its stream', 'its "I am here"'])(
+    'is left alone once %s was refused (AFS-461)',
+    async (what) => {
+      vi.useFakeTimers();
+      try {
+        const root = document.createElement('div');
+        document.body.append(root);
+        editDraft({ root, draft: 'd7', me: 'dana', theme: 'dark', stateKey: 'k', tab: 't' });
+        const source = FakeSource.last as FakeSource;
+        const beats = () => calls.filter((c) => c.key === 'POST /api/v2/drafts/d7/here').length;
+        if (what === 'its stream')
+          source.emit('refused', { error: 'forbidden', message: 'Taken away.' });
+        else {
+          const before = globalThis.fetch;
+          vi.stubGlobal('fetch', async (...a: Parameters<typeof fetch>) => {
+            await before(...a);
+            return { ok: false, status: 403, json: async () => ({}) };
+          });
+          await vi.advanceTimersByTimeAsync(20_000);
+        }
+        const then = beats();
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(beats()).toBe(then);
+        // Not opened again (the drafts of the tests before are still followed).
+        expect(FakeSource.last?.url).not.toBe(source.url);
+        expect(refusedNow()?.error).toBe('forbidden');
+      } finally {
+        clearRefused();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('AFS-224: tells the designer who an approval with an empty Approvers asks', async () => {
     vi.stubGlobal('fetch', async (url: string) => {

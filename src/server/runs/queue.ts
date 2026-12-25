@@ -13,8 +13,10 @@
 // it started it is "lost", never started again: a real run may have changed machines halfway.
 
 import { randomBytes, randomUUID } from 'node:crypto';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { StepControl } from '@ansible-flow/core/run/step';
 import { type Kysely, sql, type Transaction } from 'kysely';
+import type { EndAtGate } from '../approvals/gates';
 import { changersJson, type LaunchedThrough } from '../approvals/shapers';
 import type { RunChanger } from '../approvals/types';
 import { recordAudit } from '../audit/store';
@@ -635,6 +637,9 @@ export class RunQueue {
   keepStoredInputs(config: string, changes: Record<string, string | null>): Promise<void> {
     return keepStoredInputs(this.db, this.key, config, changes);
   }
+
+  /** AFS-515: the flow a run ran, at its commit (the app sets it; the queue has no git). */
+  flowOf?: (run: Pick<Run, 'project' | 'commit' | 'flow'>) => Promise<FlowDocument | undefined>;
 
   /** AFS-464: why the built-in worker of this server takes no run now (its executor says). */
   builtInWaits?: () => string | undefined;
@@ -2485,6 +2490,59 @@ export class RunQueue {
         .executeTakeFirst();
       return Number(done.numUpdatedRows) > 0;
     });
+  }
+
+  /**
+   * AFS-470: a waiting run ends as failed at its approval, when `read` (in the same transaction)
+   * says why. What it did before stays as it was. The reason, or undefined when it did not end.
+   */
+  async endWaiting(
+    id: string,
+    read: (trx: Kysely<Schema>) => Promise<EndAtGate | undefined>,
+    now = new Date(),
+  ): Promise<string | undefined> {
+    const ended = await this.locked(async (trx) => {
+      const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
+      if (row?.state !== 'waiting') return undefined;
+      const end = await read(trx);
+      if (!end) return undefined;
+      let view: string | null = null;
+      if (row.view_json) {
+        // No exit code: the part that ran ended well, the run did not.
+        const { rc: _rc, ...before } = JSON.parse(row.view_json) as Record<string, unknown>;
+        view = JSON.stringify({
+          ...before,
+          state: 'error',
+          error: end.error,
+          stoppedAt: end.at,
+          approvals: end.approvals,
+        });
+      }
+      await trx
+        .updateTable('run')
+        .set({
+          state: 'failed',
+          error: end.error,
+          ended_at: iso(now),
+          updated_at: iso(now),
+          view_json: view,
+        })
+        .where('id', '=', id)
+        .execute();
+      return { error: end.error, name: `${row.flow_name} #${row.number}` };
+    });
+    if (!ended) return undefined;
+    await recordAudit(this.db, {
+      at: iso(now),
+      actor: null,
+      source: 'server',
+      action: 'run.not-resumed',
+      object: { type: 'run', id, name: ended.name },
+      result: 'ok',
+      detail: { why: ended.error },
+    }).catch(() => undefined);
+    this.ended([id]);
+    return ended.error;
   }
 
   /**

@@ -461,9 +461,9 @@ export function NotificationsPage({ tab }: { tab: 'log' | 'settings' }) {
   const list = useLoad(() => api.deliveries({ ...(status ? { status } : {}) }), [status]);
   // Messages go out in the background: the log is looked at again now and then.
   useEffect(() => {
-    const timer = setInterval(list.reload, 15_000);
+    const timer = setInterval(list.poll, 15_000);
     return () => clearInterval(timer);
-  }, [list.reload]);
+  }, [list.poll]);
   // A filter that leaves the given-up ones out says nothing about them: the mark stays as it was.
   // AFS-305: only a message given up on in the last day marks it, not one long past.
   const [gaveUp, setGaveUp] = useState(false);

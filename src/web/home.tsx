@@ -494,11 +494,11 @@ export function Home({ me }: { me: User }) {
   // Runs end and approvals arrive while the page is open: it looks again now and then.
   useEffect(() => {
     const timer = setInterval(() => {
-      inbox.reload();
-      runs.reload();
+      inbox.poll();
+      runs.poll();
     }, 15_000);
     return () => clearInterval(timer);
-  }, [inbox.reload, runs.reload]);
+  }, [inbox.poll, runs.poll]);
 
   const at = new Map((projects.data ?? []).map((p) => [p.id, p]));
   // The runs of the workspace asked for; all of them otherwise. Until the projects are read, a
