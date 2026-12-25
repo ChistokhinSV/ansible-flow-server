@@ -18,6 +18,7 @@ import { validateFlow } from '@ansible-flow/core/flow/validate';
 import type { RoleInfo, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { Environment } from '@ansible-flow/core/run/environment';
+import { createSummarizer } from '@ansible-flow/core/run/events';
 import { REDACTED } from '@ansible-flow/core/run/redact';
 import type {
   FailureFilters,
@@ -77,6 +78,7 @@ import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
 import { type CatalogState, ModuleCatalogs } from './catalogs';
 import { AGENT_FAILURES, CredentialProblem } from './credentials';
+import { NO_EVENTS } from './cut';
 import { keepInspected } from './debugStore';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
@@ -109,7 +111,6 @@ import { rootFromGenerated, type Workdir, Workdirs, writeGenerated } from './wor
 /** How often the worker says it still has a run. */
 export const HEARTBEAT_MS = 15_000;
 /** What runFlow says when Ansible wrote no event. */
-const NO_EVENTS = 'The run produced no events';
 /**
  * An output line that says why a container or Ansible could not start ("[ERROR]: Specified
  * inventory, host pattern and/or --limit leaves us with no hosts to target." is Ansible's own).
@@ -1014,6 +1015,14 @@ export class Executor implements Stepper {
      * step, so a run stopped mid-step lost where it was (that step read "not reached").
      */
     let lastRunning: string | undefined;
+    /**
+     * AFS-462, AFS-465: the step Ansible was in when it ended, from its events (the view as the
+     * run goes is a moment behind), and whether it ended without its last word.
+     */
+    let endedIn: string | undefined;
+    let cutOff = false;
+    const runningAtEnd = () =>
+      endedIn ?? this.deps.hub?.live(r.id)?.summary?.running ?? lastRunning;
     /** AFS-177: a step-by-step run: what it was asked for, and what its driver said last. */
     const stepRec = r.step ? await link.stepRecord().catch(() => undefined) : undefined;
     let control: StepRecord['control'] | undefined = stepRec?.control;
@@ -1116,13 +1125,18 @@ export class Executor implements Stepper {
         outcome === 'cancelled'
           ? said
             ? (view?.stoppedAt ?? pausedAt?.node)
-            : (this.deps.hub?.live(r.id)?.summary?.running ?? lastRunning)
-          : undefined;
+            : runningAtEnd()
+          : outcome === 'failed' && (cutOff || why)
+            ? runningAtEnd()
+            : undefined;
       const kept =
-        view && (at || skipped.size)
+        view && (at || skipped.size || cutOff || why)
           ? {
               ...view,
               ...(at ? { stoppedAt: at } : {}),
+              // AFS-462: its results read it as stopped short, whatever the exit code says.
+              ...(cutOff || (why && outcome === 'failed') ? { cutOff: true } : {}),
+              ...(why && pausedAt ? { endedPaused: true } : {}),
               ...(skipped.size ? { skippedTargets: [...skipped] } : {}),
             }
           : view;
@@ -1147,7 +1161,7 @@ export class Executor implements Stepper {
     };
     const stoppedWhy = (): [Outcome, string] => {
       if (why === 'cancel') {
-        const step = titleOf(steps, this.deps.hub?.live(r.id)?.summary?.running ?? lastRunning);
+        const step = titleOf(steps, runningAtEnd());
         return ['cancelled', `Stopped on request${step ? ` during ${step}` : ''}`];
       }
       // AFS-177: a paused run waited for a person: it ends as stopped, and cannot go on later.
@@ -1382,15 +1396,16 @@ export class Executor implements Stepper {
         // paused (its line once, in order with the step before).
         link.paused(pausedAt?.title ?? null, pause?.kind === 'failure', view);
       };
-      const runOnce = (
+      const runOnce = async (
         runId: string,
         playbookPath: string,
         runInputs: Record<string, unknown>,
         shown: (v: RunView) => RunView,
         /** AFS-177: the approval step a later segment starts inside (after a decision). */
         inside?: string,
-      ) =>
-        runner(
+      ) => {
+        endedIn = undefined;
+        const view = await runner(
           {
             id: runId,
             startedAt: new Date().toISOString(),
@@ -1491,6 +1506,13 @@ export class Executor implements Stepper {
             },
           },
         );
+        const events = await readFile(join(folder(runId), 'events.jsonl'), 'utf8').catch(() => '');
+        const at = unfinishedAt(events, code.routes);
+        // AFS-177: a run stopped at a step boundary has its own words for where.
+        cutOff = !!at && !view.step?.stopped;
+        endedIn = view.stoppedAt ?? at?.step;
+        return view;
+      };
       /** How a run that has ended is recorded, from the view of how it went. */
       const ended = async (seen: RunView, whole = false, decided?: string) => {
         let view = seen;
@@ -1615,9 +1637,22 @@ export class Executor implements Stepper {
           return await finish('succeeded', undefined, view);
         if (view.state === 'done' && view.error) return await finish('failed', view.error, view);
         // AFS-147: "1 of 4 hosts failed at Pre-checks", then the exit code in words (AFS-170).
+        // AFS-462: Ansible that did not get to its end says so, and where it was.
+        const during = titleOf(steps, endedIn);
+        const partWay = cutOff
+          ? `. It ended${during ? ` during ${during}` : ''}, before its last word: devices may be part-way through a step`
+          : '';
         if (view.state === 'done')
-          return await finish('failed', failedWhy(view, steps, view.rc, errorLines.at(-1)), view);
-        return await finish('failed', view.error ?? 'The run could not be started', view);
+          return await finish(
+            'failed',
+            `${failedWhy(view, steps, view.rc, errorLines.at(-1))}${partWay}`,
+            view,
+          );
+        return await finish(
+          'failed',
+          `${view.error ?? 'The run could not be started'}${partWay}`,
+          view,
+        );
       };
 
       // AFS-111: a check (skeleton) run changes nothing, so it asks nobody: the whole playbook
@@ -1771,7 +1806,8 @@ export class Executor implements Stepper {
         }
         // AFS-444: its hosts did not get past the approval: they read as stopped there, not as
         // hosts that went well.
-        if (current.gate)
+        // AFS-462: unless Ansible was killed in a step before it, or left no word of what it did.
+        if (current.gate && !cutOff && view.error !== NO_EVENTS)
           return await finish(
             'failed',
             view.error ?? `The segment ${current.name} ended before its hosts reached the approval`,
@@ -1802,6 +1838,30 @@ export class Executor implements Stepper {
       await link.close().catch(() => undefined);
     }
   }
+}
+
+/**
+ * AFS-462: for a run that ended without Ansible's own last word (`stats`): the step whose play was
+ * going. Undefined when Ansible got to its end, or wrote nothing.
+ */
+function unfinishedAt(
+  events: string,
+  routes: Parameters<typeof createSummarizer>[0],
+): { step?: string } | undefined {
+  const lines = events.split('\n').filter((l) => l.trim());
+  if (!lines.length) return undefined;
+  const last = (l: string) => {
+    try {
+      return (JSON.parse(l) as { event?: string }).event === 'stats';
+    } catch {
+      return false;
+    }
+  };
+  if (lines.some(last)) return undefined;
+  const live = createSummarizer(routes);
+  for (const l of lines) live.push(l);
+  const step = live.summary({ partial: true }).running;
+  return step ? { step } : {};
 }
 
 /** A live segment's summary added to what the segments before it did. */

@@ -783,6 +783,53 @@ describe('a run', () => {
     );
   });
 
+  it('says a run whose Ansible was killed ended in its step, whatever the exit code (AFS-462)', async () => {
+    const ping = '01M6GPM979RJPCDJ0XFF22GBSV';
+    const facts = '01M6GPM99KC9TX091MCH61REQV';
+    /** Ansible as its events have it: past the ping, in the facts; `stats` is its last word. */
+    const events = (...more: object[]) =>
+      [
+        { event: 'start', ts: 1 },
+        { event: 'play', name: '[ping] Check the host answers', node: ping, ts: 1 },
+        { event: 'host', host: 'fw-edge-01', node: ping, ts: 1 },
+        { event: 'play', name: '[facts] Read a few facts', node: facts, ts: 3 },
+        { event: 'host', host: 'fw-edge-01', node: facts, ts: 3 },
+        ...more,
+      ]
+        .map((e) => JSON.stringify(e))
+        .join('\n');
+    const run = async (text: string, rc: number) => {
+      const { ex } = executor(async (request) => {
+        const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'events.jsonl'), text);
+        return { rc, summary: summarizeRun(text, request.code.routes) };
+      });
+      const queued = await launch();
+      await ex.start();
+      await ended(queued.id);
+      await ex.stop();
+      return {
+        run: await queue.get(queued.id),
+        view: (await queue.view(queued.id)) as Record<string, unknown>,
+      };
+    };
+    for (const [rc, why] of [
+      [137, 'Ansible was killed (Ansible ended with code 137)'],
+      [1, 'Ansible stopped on an error (Ansible ended with code 1)'],
+    ] as const) {
+      const killed = await run(events(), rc);
+      expect(killed.run?.error).toBe(
+        `${why}. It ended during Read a few facts, before its last word: devices may be part-way through a step`,
+      );
+      expect(killed.view).toMatchObject({ cutOff: true, stoppedAt: facts });
+    }
+    // Ansible that got to its end is not called cut off, also when it failed.
+    const failed = await run(events({ event: 'stats', hosts: {}, ts: 5 }), 1);
+    expect(failed.view.cutOff).toBeUndefined();
+    expect(failed.view.stoppedAt).toBeUndefined();
+  });
+
   it("a flow that has errors at the run's commit is not run", async () => {
     const broken = source.commit(
       { 'flows/hello.flow.yaml': HELLO.replace('type: host_list', 'type: hostlist') },

@@ -20,7 +20,7 @@
 // when it was named, since a group in the targets is not a host. Errors are masked with the run's
 // secret inputs, on top of the masking its output had when it was written.
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
-import { type Effect, hostEffects } from '@ansible-flow/core/run/effect';
+import type { Effect } from '@ansible-flow/core/run/effect';
 import type { RunSummary } from '@ansible-flow/core/run/events';
 import {
   type HostOutcome,
@@ -34,6 +34,7 @@ import { signedIn } from '../auth/guards';
 import { flowAt } from '../launch/configs';
 import type { Git } from '../projects/git';
 import { countsText, type OutcomeCount } from './counts';
+import { cutOf, effectsOf, type ViewOfEnd } from './cut';
 import { hide } from './executor';
 import {
   droppedUnreachable,
@@ -133,32 +134,10 @@ export { countsText, type OutcomeCount };
 
 export const OUTCOME_PAGE = 500;
 
-/** AFS-458: the error of a run whose segment ended before its hosts reached the approval. */
-const BEFORE_APPROVAL = /^The segment .+ ended before its hosts reached the approval$/;
-
-/**
- * AFS-458: where a failed run that ended before its hosts reached an approval stopped: its view's
- * stoppedAt, or for a run of an earlier release (which kept none) its error; the flow's approval
- * when it has exactly one, else '' (stopped, the step not known). Undefined for any other run.
- * The results and Run again read it alike.
- */
-export function stoppedAtOf(
-  run: { state: string; error?: string },
-  view: { stoppedAt?: string } | undefined,
-  nodes: readonly { id: string; type?: string }[],
-): string | undefined {
-  if (run.state !== 'failed') return undefined;
-  if (view?.stoppedAt) return view.stoppedAt;
-  if (!BEFORE_APPROVAL.test(run.error ?? '')) return undefined;
-  const approvals = nodes.filter((n) => n.type === 'approval');
-  return approvals.length === 1 ? (approvals[0]?.id ?? '') : '';
-}
-
 /** The part of a run's view this reads. */
-interface ViewOfOutcomes {
+interface ViewOfOutcomes extends Omit<ViewOfEnd, 'summary' | 'step'> {
   summary?: RunSummary;
   step?: { stopped?: { hosts?: string[]; failed?: string[]; after?: boolean } };
-  stoppedAt?: string;
 }
 
 /** The lines of a run that ended, or undefined while it goes or when it never reached a host. */
@@ -208,11 +187,9 @@ export async function runResults(
   // did not go to its end either.
   // AFS-458: a run that ended so before 2.0.0-rc.2 kept no stoppedAt, only its error; it is read
   // the same way, stopped at the flow's approval when it has one only.
-  const stoppedAt = stoppedAtOf(run, v, doc.nodes);
-  const cut =
-    run.state === 'cancelled' ||
-    run.state === 'lost' ||
-    (run.state === 'failed' && stoppedAt !== undefined);
+  // AFS-462: nor did a run whose Ansible was killed.
+  const short = cutOf(run, v as ViewOfEnd, doc.nodes);
+  const cut = !!short;
   // AFS-322: a stopped run's hosts Ansible could not reach read unreachable, as they do when the
   // run goes to its end (its outcome play says so then).
   const dropped =
@@ -245,14 +222,16 @@ export async function runResults(
   const outcomes = hostOutcomes(doc, summary, {
     hosts,
     stopped: cut,
-    ...(cut && stoppedAt ? { stoppedAt } : {}),
+    ...(short?.approval && short.stoppedAt ? { stoppedAt: short.stoppedAt } : {}),
     ...(cut && v.step?.stopped?.after ? { stoppedAfter: true } : {}),
     secrets,
   });
   // AFS-439: the designer's effect model (AFD-476), so the server and the designer say it alike.
-  const effect = hostEffects(doc, summary, run.mode);
-  const lines = outcomes
-    .map((o) => ({ ...lineOf(o), effect: effect(o) }))
+  // AFS-465: read once each stopped host has its step: a host stopped inside a step that may
+  // change it has an unknown effect.
+  const effect = effectsOf(doc, summary, run.mode, short, run.state === 'lost');
+  const lines = (cut ? stoppedWhere(outcomes, doc, v) : outcomes)
+    .map((o) => ({ ...lineOf(o), ...effect(o) }))
     .map(notApproved)
     .map((line) => {
       const reason = reasonOf(line);
@@ -278,7 +257,7 @@ export async function runResults(
   });
   const outputs = maskedOutputs(summary.outputs, secrets);
   return {
-    lines: cut ? stoppedWhere(lines, doc, v) : lines,
+    lines,
     counts,
     ends,
     ...(outputs ? { outputs } : {}),
@@ -373,10 +352,10 @@ const sameCounts = (a: readonly OutcomeCount[] | undefined, b: readonly OutcomeC
  * it did: the server's host sets know the step it waited at or was on its way to.
  */
 function stoppedWhere(
-  lines: HostOutcomeLine[],
+  lines: HostOutcome[],
   doc: FlowDocument,
   view: ViewOfOutcomes,
-): HostOutcomeLine[] {
+): HostOutcome[] {
   if (!lines.some((l) => l.outcome === 'stopped' && !l.step)) return lines;
   const sets = hostSets(
     view as ViewOfHosts,
@@ -399,12 +378,13 @@ function stoppedWhere(
   return lines.map((line) => {
     if (line.outcome !== 'stopped' || line.step) return line;
     const at = where.get(line.name);
-    const key = at?.node ? keyOf(at.node) : undefined;
+    const id = at?.node;
+    const key = id ? keyOf(id) : undefined;
     // AFS-362: in the header's words: at an approval it waited at, after a step a failure pause
     // was stopped at, else before the step it was on its way to.
     const place = at?.waiting ? 'at' : at?.after ? 'after' : 'before';
-    return at?.title && key
-      ? { ...line, step: { key, title: at.title }, stoppedWhere: place }
+    return id && key && at?.title
+      ? { ...line, step: { id, key, title: at.title }, stoppedWhere: place }
       : line;
   });
 }

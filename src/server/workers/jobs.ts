@@ -35,6 +35,7 @@ import {
 } from '../runs/contact';
 import { eventsOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
+import { endedShort, type ViewOfEnd } from '../runs/cut';
 import { hide } from '../runs/executor';
 import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from '../runs/hostSets';
 import type { RunHub } from '../runs/hub';
@@ -732,7 +733,11 @@ export class WorkerJobs {
     // AFS-349: a report of a run the worker stopped (told to, as the run was lost) or that ended
     // early: its hosts in the last step are part-way, not finished.
     const summary = view?.summary as (SummaryOfPlaces & { stoppedEarly?: boolean }) | undefined;
-    const cut = body.outcome === 'cancelled' || !!summary?.stoppedEarly;
+    // AFS-462: so are those of a run whose Ansible was killed.
+    const cut =
+      body.outcome === 'cancelled' ||
+      !!summary?.stoppedEarly ||
+      (body.outcome === 'failed' && endedShort(view as ViewOfEnd | undefined));
     const places = view ? hostPlaces(summary, titles, [], cut) : undefined;
     // AFS-362 (R1E3-1): hosts that reached no end of the flow are where its host list says.
     const doc =

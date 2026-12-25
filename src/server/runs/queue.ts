@@ -2898,6 +2898,9 @@ export function failedView(view: unknown, state: string, error: string | null): 
   // AFS-332: a lost run's last view (as its worker last said it) no longer reads as going.
   if (state === 'lost' && v?.state === 'running')
     return { ...v, state: 'error', error: error ?? 'The run was lost' };
+  // AFS-462: nor does one whose worker restarted: it ended with no view of its own.
+  if (state === 'failed' && v?.state === 'running')
+    return { ...v, state: 'error', errorCode: 'cancelled', error: error ?? 'The run failed' };
   if (state !== 'failed' || !v || v.state !== 'done' || v.rc !== 0 || v.error) return view;
   const { rc: _rc, ...rest } = v;
   return { ...rest, state: 'error', error: error ?? 'The run failed' };

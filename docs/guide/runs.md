@@ -335,6 +335,11 @@ Each host of a run that ended gets one line:
 | `fw-02: not reached`                                                       | The run never got to it (a host named for the run, which ended first)                                                                                                                                  |
 | `sw-edge-06: stopped before Validate`                                      | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
 
+- **A run cut off in the middle** (Ansible was killed, the engine or the server stopped, the time
+  was up, someone stopped the run inside a step) did not go well for the hosts that had reached no
+  end: they read `stopped before` the step they were in, their effect is **unknown** when that
+  step may change them, and a recovery verified earlier reads **not verified**. The run's reason
+  names the step. A host that had reached its end keeps its own line.
 - **Change reported** and **no change reported** are what the flow's steps told Ansible, not an
   effect checked on the device. Ansible's PLAY RECAP counts more: its `changed=` also counts the
   flow's own bookkeeping tasks (routing hosts between steps, recording where each ended), so a host
