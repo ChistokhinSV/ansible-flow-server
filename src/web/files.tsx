@@ -959,10 +959,12 @@ function BranchFiles({
   const original = file?.from ?? file?.path;
   const commit = listing.data?.commit;
   const content = useLoad(async (): Promise<ReadFile | undefined> => {
-    if (!id || !commit || !file || !original || pending || file.state === 'new') return undefined;
-    if (file.size > EDIT_MAX || file.link) return { binary: true };
+    if (!id || !commit || !file || !original || file.state === 'new') return undefined;
+    const size = listing.data?.files.find((f) => f.path === original)?.size ?? file.size;
+    if (size > EDIT_MAX || file.link) return { binary: true };
     return readFile(id, commit, original);
-  }, [id, commit, original, !!pending, file?.state]);
+    // Read beside what is typed too: typing that is undone is no change (AFS-513).
+  }, [id, commit, original, file?.state === 'new']);
   const history = useLoad(
     async () =>
       id && commit && original && file?.state !== 'new'
@@ -1572,6 +1574,8 @@ function BranchFiles({
               {...(lineAsked ? { line: lineAsked } : {})}
               onChange={(t) => {
                 setSaid(undefined);
+                const undone = !busy && !content.loading && t === content.data?.text;
+                if (undone && kept.untype(file.path)) return;
                 kept.type(file.path, t, listing.data?.commit);
               }}
             />

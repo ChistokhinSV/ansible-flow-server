@@ -343,6 +343,20 @@ describe('two tabs with the same file (AFS-457)', () => {
     expect(saves()[0]).toEqual([{ op: 'write', path: 'notes.txt', text: 'new\n' }]);
   });
 
+  it('text typed and undone is no change, and the editor stays (AFS-513)', async () => {
+    window.history.replaceState(null, '', `/w/net/core/files?path=${encodeURIComponent(PATH)}`);
+    render(<App />);
+    const editor = await box(PATH);
+    await typeInto(PATH, 'listen 80;\nABC');
+    expect(await screen.findByText('Changes not saved (1)')).toBeTruthy();
+    await typeInto(PATH, 'listen 80;\n');
+    await waitFor(() => expect(screen.queryByText('Changes not saved (1)')).toBeNull());
+    // The same editor, with its undo history.
+    expect(await box(PATH)).toBe(editor);
+    await typeInto(PATH, 'listen 81;\n');
+    expect(await screen.findByText('Changes not saved (1)')).toBeTruthy();
+  });
+
   it('text typed while a save is under way is saved next on that save’s commit (AFS-506)', async () => {
     window.history.replaceState(null, '', `/w/net/core/files?path=${encodeURIComponent(PATH)}`);
     render(<App />);

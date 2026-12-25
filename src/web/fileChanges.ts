@@ -204,6 +204,23 @@ export class BranchChanges {
     tell();
   }
 
+  /**
+   * AFS-513: the text typed here is the branch's own again (undone): nothing of the file is to be
+   * saved. False when more than typed text stands in the set, or another tab's text does.
+   */
+  untype(path: string): boolean {
+    this.sync();
+    const there = this.set.changes.filter(
+      (c) => carries(c, path) || (c.op === 'write' && c.path === path),
+    );
+    const only = there[0];
+    if (there.length !== 1 || only?.op !== 'write' || only.text === undefined) return false;
+    if (this.clashes().includes(path)) return false;
+    this.typed.delete(path);
+    this.edit((set) => ({ ...set, changes: set.changes.filter((c) => c !== only) }));
+    return true;
+  }
+
   /** Any other change made in this tab, on the set as it is now. */
   edit(change: (set: ChangeSet) => ChangeSet): void {
     this.sync();
