@@ -106,6 +106,11 @@ keeps showing its own text and says that another tab changed the file too; **Sav
 you choose **Keep this tab's text** or **Show the other tab's text**, so it never commits a text the
 tab does not show.
 
+An edit changes only what you type: line ends (LF, CRLF or mixed) and a byte order mark stay as the
+file has them, and a new line ends as the line it was made in does. A file that is not UTF-8 text
+opens read-only and says so, because saving it as text would damage its other characters: download
+it, change it and upload it.
+
 **New folder** makes an empty folder. Git keeps no empty folder, so the folder holds a `.gitkeep`
 file, which the tree does not list. A folder whose files are all deleted or moved away stays the
 same way (the changes say **Folders left empty stay**); **Delete the folder** removes the folder

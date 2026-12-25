@@ -8,6 +8,7 @@ import { ApiError, api, type FileChange, type FileEntry, type User } from './api
 import { ArchiveRefused, archiveNames } from './archiveNames';
 import type { Editor } from './codeEditor';
 import { ask } from './confirm';
+import { plainBoxChanges, shownText, utf8Text } from './fileText';
 import { FirstCheckButton, useFirstCheckOffer } from './firstCheck';
 import { MissingProject } from './help';
 import { MakeOperationButton } from './makeOperation';
@@ -55,6 +56,13 @@ interface Shown extends FileEntry {
   uploaded?: boolean;
   /** AFS-192: the uploaded bytes, for a preview of a text file. */
   base64?: string;
+}
+
+/** A file's content as read: bytes that are text, or `binary` for what the page does not show. */
+interface ReadFile {
+  text?: string;
+  notUtf8?: true;
+  binary?: true;
 }
 
 const storeKey = (project: string, branch: string) => `afs.files.${project}.${branch}`;
@@ -228,7 +236,7 @@ export function uploadedText(base64: string): string | undefined {
     const raw = atob(base64);
     const bytes = Uint8Array.from(raw, (ch) => ch.charCodeAt(0));
     if (bytes.includes(0)) return undefined;
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    return utf8Text(bytes);
   } catch {
     return undefined;
   }
@@ -443,16 +451,27 @@ function TextView({
       editor?.destroy();
     };
   }, [path, editable, dark]);
-  if (failed)
+  if (failed) {
+    // AFS-503: a plain text box makes every line end LF, so such a file is only read in it.
+    const held = editable && plainBoxChanges(text);
     return (
-      <textarea
-        className="code"
-        aria-label={`Text of ${path}`}
-        defaultValue={text}
-        readOnly={!editable}
-        onChange={(e) => onChange(e.target.value)}
-      />
+      <>
+        {held && (
+          <p className="notice warn" role="status">
+            The editor did not load. Without it an edit would change this file's line ends, so it is
+            read-only: load the page again to edit it.
+          </p>
+        )}
+        <textarea
+          className="code"
+          aria-label={`Text of ${path}`}
+          defaultValue={text}
+          readOnly={!editable || held}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </>
     );
+  }
   // AFS-140: named outside the shadow root too, for tools that do not look inside it.
   return <section ref={box} className="code-editor" aria-label={`Text of ${path}`} />;
 }
@@ -820,7 +839,7 @@ export function FilesPage({
       : undefined;
   const original = file?.from ?? file?.path;
   const commit = listing.data?.commit;
-  const content = useLoad(async () => {
+  const content = useLoad(async (): Promise<ReadFile | undefined> => {
     if (!id || !commit || !file || !original || pending || file.state === 'new') return undefined;
     if (file.size > EDIT_MAX || file.link) return { binary: true };
     const reply = await fetch(
@@ -829,7 +848,7 @@ export function FilesPage({
     );
     if (!reply.ok) throw new ApiError(reply.status, 'error', 'The file cannot be read now');
     if (!/^text\/plain/.test(reply.headers.get('content-type') ?? '')) return { binary: true };
-    return { text: await reply.text() };
+    return shownText(new Uint8Array(await reply.arrayBuffer()));
   }, [id, commit, original, !!pending, file?.state]);
   const history = useLoad(
     async () =>
@@ -1090,7 +1109,7 @@ export function FilesPage({
     !FLOW.test(file.path) &&
     !file.link &&
     !gone &&
-    (pending ? pending.text !== undefined : true);
+    (pending ? pending.text !== undefined : !content.data?.notUtf8);
   // AFS-457: the text this tab typed is what it shows, also when the editor is drawn again (the
   // branch moved under it after another tab saved).
   const text =
@@ -1452,6 +1471,13 @@ export function FilesPage({
               {file.size > EDIT_MAX
                 ? 'Larger than 1 MB: download it to read it.'
                 : 'Not text: download it to read it.'}
+            </p>
+          )}
+          {/* AFS-503: read as text and saved, every other byte would be replaced. */}
+          {file && content.data?.notUtf8 && !pending && !content.loading && (
+            <p className="notice" data-not-utf8>
+              This file is not UTF-8 text, so it is read-only here: an edit would change its other
+              characters. Download it, change it and upload it instead.
             </p>
           )}
           {file && pending && pending.text === undefined && (

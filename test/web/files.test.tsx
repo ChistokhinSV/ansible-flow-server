@@ -34,7 +34,10 @@ const files = [
 ];
 
 let asked: { key: string; body?: unknown }[];
-let routes: Record<string, (body?: unknown) => { status?: number; body?: unknown; text?: string }>;
+let routes: Record<
+  string,
+  (body?: unknown) => { status?: number; body?: unknown; text?: string; bytes?: Uint8Array }
+>;
 beforeEach(() => {
   asked = [];
   window.scrollTo = () => undefined;
@@ -59,10 +62,13 @@ beforeEach(() => {
       status,
       headers: new Headers({
         'content-type':
-          answer.text !== undefined ? 'text/plain; charset=utf-8' : 'application/json',
+          answer.text !== undefined || answer.bytes
+            ? 'text/plain; charset=utf-8'
+            : 'application/json',
       }),
       json: async () => answer.body,
       text: async () => answer.text ?? '',
+      arrayBuffer: async () => (answer.bytes ?? new TextEncoder().encode(answer.text ?? '')).buffer,
     } as Response;
   });
   routes = {

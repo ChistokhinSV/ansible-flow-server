@@ -140,7 +140,8 @@ Leaving the page with changes not saved asks first.
 If the branch changed the same files since your change set began (a push, another person's save),
 Save is refused and lists those files. **Begin from the branch now** keeps your changes and applies
 them again to the branch as it is now. A project with a source pushes the commit there first; if the
-source refuses it, your changes stay on the page with the source's words.
+source refuses it, your changes stay on the page with the source's words. A file that is not UTF-8
+text is not changed here (Save says which): save it as UTF-8 first.
 
 Each save is recorded like a push and in the audit log as "changed the inventory", with the
 inventory, the commit and each change by its names (host, group, variable name). Values are never
