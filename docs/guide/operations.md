@@ -17,7 +17,10 @@ for a restart under `restartNeeded`.
 - **`GET /readyz`**: checks database connectivity, writable `AFS_DATA_DIR`, free disk space
   (`AFS_MIN_FREE_MB`) and container engine availability — returning `200` (`ready`, or `degraded`
   when no container engine answers or disk space is low) or `503` (`unavailable` when the database
-  or data directory fails).
+  or data directory fails). The engine is asked again and again: when it goes away while the server
+  runs, `/readyz` says so within about 15 seconds, runs and environment builds wait in the queue,
+  and both go on by themselves when it is back. The same holds for a server started before its
+  engine.
 - **`GET /metrics`**: set `AFS_METRICS_TOKEN` (`openssl rand -hex 24`) to expose Prometheus metrics
   with `Authorization: Bearer <token>` (`404` when unset, `401` on wrong token) — covering runs by
   state (`afs_runs`), queue depth, run and EE build duration histograms, waiting approvals,
@@ -63,6 +66,14 @@ was taken from may have finished it. At the first start after a restore:
 - A program that sends a run start again with an `Idempotency-Key` the backup holds gets the first
   answer, for a day from the restore. The server knows nothing of what was started **after** the
   backup: such a request starts a new run, so check before you let programs send again.
+
+**To rehearse a restore beside the server that is running**, also on the same Docker or podman, give
+the copy a data folder (volume) and a database of its own and use `restore`. The restored server
+gets an identity of its own and never touches the containers of the original. It has the same
+credentials and schedules, so the schedules still ahead run there too: turn them off, or set
+`AFS_CONTAINER_ENGINE=off` for the copy, unless it is to take over. Never start two servers on one
+data folder: the second one takes no runs, and says so in its log and in the queue, until the first
+has stopped.
 
 The log and the [audit log](audit.md) say what was held. Only `restore` does this: a copy of the
 data folder or of the database put back by other means looks like an ordinary restart, and the
