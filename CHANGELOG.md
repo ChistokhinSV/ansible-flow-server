@@ -181,6 +181,10 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A server that starts while Docker or Podman is away takes runs once it is back, without another restart. The queue says that it waits for it.
+- Runs no longer fail with "the playbook could not be found" when Docker or Podman stopped answering as the server or a worker started.
+- A run whose container never started because Docker or Podman was away says that nothing ran.
+- A run lost with the server lists its devices as far as they got, and can be run again for them.
 - A start value nobody edited runs as it is written: a list of maps, an item with a comma, `null` or `1.5` no longer reaches the run as another value.
 - A run whose Ansible was killed, or that was stopped inside a step, says its devices stopped there with an unknown effect. It no longer says they went well or were not changed.
 - When the connection to Docker or Podman breaks, a run goes on with its container and takes its real result. It is no longer marked failed while Ansible still changes devices. While the engine does not answer, the run says so and is held.
