@@ -71,7 +71,7 @@ function roleOf(row: { role_json: string | null }): RoleDraft | undefined {
 
 export class DraftError extends Error {
   constructor(
-    readonly code: 'not_found' | 'refused' | 'conflict' | 'invalid',
+    readonly code: 'not_found' | 'refused' | 'conflict' | 'invalid' | 'gone',
     message: string,
     /** For a conflict on Save: the places both the draft and the branch changed. */
     readonly conflicts?: SaveConflict[],
@@ -967,6 +967,8 @@ export class Drafts {
        * place shown), the save is refused with the places as they are now, to choose again.
        */
       seen?: number;
+      /** AFS-506: the person knows the flow is gone from the branch: the save puts it back. */
+      putBack?: boolean;
     } = {},
   ): Promise<{ commit: string; unchanged?: boolean; coAuthors?: string[]; added?: string[] }> {
     const row = await this.row(id);
@@ -983,13 +985,18 @@ export class Drafts {
         const role = roleOf(draft);
         if (role) return this.saveRole(draft, project, head, role, by, options.message);
         const headBytes = await git.read(project.id, head, draft.file);
-        if (!headBytes)
-          throw new DraftError('refused', 'The flow is gone from the branch: discard the draft');
-        if (!isUtf8(headBytes)) throw new DraftError('refused', notUtf8([draft.file]));
+        // AFS-506: deleted or renamed since the draft began. The edits are not lost: the save
+        // makes the file again, once the person was told that it does.
+        if (!headBytes && !options.putBack)
+          throw new DraftError(
+            'gone',
+            `${draft.file} is gone from ${project.gitRef}: it was deleted or renamed since this draft began. Nothing is saved. Save again to put it back with the draft's edits, or discard the draft`,
+          );
+        if (headBytes && !isUtf8(headBytes)) throw new DraftError('refused', notUtf8([draft.file]));
         await this.refuseLossy(id);
-        const headText = headBytes.toString('utf8');
+        const headText = headBytes?.toString('utf8');
         let text = draft.text;
-        if (head !== draft.base_commit) {
+        if (headText !== undefined && head !== draft.base_commit) {
           const base = (await git.read(project.id, draft.base_commit, draft.file))?.toString(
             'utf8',
           );
@@ -1052,7 +1059,11 @@ export class Drafts {
         }
         // AFS-171: a save that changes the flow moves flow.version on once from the branch's, as a
         // save in VS Code does (ADR-0006): a run then names the version it ran, and the badge moves.
-        const bumped = planSave(text, undefined, headText);
+        const before =
+          headText ??
+          (await git.read(project.id, draft.base_commit, draft.file))?.toString('utf8') ??
+          text;
+        const bumped = planSave(text, undefined, before);
         if (bumped.edits.length) text = applyEdits(text, bumped.edits);
         const { commit, coAuthors } = await this.commitSave(draft, project, head, by, {
           message: options.message,

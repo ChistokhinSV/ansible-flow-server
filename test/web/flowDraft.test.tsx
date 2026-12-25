@@ -96,6 +96,48 @@ const editing = async () => {
 };
 const saveForm = () => screen.getByRole('form', { name: 'Save the draft' });
 
+describe('a draft whose flow is gone from the branch (AFS-506)', () => {
+  it('is offered on the page of the missing flow, and Save says it puts the flow back', async () => {
+    const kept = { ...draft, editors: [{ id: 'u1', login: 'dana', name: 'Dana Whitfield' }] };
+    const sent: unknown[] = [];
+    routes = {
+      ...base(),
+      'GET /projects/p1/flows': () => ({ body: { flows: [] } }),
+      'GET /projects/p1/drafts': () => ({ body: [kept] }),
+      'POST /drafts/d1/save': (body) => {
+        sent.push(body);
+        return (body as { putBack?: boolean }).putBack
+          ? { body: { commit: SAVED, coAuthors: [] } }
+          : {
+              status: 409,
+              body: { error: 'gone', message: 'It is gone. Save again to put it back' },
+            };
+      },
+    };
+    render(
+      <FlowPage
+        me={{ login: 'dana', name: 'Dana Whitfield' }}
+        workspace="net"
+        project="core"
+        file={FILE}
+        theme="dark"
+      />,
+    );
+    expect(await screen.findByText(/Its unsaved draft is kept/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the draft' }));
+    await screen.findByRole('button', { name: 'Stop editing' });
+    // The canvas shows the draft, though the branch has no such flow.
+    expect(document.querySelector('iframe')?.getAttribute('src')).toContain('draft=d1');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(saveForm()).getByRole('button', { name: 'Save' }));
+    fireEvent.click(
+      await within(saveForm()).findByRole('button', { name: 'Put it back and save' }),
+    );
+    expect(await screen.findByText(/Saved as/)).toBeTruthy();
+    expect(sent.map((b) => (b as { putBack?: boolean }).putBack)).toEqual([undefined, true]);
+  });
+});
+
 describe("a flow's draft on its page (AFS-149)", () => {
   it('shows both values of each clash over the canvas and saves the side picked per place', async () => {
     const clashes = [

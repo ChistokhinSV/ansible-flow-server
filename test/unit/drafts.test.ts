@@ -842,6 +842,47 @@ describe('a draft that changes nothing, what a draft changes, and a discard (AFS
   });
 });
 
+describe('a draft whose flow is deleted or renamed on the branch (AFS-506)', () => {
+  it('is still offered, says so on Save, and puts the flow back once told to', async () => {
+    const draft = (await call('mia', 'POST', `/projects/${project.id}/drafts?path=${FILE}`)).json
+      .id as string;
+    await call('mia', 'POST', `/drafts/${draft}/commands`, retitle(PING, 'Kept edit'));
+    const from = (await call('mia', 'GET', `/drafts/${draft}`)).json.draft.baseCommit;
+    const moved = await call('omar', 'POST', `/projects/${project.id}/files`, {
+      changes: [{ op: 'move', from: FILE, to: 'renamed.flow.yaml' }],
+    });
+    expect(moved.status).toBe(201);
+    // The page is told where it went, and that the draft's flow may still be edited.
+    const news = await call('mia', 'GET', `/projects/${project.id}/changes?from=${from}`);
+    expect(news.json.flows.find((f: Loose) => f.file === FILE)).toMatchObject({
+      change: 'removed',
+      movedTo: 'renamed.flow.yaml',
+    });
+    expect((await call('mia', 'GET', `/projects/${project.id}/access`)).json.flows[FILE]).toBe(
+      'rw',
+    );
+    expect((await call('mia', 'POST', `/projects/${project.id}/drafts?path=${FILE}`)).json.id).toBe(
+      draft,
+    );
+
+    const told = await call('mia', 'POST', `/drafts/${draft}/save`, {});
+    expect(told).toMatchObject({ status: 409, json: { error: 'gone' } });
+    expect(told.json.message).toContain('put it back');
+    expect((await call('mia', 'GET', `/drafts/${draft}`)).status).toBe(200);
+
+    const saved = await call('mia', 'POST', `/drafts/${draft}/save`, { putBack: true });
+    expect(saved.status).toBe(200);
+    const git = (path: string) =>
+      execFileSync('git', ['-C', bare, 'show', `${saved.json.commit}:${path}`]).toString();
+    expect(titleIn(git(FILE), PING)).toBe('Kept edit');
+    // The renamed one is as it was.
+    expect(titleIn(git('renamed.flow.yaml'), PING)).not.toBe('Kept edit');
+    await call('omar', 'POST', `/projects/${project.id}/files`, {
+      changes: [{ op: 'delete', path: 'renamed.flow.yaml' }],
+    });
+  });
+});
+
 describe("the module catalog of the flow's image", () => {
   it('says while it is first read, then answers search and docs', async () => {
     const { CatalogIndex } = await import('@ansible-flow/node/catalog/catalogIndex');

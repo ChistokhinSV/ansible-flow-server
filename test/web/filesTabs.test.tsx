@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
-import { forgetFileChanges } from '../../src/web/fileChanges';
+import { branchChanges, forgetFileChanges } from '../../src/web/fileChanges';
 
 vi.mock('../../src/web/codeEditor', () => ({
   createEditor: (
@@ -323,5 +323,93 @@ describe('two tabs with the same file (AFS-457)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
     await waitFor(() => expect(saves()).toHaveLength(1));
     expect(saves()[0]).toEqual([{ op: 'write', path: 'two.yml', text: 'x: 1\n' }]);
+  });
+
+  it('a file made and deleted here does not hold up the Save of another (AFS-506)', async () => {
+    window.history.replaceState(null, '', '/w/net/core/files?path=notes.txt');
+    render(<App />);
+    await box('notes.txt');
+    fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'New file' }), {
+      target: { value: 'one.yml' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    await typeInto('one.yml', 'x: 1\n');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'notes.txt' }));
+    await typeInto('notes.txt', 'new\n');
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(saves()[0]).toEqual([{ op: 'write', path: 'notes.txt', text: 'new\n' }]);
+  });
+
+  it('text typed while a save is under way is saved next on that save’s commit (AFS-506)', async () => {
+    window.history.replaceState(null, '', `/w/net/core/files?path=${encodeURIComponent(PATH)}`);
+    render(<App />);
+    await typeInto(PATH, 'ONE');
+    let answer = () => undefined as void;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const quick = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (init.method === 'POST' && url.endsWith('/projects/p1/files') && !saves().length) {
+        const reply = await quick(url, init);
+        await answered;
+        return reply;
+      }
+      return quick(url, init);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    await typeInto(PATH, 'ONETWO');
+    answer();
+    await screen.findByText(/Saved 1 change/);
+    await typeInto(PATH, 'ONETWOTHREE');
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(saves()[1]).toEqual([
+      { op: 'write', path: PATH, text: 'ONETWOTHREE', base: 'c'.repeat(40) },
+    ]);
+  });
+
+  it('a clash in a file renamed here since can still be decided (AFS-506)', async () => {
+    window.history.replaceState(null, '', `/w/net/core/files?path=${encodeURIComponent(PATH)}`);
+    render(<App />);
+    await typeInto(PATH, 'A text');
+    otherTabWrites(PATH, 'B text');
+    await screen.findByText(/Another tab changed this file too/);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename or move' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'New path' }), {
+      target: { value: 'templates/new.conf.j2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    fireEvent.click(await screen.findByRole('button', { name: `Open ${PATH}` }));
+    expect((await box(PATH)).value).toBe('A text');
+    fireEvent.click(screen.getByRole('button', { name: "Show the other tab's text" }));
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Save to main' }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+  });
+
+  it('a new file in the place of one moved away leaves the moved text alone (AFS-506)', () => {
+    const kept = branchChanges('p9', 'main');
+    kept.type('b.yml', 'moved text', COMMIT);
+    kept.edit((set) => ({
+      ...set,
+      changes: [
+        ...set.changes,
+        { op: 'move', from: 'b.yml', to: 'c.yml' },
+        { op: 'write', path: 'b.yml', text: '' },
+      ],
+    }));
+    kept.type('b.yml', 'new text', COMMIT);
+    expect(kept.set.changes).toEqual([
+      { op: 'write', path: 'b.yml', text: 'moved text' },
+      { op: 'move', from: 'b.yml', to: 'c.yml' },
+      { op: 'write', path: 'b.yml', text: 'new text' },
+    ]);
   });
 });

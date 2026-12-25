@@ -94,7 +94,9 @@ export async function roleWrites(
       continue;
     }
     if (now === undefined)
-      throw new RoleRefusal(`${path} was removed on the branch since the draft began`);
+      throw new RoleRefusal(
+        `${path} was removed on the branch since the draft began: put it back there and save again, or discard the draft`,
+      );
     const merged = await git.mergeText(before ?? '', f.text, now);
     if (merged === undefined)
       throw new RoleRefusal(

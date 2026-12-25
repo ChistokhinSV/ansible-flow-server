@@ -21,6 +21,7 @@ import {
   type ChangeSet,
   changesAtRisk,
   changesVersion,
+  madeOn,
   watchChanges,
 } from './fileChanges';
 import { plainBoxChanges, shownText, utf8Text } from './fileText';
@@ -880,7 +881,11 @@ function BranchFiles({
       return {
         ...before,
         ...(base ? { base } : {}),
-        changes: addChange(before.changes, c, listing.data?.files ?? []),
+        changes: addChange(
+          before.changes,
+          madeOn(before, c, listing.data?.commit),
+          listing.data?.files ?? [],
+        ),
       };
     });
   };
@@ -893,6 +898,11 @@ function BranchFiles({
   const shown = useMemo(
     () => applyChanges(listing.data?.files ?? [], set.changes),
     [listing.data, set.changes],
+  );
+  // AFS-506: with the files typed into whose name is gone from the tree (moved or deleted here
+  // since): the list of changes is then the only way to them.
+  const unseen = clashes.filter(
+    (path) => lost.includes(path) || (listing.data && !shown.some((f) => f.path === path)),
   );
   // AFS-192: the files there once saved (the tree also lists those marked for deletion).
   const live = useMemo(() => shown.filter((f) => f.state !== 'deleted'), [shown]);
@@ -966,6 +976,8 @@ function BranchFiles({
   const [made, setMade] = useState<string>();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  /** The commit the page showed when the last save was made. */
+  const savedOver = useRef<string>(undefined);
   const [said, setSaid] = useState<{
     ok?: string;
     error?: string;
@@ -1072,12 +1084,16 @@ function BranchFiles({
     // typed into, the person chooses which text to keep first.
     kept.refresh();
     if (kept.clashes().length) return;
+    // What is sent now: more may be typed before the answer (AFS-506).
+    const sending = kept.set;
+    if (!sending.changes.length) return;
+    kept.saving();
     setBusy(true);
     setSaid(undefined);
     try {
       const done = await api.saveFiles(id, {
         branch,
-        ...(set.base ? { base: set.base } : {}),
+        ...(sending.base ? { base: sending.base } : {}),
         // AFS-232: no message when none is typed: the server writes the placeholder's words as the
         // subject and lists every change in the body (sending the placeholder read as typed).
         ...(message.trim() ? { message: message.trim() } : {}),
@@ -1085,18 +1101,20 @@ function BranchFiles({
         // AFS-150: an archive replaces files that are there only once the person said it may.
         // The files an archive holds are the page's own words: the server reads the archive.
         changes: [
-          ...set.changes.map((c) => {
+          ...sending.changes.map((c) => {
             if (c.op !== 'unpack') return c;
             const { files: _, ...sent } = c;
             return replace ? { ...sent, replace: true } : sent;
           }),
           // AFS-389: a folder the changes leave empty is kept.
-          ...keepers.map((path): FileChange => ({ op: 'write', path, text: '' })),
+          ...keepersFor(listing.data?.files ?? [], sending.changes).map(
+            (path): FileChange => ({ op: 'write', path, text: '' }),
+          ),
         ],
       });
-      const n = set.changes.length;
+      const n = sending.changes.length;
       // AFS-154: a file or folder this save deleted is no longer shown as picked.
-      const gone = set.changes.some(
+      const gone = sending.changes.some(
         (c) =>
           c.op === 'delete' &&
           !!selected &&
@@ -1114,7 +1132,8 @@ function BranchFiles({
         );
       }
       // AFS-452: only what this save sent goes; changes another tab made meanwhile stay.
-      kept.saved(set.changes);
+      kept.saved(sending.changes, done.unchanged ? undefined : done);
+      savedOver.current = commit;
       setMessage('');
       // AFS-210: what the save did to the configurations and schedules of the flows it took.
       const followed = (done.repointed ?? []).map((c) => `${c.name} now runs ${c.to}.`);
@@ -1151,6 +1170,7 @@ function BranchFiles({
         ...(e instanceof ApiError && e.code === 'replaces' ? { replaces: true } : {}),
       });
     } finally {
+      kept.notSaved();
       setBusy(false);
     }
   };
@@ -1165,6 +1185,9 @@ function BranchFiles({
   // AFS-457: the text this tab typed is what it shows, also when the editor is drawn again (the
   // branch moved under it after another tab saved).
   const text = (file ? kept.text(file.path) : undefined) ?? pending?.text ?? content.data?.text;
+  // AFS-506: right after a save the list still shows the branch before it: the text there is the
+  // one the save replaced, not one to type on.
+  const behind = !pending && listing.loading && !!commit && savedOver.current === commit;
   return (
     <>
       {said?.ok && (
@@ -1245,7 +1268,7 @@ function BranchFiles({
             <button type="button" onClick={() => uploads.current?.click()}>
               Upload files
             </button>{' '}
-            <button type="button" onClick={() => archive.current?.click()}>
+            <button type="button" disabled={busy} onClick={() => archive.current?.click()}>
               Upload a folder (zip)
             </button>
             <input
@@ -1368,13 +1391,15 @@ function BranchFiles({
                         <Link to={roleEditAddress(workspace, key, folder)}>Open as flow</Link>{' '}
                       </>
                     ) : null}
-                    <button type="button" onClick={() => setAsking('move')}>
+                    <button type="button" disabled={busy} onClick={() => setAsking('move')}>
                       Rename or move
                     </button>{' '}
                     <button
                       type="button"
                       className="danger"
                       data-file-delete
+                      // AFS-506: a folder cannot say which of its files the save under way wrote.
+                      disabled={busy}
                       onClick={() => {
                         change({ op: 'delete', path: folder });
                         landOnKeep();
@@ -1526,7 +1551,7 @@ function BranchFiles({
             />
           )}
           {/* AFS-502: the file is gone from the branch, not what was typed into it here. */}
-          {selected && !file && lost.includes(selected) && (
+          {selected && !file && unseen.includes(selected) && (
             <TextView
               key={`${selected}:lost`}
               path={selected}
@@ -1536,7 +1561,7 @@ function BranchFiles({
               onChange={() => undefined}
             />
           )}
-          {file && text !== undefined && (pending || !content.loading) && (
+          {file && text !== undefined && (pending || !content.loading) && !behind && (
             <TextView
               key={`${file.path}:${file.state === 'new' ? 'new' : commit}:${kept.turnOf(file.path)}`}
               path={file.path}
@@ -1555,9 +1580,9 @@ function BranchFiles({
       </div>
       {/* AFS-169: the changes come after the files and stay at the window's foot: the first
           keystroke does not push the editor down. */}
-      {set.changes.length + lost.length > 0 && (
+      {set.changes.length + unseen.length > 0 && (
         <section className="panel files-changes" aria-labelledby="changes">
-          <h2 id="changes">Changes not saved ({set.changes.length + lost.length})</h2>
+          <h2 id="changes">Changes not saved ({set.changes.length + unseen.length})</h2>
           {kept.onlyHere && (
             <p className="notice warn" role="alert" data-only-here>
               This browser cannot keep these changes: its storage is full or blocked. They are all
@@ -1585,7 +1610,7 @@ function BranchFiles({
                 </button>
               </li>
             ))}
-            {lost.map((path) => (
+            {unseen.map((path) => (
               <li key={`typed-${path}`} data-typed-here={path}>
                 Text typed in this tab: {path}{' '}
                 <button
@@ -1639,7 +1664,7 @@ function BranchFiles({
                 className="link"
                 onClick={async () => {
                   // AFS-150: every change goes, and cannot be brought back: asked first.
-                  const n = set.changes.length + lost.length;
+                  const n = set.changes.length + unseen.length;
                   if (
                     !(await ask(
                       `Discard ${n === 1 ? 'the change' : `all ${n} changes`} not saved? ${n === 1 ? 'It' : 'They'} cannot be brought back.`,

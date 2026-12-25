@@ -674,6 +674,8 @@ export const api = {
       seen?: number;
       tab?: string;
       answerConflicts?: boolean;
+      /** AFS-506: the flow is gone from the branch, and the save makes it again. */
+      putBack?: boolean;
     },
   ) =>
     call<
@@ -1370,6 +1372,8 @@ export interface FlowChanges {
   flows: {
     file: string;
     change: 'added' | 'changed' | 'removed';
+    /** AFS-506: of a removed flow: the file it was renamed to. */
+    movedTo?: string;
     authors: string[];
     at?: string;
     commit?: string;

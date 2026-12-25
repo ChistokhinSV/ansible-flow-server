@@ -72,6 +72,9 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   every other contributor as `Co-authored-by`, bumping `flow.version` when logic changed. If the
   branch moved while the draft was open, the server merges non-overlapping changes automatically and
   lets you choose between draft and branch values for any conflict.
+- **A flow deleted or renamed meanwhile**: its draft is kept. The flow's old address still offers
+  **Open the draft**, and **Save** says what happened to the flow; **Put it back and save** makes the
+  file again with the draft's edits. A renamed flow keeps its new file as it is, without the edits.
 - **UTF-8 only**: a flow file that is not UTF-8 text is not opened, copied or saved over, since
   other characters in it would be lost; the message names the file. Save it as UTF-8 first.
 - **Leaving or discarding**: **Stop editing** leaves the draft saved on the server so you or a

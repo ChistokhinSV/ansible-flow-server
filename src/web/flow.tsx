@@ -124,12 +124,15 @@ export function FlowPage({
   const exists = !!flow;
   // AFS-147: the project's flows are read, and this one is not among them (deleted, or moved).
   const gone = !!flows.data && !flow && !flows.data.more;
-  const mayEdit = exists && !!access && (access.admin || access.flows?.[file] === 'rw');
   const drafts = useLoad(
     async () => (project ? api.drafts(project.id) : ([] as Draft[])),
     [project?.id, project?.commit],
   );
   const waiting = drafts.data?.find((d) => d.file === file);
+  // AFS-506: a flow gone from the branch still offers its unsaved draft: Save puts the flow back.
+  const leftDraft = gone && !!waiting?.editors.length;
+  const mayEdit =
+    (exists || leftDraft) && !!access && (access.admin || access.flows?.[file] === 'rw');
   // AFS-85: from the flow to launching it: its operations and its newest runs.
   const configs = useLoad(
     async () =>
@@ -531,7 +534,7 @@ export function FlowPage({
   // flow is gone from the branch.
   // AFS-152: gone, and nothing of it left (no run, no configuration): it may never have been here.
   const missing = gone && !at && !configs.data?.length && !runs.data?.length;
-  const noCanvas = at ? !full || past.data?.change === 'removed' : gone;
+  const noCanvas = at ? !full || past.data?.change === 'removed' : gone && !editing;
   const frameKey = `${project?.commit}:${theme}:${editing?.id ?? ''}:${full ?? ''}`;
   const [loadedFrame, setLoadedFrame] = useState<string>();
   // AFS-314: a slow server took seconds to open the draft with nothing said: Edit says it opens.
@@ -556,6 +559,7 @@ export function FlowPage({
     who: string;
     to: string;
     removed: boolean;
+    movedTo?: string;
     mine: boolean;
   }>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: per draft
@@ -580,6 +584,7 @@ export function FlowPage({
                 : others.join(', ') || 'Someone',
               to,
               removed: found.change === 'removed',
+              ...(found.movedTo ? { movedTo: found.movedTo } : {}),
               mine: byMe && !others.length,
             });
         })
@@ -976,10 +981,10 @@ export function FlowPage({
             onClose={closeScenarios}
           />
         ) : null}
-        {gone && project && !at ? (
+        {gone && project && !at && !editing ? (
           // AFS-152: with nothing of it left to see (no run, no configuration), it may never have
           // been there, or not be shared: said as on every page of something not there.
-          configs.data?.length || runs.data?.length ? (
+          configs.data?.length || runs.data?.length || leftDraft ? (
             <p className="notice warn" role="status">
               There is no flow <code>{file}</code> on {project.gitRef}
               {project.commit ? (
@@ -989,6 +994,9 @@ export function FlowPage({
                 </>
               ) : null}
               : it was deleted or moved. Its runs stay in the history.{' '}
+              {leftDraft && mayEdit
+                ? 'Its unsaved draft is kept: open it and save to put the flow back. '
+                : null}
               <Link to={here}>Back to {project.name}</Link>
             </p>
           ) : (
@@ -1018,15 +1026,20 @@ export function FlowPage({
             Unsaved draft by{' '}
             {waiting.editors.map((e) => (e.login === me.login ? 'you' : e.name)).join(', ')} (begun{' '}
             <Time at={waiting.createdAt} />
-            ). {/* AFS-147: a run launched from here runs the branch, never the draft. */}
-            Runs use {project?.gitRef ? <code>{project.gitRef}</code> : 'the branch'}
-            {project?.commit ? (
+            ).{' '}
+            {gone ? null : (
               <>
-                {' '}
-                at <code>{project.commit.slice(0, 12)}</code>
+                {/* AFS-147: a run launched from here runs the branch, never the draft. */}
+                Runs use {project?.gitRef ? <code>{project.gitRef}</code> : 'the branch'}
+                {project?.commit ? (
+                  <>
+                    {' '}
+                    at <code>{project.commit.slice(0, 12)}</code>
+                  </>
+                ) : null}{' '}
+                until saved.
               </>
-            ) : null}{' '}
-            until saved.
+            )}
           </p>
         ) : null}
         {waitsWhileEditing && shownRun ? (
@@ -1576,7 +1589,14 @@ export function DraftBar({
   /** AFS-186: the draft ended elsewhere (saved, discarded): nothing more is said to the server. */
   ended: { current: boolean };
   /** AFS-115: the flow changed on the branch since the draft began. */
-  outside?: { who: string; to: string; removed: boolean; mine: boolean; branch: string };
+  outside?: {
+    who: string;
+    to: string;
+    removed: boolean;
+    movedTo?: string;
+    mine: boolean;
+    branch: string;
+  };
   saveNow: { current: () => void };
   /** A commit, as a link to the flow at it. */
   link(commit: string): ReactNode;
@@ -1590,6 +1610,9 @@ export function DraftBar({
   const seen = useRef<number | undefined>(undefined);
   const [choices, setChoices] = useState<Record<string, 'draft' | 'branch'>>({});
   const [error, setError] = useState<string>();
+  // AFS-506: a Save was refused as the flow is gone from the branch, before this page knew.
+  const [goneSaid, setGoneSaid] = useState(false);
+  const putsBack = goneSaid || !!outside?.removed;
   const [hint, setHint] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [earlier, setEarlier] = useState(false);
@@ -1694,6 +1717,8 @@ export function DraftBar({
         ...(picked && seen.current !== undefined ? { seen: seen.current } : {}),
         tab,
         answerConflicts: true,
+        // The dialog says so before this is sent.
+        ...(putsBack ? { putBack: true } : {}),
       });
       if (done.conflicts) {
         // AFS-186: the choices are for the draft as it is now; asked again when it changed.
@@ -1722,6 +1747,7 @@ export function DraftBar({
     } catch (e) {
       if (e instanceof ApiError && e.details.conflicts) setConflicts(e.details.conflicts);
       else setError(messageOf(e));
+      if (e instanceof ApiError && e.code === 'gone') setGoneSaid(true);
     } finally {
       setBusy(false);
     }
@@ -1730,7 +1756,8 @@ export function DraftBar({
   // AFS-186: a draft that changes nothing has nothing to save: said, not asked.
   saveNow.current = () => {
     if (asking) void save();
-    else if (nothing && !outside) setHint('Nothing to save: the draft changes nothing yet.');
+    else if (nothing && !outside && !putsBack)
+      setHint('Nothing to save: the draft changes nothing yet.');
     else {
       setConflicts(undefined);
       setConflictNote(undefined);
@@ -1810,12 +1837,15 @@ export function DraftBar({
   const branchWords = outside ? (
     <>
       <strong>
-        {outside.who} {outside.removed ? 'removed' : 'changed'} this flow on {outside.branch}
+        {outside.who} {outside.movedTo ? 'renamed' : outside.removed ? 'removed' : 'changed'} this
+        flow {outside.movedTo ? <>to {outside.movedTo} </> : null}on {outside.branch}
       </strong>{' '}
       since this draft began (now <code>{outside.to.slice(0, 12)}</code>).{' '}
-      {outside.removed
-        ? 'Saving puts it back with the draft’s edits.'
-        : `Saving puts the draft’s edits on top of ${outside.mine ? 'that change' : 'theirs'} step by step; where both changed the same place, you choose which to keep.`}
+      {outside.movedTo
+        ? `Saving puts ${draft.file} back with the draft’s edits, beside ${outside.movedTo}, which does not get them.`
+        : outside.removed
+          ? 'Saving puts it back with the draft’s edits.'
+          : `Saving puts the draft’s edits on top of ${outside.mine ? 'that change' : 'theirs'} step by step; where both changed the same place, you choose which to keep.`}
     </>
   ) : null;
   // AFS-186: a save or discard coming first, then what was said here (an error, an import's note).
@@ -1928,10 +1958,10 @@ export function DraftBar({
       <button
         type="button"
         className="primary"
-        disabled={busy || (nothing && !outside)}
+        disabled={busy || (nothing && !outside && !putsBack)}
         aria-expanded={asking}
         title={
-          nothing && !outside
+          nothing && !outside && !putsBack
             ? 'Nothing to save: the draft changes nothing yet'
             : 'Save the draft as one commit (Ctrl+S)'
         }
@@ -2061,7 +2091,7 @@ export function DraftBar({
             {error ? <p className="notice error">{error}</p> : null}
             <div className="draft-conflict-actions">
               <button type="submit" className="primary" disabled={busy}>
-                Save
+                {putsBack ? 'Put it back and save' : 'Save'}
               </button>
               <button type="button" onClick={closeSave}>
                 Cancel

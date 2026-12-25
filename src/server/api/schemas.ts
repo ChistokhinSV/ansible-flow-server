@@ -2401,7 +2401,7 @@ export const ANSWERS = {
       flows: listOf(
         obj(
           { file: str, change: of('added', 'changed', 'removed'), authors: strings },
-          { at: time, commit: str },
+          { at: time, commit: str, movedTo: str },
           'A flow changed in between, and who changed it',
         ),
       ),
