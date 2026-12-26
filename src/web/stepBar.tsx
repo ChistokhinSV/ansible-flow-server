@@ -191,19 +191,23 @@ export function RunStepBar({
   };
   const sendRef = useRef(send);
   sendRef.current = send;
+  // AFS-518: read at the press. A listener made anew for each state comes a moment after the bar
+  // is drawn, and until then F10 stepped a run that goes.
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   // AFS-205: F10 and F8 while the bar shows (F5 reloads a page, so it is not one of them).
   useEffect(() => {
     if (!mayDrive) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || typingInField(e)) return;
-      const command = stepKey(e, paused);
+      const command = stepKey(e, pausedRef.current);
       if (!command) return;
       e.preventDefault();
       if (!e.repeat) void sendRef.current(command);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [mayDrive, paused]);
+  }, [mayDrive]);
   // AFS-205: buttons are never taken away or disabled under the focus: one that cannot be
   // pressed now says why (aria-disabled), and Continue and Pause share one place.
   const button = (

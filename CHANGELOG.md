@@ -236,6 +236,8 @@ All notable changes to Ansible Flow Server.
 - The draft of a flow that was deleted or renamed can be opened and saved; Save says it puts the file back.
 - Many open tabs no longer block Approve, Stop or loading pages. With four or more live pages open, tabs in the background are updated about every half minute, and at once when shown.
 - A run's output is no longer shown twice after a dropped connection.
+- A run opened while it writes shows the end of its output, not the top, also after changing between **Report** and **Diagram**.
+- F10 or F8 pressed just as a paused run goes on does what the bar says at that moment.
 - Live pages reconnect by themselves after a server restart behind a proxy.
 - A live page stops and says why, with Reload, when your access was taken away or you are signed out; it no longer looks as if it were still followed.
 - A draft begun before 2.0.0 no longer saves misread values such as `mode: 600` for `mode: 0600`: values nobody changed go back to what the file says, and Save lists those to look at.
