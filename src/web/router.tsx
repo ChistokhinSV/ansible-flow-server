@@ -26,7 +26,11 @@ const subscribe = (listener: () => void) => {
  * AFS-140: forms with typing not sent yet. Leaving the page (a link, a tab, Back, closing the tab)
  * asks first, so what was typed is not lost without a word.
  */
-const unsaved = new Map<object, string | undefined>();
+interface Unsaved {
+  within?: string;
+  settle?(): Promise<unknown>;
+}
+const unsaved = new Map<object, Unsaved>();
 const LEAVE = 'Leave this page? What you typed is not saved.';
 let shownPath = typeof window === 'undefined' ? '/' : window.location.pathname;
 /** AFS-501: the query last drawn by a page that follows it (useSearch), with that page's path. */
@@ -35,7 +39,7 @@ let shownQuery = { path: '', query: '' };
 /** The unsaved forms that are in the way of going to `to`. */
 const inTheWay = (to?: string) =>
   [...unsaved].filter(
-    ([, within]) => !(to && within && (to === within || to.startsWith(`${within}/`))),
+    ([, { within }]) => !(to && within && (to === within || to.startsWith(`${within}/`))),
   );
 
 /**
@@ -44,6 +48,9 @@ const inTheWay = (to?: string) =>
  * that keeps it). AFS-171: asked on the page, so the answer comes later.
  */
 export async function mayLeave(to?: string): Promise<boolean> {
+  // AFD-505: typing on its way to the server is in the way only when it does not get there.
+  const going = inTheWay(to).flatMap(([, { settle }]) => (settle ? [settle()] : []));
+  if (going.length) await Promise.all(going);
   const lost = inTheWay(to);
   if (lost.length === 0) return true;
   if (!(await ask(LEAVE, { yes: 'Leave', no: 'Stay', danger: true }))) return false;
@@ -53,10 +60,15 @@ export async function mayLeave(to?: string): Promise<boolean> {
 
 /**
  * Marks a form (any object standing for it) as holding unsaved typing, or not; `within`: a path
- * under which the typing stays.
+ * under which the typing stays; `settle`: sends the typing, before the person is asked.
  */
-export function holdUnsaved(form: object, holding: boolean, within?: string): void {
-  if (holding) unsaved.set(form, within);
+export function holdUnsaved(
+  form: object,
+  holding: boolean,
+  within?: string,
+  settle?: () => Promise<unknown>,
+): void {
+  if (holding) unsaved.set(form, { ...(within ? { within } : {}), ...(settle ? { settle } : {}) });
   else unsaved.delete(form);
 }
 

@@ -2,8 +2,15 @@
 // on its page. Who may decide is the server's to say (`mayDecide`, else why not); a decision
 // takes a comment, kept with it and shown to everyone who looks at the run.
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { comparedLines, decidersWords, evidenceWords, waysOut } from '../server/approvals/types';
+import {
+  comparedLines,
+  decidersWords,
+  evidenceWords,
+  throughWords,
+  waysOut,
+} from '../server/approvals/types';
 import { ApiError, api, type Gate } from './api';
+import { clearRefused } from './refused';
 import { Link, navigate, useSearch } from './router';
 import { SummaryText } from './summaryText';
 import {
@@ -274,6 +281,12 @@ function InputsLine({ inputs }: { inputs?: Record<string, unknown> | undefined }
   );
 }
 
+/** AFS-493: who chose what the run does, when that was not its launcher alone. */
+function ThroughLines({ of }: { of: Parameters<typeof throughWords>[0] }) {
+  const words = throughWords(of);
+  return words.length ? <p>{words.join(' ')}</p> : null;
+}
+
 const STATUS_TONE: Record<string, string> = {
   // AFS-101: waiting is amber everywhere (a person must act), not the accent of something going.
   waiting: 'warn',
@@ -403,6 +416,7 @@ export function RunApprovals({
         {yours ? 'Your approval' : 'Approvals'}
       </h2>
       {waiting && <InputsLine inputs={inputs} />}
+      {gates.data[0] && <ThroughLines of={gates.data[0]} />}
       {gates.data.map((g) => (
         <GateCard
           key={g.id}
@@ -436,7 +450,9 @@ export function ApprovalsPage() {
   // lets go of a choice it does not know, not said as an error.
   const stale = Boolean(chosen) && list.failure instanceof ApiError && list.failure.status === 404;
   useEffect(() => {
-    if (stale) navigate('/approvals', { replace: true });
+    if (!stale) return;
+    clearRefused();
+    navigate('/approvals', { replace: true });
   }, [stale]);
   // AFS-133: what was just decided here, said until the next decision.
   const [decided, setDecided] = useState<{ text: string; run: string }>();
@@ -445,9 +461,9 @@ export function ApprovalsPage() {
   const decidedNote = useRef<HTMLParagraphElement>(null);
   // Runs reach approvals while the page is open: it looks again now and then.
   useEffect(() => {
-    const timer = setInterval(list.reload, 15_000);
+    const timer = setInterval(list.poll, 15_000);
     return () => clearInterval(timer);
-  }, [list.reload]);
+  }, [list.poll]);
   const decidedList = useLoad(
     () => api.decidedApprovals(chosen).catch(() => []),
     [decided, chosen],
@@ -495,6 +511,7 @@ export function ApprovalsPage() {
         </span>
       </p>
       <InputsLine inputs={a.run.inputs} />
+      <ThroughLines of={a} />
       <GateCard
         gate={a.gate}
         mayDecide={a.mayDecide}

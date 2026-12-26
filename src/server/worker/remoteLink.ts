@@ -13,8 +13,9 @@ import type { GateSpec, JobLink, JobSecrets, LastGate } from '../runs/jobLink';
 import type { Outcome, StepRecord } from '../runs/queue';
 import type { Workdir } from '../runs/workdir';
 import type { WorkerJob, WorkerSecrets } from '../workers/jobs';
-import { type ServerClient, Unreachable } from './client';
-import type { Outbox } from './outbox';
+import { type Reply, type ServerClient, Unreachable } from './client';
+import { NOT_STARTED, type Outbox } from './outbox';
+import { unknownYet } from './reports';
 import type { Snapshots } from './snapshots';
 
 /** The server refused a call the job cannot go on without. */
@@ -32,7 +33,16 @@ export interface RemoteLinkDeps {
   outOfContact?: () => boolean;
   /** AFS-338: the worker's name. */
   workerName?: string;
+  /** AFS-472, tests: how long an unanswered start is asked again (START_TRY_MS). */
+  startTryMs?: number;
 }
+
+/**
+ * AFS-472: how long the server is asked again whether the job may start when its answer did not
+ * come: about as long as it takes to say the job is out of contact.
+ */
+const START_TRY_MS = 120_000;
+const START_CALL_MS = 15_000;
 
 /** How often the run folder's events file is sent while the job runs (it is sent whole). */
 const EVENTS_MS = 5_000;
@@ -206,18 +216,73 @@ export class RemoteLink implements JobLink {
     }
   }
 
-  async start(dir: string): Promise<boolean> {
+  /**
+   * AFS-472: asks the server whether the job may start, until it answers. The server may have it
+   * as started though its answer was lost: asking again under the same lease is the same start,
+   * and a lease that ended meanwhile is refused, so the job never runs twice. Without an answer
+   * nothing runs, and the server is told so as soon as it can be.
+   */
+  private async begin(what: 'start' | 'segments', body: unknown): Promise<boolean> {
+    const { outbox, log } = this.deps;
     try {
-      await this.now('start', { dir: basename(dir) });
+      await outbox.starting();
     } catch (e) {
-      if (e instanceof JobGone || e instanceof Unreachable) {
-        this.deps.log.warn({ why: (e as Error).message }, 'The job could not start');
+      throw new Error(
+        `Not started: the worker cannot write to its disk (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}), so nothing ran on any device. Free space in the worker's data folder and run it again`,
+      );
+    }
+    const tryMs = this.deps.startTryMs ?? START_TRY_MS;
+    const until = Date.now() + tryMs;
+    let unanswered = false;
+    for (let pause = 500; ; pause = Math.min(pause * 2, 5_000)) {
+      let reply: Reply<{ message?: string }> | undefined;
+      let why = '';
+      try {
+        reply = await this.deps.client.call('POST', this.path(what), {
+          body,
+          lease: this.deps.job.token,
+          timeoutMs: Math.min(START_CALL_MS, tryMs),
+        });
+      } catch (e) {
+        if (!(e instanceof Unreachable)) throw e;
+        why = e.message;
+      }
+      if (reply?.status === 200) {
+        // Rejects when the note that nothing ran cannot be taken back: then nothing may run.
+        this.started = true;
+        await outbox.started().catch((e: Error) => {
+          throw new Error(
+            `Not started: the worker could not note on its disk that the run begins (${e.message}), so nothing ran on any device`,
+          );
+        });
+        return true;
+      }
+      why ||= reply?.body?.message ?? `The server answered ${reply?.status}`;
+      const refused = !!reply && !unknownYet(reply.status);
+      if (refused && !unanswered) {
+        log.warn({ why }, 'The job could not start');
         return false;
       }
-      throw e;
+      unanswered = true;
+      if (refused || Date.now() >= until) {
+        log.warn({ why }, 'The job was not started: the server did not say that it may');
+        // In order after what the job said: a server that never had it started refuses the first
+        // of it, and gives the job to a worker again when the lease ends.
+        outbox.state();
+        await outbox.push('finish', {
+          outcome: 'failed',
+          error: NOT_STARTED,
+          endedAt: new Date().toISOString(),
+        });
+        outbox.release();
+        return false;
+      }
+      await new Promise((r) => setTimeout(r, Math.min(pause, Math.max(1, until - Date.now()))));
     }
-    this.started = true;
-    this.deps.outbox.release();
+  }
+
+  async start(dir: string): Promise<boolean> {
+    if (!(await this.begin('start', { dir: basename(dir) }))) return false;
     this.follow(dir);
     return true;
   }
@@ -226,17 +291,7 @@ export class RemoteLink implements JobLink {
     const body = { name: segment.name, dir: basename(segment.dir) };
     if (!this.started) {
       // The first segment starts the job: the server must say it is still this worker's.
-      try {
-        await this.now('segments', body);
-      } catch (e) {
-        if (e instanceof JobGone || e instanceof Unreachable) {
-          this.deps.log.warn({ why: (e as Error).message }, 'The job could not start');
-          return false;
-        }
-        throw e;
-      }
-      this.started = true;
-      this.deps.outbox.release();
+      if (!(await this.begin('segments', body))) return false;
     } else {
       await this.sendEvents(true);
       await this.deps.outbox.push('segments', body);

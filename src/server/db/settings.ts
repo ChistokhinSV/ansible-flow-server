@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import type { Kysely } from 'kysely';
 import type { Schema } from './schema';
 
+/** Where the installation's id is kept. */
+export const INSTANCE = 'instance.id';
+
 export async function getSetting(db: Kysely<Schema>, name: string): Promise<string | undefined> {
   const row = await db
     .selectFrom('setting')
@@ -22,17 +25,18 @@ export async function setSetting(db: Kysely<Schema>, name: string, value: string
 }
 
 /**
- * This installation's id: made at the first start and the same from then on. It tells one
- * server's data from another's (a restored backup, two servers pointed at one database).
+ * This installation's id: made at the first start and the same from then on. A restore keeps the
+ * server's own, or makes one (AFS-477): the server the backup is of may still run beside it. Two
+ * servers pointed at one database, or a database copied by other means, have the same.
  */
 export async function instanceId(db: Kysely<Schema>): Promise<string> {
   // Two servers starting at once on a new database: the first insert stays, both read it.
   await db
     .insertInto('setting')
-    .values({ name: 'instance.id', value: randomUUID(), updated_at: new Date().toISOString() })
+    .values({ name: INSTANCE, value: randomUUID(), updated_at: new Date().toISOString() })
     .onConflict((conflict) => conflict.column('name').doNothing())
     .execute();
-  const id = await getSetting(db, 'instance.id');
+  const id = await getSetting(db, INSTANCE);
   if (!id) throw new Error('The database did not keep the installation id');
   return id;
 }

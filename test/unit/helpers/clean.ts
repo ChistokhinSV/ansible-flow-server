@@ -9,6 +9,7 @@ const WORKSPACES = [
   'awx_import',
   'dev_bundle',
   'schedule',
+  'setting_change',
   'environment_build',
   'environment',
   'notification',

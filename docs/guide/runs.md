@@ -258,7 +258,15 @@ were shown. The MCP tool `run_status` says why a queued run waits
   present in the inventory); the bottom panel (`Ctrl+J`) streams **Terminal** output (secrets
   masked) and **Problems**. The Terminal follows the end of the output until you scroll up, and
   follows again once you scroll back to the end. A failed run opened after it ended shows
-  **Problems** first; its Terminal opens at the end of the output.
+  **Problems** first; its Terminal opens at the end of the output. After a dropped connection the
+  output goes on where it stopped.
+- **Many tabs**: a browser opens only six connections to a server, so all your tabs together keep
+  three pages live (the ones in sight first). The other tabs look for news about every half minute,
+  a browser may make that a minute, and are brought up to date as soon as you show them. A desktop
+  notice or a tab's title can be that much later with four or more live pages open.
+- **When you may no longer follow it** (your access was taken away, or you are signed out), a live
+  page says so at its top, stops asking the server, and shows the last state it saw as past ("was
+  running"). The run itself goes on. **Reload** shows what you may see now, or the sign-in page.
 - **How it ended**: one line under the title counts the run's hosts, each once, by where it ended,
   and the counts add up to the total: "5 hosts: 2 upgraded · 1 rolled back · 2 skipped". After
   it comes only what that line does not say (how Ansible ended, why it was stopped). See
@@ -338,7 +346,7 @@ Each host of a run that ended gets one line:
 | `sw-edge-05: failed at Apply config`                                       | It failed there, and no rollback ran for it                                                                                                                                                            |
 | `sw-edge-07: not approved at Change approval`                              | Its approval was rejected (or `not decided in time` when nobody decided)                                                                                                                               |
 | `fw-01: unreachable`                                                       | Ansible could not reach it                                                                                                                                                                             |
-| `fw-02: not reached`                                                       | The run never got to it (a host named for the run, which ended first)                                                                                                                                  |
+| `fw-02: not reached`                                                       | The run never got to it (a host of its limit, or of a batch that had not started)                                                                                                                      |
 | `sw-edge-06: stopped before Validate`                                      | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
 
 - **A run cut off in the middle** (Ansible was killed, the engine or the server stopped, the time
@@ -346,6 +354,16 @@ Each host of a run that ended gets one line:
   end: they read `stopped before` the step they were in, their effect is **unknown** when that
   step may change them, and a recovery verified earlier reads **not verified**. The run's reason
   names the step. A host that had reached its end keeps its own line.
+- **Not checked** (`notChecked` in the API) is a device a check run learned nothing about: every task
+  its playbook has for it is a command, a shell or a script, which Ansible skips in a check.
+- **Went well** alone says that the run cannot tell whether it changed the host: a script ran for
+  it (Ansible reports no change for one whatever it did, unless the step's **changed when** says
+  so), or a playbook step in a run recorded before its changes were read. Look at the device or the
+  step's output. What a playbook step's own tasks report is counted as any other step's.
+- **A run that ended before every batch of a rolling subflow had started** (stopped, killed,
+  or its first batch failed) names the hosts of the later batches as **not reached**, with a limit
+  or without one. A **lost** run may have gone on to them, so there they read **stopped**, with
+  their effect unknown. Hosts no step that started was for are not listed.
 - **Change reported** and **no change reported** are what the flow's steps told Ansible, not an
   effect checked on the device. Ansible's PLAY RECAP counts more: its `changed=` also counts the
   flow's own bookkeeping tasks (routing hosts between steps, recording where each ended), so a host
@@ -375,7 +393,9 @@ Each host of a run that ended gets one line:
   the host after its rollback and went well; **recovery failed** when that step or the rollback
   failed; otherwise **recovery not verified** (also when the verifying step was skipped for it).
   When several rollbacks ran for a host, only a check after the last one verifies: a later
-  rollback may undo what an earlier check saw.
+  rollback may undo what an earlier check saw. The recovery is about the rollback only: a change
+  that a later step made is said by the effect, which then reads **effect unknown** beside
+  "recovery verified" until a step verifies that change.
 - **A rolled-back host did not go well**, even when the rollback led to an end that is not a
   failure: the change did not land. **Choose hosts by reason…** lists it under **Rolled back**
   (or **Rolled back, recovery failed or not verified**), never ticked by itself.
@@ -403,7 +423,8 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   inputs).
 - **Choose hosts by reason…**: each host of the run under one reason, with a box per reason:
   **Failed**, **Unreachable** (only when Ansible itself said so), **Stopped before the end**,
-  **Not finished when contact was lost** (a run lost with its worker), **Rolled back**, **Rolled
+  **Not reached** (the run ended before it came to them; for a run lost with its worker, **Not
+  finished when contact was lost**), **Rolled back**, **Rolled
   back, recovery failed or not verified**, **Not approved** and **Failure handled by the flow**.
   Only **Failed** and **Unreachable** are ticked to start with: a rollback, a missing approval, a
   stop or a lost contact needs a tick of its own, and the dialog says what to weigh first. Under
@@ -428,6 +449,12 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   [debugger](debugging.md), pausing before the step where they failed. Defaults to **Check** mode,
   or choose **Real run** (which asks to confirm, names the hosts, and asks approvals again).
 
+**One at a time**: while a run again of a run is queued, going or waiting for an approval, another one
+on any of the same hosts is refused, with the number of the one that goes: pressing twice, two people
+at once or a script sending it several times starts one. That counts a run again of a run again too,
+and a check run as well as a real one. Wait until it has ended, or stop it. Runs again on
+different hosts (chosen by name or by reason) go side by side.
+
 **Rules**: every **Run again** validates against the operation **as it stands now**
 (current credentials and environment). **A run whose operation was deleted cannot run
 again** — launch from an active operation instead. Re-running a run of another branch or commit
@@ -446,11 +473,20 @@ got…** opens a table of each host's last known place (with a late report, wher
   then be changed twice.
 - A **lost** run says why: given up on (by whom), past its contact limit, or its worker was revoked.
   **How far it got** lists each host: in the step the run was in when contact was lost (it may be
-  part-way, first in the list), not reached, changed at a step, through a step with nothing
-  changed, or failed. A host still in a step reads "in" it even if Ansible had not begun it there:
-  the run's events say results, not what was about to happen.
+  part-way, first in the list), "nothing was heard of it: whether it changed is not known" (the run
+  may have gone on to it; in the API `place: "not-reached"`), changed at a step, through a step that
+  reported no change, or failed. A host still in a step reads "in" it even if Ansible had not begun it there:
+  the run's events say results, not what was about to happen. Only a host that failed or was at an
+  end of the flow counts as finished. One that was changed on its way reads "changed at Apply
+  config; what it did after that is not known", and where the run said nothing of changes, "whether
+  it changed is not known" (in the API `finished: false` and `changeUnknown: true`).
+- A run is also lost when the **server itself stopped** while its built-in worker ran it. It has the
+  same **How far it got**, and **Run again…** with **Not finished**, **All** or **Choose** (on any
+  worker its targets name, the server's own included). Hosts the server heard nothing of before
+  the end are said to be unknown, never "not reached" as a fact: check them first.
 - **Run again on another worker…** runs it again, never on the worker it was lost with:
-  **Not finished** (the hosts in a step or not reached, the default), **All**, or **Choose**. A real
+  **Not finished** (every host that was not at an end of the flow, the default), **All**, or
+  **Choose**. A real
   run over hosts that were part-way asks first, naming them, and offers **Check run instead**.
   The API: `POST /api/v2/runs/<id>/relaunch` with `"hosts": "not-finished"` and
   `"avoidWorker": true`.

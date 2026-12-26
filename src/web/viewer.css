@@ -176,3 +176,11 @@ body.afs-host-toolbar.afs-toolbar-floats .afd-breadcrumb {
 fieldset.afd-chips.afd-launch-groups {
   flex-wrap: wrap;
 }
+
+/* AFS-461: what the canvas shows is no longer followed: nothing on it moves. */
+.not-live * {
+  animation: none !important;
+}
+.viewer-refused {
+  z-index: 1001;
+}

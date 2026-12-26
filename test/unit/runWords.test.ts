@@ -113,6 +113,12 @@ describe('Ansible exit codes in words (AFS-167)', () => {
   });
 
   it('an unknown code, or none, as it is', () => {
+    // AFS-516: what it said before something killed it is not why.
+    const earlier = 'fatal: [sw-edge-01]: FAILED! => {"cmd": "mkdir /srv/new"}';
+    expect(exitWords(137, earlier)).toBe('Ansible was killed (Ansible ended with code 137)');
+    expect(exitWords(143, earlier)).not.toContain('fatal');
+    expect(exitWords(99, earlier)).not.toContain('fatal');
+    expect(exitWords(250, earlier)).toContain('fatal');
     expect(exitWords(7)).toBe('Ansible ended with code 7');
     expect(exitWords(7, '[ERROR]: something')).toBe('Ansible ended with code 7: something');
     expect(exitWords(undefined)).toBe('Ansible ended without an exit code');

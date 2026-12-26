@@ -36,7 +36,7 @@ import type {
   WorkspaceAction,
   WorkspaceActionGrant,
 } from '../server/actions/types';
-import type { Gate, WaitingApproval } from '../server/approvals/types';
+import type { Gate, RunChanger, WaitingApproval } from '../server/approvals/types';
 import type { AuditRef } from '../server/audit/refs';
 import type { AuditEntry, AuditFilter } from '../server/audit/store';
 import type { Directory, DirectoryInput, DirectoryTest } from '../server/auth/ldap/types';
@@ -674,6 +674,10 @@ export const api = {
       seen?: number;
       tab?: string;
       answerConflicts?: boolean;
+      /** AFS-506: the flow is gone from the branch, and the save makes it again. */
+      putBack?: boolean;
+      /** AFS-513: the values an earlier version may have misread were shown. */
+      seenValues?: boolean;
     },
   ) =>
     call<
@@ -1134,10 +1138,14 @@ export const api = {
       `/approvals?decided=1${workspace ? `&workspace=${encodeURIComponent(workspace)}` : ''}`,
     ),
   runApprovals: (run: string) =>
-    call<(Gate & { mayDecide: boolean; why?: string })[]>(
-      'GET',
-      `/runs/${encodeURIComponent(run)}/approvals`,
-    ),
+    call<
+      (Gate & {
+        mayDecide: boolean;
+        why?: string;
+        changedBy?: RunChanger[];
+        signedLink?: string;
+      })[]
+    >('GET', `/runs/${encodeURIComponent(run)}/approvals`),
   /** AFS-431: `evidenceVersion`, the evidence shown: refused (409) when it is not the gate's. */
   decide: (
     run: string,
@@ -1370,6 +1378,8 @@ export interface FlowChanges {
   flows: {
     file: string;
     change: 'added' | 'changed' | 'removed';
+    /** AFS-506: of a removed flow: the file it was renamed to. */
+    movedTo?: string;
     authors: string[];
     at?: string;
     commit?: string;
@@ -1400,6 +1410,17 @@ export interface DraftSummary {
   moves?: { steps: number; by: string[] };
   /** AFS-209: the files Save adds with the flow (a sample's roles). */
   files?: string[];
+  /** AFS-513: values of a draft begun before 2.0.0: put back as the file has them, or to look at. */
+  oldValues?: { back?: OldValue[]; ask?: OldValue[]; unchecked?: boolean };
+}
+
+/** AFS-513: `had`: as the draft had it; `file`: as the file says it, or as it may be meant. */
+export interface OldValue {
+  at: string;
+  step?: string;
+  field: string;
+  had: string;
+  file: string;
 }
 
 export interface Draft {

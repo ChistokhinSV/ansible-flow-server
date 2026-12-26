@@ -13,7 +13,15 @@ import { getSetting, setSetting } from '../../db/settings';
 import type { Logger } from '../../log';
 import type { MasterKey } from '../../secrets/masterKey';
 import { administrator, inSession } from '../guards';
-import { OidcSignIn, redirectUri, SignInError, safeReturn } from './flow';
+import { cookieOf } from '../sessions';
+import {
+  LOGIN_MINUTES,
+  newBrowser,
+  OidcSignIn,
+  redirectUri,
+  SignInError,
+  safeReturn,
+} from './flow';
 import {
   createProvider,
   deleteProvider,
@@ -31,6 +39,10 @@ const LOCAL = 'local_signin';
 export async function localSignIn(db: Kysely<Schema>): Promise<LocalSignIn> {
   return (await getSetting(db, LOCAL)) === 'admins' ? 'admins' : 'all';
 }
+
+/** AFS-495: tells the browser that began a sign-in (flow.ts, begunBy); a session is not in it. */
+const BROWSER_COOKIE = 'afs_signin';
+const browserOf = (request: FastifyRequest) => cookieOf(request.headers.cookie, BROWSER_COOKIE);
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const MAPPING = {
@@ -61,6 +73,8 @@ export function registerOidc(
     key: MasterKey;
     log: Logger;
     publicUrl?: string;
+    /** Cookies are marked for HTTPS only. */
+    secureCookies: boolean;
     /** Starts a session for the person and sets its cookie (auth/routes.ts). */
     signIn(request: FastifyRequest, reply: FastifyReply, userId: string): Promise<void>;
   },
@@ -95,17 +109,46 @@ export function registerOidc(
       .map((p) => ({ key: p.key, name: p.name })),
   }));
 
-  app.get<{ Params: { key: string }; Querystring: { return?: string } }>(
+  app.get<{ Params: { key: string }; Querystring: { return?: string; moved?: string } }>(
     '/api/v1/auth/oidc/:key/start',
     {
       schema: {
         params: { type: 'object', properties: { key: text(40, 1) }, required: ['key'] },
-        querystring: { type: 'object', properties: { return: text(2000) } },
+        querystring: { type: 'object', properties: { return: text(2000), moved: text(1) } },
       },
     },
     async (request, reply) => {
+      // The provider sends people back to the public address, and the cookie that says this browser
+      // began must be there: whoever came by another name begins again at that one. Once only: a
+      // proxy may hide the name people use from the server.
+      if (deps.publicUrl && !request.query.moved && new URL(deps.publicUrl).host !== request.host) {
+        const there = new URL(redirectUri(deps.publicUrl, request.params.key));
+        there.pathname = there.pathname.replace(/callback$/, 'start');
+        if (request.query.return) there.searchParams.set('return', request.query.return);
+        there.searchParams.set('moved', '1');
+        return reply.redirect(there.href);
+      }
       try {
-        const to = await flow.start(request.params.key, base(request), request.query.return);
+        // Kept when it is there: another tab may be on its way to the provider.
+        const browser = browserOf(request) ?? newBrowser();
+        const to = await flow.start(
+          request.params.key,
+          base(request),
+          request.query.return,
+          browser,
+        );
+        reply.header(
+          'set-cookie',
+          [
+            `${BROWSER_COOKIE}=${browser}`,
+            'Path=/',
+            'HttpOnly',
+            // Lax: sent when the provider sends the person back.
+            'SameSite=Lax',
+            ...(deps.secureCookies ? ['Secure'] : []),
+            `Max-Age=${LOGIN_MINUTES * 60}`,
+          ].join('; '),
+        );
         return reply.redirect(to.href);
       } catch (e) {
         request.log.warn(
@@ -126,7 +169,12 @@ export function registerOidc(
     async (request, reply) => {
       const query = new URLSearchParams(request.url.slice(request.url.indexOf('?') + 1));
       try {
-        const done = await flow.finish(request.params.key, base(request), query);
+        const done = await flow.finish(
+          request.params.key,
+          base(request),
+          query,
+          browserOf(request),
+        );
         await deps.signIn(request, reply, done.userId);
         await recordAudit(db, {
           actor: { id: done.userId, login: done.login },

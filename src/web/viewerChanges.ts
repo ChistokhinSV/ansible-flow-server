@@ -7,6 +7,7 @@ import { diffFlows } from '@ansible-flow/core/flow/semanticDiff';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { CompareFacts, CompareRef } from '@ansible-flow/core/lens/types';
 import type { HostMessage, Snapshot } from '@ansible-flow/core/protocol';
+import { LiveStream } from './liveStream';
 
 interface Changed {
   file: string;
@@ -212,14 +213,16 @@ export function followFlow(options: {
   };
 
   if (options.live && typeof EventSource !== 'undefined') {
-    const events = new EventSource(`/api/v2/projects/${p}/events`);
     // `commit` comes at once and after each reconnect: the branch may have moved meanwhile.
-    for (const kind of ['commit', 'moved'])
-      events.addEventListener(kind, (event) => {
-        const data = JSON.parse((event as MessageEvent).data) as { commit?: string; to?: string };
-        const to = data.to ?? data.commit;
-        if (to) void moved(to);
-      });
+    const heard = (data: unknown) => {
+      const news = data as { commit?: string; to?: string };
+      const to = news.to ?? news.commit;
+      if (to) void moved(to);
+    };
+    new LiveStream({
+      url: () => `/api/v2/projects/${p}/events`,
+      on: { commit: heard, moved: heard },
+    });
   }
 
   return {

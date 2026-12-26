@@ -1,6 +1,6 @@
 // Starts the server and says how to stop it. main.ts calls it with the settings and stops it on a
 // signal; tests call it with their own.
-import { existsSync, type FSWatcher, mkdirSync, readFileSync, watch } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { appendFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { createServer as createTcpServer, isIP } from 'node:net';
@@ -10,7 +10,7 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { buildModel } from '@ansible-flow/core/flow/model';
 import { buildApp } from './app';
-import { timeOutDue } from './approvals/gates';
+import { resumeDecided, timeOutDue } from './approvals/gates';
 import { auditStream, pruneAudit, recordAudit } from './audit/store';
 import { DirectorySync, LdapSignIn } from './auth/ldap/ldap';
 import { sweepSessions } from './auth/sessions';
@@ -35,7 +35,7 @@ import { Notifier } from './notify/notifier';
 import { netboxChannel, type ReplyCredential, zabbixChannel } from './notify/replies';
 import { smtpForSending, webhookKey } from './notify/settings';
 import { Metrics } from './ops/metrics';
-import { settleRestored } from './ops/restored';
+import { settleRestored, unfinishedRestore } from './ops/restored';
 import { Git } from './projects/git';
 import { ProjectSync } from './projects/sync';
 import { lostReportOf } from './runs/contactRoutes';
@@ -54,6 +54,7 @@ import { type Env, ServerSettings, type StartProbe } from './settings/settings';
 import { Streamer } from './stream/streamer';
 import { type CertificateInfo, certificateProblems, certificatesOf } from './tls/certificates';
 import { CertificateStore } from './tls/store';
+import { watchCertificates } from './tls/watch';
 import { inventoryReader } from './workers/commands';
 import { WorkerJobs } from './workers/jobs';
 import { WorkerRegistry } from './workers/registry';
@@ -200,6 +201,9 @@ export async function startServer(
   const meta = serverMeta();
   log.info({ version: meta.version, designer: meta.designer.version }, `${meta.name} starts`);
 
+  const cut = unfinishedRestore(given);
+  if (cut) throw new Error(cut);
+
   // The environment's authorities first: a PostgreSQL database may need them.
   if (given.caFile) trustAuthorities(given.caFile, log);
 
@@ -283,7 +287,7 @@ export async function startServer(
 
   let app: ReturnType<typeof buildApp> | undefined;
   let redirect: Server | undefined;
-  let watcher: FSWatcher | undefined;
+  let unwatch: (() => void) | undefined;
   let daily: NodeJS.Timeout | undefined;
   let sweep: NodeJS.Timeout | undefined;
   let leases: NodeJS.Timeout | undefined;
@@ -538,7 +542,7 @@ export async function startServer(
       const at = new Date().toISOString().slice(11, 16);
       said(
         id,
-        `-- ${at} UTC ${why === 'given-up' ? `given up by ${by ?? 'someone'}` : why === 'revoked' ? 'its worker was revoked' : 'nothing came by the contact limit'}; run lost --${NL}`,
+        `-- ${at} UTC ${why === 'given-up' ? `given up by ${by ?? 'someone'}` : why === 'revoked' ? 'its worker was revoked' : why === 'stopped' ? 'the server stopped while it was going' : 'nothing came by the contact limit'}; run lost --${NL}`,
       );
       // Give up keeps its own report; lost at the limit or by a revoke keeps how far it got now,
       // before a late report replaces the view it is read from.
@@ -558,16 +562,24 @@ export async function startServer(
     // A worker that stops answering lets its runs go: back to the queue, or lost (runs/queue.ts).
     leases = setInterval(() => {
       // AFS-28: approvals whose time ran out time out, and their runs go on.
-      void timeOutDue(
-        database.db,
-        (id) => runs.resume(id),
-        new Date(),
-        (run, gate) => notify.approvalDecided(run, gate),
+      void timeOutDue(database.db, runs, new Date(), (run, gate) =>
+        notify.approvalDecided(run, gate),
       ).then(
         (went) => {
           if (went.length) log.info({ runs: went.length }, 'Approvals timed out: runs go on');
         },
         (e) => log.error({ err: e }, 'Timing out approvals failed'),
+      );
+      void resumeDecided(database.db, runs).then(
+        ({ went, ended }) => {
+          if (went.length)
+            log.warn({ runs: went }, 'Runs that waited at a decided approval: they go on');
+          for (const { run, why } of ended) {
+            log.warn({ run }, 'A run whose approval was decided too long ago ended: not gone on');
+            said(run, `-- ${why} --${NL}`);
+          }
+        },
+        (e) => log.error({ err: e }, 'Looking for runs that wait at a decided approval failed'),
       );
       // AFS-328: a worker silent for 10 minutes is told to the administrators, once per outage.
       void workers.offlineDue().then(
@@ -805,9 +817,7 @@ export async function startServer(
         `No user yet. Make the first administrator with this setup code: open ${setupAddress(config.publicUrl ?? url, code)} (or POST /api/v1/setup, or: user add --admin)`,
       );
     const running = app;
-    // From now on the projects' sources are looked at when they are due.
-    projects.start();
-    // And runs are taken from the queue, when a container engine answers.
+    // Takes runs from the queue; started below, when nothing can stop this start any more.
     executor = new Executor(
       {
         db: database.db,
@@ -852,10 +862,6 @@ export async function startServer(
       },
     );
     runs.builtInWaits = () => executor?.notTaking;
-    await executor.start();
-    // AFS-34: schedules fire from here: due ones are looked for every half minute.
-    schedules.start();
-    inventoryReads.start();
     // AFS-31: directories bring their people in step on their own schedule (and disable those
     // they no longer have, signed in or not).
     directories = new DirectorySync(
@@ -863,8 +869,6 @@ export async function startServer(
       database.db,
       log,
     );
-    directories.start();
-    await environments.start();
     // Ended runs and audit entries past their keeping go, now and every hour.
     // What is being removed now: a server that stops waits for it before it closes the database
     // (closing SQLite under a query in flight can bring the process down).
@@ -976,19 +980,10 @@ export async function startServer(
         warnOfExpiry();
         return true;
       };
-      // A change made by the cert commands, or by another process, is picked up here. The folder
-      // is watched, not the file: the store replaces its files by renaming.
+      // A change made by the cert commands, or by another process, is picked up here.
       mkdirSync(join(config.dataDir, 'tls'), { recursive: true });
-      let timer: NodeJS.Timeout | undefined;
       const reload = reloadCertificate;
-      watcher = watch(join(config.dataDir, 'tls'), () => {
-        clearTimeout(timer);
-        timer = setTimeout(reload, 300);
-      });
-      watcher.on('error', (e) => log.warn({ err: e }, 'The certificate folder is not watched'));
-      // The server answers before it is fully started: a change made meanwhile is looked for once.
-      timer = setTimeout(reload, 300);
-      timer.unref();
+      unwatch = watchCertificates(join(config.dataDir, 'tls'), () => void reload(), log);
       daily = setInterval(warnOfExpiry, DAY_MS);
       daily.unref();
     }
@@ -1007,6 +1002,19 @@ export async function startServer(
       log.info({ port }, 'Plain HTTP redirects to HTTPS');
     }
 
+    // AFS-512: work is taken last, after all that can stop this start (a port that is taken, a
+    // folder that cannot be read): a start that fails must not use up a waiting run or a schedule,
+    // and with a restart policy one after the other.
+    await environments.start();
+    // From now on the projects' sources are looked at when they are due.
+    projects.start();
+    // Runs are taken when a container engine answers.
+    await executor.start();
+    // AFS-34: schedules fire from here: due ones are looked for every half minute.
+    schedules.start();
+    inventoryReads.start();
+    directories.start();
+
     let stopping: Promise<void> | undefined;
     return {
       url,
@@ -1017,7 +1025,7 @@ export async function startServer(
       stop(why) {
         stopping ??= (async () => {
           log.info({ why }, 'Shutting down');
-          watcher?.close();
+          unwatch?.();
           clearInterval(daily);
           clearInterval(sweep);
           clearInterval(leases);
@@ -1043,7 +1051,7 @@ export async function startServer(
       },
     };
   } catch (e) {
-    watcher?.close();
+    unwatch?.();
     clearInterval(daily);
     clearInterval(sweep);
     clearInterval(leases);

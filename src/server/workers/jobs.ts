@@ -9,8 +9,8 @@
 // Nothing a worker sends is trusted to be masked: the server masks it again with the values it
 // sent, while it remembers them (in memory, for the attempt).
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
@@ -34,7 +34,7 @@ import {
   stoppedShort,
   titlesOf,
 } from '../runs/contact';
-import { eventsOf } from '../runs/contactRoutes';
+import { eventsOf, lostReportOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
 import { endedShort, type ViewOfEnd } from '../runs/cut';
 import { hide } from '../runs/executor';
@@ -56,6 +56,27 @@ export const MAX_WAIT_SEC = 25;
 const DIR_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 /** What an event batch may carry. */
 export const MAX_ITEMS = 500;
+
+/** AFS-472: what a worker reports of a job; each may also come in pieces. */
+export type Report = 'segments' | 'events' | 'wait' | 'finish';
+/** The largest of each, whole or put together (none: the server's own limit on a body). */
+export const REPORT_BYTES: Record<Report, number | undefined> = {
+  segments: undefined,
+  events: 64 * 1024 * 1024,
+  wait: 16 * 1024 * 1024,
+  finish: 16 * 1024 * 1024,
+};
+/** One report in at most this many pieces. */
+export const MAX_PIECES = 4096;
+/** AFS-472: a piece of a report: base64 of its JSON's bytes. */
+export interface ReportPiece {
+  entry: Report;
+  /** Names this sending of the report: one begun again has another. */
+  upload: string;
+  index: number;
+  of: number;
+  data: string;
+}
 
 /** A job as a remote worker gets it from `claim`: the run, its lease, and what it needs. */
 export interface WorkerJob {
@@ -117,7 +138,7 @@ export type EventItem =
 /** A refusal, with its status. */
 export class JobRefused extends Error {
   constructor(
-    readonly status: 404 | 409 | 422,
+    readonly status: 404 | 409 | 413 | 422,
     readonly code: string,
     message: string,
   ) {
@@ -426,6 +447,52 @@ export class WorkerJobs {
     this.deps.hub?.publish(id, { kind: 'state' });
   }
 
+  /**
+   * AFS-472: a piece of a report too large for a proxy before this server. The last one gives the
+   * whole report, to be taken as if it had come at once; undefined: more is to come. Kept on the
+   * disk, not in memory: another server on the same data folder may get the next one.
+   */
+  async piece(
+    worker: Worker,
+    id: string,
+    token: string,
+    p: ReportPiece,
+  ): Promise<string | undefined> {
+    const at =
+      (await this.deps.queue.lateAttempt(id, token, worker.id)) ??
+      (await this.held(worker, id, token));
+    const max = REPORT_BYTES[p.entry] ?? 1024 * 1024;
+    const data = Buffer.from(p.data, 'base64');
+    // Every piece but the last is of one size: a report past its limit is refused at its first.
+    if (p.index >= p.of || (p.index < p.of - 1 && data.length * (p.of - 1) > max))
+      throw new JobRefused(413, 'too_large', 'The report is larger than the server takes');
+    const dir = join(this.folder(at.projectId, id, 'pieces'), p.upload);
+    const name = (index: number) => join(dir, String(index));
+    if (p.index === 0) {
+      // What an upload broken off before left.
+      await rm(dirname(dir), { recursive: true, force: true });
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+    }
+    const lost = () =>
+      new JobRefused(409, 'pieces', 'The server misses pieces of this report: send it again');
+    await writeFile(name(p.index), data, { mode: 0o600 }).catch((e: NodeJS.ErrnoException) => {
+      throw e.code === 'ENOENT' ? lost() : e;
+    });
+    if (p.index < p.of - 1) return undefined;
+    const parts: Buffer[] = [];
+    let bytes = 0;
+    for (let i = 0; i < p.of; i++) {
+      const part = await readFile(name(i)).catch(() => undefined);
+      if (!part) throw lost();
+      bytes += part.length;
+      if (bytes > max)
+        throw new JobRefused(413, 'too_large', 'The report is larger than the server takes');
+      parts.push(part);
+    }
+    await rm(dirname(dir), { recursive: true, force: true }).catch(() => undefined);
+    return Buffer.concat(parts).toString('utf8');
+  }
+
   /** Masks what a worker sends with the values the server sent it. */
   private mask(id: string, text: string): string {
     const values = this.hidden.get(id);
@@ -507,14 +574,15 @@ export class WorkerJobs {
   /** When each remote run's view was last kept. */
   private readonly viewKept = new Map<string, number>();
   /** When the newest view of a remote run is kept, if it is not yet. */
-  private readonly viewLater = new Map<string, NodeJS.Timeout>();
+  private readonly viewLater = new Map<string, { timer: NodeJS.Timeout; view: unknown }>();
 
   private async keepView(id: string, view: unknown): Promise<void> {
     const due = (this.viewKept.get(id) ?? 0) + VIEW_KEPT_MS - Date.now();
     this.dropLater(id);
     if (due > 0) {
       // AFS-464: a long step says nothing for a while: what was last known is kept all the same.
-      this.viewLater.set(id, setTimeout(() => void this.keepView(id, view), due).unref());
+      const timer = setTimeout(() => void this.keepView(id, view), due).unref();
+      this.viewLater.set(id, { timer, view });
       return;
     }
     this.viewKept.set(id, Date.now());
@@ -522,7 +590,7 @@ export class WorkerJobs {
   }
 
   private dropLater(id: string): void {
-    clearTimeout(this.viewLater.get(id));
+    clearTimeout(this.viewLater.get(id)?.timer);
     this.viewLater.delete(id);
   }
 
@@ -631,14 +699,7 @@ export class WorkerJobs {
   private async lostNow(id: string) {
     const { queue } = this.deps;
     const run = await queue.get(id);
-    if (!run) return undefined;
-    const view = (await queue.view(id)) as { summary?: SummaryOfPlaces } | undefined;
-    return hostPlaces(
-      view?.summary,
-      titlesOf(await eventsOf(queue, id)),
-      run.hostLimit ? await queue.limitDevicesOf(id) : [],
-      true,
-    );
+    return run && lostReportOf(queue, run);
   }
 
   /**
@@ -725,8 +786,11 @@ export class WorkerJobs {
       await appendFile(this.deps.outputFile(id), text, { mode: 0o600 });
       hub?.publish(id, { kind: 'output', text });
     }
+    // AFS-469: a worker that restarted ends its job without a view: the newest it had sent is how
+    // far the run got, also when it was still to be kept.
+    const last = view ?? this.viewLater.get(id)?.view;
     this.dropLater(id);
-    if (!(await queue.finish(id, token, body.outcome, error, ended, view)))
+    if (!(await queue.finish(id, token, body.outcome, error, ended, last)))
       throw new JobRefused(409, 'not_held', LOST);
     hub?.ended(id);
     const r = held.run;
@@ -771,7 +835,8 @@ export class WorkerJobs {
       body.outcome === 'cancelled' ||
       !!summary?.stoppedEarly ||
       (body.outcome === 'failed' && endedShort(view as ViewOfEnd | undefined));
-    const places = view ? hostPlaces(summary, titles, [], cut) : undefined;
+    const later = (view as { neverReached?: string[] } | undefined)?.neverReached ?? [];
+    const places = view ? hostPlaces(summary, titles, later, cut) : undefined;
     // AFS-362 (R1E3-1): hosts that reached no end of the flow are where its host list says.
     const doc =
       places && cut

@@ -128,11 +128,15 @@ describe('sign-in with an OIDC provider', () => {
       method: method as 'GET',
       url,
       headers: {
+        host: 'flows.example.net',
         ...(cookie ? { cookie } : {}),
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       },
       ...(body !== undefined ? { payload: JSON.stringify(body) } : {}),
     });
+  /** What a browser keeps of the answer that sent it to the provider. */
+  const begun = (r: { headers: Record<string, unknown> }) =>
+    /afs_signin=[^;]*/.exec([r.headers['set-cookie']].flat().join(';'))?.[0] ?? '';
   /** The whole round: to the provider, a code for `claims`, back; resolves with the answer. */
   const signInAs = async (claims: Record<string, unknown>, returnTo = '/runs') => {
     idp.state.next = claims;
@@ -142,7 +146,7 @@ describe('sign-in with an OIDC provider', () => {
     );
     expect(start.statusCode).toBe(302);
     const back = idp.authorize(start.headers.location as string);
-    return call('GET', `/api/v1/auth/oidc/keycloak/callback?${back}`);
+    return call('GET', `/api/v1/auth/oidc/keycloak/callback?${back}`, begun(start));
   };
 
   beforeAll(async () => {
@@ -257,10 +261,9 @@ describe('sign-in with an OIDC provider', () => {
     idp.state.next = { sub: 'f3c1-mia' };
     const start = await call('GET', '/api/v1/auth/oidc/keycloak/start');
     const back = idp.authorize(start.headers.location as string);
-    expect(
-      (await call('GET', `/api/v1/auth/oidc/keycloak/callback?${back}`)).headers.location,
-    ).toBe('/');
-    const replay = await call('GET', `/api/v1/auth/oidc/keycloak/callback?${back}`);
+    const path = `/api/v1/auth/oidc/keycloak/callback?${back}`;
+    expect((await call('GET', path, begun(start))).headers.location).toBe('/');
+    const replay = await call('GET', path, begun(start));
     expect(replay.headers.location).toMatch(
       /^\/signin\?error=.*expired%20or%20was%20already%20used/,
     );
@@ -271,6 +274,48 @@ describe('sign-in with an OIDC provider', () => {
     // A return to another site is the start page.
     const away = await signInAs({ sub: 'f3c1-mia' }, '//evil.example.net/');
     expect(away.headers.location).toBe('/');
+  });
+
+  it('AFS-495: a sign-in is finished only in the browser that began it', async () => {
+    // Mia begins, and sends the address she would come back with to somebody else.
+    idp.state.next = { sub: 'f3c1-mia' };
+    const start = await call('GET', '/api/v1/auth/oidc/keycloak/start');
+    expect([start.headers['set-cookie']].flat().join()).toMatch(/HttpOnly; SameSite=Lax/);
+    const back = `/api/v1/auth/oidc/keycloak/callback?${idp.authorize(start.headers.location as string)}`;
+    const victim = await call('GET', back);
+    expect(victim.headers['set-cookie']).toBeUndefined();
+    expect(decodeURIComponent(victim.headers.location as string)).toMatch(
+      /^\/signin\?error=This sign-in was not begun in this browser.*nobody was signed in/,
+    );
+    // Nor by a browser on its way to the provider for a sign-in of its own.
+    const theirs = await call('GET', '/api/v1/auth/oidc/keycloak/start');
+    const mine = await call('GET', '/api/v1/auth/oidc/keycloak/start');
+    const sent = `/api/v1/auth/oidc/keycloak/callback?${idp.authorize(mine.headers.location as string)}`;
+    expect(cookieOf((await call('GET', sent, begun(theirs))).headers['set-cookie'])).toBe('');
+
+    // Two tabs of one browser: both are finished.
+    const one = await call('GET', '/api/v1/auth/oidc/keycloak/start');
+    const two = await call('GET', '/api/v1/auth/oidc/keycloak/start', begun(one));
+    expect(begun(two)).toBe(begun(one));
+    for (const tab of [one, two]) {
+      const done = await call(
+        'GET',
+        `/api/v1/auth/oidc/keycloak/callback?${idp.authorize(tab.headers.location as string)}`,
+        begun(two),
+      );
+      expect(cookieOf(done.headers['set-cookie'])).not.toBe('');
+    }
+  });
+
+  it('AFS-495: a sign-in begun at another name of the server moves to the public address', async () => {
+    const at = (url: string) => app.inject({ url, headers: { host: 'flows-01:8443' } });
+    const other = await at('/api/v1/auth/oidc/keycloak/start?return=%2Fruns');
+    expect(other.headers.location).toBe(
+      'https://flows.example.net/api/v1/auth/oidc/keycloak/start?return=%2Fruns&moved=1',
+    );
+    // A proxy that hides the name people use must not send them round for ever.
+    const again = await at('/api/v1/auth/oidc/keycloak/start?return=%2Fruns&moved=1');
+    expect(again.headers.location).toContain(issuer);
   });
 
   it('passwords for administrators only: others are sent to the provider', async () => {

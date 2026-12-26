@@ -96,6 +96,48 @@ const editing = async () => {
 };
 const saveForm = () => screen.getByRole('form', { name: 'Save the draft' });
 
+describe('a draft whose flow is gone from the branch (AFS-506)', () => {
+  it('is offered on the page of the missing flow, and Save says it puts the flow back', async () => {
+    const kept = { ...draft, editors: [{ id: 'u1', login: 'dana', name: 'Dana Whitfield' }] };
+    const sent: unknown[] = [];
+    routes = {
+      ...base(),
+      'GET /projects/p1/flows': () => ({ body: { flows: [] } }),
+      'GET /projects/p1/drafts': () => ({ body: [kept] }),
+      'POST /drafts/d1/save': (body) => {
+        sent.push(body);
+        return (body as { putBack?: boolean }).putBack
+          ? { body: { commit: SAVED, coAuthors: [] } }
+          : {
+              status: 409,
+              body: { error: 'gone', message: 'It is gone. Save again to put it back' },
+            };
+      },
+    };
+    render(
+      <FlowPage
+        me={{ login: 'dana', name: 'Dana Whitfield' }}
+        workspace="net"
+        project="core"
+        file={FILE}
+        theme="dark"
+      />,
+    );
+    expect(await screen.findByText(/Its unsaved draft is kept/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the draft' }));
+    await screen.findByRole('button', { name: 'Stop editing' });
+    // The canvas shows the draft, though the branch has no such flow.
+    expect(document.querySelector('iframe')?.getAttribute('src')).toContain('draft=d1');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(saveForm()).getByRole('button', { name: 'Save' }));
+    fireEvent.click(
+      await within(saveForm()).findByRole('button', { name: 'Put it back and save' }),
+    );
+    expect(await screen.findByText(/Saved as/)).toBeTruthy();
+    expect(sent.map((b) => (b as { putBack?: boolean }).putBack)).toEqual([undefined, true]);
+  });
+});
+
 describe("a flow's draft on its page (AFS-149)", () => {
   it('shows both values of each clash over the canvas and saves the side picked per place', async () => {
     const clashes = [
@@ -145,6 +187,103 @@ describe("a flow's draft on its page (AFS-149)", () => {
     const link = within(said).getByRole('link');
     expect(link.getAttribute('href')).toContain(`commit=${SAVED}`);
     expect(link.textContent).toBe(SAVED.slice(0, 12));
+  });
+
+  describe('text typed on the canvas and not in the draft (AFD-505)', () => {
+    const typing = (...states: string[]) =>
+      tell({
+        type: 'afs-draft-typing',
+        texts: states.map((state) => ({ field: 'What it does', step: 'Read the version', state })),
+      });
+    const saveButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
+
+    it('Save waits for it, and is refused while it is held back', async () => {
+      routes = {
+        ...base(),
+        'POST /drafts/d1/save': () => ({ body: { commit: SAVED, coAuthors: [] } }),
+      };
+      await editing();
+      tell({ type: 'afs-draft-changed', changed: false });
+      expect(saveButton().disabled).toBe(true);
+      // The only change is the text being typed: Save is there for it.
+      typing('typed');
+      expect(saveButton().disabled).toBe(false);
+      fireEvent.click(saveButton());
+      const said = await screen.findByRole('alert');
+      expect(said.textContent).toMatch(
+        /The draft is not saved: what you typed in What it does of Read the version is not in it/,
+      );
+      expect(screen.queryByRole('form', { name: 'Save the draft' })).toBeNull();
+      // On its way: Save opens once it is in, and not before.
+      typing('saving');
+      fireEvent.click(saveButton());
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(screen.queryByRole('form', { name: 'Save the draft' })).toBeNull();
+      typing();
+      tell({ type: 'afs-draft-changed', changed: true });
+      expect(await screen.findByRole('form', { name: 'Save the draft' })).toBeTruthy();
+      expect(screen.queryByText(/The draft is not saved/)).toBeNull();
+      // Held back again before the commit is made: nothing is sent.
+      typing('refused');
+      fireEvent.click(within(saveForm()).getByRole('button', { name: 'Save' }));
+      expect(await within(saveForm()).findByText(/The draft is not saved/)).toBeTruthy();
+      expect(bodies['POST /drafts/d1/save']).toBeUndefined();
+      typing();
+      fireEvent.click(within(saveForm()).getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText(/Saved as/)).toBeTruthy();
+    });
+
+    it('Stop editing, Discard and leaving the page ask first', async () => {
+      routes = { ...base(), 'POST /drafts/d1/leave': () => ({ body: {} }) };
+      const asked: string[] = [];
+      vi.stubGlobal('confirm', (words: string) => {
+        asked.push(words);
+        return false;
+      });
+      await editing();
+      typing('refused');
+      fireEvent.click(screen.getByRole('button', { name: 'Stop editing' }));
+      await waitFor(() =>
+        expect(asked).toEqual([expect.stringMatching(/^Stop editing\? What you typed in What it/)]),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+      await waitFor(() =>
+        expect(asked[1]).toMatch(/What it does of Read the version is not in the draft/),
+      );
+      navigate('/runs');
+      await waitFor(() => expect(asked[2]).toMatch(/^Leave this page\?/));
+      expect(screen.getByRole('button', { name: 'Stop editing' })).toBeTruthy();
+      expect(window.location.pathname).not.toBe('/runs');
+      // On its way and taken in meanwhile: nothing to ask.
+      typing('saving');
+      navigate('/runs');
+      typing();
+      await waitFor(() => expect(window.location.pathname).toBe('/runs'));
+      expect(asked).toHaveLength(3);
+    });
+
+    it('another theme does not load the canvas again until the text is in', async () => {
+      routes = base();
+      const page = (theme: 'dark' | 'light') => (
+        <FlowPage
+          me={{ login: 'dana', name: 'Dana Whitfield' }}
+          workspace="net"
+          project="core"
+          file={FILE}
+          theme={theme}
+        />
+      );
+      const { rerender } = render(page('dark'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      await screen.findByRole('button', { name: 'Stop editing' });
+      const before = document.querySelector('iframe');
+      typing('typed');
+      rerender(page('light'));
+      expect(document.querySelector('iframe')).toBe(before);
+      expect(before?.getAttribute('src')).toContain('theme=dark');
+      typing();
+      expect(document.querySelector('iframe')?.getAttribute('src')).toContain('theme=light');
+    });
   });
 
   it('names what others did on one line, and the earlier ones open on asking', async () => {
@@ -397,6 +536,36 @@ describe("a flow's draft on its page (AFS-149)", () => {
       "What changed (the commit's message)",
     ) as HTMLInputElement;
     expect(input.value).toBe('Added a2 ios_banner; changed the name of Backup');
+  });
+
+  it('names the values an earlier version misread before Save, and says it did (AFS-513)', async () => {
+    const at = 'n1/impl/params/mode';
+    let sent: unknown;
+    routes = {
+      ...base(),
+      'GET /drafts/d1/summary': () => ({
+        body: {
+          changed: true,
+          changes: [],
+          wires: 0,
+          oldValues: {
+            back: [{ at, step: 'Key', field: 'mode', had: '600', file: '0600' }],
+            ask: [{ at: 'n2', step: 'Log', field: 'mode', had: '640', file: '0640' }],
+          },
+        },
+      }),
+      'POST /drafts/d1/save': (body: unknown) => {
+        sent = body;
+        return { body: { commit: 'c'.repeat(40) } };
+      },
+    };
+    await editing();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const form = saveForm();
+    expect(await within(form).findByText(/^Log: mode is 640\. If 0640 is meant/)).toBeTruthy();
+    expect(within(form).getByText(/^Key: mode is 0600 again, as in the file/)).toBeTruthy();
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toMatchObject({ seenValues: true }));
   });
 
   it('keeps the Save dialog current until typed in: moves, files, no "…" in the message (AFS-209)', async () => {

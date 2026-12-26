@@ -2,7 +2,6 @@
 // place, so the executor's code is the same on the server and on a remote worker. The built-in
 // worker `server` talks to the queue and the database in process (LocalLink, here); a remote
 // worker talks to the job routes over HTTPS (worker/remoteLink.ts).
-import { createWriteStream, type WriteStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
@@ -29,6 +28,7 @@ import type { Caller } from '../secrets/providers/clients';
 import { SecretResolver } from '../secrets/providers/resolver';
 import { type RunCredentials, registrySignIn, runCredentials } from './credentials';
 import type { RunHub } from './hub';
+import { OutputFile } from './outputFile';
 import type { Job, Outcome, RunQueue, StepRecord } from './queue';
 import type { RegistrySignIn } from './registry';
 import type { Workdir, Workdirs } from './workdir';
@@ -72,6 +72,8 @@ export interface JobLink {
   beat?(): Promise<{ ok: boolean; cancel: boolean }>;
   /** A line of the run's output, already masked and within the size kept. */
   output(text: string): void;
+  /** AFS-479: why the output so far could not be kept (a full disk): such a run is not started. */
+  unwritable?(): Promise<string | undefined>;
   /** What the run looks like now (the designer's view). */
   view(view: RunView): void;
   /** The run's record changed (it started, a segment began). */
@@ -157,7 +159,7 @@ export interface LocalLinkDeps {
 /** The built-in worker's link: the queue, the hub and the database, in process. */
 export class LocalLink implements JobLink {
   readonly local = true;
-  private readonly out: WriteStream;
+  private readonly out: OutputFile;
   /** The newest view not kept yet, when one was kept, and the keeping of it. */
   private last: RunView | undefined;
   private keptAt = 0;
@@ -169,7 +171,13 @@ export class LocalLink implements JobLink {
     private readonly job: Job,
     private readonly deps: LocalLinkDeps,
   ) {
-    this.out = createWriteStream(deps.outputFile, { flags: 'a', mode: 0o600 });
+    this.out = new OutputFile(deps.outputFile, {
+      onFailed: (e) =>
+        deps.log.error(
+          { err: e, run: job.run.id, file: deps.outputFile },
+          "A run's output cannot be written: the run goes on, a part of its output is lost",
+        ),
+    });
   }
 
   private get id(): string {
@@ -181,6 +189,10 @@ export class LocalLink implements JobLink {
       ok: b.ok,
       cancel: b.ok && b.cancel,
     }));
+  }
+
+  unwritable() {
+    return this.out.problem();
   }
 
   output(text: string): void {
@@ -438,6 +450,6 @@ export class LocalLink implements JobLink {
   async close(): Promise<void> {
     // AFS-116: the run's token ends with this turn (a run waiting for a person gets a new one).
     await revokeRunTokens(this.deps.db, this.id).catch(() => undefined);
-    await new Promise<void>((resolve) => this.out.end(resolve));
+    await this.out.end();
   }
 }

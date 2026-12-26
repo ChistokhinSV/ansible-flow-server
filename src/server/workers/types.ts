@@ -77,6 +77,11 @@ export interface WorkerHealth {
   /** Repository snapshots kept by commit. */
   cacheMb: number;
   cacheMaxMb: number;
+  /**
+   * AFS-473: why it can run nothing though it is online, as a sentence's end ("its container
+   * engine does not answer"): it takes no job, and to the queue it is as an offline one.
+   */
+  notReady?: string;
 }
 
 /**

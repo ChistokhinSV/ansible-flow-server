@@ -262,7 +262,7 @@ export function WorkspaceInventoryPage({
 }) {
   const view = useLoad(() => workspaceInventoryApi.read(id), [id]);
   // AFS-426: a read going on is watched until it ends.
-  useRefresh(view.reload, view.data?.inventory.dynamic?.reading ? 3000 : undefined);
+  useRefresh(view.poll, view.data?.inventory.dynamic?.reading ? 3000 : undefined);
   // AFS-425: what a group or host may connect and become with.
   const credentials = useLoad(
     async () =>

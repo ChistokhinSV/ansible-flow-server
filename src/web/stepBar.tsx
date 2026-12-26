@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { api, type Run } from './api';
 import { ask } from './confirm';
+import { refusedNow } from './refused';
 import { typingInField } from './typing';
 
 /**
@@ -160,7 +161,7 @@ export function RunStepBar({
   // The minutes left tick on while it waits.
   useEffect(() => {
     if (!paused) return;
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    const timer = setInterval(() => refusedNow() ?? setNow(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, [paused]);
   const send = async (command: StepCommand) => {

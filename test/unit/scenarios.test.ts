@@ -313,6 +313,32 @@ for (const [name, config] of databases) {
       expect(r.statusCode).toBe(201);
     });
 
+    it('a verdict of an earlier version of the check opens no real run (AFD-504)', async () => {
+      const row = (await checks()).find((c) => c.commit_id === first && c.state === 'passed');
+      const key = row?.scenario_key as string;
+      const set = (scenario_key: string) =>
+        db()
+          .updateTable('scenario_check')
+          .set({ scenario_key })
+          .where('commit_id', '=', first)
+          .execute();
+      await set('0'.repeat(64));
+      const refused = await call('omar', 'POST', `/operations/${configId}/launch`, {});
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().message).toMatch(/not checked by this version .*Run scenarios again/);
+      // The page says the same, and offers to run them.
+      const page = await call(
+        'vera',
+        'GET',
+        `/projects/${project}/scenarios?path=${FLOW}&commit=${first}`,
+      );
+      expect(page.json()).toMatchObject({ verdict: 'not-checked', hasScenarios: true });
+      await set(key);
+      expect(
+        await scenarios.refusal(project, { file: FLOW, name: 'Hello' }, first),
+      ).toBeUndefined();
+    });
+
     it('a push that changed nothing the scenarios read reuses the verdict, with no job', async () => {
       const readme = await pushed({ 'README.md': '# Edge\n' }, 'Say what the project is');
       // The push check runs beside the sync: wait for its row.

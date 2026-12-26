@@ -9,6 +9,7 @@
 //   /api/v1/operations/:id/facts    AFS-67: the hosts it would touch, from the inventory
 //   /api/v1/operations/:id/launch   the same, and the run goes in the queue
 //   /api/v1/projects/:id/dev-bundles    AFS-26: unpushed work as a git bundle, for a dev run
+
 import { modelOf } from '@ansible-flow/core/flow/model';
 import { flowInputUses } from '@ansible-flow/core/flow/origin';
 import { indexInputs } from '@ansible-flow/core/inventory/varIndex';
@@ -19,6 +20,7 @@ import { heldToForm } from '../actions/form';
 import { scopeRefusal } from '../actions/scope';
 import { actionFields, getAction } from '../actions/store';
 import { versionOf } from '../api/versions';
+import { throughOf } from '../approvals/shapers';
 import { signedIn } from '../auth/guards';
 import { environmentImage } from '../environments/image';
 import type { InventoryReads } from '../inventories/reader';
@@ -485,7 +487,7 @@ export function registerLaunch(
         return reply;
       // AFS-187: a refused change names the fields it asked to change, not every field sent.
       request.auditDetail = { changed: changedKeys(request.body, before, request.body) };
-      const changed = await configs.update(request.params.id, request.body);
+      const changed = await configs.update(request.params.id, request.body, request.user);
       // AFS-201: which start values changed, by input name (an action's Values save here too);
       // never their values.
       const inputs = request.body.inputs
@@ -1076,11 +1078,14 @@ export function registerLaunch(
         stepped = { ...step, points: on.points };
       }
       const shown = withoutSecrets(prepared.launch, prepared.form.fields).inputs;
+      // AFS-493: a run started by a run is behind what that one was launched through.
+      const through = me.token?.run ? await throughOf(deps.db, me.token.run) : undefined;
       const run = await queue.enqueue(
         {
           ...prepared.launch,
           ...(body.dev ? { dev: body.dev } : {}),
           ...(stepped ? { step: stepped } : {}),
+          ...(through ? { through } : {}),
         },
         shown,
         me,

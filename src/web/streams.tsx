@@ -476,7 +476,7 @@ function LastError({ status }: { status: Sink['status'] }) {
 
 export function StreamsPage() {
   const list = useLoad(() => api.streams(), []);
-  useRefresh(list.reload, 15_000);
+  useRefresh(list.poll, 15_000);
   const [editing, setEditing] = useState<Sink | 'new'>();
   const [tested, setTested] = useState<{ id: string; result: SinkTest }>();
   // AFS-289: the destination being tested: its Test says so and takes no second press (a test

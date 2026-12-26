@@ -255,6 +255,35 @@ for (const [name, config] of databases) {
       expect((await q.claim('server:test', min(5)))?.run.id).toBe(run.id);
     });
 
+    it('AFS-473: a worker that can run nothing counts as offline: it is not given the run, which moves on', async () => {
+      await addWorker('dc-east-1', ['site-a'], { seen: T0 });
+      await addWorker('dc-west-1', ['site-b'], { seen: T0 });
+      await db()
+        .updateTable('worker')
+        .set({
+          health_json: JSON.stringify({ notReady: 'its container engine does not answer' }),
+        })
+        .where('id', '=', 'dc-east-1')
+        .execute();
+      await addConfig('edge', [
+        { worker: 'dc-east-1' },
+        { worker: 'dc-west-1', when: ['offline'], waitMinutes: 2 },
+      ]);
+      const q = queue();
+      const run = await q.enqueue(launchOf('edge'), {}, DANA, undefined, T0);
+      expect(await q.claim('afs-worker', T0, 'dc-east-1')).toBeUndefined();
+      const why = (await q.queueView(undefined, T0)).find((r) => r.run.id === run.id);
+      expect(why?.reason).toContain(
+        'dc-east-1 can run nothing now (its container engine does not answer)',
+      );
+      for (const m of [0.5, 1, 2.6]) {
+        await seen('dc-east-1', min(m));
+        await seen('dc-west-1', min(m));
+        await q.advance(min(m));
+      }
+      expect((await q.claim('afs-worker', min(2.6), 'dc-west-1'))?.run.id).toBe(run.id);
+    });
+
     it('a break in the condition starts its wait again', async () => {
       await addWorker('dc-east-1', ['site-a']);
       await addConfig('main', [{ worker: 'dc-east-1' }]);

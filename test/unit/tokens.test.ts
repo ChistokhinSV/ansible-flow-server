@@ -278,6 +278,12 @@ describe('tokens over HTTP', () => {
     const limited = await call('GET', '/api/v2/setup', { auth: wrong });
     expect(limited.statusCode).toBe(429);
     expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+    // AFS-473: a right token behind the same address still works.
+    const { cookie } = await person('root', true);
+    const good = await made(cookie, { name: 'shared address' });
+    expect((await call('GET', '/api/v2/groups', { auth: `Bearer ${good.token}` })).statusCode).toBe(
+      200,
+    );
   });
 
   it('is revoked by its owner or an administrator, and by nobody else', async () => {

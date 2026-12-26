@@ -669,6 +669,22 @@ export class ScenarioChecks {
   }
 
   /**
+   * AFD-504: whether an ended check still counts: it looked at what one would look at now (the flow,
+   * its scenarios, the image, and this version's way to check). An earlier version let scenarios
+   * pass that proved nothing.
+   */
+  async counts(project: string, flow: string, commit: string, key: string): Promise<boolean> {
+    try {
+      const { doc, file } = await this.read(project, commit, flow);
+      if (!file) return false;
+      const image = await this.imageFor(project, flow);
+      return key === scenarioKey(doc, file, image, posix.basename(flow));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * ADR-0041 §5, "Real runs need passing scenarios": undefined when the commit's scenarios of
    * the flow passed in Ansible; else what is missing. A flow with no scenarios file does not pass.
    */
@@ -679,7 +695,14 @@ export class ScenarioChecks {
   ): Promise<ScenariosRefusal | undefined> {
     const c = await this.at(project, flow.file, commit);
     const short = commit.slice(0, 7);
-    if (c?.verdict === 'passed') return undefined;
+    const counts = !!c && (await this.counts(project, flow.file, commit, c.key));
+    if (c?.verdict === 'passed' && counts) return undefined;
+    if (c && !counts && !waiting(c.state))
+      return {
+        verdict: 'not-checked',
+        commit,
+        message: `Scenarios of ${flow.name} at ${short}: ${CHECKED_BEFORE}. Run scenarios again: real runs of this operation need passing scenarios.`,
+      };
     if (!c) {
       const doc = (await flowAt(this.deps.git, project, commit, flow.file)).doc;
       const has =
@@ -708,6 +731,12 @@ export class ScenarioChecks {
     };
   }
 }
+
+const waiting = (state: string) => state === 'queued' || state === 'running';
+
+/** What a verdict that does not count any more is said as. */
+export const CHECKED_BEFORE =
+  'not checked by this version of the server with the image the flow runs in now';
 
 /** The commit a reused verdict came from, never the commit it is reused at. */
 export function sameAsOf(

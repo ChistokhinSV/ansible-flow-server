@@ -152,6 +152,11 @@ async function worker(): Promise<void> {
     return;
   }
   const log = createLogger(config.log, { role: 'worker' });
+  // AFS-472: a slip in the background (a full disk, mostly) must not end the worker: its runs
+  // would be cut off half-way through a step on their devices.
+  process.on('unhandledRejection', (e) =>
+    log.error({ err: e }, 'Something went wrong in the background: the worker goes on'),
+  );
   const agent = new WorkerAgent(config, log);
   try {
     await agent.start();

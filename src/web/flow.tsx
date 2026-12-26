@@ -16,15 +16,17 @@ import {
 } from './api';
 import { ask } from './confirm';
 import { useNarrow } from './debugger';
-import { allFit, changeWords, subjectOf } from './draftWords';
+import { AWAY_WORDS, allFit, changeWords, oldValueWords, subjectOf } from './draftWords';
 import { CheckFlowButton, useFirstCheckOffer } from './firstCheck';
 import { FlowFileActions, FlowFileMenu } from './flowFiles';
 import { MissingProject } from './help';
 import { FlowHistory, flowAt } from './history';
 import { launchAddress } from './launch';
 import { InsertFromLibrary, LibraryCopies } from './library';
+import { LiveStream } from './liveStream';
 import { OperationsButton } from './makeOperation';
 import { decidedOutcomes, quietEndOrigins } from './outputText';
+import { isRefusal, refusedNow } from './refused';
 import { roleEditAddress } from './roleEdit';
 import { Link, navigate, useSearch } from './router';
 import { tellFrame, useFrameAsked, useFrameForward, useRunFeed } from './runFeed';
@@ -58,6 +60,14 @@ import {
   useLoad,
   WorkspaceName,
 } from './ui';
+import {
+  forgetUnsavedTexts,
+  heldBackWords,
+  sendTyping,
+  type UnsavedText,
+  unsavedNames,
+  useUnsavedTexts,
+} from './unsavedTexts';
 import { watchedLine } from './viewerRuns';
 import {
   DebugWorkbench,
@@ -124,12 +134,15 @@ export function FlowPage({
   const exists = !!flow;
   // AFS-147: the project's flows are read, and this one is not among them (deleted, or moved).
   const gone = !!flows.data && !flow && !flows.data.more;
-  const mayEdit = exists && !!access && (access.admin || access.flows?.[file] === 'rw');
   const drafts = useLoad(
     async () => (project ? api.drafts(project.id) : ([] as Draft[])),
     [project?.id, project?.commit],
   );
   const waiting = drafts.data?.find((d) => d.file === file);
+  // AFS-506: a flow gone from the branch still offers its unsaved draft: Save puts the flow back.
+  const leftDraft = gone && !!waiting?.editors.length;
+  const mayEdit =
+    (exists || leftDraft) && !!access && (access.admin || access.flows?.[file] === 'rw');
   // AFS-85: from the flow to launching it: its operations and its newest runs.
   const configs = useLoad(
     async () =>
@@ -218,7 +231,7 @@ export function FlowPage({
   };
   // AFS-139: the canvas launched a run or one it shows ended: Latest runs is read again.
   const reloadRuns = useRef<() => void>(() => undefined);
-  reloadRuns.current = runs.reload;
+  reloadRuns.current = runs.poll;
   // A run listed there that has not ended (launched anywhere) is looked at until it ends.
   const runsGoing = !!runs.data?.some((r) => ACTIVE.includes(r.state));
   // AFS-147: a queued run is taken in a moment: looked at sooner, so the list does not say
@@ -345,8 +358,10 @@ export function FlowPage({
         sent?: boolean;
         mine?: boolean;
         here?: boolean;
+        away?: boolean;
         coAuthors?: string[];
         unsent?: boolean;
+        fields?: string[];
         id?: string;
         node?: string;
         path?: string;
@@ -375,7 +390,7 @@ export function FlowPage({
         typingSent.current = !!data.sent;
         const doing = data.what === 'discard' ? 'discarding' : 'saving';
         setSaid(
-          `${data.mine ? `You are ${doing} the draft in another tab` : `${data.by ?? 'Someone'} is ${doing} the draft`}${data.sent ? `: what you were typing here is in it` : ''}.`,
+          `${data.mine ? `You are ${doing} the draft in another tab` : `${data.by ?? 'Someone'} is ${doing} the draft`}${data.sent ? `: what you were typing here is in it` : ''}.${unsentWords(data)}`,
         );
       }
       if (data?.type === 'afs-draft-saved') {
@@ -389,7 +404,7 @@ export function FlowPage({
               : `${data.by ?? 'Someone'} saved the draft`}
             {data.commit ? <> as {commitLink.current(data.commit)}</> : null}
             {coAuthorWords(data.coAuthors)}.{sent ? ' What you were typing here is in it.' : ''}
-            {data.unsent ? ' What you were typing here when it was saved may not be in it.' : ''}
+            {unsentWords(data)}
           </>,
         );
       }
@@ -399,9 +414,11 @@ export function FlowPage({
         // AFS-232: this page discarded it: its own Discard said so already.
         if (data.here) return;
         stop.current(
-          data.mine
-            ? 'You discarded the draft in another tab.'
-            : `${data.by ?? 'Someone'} discarded the draft.`,
+          data.away
+            ? `${AWAY_WORDS} If it was discarded:`
+            : data.mine
+              ? 'You discarded the draft in another tab.'
+              : `${data.by ?? 'Someone'} discarded the draft.${unsentWords(data)}`,
           true,
         );
       }
@@ -445,7 +462,7 @@ export function FlowPage({
   usePollWhile(
     checking(scenarios.data?.check?.state) ||
       freshCheckAwaited(scenarios.data, movedAt.current.at, Date.now()),
-    scenarios.reload,
+    scenarios.poll,
   );
   const mayRunScenarios = exists && atLeast(flowLevel(access, file), 'operator');
   // AFS-358 R1E3-5 (here too): "being checked in Ansible now" gives way to the verdict.
@@ -531,9 +548,11 @@ export function FlowPage({
   // flow is gone from the branch.
   // AFS-152: gone, and nothing of it left (no run, no configuration): it may never have been here.
   const missing = gone && !at && !configs.data?.length && !runs.data?.length;
-  const noCanvas = at ? !full || past.data?.change === 'removed' : gone;
+  const noCanvas = at ? !full || past.data?.change === 'removed' : gone && !editing;
   const frameKey = `${project?.commit}:${theme}:${editing?.id ?? ''}:${full ?? ''}`;
   const [loadedFrame, setLoadedFrame] = useState<string>();
+  const viewerOf = editing && !at ? `${viewer}&tab=${encodeURIComponent(tab)}` : viewer || '';
+  const canvas = useHeldCanvas({ key: frameKey, src: viewerOf }, !!editing && !at);
   // AFS-314: a slow server took seconds to open the draft with nothing said: Edit says it opens.
   const [opening, setOpening] = useState(false);
   const edit = async () => {
@@ -556,6 +575,7 @@ export function FlowPage({
     who: string;
     to: string;
     removed: boolean;
+    movedTo?: string;
     mine: boolean;
   }>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: per draft
@@ -563,9 +583,10 @@ export function FlowPage({
     setOutside(undefined);
     if (!editing || !project || typeof EventSource === 'undefined') return;
     const base = editing.baseCommit;
-    const events = new EventSource(`/api/v2/projects/${encodeURIComponent(project.id)}/events`);
+    let last: string | undefined;
     const moved = (to?: string) => {
-      if (!to || to === base) return;
+      if (!to || to === base || to === last) return;
+      last = to;
       void api
         .changes(project.id, base, to)
         .then((c) => {
@@ -580,17 +601,24 @@ export function FlowPage({
                 : others.join(', ') || 'Someone',
               to,
               removed: found.change === 'removed',
+              ...(found.movedTo ? { movedTo: found.movedTo } : {}),
               mine: byMe && !others.length,
             });
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // Asked again when the stream says it next.
+          last = undefined;
+        });
     };
     // `commit` comes at once and after each reconnect: the branch may have moved meanwhile.
-    for (const kind of ['commit', 'moved'])
-      events.addEventListener(kind, (event) => {
-        const data = JSON.parse((event as MessageEvent).data) as { commit?: string; to?: string };
-        moved(data.to ?? data.commit);
-      });
+    const heard = (data: unknown) => {
+      const news = data as { commit?: string; to?: string };
+      moved(news.to ?? news.commit);
+    };
+    const events = new LiveStream({
+      url: () => `/api/v2/projects/${encodeURIComponent(project.id)}/events`,
+      on: { commit: heard, moved: heard },
+    });
     return () => events.close();
   }, [editing?.id, project?.id, file]);
   // AFS-113: `?edit=1` (a flow just made) opens it for editing once, then leaves the address.
@@ -653,7 +681,7 @@ export function FlowPage({
   useEffect(() => {
     if (!waitsWhileEditing) return;
     setClock(Date.now());
-    const timer = setInterval(() => setClock(Date.now()), 15_000);
+    const timer = setInterval(() => refusedNow() ?? setClock(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, [waitsWhileEditing]);
   // AFS-287: a canvas loaded again while a debug run is in place here (after Stop editing, in
@@ -976,10 +1004,10 @@ export function FlowPage({
             onClose={closeScenarios}
           />
         ) : null}
-        {gone && project && !at ? (
+        {gone && project && !at && !editing ? (
           // AFS-152: with nothing of it left to see (no run, no configuration), it may never have
           // been there, or not be shared: said as on every page of something not there.
-          configs.data?.length || runs.data?.length ? (
+          configs.data?.length || runs.data?.length || leftDraft ? (
             <p className="notice warn" role="status">
               There is no flow <code>{file}</code> on {project.gitRef}
               {project.commit ? (
@@ -989,6 +1017,9 @@ export function FlowPage({
                 </>
               ) : null}
               : it was deleted or moved. Its runs stay in the history.{' '}
+              {leftDraft && mayEdit
+                ? 'Its unsaved draft is kept: open it and save to put the flow back. '
+                : null}
               <Link to={here}>Back to {project.name}</Link>
             </p>
           ) : (
@@ -1018,15 +1049,20 @@ export function FlowPage({
             Unsaved draft by{' '}
             {waiting.editors.map((e) => (e.login === me.login ? 'you' : e.name)).join(', ')} (begun{' '}
             <Time at={waiting.createdAt} />
-            ). {/* AFS-147: a run launched from here runs the branch, never the draft. */}
-            Runs use {project?.gitRef ? <code>{project.gitRef}</code> : 'the branch'}
-            {project?.commit ? (
+            ).{' '}
+            {gone ? null : (
               <>
-                {' '}
-                at <code>{project.commit.slice(0, 12)}</code>
+                {/* AFS-147: a run launched from here runs the branch, never the draft. */}
+                Runs use {project?.gitRef ? <code>{project.gitRef}</code> : 'the branch'}
+                {project?.commit ? (
+                  <>
+                    {' '}
+                    at <code>{project.commit.slice(0, 12)}</code>
+                  </>
+                ) : null}{' '}
+                until saved.
               </>
-            ) : null}{' '}
-            until saved.
+            )}
           </p>
         ) : null}
         {waitsWhileEditing && shownRun ? (
@@ -1116,14 +1152,14 @@ export function FlowPage({
             canvas={
               <iframe
                 // A new commit, theme or draft is a new page for the designer.
-                key={frameKey}
+                key={canvas.key}
                 // AFS-314: hidden until it has loaded: a frame loading painted the page white in
                 // the dark theme for seconds on a slow server.
-                data-loading={loadedFrame !== frameKey || undefined}
-                onLoad={() => setLoadedFrame(frameKey)}
+                data-loading={loadedFrame !== canvas.key || undefined}
+                onLoad={() => setLoadedFrame(canvas.key)}
                 className="flow-frame"
                 // AFS-149: the frame of a draft is this page's tab (its typing is sent for a save).
-                src={editing && !at ? `${viewer}&tab=${encodeURIComponent(tab)}` : viewer}
+                src={canvas.src}
                 title={
                   full
                     ? `The flow ${title} as commit ${full.slice(0, 12)} left it, on the designer's canvas`
@@ -1433,7 +1469,11 @@ export function discardQuestion(
   me: string,
   changed = true,
   here: string[] = [],
+  /** AFD-505: typed on the canvas and never in the draft: Bring back does not have it. */
+  typed: readonly UnsavedText[] = [],
 ): string | undefined {
+  if (typed.length)
+    return `${discardQuestion(editors, me, true, here)} What you typed in ${unsavedNames(typed)} is not in the draft: it is lost for good.`;
   if (!changed)
     return here.length
       ? `Discard the draft? It changes nothing, but ${listWords(here)} ${here.length === 1 ? 'is' : 'are'} in it: their editing stops.`
@@ -1442,6 +1482,29 @@ export function discardQuestion(
   if (names.includes('you')) names.sort((a, b) => (a === 'you' ? -1 : b === 'you' ? 1 : 0));
   const whose = names.length ? `The unsaved edits by ${listWords(names)} go` : 'Its edits go';
   return `Discard the draft for everyone? ${whose} (Bring back restores them for ${KEPT_MINUTES} minutes).`;
+}
+
+/** AFD-505: what a save or a discard by someone else did not have of what was typed here. */
+export const unsentWords = (news: { unsent?: boolean; fields?: string[] }) =>
+  news.fields?.length
+    ? ` What you typed here in ${listWords(news.fields)} may not be in it.`
+    : news.unsent
+      ? ' What you were typing here when it was saved may not be in it.'
+      : '';
+
+/**
+ * AFD-505: the draft's canvas stays the one it is while it holds text the draft does not: another
+ * theme or a new commit of the project would load it again and drop the text without a word.
+ */
+export function useHeldCanvas(now: { key: string; src: string }, editing: boolean) {
+  const typing = useUnsavedTexts();
+  const shown = useRef(now);
+  if (!editing || !typing.length) shown.current = now;
+  const { key } = shown.current;
+  // Another canvas has none of what was typed in the one before.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on another canvas only
+  useEffect(() => forgetUnsavedTexts, [key]);
+  return shown.current;
 }
 
 /** AFS-186: how long the server keeps a discarded draft to bring back (drafts.ts). */
@@ -1455,17 +1518,6 @@ export function initials(name: string): string {
   const letters =
     words.length > 1 ? `${words[0]?.[0] ?? ''}${words.at(-1)?.[0] ?? ''}` : name.slice(0, 2);
   return letters.toUpperCase() || '?';
-}
-
-/**
- * AFS-136: what is being typed in the designer (a field commits when it is left) is sent before
- * a Save: the field is left, and the edit has a moment to reach the server.
- */
-async function sendTyping(frame: HTMLIFrameElement | null): Promise<void> {
-  const typing = frame?.contentDocument?.activeElement as HTMLElement | null | undefined;
-  if (!typing || typing === frame?.contentDocument?.body) return;
-  typing.blur();
-  await new Promise((resolve) => setTimeout(resolve, 400));
 }
 
 /** AFS-186: a modal dialog of the page's own, shown while `open`; Escape calls `onClose`. */
@@ -1576,7 +1628,14 @@ export function DraftBar({
   /** AFS-186: the draft ended elsewhere (saved, discarded): nothing more is said to the server. */
   ended: { current: boolean };
   /** AFS-115: the flow changed on the branch since the draft began. */
-  outside?: { who: string; to: string; removed: boolean; mine: boolean; branch: string };
+  outside?: {
+    who: string;
+    to: string;
+    removed: boolean;
+    movedTo?: string;
+    mine: boolean;
+    branch: string;
+  };
   saveNow: { current: () => void };
   /** A commit, as a link to the flow at it. */
   link(commit: string): ReactNode;
@@ -1590,6 +1649,9 @@ export function DraftBar({
   const seen = useRef<number | undefined>(undefined);
   const [choices, setChoices] = useState<Record<string, 'draft' | 'branch'>>({});
   const [error, setError] = useState<string>();
+  // AFS-506: a Save was refused as the flow is gone from the branch, before this page knew.
+  const [goneSaid, setGoneSaid] = useState(false);
+  const putsBack = goneSaid || !!outside?.removed;
   const [hint, setHint] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [earlier, setEarlier] = useState(false);
@@ -1653,9 +1715,10 @@ export function DraftBar({
           setSummary(s);
           if (!typed.current) setMessage(summaryWords(s).subject);
         })
-        .catch(() => undefined);
-    read();
+        // AFS-461: a draft gone, or no longer this person's to read, is not asked for again.
+        .catch((e) => e instanceof ApiError && isRefusal(e.status) && clearInterval(timer));
     const timer = setInterval(read, SUMMARY_MS);
+    read();
     return () => {
       live = false;
       clearInterval(timer);
@@ -1668,7 +1731,29 @@ export function DraftBar({
   }, [hint]);
   const savers = people.filter((p) => p.saving).map((p) => p.name);
   const discarders = people.filter((p) => p.discarding).map((p) => p.name);
-  const nothing = changed === false;
+  // AFD-505: text typed on the canvas and not in the draft yet is something to save.
+  const typing = useUnsavedTexts();
+  const nothing = changed === false && !typing.length;
+  // What was asked for and did not go on because of it: said until the canvas has none left.
+  const [refused, setRefused] = useState<'save' | 'check'>();
+  const held = refused && typing.length ? heldBackWords(typing, refused) : undefined;
+  useEffect(() => {
+    if (!typing.length) setRefused(undefined);
+  }, [typing.length]);
+  /** Sends what is being typed; false: some of it is not in the draft, and the page says so. */
+  const allIn = async (doing: 'save' | 'check') => {
+    setRefused(undefined);
+    const slow = setTimeout(
+      () => setHint('Waiting for the server to take what you typed on the canvas.'),
+      1000,
+    );
+    const left = await sendTyping(frame()).finally(() => clearTimeout(slow));
+    if (!left.length) return true;
+    setRefused(doing);
+    // The page's own line is not seen in full screen.
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    return false;
+  };
   const finish = (words?: ReactNode, discarded?: boolean) => {
     over.current = true;
     told.current = false;
@@ -1687,13 +1772,16 @@ export function DraftBar({
     setBusy(true);
     setError(undefined);
     try {
-      await sendTyping(frame());
+      if (!(await allIn('save'))) return;
       const done = await api.saveDraft(draft.id, {
         ...(message.trim() ? { message: message.trim() } : {}),
         ...(picked ? { choices: picked } : {}),
         ...(picked && seen.current !== undefined ? { seen: seen.current } : {}),
         tab,
         answerConflicts: true,
+        // The dialog says so before this is sent.
+        ...(putsBack ? { putBack: true } : {}),
+        ...(summary?.oldValues?.ask || summary?.oldValues?.unchecked ? { seenValues: true } : {}),
       });
       if (done.conflicts) {
         // AFS-186: the choices are for the draft as it is now; asked again when it changed.
@@ -1722,21 +1810,34 @@ export function DraftBar({
     } catch (e) {
       if (e instanceof ApiError && e.details.conflicts) setConflicts(e.details.conflicts);
       else setError(messageOf(e));
+      if (e instanceof ApiError && e.code === 'gone') setGoneSaid(true);
     } finally {
       setBusy(false);
     }
   };
   // AFS-165: Save (in the head, in full screen, Ctrl+S) asks for the message; asked, it saves.
   // AFS-186: a draft that changes nothing has nothing to save: said, not asked.
+  const openSave = () => {
+    setConflicts(undefined);
+    setConflictNote(undefined);
+    setError(undefined);
+    setAsking(true);
+  };
+  const opening = useRef(false);
   saveNow.current = () => {
     if (asking) void save();
-    else if (nothing && !outside) setHint('Nothing to save: the draft changes nothing yet.');
-    else {
-      setConflicts(undefined);
-      setConflictNote(undefined);
-      setError(undefined);
-      setAsking(true);
-    }
+    else if (typing.length) {
+      // The dialog covers the canvas: what is held back there is said before it opens.
+      if (opening.current || busy) return;
+      opening.current = true;
+      void allIn('save')
+        .then((ok) => ok && !over.current && !ended.current && openSave())
+        .finally(() => {
+          opening.current = false;
+        });
+    } else if (nothing && !outside && !putsBack)
+      setHint('Nothing to save: the draft changes nothing yet.');
+    else openSave();
   };
   const closeSave = () => {
     setAsking(false);
@@ -1744,6 +1845,8 @@ export function DraftBar({
     setConflictNote(undefined);
   };
   const discard = async () => {
+    // Sent first, so Bring back has it.
+    const left = await sendTyping(frame());
     // AFS-149: who changed it, as the server has it now, and who is here. AFS-186: the others are
     // told while the question is open; a draft that changes nothing goes without one.
     const now = (await api.drafts(draft.project).catch(() => [] as Draft[])).find(
@@ -1755,6 +1858,7 @@ export function DraftBar({
       me,
       !nothing,
       people.map((p) => p.name),
+      left,
     );
     if (question) {
       void api.draftDiscarding(draft.id, tab, true).catch(() => undefined);
@@ -1776,6 +1880,15 @@ export function DraftBar({
    * changes nothing too (its edits taken back): the server decides, as it knows who is in it.
    */
   const leave = async () => {
+    const left = await sendTyping(frame());
+    if (
+      left.length &&
+      !(await ask(
+        `Stop editing? What you typed in ${unsavedNames(left)} is not in the draft: it is lost when the canvas closes.`,
+        { yes: 'Stop editing', no: 'Keep editing', danger: true },
+      ))
+    )
+      return;
     await api.leaveDraft(draft.id, tab).catch(() => undefined);
     finish();
   };
@@ -1792,7 +1905,7 @@ export function DraftBar({
     setBusy(true);
     setError(undefined);
     try {
-      await sendTyping(frame());
+      if (!(await allIn('check'))) return;
       setCheckable(await api.draftCheck(draft.id, tab));
     } catch (e) {
       setError(messageOf(e));
@@ -1810,12 +1923,15 @@ export function DraftBar({
   const branchWords = outside ? (
     <>
       <strong>
-        {outside.who} {outside.removed ? 'removed' : 'changed'} this flow on {outside.branch}
+        {outside.who} {outside.movedTo ? 'renamed' : outside.removed ? 'removed' : 'changed'} this
+        flow {outside.movedTo ? <>to {outside.movedTo} </> : null}on {outside.branch}
       </strong>{' '}
       since this draft began (now <code>{outside.to.slice(0, 12)}</code>).{' '}
-      {outside.removed
-        ? 'Saving puts it back with the draft’s edits.'
-        : `Saving puts the draft’s edits on top of ${outside.mine ? 'that change' : 'theirs'} step by step; where both changed the same place, you choose which to keep.`}
+      {outside.movedTo
+        ? `Saving puts ${draft.file} back with the draft’s edits, beside ${outside.movedTo}, which does not get them.`
+        : outside.removed
+          ? 'Saving puts it back with the draft’s edits.'
+          : `Saving puts the draft’s edits on top of ${outside.mine ? 'that change' : 'theirs'} step by step; where both changed the same place, you choose which to keep.`}
     </>
   ) : null;
   // AFS-186: a save or discard coming first, then what was said here (an error, an import's note).
@@ -1832,11 +1948,11 @@ export function DraftBar({
       {initials(name)}
     </span>
   );
-  const notice = coming ?? error ?? hint ?? news;
+  const notice = coming ?? error ?? held ?? hint ?? news;
   const bar = notice ? (
     <div
-      className={`notice draft-notice${coming || error ? ' warn' : ''}`}
-      role={coming || error ? 'alert' : 'status'}
+      className={`notice draft-notice${coming || error || held ? ' warn' : ''}`}
+      role={coming || error || held ? 'alert' : 'status'}
     >
       {coming ? <strong>{coming}</strong> : notice}
     </div>
@@ -1928,10 +2044,10 @@ export function DraftBar({
       <button
         type="button"
         className="primary"
-        disabled={busy || (nothing && !outside)}
+        disabled={busy || (nothing && !outside && !putsBack)}
         aria-expanded={asking}
         title={
-          nothing && !outside
+          nothing && !outside && !putsBack
             ? 'Nothing to save: the draft changes nothing yet'
             : 'Save the draft as one commit (Ctrl+S)'
         }
@@ -1968,6 +2084,7 @@ export function DraftBar({
               to keep at each:
             </p>
             {conflictNote ? <p className="warn-text">{conflictNote}.</p> : null}
+            {held ? <p className="notice error">{held}</p> : null}
             <ul className="plain draft-clashes">
               {conflicts.map((c) => (
                 <li key={c.id}>
@@ -2027,6 +2144,25 @@ export function DraftBar({
                 everyone (what is being typed is sent first).
               </p>
             ) : null}
+            {summary?.oldValues ? (
+              <div className="notice warn" role="note">
+                <p>
+                  This draft was begun in an earlier version, which read some values another way
+                  than Ansible.
+                  {summary.oldValues.unchecked
+                    ? ' It can no longer be compared with its commit: look at the values it changes before you save.'
+                    : ''}
+                </p>
+                <ul>
+                  {(summary.oldValues.ask ?? []).map((v) => (
+                    <li key={v.at}>{oldValueWords(v, false)}</li>
+                  ))}
+                  {(summary.oldValues.back ?? []).map((v) => (
+                    <li key={v.at}>{oldValueWords(v, true)}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {summaryText?.lines.length ? (
               <div className="draft-summary">
                 <p>
@@ -2058,10 +2194,10 @@ export function DraftBar({
               Makes one commit and closes the draft for everyone; other editors are named as
               co-authors.
             </small>
-            {error ? <p className="notice error">{error}</p> : null}
+            {(error ?? held) ? <p className="notice error">{error ?? held}</p> : null}
             <div className="draft-conflict-actions">
               <button type="submit" className="primary" disabled={busy}>
-                Save
+                {putsBack ? 'Put it back and save' : 'Save'}
               </button>
               <button type="button" onClick={closeSave}>
                 Cancel

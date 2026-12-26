@@ -72,6 +72,13 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   every other contributor as `Co-authored-by`, bumping `flow.version` when logic changed. If the
   branch moved while the draft was open, the server merges non-overlapping changes automatically and
   lets you choose between draft and branch values for any conflict.
+- **A flow deleted or renamed meanwhile**: its draft is kept. The flow's old address still offers
+  **Open the draft**, and **Save** says what happened to the flow; **Put it back and save** makes the
+  file again with the draft's edits. A renamed flow keeps its new file as it is, without the edits.
+- **A draft begun before 2.0.0**: earlier versions read some values another way than Ansible (an
+  unquoted `mode: 0600` became `600`). When such a draft is opened, values nobody changed go back to
+  what the file says. **Save** lists them, and the values that may have been misread when they were
+  typed: look at those and write them again if needed. They are saved as they are otherwise.
 - **UTF-8 only**: a flow file that is not UTF-8 text is not opened, copied or saved over, since
   other characters in it would be lost; the message names the file. Save it as UTF-8 first.
 - **Leaving or discarding**: **Stop editing** leaves the draft saved on the server so you or a
@@ -80,6 +87,11 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   opening it. **Discard** drops unsaved edits, with **Bring back** available for 15 minutes;
   **Bring back** puts the focus on the canvas. From the keyboard, **Edit** leaves the focus on the
   canvas, **Stop editing** and **Save** on **Edit**, and **Discard** on **Bring back**.
+- **What you are typing** counts too: **Save**, **Check…**, **Stop editing** and **Discard** send it
+  to the draft first and wait for the server's answer. When a text cannot go in (a value the server
+  refuses, or one a teammate changed while you typed), the draft is not saved and the page names the
+  field: save the text or drop it there, then save again. Leaving the page asks first while a text is
+  not in the draft, and a new theme or a push to the branch waits until it is.
 - **Code mode** (design against code) needs the repository compiled in an Ansible environment,
   which VS Code does: in the pages, **Re-sync from Git** says to open the flow in VS Code.
 - **Check before saving**: **Check…** keeps the draft as it is at that moment and offers the

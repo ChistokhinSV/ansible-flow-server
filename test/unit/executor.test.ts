@@ -1,7 +1,10 @@
 // The server's worker, with Ansible played by the test: what a run gets (the commit's files,
 // fresh code, credentials) and how it ends (done, failed, cancelled, too long, server stopped).
 // Ansible itself in a container is checked on a machine with a container engine.
+
+import { spawnSync } from 'node:child_process';
 import {
+  createWriteStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -46,6 +49,8 @@ import {
   mergeSummaries,
   usernsOptions,
 } from '../../src/server/runs/executor';
+import { FolderHold } from '../../src/server/runs/folderHold';
+import { OutputFile } from '../../src/server/runs/outputFile';
 import { RunQueue } from '../../src/server/runs/queue';
 import { registryOf } from '../../src/server/runs/registry';
 import { rootFromGenerated, writeGenerated } from '../../src/server/runs/workdir';
@@ -61,6 +66,11 @@ const PRIVATE_KEY = `-----BEGIN OPENSSH PRIVATE KEY-----\n${'QUFB'.repeat(12)}\n
 const HELLO = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8').replace(
   '    devices:',
   '    api_token:\n      type: string\n    devices:',
+);
+/** AFS-507: the same flow, its last step an imported playbook. */
+const WRAP = HELLO.replace('key: hello\n', 'key: wrap\n').replace(
+  /kind: module\n {4}ref: ansible\.builtin\.debug\n {4}params:\n {6}msg: Hello.*/,
+  'kind: playbook\n    ref: playbooks/site.yml',
 );
 const root = mkdtempSync(join(tmpdir(), 'afs-exec-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -82,6 +92,7 @@ let source: TestRepo;
 let project: Project;
 let first: string;
 let config: string;
+let wrapped: string;
 let creds: string[];
 let lines: string[];
 let dataDir: string;
@@ -96,7 +107,14 @@ beforeAll(async () => {
   git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
   sync = new ProjectSync(db, git, log);
   queue = new RunQueue(db, 'sqlite', key, { maxRuns: 4, perProject: 4 });
-  source = testRepo({ 'flows/hello.flow.yaml': HELLO, 'README.md': 'x\n' });
+  source = testRepo({
+    'flows/hello.flow.yaml': HELLO,
+    'flows/wrap.flow.yaml': WRAP,
+    'inventory/hosts.yaml': 'all:\n  hosts:\n    fw-edge-01: {}\n    sw-edge-01: {}\n',
+    'playbooks/site.yml':
+      '- hosts: all\n  tasks:\n    - ansible.builtin.copy: { dest: /etc/motd, content: x }\n',
+    'README.md': 'x\n',
+  });
   const workspace = (await createWorkspace(db, { key: 'net', name: 'Network' })).id;
   const made = await createProject(
     db,
@@ -136,6 +154,14 @@ beforeAll(async () => {
       credentials: creds,
     })
   ).id;
+  wrapped = (
+    await new LaunchConfigs(db, git).create(project.id, {
+      name: 'Wrapped',
+      flowFile: 'flows/wrap.flow.yaml',
+      inventory: 'inventory/hosts.yaml',
+      inputs: { devices: ['fw-edge-01'] },
+    })
+  ).id;
 });
 afterAll(async () => {
   await sync.stop();
@@ -147,8 +173,8 @@ beforeEach(() => {
 });
 
 /** Launches the configuration as a person would. */
-async function launch(request: Parameters<typeof prepareLaunch>[2] = {}) {
-  const c = (await new LaunchConfigs(database.db, git).get(config)) as NonNullable<
+async function launch(request: Parameters<typeof prepareLaunch>[2] = {}, of = config) {
+  const c = (await new LaunchConfigs(database.db, git).get(of)) as NonNullable<
     Awaited<ReturnType<LaunchConfigs['get']>>
   >;
   const prepared = await prepareLaunch({ db: database.db, git, sync }, c, {
@@ -175,7 +201,7 @@ function executor(
     missingTargets?: ExecutorOptions['missingTargets'];
     engine?: Pick<
       ExecutorOptions,
-      'follow' | 'ask' | 'find' | 'containerId' | 'againMs' | 'leaveMs'
+      'follow' | 'ask' | 'find' | 'containerId' | 'againMs' | 'leaveMs' | 'watchMs'
     >;
   } = {},
 ) {
@@ -196,6 +222,7 @@ function executor(
       ...(options.defaultImage ? { defaultImage: options.defaultImage } : {}),
       ...(options.recordInputs !== undefined ? { recordInputs: options.recordInputs } : {}),
       ...(options.missingTargets ? { missingTargets: options.missingTargets } : {}),
+      containerId: async () => undefined,
       ...options.engine,
       runner: async (request, hooks) => {
         const s: Seen = { request, hooks };
@@ -661,6 +688,81 @@ describe('a run', () => {
     });
   });
 
+  it('AFS-507: a host that a wrapped playbook changed is recorded as changed', async () => {
+    const doc = parseYaml(WRAP) as FlowDocument;
+    const step = doc.nodes.find((n) => n.impl?.kind === 'playbook')?.id as string;
+    // As Ansible tells it: the playbook's own play names no step, only those it belongs to.
+    const events = `${[
+      { event: 'start', tells: true },
+      { event: 'play', name: 'Set the banner', node: null, steps: [step] },
+      { event: 'result', status: 'ok', host: 'fw-edge-01', task: 'Banner', changed: true },
+      { event: 'result', status: 'ok', host: 'sw-edge-01', task: 'Banner', changed: false },
+      { event: 'stats' },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join('\n')}\n`;
+    const { ex } = executor(async (request) => {
+      const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'events.jsonl'), events);
+      return { rc: 0, summary: summarizeRun(events, {}) };
+    });
+    const run = await launch({}, wrapped);
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    const view = (await queue.view(run.id)) as RunView;
+    expect(view.summary?.changed).toEqual({ [step]: ['fw-edge-01'] });
+  });
+
+  it.each([
+    // As Ansible answers a command in a check.
+    ['a check that skips its commands', 'check', 'Command would have run if not in check mode'],
+    ['a check whose tasks a when left out', 'check', undefined],
+    ['a real run that skips every task', 'real', 'All items skipped'],
+  ] as const)('AFS-509: %s', async (_what, mode, msg) => {
+    const doc = parseYaml(WRAP) as FlowDocument;
+    const step = doc.nodes.find((n) => n.impl?.kind === 'playbook')?.id as string;
+    const events = `${[
+      { event: 'start', tells: true },
+      { event: 'play', name: 'Show the kernel', node: null, steps: [step] },
+      { event: 'result', status: 'ok', host: 'fw-edge-01', task: 'Gathering Facts' },
+      {
+        event: 'result',
+        status: 'skipped',
+        host: 'fw-edge-01',
+        task: 'uname',
+        ...(msg ? { out: { msg } } : {}),
+      },
+      { event: 'stats' },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join('\n')}\n`;
+    const { ex } = executor(async (request) => {
+      const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'events.jsonl'), events);
+      return { rc: 0, summary: summarizeRun(events, {}) };
+    });
+    const run = await launch({ mode }, wrapped);
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    const record = await queue.get(run.id);
+    const view = (await queue.view(run.id)) as RunView & { notChecked?: string[] };
+    if (mode === 'check' && msg) {
+      expect(record).toMatchObject({ state: 'succeeded' });
+      expect(view.notChecked).toEqual(['fw-edge-01']);
+    } else {
+      // No task was for the device: still not a success.
+      expect(record).toMatchObject({
+        state: 'failed',
+        error: expect.stringContaining('Nothing ran for this device: fw-edge-01'),
+      });
+      expect(view.notChecked).toBeUndefined();
+    }
+  });
+
   it('fails when Ansible ended with 0 before hosts that failed reached an end (AFS-301)', async () => {
     // A role a step includes is not found: the step's rescue routes the host on through a wired
     // fail port (to a rollback), then Ansible gives up on the playbook and ends with 0. No later
@@ -855,8 +957,10 @@ describe('a run', () => {
       ]
         .map((e) => JSON.stringify(e))
         .join('\n');
+    let handled = false;
     const run = async (text: string, rc: number) => {
-      const { ex } = executor(async (request) => {
+      const { ex } = executor(async (request, hooks) => {
+        if (handled) hooks.log?.('fatal: [fw-edge-01]: FAILED! => {"cmd": "mkdir /srv/new"}');
         const dir = join(runsDir(request.storage, request.doc.flow.id), request.id);
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, 'events.jsonl'), text);
@@ -881,6 +985,18 @@ describe('a run', () => {
       );
       expect(killed.view).toMatchObject({ cutOff: true, stoppedAt: facts });
     }
+    // AFS-516: a failure the flow handled earlier is not why Ansible was killed.
+    handled = true;
+    const later = await run(events(), 137);
+    expect(later.run?.error).toBe(
+      'Ansible was killed (Ansible ended with code 137). It ended during Read a few facts, before its last word: devices may be part-way through a step',
+    );
+    handled = false;
+    // AFS-516: the devices of batches that never started are kept; the controller is not one.
+    const batch = { event: 'play_hosts', hosts: ['localhost', 'fw-edge-01', 'fw-edge-02'] };
+    const rolling = await run(events(batch), 137);
+    expect(rolling.view.neverReached).toEqual(['fw-edge-02']);
+    expect((rolling.view.summary as { hosts: string[] }).hosts).toEqual(['fw-edge-01']);
     // Ansible that got to its end is not called cut off, also when it failed.
     const failed = await run(events({ event: 'stats', hosts: {}, ts: 5 }), 1);
     expect(failed.view.cutOff).toBeUndefined();
@@ -1158,7 +1274,7 @@ describe('a run', () => {
         (await queue.queueView()).find((q) => q.run.id === run.id)?.reason ?? '';
       expect(await ex.start()).toBeUndefined();
       expect(await why()).toBe('server waits for its container engine, which does not answer');
-      expect(ex.engineName).toBe('test');
+      expect(ex.engineName).toBeUndefined();
       await new Promise((r) => setTimeout(r, 100));
       expect(seen).toHaveLength(0);
       there = true;
@@ -1290,6 +1406,30 @@ describe('a run', () => {
       expect(await hostsKept()).toEqual(['fw-01', 'fw-02']);
     });
 
+    it('AFS-473: takes no run while its engine does not answer, and takes it when it does', async () => {
+      let up = false;
+      const { ex, seen } = executor(async () => ({ rc: 0 }), {
+        engine: {
+          againMs: 20,
+          ask: async (args) => {
+            if (args[0] === 'version' && !up) throw new Error('Cannot connect');
+            return '';
+          },
+        },
+      });
+      const run = await launch();
+      await ex.start();
+      await until(async () => !!ex.notTaking);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(seen).toHaveLength(0);
+      expect((await queue.get(run.id))?.state).toBe('queued');
+      expect(ex.notTaking).toBe('waits for its container engine, which does not answer');
+      up = true;
+      await ended(run.id);
+      expect(ex.notTaking).toBeUndefined();
+      await ex.stop();
+    });
+
     it('takes no run until the containers a stopped server left are gone', async () => {
       let state = 'away' as 'away' | 'left' | 'gone';
       const { ex, seen } = executor(async () => ({ rc: 0 }), {
@@ -1298,6 +1438,7 @@ describe('a run', () => {
           ask: async (args) => {
             if (state === 'away') throw new Error('Cannot connect to the Docker daemon');
             if (args[0] === 'rm' && state === 'left') state = 'gone';
+            if (args[0] === 'inspect') return '{"id":"c0ffee","labels":{},"mounts":[]}';
             return args[0] === 'ps' && state !== 'gone' ? 'c0ffee' : '';
           },
         },
@@ -1317,6 +1458,187 @@ describe('a run', () => {
       expect(ready).toBe(true);
       await ex.stop();
     });
+  });
+
+  describe('AFS-477: a server beside another one', () => {
+    /** An engine with these containers, which a server's start asks and removes from. */
+    const engineWith = (at: string, containers: { id: string; labels: object; from: string }[]) => {
+      const there = new Map(containers.map((c) => [c.id, c]));
+      return {
+        there: () => [...there.keys()],
+        options: {
+          againMs: 20,
+          containerId: async () => 'c'.repeat(64),
+          ask: async (args: string[]) => {
+            if (args[0] === 'ps') return [...there.keys()].join('\n');
+            if (args[0] === 'rm') for (const id of args.slice(3)) there.delete(id);
+            if (args[0] !== 'inspect') return '';
+            if (args[2] === '{{json .Mounts}}')
+              return JSON.stringify([{ Source: at, Destination: dataDir }]);
+            return args
+              .slice(3)
+              .map((id) => {
+                const c = there.get(id) as (typeof containers)[number];
+                const mounts = [{ Source: c.from }];
+                return JSON.stringify({ id, labels: c.labels, mounts });
+              })
+              .join('\n');
+          },
+        },
+      };
+    };
+
+    it('removes what it left itself, never the containers of a copy with the same id', async () => {
+      const engine = engineWith('/volumes/copy/_data', [
+        // The original's: its data folder said by a label, and by the mounts (an older server).
+        { id: 'a1', labels: { 'afs.data': '/volumes/afs/_data' }, from: '/volumes/afs/_data/x' },
+        { id: 'a2', labels: {}, from: '/volumes/afs/_data/work/p/run-1' },
+        // A folder whose name only begins the same.
+        { id: 'a3', labels: {}, from: '/volumes/copy/_data-old/work' },
+        { id: 'b1', labels: { 'afs.data': '/volumes/copy/_data' }, from: '/elsewhere' },
+        { id: 'b2', labels: {}, from: '/volumes/copy/_data/work/p/run-2' },
+      ]);
+      const { ex, seen } = executor(async () => ({ rc: 0 }), { engine: engine.options });
+      lines.length = 0;
+      const run = await launch();
+      await ex.start();
+      await ended(run.id);
+      expect(engine.there()).toEqual(['a1', 'a2', 'a3']);
+      expect(lines.join('\n')).toContain('work in another data folder');
+      // Its own containers say which folder they work in.
+      const env = seen[0]?.request.env as { options: string[] };
+      expect(env.options).toContain('afs.data=/volumes/copy/_data');
+      await ex.stop();
+    });
+
+    it('on the same data folder takes no run and removes nothing until the other has stopped', async () => {
+      const first = executor(async () => ({ rc: 0 }), { engine: { ask: async () => '' } });
+      await first.ex.start();
+      const engine = engineWith('/volumes/afs/_data', [
+        { id: 'a1', labels: { 'afs.data': '/volumes/afs/_data' }, from: '/volumes/afs/_data/x' },
+      ]);
+      const files = join(dataDir, 'work', project.id, 'run-going');
+      mkdirSync(files, { recursive: true });
+      const second = executor(async () => ({ rc: 0 }), { engine: engine.options });
+      await second.ex.start();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(second.ex.notTaking).toBe('takes no runs: another server runs on its data folder');
+      expect(engine.there()).toEqual(['a1']);
+      expect(existsSync(files)).toBe(true);
+      await first.ex.stop();
+      const run = await launch();
+      await ended(run.id);
+      expect(second.seen).toHaveLength(1);
+      expect(engine.there()).toEqual([]);
+      await second.ex.stop();
+    });
+
+    it('a folder a killed server held is free at once', async () => {
+      mkdirSync(dataDir, { recursive: true });
+      const hold = new FolderHold(dataDir);
+      expect(await hold.take()).toEqual({ state: 'held' });
+      expect(await new FolderHold(dataDir).take()).toEqual({ state: 'taken' });
+      await hold.release();
+      // What a killed process leaves: the socket's file, and nobody behind it.
+      if (process.platform !== 'win32') {
+        const script = `require('node:net').createServer().listen(${JSON.stringify(join(dataDir, 'server.sock'))}, () => process.kill(process.pid, 'SIGKILL'))`;
+        spawnSync(process.execPath, ['-e', script]);
+        expect(existsSync(join(dataDir, 'server.sock'))).toBe(true);
+      }
+      const next = new FolderHold(dataDir);
+      expect(await next.take()).toEqual({ state: 'held' });
+      await next.release();
+    });
+  });
+
+  it('AFS-479: a full disk fails the run that starts, and not the server or the run going', async () => {
+    let release: () => void = () => undefined;
+    const going = new Promise<void>((done) => {
+      release = done;
+    });
+    const { ex, seen } = executor(async () => {
+      await going;
+      return { rc: 0 };
+    });
+    const first = await launch();
+    await ex.start();
+    await until(async () => seen.length === 1);
+    // The next run's output cannot be written: as on a full disk, an error of its stream.
+    const second = await launch();
+    lines.length = 0;
+    mkdirSync(ex.outputFile(second.id), { recursive: true });
+    await ended(second.id);
+    const run = await queue.get(second.id);
+    expect(run?.state).toBe('failed');
+    expect(run?.error).toMatch(/^Not started: .*nothing ran on any device\. Make room/);
+    expect(seen).toHaveLength(1);
+    expect(lines.join('\n')).toContain('output cannot be written');
+    release();
+    await ended(first.id);
+    expect((await queue.get(first.id))?.state).toBe('succeeded');
+    await ex.stop();
+  });
+
+  it('AFS-479: a run going on writes its output again once there is room, and says what is missing', async () => {
+    mkdirSync(dataDir, { recursive: true });
+    const file = join(dataDir, 'run.log');
+    let full = false;
+    const said: string[] = [];
+    const out = new OutputFile(file, {
+      againMs: 0,
+      onFailed: (e) => said.push(e.message),
+      open: ((path: string, o: object) => {
+        const stream = createWriteStream(path, o);
+        const write = stream._write.bind(stream);
+        // One write at a time, so each meets the full disk.
+        stream._writev = undefined;
+        stream._write = (chunk, encoding, done) =>
+          full
+            ? done(Object.assign(new Error('ENOSPC: no space left'), { code: 'ENOSPC' }))
+            : write(chunk, encoding, done);
+        return stream;
+      }) as typeof createWriteStream,
+    });
+    out.write('one\n');
+    expect(await out.problem()).toBeUndefined();
+    full = true;
+    out.write('two\n');
+    expect(await out.problem()).toBe('the disk of the data folder is full');
+    out.write('three\n');
+    await out.problem();
+    full = false;
+    out.write('four\n');
+    expect(await out.problem()).toBeUndefined();
+    await out.end();
+    const kept = readFileSync(file, 'utf8');
+    expect(kept).toMatch(/^one\n\n-- output is missing here: .*is full\) --\nfour\n$/);
+    expect(said).toHaveLength(1);
+  });
+
+  it('AFS-480: an engine that goes is seen, runs wait for it, and go on when it is back', async () => {
+    let there = true;
+    const { ex, seen } = executor(async () => ({ rc: 0 }), {
+      engine: { watchMs: 20, find: async () => (there ? 'docker' : undefined) },
+    });
+    queue.builtInWaits = () => ex.notTaking;
+    await ex.start();
+    expect(ex.engineName).toBe('docker');
+    there = false;
+    // The last answer is taken for a moment: the look at the engine comes after it.
+    await until(async () => ex.engineName === undefined);
+    const run = await launch();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(seen).toHaveLength(0);
+    expect((await queue.queueView()).find((q) => q.run.id === run.id)?.reason).toBe(
+      'server waits for its container engine, which does not answer',
+    );
+    there = true;
+    await ended(run.id);
+    expect((await queue.get(run.id))?.state).toBe('succeeded');
+    expect(ex.engineName).toBe('docker');
+    expect(ex.notTaking).toBeUndefined();
+    await ex.stop();
+    queue.builtInWaits = undefined;
   });
 
   it('takes nothing without a container engine, and clears what a stopped server left', async () => {

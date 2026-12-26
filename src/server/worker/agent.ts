@@ -11,6 +11,7 @@
 // when it does not. The server takes it as a late report when the run was lost meanwhile.
 
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readdir, rm, statfs, utimes, writeFile } from 'node:fs/promises';
 import { platform, release } from 'node:os';
@@ -32,8 +33,9 @@ import { type Reply, ServerClient, Unreachable } from './client';
 import { normalFingerprint, type WorkerConfig } from './config';
 import { Outbox, type Route, type Sent, SpoolBudget } from './outbox';
 import { RemoteLink } from './remoteLink';
+import { Reports } from './reports';
 import { Snapshots } from './snapshots';
-import { readState, type WorkerState, writeState } from './state';
+import { checkSpace, readState, type WorkerState, writeState } from './state';
 
 /** The process ends with this when the server refuses the worker's token for good. */
 export const EXIT_REFUSED = 3;
@@ -76,7 +78,18 @@ export interface AgentOptions {
   heartbeatMs?: number;
   claimWaitSec?: number;
   pauseMs?: number;
+  /** AFS-473, tests: how long an answer of the engine stands. */
+  engineFreshMs?: number;
+  /** AFS-473, tests: the free disk of the data folder, in MB (read from it otherwise). */
+  diskFreeMb?: () => Promise<number | undefined>;
+  /** AFS-472, tests: how long an unanswered start is asked again. */
+  startTryMs?: number;
 }
+
+/** AFS-473: with less free disk than this a run could not even write its files. */
+const LEAST_DISK_MB = 50;
+/** AFS-473: how long the engine's last answer stands before it is asked again. */
+const ENGINE_FRESH_MS = 10_000;
 
 interface Going {
   job: WorkerJob;
@@ -94,6 +107,9 @@ interface Command {
 
 export class WorkerAgent {
   readonly client: ServerClient;
+  private readonly reports: Reports;
+  /** AFS-472: the state (a new token) is not on the disk yet: it is written again. */
+  private unsaved = false;
   private state: WorkerState | undefined;
   private readonly pins = new Set<string>();
   private executor: Executor | undefined;
@@ -111,6 +127,15 @@ export class WorkerAgent {
   private slots = 1;
   private drain = false;
   private updateNeeded = false;
+  /** AFS-473: why it can run nothing now; undefined when it can. */
+  private notReady: string | undefined;
+  private diskFull: string | undefined;
+  /** What the server can take besides the first protocol (`features` of a heartbeat's answer). */
+  private features: string[] = [];
+  private engineOk = true;
+  /** The heartbeat on its way, and whether another is to follow it. */
+  private beating: Promise<void> | undefined;
+  private beatAgain = false;
   private contact = true;
   private stopping = false;
   private refusedWhy: string | undefined;
@@ -137,6 +162,7 @@ export class WorkerAgent {
       pins: () => this.pins,
       token: () => this.state?.token,
     });
+    this.reports = new Reports(this.client, log);
     this.snapshots = new Snapshots(config.dataDir, config.cacheBytes);
     this.budget = new SpoolBudget(config.spoolBytes);
     this.done = new Promise((resolve) => {
@@ -165,13 +191,8 @@ export class WorkerAgent {
       setDefaultCACertificates([...getCACertificates('default'), ...extra]);
       log.info({ authorities: extra.length }, 'Also trusting the authorities of AFS_CA_FILE');
     }
-    // Whatever a stopped worker left: run folders, half-fetched snapshots, secret folders of jobs
-    // it was running. Its spool is sent once the worker is known (resumeSpools).
-    await this.snapshots.sweep();
-    await rm(join(config.dataDir, 'secrets-tmp'), { recursive: true, force: true });
-    await rm(join(config.dataDir, 'runs'), { recursive: true, force: true });
-
     this.state = readState(config.dataDir);
+    const before = this.state;
     if (this.state && this.state.server !== config.serverUrl.origin) {
       // The token is never sent to another server than the one it came from.
       log.warn(
@@ -183,6 +204,7 @@ export class WorkerAgent {
     for (const pin of this.state?.pins ?? []) this.pins.add(pin);
 
     const self = this;
+    const unnamed = `new-${randomUUID()}`;
     const executor = new Executor(
       { log },
       {
@@ -193,9 +215,16 @@ export class WorkerAgent {
         // AFS-335: read when used, not here: at the first start the worker has no name yet, and
         // its run containers were labelled `worker:new`, so a restarted worker (and every other
         // new worker on the engine) swept by another label than the one they carried.
+        // AFS-473: by its id. A name is one server's: another server's worker on this machine
+        // may have the same one, and each would remove the other's running containers.
         get worker() {
-          return `worker:${self.state?.name ?? 'new'}`;
+          return `worker:${self.state?.id ?? unnamed}`;
         },
+        // In older versions every worker's reads of images and inventories were labelled `worker:new`.
+        formerWorkers: () => [
+          'worker:new',
+          ...(before ? [`worker:${before.name}`, `worker:${before.id}`] : []),
+        ],
         get slots() {
           return 1;
         },
@@ -215,6 +244,12 @@ export class WorkerAgent {
     // run and no job is taken until it is gone; until then the server has the worker as silent.
     await executor.ready;
     if (this.stopping) return;
+    // Whatever a stopped worker left: run folders, half-fetched snapshots, secret folders of jobs
+    // it was running. Its spool is sent once the worker is known (resumeSpools). AFS-477: only
+    // now, when the data folder is this worker's: another one on it may have a run going there.
+    await this.snapshots.sweep();
+    await rm(join(config.dataDir, 'secrets-tmp'), { recursive: true, force: true });
+    await rm(join(config.dataDir, 'runs'), { recursive: true, force: true });
 
     if (!this.state) await this.register();
     log.info(
@@ -227,7 +262,8 @@ export class WorkerAgent {
     if (this.refusedWhy) return;
     await this.resumeSpools();
     const tick = setInterval(
-      () => void this.heartbeat(),
+      () =>
+        void this.heartbeat().catch((e) => this.log.error({ err: e }, 'A heartbeat went wrong')),
       this.options.heartbeatMs ?? this.heartbeatMs,
     );
     // AFS-335: not unref'd: out of contact with no job going, the loops only pause on unref'd
@@ -243,6 +279,8 @@ export class WorkerAgent {
       throw new Error(
         'This worker has no token yet: give it its registration token (AFS_REGISTRATION_TOKEN) from the Workers page',
       );
+    // AFS-472: the token can be spent once: not before what it gives can be kept.
+    checkSpace(this.config.dataDir);
     const reply = await this.client.call<{
       id: string;
       name: string;
@@ -306,6 +344,31 @@ export class WorkerAgent {
     void this.stop().then(() => this.ended(EXIT_REFUSED));
   }
 
+  /**
+   * AFS-473: whether a job could run here now: its container engine answers and its disk is not
+   * full. The server is told at once when that changes: its runs wait, or go to another worker.
+   */
+  private async checkReady(
+    freshMs = this.options.engineFreshMs ?? ENGINE_FRESH_MS,
+  ): Promise<boolean> {
+    this.engineOk = (await this.executor?.engineAnswers(freshMs)) ?? true;
+    if (this.settle())
+      void this.heartbeat(true).catch((e) => this.log.error({ err: e }, 'A heartbeat went wrong'));
+    return !this.notReady;
+  }
+
+  /** Whether that changed what the server is to be told. */
+  private settle(): boolean {
+    const why = this.engineOk ? this.diskFull : 'its container engine does not answer';
+    if (why === this.notReady) return false;
+    // The free megabytes change all the time: that is not news.
+    const news = !why !== !this.notReady;
+    this.notReady = why;
+    if (news && why) this.log.warn({ why }, 'This worker takes no job now');
+    else if (news) this.log.info('This worker takes jobs again');
+    return news;
+  }
+
   private free(): number {
     return Math.max(0, this.slots - this.going.size);
   }
@@ -349,13 +412,46 @@ export class WorkerAgent {
     };
   }
 
-  async heartbeat(): Promise<void> {
+  /**
+   * One at a time: the server keeps what the last one said. `news`: one more after the one on
+   * its way, which left without it.
+   */
+  heartbeat(news = false): Promise<void> {
+    if (this.beating) {
+      this.beatAgain ||= news;
+      return this.beating;
+    }
+    const beat = (async () => {
+      do {
+        this.beatAgain = false;
+        await this.beatOnce();
+      } while (this.beatAgain && !this.stopping);
+    })().finally(() => {
+      this.beating = undefined;
+    });
+    this.beating = beat;
+    return beat;
+  }
+
+  private async beatOnce(): Promise<void> {
     if (this.stopping || !this.state) return;
     // The container's health check reads when the worker last went round (it is alive).
     await this.touchHealth();
-    const disk = await statfs(this.config.dataDir).catch(() => undefined);
+    // Not waited for (an engine that hangs takes 15 s to say nothing): what changed is told in a
+    // heartbeat of its own. Asked here too: with every slot taken no claim asks it.
+    void this.checkReady().catch((e) => this.log.error({ err: e }, 'The engine check went wrong'));
+    const free = this.options.diskFreeMb
+      ? await this.options.diskFreeMb()
+      : await statfs(this.config.dataDir).then(
+          (d) => Math.floor((d.bavail * d.bsize) / 1048576),
+          () => undefined,
+        );
+    this.diskFull =
+      free !== undefined && free < LEAST_DISK_MB ? `its disk is full (${free} MB free)` : undefined;
+    this.settle();
     const images = await this.imagesNow();
     const health = await this.healthNow();
+    const { notReady } = this;
     let reply: Reply<HeartbeatAnswer & { message?: string }>;
     try {
       reply = await this.client.call('POST', '/api/v1/worker/heartbeat', {
@@ -365,9 +461,13 @@ export class WorkerAgent {
           version: this.version,
           ...(this.engine ? { engine: this.engine } : {}),
           os: `${platform()} ${release()}`.slice(0, 100),
-          ...(disk ? { diskFreeMb: Math.floor((disk.bavail * disk.bsize) / 1048576) } : {}),
+          ...(free !== undefined ? { diskFreeMb: free } : {}),
           ...(images ? { images } : {}),
-          health,
+          // AFS-473: an older server refuses a heartbeat with a field it does not know.
+          health: {
+            ...health,
+            ...(notReady && this.features.includes('not-ready') ? { notReady } : {}),
+          },
           ...(this.restarted ? { restarted: true } : {}),
         },
         timeoutMs: 20_000,
@@ -383,6 +483,8 @@ export class WorkerAgent {
     if (reply.status === 401) return this.refused('The server refused the worker token');
     const answer = reply.body;
     if (reply.status !== 200 || !answer) {
+      // A server put back to an older version may not know what the last one took.
+      this.features = [];
       this.log.warn({ status: reply.status }, 'The server did not take the heartbeat');
       return;
     }
@@ -412,7 +514,14 @@ export class WorkerAgent {
         changed = true;
       }
     }
-    if (changed) writeState(this.config.dataDir, this.state);
+    // AFS-473: renamed on its page: its logs and its runs' words say the name of now.
+    if (answer.name && answer.name !== this.state.name) {
+      this.state = { ...this.state, name: answer.name };
+      changed = true;
+    }
+    if (changed || this.unsaved) this.keepState(this.state);
+    const told = this.features.includes('not-ready');
+    this.features = answer.features ?? [];
     if (answer.settings?.heartbeatSec) this.heartbeatMs = answer.settings.heartbeatSec * 1000;
     this.slots = Math.max(1, Math.min(32, answer.slots ?? this.slots));
     if (answer.drain !== this.drain)
@@ -428,6 +537,24 @@ export class WorkerAgent {
     for (const j of answer.jobs ?? []) {
       if (!j.ok) this.executor?.abort(j.id, 'lost');
       else if (j.cancel) this.executor?.abort(j.id, 'cancel');
+    }
+    // The first answer says that it can be told: told now, not at the next heartbeat.
+    if (notReady && !told && this.features.includes('not-ready')) await this.beatOnce();
+  }
+
+  /** AFS-472: a full disk must not end the worker: it goes on with what it has in memory. */
+  private keepState(state: WorkerState): void {
+    try {
+      writeState(this.config.dataDir, state);
+      if (this.unsaved) this.log.info("The worker's token is on its disk now");
+      this.unsaved = false;
+    } catch (e) {
+      if (!this.unsaved)
+        this.log.error(
+          { why: (e as NodeJS.ErrnoException).code ?? (e as Error).message },
+          "The worker's token could not be written to its disk: it is tried again. If the worker stops before there is space, it must be registered again",
+        );
+      this.unsaved = true;
     }
   }
 
@@ -451,6 +578,10 @@ export class WorkerAgent {
         await this.pause(pauseMs);
         continue;
       }
+      if (!(await this.checkReady())) {
+        await this.pause(pauseMs);
+        continue;
+      }
       const wait = this.options.claimWaitSec ?? 25;
       let reply: Reply<WorkerJob & { message?: string }>;
       try {
@@ -466,8 +597,16 @@ export class WorkerAgent {
       }
       if (this.stopping) return;
       if (reply.status === 401) return this.refused('The server refused the worker token');
-      if (reply.status === 200 && reply.body?.run) this.launch(reply.body);
-      else if (reply.status !== 204) {
+      if (reply.status === 200 && reply.body?.run) {
+        // AFS-473: the engine may have gone during the long poll. The job is not begun: its lease
+        // ends within a minute, and it goes back to the queue.
+        if (await this.checkReady(0)) this.launch(reply.body);
+        else
+          this.log.warn(
+            { run: reply.body.run.id },
+            'A job was given back: this worker cannot run it now',
+          );
+      } else if (reply.status !== 204) {
         this.log.warn({ status: reply.status, why: reply.body?.message }, 'A claim was refused');
         await this.pause(pauseMs);
       }
@@ -583,16 +722,27 @@ export class WorkerAgent {
     const answer = hidden.length
       ? (JSON.parse(hide(JSON.stringify(read), hidden)) as InventoryAnswer)
       : read;
-    const reply = await this.client
-      .call<{ message?: string }>(
-        'POST',
-        `/api/v1/worker/probes/${encodeURIComponent(c.id)}/answer`,
-        { body: { answer } },
-      )
-      .catch((e) => {
-        if (e instanceof Unreachable) return undefined;
-        throw e;
+    const tell = (said: InventoryAnswer) =>
+      this.client
+        .call<{ message?: string }>(
+          'POST',
+          `/api/v1/worker/probes/${encodeURIComponent(c.id)}/answer`,
+          { body: { answer: said } },
+        )
+        .catch((e) => {
+          if (e instanceof Unreachable) return undefined;
+          throw e;
+        });
+    let reply = await tell(answer);
+    if (reply?.status === 413) {
+      // AFS-472: said, not left to time out: the launch dialog names what is in the way.
+      const why = `The inventory was read on ${this.name ?? 'the worker'}, but its answer is too large for the server or a proxy before it: ask for a higher limit on the size of a request in the proxy`;
+      reply = await tell({
+        factsError: why,
+        ...(q.groups ? { groups: [], groupHosts: {}, groupsError: why } : {}),
+        environment: answer.environment,
       });
+    }
     if (reply && reply.status !== 200)
       this.log.warn(
         { status: reply.status, why: reply.body?.message },
@@ -645,40 +795,18 @@ export class WorkerAgent {
       );
       const { outbox } = resumed;
       this.sending.add(outbox);
-      void outbox.close().finally(() => this.sending.delete(outbox));
+      void outbox
+        .close()
+        .catch((e) => say.error({ err: e }, 'Sending a run report ended badly'))
+        .finally(() => this.sending.delete(outbox));
     }
   }
 
   /** Sends one entry of a job's outbox: how the server took it. */
-  private async send(job: WorkerJob, route: Route, body: unknown): Promise<Sent> {
-    const reply = await this.client
-      .call<{ message?: string }>(
-        'POST',
-        `/api/v1/worker/jobs/${encodeURIComponent(job.run.id)}/${route}`,
-        {
-          body,
-          lease: job.token,
-        },
-      )
-      .catch((e) => {
-        if (e instanceof Unreachable) return undefined;
-        throw e;
-      });
-    if (!reply) return 'unreachable';
-    if (reply.status === 200) return 'ok';
-    if (reply.status === 401) {
-      this.refused('The server refused the worker token');
-      return 'gone';
-    }
-    if (reply.status === 409) {
-      this.log.warn(
-        { run: job.run.id, why: reply.body?.message },
-        "The server says the job is not this worker's any more",
-      );
-      return 'gone';
-    }
-    if (reply.status === 429 || reply.status >= 500) return 'unreachable';
-    return 'refused';
+  private send(job: WorkerJob, route: Route, body: unknown): Promise<Sent> {
+    return this.reports.send(job.run.id, job.token, route, body, () =>
+      this.refused('The server refused the worker token'),
+    );
   }
 
   private launch(job: WorkerJob): void {
@@ -703,6 +831,7 @@ export class WorkerAgent {
       log: say,
       hidden,
       outOfContact: () => !this.contact,
+      ...(this.options.startTryMs ? { startTryMs: this.options.startTryMs } : {}),
       ...(this.name ? { workerName: this.name } : {}),
     });
     this.going.set(job.run.id, { job, link, outbox });
@@ -723,10 +852,13 @@ export class WorkerAgent {
       .finally(() => {
         // The slot is free; what the job said is still being sent, also out of contact.
         this.going.delete(job.run.id);
-        void outbox.close().finally(() => {
-          this.sending.delete(outbox);
-          hidden.length = 0;
-        });
+        void outbox
+          .close()
+          .catch((e) => say.error({ err: e }, 'Sending a run report ended badly'))
+          .finally(() => {
+            this.sending.delete(outbox);
+            hidden.length = 0;
+          });
       });
   }
 

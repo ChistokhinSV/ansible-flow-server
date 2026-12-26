@@ -127,7 +127,11 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   `engineering`. `runOnOpen` is retired: it reads `false`, and a value sent is ignored.
 - **Errors**: JSON `{"error": "<code>", "message": "<plain text>", "field"?: "<name>"}`.
 - **Live streams**: follow runs (`GET /api/v2/runs/<id>/events`), the progress of a published operation and collaborative
-  drafts over Server-Sent Events (`text/event-stream`).
+  drafts over Server-Sent Events (`text/event-stream`). Each `output` event of a run has the text and
+  `next`; after a dropped connection, ask again with `?from=<next>` to go on where you were, so no
+  output is missed or sent twice.
+  A stream whose reader lost access or is signed out ends with a `refused` event
+  (`{"error": "forbidden" | "unauthorized", "message": "<plain text>"}`): do not connect again.
 - **Inbox**: `GET /api/v2/inbox` returns everything needing attention across visible workspaces,
   without the items you marked read (`?read=1` lists them too, marked `read`). Each item has a
   `kind` and an `id`; `POST /api/v2/inbox/read` with `{"items": [{"kind": "failed", "id": "<run>"}]}`

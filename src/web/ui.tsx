@@ -18,6 +18,7 @@ import {
 import { createPortal } from 'react-dom';
 import { ApiError, api } from './api';
 import { guide } from './guide';
+import { isRefusal, refusedNow, sayRefused } from './refused';
 import { holdUnsaved, Link, navigate } from './router';
 
 /** AFS-140: a commit as the pages show it (12 digits), or more, or all 40. */
@@ -31,6 +32,9 @@ export const messageOf = (error: unknown): string =>
 /**
  * Loads something when the page opens and when `reload` is called. `data` stays while a
  * reload is going, so a page does not flash empty.
+ *
+ * AFS-461: `poll` is the reload of a timer: it asks no more once the answer was a refusal (401,
+ * 403, 404), and the page then says that it is no longer kept up to date.
  */
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   // `failure`: what the error was, for a page that shows more of it than its words (AFS-164).
@@ -43,21 +47,41 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     loading: true,
   });
   const [turn, setTurn] = useState(0);
+  const over = useRef(false);
+  const polled = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the caller names what a load depends on
   useEffect(() => {
     let current = true;
+    const byTimer = polled.current;
+    polled.current = false;
+    over.current = false;
     setState((before) => ({ ...before, loading: true, error: undefined, failure: undefined }));
     load().then(
       (data) => current && setState({ data, loading: false }),
-      (error) => current && setState({ error: messageOf(error), failure: error, loading: false }),
+      (error) => {
+        if (!current) return;
+        over.current = error instanceof ApiError && isRefusal(error.status);
+        if (over.current && byTimer)
+          sayRefused({
+            error: error.status === 401 ? 'unauthorized' : error.code,
+            message: `This page is no longer kept up to date: ${sentenceOf(error.message)} Reload it to see what is there now.`,
+          });
+        setState({ error: messageOf(error), failure: error, loading: false });
+      },
     );
     return () => {
       current = false;
     };
   }, [...deps, turn]);
   const reload = useCallback(() => setTurn((n) => n + 1), []);
-  return { ...state, reload };
+  const poll = useCallback(() => {
+    if (over.current || refusedNow()?.error === 'unauthorized') return;
+    polled.current = true;
+    setTurn((n) => n + 1);
+  }, []);
+  return { ...state, reload, poll };
 }
+const sentenceOf = (words: string) => (/[.!?]$/.test(words) ? words : `${words}.`);
 
 /** What a page shows while it has nothing yet, or instead of it when loading failed. */
 /**

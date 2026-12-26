@@ -444,5 +444,21 @@ for (const [name, config] of databases) {
       const rows = JSON.stringify(await db().selectFrom('worker').selectAll().execute());
       expect(rows).not.toMatch(/afs[rw]_/);
     });
+
+    it('AFS-473: a revoked worker started again and again locks nobody out behind its address', async () => {
+      const good = await started('dc-shared-1');
+      const revoked = await started('dc-shared-2');
+      await registry.revoke(revoked.id);
+      // It always hears that its token is not valid: that is what stops it.
+      for (let i = 0; i < 35; i++)
+        expect((await heartbeat(revoked.token)).statusCode, `call ${i}`).toBe(401);
+      expect((await heartbeat(good.token)).statusCode).toBe(200);
+      // Nor is a new worker kept from registering.
+      await started('dc-shared-3');
+      // Guessing is still slowed: no token at all, and a wrong registration.
+      expect((await heartbeat('guess')).statusCode).toBe(429);
+      expect((await registerAs(`afsr_${'x'.repeat(43)}`)).statusCode).toBe(429);
+      expect((await heartbeat(good.token)).statusCode).toBe(200);
+    });
   });
 }

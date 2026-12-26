@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { launchFields, parseInput } from '@ansible-flow/core/run/launch';
 import type { Kysely, Selectable } from 'kysely';
+import { changedSettings, forgetChanges, inputSettings, noteChanges } from '../approvals/shapers';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import { errorsSentence, type FlowError } from '../flowErrors';
@@ -649,7 +650,12 @@ export class LaunchConfigs {
   }
 
   /** Changes a configuration: what is given replaces what was; the whole is checked again. */
-  async update(id: string, change: Partial<LaunchConfigInput>): Promise<LaunchConfig> {
+  async update(
+    id: string,
+    change: Partial<LaunchConfigInput>,
+    /** AFS-493: who changes it: they do not approve what it then runs unattended. */
+    by?: { id: string; login: string },
+  ): Promise<LaunchConfig> {
     const current = await this.get(id);
     if (!current) throw new LaunchError('not_found', 'No such operation');
     const project = await getProject(this.db, current.project);
@@ -696,12 +702,33 @@ export class LaunchConfigs {
     );
     try {
       await this.db.transaction().execute(async (trx) => {
+        const was = await trx
+          .selectFrom('launch_config')
+          .selectAll()
+          .where('id', '=', id)
+          .executeTakeFirst();
         await trx
           .updateTable('launch_config')
           .set({ ...columns, updated_at: now() })
           .where('id', '=', id)
           .execute();
         await this.write(id, credentials, trx);
+        const { name: _name, description: _said, notify_json: _told, ...runs } = columns;
+        const { inputs_json, ...rest } = runs;
+        if (was && by)
+          await noteChanges(
+            trx,
+            { kind: 'operation', id },
+            changedSettings(
+              {
+                ...Object.fromEntries(Object.keys(rest).map((k) => [k, was[k as keyof Row]])),
+                ...inputSettings(was.inputs_json),
+                credentials: current.credentials,
+              },
+              { ...rest, ...inputSettings(inputs_json), credentials },
+            ),
+            by,
+          );
       });
     } catch (e) {
       if (/unique|duplicate/i.test(String((e as Error).message)))
@@ -718,6 +745,17 @@ export class LaunchConfigs {
   async delete(id: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       await trx.deleteFrom('launch_config_credential').where('config_id', '=', id).execute();
+      const schedules = await trx
+        .selectFrom('schedule')
+        .select('id')
+        .where('config_id', '=', id)
+        .execute();
+      await forgetChanges(
+        trx,
+        'schedule',
+        schedules.map((s) => s.id),
+      );
+      await forgetChanges(trx, 'operation', [id]);
       // AFS-34: its schedules go with it.
       await trx.deleteFrom('schedule').where('config_id', '=', id).execute();
       // AFS-175: its action and who may run it go with it.

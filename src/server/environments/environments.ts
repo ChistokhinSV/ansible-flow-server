@@ -11,14 +11,7 @@
 // log file; a server that stops during a build marks it failed when it starts again.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import {
-  createWriteStream,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { satisfies } from '@ansible-flow/core/lens/requirements';
 import type { Kysely } from 'kysely';
@@ -27,6 +20,7 @@ import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import { getWorkspace } from '../projects/store';
 import { type Engine, findEngine } from '../runs/executor';
+import { OutputFile } from '../runs/outputFile';
 import { getCredential, reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import {
@@ -641,6 +635,7 @@ export class Environments {
 
   /** AFS-464: an engine that was away as the server started is found once it is back. */
   private askAgain(): void {
+    clearTimeout(this.again);
     this.again = setTimeout(async () => {
       const found = await findEngine(this.deps.engine);
       if (this.stopped) return;
@@ -671,13 +666,36 @@ export class Environments {
           .orderBy('created_at')
           .executeTakeFirst();
         if (!next) return;
-        await this.go(next).catch((e) =>
-          this.deps.log.error({ err: e }, 'An environment build failed to end'),
-        );
+        // AFS-480: the engine may have gone since the start: the build waits for it, as runs do.
+        if (!this.deps.runner && !(await findEngine(this.engine as Engine))) {
+          this.deps.log.warn(
+            { engine: this.engine },
+            'The container engine does not answer: environments wait to be built until it does',
+          );
+          this.engine = undefined;
+          return this.askAgain();
+        }
+        await this.go(next).catch(async (e) => {
+          this.deps.log.error({ err: e }, 'An environment build failed to end');
+          // Left queued it would be taken again at once, and fail again, without end.
+          await this.db
+            .updateTable('environment_build')
+            .set({ state: 'failed', error: (e as Error).message, ended_at: now() })
+            .where('id', '=', next.id)
+            .where('state', 'in', ['queued', 'building'])
+            .execute();
+        });
       }
-    })().finally(() => {
-      this.building = undefined;
-    });
+    })()
+      .catch((e) => {
+        // AFS-479: the database does not take it either (a full disk): later, not never.
+        this.deps.log.error({ err: e }, 'Building environments failed: trying again later');
+        this.engine = undefined;
+        if (!this.stopped && this.deps.engine !== 'off') this.askAgain();
+      })
+      .finally(() => {
+        this.building = undefined;
+      });
   }
 
   /** Waits for the queue to empty (for tests and a stopping server). */
@@ -690,7 +708,16 @@ export class Environments {
     const [env] = await this.rows({ id: b.environment_id });
     const dir = this.buildDir(b.id);
     mkdirSync(dir, { recursive: true });
-    const out = createWriteStream(join(dir, 'build.log'));
+    // AFS-479: a full disk is no reason for the server to end: the build goes on, or fails by itself.
+    const out = new OutputFile(join(dir, 'build.log'), {
+      flags: 'w',
+      mode: 0o666,
+      onFailed: (e) =>
+        this.deps.log.error(
+          { err: e, build: b.number },
+          "An environment build's log cannot be written: a part of it is lost",
+        ),
+    });
     const log = (text: string) => out.write(text);
     const began = Date.now();
     const end = async (state: 'done' | 'failed', set: Partial<BuildRow>) => {
@@ -701,7 +728,7 @@ export class Environments {
         .set({ state, ended_at: now(), ...set })
         .where('id', '=', b.id)
         .execute();
-      await new Promise((r) => out.end(r));
+      await out.end();
       this.deps.log.info(
         { environment: env?.name, build: b.number, state },
         'Environment build ended',

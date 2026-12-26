@@ -583,6 +583,42 @@ describe('links to actions on SQLite', () => {
     });
   });
 
+  it('AFS-468: a signed link starts a real run as the guide shows, held to a plan it sends', async () => {
+    const auth = { authorization: `Bearer ${signed}` };
+    const run = (body: Record<string, unknown>, key: string) =>
+      call('none', 'POST', `/api/v2/operations/published/${lb}/run`, body, {
+        ...auth,
+        'idempotency-key': key,
+      });
+    const body = { inputs: { device: 'bigip-edge-01', devices: 'sw-edge-01' } };
+    const put = (mode: string) =>
+      call('wanda', 'PUT', `/api/v2/operations/${lb}/publication`, { ...SETTINGS, mode });
+    expect((await put('real')).status).toBe(200);
+    try {
+      const ran = await run(body, 'zabbix-2050');
+      expect(ran.status, JSON.stringify(ran.body)).toBe(201);
+      const kept = await db()
+        .selectFrom('run')
+        .select(['mode', 'plan_json'])
+        .where('id', '=', ran.body.id as string)
+        .executeTakeFirstOrThrow();
+      expect(kept.mode).toBe('real');
+      // What started is kept with the run, as for everyone.
+      expect(kept.plan_json).toContain('sw-edge-01');
+      // Sent again (the answer was lost), it starts no second run.
+      expect((await run(body, 'zabbix-2050')).body.id).toBe(ran.body.id);
+      // A system that did look first is held to what it saw.
+      const stale = await run({ ...body, expect: `sha256:${'0'.repeat(64)}` }, 'zabbix-2051');
+      expect(stale.status).toBe(409);
+      expect(stale.body.error).toBe('plan_changed');
+      // A person's own token still says what it expects.
+      const token = await call('wanda', 'POST', `/api/v2/operations/published/${lb}/run`, body);
+      expect(token.status).toBe(428);
+    } finally {
+      await put('check');
+    }
+  });
+
   it('a revoked signed link stops at once; making and revoking are audited', async () => {
     expect(
       (await call('wanda', 'DELETE', `/api/v2/operations/${lb}/publication/tokens/${signedId}`))
@@ -612,6 +648,25 @@ describe('links to actions on SQLite', () => {
         .map((r) => r.action)
         .sort(),
     ).toEqual(['published-operation.link-create', 'published-operation.link-revoke']);
+  });
+
+  it('AFS-473: a system with an old token does not stop a good link behind the same address', async () => {
+    const run = (token: string) =>
+      call(
+        'none',
+        'POST',
+        `/api/v2/operations/published/${lb}/run`,
+        { inputs: { device: 'bigip-edge-01', devices: 'sw-edge-01' } },
+        { authorization: `Bearer ${token}` },
+      );
+    const good = await withCookie('POST', `/api/v2/operations/${lb}/publication/tokens`, {
+      name: 'Event manager',
+    });
+    const old = signed;
+    let last = await run(old);
+    for (let i = 0; i < 20; i++) last = await run(old);
+    expect(last.status).toBe(429);
+    expect((await run(good.body.token)).status).toBe(201);
   });
 
   it('AFS-437: a link never runs on opening, whatever an older page set', async () => {

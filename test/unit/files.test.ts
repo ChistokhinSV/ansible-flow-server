@@ -582,4 +582,43 @@ describe('the files of a project', () => {
     expect(notFlow.json().repointed).toBeUndefined();
     expect((await state()).flow).toBe('flows/motd-x/b.flow.yaml');
   });
+
+  it('holds a change against the commit it says it was made on, not the change set’s (AFS-506)', async () => {
+    const base = project.commit;
+    const path = 'roles/web/defaults/main.yml';
+    const first = await save(omar, { base, changes: [{ op: 'write', path, text: 'one\n' }] });
+    expect(first.statusCode).toBe(201);
+    const own = first.json().commit as string;
+    // Typed on while that save was under way: made on its commit, in a set that began before it.
+    const second = await save(omar, {
+      base,
+      changes: [{ op: 'write', path, text: 'two\n', base: own }],
+    });
+    expect(second.statusCode).toBe(201);
+    // Another file of the set is still held against the set's own base.
+    const template = 'roles/web/templates/web.conf.j2';
+    const head = second.json().commit as string;
+    const third = (
+      await save(omar, { base: head, changes: [{ op: 'write', path: template, text: 'x\n' }] })
+    ).json().commit as string;
+    const clash = await save(omar, {
+      base: head,
+      changes: [
+        { op: 'write', path: template, text: 'y\n' },
+        { op: 'write', path, text: 'three\n', base: third },
+      ],
+    });
+    expect(clash.statusCode).toBe(409);
+    expect(clash.json().files).toEqual([template]);
+    // And a file changed after the commit the change names clashes too.
+    const late = await save(omar, {
+      base: third,
+      changes: [{ op: 'write', path, text: 'four\n', base }],
+    });
+    expect(late.statusCode).toBe(409);
+    expect((await save(omar, { changes: [{ op: 'delete', path, base: 'x' }] })).statusCode).toBe(
+      422,
+    );
+    project.commit = third;
+  });
 });

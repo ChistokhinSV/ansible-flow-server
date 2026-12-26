@@ -9,6 +9,7 @@ import type { WorkerInfo } from '../server/workers/types';
 import { atLeast, flowLevel, launchesAny, useMyAccess, useProjectAccess } from './access';
 import { AnsiText } from './ansi';
 import {
+  ApiError,
   api,
   apiCall,
   type HostAt,
@@ -30,6 +31,7 @@ import { Missing } from './help';
 import { AfterCheck, countsText, errorLineOf, HostOutcomes, useRunHosts } from './hostOutcomes';
 import { decidedOutcomes, hostOutputOnly, quietEndOrigins } from './outputText';
 import { usePageWorkspace } from './pageWorkspace';
+import { useRefused } from './refusedNotice';
 import { Link, navigate, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
@@ -106,6 +108,14 @@ const AGAINST: Record<string, string> = {
 };
 
 export function StateBadge({ state, against }: { state: string; against?: string | undefined }) {
+  // AFS-461: no longer followed: how it goes now is not known here.
+  const refused = useRefused();
+  if (refused && ACTIVE.includes(state))
+    return (
+      <span className="badge" title="As this page saw it last: it is no longer followed here">
+        was {LABEL[state] ?? state}
+      </span>
+    );
   if (state === 'failed' && against && AGAINST[against])
     return (
       <span className="badge bad">
@@ -505,9 +515,9 @@ export function useRunPages(filter: RunsFilter) {
   // While runs go, the list keeps up with them.
   useEffect(() => {
     if (!going) return;
-    const timer = setInterval(list.reload, 5000);
+    const timer = setInterval(list.poll, 5000);
     return () => clearInterval(timer);
-  }, [going, list.reload]);
+  }, [going, list.poll]);
 
   const last = rows?.at(-1);
   const more = fresh && !!last && !older?.end && (newest?.runs.length ?? 0) >= PAGE;
@@ -932,6 +942,9 @@ export function RunStatusWords({
   pause?: { kind?: string } | undefined;
 }) {
   const how = standing(run, pause);
+  const refused = useRefused();
+  if (refused && ACTIVE.includes(run.state))
+    return <strong>was {LABEL[shownState(run)] ?? run.state} when last seen here</strong>;
   return (
     <>
       <strong>
@@ -1101,6 +1114,7 @@ export function hostLines(
   // running (it was stopped while it waited, or before its last view was written).
   const going = state === 'running' || state === 'queued' || state === 'waiting';
   const stopped = new Map((sets?.stopped ?? []).map((h) => [h.host, h]));
+  const never = new Set((sets?.notReached ?? []).map((h) => h.host));
   const all = [
     ...new Set([
       ...(summary?.hosts ?? []),
@@ -1112,26 +1126,28 @@ export function hostLines(
     .filter((h) => !problem.has(h))
     .map(
       (host): HostLine =>
-        state === 'cancelled'
-          ? {
-              host,
-              words: stopped.get(host)?.title
-                ? `stopped ${stoppedWord(stopped.get(host) as HostAt)} ${stopped.get(host)?.title}`
-                : 'stopped',
-              tone: 'muted',
-            }
-          : // AFS-146: a run held at an approval: its hosts wait for the decision, they are
-            // not in progress.
-            state === 'waiting'
-            ? { host, words: 'waiting for a decision', tone: 'muted' }
-            : // AFS-205: a host waiting at a step-by-step run's pause waits for Step or Continue.
-              going && view.step?.paused?.hosts.includes(host)
-              ? { host, words: 'waiting for Step or Continue', tone: 'muted' }
-              : going && view.state === 'running'
-                ? { host, words: 'in progress', tone: 'muted' }
-                : going
-                  ? { host, words: 'waiting', tone: 'muted' }
-                  : { host, words: 'went well', tone: 'ok-text' },
+        never.has(host)
+          ? { host, words: 'not reached', tone: 'muted' }
+          : state === 'cancelled'
+            ? {
+                host,
+                words: stopped.get(host)?.title
+                  ? `stopped ${stoppedWord(stopped.get(host) as HostAt)} ${stopped.get(host)?.title}`
+                  : 'stopped',
+                tone: 'muted',
+              }
+            : // AFS-146: a run held at an approval: its hosts wait for the decision, they are
+              // not in progress.
+              state === 'waiting'
+              ? { host, words: 'waiting for a decision', tone: 'muted' }
+              : // AFS-205: a host waiting at a step-by-step run's pause waits for Step or Continue.
+                going && view.step?.paused?.hosts.includes(host)
+                ? { host, words: 'waiting for Step or Continue', tone: 'muted' }
+                : going && view.state === 'running'
+                  ? { host, words: 'in progress', tone: 'muted' }
+                  : going
+                    ? { host, words: 'waiting', tone: 'muted' }
+                    : { host, words: 'went well', tone: 'ok-text' },
     );
   return [...problem.values(), ...rest];
 }
@@ -1716,20 +1732,21 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const viewless = !going && !!run?.error && !run?.hosts && run?.state !== 'cancelled';
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again when the run's state changes
   useEffect(() => {
-    if (!started || viewless) return;
+    if (!started || viewless || fed.refused) return;
     let current = true;
     const read = () =>
       api.runView(id).then(
         (v) => current && setView(v),
-        () => undefined,
+        // AFS-461: 404 is also a run that has no view yet; the run's own events say it is gone.
+        (e) => e instanceof ApiError && [401, 403].includes(e.status) && clearInterval(timer),
       );
-    void read();
     const timer = going ? setInterval(read, 5000) : undefined;
+    void read();
     return () => {
       current = false;
       if (timer) clearInterval(timer);
     };
-  }, [id, started, going, run?.state]);
+  }, [id, started, going, run?.state, fed.refused]);
 
   // The output follows its end unless the reader scrolled up (AFS-284: the output is the box
   // that scrolls, and it lands on its end when the Terminal comes into sight).
@@ -1881,7 +1898,8 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       </div>
     );
   // operator on the run's flow stops it and runs it again.
-  const mayAct = me.admin || atLeast(flowLevel(access, run.flow.file), 'operator');
+  const mayAct =
+    !fed.refused && (me.admin || atLeast(flowLevel(access, run.flow.file), 'operator'));
   const rwFlow = me.admin || atLeast(flowLevel(access, run.flow.file), 'rw');
   const rwWorkspace = me.admin || access?.workspace === 'rw';
   // AFS-398: a debug run is driven on the workbench. Any other run opens as the person left the
@@ -1944,7 +1962,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   // AFS-179: a debug run going has the debug toolbar and views; its launcher and administrators
   // drive it and see variables, others the reason line.
   const debugging = stepBar && debugRun;
-  const debugDriver = me.admin || run.requestedBy.login === me.login;
+  const debugDriver = !fed.refused && (me.admin || run.requestedBy.login === me.login);
   // AFS-288: an ended debug run is run again from Run again ▾ in the head, not from a Restart
   // floating over the canvas beside it.
 
@@ -1958,6 +1976,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       {/* AFS-213: after a check run that went well, what it did not test and what comes next. */}
       {run.mode === 'check' && run.state === 'succeeded' && (
         <AfterCheck
+          notChecked={outcomes?.counts?.find((c) => c.key === 'not checked')?.count ?? 0}
           {...(offer?.may?.again
             ? {
                 onReal: async () => {
@@ -2058,7 +2077,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
             {!run.startedAt && run.state === 'queued' ? 'not yet' : <Time at={run.startedAt} />}
           </dd>
           <dt>Ended</dt>
-          <dd>{going ? 'not yet' : <Time at={run.endedAt} />}</dd>
+          <dd>{going ? fed.refused ? 'not known here' : 'not yet' : <Time at={run.endedAt} />}</dd>
           <dt>Number</dt>
           <dd>{run.number}</dd>
           <dt>Mode</dt>
