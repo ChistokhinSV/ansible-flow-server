@@ -38,7 +38,13 @@ import { eventsOf, lostReportOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
 import { endedShort, type ViewOfEnd } from '../runs/cut';
 import { hide } from '../runs/executor';
-import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from '../runs/hostSets';
+import {
+  endedHosts,
+  type FlowEdge,
+  type FlowStep,
+  hostSets,
+  type ViewOfHosts,
+} from '../runs/hostSets';
 import type { RunHub } from '../runs/hub';
 import { type GateSpec, type LastGate, VIEW_KEPT_MS } from '../runs/jobLink';
 import type { Outcome, Run, RunQueue, StepRecord } from '../runs/queue';
@@ -836,25 +842,22 @@ export class WorkerJobs {
       !!summary?.stoppedEarly ||
       (body.outcome === 'failed' && endedShort(view as ViewOfEnd | undefined));
     const later = (view as { neverReached?: string[] } | undefined)?.neverReached ?? [];
-    const places = view ? hostPlaces(summary, titles, later, cut) : undefined;
     // AFS-362 (R1E3-1): hosts that reached no end of the flow are where its host list says.
     const doc =
-      places && cut
+      view && cut
         ? await flowAt(this.deps.git, late.projectId, late.run.commit, late.run.flow.file)
             .then((f) => f.doc)
             .catch(() => undefined)
         : undefined;
+    const nodes = (doc?.nodes ?? []) as unknown as FlowStep[];
+    const edges = (doc?.edges ?? []) as unknown as FlowEdge[];
+    const seen = view as unknown as ViewOfHosts | undefined;
+    const places = view
+      ? hostPlaces(summary, titles, later, cut, doc ? endedHosts(seen, nodes, edges) : undefined)
+      : undefined;
     const hosts =
       places && doc
-        ? stoppedShort(
-            places.hosts,
-            hostSets(
-              view as unknown as ViewOfHosts,
-              doc.nodes as unknown as FlowStep[],
-              true,
-              (doc.edges ?? []) as unknown as FlowEdge[],
-            ).stopped,
-          )
+        ? stoppedShort(places.hosts, hostSets(seen, nodes, true, edges).stopped)
         : (places?.hosts ?? []);
     const report: LateReport = {
       ...(record.late as LateReport),

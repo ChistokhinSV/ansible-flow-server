@@ -246,6 +246,11 @@ export function hostPlaces(
   titles: ReadonlyMap<string, string>,
   named: readonly string[] = [],
   stopped = false,
+  /**
+   * AFS-517: the hosts already at an end of the flow (`endedHosts`), with the step a failed one
+   * failed at: they are not in the step the others went on to.
+   */
+  ended: ReadonlyMap<string, { node?: string; title?: string } | undefined> = new Map(),
 ): LostReport {
   const s = summary ?? {};
   const hosts = [...(s.hosts ?? [])];
@@ -276,7 +281,13 @@ export function hostPlaces(
       out.push({ host, place: 'failed', step: titles.get(failed) ?? failed, finished: true });
       continue;
     }
-    if (running && !left(running, host)) {
+    const wrong = ended.get(host);
+    if (wrong) {
+      const step = wrong.title ?? (wrong.node && (titles.get(wrong.node) ?? wrong.node));
+      out.push({ host, place: 'failed', ...(step ? { step } : {}), finished: true });
+      continue;
+    }
+    if (running && !ended.has(host) && !left(running, host)) {
       out.push({ host, place: 'in', step: titles.get(running) as string, finished: false });
       continue;
     }

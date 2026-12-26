@@ -4,7 +4,7 @@
 // they ended (an end by its result label), a host a rollback ran for as rolled back whatever end it
 // reached and never "put back as it was"; the counts kept with the run; a run again of the hosts
 // that did not go well takes a rolled-back host also when the rollback led to a good end.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -20,7 +20,12 @@ import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
-import { countEnded, failStranded, outcomeWords } from '../../src/server/runs/outcomes';
+import {
+  countEnded,
+  failStranded,
+  outcomeWords,
+  recountLost,
+} from '../../src/server/runs/outcomes';
 import { RunQueue } from '../../src/server/runs/queue';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { emptyPeople, emptyWorkspaces } from './helpers/clean';
@@ -973,6 +978,94 @@ describe('one line per host (AFS-213)', () => {
       outcome: 'stopped',
       ok: false,
     });
+  });
+
+  /** Its events, where the steps' titles are, in a folder of its own. */
+  const withEvents = async (id: string, events: object[]) => {
+    const dir = mkdtempSync(join(root, 'run-'));
+    writeFileSync(join(dir, 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n'));
+    await db().updateTable('run').set({ run_dir: dir }).where('id', '=', id).execute();
+  };
+  const PLAYS = [
+    { event: 'play', node: PING, name: '[ping] Check the host answers' },
+    { event: 'play', node: FACTS, name: '[facts] Read a few facts' },
+  ];
+  /** sw-edge-05 failed at the ping and is at the Stopped end; sw-edge-01 is in the next step. */
+  const oneFailed = (extra: object = {}) => ({
+    ...VIEW,
+    state: 'running',
+    rc: undefined,
+    ...extra,
+    summary: {
+      hosts: ['sw-edge-01', 'sw-edge-05'],
+      nodes: { [PING]: { ok_hosts: ['sw-edge-01'], failed_hosts: ['sw-edge-05'] } },
+      outcome: {},
+      failures: [],
+      unreachable: [],
+      stoppedEarly: false,
+      changed: {},
+      running: FACTS,
+      timings: { [PING]: { start: 1, end: 2 }, [FACTS]: { start: 3, end: 0 } },
+      problems: { [PING]: { 'sw-edge-05': VIEW.summary.problems[PING]['sw-edge-05'] } },
+    },
+  });
+
+  it('a host that failed before the others went on failed at its step, not in theirs and not at the end (AFS-517)', async () => {
+    const run = await ended(oneFailed());
+    await withEvents(run.id, PLAYS);
+    await db().updateTable('run').set({ state: 'lost' }).where('id', '=', run.id).execute();
+    const lost = (await (await get(`/api/v2/runs/${run.id}`)).json()) as {
+      lostReport: { step?: string; hosts: object[] };
+    };
+    expect(lost.lostReport).toEqual({
+      step: 'Read a few facts',
+      hosts: [
+        { host: 'sw-edge-01', place: 'in', step: 'Read a few facts', finished: false },
+        { host: 'sw-edge-05', place: 'failed', step: 'Check the host answers', finished: true },
+      ],
+    });
+    expect((await linesOf(run.id)).find((l) => l.name === 'sw-edge-05')).toMatchObject({
+      outcome: 'failed',
+      ok: false,
+      step: { key: 'ping' },
+      error: 'Timeout waiting for the prompt',
+    });
+    const offer = (await (await get(`/api/v2/runs/${run.id}/relaunch`)).json()) as {
+      sets: { failed: { host: string }[]; handled: unknown[]; notOk: string[] };
+    };
+    expect(offer.sets.failed.map((h) => h.host)).toEqual(['sw-edge-05']);
+    expect(offer.sets.handled).toEqual([]);
+    expect([...offer.sets.notOk].sort()).toEqual(['sw-edge-01', 'sw-edge-05']);
+  });
+
+  it('counts a lost run again after an upgrade, as its hosts are listed (AFS-517)', async () => {
+    const run = await ended(oneFailed());
+    await withEvents(run.id, PLAYS);
+    // As a release before kept it: one of its two hosts.
+    await db()
+      .updateTable('run')
+      .set({
+        state: 'lost',
+        outcome_counts_json: JSON.stringify([{ key: 'stopped', label: 'stopped', count: 1 }]),
+      })
+      .where('id', '=', run.id)
+      .execute();
+    const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
+    await recountLost({ db: db(), git, queue });
+    const counts = (await queue.get(run.id))?.counts ?? [];
+    expect(counts.reduce((n, c) => n + c.count, 0)).toBe(2);
+  });
+
+  it('a paused run its server left names the batches that never started (AFS-505)', async () => {
+    const run = await ended(midway({ errorCode: 'cancelled', state: 'error' }), 'cancelled');
+    await withEvents(run.id, [
+      ...PLAYS,
+      { event: 'play_hosts', hosts: ['sw-edge-01', 'sw-edge-02', 'sw-edge-03', 'localhost'] },
+    ]);
+    expect((await linesOf(run.id)).map((l) => [l.name, l.outcome])).toContainEqual([
+      'sw-edge-03',
+      'not reached',
+    ]);
   });
 
   it('says unreachable for a host Ansible could not reach at the step a debug run was stopped after (AFS-322)', async () => {

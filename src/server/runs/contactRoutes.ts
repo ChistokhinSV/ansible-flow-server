@@ -16,7 +16,7 @@ import {
   type SummaryOfPlaces,
   titlesOf,
 } from './contact';
-import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from './hostSets';
+import { endedHosts, type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from './hostSets';
 import type { RunHub } from './hub';
 import { changesByPlaybook } from './playbookChanges';
 import { neverReached } from './playHosts';
@@ -101,16 +101,20 @@ export async function lostReportOf(
   const limited = run.hostLimit ? await queue.limitDevicesOf(run.id) : [];
   // AFS-516: and those of the batches that never started.
   const later = neverReached([events], view?.summary?.hosts ?? []);
-  const places = hostPlaces(summary, titles, [...new Set([...limited, ...later])], true);
+  const seen = view as ViewOfHosts | undefined;
+  const nodes = (doc?.nodes ?? []) as unknown as FlowStep[];
+  const edges = (doc?.edges ?? []) as unknown as FlowEdge[];
+  const places = hostPlaces(
+    summary,
+    titles,
+    [...new Set([...limited, ...later])],
+    true,
+    endedHosts(seen, nodes, edges),
+  );
   const report = reachedBy(places, events, titles, CONTROLLERS);
   // AFS-515: only a host at an end of the flow is finished. One past its last step known was on
   // its way into the next, which the server had not heard of. Without the flow none is.
-  const { stopped } = hostSets(
-    view as ViewOfHosts | undefined,
-    (doc?.nodes ?? []) as unknown as FlowStep[],
-    true,
-    (doc?.edges ?? []) as unknown as FlowEdge[],
-  );
+  const { stopped } = hostSets(seen, nodes, true, edges);
   const known = asFarAsKnown(report, stopped);
   // A device that failed at an approval (rejected there) is named with its title all the same.
   const every = titlesOf(all);
