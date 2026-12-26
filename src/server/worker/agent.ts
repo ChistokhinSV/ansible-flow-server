@@ -21,7 +21,8 @@ import type { FailureFilters, PointSpec, StepCommand } from '@ansible-flow/core/
 import type { InventoryAnswer, InventoryQuestion } from '../launch/facts';
 import type { Logger } from '../log';
 import { serverMeta } from '../meta';
-import { type Engine, Executor, type ExecutorOptions, hide } from '../runs/executor';
+import { type Engine, Executor, type ExecutorOptions } from '../runs/executor';
+import { hide } from '../runs/hide';
 import type { ProbeSecrets, ProbeSource } from '../runs/probes';
 import type { Job } from '../runs/queue';
 import type { InspectAsk } from '../runs/stepping';

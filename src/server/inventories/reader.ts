@@ -10,6 +10,7 @@ import type { Schema, WorkspaceInventoryTable } from '../db/schema';
 import { hiddenValues } from '../inventory/mask';
 import type { Logger } from '../log';
 import { revealAll } from '../runs/credentials';
+import { hide } from '../runs/hide';
 import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
@@ -72,14 +73,6 @@ export function readEnv(credentials: Revealed[]): Record<string, string> {
     }
   }
   return env;
-}
-
-/** Hides the secret values a read was given in what it said. */
-function hide(text: string, secrets: string[]): string {
-  let out = text;
-  for (const s of secrets.filter((v) => v.length >= 4).sort((a, b) => b.length - a.length))
-    out = out.split(s).join('********');
-  return out;
 }
 
 /** What a failed read said, on one line: its end, where it is long. */
@@ -280,7 +273,13 @@ export class InventoryReads {
       if (e instanceof Moved) return undefined;
       // Hidden before it is cut: half a secret is one too. AFS-488: those of its text as well.
       const error = shortError(
-        readProblem(hide((e as Error).message, [...secrets, ...hiddenValues(row.text)]), row.text),
+        readProblem(
+          hide(
+            (e as Error).message,
+            [...secrets, ...hiddenValues(row.text)].filter((v) => v.length >= 4),
+          ),
+          row.text,
+        ),
       );
       const done = await sameConfiguration(
         db

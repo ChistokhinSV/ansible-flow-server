@@ -37,7 +37,7 @@ import {
 import { eventsOf, lostReportOf } from '../runs/contactRoutes';
 import { revealAll } from '../runs/credentials';
 import { endedShort, type ViewOfEnd } from '../runs/cut';
-import { hide } from '../runs/executor';
+import { hide } from '../runs/hide';
 import {
   endedHosts,
   type FlowEdge,

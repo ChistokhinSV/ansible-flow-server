@@ -39,7 +39,7 @@ import type { Git } from '../projects/git';
 import { eventsOf, lostReportOf, neverReachedOf } from './contactRoutes';
 import { countsText, type OutcomeCount } from './counts';
 import { cutOf, effectsOf, type ViewOfEnd } from './cut';
-import { hide } from './executor';
+import { hide } from './hide';
 import {
   droppedUnreachable,
   endedHosts,

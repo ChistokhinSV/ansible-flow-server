@@ -20,7 +20,6 @@ import type { RoleInfo, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { Environment } from '@ansible-flow/core/run/environment';
 import { createSummarizer } from '@ansible-flow/core/run/events';
-import { REDACTED } from '@ansible-flow/core/run/redact';
 import type {
   FailureFilters,
   InspectAnswer,
@@ -84,6 +83,7 @@ import { AGENT_FAILURES, CredentialProblem } from './credentials';
 import { NO_EVENTS } from './cut';
 import { keepInspected } from './debugStore';
 import { FolderHold } from './folderHold';
+import { hide } from './hide';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
@@ -351,17 +351,6 @@ export function gateSummary(
     ...(said ? { summary: hide(said, secrets) } : {}),
     ...(merged ? { approval: merged } : {}),
   };
-}
-
-/** A line of output with every secret value replaced, as written and as JSON would write it. */
-export function hide(text: string, secrets: readonly string[]): string {
-  let out = text;
-  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
-    out = out.split(secret).join(REDACTED);
-    const quoted = JSON.stringify(secret).slice(1, -1);
-    if (quoted !== secret) out = out.split(quoted).join(REDACTED);
-  }
-  return out;
 }
 
 /** AFS-205: a step-by-step command as the run's output says who gave it. */
