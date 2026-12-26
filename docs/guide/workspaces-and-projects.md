@@ -136,7 +136,8 @@ its own files, text and changes, and the first branch's are there when you go ba
 
 The browser keeps these changes over a reload. When they are too large for it (a few megabytes of
 uploads, usually) or it keeps nothing, the page says so: everything can still be saved, but a reload
-or closing the tab loses it, so save first.
+or closing the tab loses it, so save first. If the page was reloaded all the same, it says that what
+it shows is an older copy: check it before you save.
 
 An edit changes only what you type: line ends (LF, CRLF or mixed) and a byte order mark stay as the
 file has them, and a new line ends as the line it was made in does. A file that is not UTF-8 text

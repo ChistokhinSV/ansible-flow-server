@@ -860,20 +860,33 @@ export async function startAction(
   id: string,
   values: Record<string, string>,
   from?: { link: true; reply?: string | undefined },
-  /** AFS-481: the fingerprint of the form the page showed: moved since, nothing starts. */
-  seen?: string,
+  /**
+   * AFS-481: the form the page showed, by its fingerprint: moved since, nothing starts. AFS-505:
+   * and whether it runs for real, for the question.
+   */
+  shown?: Pick<ActionFormData, 'seen' | 'mode'>,
 ): Promise<string> {
   // AFS-422: a pick that only partly survives is confirmed first, then run with those devices.
   const run = (again?: boolean) =>
     launchHeld(id, {} as { devices?: string[] }, (_id, body) =>
-      api.runAction(id, values, from, again, body.devices, seen),
+      api.runAction(id, values, from, again, body.devices, shown?.seen),
     );
   try {
     return progressAddress((await run()).id);
   } catch (e) {
     const twin = e instanceof ApiError && e.code === 'duplicate' ? e.details.run : undefined;
     if (!twin) throw e;
-    if (!(await ask(`${messageOf(e)}. Run it again?`, { yes: 'Run again', no: 'Open that run' })))
+    // AFS-505: the run before may have been the other kind (the operation changed since): the
+    // question says which kind this one is, and a real run is not the default answer.
+    const real = shown?.mode === 'real';
+    const how = !shown?.mode ? 'again' : real ? 'again, for real' : 'again, as a check';
+    if (
+      !(await ask(`${messageOf(e)}. Run it ${how}?`, {
+        yes: real ? 'Run again for real' : 'Run again',
+        no: 'Open that run',
+        ...(real ? { cancelFirst: true } : {}),
+      }))
+    )
       return progressAddress(twin.id);
     return progressAddress((await run(true)).id);
   }
@@ -1002,7 +1015,7 @@ export function ActionFormView({
           return;
         }
       }
-      navigate(await startAction(id, values, from, f.seen));
+      navigate(await startAction(id, values, from, f));
     } catch (e) {
       const now = movedForm(e);
       if (now) {

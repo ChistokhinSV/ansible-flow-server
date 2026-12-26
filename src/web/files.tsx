@@ -1582,6 +1582,22 @@ function BranchFiles({
           )}
         </section>
       </div>
+      {kept.older && !listing.loading && (
+        <div className="notice warn" role="alert" data-older-copy>
+          <p>
+            The last changes made here on this branch did not fit in this browser's storage.{' '}
+            {set.changes.length
+              ? 'What is listed under Changes not saved is an older copy of them: check each file before you save.'
+              : 'None of them were kept.'}{' '}
+            If the tab they were made in is still open, they are there: save them from it.
+          </p>
+          <div className="actions">
+            <button type="button" onClick={() => kept.looked()}>
+              I have checked
+            </button>
+          </div>
+        </div>
+      )}
       {/* AFS-169: the changes come after the files and stay at the window's foot: the first
           keystroke does not push the editor down. */}
       {set.changes.length + unseen.length > 0 && (

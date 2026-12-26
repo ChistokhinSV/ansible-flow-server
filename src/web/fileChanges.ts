@@ -121,6 +121,11 @@ export class BranchChanges {
   set: ChangeSet = { changes: [] };
   /** The changes do not fit in storage (or it is blocked): a reload would lose them. */
   onlyHere = false;
+  /**
+   * AFS-505: the stored copy this tab began with is older than what was typed: the last changes
+   * did not fit in storage. Until all of it is saved or discarded, or the person looked at it.
+   */
+  older = false;
   /** How often another tab took changes away (it saved or discarded them): read the branch again. */
   taken = 0;
   /** AFS-506: while a save is under way, the changes made in this tab since it was sent. */
@@ -137,6 +142,39 @@ export class BranchChanges {
     private readonly key: string,
   ) {
     this.sync();
+    this.older = this.marks().some((s) => s.getItem(this.olderKey) !== null);
+  }
+
+  /** Says, in storage, that the copy there is older: small enough to fit where the set does not. */
+  private get olderKey(): string {
+    return this.key.replace(PREFIX, `${PREFIX}older:`);
+  }
+  /** The tab's own storage (over a reload) and the browser's (once the tab is closed), if any. */
+  private marks(): Storage[] {
+    const found: Storage[] = [];
+    for (const store of ['sessionStorage', 'localStorage'] as const)
+      try {
+        window[store].getItem(this.olderKey);
+        found.push(window[store]);
+      } catch {
+        // Blocked: there is no copy to call old either.
+      }
+    return found;
+  }
+  private mark(older: boolean): void {
+    for (const store of this.marks())
+      try {
+        if (older) store.setItem(this.olderKey, '1');
+        else store.removeItem(this.olderKey);
+      } catch {
+        // Not even this fits: the other one may take it.
+      }
+  }
+  /** The person looked at the older copy: the note goes. */
+  looked(): void {
+    this.older = false;
+    this.mark(this.onlyHere);
+    tell();
   }
 
   /** Takes in what another tab did to the stored copy. */
@@ -315,6 +353,8 @@ export class BranchChanges {
     try {
       if (!set.changes.length) {
         this.onlyHere = false;
+        this.older = false;
+        this.mark(false);
         window.localStorage.removeItem(this.key);
         this.raw = null;
         return;
@@ -326,12 +366,14 @@ export class BranchChanges {
           ('text' in c ? (c.text?.length ?? 0) : 0),
         0,
       );
+      if (!this.onlyHere) this.mark(true);
       this.onlyHere = true;
       if (size > NEVER_FITS) return;
       const raw = JSON.stringify(set);
       window.localStorage.setItem(this.key, raw);
       this.raw = raw;
       this.onlyHere = false;
+      if (!this.older) this.mark(false);
     } catch {
       // Blocked or full: `onlyHere` says so, and the page tells the person.
     }
@@ -369,6 +411,12 @@ export function watchChanges(watcher: () => void): () => void {
 /** At sign-out: nothing of it is left for the next person. */
 export function forgetFileChanges(): void {
   all.clear();
+  try {
+    for (const key of Object.keys(window.sessionStorage))
+      if (key.startsWith(PREFIX)) window.sessionStorage.removeItem(key);
+  } catch {
+    // Blocked: nothing was kept.
+  }
   tell();
 }
 

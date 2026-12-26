@@ -150,6 +150,34 @@ describe('a link to an action', () => {
     expect(runs()[1]?.body).toMatchObject({ seen: now });
   });
 
+  it.each([
+    ['real', /same values 5 s ago \(run #12\)\. Run it again, for real\?/],
+    ['check', /same values 5 s ago \(run #12\)\. Run it again, as a check\?/],
+  ])('AFS-505: run a moment ago, the question says it is a %s run now', async (mode, words) => {
+    const asks = vi.fn((_words: string) => false);
+    vi.stubGlobal('confirm', asks);
+    const first = link();
+    routes = {
+      ...base(),
+      [`GET /operations/published/c1/link${QUERY}`]: () => ({
+        body: { ...first, form: { ...first.form, mode } },
+      }),
+      'POST /operations/published/c1/run': () => ({
+        status: 409,
+        body: {
+          error: 'duplicate',
+          message: 'You started "It" with the same values 5 s ago (run #12)',
+          run: { id: 'r1', number: 12, progress: '/operations/runs/r1' },
+        },
+      }),
+    };
+    window.history.replaceState(null, '', `/a/c1${QUERY}`);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(asks).toHaveBeenCalled());
+    expect(asks.mock.calls[0]?.[0]).toMatch(words);
+  });
+
   it('AFS-254: a link with no values says it gives none', async () => {
     routes = {
       ...base(),
