@@ -2,6 +2,7 @@
 // `afs_credential` (a name, or a list of names), in the inventory's text, so it is versioned with
 // it. A run gets those hosts' connection from that credential; the operation's credentials apply
 // to the others. Only the connection kinds: an SSH key without a passphrase, a login, a become.
+import { randomUUID } from 'node:crypto';
 import { chmod, chown, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { InventoryModel } from '@ansible-flow/core/inventory/model';
@@ -270,6 +271,18 @@ export async function checkBindings(
   return new Map(rows.map((r) => [r.name, r.id]));
 }
 
+/**
+ * AFS-498: whether Ansible would take a credential's value for a template. A password is data: one
+ * with `{{` in it was rendered, and what it said ran with the run's credentials. Only these texts are
+ * marked, because Ansible 2.19 to 2.21 reads an `!unsafe` text again without its quotes (`0600`
+ * became 384, see answer.ts): one with a template's sign in it stays a text there too.
+ */
+const looksLikeTemplate = (value: string) => /\{[{%#]/.test(value);
+const yamlValue = (value: string) =>
+  `${looksLikeTemplate(value) ? '!unsafe ' : ''}${JSON.stringify(value)}`;
+const answerValue = (value: string): unknown =>
+  looksLikeTemplate(value) ? { __ansible_unsafe: value } : value;
+
 /** The variables a credential gives its hosts; an SSH key's file is written into `keysDir`. */
 function varsOf(c: Revealed, keyPath: string): Record<string, string> {
   switch (c.kind) {
@@ -451,6 +464,8 @@ export async function runInventory(
   const onAll = read.places.findLastIndex((p) => p.group === 'all');
   const ops: InventoryChangeOp[] = [];
   const changes: AnswerChange[] = [];
+  /** The words put in for a value that needs a mark, which the designer's writer cannot give. */
+  const marked = new Map<string, string>();
   for (const [key, value] of Object.entries(ofOperation)) {
     // Named on `all`, the credentials are every host's: only a user they do not say is left, and
     // how to connect when they are for becoming only.
@@ -462,8 +477,19 @@ export async function runInventory(
         read.own.group.get('all')?.has('user'))
     )
       continue;
-    ops.push({ op: 'set_var', group: 'all', key, value, where: 'inventory' } as InventoryChangeOp);
-    changes.push({ group: 'all', set: { [key]: value } });
+    let written = value;
+    if (looksLikeTemplate(value)) {
+      written = `afs-${randomUUID()}`;
+      marked.set(written, yamlValue(value));
+    }
+    ops.push({
+      op: 'set_var',
+      group: 'all',
+      key,
+      value: written,
+      where: 'inventory',
+    } as InventoryChangeOp);
+    changes.push({ group: 'all', set: { [key]: answerValue(value) } });
   }
   let base = text;
   let places = read.places;
@@ -471,6 +497,12 @@ export async function runInventory(
     const plan = planInventoryChanges(data as never, ops);
     if ('error' in plan) throw new Error(plan.error);
     base = plan.writes[0]?.text ?? text;
+    for (const [word, value] of marked) {
+      const parts = base.split(word);
+      if (parts.length !== 2)
+        throw new Error('The inventory could not be prepared for the run: a credential was lost');
+      base = parts.join(value);
+    }
     places = connectionsOf(base).places;
     if (places.length !== read.places.length)
       throw new Error('The inventory could not be prepared for the run: its credentials moved');
@@ -494,7 +526,7 @@ export async function runInventory(
       changes.push({
         ...(place.group !== undefined ? { group: target } : { host: target }),
         remove: CREDENTIAL_VAR,
-        set,
+        set: Object.fromEntries(Object.entries(set).map(([k, v]) => [k, answerValue(v)])),
       });
     const at = places[i] as Place;
     edits.set(at.start, { place: at, set: { ...edits.get(at.start)?.set, ...set } });
@@ -507,7 +539,7 @@ export async function runInventory(
     for (const { place, set } of [...edits.values()].sort(
       (a, b) => b.place.start - a.place.start,
     )) {
-      const lines = Object.entries(set).map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
+      const lines = Object.entries(set).map(([k, v]) => `${k}: ${yamlValue(v)}`);
       // Nothing to put there: the names stay, they are no secret and Ansible does not read them.
       if (lines.length)
         out.text = `${out.text.slice(0, place.start)}${lines.join(place.join)}${out.text.slice(place.end)}`;
