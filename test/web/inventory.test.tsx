@@ -387,6 +387,43 @@ describe('the inventory change set (AFS-302)', () => {
     );
   });
 
+  it('a text stays a text when it is typed over (AFD-507)', async () => {
+    const get = routes['GET /projects/p1/inventory'] as () => { body: Record<string, unknown> };
+    routes['GET /projects/p1/inventory'] = () => {
+      const m = model();
+      (m.hosts[0] as { vars: unknown[] }).vars.push(
+        v('file_mode', '0600', { value: '0600' }),
+        v('retries', '3', { value: 3 }),
+      );
+      return { body: { ...get().body, model: m } };
+    };
+    await open();
+    const type = (key: string, value: string) => {
+      const input = screen.getByLabelText(`Value of ${key}`);
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    };
+    const last = () =>
+      (sent('POST /projects/p1/inventory/changes').at(-1) as { ops: { value: unknown }[] }).ops.at(
+        -1,
+      )?.value;
+    type('file_mode', '120');
+    await waitFor(() => expect(last()).toBe('120'));
+    // The change's preview gives the model without these two: read again for the next.
+    cleanup();
+    window.localStorage.clear();
+    asked = [];
+    await open();
+    type('retries', '120');
+    await waitFor(() => expect(last()).toBe(120));
+    cleanup();
+    window.localStorage.clear();
+    asked = [];
+    await open();
+    addVar('file_mode', '640');
+    await waitFor(() => expect(last()).toBe('640'));
+  });
+
   it('drops secret values a change set kept before', async () => {
     window.localStorage.setItem(
       KEY,

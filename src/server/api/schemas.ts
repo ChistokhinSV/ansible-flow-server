@@ -1969,6 +1969,7 @@ export const ANSWERS = {
           { name: str, type: str, from: of('argument', 'input') },
           {
             flag: str,
+            noFlag: str,
             switch: bool,
             whenFalse: bool,
             many: bool,

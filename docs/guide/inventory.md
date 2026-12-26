@@ -92,7 +92,9 @@ With `rw` on the workspace:
   and **Remove** (its hosts stay in their other groups). Renaming a host or group that has a
   `host_vars/` or `group_vars/` file renames that file too.
 - Change a value in place: type in its box and press Enter. Values are typed as in YAML: `120` is a
-  number, `true` a yes or no, `[a, b]` a list, `{k: v}` a map, anything else text.
+  number, `true` a yes or no, `[a, b]` a list, `{k: v}` a map, anything else text. A value that is
+  text stays text whatever you type over it: `0600` changed to `0644`, or to `120`. To make it a
+  number, change it in the file.
 - **Add variable**: its name, its value and where it goes. "Next to the others" puts it where the
   host's or group's variables are written, else in `host_vars/` for a host and in the inventory file
   for a group. You can pick `host_vars/` (or `group_vars/`) or the inventory file instead. An INI

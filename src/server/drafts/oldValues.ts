@@ -90,7 +90,7 @@ function placesOf(text: string, doc: Document): Map<string, Place> {
 
 const read = (text: string, asAnsible: boolean) => {
   const doc = parseDocument(text, { logLevel: 'silent' });
-  if (asAnsible) readFlowValues(doc);
+  if (asAnsible) readFlowValues(doc, text);
   return placesOf(text, doc);
 };
 
