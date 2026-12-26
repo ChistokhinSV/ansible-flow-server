@@ -21,6 +21,7 @@ import { createRunToken, revokeRunTokens } from '../auth/tokens';
 import type { Schema } from '../db/schema';
 import { boundCredentials, inventoryTextAt } from '../inventories/store';
 import { flowAt } from '../launch/configs';
+import { credentialsMoved } from '../launch/savedAt';
 import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import type { Git } from '../projects/git';
@@ -378,6 +379,9 @@ export class WorkerJobs {
           resolver,
         );
       external = resolver.hidden();
+      // AFS-499: asked after they are read, so what is sent is what the launch was settled with.
+      const moved = await credentialsMoved(db, id);
+      if (moved) throw new JobRefused(422, 'credentials_changed', moved);
     } finally {
       // The values are read: the provider's sign-in (a Vault token) ends now, not with the run.
       await resolver.close().catch(() => undefined);

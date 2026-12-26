@@ -19,6 +19,7 @@ import type { Gate } from '../approvals/types';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
 import type { Schema } from '../db/schema';
 import { boundCredentials } from '../inventories/store';
+import { credentialsMoved } from '../launch/savedAt';
 import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import { getProject } from '../projects/store';
@@ -26,7 +27,12 @@ import { reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { Caller } from '../secrets/providers/clients';
 import { SecretResolver } from '../secrets/providers/resolver';
-import { type RunCredentials, registrySignIn, runCredentials } from './credentials';
+import {
+  CredentialProblem,
+  type RunCredentials,
+  registrySignIn,
+  runCredentials,
+} from './credentials';
 import type { RunHub } from './hub';
 import { OutputFile } from './outputFile';
 import type { Job, Outcome, RunQueue, StepRecord } from './queue';
@@ -293,11 +299,16 @@ export class LocalLink implements JobLink {
               text,
               resolver,
             );
+      const same = async () => {
+        const moved = await credentialsMoved(db, r.id);
+        if (moved) throw new CredentialProblem(moved);
+      };
+      await same();
       return {
         ...(signIn ? { signIn } : {}),
         inputs: {},
-        credentials: (dir, owner) =>
-          runCredentials(
+        credentials: async (dir, owner) => {
+          const made = await runCredentials(
             db,
             key,
             r.credentials,
@@ -305,7 +316,14 @@ export class LocalLink implements JobLink {
             owner,
             resolver,
             text !== undefined && bound.length ? { text, bound } : undefined,
-          ),
+          );
+          // They were read again just now: these are the ones that must be the launch's.
+          await same().catch(async (e) => {
+            await made.cleanup();
+            throw e;
+          });
+          return made;
+        },
         external: () => resolver.hidden(),
         close: () => resolver.close(),
       };

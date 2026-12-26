@@ -468,6 +468,13 @@ different hosts (chosen by name or by reason) go side by side.
 again** — launch from an active operation instead. Re-running a run of another branch or commit
 than the operation names, or a dev run, requires `rw` on the flow.
 
+**A credential changed after the launch**: a run that waited in the queue does not start when a
+credential it uses (its workspace inventory's too) was changed or deleted since: it fails as "Not
+started", names the credential, and nothing runs on any device. Launch it again to run with the
+credential as it is now. A run that has begun (it waits at an approval, say) goes on with the
+credentials as they are. A value changed in a secret provider is not seen by this: it is read as the
+run starts.
+
 ## Out of contact and lost runs
 
 A run on a [worker](workers.md) whose worker stops answering is **out of contact**: its badge says

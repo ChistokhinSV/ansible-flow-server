@@ -63,6 +63,7 @@ import { schemaIssues } from '../flows';
 import type { SourceRead } from '../inventories/reader';
 import { readSettings } from '../inventories/source';
 import { INVENTORY_FILE, inventoryGone, PROBE_INVENTORY } from '../inventories/store';
+import { cannotWait, hasApproval } from '../launch/approvalPlaces';
 import { typedHostsText } from '../launch/typedHosts';
 import {
   failUnserved,
@@ -1992,13 +1993,9 @@ export class Executor implements Stepper {
       const segments = check ? [] : (code.segments ?? []);
       // A flow with approvals that cannot be split would run with every approval passed by
       // itself, as a local run does: here a person must decide, so it does not run.
-      if (!check && segments.length === 0 && hasApproval(doc.nodes)) {
-        const why = code.findings.find((f) => f.code === 'codegen-segments');
-        return await finish(
-          'failed',
-          `The flow's approvals cannot wait for a person: ${why?.message ?? 'they are not on the top level, one at a time'}`,
-        );
-      }
+      // The launch says so already (AFS-499); a run queued by an earlier version is caught here.
+      const unasked = check ? undefined : cannotWait(doc, code);
+      if (unasked) return await finish('failed', unasked);
       if (segments.length === 0) {
         const runId = runName(r);
         const unkept = await cannotKeep();
@@ -2279,15 +2276,6 @@ function mergeInputs(
   const out: NonNullable<NonNullable<RunView['summary']>['inputs']> = { ...(a ?? {}) };
   for (const [node, byHost] of Object.entries(b ?? {})) out[node] = { ...out[node], ...byHost };
   return out;
-}
-
-/** True when the flow has an approval anywhere, inner levels included. */
-function hasApproval(nodes: readonly { type: string; subflow?: { nodes?: unknown[] } }[]): boolean {
-  return nodes.some(
-    (n) =>
-      n.type === 'approval' ||
-      hasApproval((n.subflow?.nodes ?? []) as { type: string; subflow?: { nodes?: unknown[] } }[]),
-  );
 }
 
 /**

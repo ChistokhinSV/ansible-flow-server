@@ -5,6 +5,8 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseFlow } from '@ansible-flow/core/flow/document';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { LaunchField } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,6 +17,7 @@ import { createUser } from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { approvalProblem } from '../../src/server/launch/approvalPlaces';
 import { LaunchConfigs, LaunchError } from '../../src/server/launch/configs';
 import { FactsCache } from '../../src/server/launch/factsCache';
 import {
@@ -893,6 +896,25 @@ describe('the targets field (AFS-170)', () => {
 });
 
 // ADR-0039 §8: what will run, said beside the launch form.
+describe('AFS-499: approvals a real run cannot wait at', () => {
+  const doc = parseFlow(fixture('approval.flow.yaml')).doc as FlowDocument;
+  const gate = doc.nodes.find((n) => n.type === 'approval') as FlowDocument['nodes'][number];
+
+  it('are said at the launch, wherever they are; a flow that can wait goes', () => {
+    expect(approvalProblem(doc, 'flows/a.flow.yaml')).toBeUndefined();
+    const twoGates = parseFlow(fixture('two-gates.flow.yaml')).doc as FlowDocument;
+    expect(approvalProblem(twoGates, 'a.flow.yaml')).toMatch(
+      /^The flow's approvals cannot wait for a person: .*at the same time/,
+    );
+    const inner = {
+      nodes: [{ ...gate, id: 'S', type: 'subflow', title: 'Change', subflow: { nodes: [gate] } }],
+    } as unknown as FlowDocument;
+    expect(approvalsOf(inner)).toEqual([
+      { title: 'Change › Approve the change', approvers: ['change-board'] },
+    ]);
+  });
+});
+
 describe('AFS-272: the steps and approvals of a flow, for What will run', () => {
   const node = (id: string, type = 'task') => ({ id, title: id.toUpperCase(), type });
   const edge = (from: string, port: string, to: string) => ({

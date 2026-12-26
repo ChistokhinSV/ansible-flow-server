@@ -221,7 +221,7 @@ function executor(dataDir: string, follow?: ExecutorOptions['follow']) {
   );
 }
 
-async function launch(which = config, by = 'dana', request: { limit?: string } = {}) {
+async function launch(which = config, by = 'dana', request: { limit?: string; mode?: 'check' } = {}) {
   const c = (await new LaunchConfigs(database.db, git).get(which)) as NonNullable<
     Awaited<ReturnType<LaunchConfigs['get']>>
   >;
@@ -813,7 +813,11 @@ describe('a run of a flow with an approval', () => {
   it('a flow whose approvals cannot wait for a person does not run: nothing is approved by itself', async () => {
     ran.length = 0;
     const ex = executor(join(root, 'data-5'));
-    const run = await launch(twoGates);
+    // AFS-499: said at the launch, so nothing is queued.
+    await expect(launch(twoGates)).rejects.toThrow(/approvals cannot wait for a person/);
+    // One an earlier version queued.
+    const run = await launch(twoGates, 'dana', { mode: 'check' });
+    await database.db.updateTable('run').set({ mode: 'real' }).where('id', '=', run.id).execute();
     await ex.start();
     await stateIs(run.id, 'failed');
     await ex.stop();
@@ -853,7 +857,7 @@ describe('a run of a flow with an approval', () => {
       .where('id', '=', going.id)
       .execute();
     // A later check run of another configuration, which is not evidence for this one.
-    const other = await launch(twoGates);
+    const other = await launch(twoGates, 'dana', { mode: 'check' });
     await database.db
       .updateTable('run')
       .set({ mode: 'check', state: 'failed', ended_at: new Date().toISOString() })

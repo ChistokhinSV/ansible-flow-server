@@ -31,6 +31,7 @@ import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { modelOfText, WorkspaceInventories } from '../../src/server/inventories/store';
 import { LaunchConfigs } from '../../src/server/launch/configs';
+import { keepPlan, planOf } from '../../src/server/launch/plan';
 import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
@@ -54,7 +55,7 @@ import { OutputFile } from '../../src/server/runs/outputFile';
 import { RunQueue } from '../../src/server/runs/queue';
 import { registryOf } from '../../src/server/runs/registry';
 import { rootFromGenerated, writeGenerated } from '../../src/server/runs/workdir';
-import { createCredential } from '../../src/server/secrets/credentials';
+import { createCredential, updateCredential } from '../../src/server/secrets/credentials';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { createSecretProvider } from '../../src/server/secrets/providers/store';
 import { FakeEngine } from './helpers/engine';
@@ -1033,6 +1034,57 @@ describe('a run', () => {
     expect((await queue.get(run.id))?.error).toMatch(/^The flow has errors/);
     source.commit({ 'flows/hello.flow.yaml': HELLO }, 'Fixed');
     await sync.sync(project.id);
+  });
+
+  it('AFS-499: does not start with a credential replaced after its launch; one that waited part-way goes on', async () => {
+    const { ex, seen } = executor(async () => ({ rc: 0 }));
+    const planned = async () => {
+      const run = await launch();
+      const c = await new LaunchConfigs(database.db, git).get(config);
+      const prepared = await prepareLaunch({ db: database.db, git, sync }, c as never, {
+        inputs: { api_token: 'input-S3CR3T' },
+      });
+      if (!prepared.ok) throw new Error('not ready');
+      await keepPlan(database.db, run.id, planOf(prepared.launch, prepared.form));
+      return run;
+    };
+    const same = await planned();
+    const swapped = await planned();
+    const partWay = await planned();
+    await database.db
+      .updateTable('run')
+      .set({ state: 'cancelled' })
+      .where('id', 'in', [swapped.id, partWay.id])
+      .execute();
+    await ex.start();
+    await ended(same.id);
+    expect((await queue.get(same.id))?.state).toBe('succeeded');
+    await new Promise((r) => setTimeout(r, 5));
+    await updateCredential(database.db, key, creds[1] as string, {
+      secret: { password: 'become-S3CR3T' },
+    });
+    await database.db
+      .updateTable('run')
+      .set({ state: 'queued', started_at: new Date().toISOString() })
+      .where('id', '=', partWay.id)
+      .execute();
+    await ended(partWay.id);
+    expect((await queue.get(partWay.id))?.state).toBe('succeeded');
+    const before = seen.length;
+    await database.db
+      .updateTable('run')
+      .set({ state: 'queued' })
+      .where('id', '=', swapped.id)
+      .execute();
+    await ended(swapped.id);
+    await ex.stop();
+    expect(await queue.get(swapped.id)).toMatchObject({
+      state: 'failed',
+      error: expect.stringMatching(
+        /^Not started: the credential become was changed after this run was launched.*Nothing ran on any device/,
+      ),
+    });
+    expect(seen).toHaveLength(before);
   });
 
   it('AFS-241: reads secrets from a provider as it starts, hides them, and fails before Ansible when it cannot', async () => {

@@ -32,10 +32,12 @@ import type { ProjectSync } from '../projects/sync';
 import { VarIndexes } from '../projects/vars';
 import type { RunQueue } from '../runs/queue';
 import type { ScenarioChecks } from '../scenarios/checks';
+import { approvalProblem } from './approvalPlaces';
 import { type ConfigTarget, flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
 import { insideSteps } from './insideSteps';
 import { stepDevicesOf } from './reach';
+import { type SavedAt, savedAt } from './savedAt';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
 import { givenValue, valueText } from './values';
@@ -130,6 +132,8 @@ export interface PreparedLaunch {
   typedHosts?: TypedHosts;
   eeImage?: string;
   limit?: string;
+  /** AFS-499: when the credentials and the stored secret inputs it takes were last saved. */
+  saved?: SavedAt;
   /** The inputs as the flow gets them. A secret-looking one is here in full: never send this on. */
   inputs: Record<string, unknown>;
   /** The hosts and groups the flow starts on. */
@@ -317,10 +321,18 @@ export function stepsOf(doc: Pick<FlowDocument, 'nodes' | 'edges'>): string[] {
 }
 
 /** AFS-272: the flow's approvals, with the approvers each names: what a real run waits for. */
-export const approvalsOf = (doc: Pick<FlowDocument, 'nodes'>) =>
-  doc.nodes
-    .filter((n) => n.type === 'approval')
-    .map((n) => ({ title: n.title, approvers: [...(n.approval?.approvers ?? [])] }));
+export const approvalsOf = (
+  doc: Pick<FlowDocument, 'nodes'>,
+): { title: string; approvers: string[] }[] =>
+  doc.nodes.flatMap((n) => {
+    if (n.type === 'approval')
+      return [{ title: n.title, approvers: [...(n.approval?.approvers ?? [])] }];
+    // AFS-499: one inside a subflow is said too, by its way there; a real run is refused for it.
+    return approvalsOf({ nodes: n.subflow?.nodes ?? [] }).map((a) => ({
+      ...a,
+      title: `${n.title} › ${a.title}`,
+    }));
+  });
 
 const flowOf = (doc: FlowDocument, file: string): PreparedLaunch['flow'] => ({
   file,
@@ -464,6 +476,9 @@ export async function prepareLaunch(
     return `The files of commit ${commit.slice(0, 12)} could not be checked: ${e.message}`;
   });
   if (missing) problems.push({ message: missing });
+  // AFS-499: known here, so nothing is queued that could only fail as it starts.
+  const unasked = mode === 'real' ? approvalProblem(flow.doc, config.flowFile) : undefined;
+  if (unasked) problems.push({ message: unasked });
   const known = new Set(fields.map((f) => f.name));
   for (const name of Object.keys(request.inputs ?? {}))
     if (!known.has(name))
@@ -647,6 +662,14 @@ export async function prepareLaunch(
       ? [...limited.hosts, ...limited.unknown]
       : undefined);
 
+  const saved = await savedAt(deps.db, {
+    operation: config.id,
+    workspace: project.workspace,
+    credentials: config.credentials,
+    ...(kept ? { inventory: kept.text } : {}),
+    inputs: fields.filter((f) => f.stored && !request.inputs?.[f.name]).map((f) => f.name),
+  });
+
   return {
     ok: true,
     form,
@@ -665,6 +688,7 @@ export async function prepareLaunch(
       inputs: read.inputs,
       targets,
       credentials: config.credentials,
+      ...(saved ? { saved } : {}),
       ...(route(config) ?? {}),
       ...(wrapped ?? {}),
       ...(stepDevices.length ? { stepDevices, ...(limitedTo ? { limitedTo } : {}) } : {}),
@@ -725,8 +749,10 @@ export function hostListTexts(
 /** A prepared launch as an answer to a request: a secret-looking input's value is not repeated. */
 export function withoutSecrets(launch: PreparedLaunch, fields: LaunchField[]): PreparedLaunch {
   const secret = new Set(fields.filter((f) => f.secret).map((f) => f.name));
+  // The plan says it (`saved`), to who may see the credentials.
+  const { saved: _saved, ...rest } = launch;
   return {
-    ...launch,
+    ...rest,
     inputs: Object.fromEntries(
       Object.entries(launch.inputs).map(([name, value]) => [
         name,

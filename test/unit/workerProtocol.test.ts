@@ -636,6 +636,26 @@ describe('afs worker', () => {
     await again.agent.stop();
   }, 30_000);
 
+  it('AFS-499: a remote worker is not sent credentials changed after the launch, and says why nothing ran', async () => {
+    const w = await registered('dc-east-11');
+    let ran = false;
+    const { agent } = worker(w.token, async () => {
+      ran = true;
+      return { rc: 0 };
+    });
+    const run = await launch(w.id, 'dc-east-11');
+    await database.db
+      .updateTable('run')
+      .set({ plan_json: JSON.stringify({ saved: { credentials: { gone: '2026-12-01' } } }) })
+      .where('id', '=', run.id)
+      .execute();
+    await agent.start();
+    await until(async () => (await stateOf(run.id)) === 'failed');
+    expect((await queue.get(run.id))?.error).toMatch(/^Not started: a credential of the run was/);
+    expect(ran).toBe(false);
+    await agent.stop();
+  }, 30_000);
+
   it('a token rotated in the middle of a job: the job reports with the new one', async () => {
     const w = await registered('dc-east-4');
     let release: () => void = () => undefined;
