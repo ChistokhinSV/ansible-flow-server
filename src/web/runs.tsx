@@ -32,7 +32,7 @@ import { AfterCheck, countsText, errorLineOf, HostOutcomes, useRunHosts } from '
 import { decidedOutcomes, hostOutputOnly, quietEndOrigins } from './outputText';
 import { usePageWorkspace } from './pageWorkspace';
 import { useRefused } from './refusedNotice';
-import { Link, navigate, useSearch } from './router';
+import { Link, navigate, useQueryChoices, useSearch } from './router';
 import { RunAgainMenu, relaunchWords } from './runAgain';
 import { useFrameFeed, useRunFeed } from './runFeed';
 import { DeviceTable, EndBlocks, StatusBlock } from './runReport';
@@ -554,6 +554,11 @@ export function useRunPages(filter: RunsFilter) {
 
 /** Under a list of runs: the button for the next page, and what went wrong or that it ended. */
 export function OlderRuns({ pages }: { pages: ReturnType<typeof useRunPages> }) {
+  // AFS-485: the button is off while it reads and gone after the last page: the focus goes on to
+  // it, or to the line that says there is no more.
+  const land = useFocusLanding();
+  const button = useRef<HTMLButtonElement>(null);
+  const end = useRef<HTMLParagraphElement>(null);
   return (
     <>
       {pages.error && (
@@ -563,13 +568,22 @@ export function OlderRuns({ pages }: { pages: ReturnType<typeof useRunPages> }) 
       )}
       {pages.more && (
         <p className="run-more">
-          <button type="button" disabled={pages.busy} onClick={pages.loadOlder}>
+          <button
+            type="button"
+            ref={button}
+            disabled={pages.busy}
+            onClick={() =>
+              void pages.loadOlder().then(() => land(() => button.current ?? end.current))
+            }
+          >
             {pages.busy ? 'Loading…' : 'Older runs'}
           </button>
         </p>
       )}
       {pages.fresh && !!pages.rows?.length && pages.end && (
-        <p className="run-more muted small">No older runs.</p>
+        <p className="run-more muted small" ref={end} tabIndex={-1}>
+          No older runs.
+        </p>
       )}
     </>
   );
@@ -578,6 +592,12 @@ export function OlderRuns({ pages }: { pages: ReturnType<typeof useRunPages> }) 
 export function RunsPage({ me }: { me: User }) {
   const [{ state, workspace, project, config, mine, q, worker, since }, setChoices] =
     useState(choicesInAddress);
+  // AFS-485: the menu's Runs is every run: the filters follow the address when a link changes it.
+  const write = useQueryChoices(() => {
+    const next = choicesInAddress();
+    setChoices(next);
+    setTyped(next.q);
+  });
   // AFS-152: where runs start is said only to who may start one.
   const myAccess = useMyAccess();
   // What is typed asks the server once typing pauses.
@@ -624,12 +644,8 @@ export function RunsPage({ me }: { me: User }) {
       ...(worker ? { worker } : {}),
       ...(since ? { since } : {}),
     }).toString();
-    window.history.replaceState(
-      window.history.state,
-      '',
-      `${window.location.pathname}${query ? `?${query}` : ''}`,
-    );
-  }, [state, workspace, project, config, mine, q, worker, since]);
+    write(query);
+  }, [state, workspace, project, config, mine, q, worker, since, write]);
   // AFS-274: nor is a workspace the person cannot see; and a project is one of the workspace's.
   const space = where.data?.find((w) => w.workspace.key === workspace);
   useEffect(() => {

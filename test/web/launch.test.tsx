@@ -990,8 +990,13 @@ describe('the launch form', () => {
     fireEvent.change(screen.getByLabelText(/^retries/), { target: { value: '5' } });
     fireEvent.click(screen.getByLabelText(/^real run/i));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Keep as start values' }));
+    const keep = screen.getByRole('button', { name: 'Keep as start values' });
+    keep.focus();
+    fireEvent.click(keep);
+    // AFS-485: off while it saves, and a browser takes the focus off it then.
+    keep.blur();
     await screen.findByText(/Start values kept: devices, retries/);
+    await waitFor(() => expect(document.activeElement).toBe(keep));
     const patch = asked.find((a) => a.key === 'PATCH /operations/c1');
     expect(patch?.body).toEqual({ inputs: { devices: ['fw-edge-01'], retries: 5 } });
 
@@ -1708,6 +1713,34 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
     await waitFor(() =>
       expect(aside.querySelector('[data-will-hosts]')?.textContent).toBe('No device would run'),
     );
+  });
+
+  it('AFS-485: who may only look is told the devices are not theirs to read; a failed read says why', async () => {
+    routes = {
+      ...common(omar),
+      'GET /projects/p1/access': () => ({
+        body: { admin: false, workspace: 'ro', approve: false, flows: {} },
+      }),
+    };
+    const devices = () => document.querySelector('[data-will-hosts]')?.textContent;
+    window.history.replaceState(null, '', '/w/net/core/launch/c1');
+    render(<App />);
+    await waitFor(() =>
+      expect(devices()).toBe('Shown to operators of this flow, who may read its inventory'),
+    );
+    expect(asked.some((a) => a.key === 'POST /operations/c1/facts')).toBe(false);
+    cleanup();
+    routes = {
+      ...common(dana),
+      'POST /operations/c1/facts': () => ({
+        status: 502,
+        body: { error: 'engine', message: 'The container engine does not answer' },
+      }),
+    };
+    render(<App />);
+    await waitFor(() => expect(devices()).toBe('Not known: The container engine does not answer'), {
+      timeout: 4000,
+    });
   });
 
   it('AFS-410: an empty required field turns Launch off, saying why; a dynamic inventory decides the devices', async () => {

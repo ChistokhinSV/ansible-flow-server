@@ -1,8 +1,9 @@
 // The audit log page with the server played by the test: entries, a filter, older entries, the
 // export links; and that only administrators have it.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/app';
+import { navigate } from '../../src/web/router';
 
 const dana = { id: 'u1', login: 'dana', name: 'Dana Whitfield', admin: true, groups: [] };
 const omar = { id: 'u2', login: 'omar', name: 'Omar Haddad', admin: false, groups: [] };
@@ -115,9 +116,13 @@ describe('the audit log', () => {
     // AFS-195: refused in the warning colour, not the colour of ok.
     expect(screen.getByText('refused 401').className).toBe('badge warn');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Older entries' }));
+    const older = screen.getByRole('button', { name: 'Older entries' });
+    older.focus();
+    fireEvent.click(older);
     await screen.findByText('on the server (root)');
     expect(screen.queryByRole('button', { name: 'Older entries' })).toBeNull();
+    // AFS-485: the focus is not dropped on the page's body with the button.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('No older entries.')));
 
     fireEvent.change(screen.getByLabelText(/Result/), { target: { value: 'refused' } });
     await waitFor(() => expect(asked).toContain('GET /audit?result=refused&limit=100'));
@@ -142,6 +147,20 @@ describe('the audit log', () => {
     fireEvent.change(screen.getByLabelText(/Result/), { target: { value: 'refused' } });
     await waitFor(() => expect(window.location.search).toBe('?who=a1&about=user&result=refused'));
     await screen.findByText('Nothing in the log matches.');
+  });
+
+  it('AFS-485: Audit log in the menu shows the whole log, also from a filtered one', async () => {
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /audit?actor=a1&limit=100': () => ({ body: { entries: [] } }),
+      'GET /audit?limit=100': () => ({ body: { entries: [entry(1)] } }),
+    };
+    window.history.replaceState(null, '', '/admin/audit?who=a1');
+    render(<App />);
+    await screen.findByText('Nothing in the log matches.');
+    act(() => navigate('/admin/audit'));
+    await screen.findByText('changed a workspace');
+    expect((screen.getByLabelText(/Who/) as HTMLInputElement).value).toBe('');
   });
 
   it('names what an entry is about, linked while it exists; a push as its branches (AFS-106)', async () => {

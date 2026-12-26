@@ -1490,9 +1490,14 @@ export function ConfigActionSection({
   // AFS-254: typing not saved yet is asked about before the page is left, as on other forms.
   const [self] = useState(() => ({}));
   useEffect(() => () => holdUnsaved(self, false), [self]);
+  // AFS-485: the form and the button that opens it take each other's place: the focus goes on to
+  // the form's first field, and back to the button.
+  const land = useFocusLanding();
+  const panel = useRef<HTMLElement>(null);
   const close = () => {
     holdUnsaved(self, false);
     setEditing(false);
+    land(() => panel.current?.querySelector<HTMLElement>('.panel-head button'));
   };
   const state = useLoad(() => api.configAction(config), [config]);
   const action = state.data?.publication ?? undefined;
@@ -1559,6 +1564,7 @@ export function ConfigActionSection({
     );
     setError(undefined);
     setEditing(true);
+    land(() => panel.current?.querySelector<HTMLElement>('input[name="title"]'));
   };
 
   const save = async (event: FormEvent) => {
@@ -1628,6 +1634,7 @@ export function ConfigActionSection({
       onChange?.();
     } catch (e) {
       setError(messageOf(e));
+      land(() => panel.current?.querySelector<HTMLElement>('button[type="submit"]'));
     } finally {
       setBusy(false);
     }
@@ -1641,7 +1648,7 @@ export function ConfigActionSection({
     a.group || a.max || a.start || (a.choices?.length && hostList(a.name));
   return (
     <>
-      <section className="panel" aria-labelledby={`${id}-action`}>
+      <section className="panel" aria-labelledby={`${id}-action`} ref={panel}>
         <div className="panel-head">
           <h2 id={`${id}-action`}>{heading}</h2>
           {manage && !editing && (

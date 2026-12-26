@@ -11,9 +11,9 @@ import {
   type Project,
   type ScenarioMark,
 } from './api';
-import { Link } from './router';
+import { Link, useQueryChoices } from './router';
 import { HistoryVerdicts } from './scenarios';
-import { Loading, messageOf, Time, useLoad } from './ui';
+import { Loading, messageOf, Time, useFocusLanding, useLoad } from './ui';
 
 /** How many commits a page of the list asks for. */
 const PAGE = 50;
@@ -224,7 +224,7 @@ function choicesInAddress() {
 
 /** A project's History tab. */
 export function ProjectHistory({ workspace, project }: { workspace: string; project: Project }) {
-  const [start] = useState(choicesInAddress);
+  const [start, setStart] = useState(choicesInAddress);
   const [branch, setBranch] = useState(start.branch || project.gitRef);
   const [typed, setTyped] = useState(start.q);
   const [q, setQ] = useState(start.q.trim());
@@ -242,6 +242,16 @@ export function ProjectHistory({ workspace, project }: { workspace: string; proj
       live = false;
     };
   }, [project.id, start.asked]);
+  // AFS-485: the History tab pressed on a filtered history is the whole one.
+  const write = useQueryChoices(() => {
+    const now = choicesInAddress();
+    setStart(now);
+    setBranch(now.branch || project.gitRef);
+    setTyped(now.q);
+    setQ(now.q.trim());
+    setAskedWrong(undefined);
+    setOpen(HASH.test(now.asked) ? now.asked : '');
+  });
   // The filter asks once typing pauses.
   useEffect(() => {
     const timer = setTimeout(() => setQ(typed.trim()), 300);
@@ -268,12 +278,8 @@ export function ProjectHistory({ workspace, project }: { workspace: string; proj
     if (branch !== project.gitRef) query.set('branch', branch);
     if (q) query.set('q', q);
     if (open) query.set('commit', open);
-    window.history.replaceState(
-      window.history.state,
-      '',
-      `${window.location.pathname}${query.size ? `?${query}` : ''}`,
-    );
-  }, [branch, q, open, project.gitRef]);
+    write(query.toString());
+  }, [branch, q, open, project.gitRef, write]);
   const toggle = (commit: string) => {
     setAskedWrong(undefined);
     setOpen((now) => (now === commit ? '' : commit));
@@ -391,14 +397,52 @@ export function ProjectHistory({ workspace, project }: { workspace: string; proj
           })}
         </ul>
       ) : null}
+      <MoreCommits list={list} words={q ? 'Look further back' : 'More commits'} />
+    </section>
+  );
+}
+
+/** Under a list of commits: the button for the next page. */
+function MoreCommits({
+  list,
+  words,
+  link = false,
+}: {
+  list: ReturnType<typeof useCommitPages>;
+  words: string;
+  /** As a link, in a narrow list. */
+  link?: boolean;
+}) {
+  // AFS-485: it is off while it reads and gone after the last page: the focus goes on to it, or
+  // to the last commit.
+  const land = useFocusLanding();
+  const box = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={box}>
       {list.next !== undefined ? (
-        <p className="actions">
-          <button type="button" disabled={list.loading} onClick={list.more}>
-            {list.loading ? 'Loading…' : q ? 'Look further back' : 'More commits'}
+        <p className={link ? undefined : 'actions'}>
+          <button
+            type="button"
+            className={link ? 'link' : undefined}
+            disabled={list.loading}
+            onClick={() => {
+              list.more();
+              land(
+                () =>
+                  box.current?.querySelector('button') ??
+                  [
+                    ...(box.current?.parentElement?.querySelectorAll<HTMLElement>(
+                      'li button, li a',
+                    ) ?? []),
+                  ].at(-1),
+              );
+            }}
+          >
+            {list.loading ? 'Loading…' : words}
           </button>
         </p>
       ) : null}
-    </section>
+    </div>
   );
 }
 
@@ -457,11 +501,7 @@ export function FlowHistory({
           </li>
         ))}
       </ul>
-      {list.next !== undefined ? (
-        <button type="button" className="link" disabled={list.loading} onClick={list.more}>
-          {list.loading ? 'Loading…' : 'Earlier commits'}
-        </button>
-      ) : null}
+      <MoreCommits list={list} words="Earlier commits" link />
     </section>
   );
 }
