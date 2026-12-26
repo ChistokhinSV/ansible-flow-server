@@ -187,7 +187,8 @@ All notable changes to Ansible Flow Server.
 
 - Before a check run, the server also looks at the action plugins and collections in your repository. What sits behind a link out of the repository is reported as not known.
 - An inventory value that is text, such as 0600, stays text when you type another value over it.
-- **Effect verified** needs a check that looked at the device itself, after any change of its own. A look at the controller, a ping or a plain wait no longer counts, and a change made through the device's address or its second name does. A report written on the controller, or a copy to a backup server, leaves the device verified. After a step ran over its timeout the effect stays **unknown**.
+- **Effect verified** needs a check that looked at the device itself, after any change of its own. A look at the controller, a ping or a plain wait no longer counts, and a change made through the device's address or its second name does. A report written on the controller, or a copy to a backup server, leaves the device verified. After a step ran over its timeout the effect stays **unknown**. After a rollback, a ping is still enough for **recovery verified**.
+- A step setting nothing reads is reported. An Ansible keyword in the wrong place, such as `delegate_to` under `settings`, is an error that says where it belongs, and the flow does not launch until it is moved: the step ran on the devices instead of the controller. A name nobody knows is a warning.
 - Text typed at launch, or saved with an operation or a schedule, reaches the steps as text: `{{ }}` in it is not filled in. A default written in the flow still is.
 - A script step with outputs or a timeout ends on the device when it times out, also in the middle of a change.
 - Undo and redo give a flow back as it was written.
