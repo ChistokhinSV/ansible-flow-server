@@ -10,7 +10,8 @@ test('why a host failed at 390 x 844: a long path wraps, the page does not scrol
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(stack.base + stack.pages?.debugEnded);
-  await page.getByRole('tab', { name: /^Problems/ }).click({ timeout: 45_000 });
+  await page.getByRole('tab', { name: 'Console', exact: true }).click({ timeout: 45_000 });
+  await page.getByRole('tab', { name: /^Problems/ }).click();
   const why = page.locator('.why').first();
   await expect(why).toContainText('Unable to find');
   const m = await why.evaluate((e) => ({
@@ -53,7 +54,7 @@ test("a trusted summary's styles stay in its box", async ({ page }) => {
     delete headers['content-security-policy'];
     return route.fulfill({ response, headers });
   });
-  await page.route('**/api/v2/meta', async (route) => {
+  await page.route('**/api/meta', async (route) => {
     const response = await route.fetch();
     await route.fulfill({
       response,
@@ -69,7 +70,10 @@ test("a trusted summary's styles stay in its box", async ({ page }) => {
       '<p style="margin-top:-900px;height:80px;background:#654321">Two hosts</p>';
     await route.fulfill({
       response,
-      json: (await response.json()).map((a: object) => ({ ...a, summary: said })),
+      json: (await response.json()).map((a: { gate?: object }) => ({
+        ...a,
+        gate: { ...a.gate, summary: said },
+      })),
     });
   });
   await page.goto(`${stack.base}/approvals`);
