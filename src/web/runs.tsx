@@ -1753,7 +1753,11 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const phone = useNarrow(PHONE);
   // AFS-398: a report shows the output always; which view it is, is known once the run is read.
   const reportRef = useRef(false);
-  const onOutputScroll = useFollowEnd(pre, output, reportRef.current || terminalInSight(wb, phone));
+  const onOutputScroll = useFollowEnd(
+    pre,
+    output,
+    () => reportRef.current || terminalInSight(wb, phone),
+  );
 
   // AFS-284, AFS-288: a run opened after it ended opens its panel on what says how it ended: a
   // failed run's Problems, a debug run's Terminal (its Debug Console evaluates only at a pause). A

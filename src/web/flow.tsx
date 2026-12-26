@@ -723,7 +723,11 @@ export function FlowPage({
   // AFS-284: the debug run's output follows its end, as on the run's page.
   const outputBox = useRef<HTMLPreElement>(null);
   const phone = useNarrow(PHONE);
-  const onOutputScroll = useFollowEnd(outputBox, fed.output, inPlace && terminalInSight(wb, phone));
+  const onOutputScroll = useFollowEnd(
+    outputBox,
+    fed.output,
+    () => inPlace && terminalInSight(wb, phone),
+  );
   /** Restart: the debug run again (its commit, inputs and pause points), followed here. */
   const restart =
     shownRun && !runGoing && mayStopShown
