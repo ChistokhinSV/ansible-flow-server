@@ -15,6 +15,7 @@ import type { RunApproval } from '@ansible-flow/core/protocol';
 import type { Kysely } from 'kysely';
 import type { Access } from '../access/grants';
 import type { Schema } from '../db/schema';
+import { hostsChanged } from '../inventories/store';
 import { SUMMARY_MAX } from '../runs/summaries';
 import type {
   CheckRunEvidence,
@@ -276,7 +277,15 @@ const plusMinus = (then: readonly string[], now: readonly string[]) => {
  * the opened values, never the shown copy (two secrets both read ***); a secret that differs is
  * said to, never shown. A side without what a line needs reads "not verified".
  */
-export function compareRuns(check: RunSide, now: RunSide): Compared {
+export function compareRuns(
+  check: RunSide,
+  now: RunSide,
+  /**
+   * AFS-498: of the hosts both had, those the two workspace inventories give another address or
+   * other variables; null: could not be told; absent: not workspace inventories.
+   */
+  changed?: { address: string[]; other: string[] } | null,
+): Compared {
   const commit: Comparison =
     check.commit === now.commit
       ? { is: 'same' }
@@ -332,13 +341,21 @@ export function compareRuns(check: RunSide, now: RunSide): Compared {
   let devices: Comparison;
   if (!check.hosts || !now.hosts) devices = { is: 'not verified' };
   else {
-    const how = plusMinus(check.hosts, now.hosts);
+    const how = [
+      plusMinus(check.hosts, now.hosts),
+      // The same name with another address can be another device.
+      changed?.address.length ? `another address for ${list(changed.address)}` : '',
+    ]
+      .filter(Boolean)
+      .join('; ');
+    const count = `${now.hosts.length} ${now.hosts.length === 1 ? 'device' : 'devices'}`;
+    // Files of the repository are not read again: at another commit, only the names are known.
+    const names = changed === undefined && check.commit !== now.commit;
     devices = how
       ? { is: 'differs', how }
-      : {
-          is: 'same',
-          how: `${now.hosts.length} ${now.hosts.length === 1 ? 'device' : 'devices'}`,
-        };
+      : changed === null
+        ? { is: 'not verified', how: `the same names, but their addresses could not be compared` }
+        : { is: 'same', how: names ? `${count}, compared by name` : count };
   }
 
   // The same file is said as that: its content may have changed between the two runs.
@@ -350,8 +367,8 @@ export function compareRuns(check: RunSide, now: RunSide): Compared {
   let inventory: Comparison;
   if (a && b && a.id === b.id) {
     const read = (r: number | null) => (r === null ? '' : `, read ${r}`);
-    // AFS-430: a new read of a dynamic inventory is not by itself a difference: what it gave
-    // is compared under Devices.
+    // AFS-430: a new read of a dynamic inventory is not by itself a difference: the hosts and
+    // addresses it gave are compared under Devices, other variables below.
     inventory =
       a.version !== b.version
         ? { is: 'differs', how: `${b.name}: version ${a.version} then, version ${b.version} now` }
@@ -367,6 +384,12 @@ export function compareRuns(check: RunSide, now: RunSide): Compared {
       file(check) === file(now)
         ? { is: 'same', how: `same file: ${file(now)}` }
         : { is: 'differs', how: `${file(check)} then, ${file(now)} now` };
+  // AFS-498: the same version can have given its hosts other values (a new read).
+  if (changed?.other.length)
+    inventory = {
+      is: 'differs',
+      how: `${inventory.how}; other variables for ${list(changed.other)}`,
+    };
 
   return { commit, inputs, selection, devices, inventory };
 }
@@ -463,7 +486,16 @@ export async function evidenceOf(
   if (mine) {
     const now = await comparedSide(mine, open);
     if (reported) now.hosts = [...new Set(reported.map(String))];
-    compared = compareRuns(await comparedSide(last, open), now);
+    const then = await comparedSide(last, open);
+    const both = now.hosts?.filter((h) => then.hosts?.includes(h)) ?? [];
+    compared = compareRuns(
+      then,
+      now,
+      then.workspace && now.workspace
+        ? ((await hostsChanged(db, then.workspace, now.workspace, both).catch(() => undefined)) ??
+            null)
+        : undefined,
+    );
     // AFS-431: what a worker reports is weighed, never trusted: hosts outside the hosts the run
     // was given cannot have been its devices.
     const given = now.chosen || now.typed ? [...(now.chosen ?? []), ...(now.typed ?? [])] : null;

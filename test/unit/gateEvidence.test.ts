@@ -6,9 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunView } from '@ansible-flow/core/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { gatesOf } from '../../src/server/approvals/gates';
+import { evidenceOf, gatesOf } from '../../src/server/approvals/gates';
+import { type Compared, comparedLines } from '../../src/server/approvals/types';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { answerText } from '../../src/server/inventories/answer';
+import { WorkspaceInventories } from '../../src/server/inventories/store';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
@@ -177,6 +180,93 @@ describe('AFS-431: evidence of a gate opened by a remote worker', () => {
       },
     });
     expect(JSON.stringify(gate?.evidence)).not.toContain('forged');
+  });
+
+  it('AFS-498: a name that points at another address since the check is said, and so is what else changed', async () => {
+    const worker = await online('site-a-03');
+    const db = database.db;
+    const inventories = new WorkspaceInventories(db);
+    const made = await inventories.create(
+      project.workspace,
+      { name: 'Branch lab', kind: 'dynamic' },
+      'dana',
+    );
+    // Three reads of the same version: another address, another variable, and the same again.
+    const answer = (address: string, site: string) =>
+      answerText(
+        JSON.stringify({
+          _meta: { hostvars: { 'fw-01': { ansible_host: address }, 'sw-edge-07': {} } },
+          all: { children: ['edge'] },
+          edge: { hosts: ['fw-01', 'sw-edge-07'], vars: { site } },
+        }),
+      );
+    const reads = [
+      answer('192.0.2.10', 'north'),
+      answer('192.0.2.99', 'north'),
+      answer('192.0.2.10', 'south'),
+      answer('192.0.2.10', 'north'),
+    ];
+    const at = new Date().toISOString();
+    for (const [i, read] of reads.entries())
+      await db
+        .insertInto('workspace_inventory_read')
+        .values({
+          inventory_id: made.id,
+          number: i + 1,
+          ...read,
+          version: 1,
+          first_at: at,
+          last_at: at,
+        })
+        .execute();
+    const ran = (id: string, read: number) =>
+      db
+        .updateTable('run')
+        .set({
+          inventory_id: made.id,
+          inventory_name: 'Branch lab',
+          inventory_version: 1,
+          inventory_read: read,
+          view_json: JSON.stringify(view(['fw-01', 'sw-edge-07'])),
+        })
+        .where('id', '=', id)
+        .execute();
+    const check = await launch(worker);
+    await ran(check.id, 1);
+    await db
+      .updateTable('run')
+      .set({ mode: 'check', state: 'succeeded', ended_at: new Date().toISOString() })
+      .where('id', '=', check.id)
+      .execute();
+    await new Promise((r) => setTimeout(r, 5));
+    const run = await launch(worker);
+    const compared = async (read: number) => {
+      await ran(run.id, read);
+      const e = await evidenceOf(db, {
+        id: run.id,
+        config,
+        commit: run.commit,
+        createdAt: run.createdAt,
+      });
+      return comparedLines(e?.checkRun?.compared as Compared)
+        .filter((l) => l.key === 'devices' || l.key === 'inventory')
+        .map((l) => l.text);
+    };
+    const same = 'same version: Branch lab, version 1; read 1 then, read';
+    expect(await compared(2)).toEqual([
+      'Devices: differ: another address for fw-01',
+      `Inventory: ${same} 2 now`,
+    ]);
+    expect(await compared(3)).toEqual([
+      'Devices: same (2 devices)',
+      `Inventory: differs: ${same} 3 now; other variables for fw-01, sw-edge-07`,
+    ]);
+    expect(await compared(4)).toEqual(['Devices: same (2 devices)', `Inventory: ${same} 4 now`]);
+    // A read no longer kept: not said to be the same.
+    expect((await compared(9))[0]).toBe(
+      'Devices: not verified: the same names, but their addresses could not be compared',
+    );
+    await db.deleteFrom('run').where('id', '=', run.id).execute();
   });
 
   it('a report of hosts the run was not given is not verified, not taken as its devices', async () => {

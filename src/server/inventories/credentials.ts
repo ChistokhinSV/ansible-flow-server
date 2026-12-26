@@ -88,7 +88,10 @@ interface Connections {
  * Read from the text in one pass: a range's line is one place for all its hosts, and nothing is
  * left out of a large inventory (the pages' model leaves the hosts' variables out of one).
  */
-function connectionsOf(written: string): Connections {
+function connectionsOf(
+  written: string,
+  each?: (target: { group?: string; hosts?: string[] }, name: string, value: string) => void,
+): Connections {
   const text = isAnswer(written) ? answerToRead(written) : written;
   const doc = parseDocument(text, { uniqueKeys: false, logLevel: 'error' });
   const out: Connections = {
@@ -116,6 +119,8 @@ function connectionsOf(written: string): Connections {
     const names = target.group !== undefined ? [target.group] : (target.hosts ?? []);
     const own = target.group !== undefined ? out.own.group : out.own.host;
     for (const [name, pair, map] of pairsOf(node)) {
+      if (each)
+        each(target, name, JSON.stringify(isNode(pair.value) ? pair.value.toJS(doc) : pair.value));
       const part = partOf(name);
       if (part) for (const n of names) own.set(n, (own.get(n) ?? new Set()).add(part));
       if (name === 'ansible_group_priority' && target.group !== undefined) {
@@ -229,6 +234,48 @@ export function hostCredentials(model: InventoryModel, text: string): Map<string
     if (last) result.set(h.name, named.get(last) as string[]);
   }
   return result;
+}
+
+/** Where a host is reached: another value is another device under the same name. */
+const ADDRESS_VARS = ['ansible_host', 'ansible_ssh_host', 'ansible_port', 'ansible_ssh_port'];
+
+/**
+ * AFS-498: of these hosts, those another text of an inventory gives another address, and those
+ * whose other variables differ; names only, never a value. As Ansible decides a variable: the
+ * host's own, else its last group's.
+ */
+export function changedHosts(
+  then: { model: InventoryModel; text: string },
+  now: { model: InventoryModel; text: string },
+  hosts: readonly string[],
+): { address: string[]; other: string[] } {
+  const valuesOf = ({ model, text }: { model: InventoryModel; text: string }) => {
+    const written = new Map<string, Map<string, string>>();
+    const read = connectionsOf(text, ({ group, hosts: names }, name, value) => {
+      for (const at of group !== undefined ? [`g ${group}`] : (names ?? []).map((h) => `h ${h}`))
+        written.set(at, (written.get(at) ?? new Map()).set(name, value));
+    });
+    const order = groupsInOrder(model, read.priority);
+    const known = new Map(model.hosts.map((h) => [h.name, h]));
+    return (name: string) => {
+      const host = known.get(name);
+      const all = new Map<string, string>();
+      for (const at of [...(host ? order(host) : []).map((g) => `g ${g}`), `h ${name}`])
+        for (const [k, v] of written.get(at) ?? []) all.set(k, v);
+      return all;
+    };
+  };
+  const was = valuesOf(then);
+  const is = valuesOf(now);
+  const address: string[] = [];
+  const other: string[] = [];
+  for (const host of hosts) {
+    const [a, b] = [was(host), is(host)];
+    const differ = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k));
+    if (differ.some((k) => ADDRESS_VARS.includes(k))) address.push(host);
+    if (differ.some((k) => !ADDRESS_VARS.includes(k))) other.push(host);
+  }
+  return { address, other };
 }
 
 /**
