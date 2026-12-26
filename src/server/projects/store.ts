@@ -395,6 +395,8 @@ export async function updateProject(
   id: string,
   change: ProjectChange,
   allowLocal: boolean,
+  /** AFS-498: says why the project cannot take the branch it is given, once all else is in order. */
+  branchProblem?: (next: Project) => Promise<string | undefined>,
 ): Promise<Project> {
   // AFS-150: each problem with the field it is about, for the Settings form to show it there.
   const problems: [string | undefined, string][] = [
@@ -436,6 +438,21 @@ export async function updateProject(
     change.gitCredential === undefined &&
     change.gitUrl !== undefined &&
     https(change.gitUrl) !== https(current.gitUrl);
+  if (change.gitRef !== undefined && branchProblem) {
+    const { gitCredential: before, ...rest } = current;
+    const gitCredential = dropped
+      ? undefined
+      : change.gitCredential === undefined
+        ? before
+        : (change.gitCredential ?? undefined);
+    const why = await branchProblem({
+      ...rest,
+      gitRef: change.gitRef.trim(),
+      ...(change.gitUrl !== undefined ? { gitUrl: change.gitUrl.trim() } : {}),
+      ...(gitCredential ? { gitCredential } : {}),
+    });
+    if (why) throw new ProjectError('invalid', why, 'gitRef');
+  }
   const moved =
     change.gitUrl !== undefined ||
     change.gitRef !== undefined ||
