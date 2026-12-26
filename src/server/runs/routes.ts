@@ -38,21 +38,45 @@ const FIRST_OUTPUT = 1024 * 1024;
 const LOOK_MS = 1000;
 const KEEP_ALIVE_MS = 15_000;
 
-/** Up to `max` bytes of a file from `from`, and where it ended. */
+/**
+ * AFS-485: how much of the output's `bytes` ends whole: not inside a letter of more bytes than
+ * one, nor inside a colour code. The rest goes with the next piece.
+ */
+export function wholeEnd(bytes: Buffer): number {
+  let end = bytes.length;
+  for (let back = 1; back <= Math.min(4, end); back++) {
+    const byte = bytes[end - back] as number;
+    if ((byte & 0xc0) === 0x80) continue;
+    const needs = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+    if (needs > back) end -= back;
+    break;
+  }
+  const code = bytes.lastIndexOf(0x1b, end - 1);
+  // A colour code is short: an escape far back is some other text, and holds nothing up.
+  if (
+    end > 0 &&
+    code >= Math.max(0, end - 32) &&
+    /^.(?:\[[0-?]*[ -/]*)?$/s.test(bytes.toString('latin1', code, end))
+  )
+    end = code;
+  return end;
+}
+
+/** Up to `max` bytes of a file from `from`, and whether they are its last ones. */
 async function readFrom(
   file: string,
   from: number,
   max: number,
-): Promise<{ text: string; next: number }> {
+): Promise<{ bytes: Buffer; last: boolean }> {
   const handle = await open(file, 'r').catch(() => undefined);
-  if (!handle) return { text: '', next: from };
+  if (!handle) return { bytes: Buffer.alloc(0), last: true };
   try {
     const { size } = await handle.stat();
     const start = Math.min(from, size);
     const length = Math.min(size - start, max);
     const buffer = Buffer.alloc(length);
-    await handle.read(buffer, 0, length, start);
-    return { text: buffer.toString('utf8'), next: start + length };
+    const { bytesRead } = await handle.read(buffer, 0, length, start);
+    return { bytes: buffer.subarray(0, bytesRead), last: start + bytesRead >= size };
   } finally {
     await handle.close();
   }
@@ -341,20 +365,18 @@ export function registerRuns(
         sending = sending.then(async () => {
           if (!file || !streaming) return;
           for (;;) {
-            const piece = await readFrom(file, next, 256 * 1024);
-            if (!piece.text) return;
-            if (all) {
-              next = piece.next;
-              send('output', { text: piece.text, next });
-              continue;
-            }
-            // A reader gets whole lines, so no log point line is cut where it would be read; the
-            // end of a run that ended goes as it is.
-            const end = piece.text.lastIndexOf('\n') + 1;
-            const whole = end > 0 ? piece.text.slice(0, end) : ended ? piece.text : '';
-            if (!whole) return;
-            next += Buffer.byteLength(whole, 'utf8');
-            send('output', { text: outputForReader(whole), next });
+            const { bytes, last } = await readFrom(file, next, 256 * 1024);
+            if (!bytes.length) return;
+            // The end of a run that ended goes as it is.
+            const asIs = ended && last ? bytes.length : wholeEnd(bytes);
+            const lines = bytes.lastIndexOf(0x0a) + 1;
+            // A piece of a longer output ends with a line; the newest output goes as it comes.
+            // A reader gets whole lines, so no log point line is cut where it would be read.
+            const end = all ? (last ? asIs : lines || asIs) : lines || (ended ? asIs : 0);
+            if (!end) return;
+            const text = bytes.toString('utf8', 0, end);
+            next += end;
+            send('output', { text: all ? text : outputForReader(text), next });
           }
         });
         return sending;
@@ -370,7 +392,12 @@ export function registerRuns(
           () => 0,
         );
         if (size > FIRST_OUTPUT) {
-          next = size - FIRST_OUTPUT;
+          // AFS-485: from a line's start, not from inside a letter or a colour code.
+          const from = size - FIRST_OUTPUT;
+          const { bytes } = await readFrom(file, from, 256 * 1024);
+          const line = bytes.indexOf(0x0a) + 1;
+          const letter = bytes.findIndex((b) => (b & 0xc0) !== 0x80);
+          next = from + (line || Math.max(0, letter));
           send('output', { text: `… ${next} bytes of earlier output are not shown here\n`, next });
         }
       }
