@@ -2028,6 +2028,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
       ) : outcomes?.hosts.length ? (
         <HostOutcomes
           data={outcomes}
+          run={run.id}
           onOutput={toHostError}
           more={(host) => (
             <HostOutput

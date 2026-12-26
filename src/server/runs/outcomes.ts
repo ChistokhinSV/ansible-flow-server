@@ -598,8 +598,20 @@ export function reportedWords(words: string): string {
       : words;
 }
 
+/**
+ * AFS-485: the count a line is in (`counts`' key), as the counts put it: where it ended, once. The
+ * pages have the same (hostOutcomes.tsx `countOf`).
+ */
+export function countKeyOf(line: HostOutcomeLine): string {
+  if (['unreachable', 'stopped', 'not reached'].includes(line.outcome)) return line.outcome;
+  if (line.rolledBack) return 'rolled back';
+  if (line.notChecked && line.ok) return 'not checked';
+  if (line.end) return `end:${line.end.key}`;
+  return line.outcome === 'failed' ? 'failed' : 'unknown';
+}
+
 export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: RunQueue }): void {
-  app.get<{ Params: { id: string }; Querystring: { page?: number } }>(
+  app.get<{ Params: { id: string }; Querystring: { page?: number; count?: string } }>(
     '/api/v1/runs/:id/hosts',
     {
       schema: {
@@ -610,7 +622,11 @@ export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: 
         },
         querystring: {
           type: 'object',
-          properties: { page: { type: 'integer', minimum: 1, maximum: 10_000 } },
+          properties: {
+            page: { type: 'integer', minimum: 1, maximum: 10_000 },
+            // AFS-485: only the hosts of one count, by its key.
+            count: { type: 'string', minLength: 1, maxLength: 200 },
+          },
           additionalProperties: false,
         },
       },
@@ -621,7 +637,8 @@ export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: 
       const run = await deps.queue.get(request.params.id);
       if (!run) return reply.code(404).send({ error: 'not_found', message: 'No such run' });
       const results = await runResults(deps, run);
-      const lines = results?.lines ?? [];
+      const { count } = request.query;
+      const lines = (results?.lines ?? []).filter((l) => !count || countKeyOf(l) === count);
       const page = request.query.page ?? 1;
       const from = (page - 1) * OUTCOME_PAGE;
       const hosts = lines.slice(from, from + OUTCOME_PAGE);
@@ -630,7 +647,9 @@ export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: 
         ...(results ? { counts: results.counts } : {}),
         // AFS-411: the ends reached, for one block each; the outputs, for the table's columns.
         ...(results?.ends.length ? { ends: results.ends } : {}),
-        ...(results?.outputs && page === 1 ? { outputs: pick(results.outputs, hosts) } : {}),
+        ...(results?.outputs && (page === 1 || count)
+          ? { outputs: pick(results.outputs, hosts) }
+          : {}),
         total: lines.length,
         page,
         ...(from + OUTCOME_PAGE < lines.length ? { next: page + 1 } : {}),

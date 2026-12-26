@@ -283,6 +283,14 @@ describe('one line per host (AFS-213)', () => {
       total: number;
     };
     expect(body.total).toBe(5);
+    // AFS-485: the hosts of one count, for a run of more than a page: as many as it says.
+    for (const c of body.counts) {
+      const of = (await (
+        await get(`/api/v2/runs/${run.id}/hosts?count=${encodeURIComponent(c.key)}`)
+      ).json()) as { hosts: unknown[]; total: number; counts: unknown[] };
+      expect([c.key, of.hosts.length, of.total]).toEqual([c.key, c.count, c.count]);
+      expect(of.counts).toEqual(body.counts);
+    }
     // Five hosts, five counted: the rolled-back host once, not also at the Failed end it reached.
     expect(body.counts).toEqual([
       { key: 'end:done', label: 'upgraded', count: 2 },

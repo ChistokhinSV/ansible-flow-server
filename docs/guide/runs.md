@@ -331,7 +331,8 @@ the total reads "unknown" and nothing is counted.
 
 Over the API, `GET /api/v2/runs/{id}` and `GET /api/v2/runs/{id}/hosts` give `counts`: each with
 `key` (`end:<key>` for an end, else the word), `label` and `count`, and `failed` for an end that
-fails the run.
+fails the run. `/hosts` answers 500 hosts a page; `?count=<key>` gives only the hosts of that count
+(`?count=failed`).
 
 ### How each host went
 
