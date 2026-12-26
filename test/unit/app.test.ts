@@ -5,6 +5,7 @@ import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { instanceId } from '../../src/server/db/settings';
 import { createLogger } from '../../src/server/log';
+import { readiness } from '../../src/server/ops/health';
 
 let database: Database;
 let app: FastifyInstance;
@@ -51,6 +52,26 @@ describe('the HTTP server', () => {
       checks: { database: { state: 'fail' } },
     });
     expect(lines.some((line) => line.includes('The database does not answer'))).toBe(true);
+  });
+
+  it('AFS-499: the checks and the pages answer a browser with a session while the database is away', async () => {
+    const get = (url: string) =>
+      app.inject({ method: 'GET', url, headers: { cookie: `afs_session=${'x'.repeat(43)}` } });
+    await database.close();
+    expect((await get('/healthz')).statusCode).toBe(200);
+    expect((await get('/readyz')).statusCode).toBe(503);
+    // The page's own answer (no pages are built here), not a 500.
+    expect((await get('/')).statusCode).toBe(404);
+    // Who is asking still matters to the API.
+    expect((await get('/api/v2/session')).statusCode).toBe(500);
+  });
+
+  it('AFS-499: a database that hangs is unavailable, soon', async () => {
+    const hangs = { kind: 'postgres', ping: () => new Promise<void>(() => undefined) };
+    expect(await readiness({ database: hangs, waitMs: 20 })).toMatchObject({
+      status: 'unavailable',
+      checks: { database: { state: 'fail' } },
+    });
   });
 
   it('/api/v1/meta names the server, its versions and this installation', async () => {
