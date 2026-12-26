@@ -8,6 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { servedAtV1 } from '../../src/server/api/v1gate';
 import { buildApp } from '../../src/server/app';
+import { SESSION_COOKIE, startSession } from '../../src/server/auth/sessions';
 import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
@@ -24,6 +25,7 @@ describe('the /api/v1 gate', () => {
   let database: Database;
   let app: FastifyInstance;
   let dana: string;
+  let page: string;
   let admin: string;
   let sync: ProjectSync;
   const root = mkdtempSync(join(tmpdir(), 'afs-v1gate-'));
@@ -34,6 +36,7 @@ describe('the /api/v1 gate', () => {
     await emptyPeople(database.db);
     const user = await createUser(database.db, { login: 'dana', name: 'Dana Whitfield' });
     dana = (await createToken(database.db, user.id, { name: 'ci-nightly' })).token;
+    page = await startSession(database.db, user.id, {});
     const boss = await createUser(database.db, { login: 'root', name: 'Admin', admin: true });
     admin = (await createToken(database.db, boss.id, { name: 'admin' })).token;
     const log = createLogger({ level: 'silent', format: 'json', write: () => undefined });
@@ -74,6 +77,31 @@ describe('the /api/v1 gate', () => {
     });
     expect(write.statusCode).toBe(410);
     expect((await get('/api/v2/workspaces')).statusCode).toBe(200);
+  });
+
+  it('AFS-499: a page left open over the upgrade is told to reload, a client is not', async () => {
+    const asked = async (url: string, headers: Record<string, string>) => {
+      const reply = await app.inject({ method: 'POST', url, headers });
+      expect(reply.statusCode, url).toBe(410);
+      return reply.json();
+    };
+    const cookie = `${SESSION_COOKIE}=${page}`;
+    // Of a route that left v1, and of one renamed in 1.4 (a 1.3.1 page).
+    for (const [url, now] of [
+      ['/api/v1/workspaces', '/api/v2/workspaces'],
+      ['/api/v1/launch-configs/c1', '/api/v2/operations/c1'],
+    ] as const)
+      for (const headers of [{ cookie }, { 'sec-fetch-site': 'same-origin' }] as Record<
+        string,
+        string
+      >[]) {
+        const told = await asked(url, headers);
+        expect(told).toMatchObject({ error: 'gone', movedTo: now });
+        expect(told.message).toMatch(/was not done\. .*reload this page/);
+        expect(told.message).not.toContain('/api/');
+      }
+    const client = await asked('/api/v1/launch-configs/c1', { authorization: `Bearer ${dana}` });
+    expect(client.message).toContain('is now /api/v2/operations/c1');
   });
 
   it('the facade and the protocols with their own version still answer, deprecated', async () => {

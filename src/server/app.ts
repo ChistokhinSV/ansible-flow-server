@@ -9,7 +9,7 @@ import { registerActions } from './actions/routes';
 import { registerCatalog } from './api/catalog';
 import { registerIdempotency } from './api/idempotency';
 import { plainInvalid } from './api/invalid';
-import { movedReply, movedTo } from './api/moved';
+import { fromPage, movedReply, movedTo, reloadReply } from './api/moved';
 import { registerV1Facade } from './api/v1facade';
 import { registerV1Gate } from './api/v1gate';
 import { type ApiMeta, apiMeta, routedUrl, versionOf } from './api/versions';
@@ -562,7 +562,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     // AFS-408: an address of before 1.4 says where it went, before the pages get a say. Only v1
     // had them; under v2 they never were.
     const now = versionOf(path) === 'v2' ? undefined : movedTo(path);
-    if (now) return reply.code(410).send(movedReply(path, now));
+    if (now)
+      return reply.code(410).send(fromPage(request) ? reloadReply(now) : movedReply(path, now));
     return (
       web?.(request, reply) ??
       reply.code(404).send({ error: 'not_found', message: `Nothing at ${path}` })

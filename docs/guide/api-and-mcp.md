@@ -50,6 +50,7 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
     callback, and `GET /api/v1/meta`.
 
   Every other `/api/v1` address answers 410 with `movedTo`, its `/api/v2` address; nothing runs.
+  A page of the server left open over the upgrade is told to be reloaded.
   Every `/api/v1` answer carries `Deprecation: true`. **Govern › Settings › Upgrade report** lists
   who still calls `/api/v1`: each route and caller (a token by its name and owner), how often and
   when last.
