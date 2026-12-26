@@ -1168,6 +1168,17 @@ export function hostLines(
   return [...problem.values(), ...rest];
 }
 
+/**
+ * AFS-485: names the browser's tab. A part of the page and not of RunPage: the workbench names the
+ * tab itself (it says a pause there), and the report has no other part that does.
+ */
+function TabTitle({ title }: { title: string }) {
+  useEffect(() => {
+    document.title = `${title} · Ansible Flow Server`;
+  }, [title]);
+  return null;
+}
+
 /** The workbench's Problems: why each host failed or was not reached, where it did. */
 export function WhyList({
   whys,
@@ -2470,6 +2481,7 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
         </div>
       ) : report ? (
         <div className="run-report" ref={body} data-run-report>
+          <TabTitle title={title} />
           {/* AFS-411: the run's number and where it is, from queued through a gate to its end. */}
           <StatusBlock
             run={run.id}

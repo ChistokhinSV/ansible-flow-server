@@ -358,6 +358,17 @@ scenarios:
     id: debugEnded.id,
     state: 'failed',
     step: endedStep,
+    // AFS-485: why a host failed, with a path longer than a phone is wide.
+    summary: {
+      ...debugView.summary,
+      failures: [
+        {
+          host: 'localhost',
+          task: 'Read the minimal facts',
+          msg: `Unable to find '/etc/${LONG.replaceAll('-', '_')}/running_config_before_the_change.cfg'`,
+        },
+      ],
+    },
   };
   // AFS-271: a real run waiting at an approval the person signed in may decide, saying what each
   // answer lets happen, with a check run of the same configuration before it as evidence.

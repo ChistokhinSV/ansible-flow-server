@@ -17,7 +17,7 @@ or notifying anyone.
   [Access levels](people-and-sign-in.md#access-levels)) — narrowed to the step's named `approvers`
   when set in the flow. Administrators can always decide.
 - **No self-approval by default**: whoever launched the run cannot approve it unless an
-  administrator enables **A launcher decides their own approvals** under **Govern › Access**
+  administrator enables **Who launched a run may decide its approvals** under **Govern › Access**
   (`selfApprove`).
 - **The same holds for who chose what an unattended run does.** A schedule or a
   [signed link](actions.md#signed-links-automated-triggers) launches as its owner, whoever changed
@@ -112,10 +112,10 @@ Details in the editor; see the designer's guide on approvals).
   it as text, without the tags, at most 2,000 characters.
 - **Styles and pictures**: when your flows come from your own sources, an administrator can set
   **Summary HTML** to `trusted` (**Settings** → **Runs**, or `AFS_SUMMARY_HTML=trusted`). Then
-  summaries also keep `style` and `class` attributes and pictures (`<img>` from `https` or inline
-  `data:` images), for example
-  `<p style="color:red;">Checked {{ afd_hosts | length }} hosts</p>`. Scripts, event handlers,
-  forms, frames and `<style>` elements are removed at both levels. The flow's canvas renders the
+  summaries also keep `style` attributes and pictures (`<img>` from `https` or inline `data:`
+  images), for example `<p style="color:red;">Checked {{ afd_hosts | length }} hosts</p>`.
+  Whatever its styles say, a summary stays inside its own box on the page. `class` attributes,
+  scripts, event handlers, forms, frames and `<style>` elements are removed at both levels. The flow's canvas renders the
   summaries in its run panel at the same level.
 - **Secrets**: the run's secret values are masked in it, as in the run's output. A value that is
   secret but not known to the server as one (computed on a device, say) is not: do not put such

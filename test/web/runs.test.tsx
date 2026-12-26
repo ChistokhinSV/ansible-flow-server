@@ -1509,6 +1509,13 @@ describe('AFS-398: a run as a report', () => {
     expect(screen.queryByTitle('Run 7 on the canvas')).toBeNull();
   });
 
+  it('AFS-485: the tab names the run in the report too', async () => {
+    routes = failedRun('ro');
+    await open();
+    await screen.findByRole('button', { name: 'Diagram' });
+    await waitFor(() => expect(document.title).toMatch(/ #7 · Ansible Flow Server$/));
+  });
+
   it('an operator runs the failed hosts again from a button of its own', async () => {
     let asked: unknown;
     routes = {
