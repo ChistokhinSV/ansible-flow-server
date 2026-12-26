@@ -48,6 +48,12 @@ export class FakeEngine implements EngineCli {
     this.asked.push(args.join(' '));
     if (this.away) throw new Error('Cannot connect to the Docker daemon');
     if (args[0] === 'ps') return this.status === 'none' ? '' : 'c0ffee';
+    // What a start asks of the containers it finds: whose each is (AFS-477).
+    if (args[0] === 'inspect' && args[2]?.includes('"mounts"'))
+      return args
+        .slice(3)
+        .map((id) => JSON.stringify({ id, labels: {}, mounts: [] }))
+        .join('\n');
     if (args[0] === 'inspect')
       return JSON.stringify({ Status: this.status, ExitCode: this.exitCode });
     if (args[0] === 'rm') this.gone();

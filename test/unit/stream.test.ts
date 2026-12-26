@@ -1207,6 +1207,8 @@ for (const [name, config] of databases) {
         await streamer.round();
         await until(() => rx.got().some((m) => m.includes(entry.id)), 2_000);
         expect(Date.now() - at).toBeLessThan(2_000);
+        // The line arrives before it is counted sent: the round after that has written it down.
+        await streamer.round();
         const status = (await getSink(db(), s.id))?.status;
         expect(status?.nextTryAt).toBeUndefined();
         // The errors were the old addresses': none is left on a destination that sends.

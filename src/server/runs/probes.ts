@@ -99,7 +99,7 @@ export interface ProbesOptions {
   probeDir: string;
   source: ProbeSource;
   /** Every container gets it, so a stopped server's are found and removed. */
-  labels: string[];
+  labels: () => string[];
   /** Where a registry sign-in keeps its files for a moment. */
   secretsDir: string;
   log: Logger;
@@ -217,7 +217,7 @@ export class InventoryProbes {
       // AFS-424: a workspace inventory, as a file of this probe's own checkout.
       if (q.inventoryText !== undefined && q.inventory)
         await writeFile(join(workdir.dir, q.inventory), q.inventoryText, { mode: 0o644 });
-      const options = this.options.labels.flatMap((l) => ['--label', l]);
+      const options = this.options.labels().flatMap((l) => ['--label', l]);
       const env: Environment = {
         kind: 'container',
         engine,

@@ -1,7 +1,7 @@
 // The database's tables, as the query builder knows them. One schema for SQLite and PostgreSQL
 // (ADR-0005): times are ISO 8601 text in UTC, truth values are 0 or 1, structured values are JSON
 // text, ids are text. Nothing here depends on a type only one of the two databases has.
-import type { Generated } from 'kysely';
+import type { ColumnType, Generated } from 'kysely';
 
 /** A time as text: `2026-11-13T08:44:37.512Z`. Sorts as it reads. */
 export type IsoTime = string;
@@ -480,6 +480,11 @@ export interface RunTable {
   dev_bundle: string | null;
   /** AFS-34: the schedule that launched it. */
   schedule_id: string | null;
+  /**
+   * AFS-493: who else decided what it does, and the signed link it came by
+   * (approvals/shapers.ts LaunchedThrough), as JSON; null: its launcher alone.
+   */
+  shaped_by_json: string | null;
   /** AFS-175: started through an action: the action's title then; null: not through one. */
   action_title: string | null;
   /**
@@ -803,9 +808,23 @@ export interface ScheduleTable {
   last_errors_json: string | null;
   /** AFS-210: why the server turned it off (its flow moved or deleted); null otherwise. */
   off_why: string | null;
+  /** AFS-478: the fire under way (schedules.ts, `Firing`); null: none. */
+  firing_json: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
+}
+
+/** AFS-493: who last changed each setting that decides what a schedule or an operation runs. */
+export interface SettingChangeTable {
+  /** `schedule` or `operation`. */
+  kind: string;
+  object_id: string;
+  /** A setting's name; a start value is `inputs.<name>`; `made`: who made the schedule. */
+  setting: string;
+  user_id: string;
+  login: string;
+  at: IsoTime;
 }
 
 export interface DevBundleTable {
@@ -1108,6 +1127,7 @@ export interface Schema {
   flow_draft_edit: FlowDraftEditTable;
   dev_bundle: DevBundleTable;
   schedule: ScheduleTable;
+  setting_change: SettingChangeTable;
   environment: EnvironmentTable;
   workspace_inventory: WorkspaceInventoryTable;
   workspace_inventory_version: WorkspaceInventoryVersionTable;
@@ -1162,6 +1182,11 @@ export interface FlowDraftTable {
    * maps to its task, and the flow as first read (JSON). Null for a flow's draft.
    */
   role_json: string | null;
+  /**
+   * AFS-513: null: begun by a version that read YAML another way than Ansible, and not looked at
+   * yet. Else what the look found (OldValues, JSON; `{}` for a draft of this version).
+   */
+  reads_json: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** AFS-76: one edit of a draft: who made it and the text before and after (undo, marks). */

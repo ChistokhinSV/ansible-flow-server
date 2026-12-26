@@ -19,6 +19,19 @@ or notifying anyone.
 - **No self-approval by default**: whoever launched the run cannot approve it unless an
   administrator enables **A launcher decides their own approvals** under **Govern › Access**
   (`selfApprove`).
+- **The same holds for who chose what an unattended run does.** A schedule or a
+  [signed link](actions.md#signed-links-automated-triggers) launches as its owner, whoever changed
+  it last. So the run's approvals are not decided by:
+  - whoever made the schedule, or last changed its devices, inputs, mode, commit or rule, even when
+    somebody else owns it;
+  - whoever changed the operation it runs (its flow, inventory, devices, inputs, mode,
+    credentials, environment or its published form) after the schedule or the link was made.
+
+  They are not asked for the decision. Those who may decide read who set the schedule, who changed
+  the operation, or which signed link was used, beside who launched the run. **Run again** keeps this. A new name, a new
+  description or pausing the schedule bars nobody, and neither does a change made after the run was
+  launched. Who edits the flow in Git or a workspace inventory is not barred: the evidence below
+  shows those changes.
 
 ## Reviewing, deciding and timeouts
 
@@ -31,7 +44,12 @@ Before you decide, each gate shows what happens next:
 - **If nobody decides (`settings.timeout`)**: when an approval step configures `settings.timeout`
   and nobody decides in time, the gate times out and sends waiting hosts through its **`timeout`
   port, or through `rejected` when `timeout` is not wired**. A gate with no timeout says it has no
-  time limit and waits until someone decides.
+  time limit and waits until someone decides. A decision sent after the time ran out is refused
+  and says so: the run takes the path for no decision, never the approved one.
+- **If the server stops right after a decision**: a run that did not go on before the server
+  stopped goes on by itself only when the decision is at most 15 minutes old. An older one ends as
+  **failed** and says when it was decided and by whom: nothing after the approval ran, and someone
+  may have done the work by hand since. Check its devices, then start it again.
 - **This run found**: what this run found before the approval. When the approval step has a
   **Summary** in the flow, it is what the run computed for the approvers when the hosts got there,
   for example which hosts will change and from which version to which. Then the hosts that wait

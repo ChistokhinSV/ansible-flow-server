@@ -1,13 +1,13 @@
 // AFS-505: a check run's real changes inside roles, playbooks and included files are named before
 // it starts, and what cannot be read is said to be not known, never left out.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { afterAll, describe, expect, it } from 'vitest';
 import { happensOf } from '../../src/server/launch/happens';
-import { insideSteps } from '../../src/server/launch/insideSteps';
+import { closeLinksOut, insideSteps } from '../../src/server/launch/insideSteps';
 import { Git } from '../../src/server/projects/git';
 import { type TestRepo, testRepo } from './helpers/repo';
 
@@ -73,6 +73,34 @@ describe('AFS-505: what a check run does inside its steps', () => {
     expect(await insideSteps(git, 'edge', commit, FILE, plain)).toBeUndefined();
   });
 
+  it('looks at the plugins the repository keeps, wherever they are (AFD-506)', async () => {
+    const ntp = flow(step('ntp', { kind: 'module', ref: 'acme.net.ntp' }));
+    const own = flow(step('ntp', { kind: 'module', ref: 'set_ntp' }));
+    const act = '#!/bin/sh\necho changed\n';
+    for (const [doc, files] of [
+      [ntp, { 'collections/ansible_collections/acme/net/plugins/modules/ntp.sh': act }],
+      [own, { 'action_plugins/set_ntp.py': 'class ActionModule:\n    pass\n' }],
+      [own, { 'ansible.cfg': '[defaults]\nlibrary = ours\n', 'ours/set_ntp.sh': act }],
+    ] as const) {
+      const { git, commit } = await held(files as Record<string, string>);
+      const said = await insideSteps(git, 'edge', commit, FILE, doc);
+      expect(said?.unknown, JSON.stringify(files)).toEqual([expect.stringMatching(/^ntp \(/)]);
+    }
+  });
+
+  it('a folder that is a link out of the repository is named, and never read (AFD-506)', async () => {
+    const outside = mkdtempSync(join(root, 'outside-'));
+    writeFileSync(join(outside, 'set_ntp.sh'), '#!/bin/sh\n');
+    const dir = mkdtempSync(join(root, 'tree-'));
+    mkdirSync(join(dir, 'docs'));
+    // A junction needs no right on Windows; elsewhere it is a plain link.
+    symlinkSync(outside, join(dir, 'library'), 'junction');
+    symlinkSync(outside, join(dir, 'docs', 'more'), 'junction');
+    expect(await closeLinksOut(dir)).toEqual(['library']);
+    expect(readFileSync(join(outside, 'set_ntp.sh'), 'utf8')).toBe('#!/bin/sh\n');
+    expect(readFileSync(join(dir, 'library'), 'utf8')).toMatch(/not followed/);
+  });
+
   it('files that cannot be read leave the step not known', async () => {
     const { git } = await held({ 'README.md': 'Flows\n' });
     const doc = flow(step('apply', { kind: 'role', ref: 'site' }));
@@ -104,7 +132,12 @@ describe('AFS-505: what a check run does inside its steps', () => {
         return run(['rev-parse', 'HEAD']);
       });
       const doc = flow(step('apply', { kind: 'role', ref: 'site' }));
-      expect((await insideSteps(git, 'edge', commit, FILE, doc))?.steps ?? []).toEqual([]);
+      expect(await insideSteps(git, 'edge', commit, FILE, doc)).toEqual({
+        steps: [],
+        unknown: [
+          expect.stringMatching(/^apply \(role site: roles\/site\/tasks\/main\.yml is not/),
+        ],
+      });
     },
   );
 });

@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { engineFor } from '@ansible-flow/core/engine/engines';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import { durationSeconds } from '@ansible-flow/core/flow/duration';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { validateFlow } from '@ansible-flow/core/flow/validate';
 import type { RoleInfo, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
@@ -61,6 +62,7 @@ import { CONTAINER } from '@ansible-flow/core/run/command';
 import type { Schema } from '../db/schema';
 import { schemaIssues } from '../flows';
 import type { SourceRead } from '../inventories/reader';
+import { readSettings } from '../inventories/source';
 import { INVENTORY_FILE, inventoryGone, PROBE_INVENTORY } from '../inventories/store';
 import { typedHostsText } from '../launch/typedHosts';
 import {
@@ -81,12 +83,15 @@ import { type Following, followContainer } from './container';
 import { AGENT_FAILURES, CredentialProblem } from './credentials';
 import { NO_EVENTS } from './cut';
 import { keepInspected } from './debugStore';
+import { FolderHold } from './folderHold';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
 import { addsController, runLimit, withLimit } from './limit';
 import { GUARD_REFUSED, guardHosts, withGuard, writeGuard } from './limitGuard';
 import { failStranded, strandedHosts } from './outcomes';
+import { withPlaybookChanges } from './playbookChanges';
+import { addPlayHosts, neverReached } from './playHosts';
 import {
   type InventoryAnswer,
   InventoryProbes,
@@ -137,6 +142,10 @@ const INVENTORY_READ_MS = 5 * 60_000;
 const AGAIN_MS = 5_000;
 /** AFS-464: how long a stopping server waits for an engine that does not answer. */
 const LEAVE_MS = 10_000;
+/** AFS-480: how often an engine that runs use is asked whether it still answers. */
+const WATCH_MS = 10_000;
+/** AFS-480: an answer this fresh is taken for the next run too. */
+const FRESH_MS = 2_000;
 /** A run's output is kept up to this size. */
 const MAX_OUTPUT = 20 * 1024 * 1024;
 /** AFS-196: how long the end of a run waits for the targets the inventory does not have. */
@@ -187,6 +196,12 @@ export interface ExecutorOptions {
   engineDataDir?: string;
   /** This worker's name in the queue (a server's instance id). */
   worker: string;
+  /**
+   * AFS-473: what this worker's containers may be labelled with besides (an older version used
+   * its name, which a worker of another server on the same machine may have too): of those only
+   * the ones that mount this worker's own data folder are its.
+   */
+  formerWorkers?: () => string[];
   /** Runs at once on this worker. */
   slots: number;
   /** A run that takes longer is stopped. */
@@ -217,6 +232,7 @@ export interface ExecutorOptions {
   containerId?: () => Promise<string | undefined>;
   againMs?: number;
   leaveMs?: number;
+  watchMs?: number;
   /** Tests: how often the lease is kept alive. */
   heartbeatMs?: number;
   pollMs?: number;
@@ -298,6 +314,21 @@ export async function findEngine(wanted: ExecutorOptions['engine']): Promise<Eng
   return undefined;
 }
 
+/** AFS-477: another server runs on the data folder: what is there, and its containers, are its. */
+class FolderTaken extends Error {}
+
+/** What the engine says of a container that a start found with this server's label. */
+interface Left {
+  id: string;
+  labels: Record<string, string> | null;
+  mounts: { Source?: string }[] | null;
+  /** AFS-473: found by the name an older version labelled with: only a mount shows whose it is. */
+  former?: boolean;
+}
+const LEFT_FORMAT =
+  '{"id":{{json .Id}},"labels":{{json .Config.Labels}},"mounts":{{json .Mounts}}}';
+const slashed = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '');
+
 /** The files the run's container needs from the designer (the probe and the event callback). */
 const assetsProbe = () =>
   fileURLToPath(new URL('./probe', import.meta.resolve('@ansible-flow/assets/package.json')));
@@ -375,6 +406,17 @@ export class Executor implements Stepper {
   private again: NodeJS.Timeout | undefined;
   private saidWhy: string | undefined;
   private isReady = false;
+  /** AFS-477: another server runs on this data folder. */
+  private folderTaken = false;
+  private readonly hold: FolderHold;
+  private saidUnheld = false;
+  /** AFS-477: the data folder as the engine's machine has it: with the id, whose a container is. */
+  private dataAt: string | undefined;
+  /** AFS-480: the engine stopped answering since; and when it last did, and the asking of it. */
+  private engineAway = false;
+  private answeredAt = 0;
+  private asking: Promise<boolean> | undefined;
+  private watching: NodeJS.Timeout | undefined;
   private settled: () => void = () => undefined;
   /** AFS-464: runs are taken: nothing a stopped server left runs any more (or this one stops). */
   readonly ready = new Promise<void>((resolve) => {
@@ -407,6 +449,7 @@ export class Executor implements Stepper {
         ? new Workdirs(join(options.dataDir, 'work'), deps.git, deps.sync)
         : undefined;
     this.serverImage = options.image;
+    this.hold = new FolderHold(options.dataDir);
     // AFS-131: a stop asked on this server stops the run at once, not at the next heartbeat.
     // AFS-177: a paused step-by-step run is stopped where it waits (its stats written), not killed.
     if (deps.queue)
@@ -421,7 +464,7 @@ export class Executor implements Stepper {
       toHost: () => this.toHost,
       probeDir: this.probeDir,
       dir: join(options.dataDir, 'catalogs'),
-      labels: [this.label],
+      labels: () => this.labels,
       log: deps.log,
       ...(version
         ? { collection: { version, dir: () => this.collectionMount(), dest: COLLECTION_DEST } }
@@ -439,7 +482,7 @@ export class Executor implements Stepper {
           toHost: () => this.toHost,
           probeDir: this.probeDir,
           source,
-          labels: [this.label],
+          labels: () => this.labels,
           secretsDir: join(options.dataDir, 'secrets-tmp'),
           log: deps.log,
         })
@@ -562,7 +605,8 @@ export class Executor implements Stepper {
 
   /** AFS-37: the engine runs use now; undefined while none answers (/readyz). */
   get engineName(): string | undefined {
-    return this.options.runner ? 'test' : this.engine;
+    if (this.options.runner && !this.options.find) return 'test';
+    return this.engineAway ? undefined : this.engine;
   }
 
   /**
@@ -583,17 +627,11 @@ export class Executor implements Stepper {
         [
           'run',
           '--rm',
-          '--label',
-          this.label,
+          ...this.labelOptions,
           '-v',
           `${dir}:/afs-inventory:ro`,
           ...Object.keys(read.env).flatMap((name) => ['-e', name]),
-          // A source Ansible cannot parse is an error: otherwise it answers an empty inventory with
-          // a warning and exit 0, and that would replace the last good answer.
-          '-e',
-          'ANSIBLE_INVENTORY_UNPARSED_FAILED=True',
-          '-e',
-          'ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED=True',
+          ...Object.entries(readSettings(read.script)).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
           '--entrypoint',
           'ansible-inventory',
           read.image,
@@ -618,8 +656,12 @@ export class Executor implements Stepper {
             if (err)
               reject(
                 new Error(
-                  String(stderr).trim() ||
-                    (err.killed ? 'The read took longer than 5 minutes' : err.message),
+                  [
+                    ...(err.killed ? ['The read took longer than 5 minutes'] : []),
+                    String(stderr).trim(),
+                  ]
+                    .filter(Boolean)
+                    .join('\n') || err.message,
                 ),
               );
             else resolve(String(stdout));
@@ -642,6 +684,18 @@ export class Executor implements Stepper {
   }
 
   /**
+   * AFS-477: and the data folder it works in: the worker's name is in the database, so a copy of it
+   * has the same one.
+   */
+  private get labels(): string[] {
+    return [this.label, ...(this.dataAt ? [`afs.data=${this.dataAt}`] : [])];
+  }
+
+  private get labelOptions(): string[] {
+    return this.labels.flatMap((l) => ['--label', l]);
+  }
+
+  /**
    * Finds the engine and the data folder as its machine has it, removes what a stopped server left
    * (containers, folders), puts the designer's files where containers can mount them, and starts
    * taking runs. AFS-464: an engine that does not answer all of it is asked again until it does,
@@ -657,7 +711,9 @@ export class Executor implements Stepper {
 
   /** Why no run is taken now, for people whose run waits; undefined when runs are taken. */
   get notTaking(): string | undefined {
+    if (this.engineAway) return 'waits for its container engine, which does not answer';
     if (this.isReady) return undefined;
+    if (this.folderTaken) return 'takes no runs: another server runs on its data folder';
     if (this.options.engine === 'off') return 'runs nothing (AFS_CONTAINER_ENGINE=off)';
     return this.found
       ? 'waits for its container engine, which does not answer everything it is asked'
@@ -677,7 +733,11 @@ export class Executor implements Stepper {
       }
       why = 'No container engine answers: runs wait in the queue';
     } catch (e) {
-      why = `The container engine did not answer all it was asked, so no run is taken: ${e instanceof Error ? e.message : String(e)}`;
+      this.folderTaken = e instanceof FolderTaken;
+      why =
+        e instanceof FolderTaken
+          ? e.message
+          : `The container engine did not answer all it was asked, so no run is taken: ${e instanceof Error ? e.message : String(e)}`;
     }
     // Said once, not at every try.
     if (why !== this.saidWhy) this.deps.log.warn({ engine: this.options.engine }, why);
@@ -694,6 +754,20 @@ export class Executor implements Stepper {
     // Containers mount files from the data folder only. AFS-35: when the server itself runs in a
     // container, the engine knows that folder by another path: found once, used for every mount.
     if (real) {
+      const held = await this.hold.take();
+      if (held.state === 'taken')
+        throw new FolderTaken(
+          `Another server runs on the data folder ${this.options.dataDir}: this one takes no run until that one has stopped. Give each server a data folder of its own`,
+        );
+      if (held.state === 'unknown' && !this.saidUnheld) {
+        this.saidUnheld = true;
+        this.deps.log.info(
+          { folder: this.options.dataDir, why: held.why },
+          'Whether another server runs on the data folder cannot be told here: never start two on one',
+        );
+      }
+      this.folderTaken = false;
+      if (this.stopping) return await this.hold.release();
       const found = await hostPaths({
         dataDir: this.options.dataDir,
         ...(this.options.engineDataDir ? { engineDataDir: this.options.engineDataDir } : {}),
@@ -701,6 +775,7 @@ export class Executor implements Stepper {
         inspect: (id) => ask(['inspect', '--format', '{{json .Mounts}}', id]),
       });
       this.toHost = found.toHost;
+      this.dataAt = slashed(found.toHost(this.options.dataDir));
       const paths = { data: this.options.dataDir, engine: found.toHost(this.options.dataDir) };
       if (found.why)
         this.deps.log.warn(
@@ -712,18 +787,23 @@ export class Executor implements Stepper {
           { how: found.how, ...paths },
           "The data folder as the engine's machine has it",
         );
-      await this.sweep(ask);
+      await this.sweep(ask, found.how !== 'none');
     }
     // After the containers: one that still ran would have lost its files half-way.
     const folders = (await this.workdirs?.sweep()) ?? 0;
     if (folders) this.deps.log.info({ folders }, 'Removed run folders a stopped server left');
     await rm(this.probeDir, { recursive: true, force: true });
     await cp(assetsProbe(), this.probeDir, { recursive: true });
+    await addPlayHosts(this.probeDir);
     if (this.stopping) return;
     // Known to the rest (inventory reads, catalogs) only now: they mount by the same paths.
     this.engine = engine;
     this.isReady = true;
     this.settled();
+    this.watching = setInterval(
+      () => void this.engineAnswers(),
+      this.options.watchMs ?? WATCH_MS,
+    ).unref();
     // AFS-331: a remote worker claims over HTTPS (worker/agent.ts) and hands each job to runJob.
     if (this.deps.queue) {
       this.timer = setInterval(() => void this.fill(), this.options.pollMs ?? POLL_MS);
@@ -738,15 +818,97 @@ export class Executor implements Stepper {
   /**
    * Removes the containers a stopped server left. AFS-464: done only when the engine shows that
    * none is left: one of them may still be changing the devices the next run is for.
+   *
+   * AFS-477: a server on a copy of this one's database has the same label, and its containers are
+   * not left: each is asked which data folder it works in, and only this one's are removed.
+   * `located`: the engine said where that is, so a container of an older server, without the
+   * label, is told by its mounts.
    */
-  private async sweep(ask: (args: string[]) => Promise<string>): Promise<void> {
-    const list = async () =>
-      (await ask(['ps', '-aq', '--filter', `label=${this.label}`])).split(/\s+/).filter(Boolean);
-    const ids = await list();
-    if (!ids.length) return;
-    await ask(['rm', '-f', '-v', ...ids]);
-    if ((await list()).length) throw new Error('containers a stopped server left are still there');
-    this.deps.log.warn({ containers: ids.length }, 'Removed containers a stopped server left');
+  private async sweep(ask: (args: string[]) => Promise<string>, located: boolean): Promise<void> {
+    const own = this.dataAt as string;
+    const mine = (c: Left) => {
+      const data = c.labels?.['afs.data'];
+      if (data !== undefined) return data === own;
+      const mounts = c.mounts ?? [];
+      if (!c.former && (!located || !mounts.length)) return true;
+      return mounts.some((m) => `${slashed(m.Source ?? '')}/`.startsWith(`${own}/`));
+    };
+    const labelled = async (label: string) =>
+      (await ask(['ps', '-aq', '--no-trunc', '--filter', `label=${label}`]))
+        .split(/\s+/)
+        .filter(Boolean);
+    const list = async (): Promise<Left[]> => {
+      const named = new Set(await labelled(this.label));
+      const ids = [...named];
+      // AFS-473: the label an older version of this worker used, another worker's name perhaps.
+      for (const former of this.options.formerWorkers?.() ?? [])
+        for (const id of await labelled(`afs.worker=${former}`))
+          if (!ids.includes(id)) ids.push(id);
+      if (!ids.length) return [];
+      const said = (await ask(['inspect', '--format', LEFT_FORMAT, ...ids]))
+        .split('\n')
+        .filter((l) => l.trim())
+        .map((l) => JSON.parse(l) as Left);
+      if (said.length !== ids.length) throw new Error('it did not say whose its containers are');
+      return said.map((c) => ({ ...c, former: !named.has(c.id) }));
+    };
+    const all = await list();
+    const left = all.filter(mine);
+    if (all.length > left.length)
+      this.deps.log.warn(
+        { containers: all.length - left.length, folder: own },
+        "Left alone containers that have this one's id or name and work in another data folder: they are another server's or worker's on this machine",
+      );
+    if (!left.length) return;
+    await ask(['rm', '-f', '-v', ...left.map((c) => c.id)]);
+    if ((await list()).some(mine))
+      throw new Error('containers a stopped server left are still there');
+    this.deps.log.warn({ containers: left.length }, 'Removed containers a stopped server left');
+  }
+
+  /**
+   * AFS-480: whether the engine answers now (asked anew when the last answer is not fresh): it may
+   * go and come back while the server runs. A run is not taken without it: it would only fail.
+   * What runs already is followed on its own (container.ts).
+   */
+  async engineAnswers(freshMs = FRESH_MS): Promise<boolean> {
+    const engine = this.engine;
+    if (!engine || !this.isReady || this.stopping) return false;
+    const { ask, find, runner } = this.options;
+    if (runner && !find && !ask) return true;
+    if (!this.engineAway && Date.now() - this.answeredAt < freshMs) return true;
+    this.asking ??= (
+      find?.() ??
+      ask?.(['version', '--format', '{{.Server.Version}}']).then(() => true) ??
+      findEngine(engine)
+    )
+      .then(Boolean, () => false)
+      .then((answers) => {
+        if (answers) this.answeredAt = Date.now();
+        if (this.stopping || answers !== this.engineAway) return answers;
+        this.engineAway = !answers;
+        if (answers) this.deps.log.info({ engine }, 'The container engine answers again');
+        else
+          this.deps.log.warn(
+            { engine },
+            'The container engine does not answer any more: runs wait in the queue until it does',
+          );
+        return answers;
+      })
+      .finally(() => {
+        this.asking = undefined;
+      });
+    return this.asking;
+  }
+
+  /** Whether a run waits: the engine is asked for a run only then, not at every look. */
+  private async anyQueued(): Promise<boolean> {
+    return !!(await this.deps.db
+      ?.selectFrom('run')
+      .select('id')
+      .where('state', '=', 'queued')
+      .limit(1)
+      .executeTakeFirst());
   }
 
   /** Takes queued runs while there is room. */
@@ -758,6 +920,7 @@ export class Executor implements Stepper {
       // AFS-163: kept fresh for the module catalogs, which cannot wait to ask.
       await this.defaultImage();
       while (!this.stopping && this.active.size < this.options.slots) {
+        if (!(await this.anyQueued()) || !(await this.engineAnswers()) || this.stopping) break;
         // AFS-331: the built-in worker `server` claims through the queue's one claim, in process.
         const job = await queue.claim(this.options.worker);
         if (!job) break;
@@ -920,6 +1083,7 @@ export class Executor implements Stepper {
     this.stopping = true;
     clearInterval(this.timer);
     clearTimeout(this.again);
+    clearInterval(this.watching);
     this.settled();
     for (const going of this.active.values()) going.abort('shutdown');
     // AFS-464: an engine that does not answer is not waited for without end.
@@ -929,6 +1093,7 @@ export class Executor implements Stepper {
     await Promise.allSettled([...this.active.values()].map((g) => g.done));
     clearTimeout(leave);
     await this.probes?.stop();
+    await this.hold.release();
   }
 
   /**
@@ -1011,8 +1176,7 @@ export class Executor implements Stepper {
         engine,
         image,
         options: [
-          '--label',
-          this.label,
+          ...this.labelOptions,
           '--label',
           `afs.run=${r.id}`,
           ...(this.options.scenarioRunner ? [] : await this.usernsOf(image)),
@@ -1175,6 +1339,12 @@ export class Executor implements Stepper {
     let steps: Parameters<typeof titleOf>[0] = [];
     /** AFS-422: the run's events, read when it ends, to say which devices a wrapped playbook served. */
     let eventsAtEnd: (() => Promise<string[]>) | undefined;
+    let flow: FlowDocument | undefined;
+    /** AFS-507: the view with what a wrapped playbook changed, which its summary has at no step. */
+    const withChanges = async (view: RunView): Promise<RunView> =>
+      view.summary && flow && eventsAtEnd && playbookSteps(flow).length
+        ? { ...view, summary: withPlaybookChanges(view.summary, flow, await eventsAtEnd()) }
+        : view;
     const line = (text: string) => {
       const said = hide(stripAnsi(text), hidden).trim();
       const target = skippedTarget(said);
@@ -1223,8 +1393,14 @@ export class Executor implements Stepper {
           : outcome === 'failed' && (cutOff || why)
             ? runningAtEnd()
             : undefined;
+      if (view) view = await withChanges(view);
+      // AFS-516: the devices of batches that never started; a run that went well had none.
+      const later =
+        view && outcome !== 'succeeded' && eventsAtEnd
+          ? neverReached(await eventsAtEnd(), view.summary?.hosts ?? [])
+          : [];
       const kept =
-        view && (at || skipped.size || cutOff || why)
+        view && (at || skipped.size || cutOff || why || later.length)
           ? {
               ...view,
               ...(at ? { stoppedAt: at } : {}),
@@ -1232,6 +1408,7 @@ export class Executor implements Stepper {
               ...(cutOff || (why && outcome === 'failed') ? { cutOff: true } : {}),
               ...(why && pausedAt ? { endedPaused: true } : {}),
               ...(skipped.size ? { skippedTargets: [...skipped] } : {}),
+              ...(later.length ? { neverReached: later } : {}),
             }
           : view;
       // AFS-147: a stopped run's output ends saying who stopped it and where, as its page does.
@@ -1278,6 +1455,19 @@ export class Executor implements Stepper {
       return ['failed', `The ${link.local ? 'server' : 'worker'} stopped during the run`];
     };
 
+    /**
+     * AFS-479: a run whose output the disk does not take leaves no events either: what it did
+     * would not be known. It is not started then; one that runs already goes on.
+     */
+    const cannotKeep = async (earlier = false) => {
+      const problem = await link.unwritable?.();
+      return problem
+        ? earlier
+          ? `Stopped before its next part: what the run says cannot be kept (${problem}). What the parts before it did stands, and nothing after them ran. Make room and look at their results before you run it again`
+          : `Not started: what the run says cannot be kept (${problem}), so nothing ran on any device. Make room, then run it again`
+        : undefined;
+    };
+
     let workdir: Workdir | undefined;
     let cleanup: (() => Promise<void>) | undefined;
     /** AFS-241: the run's secrets, read once; closed as the run ends. */
@@ -1296,6 +1486,7 @@ export class Executor implements Stepper {
       const doc = parseFlow(text).doc;
       if (!doc) return await finish('failed', `${r.flow.file} is not a flow at this commit`);
       steps = doc.nodes;
+      flow = doc;
       // AFS-424: its workspace inventory's version is let go once enough newer ones are saved.
       if (r.workspaceInventory && job.inventoryText === undefined)
         return await finish('failed', job.inventoryProblem ?? inventoryGone(r.workspaceInventory));
@@ -1422,8 +1613,7 @@ export class Executor implements Stepper {
         engine,
         image,
         options: [
-          '--label',
-          this.label,
+          ...this.labelOptions,
           '--label',
           `afs.run=${r.id}`,
           ...creds.options,
@@ -1450,7 +1640,7 @@ export class Executor implements Stepper {
             image,
             root: workdir.dir,
             probeDir: this.probeDir,
-            options: ['--label', this.label, '--label', `afs.run=${r.id}`],
+            options: [...this.labelOptions, '--label', `afs.run=${r.id}`],
             ...(this.toHost ? { toHost: this.toHost } : {}),
             log: this.deps.log,
             name: `afs-config-${r.id.slice(0, 12)}-${Date.now().toString(36)}`,
@@ -1715,10 +1905,11 @@ export class Executor implements Stepper {
           eventsAtEnd
         ) {
           const summary = view.summary;
-          const { served, added } = servedDevices(
-            await eventsAtEnd(),
-            generatedPlayNames(code.files),
-          );
+          const {
+            served,
+            added,
+            skipped: left,
+          } = servedDevices(await eventsAtEnd(), generatedPlayNames(code.files));
           if (added.length)
             return await finish(
               'failed',
@@ -1730,7 +1921,17 @@ export class Executor implements Stepper {
             ...summary.failures.map((f) => f.host),
             ...summary.unreachable,
           ]);
-          const nothing = devices.filter((h) => !served.has(h) && !failedAlready.has(h));
+          const idle = devices.filter((h) => !served.has(h) && !failedAlready.has(h));
+          // AFS-509: Ansible skips a command, shell or script task in a check. There is a task for
+          // the device, so the check did not fail; it learned nothing of it, and says so.
+          const notChecked = idle.filter((h) => r.mode === 'check' && left.has(h));
+          if (notChecked.length) {
+            view = { ...view, notChecked } as RunView;
+            line(
+              `Nothing was learned about ${notChecked.join(', ')}: a check run skips every task the playbook has for ${notChecked.length === 1 ? 'it' : 'them'}`,
+            );
+          }
+          const nothing = idle.filter((h) => !notChecked.includes(h));
           if (nothing.length) {
             // Each at the playbook step it reached, else the first one.
             const stepOf = (h: string) =>
@@ -1811,10 +2012,14 @@ export class Executor implements Stepper {
       }
       if (segments.length === 0) {
         const runId = runName(r);
+        const unkept = await cannotKeep();
+        if (unkept) return await finish('failed', unkept);
         if (!(await link.start(folder(runId)))) {
           why ??= 'lost';
           return;
         }
+        // AFS-472: a stop that came while the server was asked: nothing of it runs.
+        if (controller.signal.aborted) return await finish(...stoppedWhy());
         link.state();
         eventsAtEnd = async () => [
           await readFile(join(folder(runId), 'events.jsonl'), 'utf8').catch(() => ''),
@@ -1867,10 +2072,14 @@ export class Executor implements Stepper {
       while (segment) {
         const current = segment;
         const runId = runName(r, current.name);
+        const unkept = await cannotKeep(laterPart);
+        if (unkept) return await finish('failed', unkept);
         if (!(await link.addSegment({ name: current.name, dir: folder(runId) }))) {
           why ??= 'lost';
           return;
         }
+        // AFS-472: as above.
+        if (controller.signal.aborted) return await finish(...stoppedWhy());
         link.state();
         line(`Segment ${current.name}`);
         const earlier = segmentsSummary(await allEvents(), code.routes);
@@ -1934,7 +2143,7 @@ export class Executor implements Stepper {
               after: approvedPath(doc, current.gate),
               ...rejectedWay(doc, current.gate),
             },
-            whole,
+            await withChanges(whole),
             stepRec && control ? control : undefined,
             () => line(`Waiting for approval: ${title}${deadline ? ` (until ${deadline})` : ''}`),
           );

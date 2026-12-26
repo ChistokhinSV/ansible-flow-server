@@ -12,19 +12,21 @@
 //     read; a check asked only with a token that allows run control).
 // The server's tools call the server's own API in-process with the caller's token: the same access
 // checks, the same limits of a token made for one workspace, the same audit entries (source mcp).
+
 import { runTool } from '@ansible-flow/core/ai/handlers';
 import { TOOL_SPECS } from '@ansible-flow/core/ai/specs';
 import { Server, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { Access } from '../access/grants';
-import { comparedLines, evidenceWords, type Gate, waysOut } from '../approvals/types';
+import { comparedLines, evidenceWords, type Gate, throughWords, waysOut } from '../approvals/types';
 import type { Schema } from '../db/schema';
 import type { Inbox, InboxItem, InboxVerb } from '../inbox/types';
 import { INVENTORY_TOOL, listInventory } from '../inventory/mcp';
 import { serverMeta } from '../meta';
 import { ProjectFlows } from '../projects/flows';
 import type { Git } from '../projects/git';
+import { type LostReport, partWayHosts } from '../runs/contact';
 import { type RunCursor, runCursor } from '../runs/cursor';
 import {
   countsText,
@@ -811,7 +813,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           ranOn?: { name: string };
           contact?: { lostAt: string; limit: string; worker: string };
           lost?: { reason: string; at: string };
-          lostReport?: { hosts: { host: string; place: string; step?: string }[] };
+          lostReport?: LostReport;
           lateReport?: { receivedAt: string; outcome?: string };
         };
         const queued =
@@ -854,6 +856,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                   ...(l.effect ? { effect: l.effect } : {}),
                   ...(l.notApproved ? { notApproved: l.notApproved } : {}),
                   ...(l.rolledBack ? { rolledBack: true } : {}),
+                  ...(l.notChecked ? { notChecked: true } : {}),
                   // AFS-438: the reason line (masked, never stderr); the raw first error as 1.x.
                   ...(l.reason ? { reason: l.reason.text } : l.error ? { error: l.error } : {}),
                 })),
@@ -996,6 +999,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                 : {}),
               ...(gate.deadline ? { deadline: gate.deadline } : {}),
               launchedBy: a.requestedBy,
+              ...(throughWords(a).length ? { launchedThrough: throughWords(a) } : {}),
               mayDecide: a.mayDecide,
               ...(a.why ? { why: a.why } : {}),
             };
@@ -1224,11 +1228,11 @@ function contactWords(run: {
   contact?: { lostAt: string; limit: string; worker: string };
   engineAway?: { since: string };
   lost?: { reason: string; at: string; paused?: { step: string; after?: true } };
-  lostReport?: { hosts: { host: string; place: string; step?: string }[] };
+  lostReport?: LostReport;
   lateReport?: { receivedAt: string; outcome?: string };
 }): { contact?: Record<string, unknown> } {
   const worker = run.contact?.worker || (run.ranOn?.name ?? 'its worker');
-  const partWay = (run.lostReport?.hosts ?? []).filter((h) => h.place === 'in').map((h) => h.host);
+  const partWay = partWayHosts(run.lostReport);
   if (run.state === 'running' && run.contact)
     return {
       contact: {
@@ -1252,7 +1256,7 @@ function contactWords(run: {
       contact: {
         state: 'lost',
         why: run.lost.reason,
-        said: `Lost with ${worker} (${run.lost.reason === 'given-up' ? 'given up on' : run.lost.reason === 'revoked' ? 'the worker was revoked' : 'no report by the contact limit'}): hosts part-way may be half changed; run_relaunch with hosts "not-finished" runs those that did not finish.`,
+        said: `Lost with ${worker} (${run.lost.reason === 'given-up' ? 'given up on' : run.lost.reason === 'revoked' ? 'the worker was revoked' : run.lost.reason === 'stopped' ? 'the server stopped while it was going' : 'no report by the contact limit'}): hosts part-way may be half changed; run_relaunch with hosts "not-finished" runs those that did not finish.`,
         ...(partWay.length ? { partWay } : {}),
         ...(run.lost.paused
           ? { paused: `${run.lost.paused.after ? 'after' : 'before'} ${run.lost.paused.step}` }

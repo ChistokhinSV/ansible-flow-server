@@ -17,7 +17,14 @@ for a restart under `restartNeeded`.
 - **`GET /readyz`**: checks database connectivity, writable `AFS_DATA_DIR`, free disk space
   (`AFS_MIN_FREE_MB`) and container engine availability — returning `200` (`ready`, or `degraded`
   when no container engine answers or disk space is low) or `503` (`unavailable` when the database
-  or data directory fails).
+  or data directory fails). The engine is asked again and again: when it goes away while the server
+  runs, `/readyz` says so within about 15 seconds, runs and environment builds wait in the queue,
+  and both go on by themselves when it is back. The same holds for a server started before its
+  engine.
+
+  When the disk of the data folder fills up, runs already going go on, and the part of their output
+  that could not be written is marked in it. A run that is about to start is not started: it fails
+  and says that nothing ran on any device. Make room, then run it again.
 - **`GET /metrics`**: set `AFS_METRICS_TOKEN` (`openssl rand -hex 24`) to expose Prometheus metrics
   with `Authorization: Bearer <token>` (`404` when unset, `401` on wrong token) — covering runs by
   state (`afs_runs`), queue depth, run and EE build duration histograms, waiting approvals,
@@ -43,12 +50,15 @@ sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-serv
   `master.key` (or `AFS_MASTER_KEY`) separately, or pass `--with-key` and protect the archive like a
   secret.
 - **Restore**: stop the server and restore into an empty data directory and database (`--force`
-  overwrites existing data) with the matching master key in place (mismatched keys or backups from a
-  newer server version are refused):
+  overwrites existing data) with the matching master key in place. Mismatched keys and backups from
+  a newer server version are refused before anything is replaced:
 
 ```sh
 docker compose run --rm -v ./backup.tar.gz:/b.tar.gz server restore /b.tar.gz
 ```
+
+A restore that was cut off (killed, or the disk was full) is not complete: the server refuses to
+start on it and says so. Run the restore again with `--force`.
 
 **A restored server does not go on with the work the backup had under way**, because the server it
 was taken from may have finished it. At the first start after a restore:
@@ -64,6 +74,14 @@ was taken from may have finished it. At the first start after a restore:
   answer, for a day from the restore. The server knows nothing of what was started **after** the
   backup: such a request starts a new run, so check before you let programs send again.
 
+**To rehearse a restore beside the server that is running**, also on the same Docker or podman, give
+the copy a data folder (volume) and a database of its own and use `restore`. The restored server
+gets an identity of its own and never touches the containers of the original. It has the same
+credentials and schedules, so the schedules still ahead run there too: turn them off, or set
+`AFS_CONTAINER_ENGINE=off` for the copy, unless it is to take over. Never start two servers on one
+data folder: the second one takes no runs, and says so in its log and in the queue, until the first
+has stopped.
+
 The log and the [audit log](audit.md) say what was held. Only `restore` does this: a copy of the
 data folder or of the database put back by other means looks like an ordinary restart, and the
 server goes on with its queue. A worker that still runs a run of before the restore is told to stop
@@ -71,16 +89,29 @@ when it connects: let such runs end before you restore, when you can.
 
 ## Upgrades and rollback
 
-1. Take a backup and verify your master key copy is stored safely outside the container/folder.
+1. **Finish or cancel the work first**: let going runs end, cancel queued and waiting ones, and turn
+   schedules off, above all one-time ones. A backup with work under way can run that work a second
+   time after a rollback (step 4). Then take a backup and verify your master key copy is stored safely outside the container/folder.
 2. Upgrade the server:
    - **Docker Compose**: set `AFS_VERSION=<version>` **in `.env`**, then run
      `docker compose pull && docker compose up -d` (do not pass `AFS_VERSION=…` only on the first
      command: `up -d` reads `.env` and would keep the previous version).
    - **Linux service**: unpack the new release bundle and run `sudo ./install.sh`.
 3. Forward-only database migrations run automatically on startup (`changes=` in the startup log);
-   check `/readyz`.
+   check `/readyz`. They are made all together or not at all: when the start is interrupted (a
+   killed container, a power cut), start the server again and they begin anew.
 4. **Rollback**: because database migrations are forward-only, stop the server, restore your
    pre-upgrade backup into a clean data folder/database, and start the previous version.
+
+   **Versions before 2.0.0-rc.6 go on with the work the backup had under way**: queued runs start,
+   and schedules that have passed fire, also when the newer version ran them already, so a real
+   change reaches its devices **a second time**. When the backup was taken with work under way:
+   - stop every remote worker, and start the previous version with `AFS_CONTAINER_ENGINE=off`: it
+     runs nothing then;
+   - turn off or delete the schedules, wait a minute, then cancel every queued run and every run
+     waiting for an approval;
+   - look at the devices of those runs, then start the server without that setting, start the
+     workers, and turn the schedules on that you still want.
 
 The [API reference](/docs/api) lists every operational and administrative endpoint and who may call
 it.

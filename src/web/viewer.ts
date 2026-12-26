@@ -31,6 +31,7 @@ import {
 import { mount } from '@ansible-flow/designer';
 import { answerWords } from './answer';
 import type { FlowScenarios } from './api';
+import { LiveStream } from './liveStream';
 import { followPageColours, pageColours } from './palette';
 import { isSaveKey, SAVE_KEY } from './saveKey';
 import { typingInField } from './typing';
@@ -39,6 +40,7 @@ import { followFlow } from './viewerChanges';
 import { editDraft, NO_CODE_SYNC, openWebLink } from './viewerDraft';
 import { askName, askYes, chooseConfig, launcher } from './viewerLaunch';
 import { type PastFacts, showPast } from './viewerPast';
+import { watchRefused } from './viewerRefused';
 import {
   followRunPoints,
   going,
@@ -249,6 +251,7 @@ async function openInFiles(file: string, line?: number): Promise<boolean> {
 }
 
 async function start(): Promise<void> {
+  watchRefused();
   // AFS-76: editing the flow's draft, with everyone else editing it.
   const draft = params.get('draft');
   if (draft) {
@@ -423,7 +426,7 @@ async function start(): Promise<void> {
   let lastRunning: string | undefined;
   /** AFS-314: the shown run's record as its events last said, for Stop's question at once. */
   let heard: { id: string; record: RunRecord | undefined } | undefined;
-  let stream: EventSource | undefined;
+  let stream: LiveStream | undefined;
   /** AFS-139: the flow's runs as last read, newest first. */
   let known: RunRecord[] = [];
   /** AFS-139: tells the page around the frame that the flow's runs changed (Latest runs). */
@@ -536,13 +539,14 @@ async function start(): Promise<void> {
       tellPage({ type: 'afs-watch-run', id });
       return;
     }
-    const events = new EventSource(`/api/v2/runs/${encodeURIComponent(id)}/events`);
-    stream = events;
-    events.addEventListener('run', (event) => onRun(JSON.parse((event as MessageEvent).data)));
-    events.addEventListener('view', (event) => onView(JSON.parse((event as MessageEvent).data)));
-    events.addEventListener('end', () => {
-      events.close();
-      onEnd();
+    stream = new LiveStream({
+      url: () => `/api/v2/runs/${encodeURIComponent(id)}/events`,
+      on: {
+        run: (data) => onRun(data as never),
+        view: (data) => onView(data as never),
+        end: onEnd,
+      },
+      end: 'end',
     });
   };
 

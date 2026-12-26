@@ -10,6 +10,7 @@ import type { Schema } from '../db/schema';
 import { type McpToolDoc, mcpTools } from '../mcp/routes';
 import { serverMeta } from '../meta';
 import { ANSWERS, type Answer, EMPTY, EVENTS, json, list, one, SCHEMAS } from './schemas';
+import { watchStream } from './streams';
 import { type ApiVersion, versionOf } from './versions';
 
 /** Who may call a route. */
@@ -458,7 +459,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    "The flows that differ between `from` and the project's commit (or `to`): added, changed or removed, and who changed them",
+    "The flows that differ between `from` and the project's commit (or `to`): added, changed or removed (`movedTo`: the file git takes for the same flow under a new name), and who changed them",
     json(ANSWERS.flowChanges),
   ),
   'GET /api/v1/projects/:id/flows/history': S(
@@ -574,7 +575,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     P,
   )(
-    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base`. Operations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`)',
+    'Save a change set as one commit on a branch: write (text or base64), delete, move (files or folders) and unpack (a zip or tar.gz into a folder); refused when the branch changed the same files since `base` (a change may name the commit it was made on itself, as its own `base`). Operations that run a flow it deletes or moves have their schedules turned off (`turnedOff`), unless `repoint` makes those of a moved flow run it from its new file (`repointed`)',
     { ...json(ANSWERS.filesSaved, 201), also: 200 },
   ),
   // AFS-225 (ADR-0040 §1): the inventory editor.
@@ -693,7 +694,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     D,
   )(
-    "Save the draft as one commit on the project's branch (merged first when the branch moved; `choices` keeps the draft's or the branch's side per conflict, `force` the draft's side of the rest)",
+    "Save the draft as one commit on the project's branch (merged first when the branch moved; `choices` keeps the draft's or the branch's side per conflict, `force` the draft's side of the rest). 409 `gone` when the flow was deleted or renamed on the branch since: `putBack` makes the file again with the draft's edits. 409 `values` when the draft was begun by a version before 2.0.0 and holds values that version may have misread (the summary's `oldValues.ask`): `seenValues` saves them as they are",
     json(ANSWERS.draftSaved),
   ),
   'POST /api/v1/drafts/:id/dev-bundle': S(
@@ -725,7 +726,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     D,
   )(
-    "What the draft changes against the commit it began at, step by step (and notes and the flow's fields), with who changed each place, the steps moved on the canvas and by whom (`moves`), the wires sent elsewhere (`rewired`) and the ports a Disconnect left with no wire (`opened`, `fail` for a failure port left open), and the files Save adds (`files`); `changed` says whether there is anything to save",
+    "What the draft changes against the commit it began at, step by step (and notes and the flow's fields), with who changed each place, the steps moved on the canvas and by whom (`moves`), the wires sent elsewhere (`rewired`) and the ports a Disconnect left with no wire (`opened`, `fail` for a failure port left open), and the files Save adds (`files`); `oldValues`, for a draft begun before 2.0.0: the values that went `back` to what the file says and those to look at (`ask`); `changed` says whether there is anything to save",
     json(ANSWERS.draftSummary),
   ),
   'POST /api/v1/drafts/:id/leave': S(
@@ -2011,6 +2012,14 @@ export const ROUTES: Record<string, RouteDoc> = {
     'How the job ended (`outcome`, `error`, `view`, `endedAt`; `output`: what a job that never started said): the server writes the record',
     json(ANSWERS.workerOk),
   ),
+  'POST /api/v1/worker/jobs/:id/pieces': S(
+    'Worker protocol',
+    'worker',
+    'anyone',
+  )(
+    'One of the reports `events`, `segments`, `wait` or `finish` (`entry`) in pieces, for a proxy that takes only small requests: `upload` names the sending, `index` (from 0) and `of` the piece, `data` is base64 of a part of the report’s JSON, all but the last of one size. The last piece is answered as the report itself; 409 `pieces`: send all of it again',
+    json(ANSWERS.workerPiece),
+  ),
   // AFS-333 (ADR-0041 §3): the launch dialog's inventory read on a worker; the `probe` command's
   // id stands for a lease.
   'GET /api/v1/worker/probes/:id/snapshot': S(
@@ -2876,6 +2885,12 @@ export function openApi(routes: Seen[], version: ApiVersion = 'v1'): Record<stri
   };
 }
 
+interface Refusal {
+  status: 403 | 404;
+  error: string;
+  message: string;
+}
+
 export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema> }): void {
   const seen: Seen[] = [];
   app.addHook('onRoute', (route) => {
@@ -2909,52 +2924,51 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
 
   // A token made for one workspace reaches that workspace only: what is not in it, or not in
   // any one workspace (people, the audit log, every workspace), is refused.
-  app.addHook('preHandler', async (request, reply) => {
+  const scopeRefusal = async (request: FastifyRequest): Promise<Refusal | undefined> => {
     const scope = request.user?.token?.workspace;
     const route = request.routeOptions.url;
-    if (!scope || !route) return;
+    if (!scope || !route) return undefined;
     const doc = ROUTES[`${request.method} ${route}`];
-    if (!doc || doc.reach === 'self' || doc.reach === 'anyone') return;
+    if (!doc || doc.reach === 'self' || doc.reach === 'anyone') return undefined;
     const reached = (await targetOf(deps.db, doc.reach, request))?.workspace;
-    if (reached === scope) return;
-    return reply.code(403).send({
+    if (reached === scope) return undefined;
+    return {
+      status: 403,
       error: 'out_of_scope',
-      message:
-        doc.reach === 'server'
-          ? 'This token is for one workspace: it cannot reach this'
-          : 'This token is for one workspace: it cannot reach this',
-    });
-  });
+      message: 'This token is for one workspace: it cannot reach this',
+    };
+  };
 
   // The access level a route needs, on what it reaches (AFS-27). Who is not signed in is told
   // so by the route itself; what does not exist is the route's to say (404).
-  app.addHook('preHandler', async (request, reply) => {
+  const levelRefusal = async (request: FastifyRequest): Promise<Refusal | undefined> => {
     const route = request.routeOptions.url;
-    if (!route || !request.user) return;
+    if (!route || !request.user) return undefined;
     const key = `${request.method} ${route}`;
     const doc = ROUTES[key];
-    if (!doc) return;
+    if (!doc) return undefined;
     if (doc.who === 'manage on the workspace') {
       // AFS-397: these routes were the administrators' alone, and their handlers no longer ask
       // for one: nobody passes here without Manage on the workspace reached. What is not there
       // is not found for who is not an administrator, whatever the handler would say.
       const access = await accessOf(deps.db, request);
-      if (!access || access.admin) return;
+      if (!access || access.admin) return undefined;
       const target = await targetOf(deps.db, doc.reach, request);
-      if (target && access.manages(target.workspace)) return;
+      if (target && access.manages(target.workspace)) return undefined;
       if (!target || !access.sees(target.workspace, target.project))
-        return reply.code(404).send({ error: 'not_found', message: missingOf(doc.reach) });
-      return reply.code(403).send({
+        return { status: 404, error: 'not_found', message: missingOf(doc.reach) };
+      return {
+        status: 403,
         error: 'forbidden',
         message: 'This needs Manage on the workspace, or an administrator',
-      });
+      };
     }
     const level = LEVEL_OF[doc.who];
-    if (!level) return;
+    if (!level) return undefined;
     const target = await targetOf(deps.db, doc.reach, request, FLOW_QUERY[key]);
-    if (!target) return;
+    if (!target) return undefined;
     const access = await accessOf(deps.db, request);
-    if (!access || access.admin) return;
+    if (!access || access.admin) return undefined;
     const allowed =
       level === 'see'
         ? access.sees(target.workspace, target.project)
@@ -2964,17 +2978,34 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
               : access.onFlow(target.workspace, target.project, target.file),
             level,
           );
-    if (allowed) return;
+    if (allowed) return undefined;
     // Who may not see it at all is not told it is there: the same answer as for one that does
     // not exist (AFS-135), so neither a key nor an id can be tried for.
     if (!access.sees(target.workspace, target.project))
-      return reply.code(404).send({ error: 'not_found', message: missingOf(doc.reach) });
+      return { status: 404, error: 'not_found', message: missingOf(doc.reach) };
     const runWords =
       key === 'POST /api/v1/runs/:id/step' ? await stepRefusal(deps.db, request) : undefined;
-    return reply.code(403).send({
+    return {
+      status: 403,
       error: 'forbidden',
       message:
         runWords ?? REFUSED[key] ?? `This needs ${doc.who === 'can see' ? 'access' : doc.who} here`,
+    };
+  };
+  app.addHook('preHandler', async (request, reply) => {
+    const refused = (await scopeRefusal(request)) ?? (await levelRefusal(request));
+    if (!refused) return;
+    return reply.code(refused.status).send({ error: refused.error, message: refused.message });
+  });
+
+  // AFS-461: a stream is one request that goes on for hours: what was right when it opened is asked
+  // again while it goes, for every route that answers with events, so a new one is covered too.
+  app.addHook('preHandler', async (request, reply) => {
+    const doc = ROUTES[`${request.method} ${request.routeOptions.url}`];
+    if (!doc?.returns || !('events' in doc.returns)) return;
+    watchStream(deps.db, request, reply.raw, async (now) => {
+      const refused = (await scopeRefusal(now)) ?? (await levelRefusal(now));
+      return !refused;
     });
   });
 

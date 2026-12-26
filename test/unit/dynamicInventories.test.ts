@@ -17,11 +17,13 @@ import { runInventory } from '../../src/server/inventories/credentials';
 import {
   answerText,
   InventoryReads,
+  READS_KEPT,
   type SourceRead,
   sourceFile,
   sourceProblem,
 } from '../../src/server/inventories/reader';
-import { modelOfText } from '../../src/server/inventories/store';
+import { readProblem, readSettings } from '../../src/server/inventories/source';
+import { inventoryProblem, inventoryTextAt, modelOfText } from '../../src/server/inventories/store';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
@@ -170,7 +172,7 @@ describe('an inventory plugin answer as a YAML inventory', () => {
           secret: { password: 'no' },
         } as never,
       ],
-      {},
+      { vars: {} },
       '/tmp/none',
       '/tmp/none',
       undefined,
@@ -207,6 +209,59 @@ describe('an inventory plugin answer as a YAML inventory', () => {
     expect(isAnswer(json)).toBe(false);
     expect(isAnswer(answerText(listed({ 'fw-01': '192.0.2.10' })).text)).toBe(true);
     expect((await modelOfText(json)).model.hosts[0]?.name).toBe('fw-01');
+  });
+
+  it('AFS-496: says why the plugin or script failed, not what other formats made of it', () => {
+    // Ansible tries a source as what it is only, so no other format's complaint comes last.
+    expect(readSettings(false).ANSIBLE_INVENTORY_ENABLED).toBe('auto');
+    expect(readSettings(true).ANSIBLE_INVENTORY_ENABLED).toBe('script');
+    // As ansible-core 2.22 says it, and the one-line form of the older ones.
+    const said = (plugin: string, why: string, file: string, more = '') =>
+      `[WARNING]: Failed to parse inventory with '${plugin}' plugin: ${why}\n\nFailed to parse inventory with '${plugin}' plugin.\n\n<<< caused by >>>\n\n${why}\nOrigin: <inventory plugin '${plugin}' with source '/afs-inventory/${file}'>\n${more}\n[ERROR]: Completely failed to parse inventory source /afs-inventory/${file}\n`;
+    const config = 'plugin: netbox.netbox.nb_inventory\n';
+    expect(readProblem(said('auto', 'HTTP 403: Invalid token', 'nb_inventory.yml'), config)).toBe(
+      'HTTP 403: Invalid token',
+    );
+    expect(
+      readProblem(
+        ' [WARNING]:  * Failed to parse /afs-inventory/nb_inventory.yml with auto plugin: timed out\n [WARNING]: Unable to parse /afs-inventory/nb_inventory.yml as an inventory source\nERROR! Completely failed to parse inventory source /afs-inventory/nb_inventory.yml\n',
+        config,
+      ),
+    ).toBe('timed out');
+    const script = '#!/usr/bin/python3 -u\nprint(1)\n';
+    expect(
+      readProblem(
+        said(
+          'script',
+          "Failed to execute inventory script command '/afs-inventory/inventory --list': [Errno 2] No such file or directory: '/afs-inventory/inventory'",
+          'inventory',
+        ),
+        script,
+      ),
+    ).toMatch(/^The script could not be started: the image has no \/usr\/bin\/python3\. /);
+    expect(
+      readProblem(
+        said(
+          'script',
+          'Unable to get JSON decoder for inventory script result: Value could not be parsed as JSON',
+          'inventory',
+        ),
+        script,
+      ),
+    ).toMatch(/^The script did not answer with JSON\. /);
+    expect(
+      readProblem(
+        said(
+          'script',
+          'Inventory script returned non-zero exit code 1.',
+          'inventory',
+          '\nStandard error from inventory script:\ncat: /data/hosts.json: No such file or directory\n',
+        ),
+        script,
+      ),
+    ).toBe(
+      'Inventory script returned non-zero exit code 1. Standard error from inventory script: cat: /data/hosts.json: No such file or directory',
+    );
   });
 
   it('names the file as the plugin expects, and wants a plugin or a script', () => {
@@ -577,6 +632,41 @@ describe('dynamic workspace inventories', () => {
       await claimed();
     } finally {
       source.end();
+    }
+  });
+
+  it('AFS-496: an answer a waiting run was launched with is kept however many follow', async () => {
+    expect((await call('POST', `/operations/${operation}/launch`, {})).status).toBe(201);
+    const job = await queue.claim('w');
+    const run = job?.run.id as string;
+    const read = job?.run.workspaceInventory?.read as number;
+    await db().updateTable('run').set({ state: 'waiting' }).where('id', '=', run).execute();
+    const { version } = await kept();
+    const at = { id: inventory, name: 'NetBox sites', version, read };
+    const launched = await inventoryTextAt(db(), inventory, version, read);
+    expect(launched).toBeTruthy();
+    for (let i = 0; i <= READS_KEPT; i++) {
+      answer = { 'fw-01': `198.51.100.${i}` };
+      expect((await inventoryReads.read(inventory)).ok).toBe(true);
+    }
+    expect(await inventoryTextAt(db(), inventory, version, read)).toBe(launched);
+    // Ended: the next reads let it go, and what is said names the read.
+    await db().updateTable('run').set({ state: 'failed' }).where('id', '=', run).execute();
+    answer = { 'fw-01': '192.0.2.10' };
+    await inventoryReads.read(inventory);
+    expect(await inventoryTextAt(db(), inventory, version, read)).toBeUndefined();
+    expect(await inventoryProblem(db(), at)).toBe(
+      `Read ${read} of the inventory NetBox sites, which this run was launched with, is no longer kept: the run goes no further. See what it did so far, then launch it again`,
+    );
+  }, 120_000);
+
+  it('AFS-496: a source with no hosts is a good answer', async () => {
+    answer = {};
+    try {
+      expect(await inventoryReads.read(inventory)).toMatchObject({ ok: true, hosts: 0 });
+    } finally {
+      answer = { 'fw-01': '192.0.2.10' };
+      await inventoryReads.read(inventory);
     }
   });
 

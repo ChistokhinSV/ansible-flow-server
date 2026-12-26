@@ -243,6 +243,44 @@ describe('the inventory tab', () => {
     await waitFor(() => expect(screen.queryByText('2 changes')).toBeNull());
   });
 
+  it('keeps a change made while a save is under way, on the commit of that save (AFS-506)', async () => {
+    window.history.replaceState(null, '', '/w/net/edge/inventory');
+    render(<App />);
+    const addHost = async (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add host' }));
+      const form = screen.getByRole('form', { name: 'Add host' });
+      fireEvent.change(within(form).getByLabelText('Host'), { target: { value: name } });
+      fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+    };
+    fireEvent.click(await screen.findByRole('button', { name: 'sw-edge-01' }));
+    await addHost('sw-edge-03');
+    await screen.findByText('1 change');
+    let answer = () => undefined as void;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const quick = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const reply = await quick(url, init);
+      if (reply.status === 201) await answered;
+      return reply;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    await addHost('sw-edge-04');
+    const now = routes['GET /projects/p1/inventory']?.().body as Record<string, unknown>;
+    routes['GET /projects/p1/inventory'] = () => ({ body: { ...now, commit: SAVED } });
+    answer();
+    await screen.findByText(/Saved to main as/);
+    expect(await screen.findByText('1 change')).toBeTruthy();
+    await waitFor(() =>
+      expect(sent('POST /projects/p1/inventory/changes').at(-1)).toMatchObject({
+        base: SAVED,
+        ops: [{ op: 'add_host', host: 'sw-edge-04' }],
+      }),
+    );
+  });
+
   it('picking another inventory shows it (AFS-501)', async () => {
     const other = 'inventories/spare.yml';
     const both = [{ path: FILE, named: true }, { path: other }];
@@ -347,6 +385,43 @@ describe('the inventory change set (AFS-302)', () => {
     expect(document.querySelector('[data-inv-plain-secret]')?.textContent).toBe(
       "ansible_password, api_token, creds look like secrets: Save writes their values into the inventory as plain text, kept in the repository's history. Vault them first if they are real secrets.",
     );
+  });
+
+  it('a text stays a text when it is typed over (AFD-507)', async () => {
+    const get = routes['GET /projects/p1/inventory'] as () => { body: Record<string, unknown> };
+    routes['GET /projects/p1/inventory'] = () => {
+      const m = model();
+      (m.hosts[0] as { vars: unknown[] }).vars.push(
+        v('file_mode', '0600', { value: '0600' }),
+        v('retries', '3', { value: 3 }),
+      );
+      return { body: { ...get().body, model: m } };
+    };
+    await open();
+    const type = (key: string, value: string) => {
+      const input = screen.getByLabelText(`Value of ${key}`);
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    };
+    const last = () =>
+      (sent('POST /projects/p1/inventory/changes').at(-1) as { ops: { value: unknown }[] }).ops.at(
+        -1,
+      )?.value;
+    type('file_mode', '120');
+    await waitFor(() => expect(last()).toBe('120'));
+    // The change's preview gives the model without these two: read again for the next.
+    cleanup();
+    window.localStorage.clear();
+    asked = [];
+    await open();
+    type('retries', '120');
+    await waitFor(() => expect(last()).toBe(120));
+    cleanup();
+    window.localStorage.clear();
+    asked = [];
+    await open();
+    addVar('file_mode', '640');
+    await waitFor(() => expect(last()).toBe('640'));
   });
 
   it('drops secret values a change set kept before', async () => {

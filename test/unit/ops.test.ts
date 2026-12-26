@@ -18,6 +18,7 @@ import { createUser } from '../../src/server/auth/users';
 import { type Config, loadConfig } from '../../src/server/config';
 import { openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { instanceId } from '../../src/server/db/settings';
 import { createLogger } from '../../src/server/log';
 import { backup, readManifest, restore } from '../../src/server/ops/backup';
 import { Metrics } from '../../src/server/ops/metrics';
@@ -128,6 +129,62 @@ describe('backup and restore', () => {
     mkdirSync(other, { recursive: true });
     loadMasterKey(configOf(other)); // a key of its own
     await expect(restore(configOf(other), file)).rejects.toThrow(/another key than the backup/);
+  });
+
+  it('AFS-476: --force with a key of another server is refused before anything is dropped', async () => {
+    const theirs = await server(join(root, 'theirs'));
+    const file = join(root, 'b-theirs.tar.gz');
+    await backup(theirs.config, file, { withKey: true });
+    const dir = join(root, 'mine');
+    const mine = await server(dir);
+    writeFileSync(join(dir, 'repos', 'p1.git', 'mine'), 'x\n');
+    // The key in its file, and in the settings.
+    const text = readFileSync(join(dir, 'master.key'), 'utf8').trim();
+    for (const config of [mine.config, { ...mine.config, masterKey: text }]) {
+      await expect(restore(config, file, { force: true })).rejects.toThrow(
+        /another key than the backup.*Nothing was changed/,
+      );
+      const database = openDatabase(config.database);
+      const opened = await reveal(database.db, mine.key, mine.credential);
+      expect(opened?.secret.password).toBe('S3cr3t-edge');
+      await database.close();
+      expect(existsSync(join(dir, 'repos', 'p1.git', 'mine'))).toBe(true);
+      expect(existsSync(join(dir, '.afs-backup'))).toBe(false);
+    }
+    // A folder that would be replaced refuses it as early.
+    const started = join(root, 'started');
+    mkdirSync(join(started, 'repos'), { recursive: true });
+    const fresh = openDatabase(configOf(started).database);
+    await migrate(fresh.db as never);
+    const id = await instanceId(fresh.db);
+    await fresh.close();
+    await expect(restore(configOf(started), file)).rejects.toThrow(/has repos\/ already/);
+    expect(existsSync(join(started, 'master.key'))).toBe(false);
+    const same = openDatabase(configOf(started).database);
+    expect(await instanceId(same.db)).toBe(id);
+    await same.close();
+  });
+
+  it('AFS-477: a restored server has an id of its own, and keeps it when it is restored again', async () => {
+    const { config } = await server(join(root, 'original'));
+    const idOf = async (c: Config) => {
+      const database = openDatabase(c.database);
+      const id = await instanceId(database.db);
+      await database.close();
+      return id;
+    };
+    const original = await idOf(config);
+    const file = join(root, 'b-original.tar.gz');
+    await backup(config, file, { withKey: true });
+    const copy = configOf(join(root, 'copy'));
+    await restore(copy, file);
+    const id = await idOf(copy);
+    expect(id).not.toBe(original);
+    await restore(copy, file, { force: true });
+    expect(await idOf(copy)).toBe(id);
+    // The original put back in place is still itself: it clears what it left on the engine.
+    await restore(config, file, { force: true });
+    expect(await idOf(config)).toBe(original);
   });
 
   it.skipIf(!postgres)('a SQLite backup restores into PostgreSQL', async () => {

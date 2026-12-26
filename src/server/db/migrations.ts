@@ -4,11 +4,150 @@
 //
 // Written with the schema builder and types both databases have (ADR-0005). A name sorts by its
 // number, which is the order they run in.
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { type Migration, type MigrationProvider, Migrator } from 'kysely/migration';
 import { hostCounts } from '../runs/hostCounts';
 
 const MIGRATIONS: Record<string, Migration> = {
+  // AFS-478: a fire that was taken and has not ended (JSON: when it was due, and a sign of life of
+  // the server that has it), so one that a stopping server cut off is found and not lost.
+  '0070_schedule_firing': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('schedule').addColumn('firing_json', 'text').execute();
+    },
+  },
+  // AFS-493: who last changed each setting of a schedule or an operation that decides what runs,
+  // and on a run, who was behind it besides its launcher (they do not decide its approvals).
+  '0071_who_changed_what_runs': {
+    async up(db: Kysely<unknown>) {
+      await db.schema
+        .createTable('setting_change')
+        .addColumn('kind', 'text', (c) => c.notNull())
+        .addColumn('object_id', 'text', (c) => c.notNull())
+        .addColumn('setting', 'text', (c) => c.notNull())
+        .addColumn('user_id', 'text', (c) => c.notNull())
+        .addColumn('login', 'text', (c) => c.notNull())
+        .addColumn('at', 'text', (c) => c.notNull())
+        .addPrimaryKeyConstraint('setting_change_pk', ['kind', 'object_id', 'setting'])
+        .execute();
+      await db.schema.alterTable('run').addColumn('shaped_by_json', 'text').execute();
+      // What was changed before is known from the audit log only, setting by setting.
+      const old = db as Kysely<{
+        schedule: { id: string; created_by: string; created_at: string; inputs_json: string };
+        launch_config: { id: string; inputs_json: string };
+        user_account: { id: string; login: string };
+        audit_entry: {
+          id: string;
+          at: string;
+          action: string;
+          object_id: string | null;
+          actor_id: string | null;
+          actor_login: string | null;
+          result: string;
+          detail_json: string | null;
+        };
+        setting_change: {
+          kind: string;
+          object_id: string;
+          setting: string;
+          user_id: string;
+          login: string;
+          at: string;
+        };
+      }>;
+      const keep = async (row: {
+        kind: string;
+        object_id: string;
+        setting: string;
+        user_id: string;
+        login: string;
+        at: string;
+      }) =>
+        old
+          .insertInto('setting_change')
+          .values(row)
+          .onConflict((c) =>
+            c
+              .columns(['kind', 'object_id', 'setting'])
+              .doUpdateSet({ user_id: row.user_id, login: row.login, at: row.at }),
+          )
+          .execute();
+      const users = new Map(
+        (await old.selectFrom('user_account').select(['id', 'login']).execute()).map((u) => [
+          u.login,
+          u.id,
+        ]),
+      );
+      const inputs = new Map<string, string>();
+      for (const s of await old
+        .selectFrom('schedule')
+        .select(['id', 'created_by', 'created_at', 'inputs_json'])
+        .execute()) {
+        inputs.set(`schedule ${s.id}`, s.inputs_json);
+        const maker = users.get(s.created_by);
+        if (maker)
+          await keep({
+            kind: 'schedule',
+            object_id: s.id,
+            setting: 'made',
+            user_id: maker,
+            login: s.created_by,
+            at: s.created_at,
+          });
+      }
+      for (const c of await old.selectFrom('launch_config').select(['id', 'inputs_json']).execute())
+        inputs.set(`operation ${c.id}`, c.inputs_json);
+      const names = (json: string): string[] => {
+        try {
+          return Object.keys(JSON.parse(json || '{}') as object);
+        } catch {
+          return [];
+        }
+      };
+      // Settings that do not decide what runs.
+      const words = new Set(['name', 'description', 'notify']);
+      for (const e of await old
+        .selectFrom('audit_entry')
+        .select(['at', 'action', 'object_id', 'actor_id', 'actor_login', 'detail_json'])
+        .where('action', 'in', [
+          'schedule.change',
+          'operation.change',
+          'published-operation.set',
+          'published-operation.update',
+        ])
+        .where('result', '=', 'ok')
+        .orderBy('at')
+        .orderBy('id')
+        .execute()) {
+        const kind = e.action.startsWith('schedule') ? 'schedule' : 'operation';
+        const had = inputs.get(`${kind} ${e.object_id}`);
+        if (had === undefined || !e.object_id || !e.actor_id) continue;
+        let changed: unknown;
+        try {
+          const detail = JSON.parse(e.detail_json ?? '{}') as { changed?: unknown; why?: unknown };
+          // The server turning a schedule off (its flow is gone) chose nothing that runs.
+          if (kind === 'schedule' && detail.why !== undefined) continue;
+          changed = detail.changed;
+        } catch {
+          // Not known what: kept as a change.
+        }
+        const what = Array.isArray(changed)
+          ? changed.map(String).filter((c) => !words.has(c))
+          : ['something'];
+        const published = e.action.startsWith('published') ? 'publication.' : '';
+        for (const c of what)
+          for (const setting of c === 'inputs' ? names(had).map((n) => `inputs.${n}`) : [c])
+            await keep({
+              kind,
+              object_id: e.object_id,
+              setting: `${published}${setting}`,
+              user_id: e.actor_id,
+              login: e.actor_login ?? e.actor_id,
+              at: e.at,
+            });
+      }
+    },
+  },
   // AFS-435 (ADR-0044 §2): calls to /api/v1, counted by route and caller (a token, a person, a
   // signed link by hash), so an administrator sees who still calls it before 2.1 removes it.
   '0067_api_v1_use': {
@@ -153,6 +292,13 @@ const MIGRATIONS: Record<string, Migration> = {
     async up(db: Kysely<unknown>) {
       await db.schema.alterTable('flow_draft').addColumn('role_json', 'text').execute();
       await db.schema.alterTable('dev_bundle').addColumn('flow_file', 'text').execute();
+    },
+  },
+  // AFS-513: whether a draft's values were compared with its commit since the server reads YAML as
+  // Ansible does. Null for the drafts there are: they are looked at when they are next used.
+  '0072_draft_reads': {
+    async up(db: Kysely<unknown>) {
+      await db.schema.alterTable('flow_draft').addColumn('reads_json', 'text').execute();
     },
   },
   '0057_controller_plays': {
@@ -1583,6 +1729,43 @@ const provider: MigrationProvider = { getMigrations: async () => MIGRATIONS };
  */
 const ORDER = { allowUnorderedMigrations: true } as const;
 
+/** How long a start waits for another server, or a command, that is changing the same file. */
+const BUSY_MS = 120_000;
+
+/**
+ * AFS-475: Kysely runs the changes in one transaction on PostgreSQL but not on SQLite, where a
+ * server killed between two statements of a change left half of it, and no start got past it any
+ * more. SQLite can change a schema in a transaction, so all of them are made, or none. The write
+ * lock is taken first: of two servers started at once, the second waits and finds them made.
+ */
+async function migrated<T extends { error?: unknown }>(
+  db: Kysely<unknown>,
+  work: (migrator: Migrator) => Promise<T>,
+): Promise<T> {
+  const migratorOf = (on: Kysely<unknown>) => new Migrator({ db: on, provider, ...ORDER });
+  if (db.getExecutor().adapter.supportsTransactionalDdl) return work(migratorOf(db));
+  return db.connection().execute(async (connection) => {
+    const until = Date.now() + BUSY_MS;
+    for (;;) {
+      try {
+        await sql`begin immediate`.execute(connection);
+        break;
+      } catch (e) {
+        if (!/locked|busy/i.test((e as Error).message) || Date.now() > until) throw e;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+    try {
+      const done = await work(migratorOf(connection));
+      await (done.error ? sql`rollback` : sql`commit`).execute(connection);
+      return done;
+    } catch (e) {
+      await sql`rollback`.execute(connection).catch(() => undefined);
+      throw e;
+    }
+  });
+}
+
 /** The names of the changes this server knows, in order. */
 export const migrationNames = (): string[] => Object.keys(MIGRATIONS).sort();
 
@@ -1594,7 +1777,7 @@ export async function appliedMigrations(db: Kysely<unknown>): Promise<string[]> 
 
 /** AFS-37: brings a new database up to one change (a restore loads rows of that schema). */
 export async function migrateTo(db: Kysely<unknown>, name: string): Promise<void> {
-  const { error, results } = await new Migrator({ db, provider, ...ORDER }).migrateTo(name);
+  const { error, results } = await migrated(db, (m) => m.migrateTo(name));
   const failed = results?.find((r) => r.status === 'Error');
   if (error || failed)
     throw new Error(
@@ -1604,12 +1787,11 @@ export async function migrateTo(db: Kysely<unknown>, name: string): Promise<void
 
 /**
  * Brings the database up to this server's schema. Resolves with the changes it made now; throws
- * when one fails (the database then has the ones before it) or when the database has a change
+ * when one fails (the database then has none of them) or when the database has a change
  * this server does not know: it was last used by a newer server.
  */
 export async function migrate(db: Kysely<unknown>): Promise<string[]> {
-  const migrator = new Migrator({ db, provider, ...ORDER });
-  const { error, results } = await migrator.migrateToLatest();
+  const { error, results } = await migrated(db, (m) => m.migrateToLatest());
   const failed = results?.find((r) => r.status === 'Error');
   if (error || failed) {
     const why = error instanceof Error ? error.message : String(error ?? 'unknown error');

@@ -216,13 +216,15 @@ describe('an open page of an operation starts only what it shows (AFS-481)', () 
       (await call('omar', 'POST', `${at()}/check`, { inputs: { devices: 'fw-01' }, seen: stale }))
         .status,
     ).toBe(409);
-    // No page to reload: a program is asked for the plan it checked, and runs with that.
+    // No page to reload: a person's program is asked for the plan it checked, and runs with that.
+    const values = { inputs: { devices: 'fw-01' } };
+    expect((await run('token')).body.error).toBe('plan_expected');
     for (const who of ['signed', 'token']) {
-      const values = { inputs: { devices: 'fw-01' } };
-      expect((await run(who)).body.error, who).toBe('plan_expected');
       const { expect: plan } = (await call(who, 'POST', `${at()}/check`, values)).body;
       expect((await run(who, { expect: plan })).status, who).toBe(201);
     }
+    // AFS-468: a signed link needs none; one it sends is held to.
+    expect((await run('signed', { expect: stale })).body.error).toBe('plan_changed');
     // Who may not read the flow is not told its commit or inventory.
     const own = (await call('omar', 'GET', at())).body;
     expect([own.commit, own.inventory]).toEqual([undefined, undefined]);

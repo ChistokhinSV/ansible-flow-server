@@ -124,7 +124,7 @@ describe.skipIf(!image)('a dynamic inventory answer read by Ansible itself', () 
           secret: { password: '0600' },
         } as never,
       ],
-      { ansible_password: 'no' },
+      { vars: { ansible_password: 'no' } },
       '/tmp/none',
       '/tmp/none',
       undefined,

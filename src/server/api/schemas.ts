@@ -91,6 +91,8 @@ const comparison = obj(
   { how: str },
   'How one thing compares: same, differs (and how; a secret input only that it differs) or not verified',
 );
+/** AFS-493: someone besides the launcher who decided what a run does. */
+const RUN_CHANGER = obj({ id: str, login: str, what: of('schedule', 'operation') }, { name: str });
 /** AFS-407: how many of a run's hosts ended in one place. */
 const OUTCOME_COUNT = obj(
   { key: str, label: str, count: int },
@@ -126,6 +128,8 @@ const HOST_OUTCOME = obj(
     effect: of('verified', 'none expected', 'unknown'),
     // AFS-438: one masked line: what the task reported, or the generic line to the output.
     reason: obj({ kind: of('reported', 'generic'), text: str }),
+    // AFS-509: a check run skipped every task its playbook has for it.
+    notChecked: { const: true },
   },
   'How one host of the run went: `outcome` is a stable code (what its steps reported to Ansible); `effect` is what is known of the device (verified, none expected, unknown); `rolledBack`, `recovery` and `notApproved` are separate facts; `reason` is one masked line (never stderr)',
 );
@@ -345,8 +349,8 @@ const HOST_PLACE = obj(
     place: of('in', 'not-reached', 'changed', 'ran', 'failed'),
     finished: bool,
   },
-  { step: str, at: time },
-  'Where a host was: in a step (may be part-way), not reached, changed at, through, or failed at a step',
+  { step: str, at: time, changeUnknown: { const: true } },
+  'Where a host was: in a step (may be part-way), not reached (when contact was lost: nothing was heard of it, so it may be changed too), changed at, through, or failed at a step; finished only when it failed or was at an end of the flow; changeUnknown: whether it was changed is not known',
 );
 const TARGET_WORKER = obj(
   {
@@ -358,7 +362,14 @@ const TARGET_WORKER = obj(
     slots: int,
     free: int,
   },
-  { off: { ...bool, description: 'The built-in worker, turned off (AFS_BUILTIN_WORKER=off)' } },
+  {
+    off: { ...bool, description: 'The built-in worker, turned off (AFS_BUILTIN_WORKER=off)' },
+    notReady: {
+      ...str,
+      description:
+        'Offline to the queue though it is heard from: why it can run nothing (its container engine does not answer, its disk is full)',
+    },
+  },
   'A worker, with its free slots',
 );
 
@@ -697,6 +708,8 @@ export const SCHEMAS = {
       draft: { const: true },
       schedule: str,
       published: str,
+      changedBy: listOf(RUN_CHANGER),
+      signedLink: str,
       decidedAgainst: of('rejected', 'timed out'),
       credentialNames: strings,
       environment: obj({ id: str, name: str, workspace: str }),
@@ -777,7 +790,7 @@ export const SCHEMAS = {
       },
       lost: {
         ...obj(
-          { reason: of('limit', 'given-up', 'revoked'), at: time },
+          { reason: of('limit', 'given-up', 'revoked', 'stopped'), at: time },
           {
             by: str,
             lastContact: time,
@@ -787,7 +800,7 @@ export const SCHEMAS = {
           },
         ),
         description:
-          'Lost with its worker: why, when, who gave up on it; paused: a step-by-step or debug run waited at that step then',
+          'Lost with its worker: why (stopped: the server itself stopped while it ran the run), when, who gave up on it; paused: a step-by-step or debug run waited at that step then',
       },
       lostReport: {
         ...obj({ hosts: listOf(HOST_PLACE) }, { step: str }),
@@ -833,6 +846,8 @@ export const SCHEMAS = {
       createdAt: time,
     },
     {
+      changedBy: listOf(RUN_CHANGER),
+      signedLink: str,
       deadline: time,
       message: str,
       intent: str,
@@ -931,7 +946,7 @@ export const SCHEMAS = {
                 error: str,
                 hosts: obj({ total: int, failed: int }),
                 lost: bool,
-                why: of('limit', 'given-up', 'revoked'),
+                why: of('limit', 'given-up', 'revoked', 'stopped'),
                 worker: str,
                 partWay: strings,
                 later: bool,
@@ -1018,7 +1033,7 @@ export const SCHEMAS = {
       gate: ref('Gate'),
       mayDecide: bool,
     },
-    { requestedByName: str, why: str },
+    { requestedByName: str, why: str, changedBy: listOf(RUN_CHANGER), signedLink: str },
     'An approval as the inbox lists it',
   ),
   FlowSummary: obj(
@@ -1380,8 +1395,12 @@ export const SCHEMAS = {
       imageCount: int,
       images: listOf(obj({ name: str }, { digest: str })),
       health: {
-        ...obj({ unsent: int, spoolMb: int, spoolMaxMb: int, cacheMb: int, cacheMaxMb: int }),
-        description: 'Its run reports not sent yet and its spool, and its snapshot cache',
+        ...obj(
+          { unsent: int, spoolMb: int, spoolMaxMb: int, cacheMb: int, cacheMaxMb: int },
+          { notReady: str },
+        ),
+        description:
+          'Its run reports not sent yet and its spool, and its snapshot cache; `notReady`: why an online worker can run nothing now (its container engine does not answer, its disk is full): it takes no job',
       },
     },
     'A worker that runs jobs (never its token)',
@@ -1820,6 +1839,12 @@ export const ANSWERS = {
         description:
           "AFS-331: the server certificates' SHA-256 fingerprints a pinned worker may trust now",
       },
+      name: { ...str, description: "The worker's name now" },
+      features: {
+        ...listOf(str),
+        description:
+          'What this server takes besides the first protocol: `not-ready` (`health.notReady`: why the worker can run nothing now)',
+      },
     },
     'What the worker is to do',
   ),
@@ -1864,6 +1889,11 @@ export const ANSWERS = {
     "The job's secrets: sent once per attempt, never kept on the worker's disk",
   ),
   workerEvents: obj({ kept: int }, {}, 'The last batch the server kept'),
+  workerPiece: obj(
+    {},
+    { ok: bool, kept: int },
+    'The piece is kept; the last one: as the report itself',
+  ),
   // AFS-333: what a launch's inventory needs of its credentials, for a probe on a worker.
   workerProbeSecrets: obj(
     { vars: obj({ options: listOf(str), processEnv: open(obj({})) }) },
@@ -1939,6 +1969,7 @@ export const ANSWERS = {
           { name: str, type: str, from: of('argument', 'input') },
           {
             flag: str,
+            noFlag: str,
             switch: bool,
             whenFalse: bool,
             many: bool,
@@ -2363,19 +2394,22 @@ export const ANSWERS = {
   relaunchOffer: obj(
     { risks: strings, approvals: strings },
     {
-      sets: obj({
-        total: int,
-        failed: listOf(HOST_AT),
-        unreachable: listOf(HOST_AT),
-        stopped: listOf(HOST_AT),
-        handled: listOf(HOST_AT),
-        notOk: strings,
-      }),
+      sets: obj(
+        {
+          total: int,
+          failed: listOf(HOST_AT),
+          unreachable: listOf(HOST_AT),
+          stopped: listOf(HOST_AT),
+          handled: listOf(HOST_AT),
+          notOk: strings,
+        },
+        { notReached: listOf(HOST_AT) },
+      ),
       line: str,
       reasons: listOf(obj({ code: str, hosts: listOf(HOST_AT), preselected: bool })),
       may: obj({ again: bool, change: bool, debug: bool }, { why: str }),
     },
-    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals and stops',
+    'What Run again offers for a run: how its hosts went, what a host limit changes, its approvals; `reasons`: its hosts by why they are offered (one reason a host), `preselected` ones ticked to start with; `sets.notOk` (1.x) also holds rollbacks, missing approvals, stops and hosts not reached',
   ),
   repositoryCheck: obj(
     { ok: bool },
@@ -2401,7 +2435,7 @@ export const ANSWERS = {
       flows: listOf(
         obj(
           { file: str, change: of('added', 'changed', 'removed'), authors: strings },
-          { at: time, commit: str },
+          { at: time, commit: str, movedTo: str },
           'A flow changed in between, and who changed it',
         ),
       ),
@@ -2619,6 +2653,14 @@ export const ANSWERS = {
       rewired: int,
       wiresBy: strings,
       opened: listOf(obj({ step: str, port: str, fail: bool })),
+      oldValues: obj(
+        {},
+        {
+          back: listOf(obj({ at: str, field: str, had: str, file: str }, { step: str })),
+          ask: listOf(obj({ at: str, field: str, had: str, file: str }, { step: str })),
+          unchecked: bool,
+        },
+      ),
     },
     'What the draft changes against its commit, and who changed each',
   ),

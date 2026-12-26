@@ -23,7 +23,7 @@ const hostsWord = (n: number) => (n === 1 ? '1 host' : `${n} hosts`);
 
 /** The hosts that did not go well, each with the step it went wrong at, in the run's order. */
 export function notOkHosts(sets: HostSets): HostAt[] {
-  const all = [...sets.failed, ...sets.unreachable, ...sets.stopped];
+  const all = [...sets.failed, ...sets.unreachable, ...sets.stopped, ...(sets.notReached ?? [])];
   return sets.notOk.flatMap((h) => all.filter((a) => a.host === h).slice(0, 1));
 }
 
@@ -32,7 +32,8 @@ export function notOkHosts(sets: HostSets): HostAt[] {
  * approval did not let on (nobody saw it fail: debugging it shows nothing).
  */
 export function debuggable(sets: HostSets): HostAt[] {
-  return notOkHosts(sets).filter((h) => !h.notApproved);
+  const never = new Set((sets.notReached ?? []).map((h) => h.host));
+  return notOkHosts(sets).filter((h) => !h.notApproved && !never.has(h.host));
 }
 
 /**
@@ -97,11 +98,13 @@ export function namedSets(sets: HostSets, max = 5): string {
       ? 'unreachable'
       : sets.stopped.some((s) => s.host === h.host)
         ? 'stopped'
-        : h.notApproved === 'rejected'
-          ? 'not approved'
-          : h.notApproved
-            ? 'not decided in time'
-            : 'failed';
+        : sets.notReached?.some((n) => n.host === h.host)
+          ? 'not reached'
+          : h.notApproved === 'rejected'
+            ? 'not approved'
+            : h.notApproved
+              ? 'not decided in time'
+              : 'failed';
     return `${h.host} (${why})`;
   });
   return `${named.join(', ')}${bad.length > max ? ` and ${bad.length - max} more` : ''}`;
@@ -130,6 +133,15 @@ export const REASON_WORDS: Record<ReasonCode, { label: string; note?: string }> 
   },
   handled: { label: 'Failure handled by the flow', note: 'A fail port took them to an end' },
 };
+
+/** A reason of this run: only a lost run's hosts may have changed since they were heard of. */
+export const reasonWords = (
+  code: ReasonCode,
+  state: Run['state'],
+): { label: string; note?: string } =>
+  code === 'not-reached' && state !== 'lost'
+    ? { label: 'Not reached', note: 'The run ended before it came to them' }
+    : (REASON_WORDS[code] ?? { label: code });
 
 /** The hosts the ticked reasons take, each once, in the order of the reasons. */
 export function reasonHosts(
@@ -300,7 +312,7 @@ export function ReasonsDialog({
       <fieldset className="run-again-reasons">
         <legend>Which hosts</legend>
         {offer.reasons.map((r) => {
-          const words = REASON_WORDS[r.code] ?? { label: r.code };
+          const words = reasonWords(r.code, run.state);
           const id = `${uid}${r.code}`;
           return (
             <div key={r.code} className="run-again-reason" data-reason={r.code}>
@@ -337,7 +349,7 @@ export function ReasonsDialog({
       </p>
       {risky.length > 0 && (
         <p className="warn-text" data-reason-warning>
-          {risky.map((r) => REASON_WORDS[r.code]?.note ?? r.code).join('. ')}.
+          {risky.map((r) => reasonWords(r.code, run.state).note ?? r.code).join('. ')}.
         </p>
       )}
       {real && offer.approvals.length > 0 && (
@@ -621,7 +633,7 @@ export function RunAgainMenu({
                   ? reasons
                       .map(
                         (r) =>
-                          `${r.hosts.length} ${(REASON_WORDS[r.code]?.label ?? r.code).toLowerCase()}`,
+                          `${r.hosts.length} ${reasonWords(r.code, run.state).label.toLowerCase()}`,
                       )
                       .join(', ')
                   : notOkNames}
@@ -678,7 +690,7 @@ export function relaunchWords(of: NonNullable<Run['relaunchOf']>): string {
       : of.hosts === 'not-ok'
         ? ` on the ${hostsWord(of.count)} that did not go well`
         : of.hosts === 'reasons'
-          ? ` on ${hostsWord(of.count)}: ${(of.reasons ?? []).map((r) => (REASON_WORDS[r as ReasonCode]?.label ?? r).toLowerCase()).join(', ')}`
+          ? ` on ${hostsWord(of.count)}: ${(of.reasons ?? []).map((r) => (r === 'not-reached' ? 'not finished' : (REASON_WORDS[r as ReasonCode]?.label ?? r)).toLowerCase()).join(', ')}`
           : of.hosts === 'not-finished'
             ? ` on the ${hostsWord(of.count)} that did not finish`
             : of.hosts === 'chosen'

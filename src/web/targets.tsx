@@ -330,7 +330,7 @@ export function WorkerNow({ worker: w }: { worker: TargetWorker }) {
   const mark =
     w.state === 'online'
       ? 'on'
-      : w.state === 'offline'
+      : w.state === 'offline' && !w.notReady
         ? 'off'
         : w.state === 'draining'
           ? 'ring warn'
@@ -342,7 +342,9 @@ export function WorkerNow({ worker: w }: { worker: TargetWorker }) {
         ? freeWords(w)
         : w.state === 'update-needed'
           ? 'update needed'
-          : w.state}
+          : w.notReady
+            ? 'not ready'
+            : w.state}
     </span>
   );
 }
@@ -972,12 +974,11 @@ export function RunWhereFacts({
   const waits = useLoad(
     async () =>
       queued
-        ? (run.waits ??
-          (await targetsApi.queue().catch(() => undefined))?.runs.find((r) => r.run.id === run.id))
+        ? (run.waits ?? (await targetsApi.queue()).runs.find((r) => r.run.id === run.id))
         : undefined,
     [queued, run.id, run.targetReached, run.waits?.reason],
   );
-  useRefresh(waits.reload, queued ? 15_000 : undefined);
+  useRefresh(waits.poll, queued ? 15_000 : undefined);
   // A run of a configuration that names no targets goes to the server as before workers: its
   // default targets (the tag server, then the worker server) would only say "server" twice.
   const targets =
@@ -1080,7 +1081,7 @@ function SlotChip({ worker: w }: { worker: TargetWorker }) {
   return (
     <li className="qu-worker" data-worker={w.name}>
       <span
-        className={`wk-mark ${w.state === 'online' ? 'on' : w.state === 'offline' ? 'off' : w.state === 'draining' ? 'ring warn' : 'warn'}`}
+        className={`wk-mark ${w.state === 'online' ? 'on' : w.state === 'offline' && !w.notReady ? 'off' : w.state === 'draining' ? 'ring warn' : 'warn'}`}
         aria-hidden="true"
       />
       <span className="qu-worker-name" title={w.name}>
@@ -1096,7 +1097,9 @@ function SlotChip({ worker: w }: { worker: TargetWorker }) {
       )}
       <span>
         {w.state === 'offline'
-          ? 'offline'
+          ? w.notReady
+            ? 'not ready'
+            : 'offline'
           : w.state === 'update-needed'
             ? 'update needed'
             : w.state === 'draining'
@@ -1116,7 +1119,7 @@ function SlotChip({ worker: w }: { worker: TargetWorker }) {
 export function QueuePage() {
   const queue = useLoad(targetsApi.queue, []);
   // Runs move along their targets on the server's 15 s ticker; waits grow by the minute.
-  useRefresh(queue.reload, 10_000);
+  useRefresh(queue.poll, 10_000);
   const [stopping, setStopping] = useState('');
   const [said, setSaid] = useState<{ ok: boolean; text: string }>();
   const land = useFocusLanding();

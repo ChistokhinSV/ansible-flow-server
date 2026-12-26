@@ -292,6 +292,39 @@ describe('bringing a project up to date', () => {
     expect(await sync.sync('no-such-project')).toBeUndefined();
   });
 
+  it('AFS-497: a push told while a look goes on is looked for after it', async () => {
+    const made = await project();
+    await sync.sync(made.id);
+    // The source has answered this look, which has not ended yet.
+    const fetch = git.fetch.bind(git);
+    let looks = 0;
+    let answered = () => {};
+    let go = () => {};
+    const asked = new Promise<void>((r) => {
+      answered = r;
+    });
+    const held = new Promise<void>((r) => {
+      go = r;
+    });
+    git.fetch = async (...args) => {
+      await fetch(...args);
+      if (++looks === 1) {
+        answered();
+        await held;
+      }
+    };
+    const going = sync.sync(made.id);
+    await asked;
+    const pushed = repo.commit({ 'README.md': 'pushed meanwhile\n' });
+    // Two hooks of it share the next look.
+    const told = [sync.sync(made.id), sync.sync(made.id)];
+    go();
+    expect((await going)?.commit).not.toBe(pushed);
+    for (const t of told) expect((await t)?.commit).toBe(pushed);
+    expect((await getProject(database.db, made.id))?.commit).toBe(pushed);
+    expect(looks).toBe(2);
+  });
+
   it('the timer looks at the projects that are due, and only those', async () => {
     const due = await project({ pollSeconds: 60 });
     expect(await sync.tick()).toBe(1);
@@ -603,5 +636,27 @@ describe('workspaces and projects over HTTP', () => {
         headers: { 'x-afs-token': `guess-${i}` },
       });
     expect(last.statusCode).toBe(429);
+    // AFS-473: a hook with an old token does not stop the others: a git host sends them all from
+    // one address.
+    await call('POST', '/api/v2/workspaces', {
+      cookie: admin,
+      body: { key: 'network', name: 'Network' },
+    });
+    const project = (
+      await call('POST', '/api/v2/workspaces/network/projects', {
+        cookie: admin,
+        body: { key: 'flows', name: 'Flows', gitUrl: repo.dir, pollSeconds: 0 },
+      })
+    ).json() as { id: string };
+    const { token } = (
+      await call('POST', `/api/v2/projects/${project.id}/hook`, { cookie: admin })
+    ).json() as { token: string };
+    expect(
+      (
+        await call('POST', `/api/v1/hooks/projects/${project.id}/push`, {
+          headers: { 'x-afs-token': token },
+        })
+      ).statusCode,
+    ).toBe(202);
   });
 });

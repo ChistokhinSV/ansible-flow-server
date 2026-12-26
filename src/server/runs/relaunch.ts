@@ -31,7 +31,7 @@ import { valueText } from '../launch/values';
 import { getProject } from '../projects/store';
 import { notFinished } from './contact';
 import { lostReportOf } from './contactRoutes';
-import { cutOf, type ViewOfEnd } from './cut';
+import { cutOf, endedShort, type ViewOfEnd } from './cut';
 import {
   named as aHost,
   chosenHosts,
@@ -58,10 +58,12 @@ import {
   CONTROLLERS,
   type RelaunchOf,
   type RelaunchPlan,
+  RerunGoing,
   type Run,
   type RunQueue,
 } from './queue';
 import { debugRefusal, STEP_SCHEMA, STEP_TIMEOUT_MINUTES, stepAsked } from './stepping';
+import { BUILT_IN } from './targets';
 
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
@@ -95,6 +97,10 @@ export const RELAUNCH_BODY = {
 };
 
 type Refusal = { status: number; error: string; message: string; field?: string };
+/** AFS-469: a run that was cut off before it said a word of its hosts. */
+const unknownHosts = (number: number) =>
+  `Run #${number} was cut off before the server heard of its hosts: which ones it reached is not known. Check the devices, then run it again on all of its hosts`;
+
 const refuse = (status: number, message: string, field?: string): Refusal => ({
   status,
   error: status === 409 ? 'conflict' : status === 403 ? 'forbidden' : 'not_ready',
@@ -227,9 +233,15 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       !!cut,
       flow?.edges ?? [],
     );
-    const results = view?.summary
-      ? await runResults(deps, run, view).catch(() => undefined)
-      : undefined;
+    // AFS-516: a run lost before its first view was kept has results all the same, by its events.
+    const lost = run.state === 'lost';
+    const results =
+      view?.summary || lost ? await runResults(deps, run, view).catch(() => undefined) : undefined;
+    // Without them (its flow cannot be read), its report says who had not finished.
+    const unfinished =
+      lost && !results
+        ? notFinished(await lostReportOf(queue, run).catch(() => undefined)).filter(aHost)
+        : (results?.lines ?? []).filter((l) => l.outcome === 'stopped').map((l) => l.name);
     const rolled = new Map(
       (results?.lines ?? []).filter((l) => l.rolledBack).map((l) => [l.name, l.recovery] as const),
     );
@@ -242,6 +254,32 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
           notOk: [...sets.notOk, ...late.map((h) => h.host)],
         }
       : sets;
+    // AFS-516: a lost run's devices nobody heard of: it may have gone on to them.
+    const known = new Set([...withBack.notOk, ...withBack.handled.map((h) => h.host)]);
+    const unheard = lost ? unfinished.filter((h) => !known.has(h)) : [];
+    const withLost = unheard.length
+      ? {
+          ...withBack,
+          total: withBack.total + unheard.length,
+          stopped: [...withBack.stopped, ...unheard.map((host) => ({ host }))],
+          notOk: [...withBack.notOk, ...unheard],
+        }
+      : withBack;
+    // AFS-516: the hosts the run ended before it came to did not go well either.
+    const never =
+      run.state === 'succeeded'
+        ? []
+        : (results?.lines ?? [])
+            .filter((l) => l.outcome === 'not reached' && !withLost.notOk.includes(l.name))
+            .map((l) => l.name);
+    const withNever = never.length
+      ? {
+          ...withLost,
+          total: withLost.total + never.length,
+          notReached: never.map((host) => ({ host })),
+          notOk: [...withLost.notOk, ...never],
+        }
+      : withLost;
     // AFS-438: a run lost with its worker is reconciled first: the hosts that had not finished
     // when contact was lost, by its late report or its worker's last word, are said as such.
     let notReached: string[] = [];
@@ -254,9 +292,9 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     }
     // The reasons read the sets as the run reported them: a rollback is its own reason.
     return {
-      sets: withBack,
+      sets: withNever,
       counts: results?.counts,
-      reasons: reasonsOf(sets, rolled, notReached),
+      reasons: reasonsOf(sets, rolled, [...new Set([...notReached, ...never])]),
     };
   };
 
@@ -274,10 +312,11 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         : ((await queue.view(run.id)) as ViewOfHosts | undefined);
       // AFS-247: a run stopped before its first step has its waiting hosts in its step state.
       const got =
-        view?.summary?.hosts?.length || view?.step?.stopped?.hosts?.length
+        view?.summary?.hosts?.length || view?.step?.stopped?.hosts?.length || run.state === 'lost'
           ? await setsOf(run, view, nodes)
           : undefined;
-      const sets = got?.sets;
+      // A lost run no host of which is known says nothing of them, as before.
+      const sets = got?.sets.total || run.state !== 'lost' ? got?.sets : undefined;
       const reasons = got?.reasons;
       // AFS-407: the hosts counted by where they ended, adding up to the total; the sets' line
       // where they cannot be counted (the flow cannot be read).
@@ -526,11 +565,13 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       };
     }
     // AFS-332 (ADR-0041 §3): a run lost with its worker, again on another worker.
-    const lostWorker = old.state === 'lost' && old.lost && old.ranOn ? old.ranOn : undefined;
-    if (body.avoidWorker && !lostWorker)
+    // AFS-469: or with the server itself, also in a release that kept no reason of it.
+    const lostWorker = old.state === 'lost' && old.ranOn ? old.ranOn : undefined;
+    // The built-in worker is back when it answers this: a run kept from it could wait for ever.
+    if (body.avoidWorker && (!lostWorker || lostWorker.id === BUILT_IN))
       return refuse(
         422,
-        `Run #${old.number} was not lost with a worker: it runs again where its targets say`,
+        `Run #${old.number} was not lost with a remote worker: it runs again where its targets say`,
         'avoidWorker',
       );
     if (body.reasons) {
@@ -548,6 +589,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
         ? { hosts: record.late.hosts }
         : await lostReportOf(queue, old);
       names = notFinished(report).filter(aHost);
+      if (!report?.hosts.length) return refuse(422, unknownHosts(old.number), 'hosts');
       if (!names.length)
         return refuse(
           422,
@@ -569,13 +611,19 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
             ...(view?.summary?.hosts ?? []),
             ...(view?.step?.stopped?.hosts ?? []),
             ...sets.notOk,
+            // AFS-469: a lost run's hosts that only its events name.
+            ...(lostWorker
+              ? ((await lostReportOf(queue, old))?.hosts ?? []).map((h) => h.host)
+              : []),
           ].filter(aHost),
         ),
       ];
       if (!hosts.length)
         return refuse(
           422,
-          `Run #${old.number} has no hosts to choose from: it reached none`,
+          old.state === 'lost' || endedShort(view as ViewOfEnd | undefined)
+            ? unknownHosts(old.number)
+            : `Run #${old.number} has no hosts to choose from: it reached none`,
           'hosts',
         );
       if (Array.isArray(choice)) {
@@ -629,6 +677,14 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       ...names,
       ...(launch.limitHosts ?? []).filter((h) => CONTROLLERS.has(h) && !names?.includes(h)),
     ];
+
+    // AFS-471: said here to a check too; the queue holds to it when the run is made.
+    try {
+      await queue.noRerunGoing(old.id, limitFile);
+    } catch (e) {
+      if (e instanceof RerunGoing) return refuse(409, e.message);
+      throw e;
+    }
 
     const plan: RelaunchPlan = {
       commit: launch.commit,
@@ -738,13 +794,15 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
             }
           : {}),
       };
-      const run = await queue.relaunch(
-        request.params.id,
-        me,
-        plan,
-        new Date(),
-        request.idempotency,
-      );
+      let run: Run | undefined;
+      try {
+        run = await queue.relaunch(request.params.id, me, plan, new Date(), request.idempotency);
+      } catch (e) {
+        // Another one started since the check above (several sent at once).
+        if (!(e instanceof RerunGoing)) throw e;
+        const { status, ...refusal } = refuse(409, e.message);
+        return reply.code(status).send(refusal);
+      }
       if (!run) return reply.code(404).send(NONE);
       await keepPlan(deps.db, run.id, runPlan);
       request.log.info(

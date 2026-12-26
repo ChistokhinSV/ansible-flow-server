@@ -411,6 +411,36 @@ describe('saving a draft open in several tabs (AFS-149)', () => {
     await call('omar', 'DELETE', `/drafts/${draft}`);
   });
 
+  it('undo gives a flow kept as JSON back as it was written (AFD-508)', async () => {
+    const file = 'flows/kept.flow.yaml';
+    const written = `${JSON.stringify(parse(fixture), null, 2)}\n`;
+    const saved = await call('omar', 'POST', `/projects/${project.id}/files`, {
+      changes: [{ op: 'write', path: file, text: written }],
+    });
+    expect(saved.status).toBe(201);
+    const id = (await call('omar', 'POST', `/projects/${project.id}/drafts?path=${file}`)).json.id;
+    const text = async () =>
+      (
+        await database.db
+          .selectFrom('flow_draft')
+          .select('text')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).text;
+    const before = await text();
+    const removed = await call('omar', 'POST', `/drafts/${id}/commands`, {
+      command: { kind: 'deleteNodes', ids: [PING] },
+    });
+    expect(removed.status, JSON.stringify(removed.json)).toBe(200);
+    const after = await text();
+    expect(after).not.toBe(before);
+    expect((await call('omar', 'POST', `/drafts/${id}/undo`)).status).toBe(200);
+    expect(await text()).toBe(before);
+    expect((await call('omar', 'POST', `/drafts/${id}/redo`)).status).toBe(200);
+    expect(await text()).toBe(after);
+    await call('omar', 'DELETE', `/drafts/${id}`);
+  });
+
   it('answers "nothing to undo" without a refusal', async () => {
     const draft = (await call('lena', 'GET', `/projects/${project.id}/drafts`)).json;
     expect(draft).toEqual([]);
@@ -840,6 +870,48 @@ describe('a draft that changes nothing, what a draft changes, and a discard (AFS
     expect(people.map((p) => p.login)).toEqual(['omar']);
     await call('omar', 'DELETE', `/drafts/${id}`);
   });
+});
+
+describe('a draft whose flow is deleted or renamed on the branch (AFS-506)', () => {
+  it('is still offered, says so on Save, and puts the flow back once told to', async () => {
+    const draft = (await call('mia', 'POST', `/projects/${project.id}/drafts?path=${FILE}`)).json
+      .id as string;
+    await call('mia', 'POST', `/drafts/${draft}/commands`, retitle(PING, 'Kept edit'));
+    const from = (await call('mia', 'GET', `/drafts/${draft}`)).json.draft.baseCommit;
+    const moved = await call('omar', 'POST', `/projects/${project.id}/files`, {
+      changes: [{ op: 'move', from: FILE, to: 'renamed.flow.yaml' }],
+    });
+    expect(moved.status).toBe(201);
+    // The page is told where it went, and that the draft's flow may still be edited.
+    const news = await call('mia', 'GET', `/projects/${project.id}/changes?from=${from}`);
+    expect(news.json.flows.find((f: Loose) => f.file === FILE)).toMatchObject({
+      change: 'removed',
+      movedTo: 'renamed.flow.yaml',
+    });
+    expect((await call('mia', 'GET', `/projects/${project.id}/access`)).json.flows[FILE]).toBe(
+      'rw',
+    );
+    expect((await call('mia', 'POST', `/projects/${project.id}/drafts?path=${FILE}`)).json.id).toBe(
+      draft,
+    );
+
+    const told = await call('mia', 'POST', `/drafts/${draft}/save`, {});
+    expect(told).toMatchObject({ status: 409, json: { error: 'gone' } });
+    expect(told.json.message).toContain('put it back');
+    expect((await call('mia', 'GET', `/drafts/${draft}`)).status).toBe(200);
+
+    const saved = await call('mia', 'POST', `/drafts/${draft}/save`, { putBack: true });
+    expect(saved.status).toBe(200);
+    const git = (path: string) =>
+      execFileSync('git', ['-C', bare, 'show', `${saved.json.commit}:${path}`]).toString();
+    expect(titleIn(git(FILE), PING)).toBe('Kept edit');
+    // The renamed one is as it was.
+    expect(titleIn(git('renamed.flow.yaml'), PING)).not.toBe('Kept edit');
+    await call('omar', 'POST', `/projects/${project.id}/files`, {
+      changes: [{ op: 'delete', path: 'renamed.flow.yaml' }],
+    });
+    // Four commits: slow on a busy machine.
+  }, 90_000);
 });
 
 describe("the module catalog of the flow's image", () => {

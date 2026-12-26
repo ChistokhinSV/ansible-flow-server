@@ -855,14 +855,21 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
       const changed = (await deps.git.changedFiles(project.id, from, to)).filter(
         (f) => FLOW_FILE.test(f.file) && access?.onFlow(project.workspace, project.id, f.file),
       );
+      // AFS-506: a flow renamed is removed here and added there: the removal names the new file.
+      const moved = changed.some((f) => f.change === 'removed')
+        ? await deps.git.commitFiles(project.id, from, to).catch(() => [])
+        : [];
       const flowsChanged = [];
       for (const f of changed.slice(0, 200)) {
+        const movedTo =
+          f.change === 'removed' ? moved.find((m) => m.from === f.file)?.file : undefined;
         // Who changed it in between, newest first.
         const commits = await deps.git
           .fileHistory(project.id, to, f.file, { since: from, limit: 50 })
           .catch(() => []);
         flowsChanged.push({
           ...f,
+          ...(movedTo && changed.some((c) => c.file === movedTo) ? { movedTo } : {}),
           authors: [...new Set(commits.map((c) => c.author))],
           ...(commits[0] ? { at: commits[0].at, commit: commits[0].commit } : {}),
         });
@@ -923,6 +930,14 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
     } catch (e) {
       if (!(e instanceof GitError)) throw e;
     }
+    // AFS-506: and the flows gone from the branch that have a draft, which can still be saved.
+    const drafts = await db
+      .selectFrom('flow_draft')
+      .select('file')
+      .where('project_id', '=', project.id)
+      .where('role_json', 'is', null)
+      .execute();
+    files = [...new Set([...files, ...drafts.map((d) => d.file)])];
     return {
       admin: access.admin,
       workspace: access.onWorkspace(project.workspace) ?? null,
@@ -992,12 +1007,6 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
   });
   async function pushHook(request: FastifyRequest<WithId>, reply: FastifyReply) {
     const key = `ip:${request.ip}`;
-    const wait = hookFailures.retryAfter(key);
-    if (wait > 0)
-      return reply
-        .code(429)
-        .header('retry-after', String(wait))
-        .send({ error: 'too_many_attempts', message: 'Too many wrong tokens', retryAfter: wait });
     const header = (name: string) => {
       const value = request.headers[name];
       return typeof value === 'string' ? value : undefined;
@@ -1014,6 +1023,14 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
         ? await hookSignatureMatches(db, deps.masterKey, request.params.id, body, signature)
         : false;
     if (!proven) {
+      // AFS-473: only a wrong one: git hosts send every project's hooks from one address, and a
+      // hook with an old token must not stop the others'.
+      const wait = hookFailures.retryAfter(key);
+      if (wait > 0)
+        return reply
+          .code(429)
+          .header('retry-after', String(wait))
+          .send({ error: 'too_many_attempts', message: 'Too many wrong tokens', retryAfter: wait });
       hookFailures.fail(key);
       // One answer for a wrong token or signature, a project without a hook and no such project.
       return reply.code(401).send({ error: 'unauthorized', message: 'The hook token is wrong' });

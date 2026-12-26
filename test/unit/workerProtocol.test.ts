@@ -12,7 +12,9 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
+import { createServer as createHttp, request as httpRequest } from 'node:http';
 import { createServer as createHttps } from 'node:https';
 import {
   type AddressInfo,
@@ -117,6 +119,74 @@ class Relay {
     for (const s of this.sockets) s.destroy();
     this.sockets.clear();
     await new Promise<void>((resolve) => (this.server as Server).close(() => resolve()));
+  }
+}
+
+/**
+ * AFS-472: a reverse proxy in front of the server: it refuses bodies over its size with its own
+ * page (413), loses the server's answers it is told to, and may not know a route.
+ */
+class Gateway {
+  port = 0;
+  limit = Number.POSITIVE_INFINITY;
+  unknown: RegExp | undefined;
+  /** Answers the server gave that never reach the worker: true loses this one. */
+  lose: (path: string) => boolean = () => false;
+  readonly asked: string[] = [];
+  /** AFS-473: a server of 2.0.0-rc.6: it names no features, and refuses fields it does not know. */
+  older = false;
+  readonly beats: { health?: { notReady?: string } }[] = [];
+  private readonly server = createHttp((req, res) => {
+    const path = req.url ?? '';
+    this.asked.push(path);
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const page = (code: number, text: string) =>
+        res.writeHead(code, { 'content-type': 'text/html' }).end(`<html>${text}</html>`);
+      if (body.length > this.limit) return page(413, 'Request Entity Too Large');
+      if (this.unknown?.test(path)) return page(404, 'Not Found');
+      const beat = path === '/api/v1/worker/heartbeat';
+      if (beat) this.beats.push(JSON.parse(body.toString()));
+      if (beat && this.older && this.beats.at(-1)?.health?.notReady !== undefined)
+        return page(400, 'body/health must NOT have additional properties');
+      const up = httpRequest(
+        { host: '127.0.0.1', port: this.to, path, method: req.method, headers: req.headers },
+        (answer) => {
+          if (this.lose(path)) {
+            answer.resume();
+            answer.on('end', () => req.socket.destroy());
+            return;
+          }
+          if (beat && this.older) {
+            const parts: Buffer[] = [];
+            answer.on('data', (c) => parts.push(c));
+            answer.on('end', () => {
+              const { features: _, name: __, ...rest } = JSON.parse(String(Buffer.concat(parts)));
+              res
+                .writeHead(answer.statusCode ?? 500, { 'content-type': 'application/json' })
+                .end(JSON.stringify(rest));
+            });
+            return;
+          }
+          res.writeHead(answer.statusCode ?? 500, answer.headers);
+          answer.pipe(res);
+        },
+      );
+      up.on('error', () => req.socket.destroy());
+      res.on('close', () => up.destroy());
+      up.end(body);
+    });
+  });
+  constructor(private readonly to: number) {}
+  async open(): Promise<void> {
+    await new Promise<void>((r) => this.server.listen(0, '127.0.0.1', () => r()));
+    this.port = (this.server.address() as AddressInfo).port;
+  }
+  async close(): Promise<void> {
+    this.server.closeAllConnections();
+    await new Promise<void>((r) => this.server.close(() => r()));
   }
 }
 
@@ -283,6 +353,7 @@ function worker(
   at = port,
   engine: AgentOptions['engine'] = undefined,
   dataDir = join(root, `worker-${++n}`),
+  more: Partial<AgentOptions> = {},
 ) {
   const cfg = loadWorkerConfig({
     AFS_SERVER_URL: `http://127.0.0.1:${at}`,
@@ -295,7 +366,9 @@ function worker(
     heartbeatMs: 150,
     claimWaitSec: 1,
     pauseMs: 50,
-    ...(engine ? { engine } : {}),
+    // Not asked where it runs: in a container the fake engine would be asked about that one.
+    ...(engine ? { engine: { containerId: async () => undefined, ...engine } } : {}),
+    ...more,
     runner: async (request, hooks) => {
       const answer = await fake(request, hooks);
       return {
@@ -737,6 +810,203 @@ describe('what a heartbeat says (AFS-338)', () => {
   });
 });
 
+describe('AFS-473: a worker that cannot run, and two with one name', () => {
+  /** An engine that answers until it is away; `ps` and `inspect` as the test says. */
+  const engineOf = (
+    o: { left?: Record<string, string[]>; mounts?: Record<string, string> } = {},
+  ) => {
+    const state = { away: false, asked: [] as string[] };
+    const gone = new Set<string>();
+    const ask = async (args: string[]) => {
+      state.asked.push(args.join(' '));
+      if (state.away) throw new Error('Cannot connect to the Docker daemon');
+      if (args[0] === 'version') return '27.3';
+      if (args[0] === 'ps') {
+        const label = String(args.at(-1)).replace('label=afs.worker=', '');
+        return (o.left?.[label] ?? []).filter((id) => !gone.has(id)).join('\n');
+      }
+      if (args[0] === 'inspect')
+        return args
+          .slice(3)
+          .map((id) =>
+            JSON.stringify({
+              id,
+              labels: {},
+              mounts: [{ Source: o.mounts?.[id] ?? '/elsewhere' }],
+            }),
+          )
+          .join('\n');
+      if (args[0] === 'rm') for (const id of args.slice(3)) gone.add(id);
+      return '';
+    };
+    return { state, gone, engine: { ask, againMs: 20 } };
+  };
+  const notRun: Fake = async () => {
+    throw new Error('Must not run');
+  };
+
+  it('its engine gone: it says so, takes no job, and takes the run when the engine is back', async () => {
+    const w = await registered('dc-engine-1');
+    const { state, engine } = engineOf();
+    let ran = 0;
+    const { agent } = worker(
+      w.token,
+      async () => {
+        ran += 1;
+        return {};
+      },
+      port,
+      engine,
+      undefined,
+      { engineFreshMs: 100 },
+    );
+    await agent.start();
+    try {
+      state.away = true;
+      await until(async () => !!(await registry.get(w.id))?.health?.notReady);
+      expect((await registry.get(w.id))?.health?.notReady).toBe(
+        'its container engine does not answer',
+      );
+      // A claim that waited since before finds nothing to take either.
+      await new Promise((r) => setTimeout(r, 1_200));
+      const run = await launch(w.id, 'dc-engine-1');
+      await new Promise((r) => setTimeout(r, 500));
+      expect(await stateOf(run.id)).toBe('queued');
+      const why = (await queue.queueView(undefined)).find((r) => r.run.id === run.id);
+      expect(why?.reason).toContain(
+        'dc-engine-1 can run nothing now (its container engine does not answer)',
+      );
+      expect(ran).toBe(0);
+      state.away = false;
+      await until(async () => (await stateOf(run.id)) === 'succeeded');
+      expect(ran).toBe(1);
+      expect((await registry.get(w.id))?.health?.notReady).toBeUndefined();
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it('a job that comes as the engine goes is not begun and goes back to the queue', async () => {
+    const w = await registered('dc-engine-2');
+    const { state, engine } = engineOf();
+    const { agent } = worker(w.token, notRun, port, engine, undefined, {
+      heartbeatMs: 60_000,
+      engineFreshMs: 60_000,
+    });
+    await agent.start();
+    try {
+      await new Promise((r) => setTimeout(r, 200));
+      state.away = true;
+      const run = await launch(w.id, 'dc-engine-2');
+      await until(async () => lines.some((l) => l.includes('A job was given back')));
+      expect(await stateOf(run.id)).not.toBe('failed');
+      await queue.expire(new Date(Date.now() + 5 * 60_000));
+      expect(await stateOf(run.id)).toBe('queued');
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it('a full disk: it says so and takes no job', async () => {
+    const w = await registered('dc-disk-1');
+    let free = 3;
+    const { agent } = worker(w.token, async () => ({}), port, engineOf().engine, undefined, {
+      diskFreeMb: async () => free,
+    });
+    await agent.start();
+    try {
+      await until(async () => !!(await registry.get(w.id))?.health?.notReady);
+      expect((await registry.get(w.id))?.health?.notReady).toBe('its disk is full (3 MB free)');
+      const run = await launch(w.id, 'dc-disk-1');
+      await new Promise((r) => setTimeout(r, 500));
+      expect(await stateOf(run.id)).toBe('queued');
+      free = 900;
+      await until(async () => (await stateOf(run.id)) === 'succeeded');
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it('a server of an older version is not sent what it does not know', async () => {
+    const w = await registered('dc-older-1');
+    const gateway = new Gateway(port);
+    gateway.older = true;
+    await gateway.open();
+    const { state, engine } = engineOf();
+    const { agent } = worker(w.token, notRun, gateway.port, engine, undefined, {
+      engineFreshMs: 50,
+    });
+    await agent.start();
+    try {
+      state.away = true;
+      const from = gateway.beats.length;
+      await until(() => gateway.beats.length > from + 5);
+      expect(gateway.beats.filter((b) => b.health?.notReady !== undefined)).toEqual([]);
+      expect((await registry.get(w.id))?.state).toBe('online');
+    } finally {
+      await agent.stop();
+      await gateway.close();
+    }
+  });
+
+  it('a restart removes its own containers only, not those of a worker with the same name', async () => {
+    const w = await registered('dc-twin-1');
+    const first = worker(w.token, async () => ({}), port, engineOf().engine);
+    await first.agent.start();
+    await first.agent.stop();
+    const dataDir = first.dataDir;
+    const { state, gone, engine } = engineOf({
+      left: {
+        [`worker:${w.id}`]: ['mine'],
+        // Left by an older version, which labelled them with the name.
+        'worker:dc-twin-1': ['mine-before', 'twin'],
+      },
+      mounts: {
+        mine: join(dataDir, 'runs', 'r2'),
+        'mine-before': join(dataDir, 'runs', 'r1'),
+        twin: `${dataDir}-2/runs/r2`,
+      },
+    });
+    const again = worker('', async () => ({}), port, engine, dataDir);
+    await again.agent.start();
+    await again.agent.stop();
+    expect(state.asked.some((a) => a.startsWith('rm '))).toBe(true);
+    expect([...gone].sort()).toEqual(['mine', 'mine-before']);
+    expect(lines.join('\n')).toContain('work in another data folder');
+  });
+
+  it('AFS-477: a second worker on a data folder in use leaves its files alone', async () => {
+    const w = await registered('dc-twofold-1');
+    const first = worker(w.token, async () => ({}), port, engineOf().engine);
+    await first.agent.start();
+    const going = ['runs', 'secrets-tmp', 'work'].map((d) => join(first.dataDir, d, 'going'));
+    for (const d of going) mkdirSync(d, { recursive: true });
+    const second = worker('', async () => ({}), port, engineOf().engine, first.dataDir);
+    const started = second.agent.start();
+    try {
+      await until(() => lines.join('\n').includes('Another server runs on the data folder'));
+      expect(going.map((d) => existsSync(d))).toEqual([true, true, true]);
+    } finally {
+      await second.agent.stop();
+      await first.agent.stop();
+    }
+    await Promise.race([started, new Promise((r) => setTimeout(r, 1_000))]);
+  });
+
+  it('a worker renamed on its page learns its name', async () => {
+    const w = await registered('dc-name-1');
+    const { agent, dataDir } = worker(w.token, async () => ({}), port, engineOf().engine);
+    await agent.start();
+    try {
+      await registry.change(w.id, { name: 'dc-name-2' });
+      const kept = () => filesOf(dataDir).some((f) => f.text.includes('dc-name-2'));
+      await until(kept);
+    } finally {
+      await agent.stop();
+    }
+  });
+});
+
 describe("the worker's TLS (ADR-0041 §1.4)", () => {
   it('reads fingerprints as the page shows them', () => {
     const hex = 'AB'.repeat(32);
@@ -839,5 +1109,281 @@ describe('the spool (ADR-0041 §3)', () => {
     expect(text).toMatch(/\[\d+ lines of output were not kept|line 200 of the play/);
     expect(budget.used).toBe(0);
     expect(existsSync(dir)).toBe(false);
+  });
+});
+
+describe('AFS-472: a refused report, a lost answer, a full disk', () => {
+  const quiet = createLogger({ level: 'error', format: 'json', write: () => undefined });
+  const spool = (dir: string, more: Partial<ConstructorParameters<typeof Outbox>[0]>) =>
+    new Outbox({
+      dir,
+      budget: new SpoolBudget(10_000_000),
+      send: async () => 'ok',
+      mask: (t) => t,
+      log: quiet,
+      gone: () => undefined,
+      ...more,
+    });
+  const textOf = (bodies: unknown[]) =>
+    bodies
+      .flatMap((b) => (b as { items?: { text?: string }[] }).items ?? [])
+      .map((i) => i.text ?? '')
+      .join('');
+  const chatty = async (_: RunFlowRequest, hooks: RunFlowHooks) => {
+    for (let i = 0; i < 100; i++) hooks.log?.(`line ${i} ${'x'.repeat(4_000)}`);
+    await new Promise((r) => setTimeout(r, 700));
+    hooks.log?.('after the large part');
+    return { rc: 0 };
+  };
+
+  it('a proxy that takes only small bodies: the report arrives whole, in pieces', async () => {
+    const w = await registered('dc-east-20');
+    const proxy = new Gateway(port);
+    await proxy.open();
+    proxy.limit = 100_000;
+    const { agent } = worker(w.token, chatty, proxy.port);
+    await agent.start();
+    const run = await launch(w.id, 'dc-east-20');
+    await until(async () => (await stateOf(run.id)) === 'succeeded', 15_000);
+    const output = outputOf(run.id);
+    for (const i of [0, 50, 99]) expect(output).toContain(`line ${i} x`);
+    expect(output).toContain('after the large part');
+    expect(output).not.toMatch(/missing/);
+    expect(proxy.asked.some((path) => path.endsWith('/pieces'))).toBe(true);
+    // The pieces do not stay on the server.
+    expect(filesOf(join(root, 'server', 'runs')).some((f) => f.path.includes('pieces'))).toBe(
+      false,
+    );
+    await agent.stop();
+    await proxy.close();
+  }, 30_000);
+
+  it('a server without pieces: the report is shortened, says so, and the end arrives', async () => {
+    const w = await registered('dc-east-21');
+    const proxy = new Gateway(port);
+    await proxy.open();
+    proxy.limit = 100_000;
+    proxy.unknown = /\/pieces$/;
+    const { agent } = worker(w.token, chatty, proxy.port);
+    await agent.start();
+    const run = await launch(w.id, 'dc-east-21');
+    await until(async () => (await stateOf(run.id)) === 'succeeded', 15_000);
+    const output = outputOf(run.id);
+    expect(output).toContain('line 0 x');
+    expect(output).toMatch(/\d+ lines of output are missing here/);
+    expect(output).toContain('after the large part');
+    await agent.stop();
+    await proxy.close();
+  }, 30_000);
+
+  it('a lost answer to "start" is asked again: the run goes, once', async () => {
+    const w = await registered('dc-east-22');
+    const proxy = new Gateway(port);
+    await proxy.open();
+    let lost = 0;
+    proxy.lose = (path) => path.endsWith('/start') && lost++ < 1;
+    let ran = 0;
+    const { agent } = worker(
+      w.token,
+      async () => {
+        ran += 1;
+        return { rc: 0 };
+      },
+      proxy.port,
+    );
+    await agent.start();
+    const run = await launch(w.id, 'dc-east-22');
+    await until(async () => (await stateOf(run.id)) === 'succeeded', 15_000);
+    expect(ran).toBe(1);
+    expect(lost).toBeGreaterThan(1);
+    await agent.stop();
+    await proxy.close();
+  }, 30_000);
+
+  it('no answer to "start" at all: nothing runs, and the server is told so', async () => {
+    const w = await registered('dc-east-23');
+    const proxy = new Gateway(port);
+    await proxy.open();
+    proxy.lose = (path) => path.endsWith('/start');
+    let ran = 0;
+    const { agent } = worker(
+      w.token,
+      async () => {
+        ran += 1;
+        return { rc: 0 };
+      },
+      proxy.port,
+      undefined,
+      undefined,
+      { startTryMs: 300 },
+    );
+    await agent.start();
+    const run = await launch(w.id, 'dc-east-23');
+    await until(async () => (await stateOf(run.id)) === 'failed', 15_000);
+    expect(ran).toBe(0);
+    expect((await queue.get(run.id))?.error).toMatch(/^Not started: .*nothing ran on any device/);
+    await agent.stop();
+    await proxy.close();
+  }, 30_000);
+
+  it('a run stopped while its start is not answered does not run', async () => {
+    const w = await registered('dc-east-24');
+    const proxy = new Gateway(port);
+    await proxy.open();
+    let losing = true;
+    let lost = 0;
+    proxy.lose = (path) => {
+      if (!path.endsWith('/start') || !losing) return false;
+      lost += 1;
+      return true;
+    };
+    let ran = 0;
+    const { agent } = worker(
+      w.token,
+      async () => {
+        ran += 1;
+        return { rc: 0 };
+      },
+      proxy.port,
+    );
+    await agent.start();
+    const run = await launch(w.id, 'dc-east-24');
+    await until(() => lost > 0);
+    await queue.cancel(run.id, 'dana');
+    await new Promise((r) => setTimeout(r, 500));
+    losing = false;
+    await until(async () => (await stateOf(run.id)) === 'cancelled', 15_000);
+    expect(ran).toBe(0);
+    await agent.stop();
+    await proxy.close();
+  }, 30_000);
+
+  it('a worker that restarts before its start was answered says that nothing ran', async () => {
+    const dir = join(root, 'spool-starting');
+    const job = { run: 'r1', token: 't1', server: 'https://flows.example.com' };
+    const first = spool(dir, { job });
+    first.output('Run 7 of Hello\n');
+    await first.starting();
+    await until(
+      () => existsSync(dir) && readdirSync(dir).some((name) => name.endsWith('.events.json')),
+    );
+    const got: { route: string; body: unknown }[] = [];
+    const again = await Outbox.resume(
+      {
+        dir,
+        budget: new SpoolBudget(10_000_000),
+        send: async (route, body) => {
+          got.push({ route, body });
+          return 'ok';
+        },
+        mask: (t) => t,
+        log: quiet,
+        gone: () => undefined,
+      },
+      job.server,
+    );
+    await again?.outbox.close();
+    expect(got.at(-1)).toMatchObject({
+      route: 'finish',
+      body: { outcome: 'failed', error: expect.stringMatching(/^Not started: .*nothing ran/) },
+    });
+  });
+
+  it('a full disk: the report is kept in memory and sent in order, and nothing is thrown', async () => {
+    // A file where the spool folder must be: every write fails, as on a full disk.
+    const blocked = join(root, 'spool-blocked');
+    writeFileSync(blocked, 'x');
+    const got: { route: string; body: unknown }[] = [];
+    const outbox = spool(join(blocked, 'r1'), {
+      send: async (route, body) => {
+        got.push({ route, body });
+        return 'ok';
+      },
+      job: { run: 'r1', token: 't1', server: 'https://flows.example.com' },
+    });
+    outbox.release();
+    outbox.output('PLAY [Upgrade]\n');
+    await outbox.push('segments', { name: 'start', dir: 'd' });
+    outbox.output('PLAY RECAP\n');
+    await outbox.push('finish', { outcome: 'succeeded' });
+    await outbox.close();
+    expect(got.map((g) => g.route)).toContain('segments');
+    expect(got.at(-1)).toEqual({ route: 'finish', body: { outcome: 'succeeded' } });
+    const text = textOf(got.map((g) => g.body));
+    expect(text).toContain('PLAY [Upgrade]');
+    expect(text).toContain('PLAY RECAP');
+    expect(text).toMatch(/could not write to its disk/);
+  });
+
+  it('a refused batch is said in its place; batches the server misses are filled in', async () => {
+    const got: { route: string; body: { seq?: number } }[] = [];
+    let kept = 0;
+    let forgot = false;
+    const outbox = spool(join(root, 'spool-refused'), {
+      send: async (route, body) => {
+        const b = body as { seq?: number };
+        if (JSON.stringify(body).includes('not taken')) return 'refused';
+        if (route === 'events') {
+          if (b.seq !== kept + 1) return { after: kept };
+          kept += 1;
+          // The server lost its place once (a batch that never came to it).
+          if (kept === 2 && !forgot) {
+            forgot = true;
+            kept = 1;
+          }
+        }
+        got.push({ route, body: b });
+        return 'ok';
+      },
+    });
+    outbox.release();
+    outbox.output('not taken\n');
+    await outbox.push('segments', { name: 'a', dir: 'a' });
+    outbox.output('second\n');
+    await outbox.push('segments', { name: 'b', dir: 'b' });
+    outbox.output('third\n');
+    await outbox.push('finish', { outcome: 'succeeded' });
+    await outbox.close();
+    const text = textOf(got.map((g) => g.body));
+    expect(text).toMatch(/did not take/);
+    expect(text).toContain('third');
+    expect(got.at(-1)?.route).toBe('finish');
+  });
+
+  it('an end that is refused with its results is sent without them, as not known', async () => {
+    const got: { route: string; body: unknown }[] = [];
+    const outbox = spool(join(root, 'spool-end'), {
+      send: async (route, body) => {
+        if ((body as { view?: unknown }).view) return 'too-large';
+        got.push({ route, body });
+        return 'ok';
+      },
+    });
+    outbox.release();
+    await outbox.push('finish', { outcome: 'succeeded', view: { id: 'r' } });
+    await outbox.close();
+    expect(got.at(-1)).toMatchObject({
+      route: 'finish',
+      body: { outcome: 'failed', error: expect.stringMatching(/ended as succeeded.*results/) },
+    });
+  });
+
+  it('a segment sent again after a lost answer is kept once', async () => {
+    const w = await registered('dc-east-25');
+    const spent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/workers/register',
+      payload: { registration: w.token, version: VERSION, engine: 'docker', os: 'linux' },
+    });
+    const token = spent.json().token as string;
+    const post = (url: string, payload: object, lease?: string) =>
+      app.inject({ method: 'POST', url, headers: headers(token, lease), payload });
+    await post('/api/v1/worker/heartbeat', { free: 2 });
+    const run = await launch(w.id, 'dc-east-25');
+    const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
+    const url = `/api/v1/worker/jobs/${run.id}/segments`;
+    for (let i = 0; i < 2; i++)
+      expect((await post(url, { name: 'start', dir: 'seg-1' }, job.token)).statusCode).toBe(200);
+    expect(await queue.segments(run.id)).toHaveLength(1);
   });
 });

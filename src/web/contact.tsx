@@ -3,7 +3,7 @@
 // again on another worker with the hosts that did not finish. Hosts changed by both a lost run and
 // its run again are said on both runs.
 import { useEffect, useId, useRef, useState } from 'react';
-import { type HostPlace, notFinished, placeWords } from '../server/runs/contact';
+import { type HostPlace, notFinished, partWayHosts, placeWords } from '../server/runs/contact';
 import { api, type RelaunchBody, type Run } from './api';
 import { ask } from './confirm';
 import { Link } from './router';
@@ -12,8 +12,17 @@ const hhmm = (at: string | undefined) => (at ? `${at.slice(11, 16)} UTC` : '');
 const hostsWord = (n: number) => `${n} ${n === 1 ? 'host' : 'hosts'}`;
 const list = (names: string[], max = 5) =>
   `${names.slice(0, max).join(', ')}${names.length > max ? ` and ${names.length - max} more` : ''}`;
-const partWayOf = (run: Run) =>
-  (run.lostReport?.hosts ?? []).filter((h) => h.place === 'in').map((h) => h.host);
+const partWayOf = (run: Run) => partWayHosts(run.lostReport);
+/** The step those hosts were in, when it is the one step of them all. */
+const partWayStep = (run: Run) => {
+  const names = new Set(partWayOf(run));
+  const at = (run.lostReport?.hosts ?? []).filter((h) => names.has(h.host));
+  const step = run.lostReport?.step;
+  return step && at.every((h) => h.place === 'in' && h.step === step) ? step : 'a step';
+};
+
+/** AFS-469: lost with the server's own worker, which is back: it may run it again. */
+const onServer = (run: Run) => run.ranOn?.id === 'server';
 
 /** Why a run was lost, in words. */
 export function lostWhy(run: Run): string {
@@ -22,6 +31,8 @@ export function lostWhy(run: Run): string {
   if (!lost) return `Lost with ${worker}`;
   if (lost.reason === 'given-up')
     return `${lost.by ?? 'Someone'} gave up on it at ${hhmm(lost.at)}: ${worker} was out of contact`;
+  if (lost.reason === 'stopped')
+    return `Lost at ${hhmm(lost.at)}: the server stopped while it was going`;
   if (lost.reason === 'revoked') return `Lost: ${worker} was revoked at ${hhmm(lost.at)}`;
   return `Lost at ${hhmm(lost.at)}: nothing came from ${worker} by the contact limit`;
 }
@@ -122,7 +133,7 @@ export function ContactNotices({
               onClick={() => setElsewhere(true)}
               data-run-elsewhere
             >
-              Run again on another worker…
+              {onServer(run) ? 'Run again…' : 'Run again on another worker…'}
             </button>
           )}
           {(run.lostReport?.hosts.length ?? 0) > 0 && <LostReport run={run} />}
@@ -209,7 +220,7 @@ function LostReportDialog({ run, onClose }: { run: Run; onClose(): void }) {
       <p>
         {hostsWord(report.hosts.length)}
         {partWay
-          ? `, ${partWay} part-way through ${report.step ?? 'a step'} when contact was lost: ${partWay === 1 ? 'it' : 'they'} may be half changed.`
+          ? `, ${partWay} part-way through ${partWayStep(run)} when contact was lost: ${partWay === 1 ? 'it' : 'they'} may be half changed.`
           : '.'}
       </p>
       <div className="lost-report-table">
@@ -223,7 +234,10 @@ function LostReportDialog({ run, onClose }: { run: Run; onClose(): void }) {
           </thead>
           <tbody>
             {report.hosts.map((h) => (
-              <tr key={h.host} className={h.place === 'in' ? 'part-way' : undefined}>
+              <tr
+                key={h.host}
+                className={!h.finished && h.place !== 'not-reached' ? 'part-way' : undefined}
+              >
                 <th scope="row">{h.host}</th>
                 <td>{placeText(h)}</td>
                 {late.size > 0 && (
@@ -243,8 +257,7 @@ function LostReportDialog({ run, onClose }: { run: Run; onClose(): void }) {
   );
 }
 
-const placeText = (h: HostPlace, late = false) =>
-  `${placeWords(h, late)}${h.place === 'changed' && h.at ? ` (${hhmm(h.at)})` : ''}`;
+const placeText = (h: HostPlace, late = false) => placeWords(h, late, hhmm(h.at));
 
 /** Opens a dialog as the page's own modal (Escape closes it), the focus back where it was after. */
 function useModal(ref: { current: HTMLDialogElement | null }) {
@@ -294,7 +307,7 @@ function ElsewhereDialog({
   const partWay = partWayOf(run).filter((h) => hosts.includes(h));
   const body = (mode: 'check' | 'real'): RelaunchBody => ({
     hosts: which === 'chosen' ? chosen : which,
-    avoidWorker: true,
+    ...(onServer(run) ? {} : { avoidWorker: true }),
     mode,
   });
   const start = () => {
@@ -317,14 +330,13 @@ function ElsewhereDialog({
       }}
       data-elsewhere
     >
-      <h2 id={`${uid}-h`}>Run again on another worker</h2>
+      <h2 id={`${uid}-h`}>{onServer(run) ? 'Run again' : 'Run again on another worker'}</h2>
       {sure ? (
         <>
           <p className="warn-text" role="alert">
             {list(partWay, 8)} {partWay.length === 1 ? 'was' : 'were'} part-way through{' '}
-            {report?.step ?? 'a step'} when contact was lost: {partWay.length === 1 ? 'it' : 'they'}{' '}
-            may be half changed, and {worker} may still be running it. A real run changes them
-            again.
+            {partWayStep(run)} when contact was lost: {partWay.length === 1 ? 'it' : 'they'} may be
+            half changed, and {worker} may still be running it. A real run changes them again.
           </p>
           <div className="actions confirm-actions">
             <button type="button" className="danger" onClick={() => onStart(body('real'))}>
@@ -341,8 +353,8 @@ function ElsewhereDialog({
       ) : (
         <>
           <p>
-            The same commit, inputs and credentials as run #{run.number}, never on {worker}.
-            Approvals are asked again.
+            The same commit, inputs and credentials as run #{run.number}
+            {onServer(run) ? '' : `, never on ${worker}`}. Approvals are asked again.
           </p>
           <fieldset className="run-again-mode">
             <legend>Hosts</legend>

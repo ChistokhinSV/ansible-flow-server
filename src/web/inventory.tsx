@@ -413,6 +413,8 @@ export function InventoryEditor({
   useEffect(() => {
     setSet(loadSet(keepAs.scope, keepAs.name));
   }, [keepAs.scope, keepAs.name]);
+  const newest = useRef(set);
+  newest.current = set;
   const update = (next: ChangeSet) => {
     setSet(next);
     keepSet(keepAs.scope, keepAs.name, next);
@@ -517,11 +519,22 @@ export function InventoryEditor({
       : undefined,
   );
 
+  // AFS-506: changes made while a save was under way begin at the inventory as that save left it.
+  const savedOver = useRef<{ base?: string }>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once the inventory is read again
+  useEffect(() => {
+    const over = savedOver.current;
+    if (!over || source.base === over.base) return;
+    savedOver.current = undefined;
+    if (set.ops.length && !set.base && source.base) update({ ...set, base: source.base });
+  }, [source.base]);
   const save = async () => {
     setBusy(true);
     try {
       const ok = await src.current.save(set.ops, set.base, message.trim() || undefined);
-      update({ ops: [] });
+      // Only what was sent goes: a change made meanwhile stays.
+      savedOver.current = { base: src.current.base };
+      update({ ops: newest.current.ops.filter((op) => !set.ops.includes(op)) });
       setSaving(false);
       setReview(false);
       setMessage('');
@@ -1692,6 +1705,7 @@ function Variables({
             isHost={!!host}
             ini={ini}
             {...(oneFile ? { oneFile: true } : {})}
+            vars={vars}
             onCancel={() => setForm(undefined)}
             onAdd={(key, value, where) =>
               onOps([{ op: 'set_var', ...target, key, value, ...(where ? { where } : {}) }])
@@ -1730,7 +1744,8 @@ function VarRow({
   useEffect(() => setText(shown), [shown]);
   const commit = () => {
     if (text === shown) return;
-    onSet(parseValue(text));
+    // AFD-507: over a text the typing stays a text (`0600` changed to `120` is no number).
+    onSet(parseValue(text, v.value));
   };
   return (
     <tr>
@@ -2026,6 +2041,7 @@ function AddVariable({
   isHost,
   ini,
   oneFile,
+  vars,
   onCancel,
   onAdd,
 }: {
@@ -2033,6 +2049,8 @@ function AddVariable({
   ini: boolean;
   /** AFS-424: one file: a variable is written in it, nowhere else. */
   oneFile?: boolean;
+  /** The variables there are: a name typed again replaces that one's value. */
+  vars: readonly ModelVar[];
   onCancel(): void;
   onAdd(key: string, value: unknown, where?: 'file' | 'inventory'): void;
 }) {
@@ -2042,7 +2060,7 @@ function AddVariable({
   const [value, setValue] = useState('');
   const [where, setWhere] = useState<'' | 'file' | 'inventory'>('');
   // AFS-302: a name Ansible refuses is said here, not by the server's refusal of the change set.
-  const parsed = parseValue(value);
+  const parsed = parseValue(value, vars.find((v) => v.key === key.trim())?.value);
   // AFS-313: an INI line holds simple values: a list or mapping "next to the others" goes to
   // host_vars/ or group_vars/ instead of being refused when the change set is saved.
   const nested = ini && parsed !== null && typeof parsed === 'object';

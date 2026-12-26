@@ -86,6 +86,17 @@ const BACK_FILE = 'flows/back.flow.yaml';
 const GATED = 'flows/approval.flow.yaml';
 /** Its first step may change a device. */
 const GATED_REAL = 'flows/approval-real.flow.yaml';
+/** AFS-507: its last step a script, or a playbook the flow only wraps. */
+const step = (kind: string, more = '') =>
+  LABELLED.replace(
+    /kind: module\n {4}ref: ansible\.builtin\.copy\n {4}params:\n {6}dest: .*\n {6}content: .*/,
+    `kind: ${kind}\n    ref: tools/site${more}`,
+  );
+const OPAQUE = {
+  script: step('script'),
+  told: step('script', '\n    keywords:\n      changed_when: "false"'),
+  playbook: step('playbook'),
+};
 const root = mkdtempSync(join(tmpdir(), 'afs-outcomes-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -204,6 +215,9 @@ describe('one line per host (AFS-213)', () => {
     source = testRepo({
       [FILE]: LABELLED,
       [BACK_FILE]: BACK_TO_DONE,
+      'flows/script.flow.yaml': OPAQUE.script,
+      'flows/told.flow.yaml': OPAQUE.told,
+      'flows/playbook.flow.yaml': OPAQUE.playbook,
       [GATED]: readFileSync(join(__dirname, '../fixtures/approval.flow.yaml'), 'utf8'),
       [GATED_REAL]: readFileSync(join(__dirname, '../fixtures/approval.flow.yaml'), 'utf8').replace(
         'title: Check the change window\n    status: draft',
@@ -318,6 +332,82 @@ describe('one line per host (AFS-213)', () => {
       '1 rolled back',
       '1 unreachable',
     ]);
+  });
+
+  it('AFS-507: never says "not changed" of a script or an unread playbook', async () => {
+    const said = async (kind: string, more: Record<string, unknown> = {}) => {
+      const run = await ended(
+        {
+          ...VIEW,
+          rc: 0,
+          summary: {
+            ...VIEW.summary,
+            hosts: ['sw-edge-01'],
+            nodes: { [HELLO]: { ok_hosts: ['sw-edge-01'] }, [DONE]: { in: ['sw-edge-01'] } },
+            outcome: {},
+            unreachable: [],
+            problems: {},
+            changed: {},
+            ...more,
+          },
+        },
+        'succeeded',
+        { file: `flows/${kind}.flow.yaml`, key: 'hello', name: 'Hello, Ansible', version: 1 },
+      );
+      const r = await get(`/api/v2/runs/${run.id}/hosts`);
+      return ((await r.json()) as { hosts: { outcome: string; effect: string }[] }).hosts[0];
+    };
+    // The generated task of a script always reports no change: nobody knows what it did.
+    expect(await said('script')).toMatchObject({ outcome: 'went well', effect: 'unknown' });
+    // A script its `when` left out did nothing.
+    expect(await said('script', { skipped: { [HELLO]: ['sw-edge-01'] } })).toMatchObject({
+      outcome: 'not changed',
+    });
+    // Its author said when it changes something: that is a report.
+    expect(await said('told')).toMatchObject({ outcome: 'not changed' });
+    // A run recorded before the playbook's changes were read, then one where they were.
+    expect(await said('playbook')).toMatchObject({ outcome: 'went well', effect: 'unknown' });
+    expect(await said('playbook', { changed: { [HELLO]: [] } })).toMatchObject({
+      outcome: 'not changed',
+    });
+    expect(await said('playbook', { changed: { [HELLO]: ['sw-edge-01'] } })).toMatchObject({
+      outcome: 'changed',
+    });
+  });
+
+  it('AFS-509: a device a check learned nothing about is never counted at the good end', async () => {
+    const hosts = ['sw-edge-01', 'sw-edge-02'];
+    const run = await ended(
+      {
+        ...VIEW,
+        rc: 0,
+        notChecked: ['sw-edge-02'],
+        summary: {
+          ...VIEW.summary,
+          hosts,
+          nodes: { [HELLO]: { ok_hosts: hosts }, [DONE]: { in: hosts } },
+          outcome: {},
+          unreachable: [],
+          problems: {},
+          changed: { [HELLO]: [] },
+        },
+      },
+      'succeeded',
+      { file: 'flows/playbook.flow.yaml', key: 'hello', name: 'Hello, Ansible', version: 1 },
+    );
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string }[];
+      counts: unknown[];
+    };
+    expect(body.counts).toEqual([
+      { key: 'end:done', label: 'upgraded', count: 1 },
+      { key: 'not checked', label: 'not checked', count: 1 },
+    ]);
+    const line = body.hosts.find((h) => h.name === 'sw-edge-02');
+    expect(line).toMatchObject({ outcome: 'went well', notChecked: true, effect: 'unknown' });
+    expect(outcomeWords(line as never)).toBe(
+      'sw-edge-02: not checked: its playbook tasks are skipped in a check run',
+    );
   });
 
   it.each([1, 19, 20, 21])(
@@ -773,6 +863,39 @@ describe('one line per host (AFS-213)', () => {
       expect(offer.sets.notOk).toEqual(['sw-edge-01']);
     },
   );
+
+  it.each(['cancelled', 'failed'] as const)(
+    'the devices of batches that never started read not reached, and Run again offers them: %s (AFS-516)',
+    async (outcome) => {
+      const run = await ended(midway({ neverReached: ['sw-edge-03'] }), outcome);
+      const lines = await linesOf(run.id);
+      expect(lines.map((l) => [l.name, l.outcome, l.ok])).toContainEqual([
+        'sw-edge-03',
+        'not reached',
+        false,
+      ]);
+      expect((await queue.get(run.id))?.counts).toContainEqual(
+        expect.objectContaining({ label: 'not reached', count: 1 }),
+      );
+      const offer = (await (await get(`/api/v2/runs/${run.id}/relaunch`)).json()) as {
+        sets: { total: number; notOk: string[]; notReached: { host: string }[] };
+        reasons: { code: string; hosts: { host: string }[]; preselected: boolean }[];
+      };
+      expect(offer.sets.total).toBe(3);
+      expect(offer.sets.notOk).toEqual(['sw-edge-01', 'sw-edge-03']);
+      expect(offer.sets.notReached).toEqual([{ host: 'sw-edge-03' }]);
+      expect(offer.reasons.find((r) => r.code === 'not-reached')).toEqual({
+        code: 'not-reached',
+        hosts: [{ host: 'sw-edge-03' }],
+        preselected: false,
+      });
+    },
+  );
+
+  it('a run that went well names no device its playbook did not serve (AFS-516)', async () => {
+    const run = await ended(midway({ rc: 0, neverReached: ['sw-edge-03'] }), 'succeeded');
+    expect((await linesOf(run.id)).map((l) => l.name)).toEqual(['sw-edge-01', 'sw-edge-02']);
+  });
 
   it('a run that failed by itself, or was stopped between two steps, reads as before (AFS-465)', async () => {
     const plain = await ended(midway({ rc: 2 }));

@@ -60,6 +60,31 @@ export async function openRoleDraft(
 }
 
 /**
+ * AFS-513: the role of a draft an earlier version began, read again as Ansible reads it, with the
+ * step IDs the draft has. Undefined when it cannot be made the same flow.
+ */
+export async function rereadRole(
+  git: Git,
+  project: string,
+  commit: string,
+  role: RoleDraft,
+): Promise<RoleDraft | undefined> {
+  const { files } = await readRoleFiles(git, project, commit, role.dir);
+  // The reader makes IDs in their sorted order, so the same role takes the same ones again.
+  const ids = [...new Set(role.base.match(/\b[0-9A-HJKMNP-TV-Z]{26}\b/g) ?? [])].sort();
+  const fresh = createIdFactory();
+  let at = 0;
+  const read = roleAsFlow(roleName(role.dir), files, () => ids[at++] ?? fresh());
+  if ('error' in read || at !== ids.length) return undefined;
+  const steps = (text: string) =>
+    JSON.stringify(
+      [...text.matchAll(/^\s*(?:- )?(?:id|key|title|ref): .*$/gm)].map((m) => m[0].trim()),
+    );
+  const base = flowText(read.doc);
+  return steps(base) === steps(role.base) ? { dir: role.dir, map: read.map, base } : undefined;
+}
+
+/**
  * The files Save writes for a role draft, onto `head`: each file the draft changes, patched as it
  * was at `base` and merged with the branch's change to it since. Nothing to write: an empty list.
  */
@@ -94,7 +119,9 @@ export async function roleWrites(
       continue;
     }
     if (now === undefined)
-      throw new RoleRefusal(`${path} was removed on the branch since the draft began`);
+      throw new RoleRefusal(
+        `${path} was removed on the branch since the draft began: put it back there and save again, or discard the draft`,
+      );
     const merged = await git.mergeText(before ?? '', f.text, now);
     if (merged === undefined)
       throw new RoleRefusal(

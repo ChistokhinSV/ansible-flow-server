@@ -98,7 +98,16 @@ export interface HeartbeatAnswer {
    */
   fingerprints?: string[];
   settings: { heartbeatSec: number; leaseSec: number; runTimeoutMinutes?: number };
+  /** AFS-473: the worker's name now (it may have been renamed since it registered). */
+  name?: string;
+  /**
+   * AFS-473: what this server takes of a worker besides the first protocol: `not-ready`
+   * (`health.notReady`). A worker sends such a thing only to a server that names it.
+   */
+  features?: string[];
 }
+
+export const FEATURES = ['not-ready'];
 
 /** AFS-331: what the heartbeat answers per job, from the queue. */
 export type JobBeats = (
@@ -115,6 +124,9 @@ const healthOf = (h: Partial<WorkerHealth>): WorkerHealth => {
     spoolMaxMb: n(h.spoolMaxMb),
     cacheMb: n(h.cacheMb),
     cacheMaxMb: n(h.cacheMaxMb),
+    ...(typeof h.notReady === 'string' && h.notReady.trim()
+      ? { notReady: h.notReady.trim().slice(0, 200) }
+      : {}),
   };
 };
 
@@ -869,6 +881,8 @@ export class WorkerRegistry {
         serverVersion: this.options.version,
         slots: this.slotsOf(row),
         ...(fingerprints.length ? { fingerprints } : {}),
+        name: row.name,
+        features: FEATURES,
         settings: {
           heartbeatSec: HEARTBEAT_SEC,
           leaseSec: LEASE_MS / 1000,

@@ -12,8 +12,10 @@ import { dueProjects, getProject, type Project, recordSync } from './store';
 const TICK_MS = 15_000;
 
 export class ProjectSync {
-  /** One look at a time per project: a second asker waits for the first's answer. */
+  /** The newest look of each project, going on or about to. */
   private readonly going = new Map<string, Promise<Project | undefined>>();
+  /** Of those, the ones that have not begun: whoever asks meanwhile shares that one. */
+  private readonly waiting = new Map<string, Promise<Project | undefined>>();
   /** What is done to a project's repository is done one thing after another. */
   private readonly queue = new Map<string, Promise<unknown>>();
   private timer: NodeJS.Timeout | undefined;
@@ -68,13 +70,20 @@ export class ProjectSync {
    * Resolves with the project as it stands afterwards (its commit, or why it failed); undefined
    * when there is no such project. Never rejects for a source that cannot be reached: that is
    * the project's state, not an error of the server.
+   *
+   * AFS-497: the look begins after the asking. One that goes on already may have asked the source
+   * before the push this is about, so another follows it, one for all who ask meanwhile.
    */
   sync(projectId: string): Promise<Project | undefined> {
-    const running = this.going.get(projectId);
-    if (running) return running;
-    const run = this.exclusive(projectId, () => this.refresh(projectId)).finally(() =>
-      this.going.delete(projectId),
-    );
+    const next = this.waiting.get(projectId);
+    if (next) return next;
+    const run = this.exclusive(projectId, () => {
+      this.waiting.delete(projectId);
+      return this.refresh(projectId);
+    }).finally(() => {
+      if (this.going.get(projectId) === run) this.going.delete(projectId);
+    });
+    this.waiting.set(projectId, run);
     this.going.set(projectId, run);
     return run;
   }
@@ -138,7 +147,8 @@ export class ProjectSync {
     this.ticking = true;
     try {
       const due = await dueProjects(this.db, at);
-      for (const project of due) await this.sync(project.id);
+      // The timer asks for nothing new: a look that goes on is its look.
+      for (const { id } of due) await (this.going.get(id) ?? this.sync(id));
       return due.length;
     } catch (e) {
       this.log.error({ err: e }, 'Looking for projects to bring up to date failed');

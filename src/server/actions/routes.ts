@@ -24,12 +24,15 @@ import type { RunView } from '@ansible-flow/core/protocol';
 import { parseInput } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
+import { asNow, endRefused } from '../api/streams';
 import { versionOf } from '../api/versions';
 import { approveHolders, decidersOf, gatesOf } from '../approvals/gates';
+import { changersOf, type LaunchedThrough, throughOf } from '../approvals/shapers';
 import { changedKeys } from '../audit/changes';
 import { administrator, inSession, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
 import { preferencesOf } from '../auth/preferences';
+import type { SessionUser } from '../auth/sessions';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
 import {
@@ -729,16 +732,19 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       reply: FastifyReply,
       id: string,
       token: string,
-    ): Promise<true | undefined> => {
+    ): Promise<{ name: string; at: string } | undefined> => {
       const address = `ip:${request.ip}`;
-      const wait = wrongTokens.retryAfter(address);
-      if (wait > 0) {
+      // AFS-473: refused for the address only once the token proved wrong: one bad link behind a
+      // shared address must not stop the good ones.
+      const tooMany = () => {
+        const wait = wrongTokens.retryAfter(address);
+        if (wait <= 0) return false;
         reply
           .code(429)
           .header('retry-after', String(wait))
           .send({ error: 'too_many_attempts', message: 'Too many wrong tokens: try again later' });
-        return undefined;
-      }
+        return true;
+      };
       const found = looksLikeActionToken(token) ? await actionTokenOf(db, id, token) : undefined;
       const maker = found
         ? await db
@@ -748,6 +754,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             .executeTakeFirst()
         : undefined;
       if (!found || !maker || maker.disabled === 1) {
+        if (tooMany()) return undefined;
         wrongTokens.fail(address);
         reply.code(401).send({
           error: 'unauthorized',
@@ -770,7 +777,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         },
       };
       request.auditDetail = { ...request.auditDetail, via: 'signed link' };
-      return true;
+      return { name: found.name, at: found.at };
     };
 
     type RunBody = {
@@ -843,9 +850,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       reply: FastifyReply,
     ) => {
       // AFS-176: no session and no person's token: a signed link's, in the header only.
-      const signed = request.user ? undefined : actionBearer(request);
-      if (signed && !(await signedLink(request, reply, request.params.id, signed)))
-        return undefined;
+      const bearer = request.user ? undefined : actionBearer(request);
+      const signed = bearer
+        ? await signedLink(request, reply, request.params.id, bearer)
+        : undefined;
+      if (bearer && !signed) return undefined;
       const got = await runnable(request, reply, request.params.id);
       if (!got) return undefined;
       const { user, action, config } = got;
@@ -1003,7 +1012,10 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         const refused = planRefusal({
           plan,
           expect: request.body?.expect,
+          // AFS-468: a link acts with a token of its own, and nobody is there to look at a plan:
+          // it runs what its publication holds it to (mode, commit, scope, inputs).
           required:
+            !signed &&
             !!request.user?.token &&
             prepared.launch.mode === 'real' &&
             versionOf(request.originalUrl) === 'v2',
@@ -1028,8 +1040,20 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             run: { id: twin.id, number: twin.number, progress: `/operations/runs/${twin.id}` },
           });
         }
+        // AFS-493: a signed link runs as whoever made it: who changed the operation since is kept
+        // with the run, and that the values are its holder's. A run's own token starts one for
+        // what launched that run.
+        const parent = request.user?.token?.run;
+        const through: LaunchedThrough | undefined = signed
+          ? {
+              signedLink: signed.name,
+              changedBy: await changersOf(db, { operation: config.id, since: signed.at }, user.id),
+            }
+          : parent
+            ? await throughOf(db, parent)
+            : undefined;
         const run = await queue.enqueue(
-          { ...prepared.launch, published: action.title },
+          { ...prepared.launch, published: action.title, ...(through ? { through } : {}) },
           shown,
           user,
           config.name,
@@ -1065,17 +1089,12 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       },
     );
 
-    /** A run of an action, when this person may follow it: who may run the action, or see the run. */
-    const followable = async (request: FastifyRequest, reply: FastifyReply, id: string) => {
-      const user = signedIn(request, reply);
-      if (!user) return undefined;
+    /** What this person may follow of a run, by the request's rights: undefined is not found. */
+    const follow = async (request: FastifyRequest, user: SessionUser, id: string) => {
       const run = await queue.get(id);
       const access = await accessOf(db, request);
       const project = run && (await getProject(db, run.project));
-      if (!run?.published || !run.operation || !project || !access) {
-        reply.code(404).send(NO_RUN);
-        return undefined;
-      }
+      if (!run?.published || !run.operation || !project || !access) return undefined;
       const scope = user.token?.workspace;
       const place = {
         config: run.operation.id,
@@ -1090,11 +1109,16 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       // who sees the flow's runs (ro or more) follows them all. AFS-207: one's own runs stay
       // one's own record after the grant is taken back, or the action or configuration is gone.
       const mine = run.requestedBy.id === user.id;
-      if ((scope && scope !== project.workspace) || (!seesRun && !mine)) {
-        reply.code(404).send(NO_RUN);
-        return undefined;
-      }
+      if ((scope && scope !== project.workspace) || (!seesRun && !mine)) return undefined;
       return { user, run, access, action, place, seesRun, runs };
+    };
+    /** The same for a request, answered when there is none. */
+    const followable = async (request: FastifyRequest, reply: FastifyReply, id: string) => {
+      const user = signedIn(request, reply);
+      if (!user) return undefined;
+      const got = await follow(request, user, id);
+      if (!got) reply.code(404).send(NO_RUN);
+      return got;
     };
 
     const progress = async (got: NonNullable<Awaited<ReturnType<typeof followable>>>) => {
@@ -1111,7 +1135,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             db,
             waiting,
             { workspace: place.workspace, project: place.project, flowFile: place.file },
-            run.requestedBy,
+            [run.requestedBy, ...(run.changedBy ?? [])],
           )
         : [];
       const by = await db
@@ -1175,7 +1199,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             db,
             waiting,
             { workspace: project.workspace, project: project.id, flowFile: run.flow.file },
-            run.requestedBy,
+            [run.requestedBy, ...(run.changedBy ?? [])],
           )
         : [];
       const said = progressOf({
@@ -1224,9 +1248,19 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         let last = '';
         const send = async () => {
           if (!open) return;
-          const run = await queue.get(id);
-          if (!run) return;
-          const now = await progress({ ...got, run });
+          if (!(await queue.get(id))) return;
+          // AFS-461: said by what the person may see now, not when the stream opened: their grant
+          // on the flow or the operation may be gone since.
+          const asked = await asNow(db, request);
+          const may = asked?.user && (await follow(asked, asked.user, id));
+          if (!open) return;
+          if (!may) {
+            stop();
+            endRefused(raw, !!asked);
+            return;
+          }
+          const { run } = may;
+          const now = await progress(may);
           const said = JSON.stringify(now);
           if (said !== last && open) {
             last = said;
@@ -1499,7 +1533,8 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       },
     },
     async (request, reply) => {
-      if (!signedIn(request, reply)) return reply;
+      const me = signedIn(request, reply);
+      if (!me) return reply;
       const config = await configs.get(request.params.id);
       const action = config && (await getAction(db, config.id));
       if (!config || !action)
@@ -1512,7 +1547,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           message: 'The branch has moved since: look at what it brings again',
           ...(latest ? { latest } : {}),
         });
-      await pinAction(db, config.id, latest);
+      await pinAction(db, config.id, latest, me);
       request.auditDetail = { title: action.title, from: action.commit ?? 'branch', to: latest };
       return (await getAction(db, config.id)) as Action;
     },

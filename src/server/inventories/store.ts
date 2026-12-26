@@ -36,7 +36,7 @@ import { READ_KINDS, sourceFile, sourceProblem } from './source';
 export const INVENTORY_FILE = 'inventory.yml';
 /** Where a launch's probe finds a workspace inventory in its own checkout. */
 export const PROBE_INVENTORY = '.afs-workspace-inventory.yml';
-/** Versions kept of one inventory; older ones go as new ones are saved. */
+/** Versions kept of one inventory; older ones go as new ones are saved, but those runs need. */
 export const INVENTORY_VERSIONS_KEPT = 200;
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$/;
@@ -651,6 +651,7 @@ export class WorkspaceInventories {
         .deleteFrom('workspace_inventory_version')
         .where('inventory_id', '=', row.id)
         .where('version', '<=', version - INVENTORY_VERSIONS_KEPT)
+        .where('version', 'not in', neededByRuns(trx, row.id, 'inventory_version'))
         .execute();
     });
   }
@@ -739,7 +740,7 @@ async function checkText(
     if (problem) throw new InventoryError('invalid', problem, 'text');
     return;
   }
-  const { data, model } = await modelOfText(text);
+  const { data } = await modelOfText(text);
   const first = data.problems[0];
   if (first)
     throw new InventoryError(
@@ -750,7 +751,7 @@ async function checkText(
   refuseLooseAliases(text);
   // AFS-425: the credentials it names are the workspace's, of a kind a group or host may name.
   try {
-    await checkBindings(db, workspace, bindingsOf(model));
+    await checkBindings(db, workspace, bindingsOf(text));
   } catch (e) {
     throw new InventoryError('invalid', (e as Error).message, 'text');
   }
@@ -832,8 +833,26 @@ export async function inventoryProblem(
     : `The answer of the inventory ${at.name} this run was launched with was kept by an older version of this server, which may have changed its values: the run goes no further. Launch it again, with a new read of the inventory`;
 }
 
-export const inventoryGone = (at: { name: string; version: number }) =>
-  `Version ${at.version} of the inventory ${at.name} is gone: launch it again`;
+export const inventoryGone = (at: { name: string; version: number; read?: number | null }) =>
+  `${isDynamicRead(at.read) ? `Read ${at.read}` : `Version ${at.version}`} of the inventory ${at.name}, which this run was launched with, is no longer kept: the run goes no further. See what it did so far, then launch it again`;
+
+/**
+ * AFS-496: the versions or reads that runs which have not ended were launched with. A run that
+ * waits for an approval reads its inventory again when it goes on, however long that takes.
+ */
+export const neededByRuns = <C extends 'inventory_version' | 'inventory_read'>(
+  db: Kysely<Schema>,
+  inventory: string,
+  column: C,
+) =>
+  db
+    .selectFrom('run')
+    .select(column)
+    .where('inventory_id', '=', inventory)
+    .where('state', 'in', ['queued', 'running', 'waiting'])
+    // `not in` a list with a null in it is never true.
+    .where(column, 'is not', null)
+    .$castTo<{ [K in C]: number }>();
 
 async function inventoryKept(
   db: Kysely<Schema>,
@@ -880,7 +899,7 @@ export async function inventoryNaming(
     if (!row.text.includes(CREDENTIAL_VAR) || !row.text.includes(name)) continue;
     let bindings: ReturnType<typeof bindingsOf>;
     try {
-      bindings = bindingsOf((await modelOfText(row.text)).model);
+      bindings = bindingsOf(row.text);
     } catch {
       continue;
     }
@@ -906,7 +925,7 @@ export async function boundCredentials(
   resolver?: SecretResolver,
 ): Promise<Revealed[]> {
   if (!text?.includes(CREDENTIAL_VAR)) return [];
-  const bindings = bindingsOf((await modelOfText(text)).model);
+  const bindings = bindingsOf(text);
   const names = allNames(bindings);
   const ids = await checkBindings(db, workspace, bindings);
   const out: Revealed[] = [];
@@ -933,7 +952,7 @@ export async function inventoryConnections(
   const { model } = await modelOfText(text);
   let named: Map<string, string[]>;
   try {
-    named = hostCredentials(model, bindingsOf(model));
+    named = hostCredentials(model, text);
   } catch {
     return undefined;
   }

@@ -54,16 +54,39 @@ function writeText(set: ChangeSet, path: string): string | undefined {
   return undefined;
 }
 
+/**
+ * AFS-506: a change with the commit it is made on (`at`, the branch as the page shows it), said
+ * when the change set began at another: a Save holds it against what the branch got since then only.
+ */
+export function madeOn(set: ChangeSet, c: FileChange, at?: string): FileChange {
+  return at && set.base && at !== set.base ? { ...c, base: at } : c;
+}
+
+/** Whether a change moves, deletes or unpacks something at, above or below `path`. */
+function carries(c: FileChange, path: string): boolean {
+  if (c.op === 'write') return false;
+  return (c.op === 'move' ? [c.from, c.to] : [c.path]).some(
+    (p) => p === '' || p === path || path.startsWith(`${p}/`) || p.startsWith(`${path}/`),
+  );
+}
+
 /** The set with `text` written into `path`, in place of the text it wrote there. */
 function withText(set: ChangeSet, path: string, text: string, base?: string): ChangeSet {
-  const changes = set.changes.filter(
-    (c) => !(c.op === 'write' && c.path === path && c.text !== undefined),
-  );
-  const from = set.base ?? base;
+  // AFS-506: a text written before the file was moved away is the moved file's: it stays.
+  const from = set.changes.findLastIndex((c) => carries(c, path)) + 1;
+  const old = (c: FileChange, i: number) =>
+    i >= from && c.op === 'write' && c.path === path && c.text !== undefined;
+  const was = set.changes.findLast(old);
+  const start = set.base ?? base;
+  const now: FileChange = { op: 'write', path, text };
   return {
     ...set,
-    ...(from ? { base: from } : {}),
-    changes: [...changes, { op: 'write', path, text }],
+    ...(start ? { base: start } : {}),
+    changes: [
+      ...set.changes.filter((c, i) => !old(c, i)),
+      // Text typed on goes on from the commit the text before it was made on.
+      was ? { ...now, ...(was.base ? { base: was.base } : {}) } : madeOn(set, now, base),
+    ],
   };
 }
 
@@ -100,6 +123,8 @@ export class BranchChanges {
   onlyHere = false;
   /** How often another tab took changes away (it saved or discarded them): read the branch again. */
   taken = 0;
+  /** AFS-506: while a save is under way, the changes made in this tab since it was sent. */
+  private meanwhile: Set<string> | undefined;
   /** The stored copy as this tab last read or wrote it. */
   private raw: string | null = null;
   /** The text typed here, per file, until it is saved or given up. */
@@ -175,8 +200,25 @@ export class BranchChanges {
     this.sync();
     const clash = this.clashes().includes(path);
     this.typed.set(path, text);
-    if (!clash) this.put(withText(this.set, path, text, base));
+    if (!clash) this.make(withText(this.set, path, text, base));
     tell();
+  }
+
+  /**
+   * AFS-513: the text typed here is the branch's own again (undone): nothing of the file is to be
+   * saved. False when more than typed text stands in the set, or another tab's text does.
+   */
+  untype(path: string): boolean {
+    this.sync();
+    const there = this.set.changes.filter(
+      (c) => carries(c, path) || (c.op === 'write' && c.path === path),
+    );
+    const only = there[0];
+    if (there.length !== 1 || only?.op !== 'write' || only.text === undefined) return false;
+    if (this.clashes().includes(path)) return false;
+    this.typed.delete(path);
+    this.edit((set) => ({ ...set, changes: set.changes.filter((c) => c !== only) }));
+    return true;
   }
 
   /** Any other change made in this tab, on the set as it is now. */
@@ -187,8 +229,14 @@ export class BranchChanges {
     // What this tab no longer writes itself (moved, taken back) is not typed text to keep.
     for (const [path, text] of this.typed)
       if (!clash.has(path) && writeText(next, path) !== text) this.typed.delete(path);
-    this.put(next);
+    this.make(next);
     tell();
+  }
+
+  /** The set as this tab's own change leaves it. */
+  private make(next: ChangeSet): void {
+    for (const c of without(next.changes, this.set.changes)) this.meanwhile?.add(JSON.stringify(c));
+    this.put(next);
   }
 
   /** One change taken back, by `how`, wherever it stands in the set now. */
@@ -200,11 +248,40 @@ export class BranchChanges {
     });
   }
 
-  /** A save of `sent` is made: only that goes. */
-  saved(sent: readonly FileChange[]): void {
+  /** A save is sent: what is changed here until it ends is made on top of it. */
+  saving(): void {
+    this.meanwhile = new Set();
+  }
+  /** The save ended without a commit. */
+  notSaved(): void {
+    this.meanwhile = undefined;
+  }
+
+  /**
+   * A save of `sent` is made: only that goes. AFS-506: what this tab changed meanwhile in the
+   * files the save wrote (`done.files`) was made on the text it sent, so on its commit; without
+   * that, the next Save is refused over this one.
+   */
+  saved(sent: readonly FileChange[], done?: { commit: string; files: readonly string[] }): void {
     for (const [path, text] of this.typed)
       if (writeText({ changes: [...sent] }, path) === text) this.typed.delete(path);
-    this.edit((set) => afterSave(set, sent));
+    this.sync();
+    const own = this.meanwhile;
+    this.meanwhile = undefined;
+    this.edit((set) => {
+      const left = afterSave(set, sent);
+      if (!done || !own?.size) return left;
+      const wrote = new Set(done.files);
+      return {
+        ...left,
+        changes: left.changes.map((c) =>
+          own.has(JSON.stringify(c)) &&
+          (c.op === 'move' ? [c.from, c.to] : [c.path]).some((p) => wrote.has(p))
+            ? { ...c, base: done.commit }
+            : c,
+        ),
+      };
+    });
   }
 
   /** The person keeps the text typed here: the set writes it. */
@@ -297,6 +374,7 @@ export function forgetFileChanges(): void {
 
 if (typeof window !== 'undefined')
   window.addEventListener('storage', (event) => {
-    for (const [key, one] of all) if (event.key === key || event.key === null) one.sync();
-    tell();
+    const those = [...all].filter(([key]) => event.key === key || event.key === null);
+    for (const [, one] of those) one.sync();
+    if (those.length) tell();
   });

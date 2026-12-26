@@ -23,6 +23,7 @@
 //   POST   /api/v1/worker/jobs/:id/events            what the job says, in order ({seq, items})
 //   POST   /api/v1/worker/jobs/:id/wait              the run waits at an approval
 //   POST   /api/v1/worker/jobs/:id/finish            how it ended
+//   POST   /api/v1/worker/jobs/:id/pieces            AFS-472: one of these reports, in small pieces
 // AFS-333, the launch dialog's inventory read on a worker (`probe` command; its id stands for a lease):
 //   GET    /api/v1/worker/probes/:id/snapshot        the commit's files, tar.gz
 //   POST   /api/v1/worker/probes/:id/secrets         what the inventory needs of the credentials, once
@@ -38,7 +39,17 @@ import type { Schema } from '../db/schema';
 import type { InventoryAnswer } from '../launch/facts';
 import type { RunQueue } from '../runs/queue';
 import { LEASE_MS } from '../runs/queue';
-import { type EventItem, JobRefused, MAX_ITEMS, MAX_WAIT_SEC, type WorkerJobs } from './jobs';
+import {
+  type EventItem,
+  JobRefused,
+  MAX_ITEMS,
+  MAX_PIECES,
+  MAX_WAIT_SEC,
+  REPORT_BYTES,
+  type Report,
+  type ReportPiece,
+  type WorkerJobs,
+} from './jobs';
 import {
   HEARTBEAT_SEC,
   type HeartbeatReport,
@@ -290,9 +301,22 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
 
   // --- the worker's own routes
 
+  // AFS-473: the token is looked at before the address: several workers may share one (a NAT, a
+  // proxy), and one that was revoked but is started again and again must not lock the others out.
+  // A token that is right is never refused for its address (it is random and long: the limit is
+  // not what keeps it from being guessed); one that is wrong counts.
   const refused = (reply: FastifyReply, address: string, message: string) => {
-    byAddress.fail(address);
+    if (byAddress.retryAfter(address) <= 0) byAddress.fail(address);
     return reply.code(401).send({ error: 'unauthorized', message });
+  };
+  /**
+   * Refuses a call of no worker. One with a token of the right shape always hears that it is not
+   * valid: a revoked worker stops at that, and goes on asking when it hears "try again later".
+   */
+  const noWorker = (reply: FastifyReply, address: string, token: string | undefined) => {
+    if (token || !tooMany(reply, address))
+      refused(reply, address, 'The worker token is not valid, or was revoked');
+    return reply;
   };
   const tooMany = (reply: FastifyReply, address: string) => {
     const wait = byAddress.retryAfter(address);
@@ -323,7 +347,6 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
     },
     async (request, reply) => {
       const address = `ip:${request.ip}`;
-      if (tooMany(reply, address)) return reply;
       const { registration, version, engine, os } = request.body;
       const spent = await registry.spend(registration, {
         version,
@@ -332,12 +355,13 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
         address: request.ip,
       });
       if (!spent)
-        return refused(
-          reply,
-          address,
-          'The registration token is not valid: spent, past its hour, or never made',
-        );
-      byAddress.clear(address);
+        return tooMany(reply, address)
+          ? reply
+          : refused(
+              reply,
+              address,
+              'The registration token is not valid: spent, past its hour, or never made',
+            );
       await recordAudit(db, {
         actor: null,
         source: 'api',
@@ -399,6 +423,7 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
                 spoolMaxMb: { type: 'integer', minimum: 0 },
                 cacheMb: { type: 'integer', minimum: 0 },
                 cacheMaxMb: { type: 'integer', minimum: 0 },
+                notReady: text(200),
               },
             },
             diskFreeMb: { type: 'integer', minimum: 0 },
@@ -412,10 +437,9 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
     },
     async (request, reply) => {
       const address = `ip:${request.ip}`;
-      if (tooMany(reply, address)) return reply;
       const token = workerTokenOf(request.headers.authorization);
       const auth = token ? await registry.authenticate(token) : undefined;
-      if (!auth) return refused(reply, address, 'The worker token is not valid, or was revoked');
+      if (!auth) return noWorker(reply, address, token);
       const { answer, rotated } = await registry.heartbeat(auth, request.body, request.ip);
       // AFS-338: a worker that started again holds none of the paused runs it had: they stop.
       if (request.body.restarted)
@@ -446,11 +470,10 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
   /** The worker a call comes from, by its token; refused (401, 429) otherwise. */
   const workerOf = async (request: FastifyRequest, reply: FastifyReply) => {
     const address = `ip:${request.ip}`;
-    if (tooMany(reply, address)) return undefined;
     const token = workerTokenOf(request.headers.authorization);
     const auth = token ? await registry.authenticate(token) : undefined;
     if (!auth) {
-      refused(reply, address, 'The worker token is not valid, or was revoked');
+      noWorker(reply, address, token);
       return undefined;
     }
     return {
@@ -597,138 +620,167 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
     }),
   );
 
-  app.post<{ Params: { id: string }; Body: { name: string; dir: string } }>(
-    '/api/v1/worker/jobs/:id/segments',
+  // What a job reports: each on its own route, and (AFS-472) in pieces where a proxy before the
+  // server takes only small requests; the same check and the same handler either way.
+  const REPORTS: Record<
+    Report,
     {
+      schema: object;
+      take: (
+        jobs: WorkerJobs,
+        worker: { id: string; name: string },
+        id: string,
+        lease: string,
+        body: never,
+      ) => Promise<unknown>;
+    }
+  > = {
+    segments: {
       schema: {
-        ...JOB,
-        body: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['name', 'dir'],
-          properties: { name: text(200, 1), dir: text(200, 1) },
-        },
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'dir'],
+        properties: { name: text(200, 1), dir: text(200, 1) },
+      },
+      take: async (jobs, worker, id, lease, body: { name: string; dir: string }) => {
+        await jobs.segment(worker, id, lease, body.name, body.dir);
+        return OK;
       },
     },
-    job(async (worker, jobs, request) => {
-      const { name, dir } = request.body;
-      await jobs.segment(worker, request.params.id, leaseOf(request), name, dir);
-      return OK;
-    }),
-  );
-
-  app.post<{ Params: { id: string }; Body: { seq: number; items: EventItem[]; late?: boolean } }>(
-    '/api/v1/worker/jobs/:id/events',
-    {
-      // Output and the designer's events files: a large batch is still one batch.
-      bodyLimit: 64 * 1024 * 1024,
+    events: {
       schema: {
-        ...JOB,
-        body: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['seq', 'items'],
-          properties: {
-            seq: { type: 'integer', minimum: 1 },
-            late: { type: 'boolean' },
+        type: 'object',
+        additionalProperties: false,
+        required: ['seq', 'items'],
+        properties: {
+          seq: { type: 'integer', minimum: 1 },
+          late: { type: 'boolean' },
+          items: {
+            type: 'array',
+            maxItems: MAX_ITEMS,
             items: {
-              type: 'array',
-              maxItems: MAX_ITEMS,
-              items: {
-                type: 'object',
-                required: ['kind'],
-                properties: {
-                  kind: {
-                    type: 'string',
-                    enum: [
-                      'output',
-                      'view',
-                      'state',
-                      'events',
-                      'paused',
-                      'answer',
-                      'scenario',
-                      'engine',
-                    ],
-                  },
-                  text: { type: 'string' },
-                  view: { type: 'object' },
-                  dir: text(200, 1),
-                  at: text(40),
-                  // AFS-464: since when the worker's container engine has not answered.
-                  since: { type: ['string', 'null'], maxLength: 40 },
-                  // AFS-333: a pause (its step's title; null: going on), a command's answer.
-                  title: { type: ['string', 'null'], maxLength: 300 },
-                  after: { type: 'boolean' },
-                  id: text(64, 1),
-                  body: { type: 'object' },
-                  // AFS-45: a scenario check's result (a ScenarioResult).
-                  result: { type: 'object' },
+              type: 'object',
+              required: ['kind'],
+              properties: {
+                kind: {
+                  type: 'string',
+                  enum: [
+                    'output',
+                    'view',
+                    'state',
+                    'events',
+                    'paused',
+                    'answer',
+                    'scenario',
+                    'engine',
+                  ],
                 },
+                text: { type: 'string' },
+                view: { type: 'object' },
+                dir: text(200, 1),
+                at: text(40),
+                // AFS-464: since when the worker's container engine has not answered.
+                since: { type: ['string', 'null'], maxLength: 40 },
+                // AFS-333: a pause (its step's title; null: going on), a command's answer.
+                title: { type: ['string', 'null'], maxLength: 300 },
+                after: { type: 'boolean' },
+                id: text(64, 1),
+                body: { type: 'object' },
+                // AFS-45: a scenario check's result (a ScenarioResult).
+                result: { type: 'object' },
               },
             },
           },
         },
       },
+      take: (jobs, worker, id, lease, body: { seq: number; items: EventItem[] }) =>
+        jobs.events(worker, id, lease, body.seq, body.items),
     },
-    job((worker, jobs, request) =>
-      jobs.events(
-        worker,
-        request.params.id,
-        leaseOf(request),
-        request.body.seq,
-        request.body.items,
+    wait: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          gate: { type: 'object' },
+          view: { type: 'object' },
+          control: { type: 'object' },
+          said: text(2000),
+        },
+      },
+      take: async (jobs, worker, id, lease, body: Parameters<WorkerJobs['wait']>[3]) => {
+        await jobs.wait(worker, id, lease, body);
+        return OK;
+      },
+    },
+    finish: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['outcome'],
+        properties: {
+          outcome: { type: 'string', enum: ['succeeded', 'failed', 'cancelled'] },
+          error: text(4000),
+          view: { type: 'object' },
+          endedAt: text(40),
+          output: { type: 'string', maxLength: 1024 * 1024 },
+        },
+      },
+      take: async (jobs, worker, id, lease, body: Parameters<WorkerJobs['finish']>[3]) => {
+        await jobs.finish(worker, id, lease, body);
+        return OK;
+      },
+    },
+  };
+  for (const [name, report] of Object.entries(REPORTS))
+    app.post<{ Params: { id: string } }>(
+      `/api/v1/worker/jobs/:id/${name}`,
+      {
+        // Output and the designer's events files: a large batch is still one batch.
+        ...(REPORT_BYTES[name as Report] ? { bodyLimit: REPORT_BYTES[name as Report] } : {}),
+        schema: { ...JOB, body: report.schema },
+      },
+      job((worker, jobs, request) =>
+        report.take(jobs, worker, request.params.id, leaseOf(request), request.body as never),
       ),
-    ),
-  );
+    );
 
-  app.post<{ Params: { id: string }; Body: Parameters<WorkerJobs['wait']>[3] }>(
-    '/api/v1/worker/jobs/:id/wait',
+  app.post<{ Params: { id: string }; Body: ReportPiece }>(
+    '/api/v1/worker/jobs/:id/pieces',
     {
-      bodyLimit: 16 * 1024 * 1024,
       schema: {
         ...JOB,
         body: {
           type: 'object',
           additionalProperties: false,
+          required: ['entry', 'upload', 'index', 'of', 'data'],
           properties: {
-            gate: { type: 'object' },
-            view: { type: 'object' },
-            control: { type: 'object' },
-            said: text(2000),
+            entry: { type: 'string', enum: Object.keys(REPORTS) },
+            upload: { type: 'string', pattern: '^[A-Za-z0-9-]{8,64}$' },
+            index: { type: 'integer', minimum: 0, maximum: MAX_PIECES - 1 },
+            of: { type: 'integer', minimum: 1, maximum: MAX_PIECES },
+            data: { type: 'string', pattern: '^[A-Za-z0-9+/]*={0,2}$' },
           },
         },
       },
     },
-    job(async (worker, jobs, request) => {
-      await jobs.wait(worker, request.params.id, leaseOf(request), request.body);
-      return OK;
-    }),
-  );
-
-  app.post<{ Params: { id: string }; Body: Parameters<WorkerJobs['finish']>[3] }>(
-    '/api/v1/worker/jobs/:id/finish',
-    {
-      bodyLimit: 16 * 1024 * 1024,
-      schema: {
-        ...JOB,
-        body: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['outcome'],
-          properties: {
-            outcome: { type: 'string', enum: ['succeeded', 'failed', 'cancelled'] },
-            error: text(4000),
-            view: { type: 'object' },
-            endedAt: text(40),
-            output: { type: 'string', maxLength: 1024 * 1024 },
-          },
-        },
-      },
-    },
-    job(async (worker, jobs, request) => {
-      await jobs.finish(worker, request.params.id, leaseOf(request), request.body);
-      return OK;
+    job(async (worker, jobs, request, reply) => {
+      const { id } = request.params;
+      const lease = leaseOf(request);
+      const whole = await jobs.piece(worker, id, lease, request.body);
+      if (whole === undefined) return OK;
+      const report = REPORTS[request.body.entry];
+      let body: unknown;
+      try {
+        body = JSON.parse(whole);
+      } catch {
+        body = undefined;
+      }
+      if (body === undefined || !request.validateInput(body, report.schema))
+        return reply.code(400).send({
+          error: 'invalid',
+          message: 'The report put together from its pieces is not one',
+        });
+      return report.take(jobs, worker, id, lease, body as never);
     }),
   );
 

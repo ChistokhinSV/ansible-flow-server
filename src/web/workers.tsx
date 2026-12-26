@@ -84,6 +84,13 @@ function stateOf(
           : 'Its registration token is past its hour: make a new one on its page.',
       };
     case 'online':
+      // AFS-473: heard from, but without its container engine or its disk: it takes no job.
+      if (w.health?.notReady)
+        return {
+          word: 'not ready',
+          mark: 'warn',
+          more: `${w.health.notReady[0]?.toUpperCase()}${w.health.notReady.slice(1)}. It takes no job until that is fixed on its machine.`,
+        };
       return { word: 'online', mark: 'on' };
     case 'offline':
       // AFS-338: the built-in worker turned off is not out of reach: it was told to run nothing.
@@ -191,7 +198,7 @@ const workspacesOf = (w: WorkerInfo) =>
 export function WorkersPage() {
   const list = useLoad(workersApi.list, []);
   // Health moves with heartbeats (every 15 s) and with time (offline after 45 s).
-  useRefresh(list.reload, 15_000);
+  useRefresh(list.poll, 15_000);
   const meta = useLoad(() => api.meta(), []);
   const [registering, setRegistering] = useState(false);
   // What was just done on a worker's page (Removed dc-east-2.).
@@ -832,11 +839,11 @@ const gb = (mb: number) =>
 
 export function WorkerPage({ id }: { id: string }) {
   const load = useLoad(() => workersApi.get(id), [id]);
-  useRefresh(load.reload, 15_000);
+  useRefresh(load.poll, 15_000);
   const meta = useLoad(() => api.meta(), []);
   // AFS-338: its runs now and its last ones, read again as often as the worker.
   const jobs = useLoad(() => workersApi.jobs(id), [id]);
-  useRefresh(jobs.reload, 15_000);
+  useRefresh(jobs.poll, 15_000);
   const [worker, setWorker] = useState<WorkerInfo>();
   useEffect(() => setWorker(load.data), [load.data]);
   const [editing, setEditing] = useState(false);

@@ -299,6 +299,12 @@ describe('the run plan of Run again and of a published operation (AFS-436)', () 
       .where('id', '=', again.json().id)
       .executeTakeFirstOrThrow();
     expect(JSON.parse(row.plan_json ?? 'null')).toEqual(plan);
+    // AFS-471: one run again of it goes at a time.
+    await database.db
+      .updateTable('run')
+      .set({ state: 'succeeded' })
+      .where('id', '=', again.json().id)
+      .execute();
     // A real run again by a token at v2 says what it expects.
     const bare = await call({ token: linaToken }, 'POST', `/api/v2/runs/${old}/relaunch`, {
       mode: 'real',

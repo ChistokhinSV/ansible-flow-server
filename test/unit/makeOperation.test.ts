@@ -42,6 +42,12 @@ p.add_argument('--strict', action='store_true')
 p.parse_args()
 `;
 
+const COLOUR = `import argparse
+p = argparse.ArgumentParser()
+p.add_argument('--color', action=argparse.BooleanOptionalAction)
+p.parse_args()
+`;
+
 let database: Database;
 let app: FastifyInstance;
 let git: Git;
@@ -109,6 +115,7 @@ beforeAll(async () => {
       { op: 'write', path: 'site.yml', text: SITE },
       { op: 'write', path: 'scripts/check_bgp.py', text: CHECK_BGP },
       { op: 'write', path: 'scripts/plain.sh', text: 'echo hello\n' },
+      { op: 'write', path: 'scripts/colour.py', text: COLOUR },
     ],
   });
   expect(saved.statusCode).toBe(201);
@@ -121,7 +128,20 @@ afterAll(async () => {
 describe('an operation made without the canvas (AFS-413)', () => {
   it('offers the branch scripts, and reads a script fields from its text', async () => {
     const offer = (await call(omar, 'GET', `/api/v2/projects/${project.id}/first-check`)).json();
-    expect(offer.scripts).toEqual(['scripts/check_bgp.py', 'scripts/plain.sh']);
+    expect(offer.scripts).toEqual([
+      'scripts/check_bgp.py',
+      'scripts/colour.py',
+      'scripts/plain.sh',
+    ]);
+    // AFD-503: an option with a no: both ways to write it reach the page.
+    const colour = await call(
+      omar,
+      'GET',
+      `/api/v2/projects/${project.id}/script-fields?path=scripts/colour.py`,
+    );
+    expect(colour.json().fields).toEqual([
+      expect.objectContaining({ name: 'color', flag: '--color', noFlag: '--no-color' }),
+    ]);
     const r = await call(
       omar,
       'GET',

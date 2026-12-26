@@ -8,6 +8,7 @@
 //   - and, when the approval names approvers, being one of them (by login or by a group);
 //     administrators may always decide, as they may do everything;
 //   - not who launched the run, unless the workspace allows it (self_approve).
+
 import { createHash, randomUUID } from 'node:crypto';
 import type { ApprovalFields } from '@ansible-flow/core/flow/types';
 import type { RunApproval } from '@ansible-flow/core/protocol';
@@ -22,6 +23,7 @@ import type {
   Gate,
   GateEvidence,
   GateStatus,
+  RunChanger,
 } from './types';
 
 export type { Gate, GateStatus };
@@ -580,9 +582,14 @@ export async function lastGate(
   return { ...withNames(gateOf(row), names), carried: JSON.parse(row.carried_json) };
 }
 
+/** Whether a gate's time to decide has run out: nobody decides it any more (AFS-470). */
+export const pastDeadline = (gate: Pick<Gate, 'deadline'>, now = new Date()): boolean =>
+  !!gate.deadline && Date.parse(gate.deadline) <= now.getTime();
+
 /**
  * Decides a waiting gate. False when it is not waiting any more (decided by someone else, timed
- * out, its run stopped): the first decision counts.
+ * out, its run stopped): the first decision counts. AFS-470: past its deadline a gate only times
+ * out, also in the seconds before the server gets to it.
  */
 export async function decideGate(
   db: Db,
@@ -599,8 +606,12 @@ export async function decideGate(
   },
   now = new Date(),
 ): Promise<boolean> {
-  const done = await db
-    .updateTable('run_gate')
+  let query = db.updateTable('run_gate');
+  if (decision.status !== 'timed out')
+    query = query.where((eb) =>
+      eb.or([eb('deadline', 'is', null), eb('deadline', '>', now.toISOString())]),
+    );
+  const done = await query
     .set({
       status: decision.status,
       decided_by: decision.by,
@@ -677,34 +688,40 @@ export function withNames(gate: Gate, names: Map<string, string>): Gate {
 /**
  * AFS-146: who may decide a gate, by name, for whoever waits on it: the approval's approvers
  * (people by display name, groups by name), else the people and groups holding approve on the
- * flow or its workspace. Who launched the run is left out when the workspace does not let them
- * decide. Administrators may always decide and are not listed.
+ * flow or its workspace. Who launched the run, and who changed what it does (AFS-493), are left out
+ * (`except`) when the workspace does not let them decide. Administrators may always decide and are not listed.
  */
 export async function decidersOf(
   db: Db,
   gate: Gate,
   place: { workspace: string; project: string; flowFile: string },
-  except?: { id: string; login: string },
+  except: readonly { id: string; login: string }[] = [],
 ): Promise<string[]> {
   const out: string[] = [];
+  const ids = except.map((e) => e.id);
   if (gate.approvers.length) {
     const names = await namesOf(db, gate.approvers);
     for (const a of gate.approvers)
-      if (a.toLowerCase() !== except?.login.toLowerCase())
+      if (!except.some((e) => e.login.toLowerCase() === a.toLowerCase()))
         out.push(names.get(a.toLowerCase()) ?? a);
-    return except ? apartFrom(db, out, except.id) : out;
+    return apartFrom(db, out, ids);
   }
-  const holders = await approveHolders(db, place, except?.id);
-  return except ? apartFrom(db, holders, except.id) : holders;
+  return apartFrom(db, await approveHolders(db, place, ids), ids);
 }
 
 /**
  * AFS-211: a group among the deciders that the launcher is in says who else decides: "Sam Reyes
- * (change-board)", its other members by name; a group with nobody else is left out. A launcher
+ * (change-board)", its other members by name; a group with nobody else, or with no members at
+ * all (AFS-493), is left out. A launcher
  * who reads "change-board decides it" while in change-board cannot tell who can act.
  */
-async function apartFrom(db: Db, names: string[], launcher: string): Promise<string[]> {
+async function apartFrom(db: Db, names: string[], out: readonly string[]): Promise<string[]> {
   if (!names.length) return names;
+  const groups = new Set(
+    (await db.selectFrom('user_group').select('name').where('name', 'in', names).execute()).map(
+      (g) => g.name,
+    ),
+  );
   const rows = await db
     .selectFrom('user_group')
     .innerJoin('group_member', 'group_member.group_id', 'user_group.id')
@@ -722,9 +739,10 @@ async function apartFrom(db: Db, names: string[], launcher: string): Promise<str
   for (const r of rows) members.set(r.group, [...(members.get(r.group) ?? []), r]);
   return names.flatMap((name) => {
     const of = members.get(name);
-    if (!of?.some((m) => m.user === launcher)) return [name];
+    if (groups.has(name) && !of?.some((m) => !m.disabled)) return [];
+    if (!of?.some((m) => out.includes(m.user))) return [name];
     const others = of
-      .filter((m) => m.user !== launcher && !m.disabled)
+      .filter((m) => !out.includes(m.user) && !m.disabled)
       .map((m) => m.name || m.login)
       .sort((a, b) => a.localeCompare(b));
     if (!others.length) return [];
@@ -737,13 +755,13 @@ async function apartFrom(db: Db, names: string[], launcher: string): Promise<str
 /**
  * AFS-146, AFS-224: who an approval with no approvers asks: the people and groups holding approve
  * on the flow or its workspace, by name (a person by display name, a group by its name), sorted.
- * `except`: a person's id left out (who launched the run, when they may not decide it).
+ * `except`: ids of people left out (who launched the run, when they may not decide it).
  * Administrators may always decide and are not listed.
  */
 export async function approveHolders(
   db: Db,
   place: { workspace: string; project: string; flowFile: string },
-  except?: string,
+  except: readonly string[] = [],
 ): Promise<string[]> {
   const out: string[] = [];
   const grants = await db
@@ -772,7 +790,7 @@ export async function approveHolders(
     .execute();
   for (const g of grants) {
     if (g.type === 'group' && g.group) out.push(g.group);
-    else if (g.type === 'user' && g.login && !g.disabled && g.id !== except)
+    else if (g.type === 'user' && g.login && !g.disabled && !except.includes(g.id))
       out.push(g.person || g.login);
   }
   return [...new Set(out)].sort((a, b) => a.localeCompare(b));
@@ -825,7 +843,13 @@ export async function wouldDecide(
 export function whyNot(
   who: Decider,
   gate: Gate,
-  run: { workspace: string; project: string; flowFile: string; requestedBy: string },
+  run: {
+    workspace: string;
+    project: string;
+    flowFile: string;
+    requestedBy: string;
+    changedBy?: readonly RunChanger[];
+  },
   selfApprove: boolean,
 ): string | undefined {
   if (!who.user.admin) {
@@ -842,6 +866,10 @@ export function whyNot(
     // AFS-193: said to the launcher, who cannot open the setting that changes it: no pointer to
     // a page they do not have, only who can.
     return 'You launched this run, so others decide its approvals (only an administrator can change that)';
+  // AFS-493: nor does who chose what somebody else's schedule or signed link runs.
+  const changed = selfApprove ? undefined : run.changedBy?.find((c) => c.id === who.user.id);
+  if (changed)
+    return `You changed the ${changed.what === 'schedule' ? 'schedule this run comes from' : 'operation this run is of, after it was scheduled or linked'}, so others decide its approvals (only an administrator can change that)`;
   return undefined;
 }
 
@@ -870,27 +898,137 @@ export async function closeGates(db: Db, run: string, by?: string): Promise<stri
   return open.map((g) => g.id);
 }
 
+/** What decides a gate and lets its run go on in one write (`RunQueue.resumeWhen`). */
+export interface GateQueue {
+  resumeWhen(run: string, decide: (trx: Db) => Promise<boolean>, now?: Date): Promise<boolean>;
+  endWaiting(
+    run: string,
+    read: (trx: Db) => Promise<EndAtGate | undefined>,
+    now?: Date,
+  ): Promise<string | undefined>;
+}
+
+/** How a waiting run ends at its approval without going on. */
+export interface EndAtGate {
+  error: string;
+  /** The approval's step: its hosts read as stopped there. */
+  at: string;
+  approvals: Record<string, RunApproval>;
+}
+
+/** A gate whose time ran out times out and its run goes on; false when it was decided already. */
+export const timeOutGate = (queue: GateQueue, gate: Gate, now = new Date()): Promise<boolean> =>
+  queue.resumeWhen(
+    gate.run,
+    (trx) =>
+      decideGate(
+        trx,
+        gate.id,
+        { status: 'timed out', by: 'the server', comment: 'Nobody decided in time' },
+        now,
+      ),
+    now,
+  );
+
 /**
  * Gates whose time ran out time out: the server decides them so, and their runs go on, the
  * waiting hosts through the approval's timeout port. Resolves with the runs that went on.
  */
 export async function timeOutDue(
   db: Db,
-  resume: (run: string) => Promise<boolean>,
+  queue: GateQueue,
   now = new Date(),
   /** AFS-29: told of each gate that timed out. */
   timedOut?: (run: string, gate: string) => void,
 ): Promise<string[]> {
   const went: string[] = [];
   for (const gate of await dueGates(db, now)) {
-    const decided = await decideGate(
-      db,
-      gate.id,
-      { status: 'timed out', by: 'the server', comment: 'Nobody decided in time' },
-      now,
-    );
-    if (decided) timedOut?.(gate.run, gate.id);
-    if (decided && (await resume(gate.run))) went.push(gate.run);
+    if (!(await timeOutGate(queue, gate, now))) continue;
+    went.push(gate.run);
+    timedOut?.(gate.run, gate.id);
   }
   return went;
+}
+
+/**
+ * AFS-470: how old a decision may be for its run to go on by itself after a crash. A server that
+ * restarts is back within minutes, and who decided still expects the run to go. Later, someone may
+ * have done the work by hand, so an old approval must not start changing devices unasked.
+ */
+export const GOES_ON_WITHIN_MS = 15 * 60_000;
+
+/** A decision taken a moment ago; one whose time is missing or ahead of the clock is not. */
+const isRecent = (gate: Gate, now: Date): boolean =>
+  Math.abs(now.getTime() - Date.parse(gate.decidedAt ?? '')) <= GOES_ON_WITHIN_MS;
+
+/** Why a run ends at an old decision: what was decided, what ran, what to do now. */
+function tooOld(gate: Gate): string {
+  const when = gate.decidedAt
+    ? `at ${gate.decidedAt.slice(0, 16).replace('T', ' ')} UTC`
+    : 'at a time that was not kept';
+  const who = gate.decidedByName ?? gate.decidedBy;
+  const decided =
+    gate.status === 'timed out'
+      ? `The approval ${gate.node.title} timed out ${when}`
+      : `The approval ${gate.node.title} was ${gate.status} ${when}${who ? ` by ${who}` : ''}`;
+  return `${decided}, but the server stopped before the run went on. Nothing after the approval ran. That was too long ago for the run to go on by itself: check its devices, then start it again`;
+}
+
+/**
+ * AFS-470: runs that wait although their newest approval is decided. A server that died between
+ * the two writes (they were two once) left such runs, and nothing would have woken them. One
+ * decided a moment ago goes on; one decided longer ago ends as failed and says why.
+ */
+export async function resumeDecided(
+  db: Db,
+  queue: GateQueue,
+  now = new Date(),
+): Promise<{ went: string[]; ended: { run: string; why: string }[] }> {
+  const waiting = await db
+    .selectFrom('run')
+    .select('id')
+    .where('state', '=', 'waiting')
+    .where((eb) =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('run_gate')
+            .select('run_gate.id')
+            .whereRef('run_gate.run_id', '=', 'run.id')
+            .where('run_gate.status', '=', 'waiting'),
+        ),
+      ),
+    )
+    .execute();
+  const went: string[] = [];
+  const ended: { run: string; why: string }[] = [];
+  for (const { id } of waiting) {
+    const decided = async (trx: Db) => {
+      const gate = await lastGate(trx, id);
+      return gate && gate.status !== 'waiting' && gate.status !== 'cancelled' ? gate : undefined;
+    };
+    const recent = async (trx: Db) => {
+      const gate = await decided(trx);
+      return !!gate && isRecent(gate, now);
+    };
+    if (await queue.resumeWhen(id, recent, now)) {
+      went.push(id);
+      continue;
+    }
+    const why = await queue.endWaiting(
+      id,
+      async (trx) => {
+        const gate = await decided(trx);
+        if (!gate || isRecent(gate, now)) return undefined;
+        return {
+          error: tooOld(gate),
+          at: gate.node.id,
+          approvals: approvalsOf(await gatesOf(trx, id)),
+        };
+      },
+      now,
+    );
+    if (why) ended.push({ run: id, why });
+  }
+  return { went, ended };
 }

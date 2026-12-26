@@ -14,6 +14,7 @@ vi.mock('@ansible-flow/designer', () => ({
   },
 }));
 
+const { clearRefused, refusedNow } = await import('../../src/web/refused');
 const { editDraft, editWords, redoOrUndo, redoWords } = await import('../../src/web/viewerDraft');
 
 class FakeSource {
@@ -89,6 +90,55 @@ describe("the draft's frame", () => {
     expect(calls.find((c) => c.key.endsWith('/flushed'))?.body).toEqual({
       flush: 'f1',
       stream: 's2',
+    });
+  });
+
+  it('tells the page which fields hold text the draft does not, and never says it is in (AFD-505)', async () => {
+    const told: Record<string, unknown>[] = [];
+    const page = { postMessage: (m: Record<string, unknown>) => told.push(m) };
+    vi.stubGlobal('parent', page);
+    const root = document.createElement('div');
+    document.body.append(root);
+    editDraft({ root, draft: 'd1', me: 'dana', theme: 'dark', stateKey: 'k', tab: 'tab-b' });
+    expect(told.at(-1)).toEqual({ type: 'afs-draft-typing', texts: [] });
+    const source = FakeSource.last as FakeSource;
+    source.emit('draft', {
+      snapshot: { doc: { nodes: [{ id: 'n1', title: 'Read the version' }] } },
+    });
+    const list = (state: string) =>
+      transport?.post({
+        type: 'unsavedText',
+        texts: [{ field: 'What it does', node: 'n1', state }],
+      });
+    list('typed');
+    expect(told.at(-1)).toEqual({
+      type: 'afs-draft-typing',
+      texts: [{ field: 'What it does', step: 'Read the version', state: 'typed' }],
+    });
+    // Mia saves: the field is left, and the server refuses its text.
+    list('refused');
+    source.emit('saving', { by: { login: 'mia', name: 'Mia Ortega' }, flush: 'f1', stream: 's2' });
+    const saving = () => told.filter((m) => m.type === 'afs-draft-saving');
+    expect(saving()).toEqual([expect.objectContaining({ sent: false })]);
+    await vi.waitFor(() => expect(saving()).toHaveLength(2));
+    expect(saving()[1]).toMatchObject({
+      sent: false,
+      fields: ['What it does of Read the version'],
+    });
+    // Taken in this time: said only once it is.
+    list('saving');
+    source.emit('saving', { by: { login: 'mia', name: 'Mia Ortega' }, flush: 'f2', stream: 's2' });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(saving()).toHaveLength(3);
+    transport?.post({ type: 'unsavedText', texts: [] });
+    await vi.waitFor(() => expect(saving()).toHaveLength(4));
+    expect(saving()[3]).toMatchObject({ sent: true });
+    list('refused');
+    source.emit('saved', { by: { login: 'mia', name: 'Mia Ortega' }, commit: 'c1' });
+    expect(told.at(-1)).toMatchObject({
+      type: 'afs-draft-saved',
+      unsent: true,
+      fields: ['What it does of Read the version'],
     });
   });
 
@@ -215,6 +265,57 @@ describe("the draft's frame", () => {
       vi.useRealTimers();
     }
   });
+
+  it('says so when the draft ended while the tab was not told (AFS-483)', async () => {
+    const told: unknown[] = [];
+    // In a frame of the flow's page.
+    const parent = vi
+      .spyOn(window, 'parent', 'get')
+      .mockReturnValue({ postMessage: (m: unknown) => told.push(m) } as never);
+    const root = document.createElement('div');
+    document.body.append(root);
+    editDraft({ root, draft: 'd6', me: 'dana', theme: 'dark', stateKey: 'k', tab: 't' });
+    vi.stubGlobal('fetch', async () => ({ ok: false, status: 404, json: async () => ({}) }));
+    // Opened again, the draft is not there: the stream is refused.
+    const source = FakeSource.last as FakeSource & { readyState?: number };
+    source.readyState = 2;
+    source.emit('error', null);
+    await vi.waitFor(() => expect(told).toContainEqual({ type: 'afs-draft-gone', away: true }));
+    parent.mockRestore();
+  });
+
+  it.each(['its stream', 'its "I am here"'])(
+    'is left alone once %s was refused (AFS-461)',
+    async (what) => {
+      vi.useFakeTimers();
+      try {
+        const root = document.createElement('div');
+        document.body.append(root);
+        editDraft({ root, draft: 'd7', me: 'dana', theme: 'dark', stateKey: 'k', tab: 't' });
+        const source = FakeSource.last as FakeSource;
+        const beats = () => calls.filter((c) => c.key === 'POST /api/v2/drafts/d7/here').length;
+        if (what === 'its stream')
+          source.emit('refused', { error: 'forbidden', message: 'Taken away.' });
+        else {
+          const before = globalThis.fetch;
+          vi.stubGlobal('fetch', async (...a: Parameters<typeof fetch>) => {
+            await before(...a);
+            return { ok: false, status: 403, json: async () => ({}) };
+          });
+          await vi.advanceTimersByTimeAsync(20_000);
+        }
+        const then = beats();
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(beats()).toBe(then);
+        // Not opened again (the drafts of the tests before are still followed).
+        expect(FakeSource.last?.url).not.toBe(source.url);
+        expect(refusedNow()?.error).toBe('forbidden');
+      } finally {
+        clearRefused();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('AFS-224: tells the designer who an approval with an empty Approvers asks', async () => {
     vi.stubGlobal('fetch', async (url: string) => {

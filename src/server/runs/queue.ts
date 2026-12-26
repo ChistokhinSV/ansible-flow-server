@@ -11,9 +11,14 @@
 //
 // A run whose worker stops answering before the run started is given to another worker; after
 // it started it is "lost", never started again: a real run may have changed machines halfway.
+
 import { randomBytes, randomUUID } from 'node:crypto';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { StepControl } from '@ansible-flow/core/run/step';
-import { type Kysely, sql } from 'kysely';
+import { type Kysely, sql, type Transaction } from 'kysely';
+import type { EndAtGate } from '../approvals/gates';
+import { changersJson, type LaunchedThrough } from '../approvals/shapers';
+import type { RunChanger } from '../approvals/types';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
 import { inventoryProblem, inventoryTextAt } from '../inventories/store';
@@ -112,6 +117,10 @@ export interface Run {
   state: RunState;
   /** AFS-143: `name`, the person's display name, where the API adds it (runs/routes.ts). */
   requestedBy: { id: string; login: string; name?: string };
+  /** AFS-493: who else decided what it does: they do not decide its approvals either. */
+  changedBy?: RunChanger[];
+  /** AFS-493: the signed link it was started through, by name. */
+  signedLink?: string;
   createdAt: string;
   /** When a worker took it last. */
   claimedAt?: string;
@@ -243,6 +252,22 @@ export const HOST_LIMIT_SHOWN = 20;
 
 /** AFS-432: names of the controller that a limit file may hold beside the devices. */
 export const CONTROLLERS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '::1']);
+
+/** AFS-471: a run again of the same run is going on some of the same devices: none starts beside it. */
+export class RerunGoing extends Error {
+  constructor(run: { number: number; state: string; requested_login: string }, of: number) {
+    const now =
+      run.state === 'queued'
+        ? 'waits in the queue'
+        : run.state === 'waiting'
+          ? 'waits for an approval'
+          : 'is going';
+    super(
+      `Nothing ran: run #${run.number} runs #${of} again already (started by ${run.requested_login}) and ${now}. A second one would work on the same devices at the same time: wait until it has ended, or stop it first`,
+    );
+    this.name = 'RerunGoing';
+  }
+}
 
 /** AFS-214: the run a run is again, and which of its hosts. */
 export interface RelaunchOf {
@@ -442,6 +467,8 @@ export interface TargetWorker {
   state: 'online' | 'offline' | 'draining' | 'update-needed';
   slots: number;
   free: number;
+  /** AFS-473: `offline` here because it can run nothing now, though it is heard from: why. */
+  notReady?: string;
 }
 
 export interface WorkerTargets {
@@ -473,6 +500,15 @@ const jobOf = (row: Pick<Row, 'project_id' | 'ee_image'>, facts: Facts): JobFact
     ...(local ? { localImage: local } : {}),
   };
 };
+/** AFS-473: why a worker said it can run nothing, from what its last heartbeat left. */
+const notReadyOf = (health: string | null): string | undefined => {
+  try {
+    const why = health ? (JSON.parse(health) as { notReady?: unknown }).notReady : undefined;
+    return typeof why === 'string' && why ? why : undefined;
+  } catch {
+    return undefined;
+  }
+};
 const targetWorker = (w: WorkerSnap): TargetWorker => ({
   id: w.id,
   name: w.name,
@@ -488,6 +524,7 @@ const targetWorker = (w: WorkerSnap): TargetWorker => ({
         : 'online',
   slots: w.slots,
   free: Math.max(0, w.slots - w.used),
+  ...(w.notReady ? { notReady: w.notReady } : {}),
 });
 /** AFS-338: the workers of a run's segments, said only when they differ. */
 function segmentWorkersOf(json: string | null): Pick<Run, 'segmentWorkers'> {
@@ -601,6 +638,9 @@ export class RunQueue {
     return keepStoredInputs(this.db, this.key, config, changes);
   }
 
+  /** AFS-515: the flow a run ran, at its commit (the app sets it; the queue has no git). */
+  flowOf?: (run: Pick<Run, 'project' | 'commit' | 'flow'>) => Promise<FlowDocument | undefined>;
+
   /** AFS-464: why the built-in worker of this server takes no run now (its executor says). */
   builtInWaits?: () => string | undefined;
 
@@ -657,9 +697,12 @@ export class RunQueue {
     const snaps: WorkerSnap[] = rows.map((row) => {
       const builtIn = row.built_in === 1;
       const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
-      const online = builtIn
+      const heard = builtIn
         ? !builtInOff
         : (row.state === 'active' || row.state === 'draining') && now.getTime() - seen <= ONLINE_MS;
+      // AFS-473: without its engine it is no better than an offline one: a run moves on.
+      const notReady = !builtIn && heard ? notReadyOf(row.health_json) : undefined;
+      const online = heard && !notReady;
       return {
         id: row.id,
         name: row.name,
@@ -674,6 +717,7 @@ export class RunQueue {
         online,
         draining: !builtIn && row.state === 'draining',
         updateNeeded: !builtIn && online && row.version !== version,
+        ...(notReady ? { notReady } : {}),
       };
     });
     if (!snaps.some((w) => w.builtIn))
@@ -946,6 +990,7 @@ export class RunQueue {
       credentials: JSON.parse(row.credentials_json) as string[],
       state: row.state as RunState,
       requestedBy: { id: row.requested_by, login: row.requested_login },
+      ...(row.shaped_by_json ? (JSON.parse(row.shaped_by_json) as LaunchedThrough) : {}),
       createdAt: row.created_at,
       ...(row.claimed_at ? { claimedAt: row.claimed_at } : {}),
       ...(row.started_at ? { startedAt: row.started_at } : {}),
@@ -1092,6 +1137,7 @@ export class RunQueue {
         segments_json: null,
         dev_bundle: launch.dev ?? null,
         schedule_id: launch.schedule ?? null,
+        shaped_by_json: launch.through ? JSON.stringify(launch.through) : null,
         action_title: launch.published ?? null,
         step_json: launch.step ? JSON.stringify(launch.step) : null,
         step_paused: null,
@@ -1178,6 +1224,7 @@ export class RunQueue {
         segments_json: null,
         dev_bundle: null,
         schedule_id: null,
+        shaped_by_json: null,
         action_title: null,
         step_json: null,
         step_paused: null,
@@ -2106,7 +2153,9 @@ export class RunQueue {
     return this.locked(async (trx) => {
       const row = await this.leased(trx, id, token, now);
       if (!row) return false;
-      const list = row.segments_json ? JSON.parse(row.segments_json) : [];
+      const list: { dir?: string }[] = row.segments_json ? JSON.parse(row.segments_json) : [];
+      // AFS-472: sent again by a worker that did not get the answer: kept already.
+      if (list.at(-1)?.dir === segment.dir) return true;
       // AFS-330: each segment says the worker it ran on (an approval's next one may go elsewhere).
       const on = row.worker_name ? { worker: row.worker_name } : {};
       await trx
@@ -2150,6 +2199,65 @@ export class RunQueue {
   }
 
   /**
+   * AFS-471: refuses (RerunGoing) a run again while another run again of the same run goes on some
+   * of the same devices. The same run: any of the runs again it goes back to, so running a run
+   * again and running its run again count as one. `hosts`: the ones it is limited to; what cannot
+   * be compared (no list of hosts) counts as the same devices.
+   */
+  async noRerunGoing(
+    id: string,
+    hosts: readonly string[] | undefined,
+    db: Kysely<Schema> | Transaction<Schema> = this.db,
+  ): Promise<void> {
+    const old = await db
+      .selectFrom('run')
+      .select(['id', 'number', 'project_id', 'relaunch_of_json', 'limit_hosts_json'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!old) return;
+    const going = await db
+      .selectFrom('run')
+      .select(['id', 'number', 'state', 'requested_login', 'relaunch_of_json', 'limit_hosts_json'])
+      .where('project_id', '=', old.project_id)
+      .where('state', 'in', ACTIVE)
+      .where('relaunch_of_json', 'is not', null)
+      .orderBy('number')
+      .execute();
+    if (!going.length) return;
+    const devices = (json: string | null): Set<string> | undefined => {
+      const list = json
+        ? (JSON.parse(json) as string[]).filter((h) => !CONTROLLERS.has(h))
+        : undefined;
+      return list?.length ? new Set(list) : undefined;
+    };
+    const mine = devices(hosts ? JSON.stringify(hosts) : old.limit_hosts_json);
+    const first = await this.firstOf(db, old);
+    for (const run of going) {
+      const theirs = devices(run.limit_hosts_json);
+      if (mine && theirs && ![...mine].some((h) => theirs.has(h))) continue;
+      if ((await this.firstOf(db, run)) === first) throw new RerunGoing(run, old.number);
+    }
+  }
+
+  /** The id of the run a run again goes back to in the end (a deleted one's too); else its own. */
+  private async firstOf(
+    db: Kysely<Schema> | Transaction<Schema>,
+    run: { id: string; relaunch_of_json: string | null },
+  ): Promise<string> {
+    let at: { id: string; relaunch_of_json: string | null } | undefined = run;
+    let first = run.id;
+    while (at?.relaunch_of_json) {
+      first = (JSON.parse(at.relaunch_of_json) as RelaunchOf).id;
+      at = await db
+        .selectFrom('run')
+        .select(['id', 'relaunch_of_json'])
+        .where('id', '=', first)
+        .executeTakeFirst();
+    }
+    return first;
+  }
+
+  /**
    * The run again, as a new run in the queue asked for by `by`: what `plan` settles (AFS-240: the
    * relaunch route, through the launch's checks); without one, the same commit, flow, mode, inputs
    * (secrets too), credentials and hosts. Undefined when there is no such run.
@@ -2165,6 +2273,8 @@ export class RunQueue {
     return this.locked(async (trx) => {
       const old = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
       if (!old) return undefined;
+      // AFS-471: under the lock, so of several sent at once one starts.
+      if (plan) await this.noRerunGoing(id, plan.limitHosts, trx);
       const last = await trx
         .selectFrom('run')
         .select((eb) => eb.fn.max('number').as('n'))
@@ -2230,6 +2340,8 @@ export class RunQueue {
         // A run again is launched by the person who asked for it, never by the old run's
         // schedule: copying schedule_id made it read "scheduled" (AFS-309).
         schedule_id: null,
+        // AFS-493: who chose what the old run did is behind this one too; its signed link is not.
+        shaped_by_json: changersJson(old.shaped_by_json),
         state: 'queued',
         requested_by: by.id,
         requested_login: by.login,
@@ -2343,7 +2455,26 @@ export class RunQueue {
    * segment is a job of its own: it starts again at the main target and walks the list by itself.
    */
   resume(id: string, now = new Date()): Promise<boolean> {
+    return this.resumeWhen(id, async () => true, now);
+  }
+
+  /**
+   * AFS-470: a waiting run goes on because of what `decide` writes, both or neither: a server that
+   * dies in between left a decided approval whose run waited for ever. `decide` works in the same
+   * transaction (`trx`); false from it leaves the run as it is. False when the run does not wait.
+   */
+  resumeWhen(
+    id: string,
+    decide: (trx: Kysely<Schema>) => Promise<boolean>,
+    now = new Date(),
+  ): Promise<boolean> {
     return this.locked(async (trx) => {
+      const row = await trx
+        .selectFrom('run')
+        .select('state')
+        .where('id', '=', id)
+        .executeTakeFirst();
+      if (row?.state !== 'waiting' || !(await decide(trx))) return false;
       const done = await trx
         .updateTable('run')
         .set({
@@ -2359,6 +2490,59 @@ export class RunQueue {
         .executeTakeFirst();
       return Number(done.numUpdatedRows) > 0;
     });
+  }
+
+  /**
+   * AFS-470: a waiting run ends as failed at its approval, when `read` (in the same transaction)
+   * says why. What it did before stays as it was. The reason, or undefined when it did not end.
+   */
+  async endWaiting(
+    id: string,
+    read: (trx: Kysely<Schema>) => Promise<EndAtGate | undefined>,
+    now = new Date(),
+  ): Promise<string | undefined> {
+    const ended = await this.locked(async (trx) => {
+      const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
+      if (row?.state !== 'waiting') return undefined;
+      const end = await read(trx);
+      if (!end) return undefined;
+      let view: string | null = null;
+      if (row.view_json) {
+        // No exit code: the part that ran ended well, the run did not.
+        const { rc: _rc, ...before } = JSON.parse(row.view_json) as Record<string, unknown>;
+        view = JSON.stringify({
+          ...before,
+          state: 'error',
+          error: end.error,
+          stoppedAt: end.at,
+          approvals: end.approvals,
+        });
+      }
+      await trx
+        .updateTable('run')
+        .set({
+          state: 'failed',
+          error: end.error,
+          ended_at: iso(now),
+          updated_at: iso(now),
+          view_json: view,
+        })
+        .where('id', '=', id)
+        .execute();
+      return { error: end.error, name: `${row.flow_name} #${row.number}` };
+    });
+    if (!ended) return undefined;
+    await recordAudit(this.db, {
+      at: iso(now),
+      actor: null,
+      source: 'server',
+      action: 'run.not-resumed',
+      object: { type: 'run', id, name: ended.name },
+      result: 'ok',
+      detail: { why: ended.error },
+    }).catch(() => undefined);
+    this.ended([id]);
+    return ended.error;
   }
 
   /**
@@ -2678,7 +2862,7 @@ export class RunQueue {
   }> {
     const gone: string[] = [];
     const contact: ContactChange[] = [];
-    const lostNow: ContactChange[] = [];
+    const lostNow: (ContactChange & { reason: LostReason })[] = [];
     const result = await this.locked(async (trx) => {
       const rows = await trx
         .selectFrom('run')
@@ -2764,6 +2948,7 @@ export class RunQueue {
               run: { id: row.id, number: row.number, flow: row.flow_name },
               worker: { id: row.worker_id as string, name: row.worker_name ?? '' },
               lostAt: lastContact,
+              reason: 'limit',
             });
           } else if (!row.contact_lost_at) {
             await trx
@@ -2808,6 +2993,18 @@ export class RunQueue {
               ...released,
               state: 'lost',
               ended_at: iso(now),
+              // AFS-469: lost like a remote worker's, so its page lists its hosts and Run again
+              // can take those that did not finish.
+              lost_reason: 'stopped',
+              late_report_json: JSON.stringify({
+                ...contactOf(row.late_report_json),
+                lost: {
+                  reason: 'stopped',
+                  at: iso(now),
+                  ...(row.lease_until ? { lastContact: row.lease_until } : {}),
+                  ...(row.worker_name ? { worker: row.worker_name } : {}),
+                },
+              } satisfies ContactRecord),
               error:
                 `The worker ${row.lease_owner ?? ''} stopped answering while the run was going: what it did is not known`.replace(
                   '  ',
@@ -2839,6 +3036,13 @@ export class RunQueue {
             .set({ ...released, state: 'queued' })
             .where('id', '=', row.id)
             .execute();
+        if (begun && !row.step_paused)
+          lostNow.push({
+            run: { id: row.id, number: row.number, flow: row.flow_name },
+            worker: { id: row.worker_id ?? BUILT_IN, name: row.worker_name ?? BUILT_IN },
+            lostAt: row.lease_until as string,
+            reason: 'stopped',
+          });
         if (begun && row.step_paused) counts.cancelled++;
         else if (begun || (row.cancel_requested !== 1 && row.attempts >= MAX_ATTEMPTS))
           counts.lost++;
@@ -2861,8 +3065,8 @@ export class RunQueue {
       this.onOutOfContact?.(c);
     }
     for (const c of lostNow) {
-      await this.auditLost(c.run, c.worker.name, 'limit', now);
-      this.onLost?.(c.run.id, 'limit');
+      await this.auditLost(c.run, c.worker.name, c.reason, now);
+      this.onLost?.(c.run.id, c.reason);
     }
     this.ended(gone);
     return result;

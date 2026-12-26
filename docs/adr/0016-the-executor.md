@@ -75,7 +75,9 @@ events (`data/runs/<project>/`).
 of its own machine. Since ADR-0028 (AFS-35) the server finds where its data folder is there and
 rewrites the mounts it asks for; before, the folder had to be at the same path inside. Every
 run container has the labels `afs.worker` and `afs.run`; at start the server removes the
-containers and run folders a stopped server of its own left.
+containers and run folders a stopped server of its own left. The label `afs.data` (AFS-477)
+says which data folder a container works in, so a server on a copy of the database leaves the
+original's alone; a socket in the data folder shows whether another server still runs on it.
 
 ## Not in this decision
 

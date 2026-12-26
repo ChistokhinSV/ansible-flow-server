@@ -74,12 +74,14 @@ export async function startSession(
 
 /**
  * The person a token belongs to, when its session is still good: not past its end, used within
- * the idle time, and the account not disabled. Using it keeps it alive.
+ * the idle time, and the account not disabled. Using it keeps it alive; `look` only asks (AFS-461:
+ * a stream left open is not a use, or a forgotten tab would keep a session for a week).
  */
 export async function sessionUser(
   db: Db,
   token: string,
   now = new Date(),
+  look = false,
 ): Promise<SessionUser | undefined> {
   const id = sessionId(token);
   const row = await db
@@ -106,7 +108,7 @@ export async function sessionUser(
     await db.deleteFrom('session').where('id', '=', id).execute();
     return undefined;
   }
-  if (at - Date.parse(row.last_seen_at) > TOUCH_MS)
+  if (!look && at - Date.parse(row.last_seen_at) > TOUCH_MS)
     await db
       .updateTable('session')
       .set({ last_seen_at: now.toISOString() })
@@ -134,10 +136,13 @@ export async function sweepSessions(db: Db, now = new Date()): Promise<number> {
 }
 
 /** The token of a request's session cookie, if it has one. */
-export function tokenOf(cookieHeader: string | undefined): string | undefined {
+export const tokenOf = (cookieHeader: string | undefined) => cookieOf(cookieHeader, SESSION_COOKIE);
+
+/** A cookie that holds a random value this server made; anything else in it is no value. */
+export function cookieOf(cookieHeader: string | undefined, name: string): string | undefined {
   for (const part of (cookieHeader ?? '').split(';')) {
     const at = part.indexOf('=');
-    if (at > 0 && part.slice(0, at).trim() === SESSION_COOKIE) {
+    if (at > 0 && part.slice(0, at).trim() === name) {
       const value = part.slice(at + 1).trim();
       return /^[A-Za-z0-9_-]{20,100}$/.test(value) ? value : undefined;
     }
