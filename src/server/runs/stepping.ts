@@ -47,6 +47,7 @@ import { pointsOnSteps } from './pointSteps';
 export type { StepRequest };
 
 import type { RunHub } from './hub';
+import { withNames } from './people';
 import { ACTIVE, type RunQueue } from './queue';
 
 export const STEP_COMMANDS = ['step', 'continue', 'pause', 'stop', 'retry'] as const;
@@ -455,12 +456,18 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
         );
         // AFS-205: Step, Continue and Stop answer the pause: the run is not paused any more
         // (its record says so a moment later), so the reply does not say it is.
-        const { pausedBefore: _was, pausedAfter: _after, ...going } = run;
+        // AFS-485: who pressed Pause is kept, until someone lets the run go on: a pause nobody
+        // pressed (a failure, a pause point, the first step) then names nobody.
+        if (command && command !== 'stop')
+          await queue.keepPausedBy(run.id, command === 'pause' ? me.login : undefined);
+        // AFS-326: with the people's names: the page shows this answer in place of what it held.
+        const [said = run] = await withNames(db, [(await queue.get(run.id)) ?? run]);
+        const { pausedBefore: _was, pausedAfter: _after, ...going } = said;
         const answered =
           command === 'step' || command === 'continue' || command === 'stop' || command === 'retry';
         return reply
           .code(202)
-          .send({ ...(answered ? going : run), ...(command ? { sent: command } : {}) });
+          .send({ ...(answered ? going : said), ...(command ? { sent: command } : {}) });
       }
       // Not going here: queued, waiting at an approval, or on another server of the group.
       if (command === 'stop' && (run.state === 'queued' || run.state === 'waiting')) {
@@ -470,7 +477,7 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
             deps.gateClosed?.(run.id, gate);
           deps.hub?.ended(run.id);
         }
-        return reply.code(202).send(stopped);
+        return reply.code(202).send(stopped && (await withNames(db, [stopped]))[0]);
       }
       if (run.state === 'queued') return refuse('The run has not started yet');
       if (run.state === 'waiting')

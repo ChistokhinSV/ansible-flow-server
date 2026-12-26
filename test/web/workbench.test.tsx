@@ -113,17 +113,19 @@ function Bench({
   going = true,
   active = true,
   watched = false,
+  pausedBy,
 }: {
   step: ShownStep;
   mayDrive?: boolean;
   going?: boolean;
   active?: boolean;
   watched?: boolean;
+  pausedBy?: Run['pausedBy'];
 }) {
   const state = useWorkbenchState(true);
   return (
     <DebugWorkbench
-      run={run}
+      run={pausedBy ? { ...run, pausedBy } : run}
       step={step}
       active={active}
       watched={watched}
@@ -562,6 +564,38 @@ describe('AFS-266: the toolbar over the canvas', () => {
     render(<Bench step={paused} />);
     const bar = screen.getByRole('toolbar', { name: 'Debug' });
     expect(document.getElementById('wb-canvas')?.contains(bar)).toBe(false);
+  });
+});
+
+describe('AFS-485: who paused it, and the names of the parts', () => {
+  const pressed = { ...paused, paused: { ...pause, kind: 'step', failed: [] } } as ShownStep;
+  const line = () => document.querySelector('[data-debug-reason]')?.textContent ?? '';
+
+  it('names who pressed Pause, not the launcher; nobody when it paused by itself', () => {
+    width(1440);
+    const by = { login: 'sam', name: 'Sam Reyes' };
+    const page = render(<Bench step={pressed} pausedBy={by} />);
+    expect(line()).toContain('paused by Sam Reyes');
+    // Sam pressed Pause, and a host failed before the next step: the failure paused it.
+    page.rerender(<Bench step={paused} pausedBy={by} />);
+    expect(line()).not.toMatch(/paused by/i);
+    // An older server does not say who it was.
+    page.rerender(<Bench step={pressed} />);
+    expect(line()).toContain('Paused before');
+    expect(line()).not.toMatch(/paused by/i);
+    page.rerender(<Bench step={pressed} pausedBy={by} mayDrive={false} />);
+    expect(line()).toContain('Paused by Sam Reyes. Debugged by Dana: only Dana');
+  });
+
+  it('on a phone with no run on the page the canvas is no tab panel: its tab is not there', () => {
+    width(390);
+    const page = render(<Bench step={pressed} active={false} />);
+    const canvas = document.getElementById('wb-canvas') as HTMLElement;
+    expect(canvas.getAttribute('aria-labelledby')).toBeNull();
+    expect(canvas.getAttribute('role')).toBeNull();
+    page.rerender(<Bench step={pressed} />);
+    expect(canvas.getAttribute('aria-labelledby')).toBe('wb-tab-flow');
+    expect(document.getElementById('wb-tab-flow')).toBeTruthy();
   });
 });
 

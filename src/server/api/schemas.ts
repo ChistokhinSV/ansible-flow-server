@@ -719,6 +719,7 @@ export const SCHEMAS = {
         { every: bool, points: { type: 'array' }, timeoutS: int },
         {
           pointsBy: str,
+          pointsByName: str,
           debug: bool,
           pauseOnFailure: bool,
           failures: obj({}, { failed: bool, unreachable: bool }),
@@ -745,6 +746,11 @@ export const SCHEMAS = {
       pausedBefore: {
         ...str,
         description: 'A step-by-step run paused before this step (its title)',
+      },
+      pausedBy: {
+        ...obj({ login: str }, { name: str }),
+        description:
+          'Who pressed Pause of a step-by-step run, until someone lets it go on; absent when it paused by itself',
       },
       pausedAfter: {
         ...str,

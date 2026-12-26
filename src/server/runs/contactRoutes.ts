@@ -18,6 +18,7 @@ import {
 } from './contact';
 import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from './hostSets';
 import type { RunHub } from './hub';
+import { withNames } from './people';
 import { changesByPlaybook } from './playbookChanges';
 import { neverReached } from './playHosts';
 import { CONTROLLERS, type Run, type RunQueue } from './queue';
@@ -171,7 +172,7 @@ export function registerContact(
         'An out-of-contact run was given up on',
       );
       hub?.ended(run.id);
-      return lost;
+      return (await withNames(deps.db, [lost]))[0];
     },
   );
 }

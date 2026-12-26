@@ -117,6 +117,11 @@ export interface Run {
   state: RunState;
   /** AFS-143: `name`, the person's display name, where the API adds it (runs/routes.ts). */
   requestedBy: { id: string; login: string; name?: string };
+  /**
+   * AFS-485: who pressed Pause of a step-by-step run, until someone lets it go on; absent when
+   * nobody did (it paused by itself), and for pauses from before this was recorded.
+   */
+  pausedBy?: { login: string; name?: string };
   /** AFS-493: who else decided what it does: they do not decide its approvals either. */
   changedBy?: RunChanger[];
   /** AFS-493: the signed link it was started through, by name. */
@@ -322,6 +327,8 @@ export interface RelaunchPlan {
  */
 export interface StepRecord extends StepAsked {
   control?: StepControl;
+  /** AFS-485: who pressed Pause (their login), until someone lets the run go on. */
+  pausedBy?: string;
 }
 
 /**
@@ -1009,7 +1016,7 @@ export class RunQueue {
       ...(row.schedule_id ? { schedule: row.schedule_id } : {}),
       ...(row.action_title ? { published: row.action_title } : {}),
       ...(row.ee_default === 1 ? { serverDefault: true as const } : {}),
-      ...(row.step_json ? { step: stepAsked(row.step_json) } : {}),
+      ...(row.step_json ? { step: stepAsked(row.step_json), ...pausedByOf(row) } : {}),
       ...(row.step_paused
         ? row.step_paused_after
           ? { pausedAfter: row.step_paused }
@@ -2120,6 +2127,22 @@ export class RunQueue {
       .execute();
   }
 
+  /** AFS-485: who pressed Pause, or nobody any more (the run was let go on). */
+  async keepPausedBy(id: string, login: string | undefined): Promise<void> {
+    const step = await this.stepRecord(id);
+    if (!step || step.pausedBy === login) return;
+    const { pausedBy: _was, ...rest } = step;
+    await this.db
+      .updateTable('run')
+      .set({
+        step_json: JSON.stringify({ ...rest, ...(login ? { pausedBy: login } : {}) }),
+        // Watchers of the run look at this: the pages open on it say it too.
+        updated_at: iso(new Date()),
+      })
+      .where('id', '=', id)
+      .execute();
+  }
+
   /** The designer's folder of the run (its events), once it started. */
   async runDir(id: string): Promise<string | undefined> {
     const row = await this.db
@@ -3200,6 +3223,12 @@ export function stepAsked(json: string): StepAsked {
         ? { failures: s.failures }
         : {}),
   };
+}
+
+/** AFS-485: who pressed Pause of a run still going. Not in stepAsked: a run again was not paused. */
+function pausedByOf(row: { state: string; step_json: string | null }): Pick<Run, 'pausedBy'> {
+  const by = (JSON.parse(row.step_json ?? '{}') as StepRecord).pausedBy;
+  return by && row.state === 'running' ? { pausedBy: { login: by } } : {};
 }
 
 /** AFS-177: the view of a paused run whose server went away: ended as stopped, saying why. */

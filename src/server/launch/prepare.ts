@@ -179,6 +179,8 @@ export interface StepAsked {
    * (their login); else they are the launcher's.
    */
   pointsBy?: string;
+  /** AFS-326: their display name, where the API adds it (runs/people.ts). */
+  pointsByName?: string;
   /** AFS-214: a debug run (the designer's engine reads it, ADR-0040). */
   debug?: boolean;
   /** AFS-214: pauses when a host fails. */

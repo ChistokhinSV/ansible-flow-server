@@ -25,6 +25,7 @@ import { getWorkspace } from '../projects/store';
 import { lostReportOf } from './contactRoutes';
 import { readBefore } from './cursor';
 import type { RunHub, RunNews } from './hub';
+import { withNames } from './people';
 import { ACTIVE, type Run, type RunQueue, type RunState, STATES } from './queue';
 import { forReader, mayDebugRun, outputForReader, viewForReader } from './stepping';
 
@@ -74,12 +75,6 @@ export function registerRuns(
   /** AFS-143: who asked for each run by name too: the pages show people by their names. */
   const named = async (runs: Run[]): Promise<Run[]> => {
     if (!db || runs.length === 0) return runs;
-    const ids = [...new Set(runs.map((r) => r.requestedBy.id))];
-    const names = new Map(
-      (await db.selectFrom('user_account').select(['id', 'name']).where('id', 'in', ids).execute())
-        .filter((u) => u.name)
-        .map((u) => [u.id, u.name]),
-    );
     // AFS-146: a failed run whose approval was decided against reads as that.
     const failed = runs.filter((r) => r.state === 'failed').map((r) => r.id);
     const against = new Map(
@@ -94,12 +89,10 @@ export function registerRuns(
           ).map((g) => [g.run_id, g.status as 'rejected' | 'timed out'])
         : [],
     );
-    return runs.map((r) => {
-      const name = names.get(r.requestedBy.id);
+    return (await withNames(db, runs)).map((r) => {
       const decided = against.get(r.id);
       return {
         ...r,
-        ...(name ? { requestedBy: { ...r.requestedBy, name } } : {}),
         ...(decided ? { decidedAgainst: decided } : {}),
       };
     });
@@ -591,7 +584,8 @@ export function registerRuns(
         { by: me.login, run: run.id, number: run.number, state: run.state },
         run.state === 'cancelled' ? 'Run cancelled' : 'Run asked to stop',
       );
-      return reply.code(202).send(run);
+      // AFS-326: named, as the page had it: the page shows this answer in place of what it held.
+      return reply.code(202).send((await named([run]))[0]);
     },
   );
 }
