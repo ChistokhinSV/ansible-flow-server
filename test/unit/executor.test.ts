@@ -1243,6 +1243,34 @@ describe('a run', () => {
       await ex.stop();
     });
 
+    it('given up on is lost at once, and its container goes when the engine is back (AFS-505)', async () => {
+      const engine = new FakeEngine();
+      engine.status = 'running';
+      const { ex } = withEngine(engine);
+      const run = await launch();
+      await ex.start();
+      await until(async () => engine.ran.length > 0);
+      const dana = { login: 'dana', name: 'Dana Whitfield' };
+      // The engine answers: Stop is the way to end it.
+      expect(await queue.giveUp(run.id, dana)).toBe(false);
+      engine.away = true;
+      engine.cut();
+      await until(async () => !!(await away(run.id)));
+      expect(await queue.giveUp(run.id, dana)).toMatchObject({
+        state: 'lost',
+        lost: { reason: 'given-up', by: 'Dana Whitfield', engine: true },
+        error: expect.stringMatching(
+          /^Dana Whitfield gave up on it: the container engine .* did not answer since .*what it did since is not known/,
+        ),
+      });
+      expect(await queue.activeCount(run.project)).toBe(0);
+      expect(engine.status).toBe('running');
+      engine.away = false;
+      await until(async () => engine.status === 'none');
+      await ex.stop();
+      expect((await queue.get(run.id))?.state).toBe('lost');
+    });
+
     it('is not said to have failed by a server that stops meanwhile', async () => {
       const engine = new FakeEngine();
       engine.status = 'running';

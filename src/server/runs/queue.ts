@@ -230,6 +230,8 @@ export interface Run {
     lastContact?: string;
     limit?: string;
     worker?: string;
+    /** AFS-505: given up on because its container engine did not answer. */
+    engine?: true;
     /** Paused before (or after) this step then: no host was in a step. */
     paused?: { step: string; after?: true };
   };
@@ -1797,8 +1799,11 @@ export class RunQueue {
 
   /**
    * AFS-332 (ADR-0041 §3): Give up on it. An out-of-contact run is lost now, so it can be run again
-   * elsewhere before its contact limit. `report`: how far it got, as the server knows it now.
-   * Undefined when there is no such run; false when it is not out of contact.
+   * elsewhere before its contact limit. AFS-505: so is one its container engine does not answer
+   * for: it was held without end, as neither Stop nor its timeout can be carried out. Its worker
+   * hears that it is lost with its next heartbeat and removes the container once the engine
+   * answers. `report`: how far it got, as the server knows it now.
+   * Undefined when there is no such run; false when it is neither.
    */
   async giveUp(
     id: string,
@@ -1810,8 +1815,11 @@ export class RunQueue {
     const answer = await this.locked(async (trx) => {
       const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
       if (!row) return undefined;
-      if (row.state !== 'running' || !row.contact_lost_at || !remoteOf(row)) return false as const;
-      const heard = row.contact_lost_at.slice(11, 16);
+      const silent = remoteOf(row) ? row.contact_lost_at : null;
+      const engine = silent ? undefined : contactOf(row.late_report_json).engineAway?.since;
+      const since = silent ?? engine;
+      if (row.state !== 'running' || !since) return false as const;
+      const heard = since.slice(11, 16);
       await trx
         .updateTable('run')
         .set({
@@ -1830,13 +1838,16 @@ export class RunQueue {
               ...pausedRecord(row),
               by: by.login,
               byName: by.name,
-              lastContact: row.contact_lost_at,
+              ...(engine ? { engine: true } : {}),
+              lastContact: since,
               limit: new Date(this.limitOf(row)).toISOString(),
               ...(row.worker_name ? { worker: row.worker_name } : {}),
               ...(report ? { report } : {}),
             },
           } satisfies ContactRecord),
-          error: `${by.name} gave up on it: the worker ${row.worker_name ?? ''} was out of contact since ${heard} UTC, and what it did since is not known`,
+          error: engine
+            ? `${by.name} gave up on it: the container engine on ${row.worker_name ?? 'its worker'} did not answer since ${heard} UTC, and what it did since is not known. Ansible may still be changing hosts until the engine answers and its container is removed`
+            : `${by.name} gave up on it: the worker ${row.worker_name ?? ''} was out of contact since ${heard} UTC, and what it did since is not known`,
           updated_at: iso(now),
         })
         .where('id', '=', id)

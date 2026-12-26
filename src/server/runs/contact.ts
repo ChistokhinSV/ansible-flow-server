@@ -78,6 +78,8 @@ export interface ContactRecord {
     /** The contact limit it had. */
     limit?: string;
     worker?: string;
+    /** AFS-505: given up on because its container engine did not answer (since `lastContact`). */
+    engine?: true;
     /** How far it got as contact was lost, kept once a late report replaces the view. */
     report?: LostReport;
     /** A step-by-step or debug run paused then: before (or after) this step, no host in one. */

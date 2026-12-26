@@ -178,7 +178,7 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   // AFS-333: a launch's inventory read on a worker got what it needs of the credentials.
   'worker.probe-secrets': "sent what a launch's inventory needs of its credentials to a worker",
   // AFS-332: lost runs, late reports, hosts changed by two runs.
-  'run.give-up': 'gave up on an out-of-contact run',
+  'run.give-up': 'gave up on a run nothing was heard of',
   'run.lost': 'lost a run with its worker',
   // AFS-470: its approval was decided too long before the server came back.
   'run.not-resumed': 'ended a run that was approved too long ago to go on by itself',

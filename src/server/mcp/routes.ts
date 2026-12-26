@@ -1247,7 +1247,7 @@ function contactWords(run: {
     return {
       contact: {
         state: 'engine-away',
-        said: `The container engine on ${worker} has not answered since ${run.engineAway.since}: Ansible may still be running and changing hosts. The run is held until the engine says how it ended; do not run it again before that.`,
+        said: `The container engine on ${worker} has not answered since ${run.engineAway.since}: Ansible may still be running and changing hosts. The run is held until the engine says how it ended; do not run it again before that. An operator can give up on it on its page; it may still be running then.`,
         since: run.engineAway.since,
       },
     };

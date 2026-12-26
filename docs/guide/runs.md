@@ -527,6 +527,12 @@ is not known. The API gives `engineAway.since`, and the MCP tool `run_status` sa
 **Stop** and the run timeout are carried out as soon as the engine answers: the run ends only when
 its container is gone.
 
+When the engine does not come back, **Give up on it…** beside that line (operators of the flow and
+administrators) loses the run now, with how far it got, so it can be run again. Its container is
+removed once the engine answers; until then Ansible may still be changing hosts in it, and a run
+again can change them twice. Look at the engine's machine first. The API is
+`POST /api/v2/runs/<id>/give-up`.
+
 A server that stops meanwhile records no end: the run reads **lost** at the next start, as what it
 did is not known. Its devices are listed as far as they got, as for a run lost with its worker.
 After any start, the server (and each worker) first removes the containers its last start left, and

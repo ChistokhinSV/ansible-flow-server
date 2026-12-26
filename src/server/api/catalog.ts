@@ -1145,7 +1145,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     R,
   )(
-    'Give up on an out-of-contact run (its remote worker fell silent): it is lost now, with how far it got as the server knows it, so it can be run again on another worker before its contact limit. Its worker may still be running it: when it reconnects it is told to stop, and its report is still kept. 409 when the run is not out of contact',
+    'Give up on an out-of-contact run (its remote worker fell silent): it is lost now, with how far it got as the server knows it, so it can be run again on another worker before its contact limit. Its worker may still be running it: when it reconnects it is told to stop, and its report is still kept. Also a run whose container engine does not answer (engineAway): Ansible may go on in its container until the engine answers, then the container is removed. 409 for any other run',
     one('Run'),
   ),
   'POST /api/v1/runs/:id/step': S(

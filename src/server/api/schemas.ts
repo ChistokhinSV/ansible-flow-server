@@ -796,6 +796,7 @@ export const SCHEMAS = {
             lastContact: time,
             limit: time,
             worker: str,
+            engine: bool,
             paused: obj({ step: str }, { after: bool }),
           },
         ),
