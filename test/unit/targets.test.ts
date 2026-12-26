@@ -383,6 +383,26 @@ for (const [name, config] of databases) {
       expect(ended).toEqual([run.id]);
     });
 
+    it("AFS-498: a run behind its schedule's last one is not failed for want of a worker", async () => {
+      await addWorker('dc-east-1', ['site-a'], { seen: T0 });
+      await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
+      const q = queue(60);
+      const scheduled = { ...launchOf('main'), schedule: 's-1' };
+      const first = await q.enqueue(scheduled, {}, DANA, undefined, T0);
+      await q.claim('afs-worker', T0, 'dc-east-1');
+      const second = await q.enqueue(scheduled, {}, DANA, undefined, min(1));
+      expect(await q.advance(min(90))).toEqual({ moved: 0, failed: 0 });
+      // Its own wait for a worker begins as the run before it ends.
+      await db()
+        .updateTable('run')
+        .set({ state: 'cancelled', ended_at: min(90).toISOString() })
+        .where('id', '=', first.id)
+        .execute();
+      expect(await q.advance(min(149))).toEqual({ moved: 0, failed: 0 });
+      expect(await q.advance(min(150))).toEqual({ moved: 0, failed: 1 });
+      expect((await q.get(second.id))?.error).toMatch(/^No target took it in 60 minutes/);
+    });
+
     it('with no remote worker, runs wait for the built-in worker as long as they must', async () => {
       limits.maxRuns = 1;
       const q = queue(60);

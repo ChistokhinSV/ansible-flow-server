@@ -35,7 +35,8 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   [credential](credentials.md) gives it.
 - **Downtime and overlap**: choose whether to run **one catch-up run** (default) or skip missed
   fires after server downtime, and whether to **skip** (default) or queue when the previous
-  scheduled run is still active. A fire that the stopping server did not get to start counts as
+  scheduled run is still active. A queued one starts only after the schedule's run before it has ended,
+  also when the project may run several at once; a run that waits for an approval has not ended. A fire that the stopping server did not get to start counts as
   missed too: it is started after the server is back (about a minute later when the server was
   killed), or skipped, as you chose. It is recorded as missed and not run when the schedule was
   changed meanwhile, or when the server stopped a second time in the middle of the same fire.

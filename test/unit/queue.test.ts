@@ -170,6 +170,27 @@ for (const [name, config] of databases) {
       expect((await q.get(a1?.id as string))?.worker).toBeUndefined();
     });
 
+    it('AFS-498: a run of a schedule waits for the run of it before, whatever the project may run', async () => {
+      const q = queue({ maxRuns: 4, perProject: 4 });
+      const scheduled = (n: number, schedule = 's-1') =>
+        q.enqueue({ ...launchOf(a), schedule }, {}, DANA, 'Nightly', at(n));
+      const first = await scheduled(0);
+      const second = await scheduled(1);
+      const other = await scheduled(2, 's-2');
+      const byHand = await q.enqueue(launchOf(a), {}, DANA, 'Nightly', at(3));
+      const job = await q.claim('w1', at(10));
+      expect(job?.run.id).toBe(first.id);
+      // Another schedule's run and one launched by hand do not wait for it.
+      expect((await q.claim('w2', at(11)))?.run.id).toBe(other.id);
+      expect((await q.claim('w3', at(12)))?.run.id).toBe(byHand.id);
+      expect(await q.claim('w4', at(13))).toBeUndefined();
+      expect((await q.queueView(undefined, at(13))).map((r) => [r.run.id, r.reason])).toEqual([
+        [second.id, `behind run #${first.number} of the same schedule, which has not ended`],
+      ]);
+      await q.finish(first.id, job?.token as string, 'failed', undefined, at(14));
+      expect((await q.claim('w4', at(15)))?.run.id).toBe(second.id);
+    });
+
     it('AFS-232: says why a run launched by a run of its project waits for the place it holds', async () => {
       const q = queue({ maxRuns: 4, perProject: 1 });
       const [parent] = await fill(q, [a]);

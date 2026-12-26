@@ -1474,6 +1474,29 @@ export class RunQueue {
   }
 
   /**
+   * AFS-498: of these queued runs, the ones of a schedule that wait behind an earlier run of it
+   * which has not ended ("queue another behind it"), with that run's number. A project may run
+   * more than one at once; a schedule's runs do not.
+   */
+  private async behind(db: Db, rows: Row[]): Promise<Map<string, number>> {
+    const schedules = [...new Set(rows.flatMap((r) => r.schedule_id ?? []))];
+    const out = new Map<string, number>();
+    if (!schedules.length) return out;
+    const active = await db
+      .selectFrom('run')
+      .select(['schedule_id', 'number'])
+      .where('schedule_id', 'in', schedules)
+      .where('state', 'in', [...ACTIVE])
+      .orderBy('number')
+      .execute();
+    for (const row of rows) {
+      const first = active.find((r) => r.schedule_id === row.schedule_id);
+      if (row.schedule_id && first && first.number < row.number) out.set(row.id, first.number);
+    }
+    return out;
+  }
+
+  /**
    * AFS-330: `workerId` is the worker that claims (the built-in `server` unless a remote worker
    * does): it takes the oldest run it may, by the run's reached targets, the workspace, its slots
    * and the image (ADR-0041 §2). A run it may not take does not hold back the others.
@@ -1507,7 +1530,9 @@ export class RunQueue {
         .limit(500)
         .execute();
       const facts = await this.factsOf(trx, queued);
+      const behind = await this.behind(trx, queued);
       const next = queued.find((row) => {
+        if (behind.has(row.id)) return false;
         if (row.kind === 'scenarios') {
           if (checking.has(row.project_id)) return false;
         } else if ((byProject.get(row.project_id) ?? 0) >= this.limits.perProject) return false;
@@ -2642,11 +2667,31 @@ export class RunQueue {
       const facts = await this.factsOf(trx, queued);
       const waitMinutes = this.settings().queueWaitMinutes;
       const remote = workers.some((w) => !w.builtIn);
+      // AFS-498: a run behind its schedule's last one waits for that run, not for a worker: it
+      // keeps its target, and its wait for a worker begins as that run ends.
+      const behind = remote ? await this.behind(trx, queued) : new Map<string, number>();
+      const schedules = [...new Set(queued.flatMap((r) => r.schedule_id ?? []))];
+      const free = new Map(
+        remote && schedules.length
+          ? (
+              await trx
+                .selectFrom('run')
+                .select(['schedule_id', (eb) => eb.fn.max('ended_at').as('at')])
+                .where('schedule_id', 'in', schedules)
+                .groupBy('schedule_id')
+                .execute()
+            ).map((r) => [r.schedule_id, r.at] as const)
+          : [],
+      );
       for (const row of queued) {
+        if (behind.has(row.id)) continue;
         const targets = targetsOfRow(row) ?? [];
         const reached = row.target_reached ?? 0;
         const job = jobOf(row, facts);
-        const since = Date.parse(row.queued_at ?? row.created_at);
+        const since = Math.max(
+          Date.parse(row.queued_at ?? row.created_at),
+          Date.parse(free.get(row.schedule_id) ?? '') || 0,
+        );
         if (remote && now.getTime() - since >= waitMinutes * 60_000) {
           await trx
             .updateTable('run')
@@ -2750,6 +2795,7 @@ export class RunQueue {
       .execute();
     const byProject = new Map(running.map((r) => [r.project_id, Number(r.n)]));
     const builtIn = workers.find((w) => w.builtIn) as WorkerSnap;
+    const behind = await this.behind(this.db, seen);
     return seen.map((row) => {
       // A run from before targets waits for the built-in worker, as it did.
       const targets = targetsOfRow(row) ?? [{ worker: builtIn.id, name: builtIn.name }];
@@ -2760,23 +2806,25 @@ export class RunQueue {
         run: this.of(row),
         targets: targets.map((t, i) => ({ ...t, reached: i <= reached })),
         reached,
-        reason: waitReason({
-          targets,
-          reached,
-          heldSince: row.target_held_since,
-          moves: movesOfRow(row),
-          workers,
-          job: jobOf(row, facts),
-          now,
-          ...(full
-            ? {
-                projectFull: {
-                  name: facts.projects.get(row.project_id)?.name ?? row.project_id,
-                  limit,
-                },
-              }
-            : {}),
-        }),
+        reason: behind.has(row.id)
+          ? `behind run #${behind.get(row.id)} of the same schedule, which has not ended`
+          : waitReason({
+              targets,
+              reached,
+              heldSince: row.target_held_since,
+              moves: movesOfRow(row),
+              workers,
+              job: jobOf(row, facts),
+              now,
+              ...(full
+                ? {
+                    projectFull: {
+                      name: facts.projects.get(row.project_id)?.name ?? row.project_id,
+                      limit,
+                    },
+                  }
+                : {}),
+            }),
         waitingSince: row.queued_at ?? row.created_at,
       };
     });
