@@ -524,13 +524,20 @@ export async function prepareLaunch(
   if (config.credentials.length) {
     const have = await deps.db
       .selectFrom('credential')
-      .select('id')
+      .select(['id', 'kind'])
       .where('id', 'in', config.credentials)
       .execute();
     if (have.length !== config.credentials.length)
       problems.push({
         field: 'credentials',
         message: 'A credential of this operation is gone',
+      });
+    // AFS-498: an operation saved before two were refused.
+    if (have.filter((c) => c.kind === 'vault').length > 1)
+      problems.push({
+        field: 'credentials',
+        message:
+          'This operation has more than one vault password, and a run takes one: take the others out of the operation. Nothing was started.',
       });
   }
   const nowhere = await deps.queue?.targetProblem(config.id, project.workspace);

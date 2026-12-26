@@ -279,6 +279,31 @@ for (const [name, config] of databases) {
         secret: { privateKey: '-----BEGIN PRIVATE KEY-----\nQUFB\n-----END PRIVATE KEY-----' },
       });
       expect(await make({ credentials: [ssh, second.id] })).toMatch(/A run takes one SSH key$/);
+      // AFS-498: two vault passwords are refused here, whatever their ids, not as the run begins.
+      const vaults: string[] = [];
+      for (const vaultId of ['dev', 'prod'])
+        vaults.push(
+          (
+            await createCredential(db(), key, workspace, {
+              name: `vault ${vaultId}`,
+              kind: 'vault',
+              fields: { vaultId },
+              secret: { password: `${vaultId}-pw` },
+            })
+          ).id,
+        );
+      expect(await make({ credentials: vaults })).toMatch(/A run takes one vault password$/);
+      // An operation saved with two before is refused at its launch.
+      const older = await prepareLaunch(deps(), {
+        ...(await configs.list(project.id))[0],
+        credentials: vaults,
+      } as never);
+      expect(older.ok ? [] : older.problems).toEqual([
+        expect.objectContaining({
+          field: 'credentials',
+          message: expect.stringMatching(/more than one vault password.*Nothing was started/),
+        }),
+      ]);
       // AFS-145: a run's message goes only to who may see the flow's runs.
       await createUser(db(), { login: 'eve', name: 'eve', password: PASSWORD });
       expect(await make({ notify: { when: 'ended', to: ['dana', 'omar', 'eve'] } })).toBe(

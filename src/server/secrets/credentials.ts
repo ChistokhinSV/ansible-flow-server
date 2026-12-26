@@ -16,9 +16,12 @@ import { resealSinks } from '../stream/store';
 import { open, seal } from './crypto';
 import {
   type CredentialKind,
+  envNameProblem,
   fieldProblem,
   fieldValue,
   KINDS,
+  LOCKED_KEY,
+  privateKeyLocked,
   privateKeyProblem,
   SPEC,
 } from './kinds';
@@ -138,6 +141,11 @@ function checked(
   secret: Record<string, string>,
   /** AFS-241: the secret parts taken from a provider: they count as given. */
   fromProvider: string[] = [],
+  /**
+   * AFS-498: what a saved credential has already: the names of its variables (kept, whatever they
+   * are), and whether its secret stays as it is (a locked key saved before can still be renamed).
+   */
+  saved: { names?: string[]; secretKept?: boolean } = {},
 ): { fields: Record<string, string>; secret: Record<string, string> } {
   const spec = SPEC[kind];
   if (!spec) throw invalid(`There is no kind ${kind}: use one of ${KINDS.join(', ')}`);
@@ -155,6 +163,10 @@ function checked(
     if (!names.length && !fromProvider.length) throw invalid('Give at least one variable');
     if (names.length + fromProvider.length > MAX_VARIABLES)
       throw invalid(`At most ${MAX_VARIABLES} variables`);
+    for (const name of [...names, ...fromProvider]) {
+      const problem = saved.names?.includes(name) ? undefined : envNameProblem(name);
+      if (problem) throw invalid(problem);
+    }
     for (const name of names) {
       if (!/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(name))
         throw invalid(`"${name.slice(0, 40)}" is not a variable name`);
@@ -187,6 +199,14 @@ function checked(
       throw invalid(`This credential needs ${LABEL[name] ?? name}.`, name);
   const keyProblem = cleanSecret.privateKey ? privateKeyProblem(cleanSecret.privateKey) : undefined;
   if (keyProblem) throw invalid(keyProblem, 'privateKey');
+  if (
+    !saved.secretKept &&
+    cleanSecret.privateKey &&
+    !cleanSecret.passphrase &&
+    !fromProvider.includes('passphrase') &&
+    privateKeyLocked(cleanSecret.privateKey)
+  )
+    throw invalid(LOCKED_KEY, 'passphrase');
   return { fields: cleanFields, secret: cleanSecret };
 }
 
@@ -457,7 +477,10 @@ export async function updateCredential(
       refs,
     );
     const fields = change.fields ?? (JSON.parse(row.fields_json) as Record<string, string>);
-    const good = checked(kind, fields, secret, Object.keys(refs));
+    const good = checked(kind, fields, secret, Object.keys(refs), {
+      names: JSON.parse(row.has_json) as string[],
+      secretKept: change.secret === undefined && change.refs === undefined,
+    });
     set.fields_json = JSON.stringify(good.fields);
     if (change.secret !== undefined || change.refs !== undefined) {
       set.has_json = JSON.stringify(
