@@ -77,9 +77,10 @@ export type Reach =
   | { gitWorkspace: string }
   /**
    * A list narrowed by its query: to a project, else to an operation (its project's),
-   * else (AFS-274) to a workspace by its key.
+   * else (AFS-274) to a workspace by its key. `narrows` (AFS-499): with none of them, the route
+   * itself keeps a token made for one workspace to that workspace.
    */
-  | { projectQuery: string; operationQuery?: string; workspaceQuery?: string }
+  | { projectQuery: string; operationQuery?: string; workspaceQuery?: string; narrows?: true }
   /** AFS-76: a flow's draft, which reaches its project and flow. */
   | { draft: string }
   /** AFS-46: an AWX import or preview, which reaches its project. */
@@ -1092,8 +1093,9 @@ export const ROUTES: Record<string, RouteDoc> = {
     projectQuery: 'project',
     operationQuery: 'operation',
     workspaceQuery: 'workspace',
+    narrows: true,
   })(
-    "Runs, newest first; filters workspace (a key), project, flow, state, operation (an operation's id), by (who asked, a login), worker (the id or name of the worker that took it), q (words in the flow's name or file, the operation's name or a login; or a run number); `limit` and `before` (the last run's createdAt,number,id, or a time) for paging",
+    "Runs, newest first (a token made for one workspace: that workspace's); filters workspace (a key), project, flow, state, operation (an operation's id), by (who asked, a login), worker (the id or name of the worker that took it), q (words in the flow's name or file, the operation's name or a login; or a run number); `limit` and `before` (the last run's createdAt,number,id, or a time) for paging",
     list('Run'),
   ),
   'GET /api/v1/runs/:id': S(
@@ -2930,6 +2932,12 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
     if (!scope || !route) return undefined;
     const doc = ROUTES[`${request.method} ${route}`];
     if (!doc || doc.reach === 'self' || doc.reach === 'anyone') return undefined;
+    if (typeof doc.reach === 'object' && 'projectQuery' in doc.reach && doc.reach.narrows) {
+      const { projectQuery, operationQuery, workspaceQuery } = doc.reach;
+      const query = request.query as Record<string, string | undefined>;
+      if (![projectQuery, operationQuery, workspaceQuery].some((q) => q && query[q]))
+        return undefined;
+    }
     const reached = (await targetOf(deps.db, doc.reach, request))?.workspace;
     if (reached === scope) return undefined;
     return {

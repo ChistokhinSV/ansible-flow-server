@@ -517,7 +517,8 @@ export function registerRuns(
       const access = db ? await accessOf(db, request) : undefined;
       const visible = access?.visible();
       const { workspace: asked, ...filter } = request.query;
-      let workspace: string | undefined;
+      // AFS-499: a token made for one workspace lists that one's, as the queue and approvals do.
+      let workspace = me.token?.workspace;
       if (asked) {
         // AFS-274: one the person may not see is not said to be there, as one that does not exist.
         const found = db ? await getWorkspace(db, asked) : undefined;
