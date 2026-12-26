@@ -372,11 +372,12 @@ Each host of a run that ended gets one line:
 - **The effect on the device** follows the line, apart from what Ansible reported:
   - **effect verified**: it passed a step the flow marks as verifying the change (**Verifies the
     change** in the designer, `verifies_change`) after every step that may have changed it, or a
-    step that verifies the recovery went well for it after its rollback. A verifying step that
-    ran before the change, failed or was skipped for it verifies nothing. The step has to look at
-    the device itself, after any change of its own: a file read on the controller, a ping or a
-    plain wait is no look. A file written on another machine, such as a report on the controller or
-    a copy to a backup server, is no change of the device;
+    step that verifies the recovery went well for it after its rollback. A verifying step that ran
+    before the change, failed or was skipped for it verifies nothing. The step has to look at the
+    device itself, after any change of its own: a file read on the controller, a ping or a plain
+    wait is no look, so a step that does nothing else leaves the effect unknown. A file written on
+    another machine, such as a report on the controller or a copy to a backup server, is no change
+    of the device;
   - **no effect expected**: no step that ran for it could have changed the device. In a check
     run, a module or role step only reports what it would change; in a real run, it reported no
     change. So a check run's host can read "change reported · no effect expected";
@@ -401,7 +402,8 @@ Each host of a run that ended gets one line:
   When several rollbacks ran for a host, only a check after the last one verifies: a later
   rollback may undo what an earlier check saw. The recovery is about the rollback only: a change
   that a later step made is said by the effect, which then reads **effect unknown** beside
-  "recovery verified" until a step verifies that change.
+  "recovery verified" until a step verifies that change. A ping is enough here, since it shows that
+  the host answers again; the effect then reads **unknown**, because nothing looked at what is on it.
 - **A rolled-back host did not go well**, even when the rollback led to an end that is not a
   failure: the change did not land. **Choose hosts by reason…** lists it under **Rolled back**
   (or **Rolled back, recovery failed or not verified**), never ticked by itself.
