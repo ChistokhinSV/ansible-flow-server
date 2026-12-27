@@ -16,6 +16,16 @@ export interface Database {
   close(): Promise<void>;
 }
 
+/** AFS-521: how the server names its connections to PostgreSQL, so `restore` sees that it runs. */
+export const SERVER_NAME = 'ansible-flow-server';
+
+const NOTHING: ReturnType<SqliteDatabase['prepare']> = {
+  reader: false,
+  all: () => [],
+  run: () => ({ changes: 0, lastInsertRowid: 0 }),
+  iterate: () => [][Symbol.iterator](),
+};
+
 /**
  * Node's own SQLite as the database Kysely's SQLite dialect drives (it is written for
  * better-sqlite3, whose statements say whether they return rows; Node's say which columns).
@@ -29,6 +39,9 @@ function sqliteFor(file: string): SqliteDatabase {
   return {
     close: () => database.close(),
     prepare(text) {
+      // AFS-523: a full disk ends the transaction by itself; rolling back what is not there would
+      // fail, and hide what went wrong.
+      if (text === 'rollback' && !database.isTransaction) return NOTHING;
       const statement = database.prepare(text);
       type Params = Parameters<typeof statement.all>;
       return {
@@ -42,7 +55,11 @@ function sqliteFor(file: string): SqliteDatabase {
   };
 }
 
-export function openDatabase(config: Config['database']): Database {
+/** `name`: what PostgreSQL shows for its connections (a command's by default). */
+export function openDatabase(
+  config: Config['database'],
+  name = 'ansible-flow-server command',
+): Database {
   if (config.kind === 'sqlite') {
     if (config.file !== ':memory:') mkdirSync(dirname(config.file), { recursive: true });
     const db = new Kysely<Schema>({
@@ -57,6 +74,7 @@ export function openDatabase(config: Config['database']): Database {
   }
   const pool = new pg.Pool({
     connectionString: config.url,
+    application_name: name,
     max: 10,
     connectionTimeoutMillis: 10_000,
     idleTimeoutMillis: 30_000,

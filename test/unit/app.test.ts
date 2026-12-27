@@ -167,6 +167,37 @@ describe('the HTTP server', () => {
     expect(typeof body.request).toBe('string');
   });
 
+  it('AFS-523: says that the database is away or the disk is full, and nothing of where', async () => {
+    let away = true;
+    const real = database.ping;
+    database.ping = async () => {
+      if (away) throw new Error('gone');
+    };
+    const errors: Record<string, Error> = {
+      pg: Object.assign(new Error('terminating connection of db.example.net'), { code: '57P01' }),
+      net: Object.assign(new Error('getaddrinfo ENOTFOUND db.example.net'), { code: 'ENOTFOUND' }),
+      full: Object.assign(new Error('database or disk is full'), { errcode: 13 }),
+    };
+    app.get<{ Params: { what: string } }>('/fails/:what', async (request) => {
+      throw errors[request.params.what];
+    });
+    const ask = (what: string) => app.inject({ method: 'GET', url: `/fails/${what}` });
+    try {
+      for (const what of ['pg', 'net']) {
+        const reply = await ask(what);
+        expect(reply.statusCode, what).toBe(503);
+        expect(reply.json().message).toMatch(/^The server's database does not answer just now/);
+        expect(reply.body).not.toContain('example.net');
+      }
+      expect((await ask('full')).json().message).toMatch(/is full, so this was not done/);
+      // The database answers: the connection that failed was to something else.
+      away = false;
+      expect((await ask('net')).statusCode).toBe(500);
+    } finally {
+      database.ping = real;
+    }
+  });
+
   it('a request that is wrong is a 4xx with its reason', async () => {
     app.post('/echo', async (request) => request.body);
     const reply = await app.inject({

@@ -22,6 +22,7 @@ import { registerAuth } from './auth/routes';
 import { registerAwxImport } from './awx/routes';
 import type { SummaryHtml } from './config';
 import type { Database } from './db/database';
+import { outageWords } from './db/outage';
 import { Drafts } from './drafts/drafts';
 import { registerDrafts } from './drafts/routes';
 import { registerStartFrom } from './drafts/startFromRoutes';
@@ -570,9 +571,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     );
   });
 
-  app.setErrorHandler((error: FastifyError, request, reply) => {
+  app.setErrorHandler(async (error: FastifyError, request, reply) => {
     const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
     if (status >= 500) request.log.error({ err: error }, 'The request failed');
+    // AFS-523: nothing is wrong with the request, and it may go through soon.
+    const outage = status >= 500 ? await outageWords(error, () => deps.database.ping()) : undefined;
+    if (outage)
+      return reply
+        .code(503)
+        .header('retry-after', '10')
+        .send({ error: 'unavailable', message: outage, request: request.id });
     // What went wrong inside stays inside: a 500 says only that it happened, and which request.
     return reply
       .code(status)

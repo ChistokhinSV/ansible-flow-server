@@ -8,6 +8,7 @@ Carries Ansible Flow Designer 2.0.0-rc.7.
 
 ### Added
 
+- **Paste Ansible tasks** while editing a flow: copy tasks, a block or a whole play from a playbook and press Ctrl+V on the canvas. Each task becomes a step bound to its module, wired in order; a play becomes one subflow. A message lists what to look at: relative paths, variables the tasks do not set, handlers that were not copied. Vaulted values are not copied.
 - An inventory variable can be encrypted on the pages: **Add variable** and **Replace** have **Encrypt with**, which takes a vault password of the workspace's credentials. The value is written as Ansible Vault text, in a project's inventory or a workspace's, and is never shown again. The API has it too: `POST /api/v2/credentials/{id}/encrypt`.
 - Approval evidence says when a device has another address, or other variables, than in the check.
 - A run says who paused it. The list of a run's hosts can be asked for one result only (`?count=`).
@@ -202,6 +203,9 @@ Carries Ansible Flow Designer 2.0.0-rc.7.
 
 ### Fixed
 
+- A backup restored into a server that was still running had its waiting runs started at once, a second time. `restore` now refuses while a server runs on the data folder or uses the PostgreSQL database, and changes nothing.
+- While the database is away or the disk is full, pages and the API say so (`503`) instead of "The server could not do this". A page opened meanwhile comes back by itself.
+- The readiness check no longer leaves a file in the data folder when the disk is full.
 - A device stopped while a step ran on it reads "stopped in" that step, not "stopped before" it, on its line and in the run's header.
 - A device or the controller reached by a second name, or moved with `add_host`, no longer reads **effect verified** after a later change to it. A device whose name cannot be looked up reads unknown when another device is changed after its check; giving it an address avoids that.
 - A rollback that went well no longer reads "recovery failed" when its devices leave the subflow as failed.

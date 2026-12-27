@@ -95,6 +95,7 @@ beforeAll(async () => {
     'flows/five/five.flow.yaml': EMPTY('five'),
     'flows/six/six.flow.yaml': EMPTY('six'),
     'flows/expand/expand.flow.yaml': EMPTY('expand'),
+    'flows/paste/paste.flow.yaml': EMPTY('paste'),
   });
   const bare = join(root, 'source.git');
   execFileSync('git', ['clone', '--quiet', '--bare', source.dir, bare]);
@@ -468,6 +469,45 @@ describe('an empty flow starts from something', () => {
     expect(
       (await call('mia', 'POST', `/drafts/${id}/expand-role`, { node: 'nowhere' })).status,
     ).toBe(404);
+  });
+
+  it('AFS-525: pasted Ansible tasks are bound steps in one edit, with notes; other text is refused', async () => {
+    const id = await draftOf('paste');
+    const paste = (who: string, text: string) =>
+      call(who, 'POST', `/drafts/${id}/commands`, {
+        command: { kind: 'pasteNodes', text, level: 'root' },
+      });
+    const before = (await textOf(id)).nodes.length;
+    const tasks = `- name: Copy the banner
+  ansible.builtin.copy:
+    src: files/banner.txt
+    dest: /etc/banner
+- name: Back up
+  import_role:
+    name: netops_backup
+`;
+    expect((await paste('lena', tasks)).status).toBe(403);
+    const done = await paste('mia', tasks);
+    expect(done.status, JSON.stringify(done.json)).toBe(200);
+    expect(done.json.pasted).toHaveLength(2);
+    expect(done.json.notes.join(' ')).toMatch(/files\/banner\.txt/);
+    const nodes = (await textOf(id)).nodes as unknown as {
+      id: string;
+      title: string;
+      status?: string;
+      impl?: { kind: string; ref?: string };
+    }[];
+    expect(nodes).toHaveLength(before + 2);
+    const of = (title: string) => nodes.find((n) => n.title === title);
+    expect(of('Copy the banner')?.impl?.ref).toBe('ansible.builtin.copy');
+    // The role is found in the repository at the draft's commit: bound, not a draft.
+    expect(of('Back up')?.impl).toMatchObject({ kind: 'role', ref: 'netops_backup' });
+    expect(of('Back up')?.status).toBe('implemented');
+    expect((await call('mia', 'POST', `/drafts/${id}/undo`)).status).toBe(200);
+    expect((await textOf(id)).nodes).toHaveLength(before);
+    const refused = await paste('mia', 'servers:\n  - 192.0.2.10\n');
+    expect(refused.status).toBe(422);
+    expect(refused.json.message).toMatch(/neither flow nodes nor Ansible tasks/);
   });
 
   it('an AWX template, read from AWX with the credential; the job playbook the repository has', async () => {

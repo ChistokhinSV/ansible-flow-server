@@ -115,6 +115,23 @@ Pressing **Edit** on a flow's page opens a live draft shared by everyone editing
   back to the one step, and `Ctrl+Z` takes each back. A note says which variables the tasks read
   that neither the role nor the step sets (inventory variables are among them).
 
+### Paste steps or Ansible tasks
+
+`Ctrl+V` on the canvas pastes steps copied from a flow, and Ansible tasks copied from a playbook, a
+role or a web page. `Ctrl+Z` takes the whole paste back.
+
+- **Tasks** become steps bound to their modules, with their parameters and keywords (`when`, `loop`,
+  `register`), wired in order. A `block` becomes a subflow with its failure path.
+- **A whole play** becomes one subflow with the play's `vars` as its inputs. It runs on the hosts
+  that arrive at it, not on the play's `hosts`.
+- **Roles** are found by name in the repository, at the commit the draft began from. One that is not
+  there becomes a draft step.
+- **Vaulted values** are never copied: each becomes an input of the flow, given at launch.
+
+A message over the canvas lists what to look at until you dismiss it: relative paths (kept as
+written; write them from the repository root), variables the tasks read but do not set (inventory
+variables are among them) and handlers that were not copied.
+
 ## Edit a role as a flow
 
 A role of the project's repository can be edited on the canvas and saved back as the role's own
@@ -230,6 +247,7 @@ the roles and files its steps run sent from the working copy when asked.
 | `Ctrl+S` (`Cmd+S`)       | Save the draft (or submit the active form)       |
 | `Ctrl+Z`                 | Undo your own last edit in the draft             |
 | `Ctrl+Y`, `Ctrl+Shift+Z` | Redo what `Ctrl+Z` undid                         |
+| `Ctrl+V`                 | Paste copied steps or Ansible tasks              |
 | `/` or `Ctrl+K`          | Search flows, projects, runs and pages           |
 | `Esc`                    | Exit full screen or close the open dialog / menu |
 

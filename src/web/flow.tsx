@@ -365,6 +365,7 @@ export function FlowPage({
         id?: string;
         node?: string;
         path?: string;
+        notes?: string[];
       } | null;
       if (data?.type === 'afs-flow-shown' && data.commit) setShown(data.commit);
       if (data?.type === 'afs-flow-runs') reloadRuns.current();
@@ -384,6 +385,13 @@ export function FlowPage({
       if (data?.type === 'afs-draft-changed') setDraftChanged(!!data.changed);
       // AFS-136: a notice about the last thing done (an import) goes once it is taken back.
       if (data?.type === 'afs-draft-undone') setSaid(undefined);
+      // AFS-525: what to look at after a paste, until dismissed, undone or the next paste.
+      if (data?.type === 'afs-draft-pasted')
+        setSaid(
+          data.notes?.length ? (
+            <PasteNotes notes={data.notes} onDismiss={() => setSaid(undefined)} />
+          ) : undefined,
+        );
       // AFS-149: the same person saving in another tab is "you", not their name.
       // AFS-186: or discarding it (Bring back has what was being typed).
       if (data?.type === 'afs-draft-saving') {
@@ -1245,6 +1253,25 @@ export function FlowPage({
     </div>
   );
 }
+/** AFS-525: what did not come over one to one when Ansible tasks were pasted. */
+export function PasteNotes({ notes, onDismiss }: { notes: string[]; onDismiss: () => void }) {
+  return (
+    <div className="paste-notes">
+      <div>
+        Pasted. To look at:
+        <ul>
+          {notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      </div>
+      <button type="button" onClick={onDismiss}>
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
 /**
  * AFS-123: over the flow at a commit: whose commit, when, its message, what it did to the flow,
  * and the way back to the flow as it is now. AFS-190: the one place the commit is said (the

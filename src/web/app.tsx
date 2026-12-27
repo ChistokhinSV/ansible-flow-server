@@ -1277,6 +1277,13 @@ export function App() {
     );
     setSession({ state: needed ? 'setup' : 'signed-out' });
   }, []);
+  // AFS-523: comes back by itself once the server answers again.
+  const away = session.state === 'unreachable';
+  useEffect(() => {
+    if (!away) return;
+    const again = setInterval(() => void load(), 10_000);
+    return () => clearInterval(again);
+  }, [away, load]);
   // AFS-166: Ctrl+S saves on every page, and never opens the browser's Save page dialog.
   useEffect(() => listenForSaveKey(), []);
   useEffect(() => {
