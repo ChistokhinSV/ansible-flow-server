@@ -32,6 +32,10 @@ The server sends notifications by **email** and **webhook** whenever action or a
     key (once generated on the settings page).
 - **Signing key and redirects**: generating a new signing key **immediately invalidates the
   previous key**, and HTTP **redirects are never followed**.
+- **Internal addresses are allowed**: the server calls whatever address a webhook has, also one on
+  your own network, since chat and ticket systems often run there. Only administrators set webhook
+  addresses. To keep the server from reaching a network, block it in the firewall in front of the
+  server.
 - **Test**: **Test** on a destination sends one message now and says how it went beside it. A
   destination that is switched off can still be tested; it stays off.
 - **Delivery log**: **Govern › Settings › Notifications › Delivery log** lists the newest 50

@@ -121,8 +121,8 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
     `check_mode: false` still execute, so a check run's host can read "change reported") and passes
     [approval gates](approvals.md) automatically. The pages say "shows what would change", never
     "changes nothing": the operations list marks a check operation **Check · shows what would
-    change**, and a check that went well reads "It reports what would change; it did not change
-    the devices, except steps set to run even in a check".
+    change**, and a check that went well reads "It reports what would change, where a
+    step supports it; it did not change the devices, except steps set to run even in a check".
   - **Real** applies changes on target hosts and pauses at approval gates for human sign-off.
 - **The fields**: an operation with a [form](actions.md) that is on shows what the form
   asks first, with the form's labels, help, choices and host picker (hosts and groups searched by
@@ -143,8 +143,8 @@ Open an operation's **Launch** tab (or click **Run** directly on a flow's canvas
     dynamic source, never a guessed number.
   - **Contact**: "It connects to the devices", "It does not connect to any device" (every step
     runs on the server), or that it is not known, when a wrapped playbook names its own hosts.
-  - **Changes**: a real run "may change the devices"; a check "reports what would change" and
-    names the steps set to run even in a check (`check_mode: false`), also when such a task is
+  - **Changes**: a real run "may change the devices"; a check "reports what would change, where a
+    step supports it" and names the steps set to run even in a check (`check_mode: false`), also when such a task is
     inside a role, a playbook or an included file of the repository. A step whose role or file is
     not in the repository or cannot be read is named as not known. Playbook, script, shell,
     command and raw steps are named as steps whose changes cannot be known from the flow. A flow

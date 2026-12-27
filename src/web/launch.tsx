@@ -971,7 +971,9 @@ function changeLines(happens: LaunchForm['happens'], real: boolean): string[] {
   const said = happens?.lines?.[real ? 'real' : 'check'];
   // The approvals line says the check's approvals itself.
   if (said?.length) return said.filter((l) => l !== CHECK_PASSES_APPROVALS);
-  const lines = [real ? 'It may change the devices' : 'It reports what would change'];
+  const lines = [
+    real ? 'It may change the devices' : 'It reports what would change, where a step supports it',
+  ];
   if (!real && happens?.realInCheck.length)
     lines.push(`These steps change devices even in a check: ${happens.realInCheck.join(', ')}`);
   if (happens?.unknowable.length)

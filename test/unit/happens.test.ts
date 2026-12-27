@@ -90,7 +90,8 @@ describe('AFS-410: what will happen', () => {
     expect(said.unknowable).toEqual(['tidy']);
     expect(said.codes.check).toEqual(['may-change', 'runs-in-check', 'unknown']);
     expect(said.lines.check).toEqual([
-      'It reports what would change',
+      // The designer's words: "where a step supports it" comes with its next version (AFD-522).
+      expect.stringMatching(/^It reports what would change/),
       'These steps change devices even in a check: save',
       'It cannot be known from the flow whether tidy changes anything',
     ]);

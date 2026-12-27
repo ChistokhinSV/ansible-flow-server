@@ -245,8 +245,8 @@ export function progressOf(p: ProgressInput): ActionProgress {
           // AFS-509: a check that skipped a device's every task is no word that it is fine.
           return `Done, but this check says nothing about ${notChecked === 1 ? '1 device' : `${notChecked} devices`}: a check skips every task the playbook has for ${notChecked === 1 ? 'it' : 'them'} (commands, shells and scripts).`;
         return run.mode === 'check'
-          ? // AFS-439: a check reports what would change; steps set to run in a check ran for real.
-            'Done: the check went well. It reports what would change; it did not change the devices, except steps set to run even in a check.'
+          ? // AFS-439: a check reports what would change where a step supports it; steps set to run in a check ran for real.
+            'Done: the check went well. It reports what would change, where a step supports it; it did not change the devices, except steps set to run even in a check.'
           : 'Done: it went well.';
       case 'cancelled':
         return sentence(
