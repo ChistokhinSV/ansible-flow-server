@@ -13,6 +13,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INBOX_CHANGED, type Run } from '../../src/web/api';
 import { App } from '../../src/web/app';
+import { navigate } from '../../src/web/router';
 import { keepWaits } from '../../src/web/runFeed';
 import {
   againWords,
@@ -295,12 +296,43 @@ describe('the runs list', () => {
     };
     window.history.replaceState(null, '', '/runs');
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Older runs' }));
+    const older = await screen.findByRole('button', { name: 'Older runs' });
+    older.focus();
+    fireEvent.click(older);
     await screen.findByRole('link', { name: /#100/ });
     expect(screen.getByRole('link', { name: /#200/ })).toBeTruthy();
+    // AFS-485: the button is gone: the focus is on the line in its place, not on the page's body.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('No older runs.')));
     // A short page was the last one.
     expect(screen.queryByRole('button', { name: 'Older runs' })).toBeNull();
     expect(screen.getByText('No older runs.')).toBeTruthy();
+  });
+
+  it('AFS-485: Runs in the menu shows every run again, also from a filtered list', async () => {
+    const all = { ...run, id: 'r9', number: 2 };
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      ...places,
+      'GET /runs?limit=100': () => ({ body: [all] }),
+      'GET /runs?q=hello&state=failed&limit=100': () => ({ body: [] }),
+      'GET /runs?by=omar&limit=100': () => ({ body: [] }),
+    };
+    window.history.replaceState(null, '', '/runs?state=failed&q=hello');
+    render(<App />);
+    await screen.findByText(/^No run for these choices\./);
+    const words = screen.getByRole('searchbox') as HTMLInputElement;
+    expect(words.value).toBe('hello');
+    act(() => navigate('/runs'));
+    await screen.findByRole('link', { name: /#2/ });
+    expect(words.value).toBe('');
+    expect((screen.getByLabelText('Failed') as HTMLInputElement).checked).toBe(false);
+    // What was typed does not come back once typing would have paused.
+    await new Promise((r) => setTimeout(r, 400));
+    expect(window.location.search).toBe('');
+    // The page's own choices still go in the address, and stay.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mine' }));
+    await waitFor(() => expect(window.location.search).toBe('?mine=1'));
+    expect((screen.getByRole('checkbox', { name: 'Mine' }) as HTMLInputElement).checked).toBe(true);
   });
 
   it('Mine asks the server for the runs of the person signed in, and stays in the address', async () => {
@@ -1475,6 +1507,13 @@ describe('AFS-398: a run as a report', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Report' }));
     await screen.findByRole('heading', { name: 'Output' });
     expect(screen.queryByTitle('Run 7 on the canvas')).toBeNull();
+  });
+
+  it('AFS-485: the tab names the run in the report too', async () => {
+    routes = failedRun('ro');
+    await open();
+    await screen.findByRole('button', { name: 'Diagram' });
+    await waitFor(() => expect(document.title).toMatch(/ #7 · Ansible Flow Server$/));
   });
 
   it('an operator runs the failed hosts again from a button of its own', async () => {

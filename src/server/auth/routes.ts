@@ -126,6 +126,13 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
           .code(403)
           .send({ error: 'cross_site', message: 'This request came from another site' });
     }
+    // AFS-499: health checks and the pages' own files ask for nobody. With the database away, a
+    // browser's cookie must not turn them into a 500, or make them wait for it.
+    const route = request.routeOptions.url;
+    const forAnyone = route
+      ? route === '/healthz' || route === '/readyz'
+      : !/^\/(api|git|mcp)(\/|\?|$)/.test(request.url);
+    if (forAnyone) return undefined;
     const token = tokenOf(request.headers.cookie);
     if (token) {
       request.user = await sessionUser(db, token);

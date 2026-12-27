@@ -9,7 +9,7 @@ import { outcomeText as outcomeWords, recoveryText } from '@ansible-flow/core/ru
 import { type ReactNode, useState } from 'react';
 import { call } from './api';
 import { Link } from './router';
-import { useLoad } from './ui';
+import { Loading, useLoad } from './ui';
 
 export interface HostOutcomeLine {
   name: string;
@@ -79,6 +79,34 @@ export const GROUP_PAST = 20;
 
 export const runHosts = (id: string, page = 1) =>
   call<RunHosts>('GET', `/runs/${encodeURIComponent(id)}/hosts${page > 1 ? `?page=${page}` : ''}`);
+
+/**
+ * AFS-485: the hosts of one count, asked for when the first page (500 hosts) does not have them
+ * all: `held` are the ones it has, shown until the answer and when there is none.
+ */
+export function useCountHosts(
+  run: string | undefined,
+  key: string | undefined,
+  held: readonly HostOutcomeLine[],
+  count: number,
+) {
+  const asks = !!run && !!key && held.length < count;
+  const state = useLoad(
+    async () =>
+      asks
+        ? {
+            key,
+            data: await call<RunHosts>(
+              'GET',
+              `/runs/${encodeURIComponent(run)}/hosts?count=${encodeURIComponent(key)}`,
+            ),
+          }
+        : undefined,
+    [run, key, asks],
+  );
+  const got = asks && state.data?.key === key ? state.data?.data : undefined;
+  return { lines: got?.hosts ?? held, outputs: got?.outputs, state };
+}
 
 /** The lines of a run that ended (undefined while it goes, or when they cannot be read). */
 export function useRunHosts(id: string, over: boolean, changed?: string) {
@@ -163,6 +191,49 @@ export function countOf(line: HostOutcomeLine): { key: string; label: string } {
 /** AFS-407: a count that needs a look: a host that did not go well, or an end that fails. */
 const badCount = (key: string, counts?: readonly OutcomeCount[]) =>
   BAD.has(key) || key === 'rolled back' || !!counts?.find((c) => c.key === key)?.failed;
+
+/** One count's hosts, folded; the ones the first page does not have are read when it opens. */
+function OutcomeGroup({
+  run,
+  id,
+  label,
+  count,
+  held,
+  bad,
+  first,
+  row,
+}: {
+  run: string | undefined;
+  id: string;
+  label: string;
+  count: number;
+  held: readonly HostOutcomeLine[];
+  bad: boolean;
+  first: boolean;
+  row: (line: HostOutcomeLine) => ReactNode;
+}) {
+  const [open, setOpen] = useState(first);
+  const { lines, state } = useCountHosts(open ? run : undefined, id, held, count);
+  return (
+    <details className="oc-group" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <span className={bad ? 'oc-bad' : undefined}>{label}</span>{' '}
+        <span className="muted">· {count}</span>
+      </summary>
+      <ul className="oc-list">{lines.map(row)}</ul>
+      {open && lines.length < count && (
+        <>
+          <Loading state={state} />
+          {!state.loading && (
+            <p className="muted small">
+              And {count - lines.length} more: the run's output names them all.
+            </p>
+          )}
+        </>
+      )}
+    </details>
+  );
+}
 
 function OutcomeRow({
   line,
@@ -250,11 +321,14 @@ export function HostOutcomes({
   data,
   onOutput,
   more,
+  run,
   heading = 'Hosts',
 }: {
   data: RunHosts | undefined;
   onOutput?: (host: string) => void;
   more?: (host: string) => ReactNode;
+  /** The run, to read the hosts of a count that the first page does not have. */
+  run?: string;
   heading?: string;
 }) {
   const lines = data?.hosts ?? [];
@@ -277,6 +351,10 @@ export function HostOutcomes({
       groups.set(c.key, g);
       g.lines.push(line);
     }
+  // AFS-485: a count none of whose hosts is on the first page is there too.
+  if (grouped)
+    for (const c of counts ?? [])
+      if (c.count > 0 && !groups.has(c.key)) groups.set(c.key, { label: c.label, lines: [] });
   // As the counts are ordered (the flow's ends, then the words); what needs a look opens first.
   const order = (k: string) => {
     const at = counts?.findIndex((c) => c.key === k) ?? -1;
@@ -286,7 +364,8 @@ export function HostOutcomes({
     .sort((a, b) => order(a) - order(b))
     .find((k) => badCount(k, counts));
   const said = countsText(counts);
-  const unlisted = (data?.total ?? 0) - lines.length;
+  // A group says itself what it does not list.
+  const unlisted = grouped && counts?.length ? 0 : (data?.total ?? 0) - lines.length;
   return (
     <section className="hosts oc-hosts" aria-labelledby="oc-hosts" data-host-outcomes>
       <div className="section-head">
@@ -302,13 +381,17 @@ export function HostOutcomes({
         [...groups]
           .sort(([a], [b]) => order(a) - order(b))
           .map(([key, g]) => (
-            <details key={key} className="oc-group" open={key === first}>
-              <summary>
-                <span className={badCount(key, counts) ? 'oc-bad' : undefined}>{g.label}</span>{' '}
-                <span className="muted">· {g.lines.length}</span>
-              </summary>
-              <ul className="oc-list">{g.lines.map(row)}</ul>
-            </details>
+            <OutcomeGroup
+              key={key}
+              run={run}
+              id={key}
+              label={g.label}
+              count={Math.max(g.lines.length, counts?.find((c) => c.key === key)?.count ?? 0)}
+              held={g.lines}
+              bad={badCount(key, counts)}
+              first={key === first}
+              row={row}
+            />
           ))
       ) : (
         <ul className="oc-list">{lines.map(row)}</ul>

@@ -188,8 +188,11 @@ export async function fullCommit(
 }
 /** The kinds of credential a run can be given; a git token is for a repository, not a run. */
 const RUN_KINDS: CredentialKind[] = ['ssh_key', 'login', 'become', 'vault', 'registry', 'env'];
-/** A run signs in to machines one way, and becomes another user one way. */
-const ONE_EACH: CredentialKind[] = ['ssh_key', 'login', 'become'];
+/**
+ * A run signs in to machines one way, becomes another user one way, and has one vault password
+ * (AFS-498: whatever its vault id; a second one was refused only as the run began).
+ */
+const ONE_EACH: CredentialKind[] = ['ssh_key', 'login', 'become', 'vault'];
 
 /** Why a path is not one inside a repository; undefined when it is. */
 export function pathProblem(path: string): string | undefined {

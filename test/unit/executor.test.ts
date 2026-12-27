@@ -25,12 +25,15 @@ import { CONTAINER, runProcess } from '@ansible-flow/core/run/command';
 import { summarizeRun } from '@ansible-flow/core/run/events';
 import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
+import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { isOutage } from '../../src/server/db/outage';
 import { modelOfText, WorkspaceInventories } from '../../src/server/inventories/store';
 import { LaunchConfigs } from '../../src/server/launch/configs';
+import { keepPlan, planOf } from '../../src/server/launch/plan';
 import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
@@ -54,7 +57,7 @@ import { OutputFile } from '../../src/server/runs/outputFile';
 import { RunQueue } from '../../src/server/runs/queue';
 import { registryOf } from '../../src/server/runs/registry';
 import { rootFromGenerated, writeGenerated } from '../../src/server/runs/workdir';
-import { createCredential } from '../../src/server/secrets/credentials';
+import { createCredential, updateCredential } from '../../src/server/secrets/credentials';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { createSecretProvider } from '../../src/server/secrets/providers/store';
 import { FakeEngine } from './helpers/engine';
@@ -217,6 +220,7 @@ function executor(
       slots: 2,
       timeoutMs: options.timeoutMs ?? 60_000,
       heartbeatMs: 30,
+      dbAgainMs: 20,
       pollMs: 20,
       ...(options.repoConfig ? { repoConfig: options.repoConfig } : {}),
       ...(options.defaultImage ? { defaultImage: options.defaultImage } : {}),
@@ -1035,6 +1039,57 @@ describe('a run', () => {
     await sync.sync(project.id);
   });
 
+  it('AFS-499: does not start with a credential replaced after its launch; one that waited part-way goes on', async () => {
+    const { ex, seen } = executor(async () => ({ rc: 0 }));
+    const planned = async () => {
+      const run = await launch();
+      const c = await new LaunchConfigs(database.db, git).get(config);
+      const prepared = await prepareLaunch({ db: database.db, git, sync }, c as never, {
+        inputs: { api_token: 'input-S3CR3T' },
+      });
+      if (!prepared.ok) throw new Error('not ready');
+      await keepPlan(database.db, run.id, planOf(prepared.launch, prepared.form));
+      return run;
+    };
+    const same = await planned();
+    const swapped = await planned();
+    const partWay = await planned();
+    await database.db
+      .updateTable('run')
+      .set({ state: 'cancelled' })
+      .where('id', 'in', [swapped.id, partWay.id])
+      .execute();
+    await ex.start();
+    await ended(same.id);
+    expect((await queue.get(same.id))?.state).toBe('succeeded');
+    await new Promise((r) => setTimeout(r, 5));
+    await updateCredential(database.db, key, creds[1] as string, {
+      secret: { password: 'become-S3CR3T' },
+    });
+    await database.db
+      .updateTable('run')
+      .set({ state: 'queued', started_at: new Date().toISOString() })
+      .where('id', '=', partWay.id)
+      .execute();
+    await ended(partWay.id);
+    expect((await queue.get(partWay.id))?.state).toBe('succeeded');
+    const before = seen.length;
+    await database.db
+      .updateTable('run')
+      .set({ state: 'queued' })
+      .where('id', '=', swapped.id)
+      .execute();
+    await ended(swapped.id);
+    await ex.stop();
+    expect(await queue.get(swapped.id)).toMatchObject({
+      state: 'failed',
+      error: expect.stringMatching(
+        /^Not started: the credential become was changed after this run was launched.*Nothing ran on any device/,
+      ),
+    });
+    expect(seen).toHaveLength(before);
+  });
+
   it('AFS-241: reads secrets from a provider as it starts, hides them, and fails before Ansible when it cannot', async () => {
     const VALUE = 'provider-S3CR3T-value';
     const server = createServer((req, res) => {
@@ -1241,6 +1296,34 @@ describe('a run', () => {
       // The end is the container's own: the client had said 125.
       expect(await queue.get(run.id)).toMatchObject({ state: 'succeeded' });
       await ex.stop();
+    });
+
+    it('given up on is lost at once, and its container goes when the engine is back (AFS-505)', async () => {
+      const engine = new FakeEngine();
+      engine.status = 'running';
+      const { ex } = withEngine(engine);
+      const run = await launch();
+      await ex.start();
+      await until(async () => engine.ran.length > 0);
+      const dana = { login: 'dana', name: 'Dana Whitfield' };
+      // The engine answers: Stop is the way to end it.
+      expect(await queue.giveUp(run.id, dana)).toBe(false);
+      engine.away = true;
+      engine.cut();
+      await until(async () => !!(await away(run.id)));
+      expect(await queue.giveUp(run.id, dana)).toMatchObject({
+        state: 'lost',
+        lost: { reason: 'given-up', by: 'Dana Whitfield', engine: true },
+        error: expect.stringMatching(
+          /^Dana Whitfield gave up on it: the container engine .* did not answer since .*what it did since is not known/,
+        ),
+      });
+      expect(await queue.activeCount(run.project)).toBe(0);
+      expect(engine.status).toBe('running');
+      engine.away = false;
+      await until(async () => engine.status === 'none');
+      await ex.stop();
+      expect((await queue.get(run.id))?.state).toBe('lost');
     });
 
     it('is not said to have failed by a server that stops meanwhile', async () => {
@@ -1549,6 +1632,50 @@ describe('a run', () => {
       expect(await next.take()).toEqual({ state: 'held' });
       await next.release();
     });
+  });
+
+  it('AFS-499: a run that ends while the database takes nothing keeps its real end, and is not lost', async () => {
+    const readOnly = (on: boolean) =>
+      sql.raw(`PRAGMA query_only = ${on ? 'ON' : 'OFF'}`).execute(database.db);
+    const { ex } = executor(async () => {
+      await readOnly(true);
+      return { rc: 0 };
+    });
+    lines.length = 0;
+    const run = await launch();
+    try {
+      await ex.start();
+      await until(async () => lines.join('').includes('The database does not take what a run did'));
+      expect((await queue.get(run.id))?.state).toBe('running');
+    } finally {
+      await readOnly(false);
+      // The first thing the server does then: look for leases that ran out meanwhile.
+      await queue.expire(new Date(Date.now() + 60 * 60_000));
+    }
+    await ended(run.id);
+    expect(await queue.get(run.id)).toMatchObject({ state: 'succeeded' });
+    expect(lines.join('')).not.toContain('A run failed before Ansible ran');
+    // It is let go: a run nothing here has in hand is lost as before.
+    await until(async () => queue.inHand.size === 0);
+    await ex.stop();
+  });
+
+  it('AFS-499: tells a database that is away from an error of what was asked', async () => {
+    for (const e of [
+      Object.assign(new Error('x'), { code: '57P01' }),
+      Object.assign(new Error('x'), { code: 'ECONNREFUSED' }),
+      Object.assign(new Error('x'), { errcode: 13 }),
+      new Error('Connection terminated unexpectedly'),
+      new Error('x', { cause: Object.assign(new Error('y'), { code: '53100' }) }),
+    ])
+      expect(isOutage(e)).toBe(true);
+    for (const e of [
+      Object.assign(new Error('duplicate key'), { code: '23505' }),
+      Object.assign(new Error('UNIQUE constraint failed'), { errcode: 2067 }),
+      new Error('No such run'),
+      undefined,
+    ])
+      expect(isOutage(e)).toBe(false);
   });
 
   it('AFS-479: a full disk fails the run that starts, and not the server or the run going', async () => {

@@ -1,7 +1,7 @@
 // Workspaces and projects: the rules, bringing a mirror up to date, and the API. The rules run on
 // both databases (PostgreSQL when AFS_TEST_POSTGRES_URL is set); the sources are real git
 // repositories in folders of this machine.
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -552,6 +552,29 @@ describe('workspaces and projects over HTTP', () => {
       body: { gitRef: 'release' },
     });
     expect(moved.json()).toMatchObject({ gitRef: 'release', commit: released });
+    // AFS-498: a branch the source has not is refused, and the project runs what it ran.
+    const nowhere = await call('PATCH', `/api/v2/projects/${project.id}`, {
+      cookie: admin,
+      body: { gitRef: 'nowhere', name: 'Renamed' },
+    });
+    expect(nowhere.statusCode).toBe(400);
+    expect(nowhere.json()).toMatchObject({ error: 'invalid', field: 'gitRef' });
+    expect(nowhere.json().message).toMatch(
+      /^The repository has no branch nowhere \(it has main, rel/,
+    );
+    expect(
+      (await call('GET', `/api/v2/projects/${project.id}`, { cookie: admin })).json(),
+    ).toMatchObject({ gitRef: 'release', commit: released, name: 'Flows' });
+    // With the source away, the copy the server has is asked.
+    rmSync(`${repo.dir}-away`, { recursive: true, force: true });
+    renameSync(repo.dir, `${repo.dir}-away`);
+    const change = (body: object) =>
+      call('PATCH', `/api/v2/projects/${project.id}`, { cookie: admin, body });
+    expect((await change({ gitRef: 'nowhere' })).json().message).toMatch(
+      /has no branch nowhere in the server's copy, and the source cannot be read now/,
+    );
+    renameSync(`${repo.dir}-away`, repo.dir);
+    expect((await change({ gitRef: 'main' })).json()).toMatchObject({ gitRef: 'main' });
 
     expect(
       (await call('DELETE', `/api/v2/projects/${project.id}`, { cookie: admin })).statusCode,

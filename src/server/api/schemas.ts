@@ -116,7 +116,7 @@ const HOST_OUTCOME = obj(
   },
   {
     step: obj({ key: str, title: str }),
-    stoppedWhere: of('before', 'after', 'at'),
+    stoppedWhere: of('before', 'after', 'at', 'in'),
     // AFS-407: the end it reached (label: its result label, else its title), a rollback that
     // ran for it and what is known of the device afterwards.
     end: obj({ key: str, title: str, label: str, failed: bool }),
@@ -719,6 +719,7 @@ export const SCHEMAS = {
         { every: bool, points: { type: 'array' }, timeoutS: int },
         {
           pointsBy: str,
+          pointsByName: str,
           debug: bool,
           pauseOnFailure: bool,
           failures: obj({}, { failed: bool, unreachable: bool }),
@@ -745,6 +746,11 @@ export const SCHEMAS = {
       pausedBefore: {
         ...str,
         description: 'A step-by-step run paused before this step (its title)',
+      },
+      pausedBy: {
+        ...obj({ login: str }, { name: str }),
+        description:
+          'Who pressed Pause of a step-by-step run, until someone lets it go on; absent when it paused by itself',
       },
       pausedAfter: {
         ...str,
@@ -796,6 +802,7 @@ export const SCHEMAS = {
             lastContact: time,
             limit: time,
             worker: str,
+            engine: bool,
             paused: obj({ step: str }, { after: bool }),
           },
         ),
@@ -1400,7 +1407,7 @@ export const SCHEMAS = {
           { notReady: str },
         ),
         description:
-          'Its run reports not sent yet and its spool, and its snapshot cache; `notReady`: why an online worker can run nothing now (its container engine does not answer, its disk is full): it takes no job',
+          'Its run reports not sent yet and its spool, and its snapshot cache; `notReady`: why an online worker can run nothing now (its container engine does not answer, its disk is full, two processes use its identity): it takes no job',
       },
     },
     'A worker that runs jobs (never its token)',

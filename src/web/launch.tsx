@@ -922,14 +922,17 @@ function DevicesNow({
   reply,
   hasTargets,
   dynamic,
+  unread,
 }: {
   reply: FactsReply | undefined;
   hasTargets: boolean;
   dynamic: boolean;
+  /** AFS-485: why there is no reply and none comes: not theirs to read, or the read failed. */
+  unread?: string | undefined;
 }) {
   if (dynamic) return <>The devices are decided when it runs</>;
   if (!hasTargets) return <>The devices the flow's steps name</>;
-  if (!reply) return <>Reading the inventory…</>;
+  if (!reply) return <>{unread ?? 'Reading the inventory…'}</>;
   // Why is said once, at the targets' field.
   if (noHostWhy(reply)) return <>No device would run</>;
   const facts = reply.facts;
@@ -1001,6 +1004,7 @@ function WillRun({
   form,
   real,
   reply,
+  unread,
   hasTargets,
   config: c,
   workspace,
@@ -1019,6 +1023,8 @@ function WillRun({
   scenariosAsked: number;
   /** What the inventory says of the targets and the limit as typed now; undefined: not read. */
   reply?: FactsReply | undefined;
+  /** AFS-485: why the inventory is not read, when it is not and will not be. */
+  unread?: string | undefined;
   hasTargets: boolean;
   config: LaunchConfig;
   workspace: string;
@@ -1033,7 +1039,12 @@ function WillRun({
       <dl className="facts happens" data-happens>
         <dt>Devices</dt>
         <dd data-will-hosts>
-          <DevicesNow reply={reply} hasTargets={hasTargets} dynamic={!!form.dynamic} />
+          <DevicesNow
+            reply={reply}
+            unread={unread}
+            hasTargets={hasTargets}
+            dynamic={!!form.dynamic}
+          />
         </dd>
         <dt>Contact</dt>
         <dd data-will-contact>{contactWords(form.happens)}</dd>
@@ -1356,7 +1367,7 @@ export function LaunchConfigPage({
   const project = useProject(workspace, key);
   const flowNames = useFlowNames(project.data?.id);
   const config = useLoad(() => api.launchConfig(id), [id]);
-  const access = useProjectAccess(project.data?.id).data;
+  const { data: access, error: accessError } = useProjectAccess(project.data?.id);
   const branches = useLoad(
     async () => (project.data ? (await api.branches(project.data.id)).branches : []),
     [project.data?.id],
@@ -1468,6 +1479,7 @@ export function LaunchConfigPage({
   // the button when it was refused), not to the page's body.
   const land = useFocusLanding();
   const checkButton = useRef<HTMLButtonElement>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
   const [saved, setSaved] = useState<string>();
   /** The fold of rarely typed fields, once the person opened or closed it themselves. */
   const [folded, setFolded] = useState<boolean>();
@@ -1495,6 +1507,8 @@ export function LaunchConfigPage({
    * after they change), so a target it does not have is said at its field before Launch.
    */
   const [live, setLive] = useState<{ key: string; reply: FactsReply }>();
+  /** AFS-485: why the inventory could not be read for the targets typed (`key`). */
+  const [liveError, setLiveError] = useState<{ key: string; why: string }>();
   // AFS-208: settings saved (another inventory, image or limit): what the inventory said is of the
   // old settings, so the groups and the targets' warning are read again.
   const changedAt = config.data?.updatedAt;
@@ -1567,8 +1581,11 @@ export function LaunchConfigPage({
           ...(limit !== undefined ? { limit: limit.trim() } : {}),
         })
         .then(
-          (reply) => setLive({ key: typedKey, reply }),
-          () => undefined,
+          (reply) => {
+            setLive({ key: typedKey, reply });
+            setLiveError(undefined);
+          },
+          (e) => setLiveError({ key: typedKey, why: messageOf(e) }),
         );
     }, 700);
     return () => clearTimeout(timer);
@@ -1986,11 +2003,14 @@ export function LaunchConfigPage({
   /** The typed values of the inputs that are not secret become the configuration's. */
   const keep = async () => {
     start('save');
+    // AFS-485: the button is off while it saves, which drops the focus on the page.
+    const back = () => land(() => keepButton.current);
     const kept = fields.filter((f) => !f.secret && (texts[f.name] ?? '').trim() !== '');
     const read = readFields(kept, texts);
     if ('error' in read) {
       setProblems([{ field: read.field, message: read.error }]);
       setBusy(undefined);
+      back();
       return;
     }
     try {
@@ -2008,8 +2028,17 @@ export function LaunchConfigPage({
       refused(e);
     } finally {
       setBusy(undefined);
+      back();
     }
   };
+  /** AFS-485: Store and Forget go off or away once pressed: the focus goes to the input they are of. */
+  const landSecret = (name: string) =>
+    land(() =>
+      [...document.querySelectorAll<HTMLElement>('[data-store]')]
+        .find((b) => b.dataset.store === name)
+        ?.closest('.field')
+        ?.querySelector('input'),
+    );
   /** AFS-400: what is typed in a secret input is stored, write-only, with the configuration. */
   const store = async (name: string) => {
     const value = texts[name] ?? '';
@@ -2021,6 +2050,7 @@ export function LaunchConfigPage({
       setTexts((t) => Object.fromEntries(Object.entries(t).filter(([n]) => n !== name)));
       setTyped((names) => new Set([...names].filter((n) => n !== name)));
       form.reload();
+      landSecret(name);
       setSaved(`${name} is stored, never to be shown again. Launches use it unless one is typed.`);
     } catch (e) {
       refused(e);
@@ -2041,6 +2071,7 @@ export function LaunchConfigPage({
     try {
       await api.changeLaunchConfig(c.id, { storedInputs: { [name]: null } });
       form.reload();
+      landSecret(name);
       setSaved(`The stored value of ${name} is forgotten.`);
     } catch (e) {
       refused(e);
@@ -2766,6 +2797,7 @@ export function LaunchConfigPage({
                     // AFS-102: it changes the configuration: a button, not a link.
                     <button
                       type="button"
+                      ref={keepButton}
                       onClick={() => void keep()}
                       disabled={!!busy || !form.data}
                     >
@@ -2795,6 +2827,17 @@ export function LaunchConfigPage({
                 form={form.data}
                 real={chosen === 'real'}
                 reply={mayRead ? liveNow : undefined}
+                unread={
+                  !mayRead
+                    ? accessError
+                      ? `Not known: ${accessError}`
+                      : access
+                        ? 'Shown to operators of this flow, who may read its inventory'
+                        : undefined
+                    : liveError?.key === typedKey
+                      ? `Not known: ${liveError.why}`
+                      : undefined
+                }
                 hasTargets={hasTargets}
                 config={c}
                 workspace={workspace}

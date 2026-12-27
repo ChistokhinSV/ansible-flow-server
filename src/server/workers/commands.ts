@@ -27,7 +27,7 @@ import type { InventoryAnswer, InventoryQuestion } from '../launch/facts';
 import type { Logger } from '../log';
 import type { Git } from '../projects/git';
 import { keepInspected } from '../runs/debugStore';
-import { hide } from '../runs/executor';
+import { hide } from '../runs/hide';
 import { type ProbeSecrets, probeSecretsOf } from '../runs/probes';
 import type { RunQueue, StepRecord } from '../runs/queue';
 import type { InspectAsk } from '../runs/stepping';

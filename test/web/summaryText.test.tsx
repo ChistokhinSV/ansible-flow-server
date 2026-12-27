@@ -80,7 +80,7 @@ describe('a summary the flow rendered', () => {
     expect((window as { hit?: number }).hit).toBeUndefined();
   });
 
-  it('AFS-419: trusted also keeps styles, classes and pictures, and still nothing that runs', () => {
+  it('AFS-419: trusted also keeps styles and pictures, and still nothing that runs', () => {
     const text = [
       '<p style="color:red;" class="warn">Checked 2 hosts (fw-01, sw-edge-01)</p>',
       '<img src="https://example.com/status.png" alt="status" width="16" onerror="window.hit = 1">',
@@ -93,7 +93,8 @@ describe('a summary the flow rendered', () => {
     box.innerHTML = summaryHtml(text, 'trusted');
     const p = box.querySelector('p') as HTMLElement;
     expect(p.getAttribute('style')).toBe('color:red;');
-    expect(p.getAttribute('class')).toBe('warn');
+    // AFS-485: a class could only be one of the pages' own (a button of the product).
+    expect(p.hasAttribute('class')).toBe(false);
     const pictures = box.querySelectorAll('img');
     expect(pictures).toHaveLength(2);
     expect(pictures[0]?.getAttribute('src')).toBe('https://example.com/status.png');

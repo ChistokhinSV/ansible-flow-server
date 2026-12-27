@@ -5,6 +5,7 @@ import {
   type MouseEvent,
   useCallback,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -154,6 +155,31 @@ export function useSearch(): string {
     shownQuery = { path: window.location.pathname, query };
   }, [query]);
   return query;
+}
+
+/**
+ * AFS-485: for a page whose filters live in the address and that writes it itself: `moved` is
+ * called when a link (the menu's own entry, a search result) or Back gives the page on screen
+ * another query. Gives a function that puts the page's own query in the address, which is no move.
+ */
+export function useQueryChoices(moved: () => void): (query: string) => void {
+  const now = useSyncExternalStore(subscribe, () => window.location.search);
+  const known = useRef(now);
+  const heard = useRef(moved);
+  heard.current = moved;
+  useEffect(() => {
+    if (now === known.current) return;
+    known.current = now;
+    heard.current();
+  }, [now]);
+  return useCallback((query: string) => {
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${window.location.pathname}${query ? `?${query}` : ''}`,
+    );
+    known.current = window.location.search;
+  }, []);
 }
 
 /**

@@ -187,6 +187,46 @@ describe('changes larger than the browser keeps (AFS-500)', () => {
     expect(await screen.findByText('Upload one.bin')).toBeTruthy();
   });
 
+  it('AFS-505: a reload that brings back an older copy says so, until it is saved or looked at', async () => {
+    smallStorage(700);
+    await open('a.yml');
+    await typeInto('a.yml', 'first');
+    await waitFor(() => expect(window.localStorage.getItem(KEY)).toContain('first'));
+    await typeInto('a.yml', 'second '.repeat(200));
+    expect(await screen.findByText(WARNS)).toBeTruthy();
+    // The page is loaded anew: this tab's memory is gone, its storage is not.
+    const reload = async () => {
+      cleanup();
+      const kept = Object.entries(window.sessionStorage);
+      forgetFileChanges();
+      for (const [k, v] of kept) window.sessionStorage.setItem(k, v);
+      await open('a.yml');
+      // The page says it once the branch's files are read.
+      await screen.findByRole('button', { name: 'c.yml' });
+    };
+    const OLDER = /did not fit in this browser's storage/;
+    await reload();
+    await shows('a.yml', 'first');
+    expect(screen.getByText(OLDER).textContent).toContain('is an older copy');
+    // Small changes on it are kept, and the copy is still an older one after another reload.
+    fireEvent.click(screen.getByRole('button', { name: 'c.yml' }));
+    await typeInto('c.yml', 'small');
+    await reload();
+    expect(screen.getByText(OLDER)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'I have checked' }));
+    expect(screen.queryByText(OLDER)).toBeNull();
+    await reload();
+    await shows('a.yml', 'first');
+    expect(screen.queryByText(OLDER)).toBeNull();
+    // Changes that came to fit again, or were saved, leave no such word behind.
+    await typeInto('a.yml', 'third '.repeat(200));
+    await screen.findByText(WARNS);
+    fireEvent.click(screen.getByRole('button', { name: 'Save to main' }));
+    await screen.findByText(/Saved 2 changes/);
+    await reload();
+    expect(screen.queryByText(OLDER)).toBeNull();
+  });
+
   it('what another tab adds or saves meanwhile is taken in, and nothing here goes', async () => {
     smallStorage(1200);
     await open('a.yml');

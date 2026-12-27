@@ -41,7 +41,7 @@ import { ProjectSync } from './projects/sync';
 import { lostReportOf } from './runs/contactRoutes';
 import { Executor, outputFileOf } from './runs/executor';
 import { RunHub } from './runs/hub';
-import { countEnded } from './runs/outcomes';
+import { countEnded, recountLost } from './runs/outcomes';
 import { RunQueue } from './runs/queue';
 import { pruneRuns } from './runs/retention';
 import { ScenarioChecks } from './scenarios/checks';
@@ -304,6 +304,7 @@ export async function startServer(
   try {
     const git = new Git({
       reposDir: join(config.dataDir, 'repos'),
+      workDir: join(config.dataDir, 'work'),
       allowLocal: config.gitLocal,
       // With authorities of the network's own (AFS_CA_FILE), git is given all the server trusts.
       ...(config.caFile ? { caBundle: tls.getCACertificates('default').join('\n') } : {}),
@@ -608,6 +609,10 @@ export async function startServer(
       );
     }, 15_000);
     leases.unref();
+    // AFS-517: lost runs an earlier version counted without the devices nobody heard of.
+    void recountLost({ db, git, queue: runs }).catch((e) =>
+      log.warn({ err: e }, 'The hosts of earlier lost runs were not counted again'),
+    );
     projects = new ProjectSync(db, git, log, async (project) => {
       if (!project.gitCredential) return undefined;
       // AFS-241: a part taken from a secret provider is read for this fetch only; what the

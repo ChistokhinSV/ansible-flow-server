@@ -105,6 +105,18 @@ export function stepKey(
   return undefined;
 }
 
+/**
+ * AFS-485: who pressed Pause, by name, when that is why the run waits: a pause at a failure, a
+ * pause point or the first step was nobody's press, and an older server does not say who it was.
+ */
+export function pausedByName(
+  run: Pick<Run, 'pausedBy'>,
+  pause: { kind?: string } | undefined,
+): string | undefined {
+  if (!pause || !run.pausedBy || (pause.kind && pause.kind !== 'step')) return undefined;
+  return run.pausedBy.name || run.pausedBy.login;
+}
+
 /** AFS-205: whose pause point the run is paused at, in words; none when it is not one. */
 export function pointWords(
   run: Pick<Run, 'step' | 'requestedBy'>,
@@ -116,7 +128,7 @@ export function pointWords(
   if (!at || !points.includes(at)) return undefined;
   const by = run.step?.pointsBy;
   return by && by !== run.requestedBy.login
-    ? `a pause point set by ${by}`
+    ? `a pause point set by ${run.step?.pointsByName ?? by}`
     : `${launcher}'s pause point`;
 }
 

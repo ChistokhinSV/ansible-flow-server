@@ -50,12 +50,44 @@ sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-serv
   `master.key` (or `AFS_MASTER_KEY`) separately, or pass `--with-key` and protect the archive like a
   secret.
 - **Restore**: stop the server and restore into an empty data directory and database (`--force`
-  overwrites existing data) with the matching master key in place. Mismatched keys and backups from
-  a newer server version are refused before anything is replaced:
+  overwrites existing data) with the matching master key in place. A server that has started but was
+  never used counts as empty. Mismatched keys and backups from a newer server version are refused
+  before anything is replaced:
 
 ```sh
+# Docker Compose
+docker compose stop server
 docker compose run --rm -v ./backup.tar.gz:/b.tar.gz server restore /b.tar.gz
+docker compose up -d
+
+# Linux systemd service (the user `afs` must be able to read the file)
+sudo systemctl stop ansible-flow-server
+sudo install -o afs -m 600 backup.tar.gz /var/lib/ansible-flow-server/restore.tar.gz
+sudo /usr/local/bin/ansible-flow-server restore /var/lib/ansible-flow-server/restore.tar.gz
+sudo systemctl start ansible-flow-server
 ```
+
+- **The master key for a restore**: a backup taken without `--with-key` needs the key of the server
+  it was taken from. Each server makes a key of its own at its first start, so put the right one in
+  place before you restore:
+  - **Docker Compose**: set `AFS_MASTER_KEY=` in `.env` to the content of the old `master.key` (one
+    line of base64). This also works with a new, empty volume. To keep it as a file in the volume
+    instead, move the volume's own `master.key` away first:
+
+    ```sh
+    docker compose run --rm --entrypoint sh -v ./master.key:/k:ro server \
+      -c 'install -m 600 /k /var/lib/afs/master.key'
+    ```
+
+  - **Linux service**:
+    `sudo install -o afs -g afs -m 600 master.key /var/lib/ansible-flow-server/master.key`
+
+  A key you overwrite is gone: keep a copy when that server ever stored credentials. When the backup
+  was taken with `--with-key` and the new server has made a key already, move that key file away
+  first; the restore puts the backup's key there.
+
+A backup needs room for the database's rows in the data folder and for the archive itself. When the
+disk is full, the command says so and removes what it had written.
 
 A restore that was cut off (killed, or the disk was full) is not complete: the server refuses to
 start on it and says so. Run the restore again with `--force`.

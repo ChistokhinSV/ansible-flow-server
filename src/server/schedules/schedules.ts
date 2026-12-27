@@ -754,6 +754,7 @@ export class Schedules {
   /** Fires every schedule due at `now`; resolves with how many it took. */
   async tick(now = new Date()): Promise<number> {
     await this.findCutOff(now);
+    await this.clockSetBack(now);
     const due = await this.db
       .selectFrom('schedule')
       .selectAll()
@@ -798,6 +799,38 @@ export class Schedules {
       }
     }
     return taken;
+  }
+
+  /**
+   * AFS-499: a schedule that fired while the server's clock was ahead was moved on to a next time
+   * far away, and would say nothing until then once the clock is right. Its next time is by the
+   * clock of now again. Only when at least one whole time would be passed over: a clock set back
+   * by a moment must not fire the time it just fired once more.
+   */
+  private async clockSetBack(now: Date): Promise<void> {
+    const rows = await this.db
+      .selectFrom('schedule')
+      .selectAll()
+      .where('enabled', '=', 1)
+      .where('kind', '=', 'cron')
+      .where('next_at', '>', iso(now))
+      .execute();
+    for (const row of rows) {
+      const next = nextTime(row, now);
+      const second = next ? nextTime(row, new Date(next)) : null;
+      if (!second || (row.next_at as string) <= second) continue;
+      const moved = await this.db
+        .updateTable('schedule')
+        .set({ next_at: next })
+        .where('id', '=', row.id)
+        .where('next_at', '=', row.next_at)
+        .executeTakeFirst();
+      if (Number(moved.numUpdatedRows))
+        this.deps.log.warn(
+          { schedule: row.name, was: row.next_at, next },
+          "This schedule's next time was too far ahead (the server's clock was ahead when it was set): it is set by the clock of now",
+        );
+    }
   }
 
   /** Moves the sign of life of a fire on; false: it is not this server's any more. */

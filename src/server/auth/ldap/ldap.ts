@@ -9,6 +9,7 @@ import type { Schema } from '../../db/schema';
 import type { Logger } from '../../log';
 import type { MasterKey } from '../../secrets/masterKey';
 import { applySource, ExternalError, makeAccount } from '../external';
+import { getUser, otherAdmins } from '../users';
 import {
   BadCredentials,
   BINARY,
@@ -315,7 +316,8 @@ export class LdapSignIn {
   /**
    * Brings everyone a directory made in step with it: name, email, groups, administrator; those it
    * no longer has (or has disabled), or whom the user filter excludes now, are disabled here. A
-   * directory that does not answer disables nobody.
+   * directory that does not answer disables nobody. AFS-505: nor does a user filter that matches
+   * nobody at all (a mistake in it, not everyone leaving), and the last administrator stays.
    */
   async sync(id: string): Promise<{ checked: number; disabled: number; message: string }> {
     const d = await getDirectory(this.deps.db, id);
@@ -336,6 +338,8 @@ export class LdapSignIn {
     let disabled = 0;
     let conn: DirectoryConnection | undefined;
     let message: string;
+    const kept: string[] = [];
+    const looked: { p: (typeof people)[number]; entry?: DirectoryEntry; excluded: boolean }[] = [];
     try {
       conn = await this.service(d);
       // AFS-307: a base that is not there fails the sync, as it fails Test, not "0 of 0".
@@ -364,10 +368,33 @@ export class LdapSignIn {
           continue;
         }
         checked++;
-        const entry = found[0];
-        const person = entry && !excluded ? await this.personOf(d, conn, entry) : undefined;
+        looked.push({ p, ...(found[0] ? { entry: found[0] } : {}), excluded });
+      }
+      const there = looked.filter((l) => l.entry);
+      const nobody =
+        there.length > 0 &&
+        there.every((l) => l.excluded) &&
+        !(
+          await conn.search(d.userBase, d.userFilter.replaceAll('{login}', '*'), ['1.1'], {
+            limit: 1,
+          })
+        ).length;
+      for (const { p, entry, excluded } of looked) {
+        const person =
+          entry && (nobody || !excluded) ? await this.personOf(d, conn, entry) : undefined;
+        // The filter is not believed; an account the directory itself has disabled is.
+        if (nobody && excluded && !person?.disabled) continue;
         if (!person || person.disabled) {
           if (!p.disabled) {
+            const me = await getUser(this.deps.db, p.user_id);
+            if (me?.admin && !(await otherAdmins(this.deps.db, p.user_id))) {
+              kept.push(p.login);
+              this.deps.log.warn(
+                { login: p.login, directory: d.key },
+                'The directory no longer lets this person in: not disabled, the only administrator left',
+              );
+              continue;
+            }
             await this.deps.db
               .updateTable('user_account')
               .set({ disabled: 1, disabled_source: d.id, updated_at: new Date().toISOString() })
@@ -389,9 +416,13 @@ export class LdapSignIn {
       message = people.length
         ? `${checked} of ${people.length} people looked up${disabled ? `, ${disabled} disabled` : ''}`
         : 'Nobody to look up: no one has signed in with this directory yet';
+      if (nobody)
+        message = `The Person filter matches nobody in ${d.userBase}, so nobody was disabled for it: check the filter, then sync again. To keep these people out, disable their accounts under People. ${message}`;
+      if (kept.length)
+        message = `${message}. Not disabled: ${kept.join(', ')}, the only administrator left, whom the directory no longer lets in. Make another administrator, then sync again`;
     } catch (e) {
       this.deps.log.error({ err: e, directory: d.key }, 'A directory sync failed');
-      message = `Not synced, nobody disabled. ${directoryWords(e, d)}`;
+      message = `${disabled ? `Stopped before the end, ${disabled} disabled` : 'Not synced, nobody disabled'}. ${directoryWords(e, d)}`;
     } finally {
       await conn?.close();
     }

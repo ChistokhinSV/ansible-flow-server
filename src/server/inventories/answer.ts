@@ -186,7 +186,8 @@ export interface AnswerChange {
   host?: string;
   group?: string;
   remove?: string;
-  set?: Record<string, string>;
+  /** Texts, or a text with Ansible's mark for one that is never rendered. */
+  set?: Record<string, unknown>;
 }
 
 /** The answer with these changes, all else as it was. */

@@ -252,7 +252,13 @@ describe('sign-in with an LDAP directory', () => {
     // Still matched: nothing changes, whatever they are called there now.
     expect(await sync()).toMatchObject({ checked: 1, disabled: 0 });
 
-    // The filter asks for a department she is not in.
+    // The filter asks for a department she is not in, and somebody else is.
+    const TOM = 'uid=tom,ou=people,dc=example,dc=net';
+    ldap.entries.set(TOM, {
+      objectclass: ['inetOrgPerson'],
+      uid: ['tom'],
+      departmentnumber: ['42'],
+    });
     const filter = '(&(objectClass=inetOrgPerson)(uid={login})(departmentNumber=42))';
     const changed = await call('PATCH', page, admin, { userFilter: filter });
     expect(changed.statusCode).toBe(200);
@@ -279,6 +285,78 @@ describe('sign-in with an LDAP directory', () => {
     await call('PATCH', page, admin, {
       userFilter: '(&(objectClass=inetOrgPerson)(uid={login}))',
     });
+    ldap.entries.delete(TOM);
+  });
+
+  it('AFS-505: a filter that does not read is refused, one that matches nobody disables nobody', async () => {
+    const page = `/api/v2/admin/ldap-directories/${dirId}`;
+    const good = '(&(objectClass=inetOrgPerson)(uid={login}))';
+    for (const userFilter of [
+      '(&(objectClass=inetOrgPerson)(uid={login})',
+      '(uid={login}))',
+      '(uid {login})',
+      '((uid={login}))',
+    ]) {
+      const refused = await call('PATCH', page, admin, { userFilter });
+      expect(refused.statusCode, userFilter).toBe(400);
+      expect(refused.json()).toMatchObject({
+        field: 'userFilter',
+        message: expect.stringContaining('does not read as an LDAP filter'),
+      });
+    }
+    for (const userFilter of [
+      'uid={login}',
+      '(&(|(sAMAccountName={login})(mail={login}))(!(cn=a\\28b\\29))(memberOf:1.2.840.113556.1.4.1941:=cn=a,dc=b))',
+    ])
+      expect((await call('PATCH', page, admin, { userFilter })).statusCode, userFilter).toBe(200);
+
+    await call('PATCH', page, admin, { userFilter: good });
+    const mia = cookieOf((await signIn('mia', 'mia-directory-pw')).headers['set-cookie']);
+    // A mistake in the filter, which reads.
+    await call('PATCH', page, admin, {
+      userFilter: '(&(objectClass=inetOrgPerson)(uid={login})(departmentNumber=4x))',
+    });
+    const sync = (await call('POST', `${page}/sync`, admin)).json();
+    expect(sync).toMatchObject({ checked: 1, disabled: 0 });
+    expect(sync.message).toMatch(/^The Person filter matches nobody in ou=people/);
+    expect((await call('GET', '/api/v2/session', mia)).statusCode).toBe(200);
+    // One the directory itself has disabled goes, whatever the filter says.
+    const entry = ldap.entries.get(MIA) as Record<string, string[]>;
+    const before = (await call('GET', page, admin)).json().adDisabled;
+    await call('PATCH', page, admin, { adDisabled: true });
+    ldap.entries.set(MIA, { ...entry, useraccountcontrol: ['514'] });
+    expect((await call('POST', `${page}/sync`, admin)).json()).toMatchObject({ disabled: 1 });
+    expect((await call('GET', '/api/v2/session', mia)).statusCode).toBe(401);
+    ldap.entries.set(MIA, entry);
+    await call('PATCH', page, admin, { userFilter: good, adDisabled: before ?? false });
+    expect((await call('POST', `${page}/sync`, admin)).json()).toMatchObject({ disabled: 0 });
+  });
+
+  it('AFS-505: the sync does not disable the only administrator left', async () => {
+    const page = `/api/v2/admin/ldap-directories/${dirId}`;
+    const sync = async () => (await call('POST', `${page}/sync`, admin)).json();
+    const mia = (await signIn('mia', 'mia-directory-pw')).json().id;
+    await updateUser(database.db, mia, { admin: true });
+    const dana = (await call('GET', '/api/v2/session', admin)).json();
+    await updateUser(database.db, dana.id ?? dana.user.id, { admin: false });
+    const kept = ldap.entries.get(MIA) as Record<string, string[]>;
+    ldap.entries.delete(MIA);
+    const { LdapSignIn } = await import('../../src/server/auth/ldap/ldap');
+    const direct = new LdapSignIn({
+      db: database.db,
+      key,
+      log: createLogger({ level: 'error', format: 'json', write: () => undefined }),
+      connect: ldap.connect,
+    });
+    const alone = await direct.sync(dirId);
+    expect(alone.disabled).toBe(0);
+    expect(alone.message).toMatch(/Not disabled: mia, the only administrator left/);
+    // Another one is there: disabled as anyone who left.
+    await updateUser(database.db, dana.id ?? dana.user.id, { admin: true });
+    expect(await sync()).toMatchObject({ disabled: 1 });
+    ldap.entries.set(MIA, kept);
+    expect(await sync()).toMatchObject({ disabled: 0 });
+    await updateUser(database.db, mia, { admin: false });
   });
 
   it('AFS-307: a base that is not there is said so by Test and by a sync, which disables nobody', async () => {

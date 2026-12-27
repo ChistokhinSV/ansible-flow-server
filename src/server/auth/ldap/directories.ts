@@ -3,6 +3,7 @@
 // make an administrator). Administrators manage them; sign-in tries the enabled ones in order.
 import { randomUUID } from 'node:crypto';
 import type { Kysely } from 'kysely';
+import { FilterParser } from 'ldapts';
 import type { Schema } from '../../db/schema';
 import { open, seal } from '../../secrets/crypto';
 import type { MasterKey } from '../../secrets/masterKey';
@@ -60,6 +61,24 @@ function checked(input: Partial<DirectoryInput>, partial: boolean, before?: Dire
   const filter = v('userFilter');
   if (filter !== undefined && !String(filter).includes('{login}'))
     return 'userFilter: must hold {login}, where the typed login goes';
+  // AFS-505: one the directory's client cannot read finds nobody, ever. Only a new one is judged:
+  // a directory saved before can still be renamed or turned off.
+  for (const [f, name, value] of [
+    ['userFilter', '{login}', 'x'],
+    ['groupFilter', '{dn}', 'cn=x'],
+  ] as const) {
+    const given = input[f];
+    if (!given?.trim() || given === before?.[f]) continue;
+    try {
+      // The parser adds a missing last bracket by itself; a bracket in a value is written \28.
+      if (given.split('(').length !== given.split(')').length) throw new Error('unbalanced');
+      FilterParser.parseString(
+        (f === 'groupFilter' ? given.trim() : given).replaceAll(name, value),
+      );
+    } catch {
+      return `${f}: does not read as an LDAP filter: check its parentheses and spaces, as in ${f === 'userFilter' ? '(&(objectClass=person)(uid={login}))' : '(&(objectClass=groupOfNames)(member={dn}))'}`;
+    }
+  }
   for (const f of ['idAttr', 'loginAttr', 'nameAttr', 'emailAttr'] as const)
     if (input[f] !== undefined && !ATTR.test(input[f] as string)) return `${f}: an attribute name`;
   const mode = v('groupMode');

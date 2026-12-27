@@ -1,7 +1,15 @@
 // AFS-505: a check run's real changes inside roles, playbooks and included files are named before
 // it starts, and what cannot be read is said to be not known, never left out.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
@@ -9,6 +17,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { happensOf } from '../../src/server/launch/happens';
 import { closeLinksOut, insideSteps } from '../../src/server/launch/insideSteps';
 import { Git } from '../../src/server/projects/git';
+import { Workdirs } from '../../src/server/runs/workdir';
 import { type TestRepo, testRepo } from './helpers/repo';
 
 const root = mkdtempSync(join(tmpdir(), 'afs-inside-test-'));
@@ -99,6 +108,45 @@ describe('AFS-505: what a check run does inside its steps', () => {
     expect(await closeLinksOut(dir)).toEqual(['library']);
     expect(readFileSync(join(outside, 'set_ntp.sh'), 'utf8')).toBe('#!/bin/sh\n');
     expect(readFileSync(join(dir, 'library'), 'utf8')).toMatch(/not followed/);
+  });
+
+  it('AFS-510: what a killed server left of a commit it read is removed at the next start', async () => {
+    const repo = testRepo({ 'README.md': 'Flows\n' });
+    repos.push(repo);
+    const branch = execFileSync('git', ['branch', '--show-current'], { cwd: repo.dir })
+      .toString()
+      .trim();
+    const data = mkdtempSync(join(root, 'data-'));
+    const options = {
+      reposDir: join(data, 'repos'),
+      workDir: join(data, 'work'),
+      allowLocal: true,
+    };
+    const git = new Git(options);
+    const commit = await git.sync('edge', repo.dir, branch);
+    const worktrees = () =>
+      execFileSync('git', ['--git-dir', git.mirror('edge'), 'worktree', 'list'])
+        .toString()
+        .trim()
+        .split('\n').length;
+    // The server is killed as it reads: this never ends.
+    let left = '';
+    await new Promise<void>((there) => {
+      void git.withFiles('edge', commit, (dir) => {
+        left = dir;
+        there();
+        return new Promise(() => undefined);
+      });
+    });
+    expect(left.startsWith(join(data, 'work', 'edge'))).toBe(true);
+    expect(worktrees()).toBe(2);
+    const sync = { exclusive: (_id: string, work: () => Promise<unknown>) => work() };
+    // The same server leaves what it reads; the next one removes it.
+    expect(await new Workdirs(options.workDir, git, sync as never).sweep()).toBe(0);
+    const next = new Git(options);
+    expect(await new Workdirs(options.workDir, next, sync as never).sweep()).toBe(1);
+    expect(existsSync(left)).toBe(false);
+    expect(worktrees()).toBe(1);
   });
 
   it('files that cannot be read leave the step not known', async () => {

@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { answerText } from '../../src/server/inventories/answer';
 import { hostCredentials } from '../../src/server/inventories/credentials';
 import {
   boundCredentials,
@@ -132,7 +133,7 @@ describe('credentials on inventory groups and hosts', () => {
     const file = join(dir, 'inventory.yml');
     // Windows keeps no Unix modes.
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
-    const run = parse(readFileSync(file, 'utf8'));
+    const run = parse(readFileSync(file, 'utf8'), { logLevel: 'error' });
     expect(run.all.vars).toEqual({ ansible_user: 'ops', ansible_password: 'op3rator-pw' });
     const branch = run.all.children.branch;
     expect(branch.vars).toEqual({
@@ -167,7 +168,7 @@ describe('credentials on inventory groups and hosts', () => {
     const bound = await boundCredentials(db(), key, workspace, text);
     const creds = await credentialsFor(operation, dir, undefined, [], { text, bound });
     const written = readFileSync(join(dir, 'inventory.yml'), 'utf8');
-    return { notes: creds.notes, written, all: parse(written).all };
+    return { notes: creds.notes, written, all: parse(written, { logLevel: 'error' }).all };
   };
   const OPERATION: Revealed[] = [
     { kind: 'ssh_key', name: 'ops-key', fields: { username: 'ops' }, secret: { privateKey: SSH } },
@@ -351,6 +352,42 @@ describe('credentials on inventory groups and hosts', () => {
       { via: ['fw-login'], count: 1, hosts: ['fw-02'] },
     ]);
     expect((await runOf(many)).all.hosts['fw-02'].ansible_user).toBe('fwadmin');
+  });
+
+  it('AFS-498: a credential with a template sign in it is data, and only that value is marked', async () => {
+    const password = 'x{{ lookup("env", "HOME") }}{%#"y';
+    const operation: Revealed[] = [
+      { kind: 'login', name: 'ops', fields: { username: 'ops{{ 1 }}' }, secret: { password } },
+    ];
+    await createCredential(db(), key, workspace, {
+      name: 'braces',
+      kind: 'login',
+      fields: { username: 'dana' },
+      secret: { password },
+    });
+    const text = 'all:\n  hosts:\n    fw-01:\n      afs_credential: braces\n    sw-edge-01:\n';
+    const { written, all } = await runOf(text, operation);
+    // The same text, with Ansible's mark for one it never renders; the others stay as they were, as
+    // Ansible 2.19 reads a marked `0600` as a number.
+    expect(written).toContain(`ansible_password: !unsafe ${JSON.stringify(password)}`);
+    expect(written).toContain('ansible_user: "dana"');
+    expect(written.match(/!unsafe/g)).toHaveLength(3);
+    expect(all.vars).toEqual({ ansible_user: 'ops{{ 1 }}', ansible_password: password });
+    expect(all.hosts['fw-01']).toEqual({ ansible_user: 'dana', ansible_password: password });
+
+    // A dynamic inventory's answer is JSON, with the mark JSON has.
+    const answer = answerText(
+      JSON.stringify({
+        _meta: { hostvars: { 'fw-01': { afs_credential: 'braces' }, 'sw-edge-01': {} } },
+        all: { children: ['ungrouped'] },
+      }),
+    ).text;
+    const answered = (await runOf(answer, operation)).all;
+    expect(answered.vars.ansible_password).toEqual({ __ansible_unsafe: password });
+    expect(answered.hosts['fw-01']).toEqual({
+      ansible_user: 'dana',
+      ansible_password: { __ansible_unsafe: password },
+    });
   });
 
   it('a key with a passphrase is refused on a group, by name', async () => {

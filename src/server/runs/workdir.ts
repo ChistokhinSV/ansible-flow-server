@@ -4,7 +4,7 @@
 import { lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import type { GenerateResult } from '@ansible-flow/core/engine/types';
-import type { Git } from '../projects/git';
+import { type Git, INSIDE } from '../projects/git';
 import { missingFiles } from '../projects/notHeld';
 import type { ProjectSync } from '../projects/sync';
 
@@ -85,7 +85,7 @@ export class Workdirs {
       .catch(() => rm(dir, { recursive: true, force: true }));
   }
 
-  /** Removes the folders runs left behind (a server that stopped mid-run). */
+  /** Removes the folders runs, and readings of a commit, left behind (a server that was killed). */
   async sweep(): Promise<number> {
     let removed = 0;
     const projects = await readdir(this.root, { withFileTypes: true }).catch(() => []);
@@ -93,8 +93,14 @@ export class Workdirs {
       if (!project.isDirectory()) continue;
       const entries = await readdir(join(this.root, project.name), { withFileTypes: true });
       for (const entry of entries)
-        if (entry.isDirectory() && entry.name.startsWith('run-')) {
-          await this.remove(project.name, join(this.root, project.name, entry.name));
+        if (
+          entry.isDirectory() &&
+          (entry.name.startsWith('run-') || entry.name.startsWith(INSIDE))
+        ) {
+          const dir = join(this.root, project.name, entry.name);
+          // A commit this server reads already (a launch form opened before its engine was found).
+          if (this.git.reading.has(dir)) continue;
+          await this.remove(project.name, dir);
           removed++;
         }
     }

@@ -42,7 +42,7 @@ import {
   WatchView,
 } from './debugger';
 import { tellFrame } from './runFeed';
-import type { ShownStep } from './stepBar';
+import { pausedByName, type ShownStep } from './stepBar';
 import { Icon, keepFold, keptFold, Splitter, useKeptSize } from './ui';
 
 export type SideView = 'debug' | 'details';
@@ -529,6 +529,7 @@ export function DebugWorkbench({
     <DebugToolbar s={s} going={going} onRestart={onRestart} continueRef={continueRef} />
   );
 
+  const pauser = pausedByName(run, s.pause);
   // AFS-294: a debug run that ended says so as every run does ("went well · in 2 min · 4 hosts");
   // one stopped at a step keeps the debugger's line, which names the step.
   const status =
@@ -537,11 +538,11 @@ export function DebugWorkbench({
         <strong title={s.pause?.kind === 'failure' ? s.pause.retryRefused : undefined}>
           {s.reason}
         </strong>
-        {going && mayDrive && s.pause && <span> · paused by {launcher}</span>}
+        {going && mayDrive && pauser && <span> · paused by {pauser}</span>}
         {going && !mayDrive && (
           <span className="muted">
             {' '}
-            · {s.pause ? `Paused by ${launcher}` : `Debugged by ${launcher}`}: only {launcher} or an
+            · {pauser ? `Paused by ${pauser}. ` : ''}Debugged by {launcher}: only {launcher} or an
             administrator drives it and sees its variables
           </span>
         )}
@@ -652,8 +653,8 @@ export function DebugWorkbench({
               )}
               {debug && going && !mayDrive && (
                 <p className="muted small wb-empty" data-debug-reader>
-                  {s.pause ? `Paused by ${launcher}` : `Debugged by ${launcher}`}: only {launcher}{' '}
-                  or an administrator drives it and sees its variables.
+                  {pauser ? `Paused by ${pauser}. ` : ''}Debugged by {launcher}: only {launcher} or
+                  an administrator drives it and sees its variables.
                 </p>
               )}
               {debug && !going && kept}
@@ -693,7 +694,8 @@ export function DebugWorkbench({
             id="wb-canvas"
             aria-label="The run on the flow's canvas"
             hidden={active && !shows('flow')}
-            {...(phone ? { role: 'tabpanel', 'aria-labelledby': 'wb-tab-flow' } : {})}
+            // The tabs are there only with a run on the page (active).
+            {...(active && phone ? { role: 'tabpanel', 'aria-labelledby': 'wb-tab-flow' } : {})}
           >
             {canvas}
             {debug && tools && !phone && (

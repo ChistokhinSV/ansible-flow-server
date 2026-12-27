@@ -452,10 +452,22 @@ describe("an operation's Settings", () => {
       }),
     };
     section();
-    expect(await screen.findByRole('button', { name: 'Publish it' })).toBeTruthy();
+    const publish = await screen.findByRole('button', { name: 'Publish it' });
     expect(
       screen.getByText(/Not published\. Publish it and the people you choose run it/),
     ).toBeTruthy();
+    // AFS-485: the button gives way to the form, and Cancel to the button: so does the focus.
+    publish.focus();
+    fireEvent.click(publish);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: /^Title/ })),
+    );
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    cancel.focus();
+    fireEvent.click(cancel);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Publish it' })),
+    );
   });
 
   it('say nothing of a launch form to who may not make one', async () => {

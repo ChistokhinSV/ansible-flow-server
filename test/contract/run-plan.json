@@ -10,6 +10,7 @@
     "the devices steps reach besides those (their own inventory_target, delegate_to), or that they are known only when it runs (AFS-463)",
     "inventory id and version (or git path and commit, or dynamic source and read)",
     "inputs, secret ones as changed or not",
+    "when the credentials it uses and the stored secret inputs it takes were last saved (AFS-499)",
     "worker or worker target",
     "approvals the run will ask, and those a check passes by itself",
     "steps that run even in a check (check_mode: false)"

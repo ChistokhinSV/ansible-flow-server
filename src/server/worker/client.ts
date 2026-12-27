@@ -15,6 +15,12 @@ import { normalFingerprint } from './config';
 /** The server could not be reached (network, TLS, a timeout): the worker is out of contact. */
 export class Unreachable extends Error {}
 
+/**
+ * AFS-499: the server answered, with a certificate this worker does not trust (it was replaced, or
+ * something else answers at the address): nothing was sent.
+ */
+export class CertificateRefused extends Unreachable {}
+
 export interface Reply<T> {
   status: number;
   body: T | undefined;
@@ -43,8 +49,8 @@ export function trusted(
   return {
     ok: false,
     why: pins.size
-      ? "The server's certificate is neither trusted nor the pinned one (AFS_SERVER_FINGERPRINT)"
-      : "The server's certificate is not trusted: give its authority (AFS_CA_FILE) or pin it (AFS_SERVER_FINGERPRINT)",
+      ? `The server's certificate did not match: it is neither trusted nor the pinned one (AFS_SERVER_FINGERPRINT)${fp ? `, and its SHA-256 is ${fp}. Compare it with the one on the Server certificate page before you pin it` : ''}`
+      : "The server's certificate did not match an authority this worker trusts: give its authority (AFS_CA_FILE) or pin it (AFS_SERVER_FINGERPRINT)",
   };
 }
 
@@ -74,7 +80,7 @@ class CheckedAgent extends Agent {
     };
     socket.once('secureConnect', () => {
       const verdict = trusted(socket, host, this.pins());
-      end(verdict.ok ? null : new Unreachable(verdict.why));
+      end(verdict.ok ? null : new CertificateRefused(verdict.why));
     });
     socket.once('error', (e) => end(e));
     return undefined;

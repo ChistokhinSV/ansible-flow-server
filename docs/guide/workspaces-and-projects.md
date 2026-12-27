@@ -17,7 +17,7 @@ Projects › Add project**) are created, changed and deleted by administrators a
 [**Manage**](people-and-sign-in.md) on the workspace:
 
 - **Server-hosted repository** (no external URL): the server stores and serves the Git repository.
-- **Mirrored external repository** (`https://…`, `ssh://…` or `git@host:path`; URLs containing
+- **Mirrored external repository** (`https://…`, `ssh://…` or `git@host:path`, also `git@host:/path/from/the/root`; URLs containing
   passwords are refused, and local folders require `AFS_GIT_LOCAL=on`): the server mirrors your Git
   host, signing in with a workspace [credential](credentials.md) (`git_token` or `login` for HTTPS,
   `ssh_key` for SSH).
@@ -136,7 +136,8 @@ its own files, text and changes, and the first branch's are there when you go ba
 
 The browser keeps these changes over a reload. When they are too large for it (a few megabytes of
 uploads, usually) or it keeps nothing, the page says so: everything can still be saved, but a reload
-or closing the tab loses it, so save first.
+or closing the tab loses it, so save first. If the page was reloaded all the same, it says that what
+it shows is an older copy: check it before you save.
 
 An edit changes only what you type: line ends (LF, CRLF or mixed) and a byte order mark stay as the
 file has them, and a new line ends as the line it was made in does. A file that is not UTF-8 text

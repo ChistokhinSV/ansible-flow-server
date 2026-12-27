@@ -1,5 +1,6 @@
 // AFS-332 (ADR-0041 §3): a run whose remote worker fell silent, over HTTP.
-//   POST /api/v1/runs/:id/give-up   Give up on it: an out-of-contact run is lost now
+//   POST /api/v1/runs/:id/give-up   Give up on it: an out-of-contact run is lost now, and so is one
+//                                   whose container engine does not answer (AFS-505)
 // and, for GET /api/v1/runs/:id (routes.ts), how far a lost or out-of-contact run got per host.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -16,8 +17,9 @@ import {
   type SummaryOfPlaces,
   titlesOf,
 } from './contact';
-import { type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from './hostSets';
+import { endedHosts, type FlowEdge, type FlowStep, hostSets, type ViewOfHosts } from './hostSets';
 import type { RunHub } from './hub';
+import { withNames } from './people';
 import { changesByPlaybook } from './playbookChanges';
 import { neverReached } from './playHosts';
 import { CONTROLLERS, type Run, type RunQueue } from './queue';
@@ -65,14 +67,16 @@ const eventsWithout = (events: string, steps: ReadonlySet<string>) =>
 
 /**
  * How far a run got by what the server heard last (its live view, or the one kept), per host.
- * Undefined for a run that is neither lost nor out of contact.
+ * Undefined for a run that is neither lost nor out of contact (with its worker, or its worker with
+ * the container engine).
  */
 export async function lostReportOf(
   queue: RunQueue,
   run: Run,
   hub?: RunHub,
 ): Promise<LostReport | undefined> {
-  if (!(run.state === 'lost' || (run.state === 'running' && run.contact))) return undefined;
+  if (!(run.state === 'lost' || (run.state === 'running' && (run.contact || run.engineAway))))
+    return undefined;
   const kept = run.state === 'lost' ? (await queue.contactRecord(run.id)).lost?.report : undefined;
   if (kept) return kept;
   const view = (hub?.live(run.id) ?? (await queue.view(run.id))) as
@@ -101,16 +105,20 @@ export async function lostReportOf(
   const limited = run.hostLimit ? await queue.limitDevicesOf(run.id) : [];
   // AFS-516: and those of the batches that never started.
   const later = neverReached([events], view?.summary?.hosts ?? []);
-  const places = hostPlaces(summary, titles, [...new Set([...limited, ...later])], true);
+  const seen = view as ViewOfHosts | undefined;
+  const nodes = (doc?.nodes ?? []) as unknown as FlowStep[];
+  const edges = (doc?.edges ?? []) as unknown as FlowEdge[];
+  const places = hostPlaces(
+    summary,
+    titles,
+    [...new Set([...limited, ...later])],
+    true,
+    endedHosts(seen, nodes, edges),
+  );
   const report = reachedBy(places, events, titles, CONTROLLERS);
   // AFS-515: only a host at an end of the flow is finished. One past its last step known was on
   // its way into the next, which the server had not heard of. Without the flow none is.
-  const { stopped } = hostSets(
-    view as ViewOfHosts | undefined,
-    (doc?.nodes ?? []) as unknown as FlowStep[],
-    true,
-    (doc?.edges ?? []) as unknown as FlowEdge[],
-  );
+  const { stopped } = hostSets(seen, nodes, true, edges);
   const known = asFarAsKnown(report, stopped);
   // A device that failed at an approval (rejected there) is named with its title all the same.
   const every = titlesOf(all);
@@ -138,10 +146,11 @@ export function registerContact(
       if (!me) return reply;
       const run = await queue.get(request.params.id);
       if (!run) return reply.code(404).send({ error: 'not_found', message: 'No such run' });
-      if (!run.contact)
+      const silent = run.contact ?? run.engineAway;
+      if (!silent)
         return reply.code(409).send({
           error: 'conflict',
-          message: `Run #${run.number} is not out of contact: only a run whose worker fell silent is given up on`,
+          message: `Run #${run.number} is not out of contact: only a run whose worker or container engine fell silent is given up on`,
         });
       const report = await lostReportOf(queue, run, hub);
       const person = await deps.db
@@ -159,19 +168,21 @@ export function registerContact(
       if (lost === false)
         return reply.code(409).send({
           error: 'conflict',
-          message: `Run #${run.number} is not out of contact any more`,
+          message: `Run #${run.number} is not out of contact any more: look at how it goes, or stop it`,
         });
+      const worker = run.contact?.worker ?? run.ranOn?.name ?? '';
       request.auditDetail = {
-        worker: run.contact.worker,
-        lastContact: run.contact.lostAt,
+        worker,
+        lastContact: run.contact?.lostAt ?? run.engineAway?.since ?? '',
+        ...(run.contact ? {} : { engine: true }),
         ...(report?.step ? { step: report.step } : {}),
       };
       request.log.info(
-        { by: me.login, run: run.id, number: run.number, worker: run.contact.worker },
+        { by: me.login, run: run.id, number: run.number, worker },
         'An out-of-contact run was given up on',
       );
       hub?.ended(run.id);
-      return lost;
+      return (await withNames(deps.db, [lost]))[0];
     },
   );
 }

@@ -50,7 +50,7 @@ export function ActionLinkPage({ id }: { id: string }) {
     setError(undefined);
     const from = { link: true as const, reply: l.reply };
     try {
-      navigate(await startAction(id, l.values, from, l.form.seen));
+      navigate(await startAction(id, l.values, from, l.form));
     } catch (e) {
       // AFS-481: the operation is another than this page showed: it is read again and shown.
       const now = movedForm(e);

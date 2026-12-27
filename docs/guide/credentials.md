@@ -27,11 +27,23 @@ change a stored secret, send the whole secret again). Each secret field can be *
 | `awx`               | `url`                | `token`                    | [Importing AWX templates](import-playbooks.md#import-from-awx-or-automation-controller) (never exposed to runs) |
 | `netbox` / `zabbix` | `address`            | `token`                    | Posting [published operation](actions.md) results back to NetBox or Zabbix                                      |
 
+- **One vault password per run.** An operation takes one `vault` credential. The run tries it on every
+  vaulted value, whatever its vault id: `vaultId` is a label for people. Values locked with different
+  passwords cannot be used in one run; re-key them to one password.
+- **Names an `env` credential cannot have.** Variables that change how Ansible or the server runs are
+  refused: `PATH`, `HOME`, `LD_…`, `AFS_…`, `AFD_…`, `PYTHONPATH`, `ANSIBLE_CONFIG`,
+  `ANSIBLE_INVENTORY`, `ANSIBLE_ROLES_PATH`, the `ANSIBLE_…_PLUGINS` folders and a few more. Set
+  those in the execution environment image or in the project's `ansible.cfg`. A credential saved with
+  such a name before stays as it is and can be changed; the run's output warns of it.
+- **Passwords are data.** A password or a user name with `{{` in it is given to Ansible as it is and is
+  never read as a template.
+
 ## SSH keys and host keys
 
 - **SSH keys with a passphrase**: during a run, passphrase-protected SSH keys are unlocked into an
   `ssh-agent` inside the container, so the execution environment image **must include
   `openssh-client`**. A wrong passphrase fails the run with `"The SSH key could not be unlocked"`.
+  A locked key is not saved without its passphrase.
 - **SSH Git mirrors and host keys**: SSH host keys of external Git sources are **trusted on first
   use** (stored in `<data>/repos/known_hosts`, fingerprint shown on **Settings** and audited as
   `git.host-key-trusted`). If the remote host later presents a different key, syncing stops with an
@@ -74,6 +86,15 @@ answers at the address, including one that pretends to be it, and hand it the ru
 Keep it to labs and throwaway hosts, and give production inventories their known hosts instead.
 Do not set `ANSIBLE_HOST_KEY_CHECKING` in an `env` (environment variables) credential: its values
 are secrets, so the word `False` would be masked wherever it shows in the run's output.
+
+## What a run hides
+
+The secret values of a run (its credentials, its secret inputs, what it read from a secret provider)
+read `********` in its output, on its page and in what its steps said. So does the base64 of a
+value, alone or inside a longer text (a basic sign-in header `user:password`, a manifest), also in
+its URL form and wrapped over lines. Values shorter than four characters are not hidden, as they
+stand in ordinary words. A value a task changed in another way (reversed, hashed, one part of it, base64
+made twice) is not recognised: use `no_log: true` on a task that handles one.
 
 ## The master key
 

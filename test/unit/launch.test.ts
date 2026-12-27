@@ -5,6 +5,8 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseFlow } from '@ansible-flow/core/flow/document';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { LaunchField } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,6 +17,7 @@ import { createUser } from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { approvalProblem } from '../../src/server/launch/approvalPlaces';
 import { LaunchConfigs, LaunchError } from '../../src/server/launch/configs';
 import { FactsCache } from '../../src/server/launch/factsCache';
 import {
@@ -279,6 +282,31 @@ for (const [name, config] of databases) {
         secret: { privateKey: '-----BEGIN PRIVATE KEY-----\nQUFB\n-----END PRIVATE KEY-----' },
       });
       expect(await make({ credentials: [ssh, second.id] })).toMatch(/A run takes one SSH key$/);
+      // AFS-498: two vault passwords are refused here, whatever their ids, not as the run begins.
+      const vaults: string[] = [];
+      for (const vaultId of ['dev', 'prod'])
+        vaults.push(
+          (
+            await createCredential(db(), key, workspace, {
+              name: `vault ${vaultId}`,
+              kind: 'vault',
+              fields: { vaultId },
+              secret: { password: `${vaultId}-pw` },
+            })
+          ).id,
+        );
+      expect(await make({ credentials: vaults })).toMatch(/A run takes one vault password$/);
+      // An operation saved with two before is refused at its launch.
+      const older = await prepareLaunch(deps(), {
+        ...(await configs.list(project.id))[0],
+        credentials: vaults,
+      } as never);
+      expect(older.ok ? [] : older.problems).toEqual([
+        expect.objectContaining({
+          field: 'credentials',
+          message: expect.stringMatching(/more than one vault password.*Nothing was started/),
+        }),
+      ]);
       // AFS-145: a run's message goes only to who may see the flow's runs.
       await createUser(db(), { login: 'eve', name: 'eve', password: PASSWORD });
       expect(await make({ notify: { when: 'ended', to: ['dana', 'omar', 'eve'] } })).toBe(
@@ -893,6 +921,25 @@ describe('the targets field (AFS-170)', () => {
 });
 
 // ADR-0039 §8: what will run, said beside the launch form.
+describe('AFS-499: approvals a real run cannot wait at', () => {
+  const doc = parseFlow(fixture('approval.flow.yaml')).doc as FlowDocument;
+  const gate = doc.nodes.find((n) => n.type === 'approval') as FlowDocument['nodes'][number];
+
+  it('are said at the launch, wherever they are; a flow that can wait goes', () => {
+    expect(approvalProblem(doc, 'flows/a.flow.yaml')).toBeUndefined();
+    const twoGates = parseFlow(fixture('two-gates.flow.yaml')).doc as FlowDocument;
+    expect(approvalProblem(twoGates, 'a.flow.yaml')).toMatch(
+      /^The flow's approvals cannot wait for a person: .*at the same time/,
+    );
+    const inner = {
+      nodes: [{ ...gate, id: 'S', type: 'subflow', title: 'Change', subflow: { nodes: [gate] } }],
+    } as unknown as FlowDocument;
+    expect(approvalsOf(inner)).toEqual([
+      { title: 'Change › Approve the change', approvers: ['change-board'] },
+    ]);
+  });
+});
+
 describe('AFS-272: the steps and approvals of a flow, for What will run', () => {
   const node = (id: string, type = 'task') => ({ id, title: id.toUpperCase(), type });
   const edge = (from: string, port: string, to: string) => ({

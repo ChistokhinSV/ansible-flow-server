@@ -196,12 +196,16 @@ describe('the Notifications page, round 1', () => {
     render(<NotificationsPage tab="log" />);
     const said = await screen.findByText(/^The newest 50 messages, newest first\./);
     expect(screen.queryByRole('img', { name: 'needs a look' })).toBeNull();
-    fireEvent.click(within(said).getByRole('button', { name: 'Show older' }));
+    const showOlder = within(said).getByRole('button', { name: 'Show older' });
+    showOlder.focus();
+    fireEvent.click(showOlder);
     await screen.findByText('Run 49 ended');
     expect(
       (await screen.findByText(/^52 messages, newest first: all there are\./)).textContent,
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+    // AFS-485: the button is gone, the focus is on its line.
+    await waitFor(() => expect(document.activeElement?.hasAttribute('data-log-count')).toBe(true));
   });
 
   it('AFS-307: a test of today given up on does not mark the Delivery log', async () => {

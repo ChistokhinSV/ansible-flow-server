@@ -50,6 +50,7 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
     callback, and `GET /api/v1/meta`.
 
   Every other `/api/v1` address answers 410 with `movedTo`, its `/api/v2` address; nothing runs.
+  A page of the server left open over the upgrade is told to be reloaded.
   Every `/api/v1` answer carries `Deprecation: true`. **Govern › Settings › Upgrade report** lists
   who still calls `/api/v1`: each route and caller (a token by its name and owner), how often and
   when last.
@@ -75,7 +76,9 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   the inventory and its version, the inputs, credentials, image, the operation's worker targets and
   last resort (`workers`, absent when it uses the server's), approvals, the steps that
   change devices even in a check and, for a check run, `insideCheck`: the steps whose role, playbook
-  or included file does so and those it is not known of) and `expect`, a fingerprint of it. Send `expect` with the launch:
+  or included file does so and those it is not known of, and `saved`: when each credential it uses
+  and each stored secret input it takes was last saved, so one whose contents were replaced is
+  another plan) and `expect`, a fingerprint of it. Send `expect` with the launch:
   if any of those facts changed in between, the launch answers 409 `plan_changed` with the plan as
   it is now, and nothing runs. A secret input shows only as `given` or `stored`. A real run started
   with a token at `/api/v2` must send `expect` (else 428 `plan_expected`); the run keeps its plan.

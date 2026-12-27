@@ -115,16 +115,44 @@ export interface Taken {
   attempts: number;
 }
 
-/** Messages due now, taken by this server: no other sends them while it does. */
-export async function takeDue(db: Db, limit = 20, now = new Date()): Promise<Taken[]> {
-  const rows = await db
+/** AFS-498: the places with a message due now, the longest due first, but for `busy` ones. */
+export async function dueTargets(
+  db: Db,
+  busy: string[],
+  limit: number,
+  now = new Date(),
+): Promise<string[]> {
+  let query = db
+    .selectFrom('notification')
+    .select('target')
+    .where('status', '=', 'pending')
+    .where('next_at', '<=', now.toISOString());
+  if (busy.length) query = query.where('target', 'not in', busy);
+  const rows = await query
+    .groupBy('target')
+    .orderBy((eb) => eb.fn.min('next_at'))
+    .limit(limit)
+    .execute();
+  return rows.map((r) => r.target);
+}
+
+/**
+ * Messages due now, taken by this server: no other sends them while it does. With `target`, those
+ * to that place only.
+ */
+export async function takeDue(
+  db: Db,
+  limit = 20,
+  now = new Date(),
+  target?: string,
+): Promise<Taken[]> {
+  let query = db
     .selectFrom('notification')
     .selectAll()
     .where('status', '=', 'pending')
-    .where('next_at', '<=', now.toISOString())
-    .orderBy('next_at')
-    .limit(limit)
-    .execute();
+    .where('next_at', '<=', now.toISOString());
+  if (target !== undefined) query = query.where('target', '=', target);
+  const rows = await query.orderBy('next_at').limit(limit).execute();
   const taken: Taken[] = [];
   for (const row of rows) {
     const done = await db

@@ -8,7 +8,7 @@ import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
 import type { Logger } from '../log';
 import { credentialsFor, signInOf } from '../runs/credentials';
-import { hide } from '../runs/executor';
+import { hide } from '../runs/hide';
 import type { GateSpec, JobLink, JobSecrets, LastGate } from '../runs/jobLink';
 import type { Outcome, StepRecord } from '../runs/queue';
 import type { Workdir } from '../runs/workdir';

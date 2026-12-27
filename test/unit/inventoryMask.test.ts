@@ -2,11 +2,16 @@
 // reads, not from its lines; a hidden value sent back goes to the host or group and name it was
 // hidden at, or the save is refused. Every made-up secret has "leak" in it.
 
+import { inventoryTool } from '@ansible-flow/core/ai/inventory';
+import { readInventory } from '@ansible-flow/core/inventory/files';
+import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
+import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
 import { describe, expect, it } from 'vitest';
 import { modelOfText, restoreMasked, shownText } from '../../src/server/inventories/store';
-import { deepMasked, lineDiff, maskText } from '../../src/server/inventory/inventory';
+import { deepMasked, lineDiff, maskText, modelOfFs } from '../../src/server/inventory/inventory';
 import { maskListed } from '../../src/server/inventory/mcp';
 import { secretLooking } from '../../src/server/inventory/secretNames';
+import { withoutSecrets } from '../../src/server/projects/vars';
 
 const NAME = '(hidden: the name looks like a secret)';
 const VALUE = '(hidden: a value in it looks like a secret)';
@@ -375,5 +380,54 @@ describe('a text saved back with its hidden values (AFS-486)', () => {
     const script = '#!/usr/bin/env python3\nTOKEN = "leak"\nprint("{}")\n';
     expect(shownText(script)).not.toContain('leak');
     expect(restoreMasked(`${shownText(script)}# end\n`, script)).toBe(`${script}# end\n`);
+  });
+});
+
+describe('AFS-505: a broken line of an INI inventory', () => {
+  const INI = [
+    '[edge]',
+    'fw-01 ansible_password leak-1 site=a',
+    'fw-02 psk=leak-2 leak-3',
+    'fw-03 site=a b',
+    '[edge:vars]',
+    'passphrase: leak-4',
+    'api_token leak-5',
+    'ntp 192.0.2.5',
+    'site=north',
+    '',
+  ].join('\n');
+  const file = 'inventory/hosts.ini';
+
+  it('shows its secret neither as a name, nor in what Ansible refuses, nor over MCP', async () => {
+    const { data, model } = await modelOfFs(memoryFs({ [file]: INI }), file);
+    expect(JSON.stringify([data.problems, model])).not.toContain('leak');
+    expect(data.problems.map((p) => p.line + 1)).toEqual([2, 3, 4, 6, 7, 8]);
+    // A line with no secret is still quoted.
+    expect(data.problems.at(-1)?.message).toBe('ntp 192.0.2.5: a variable is written name=value');
+    expect(data.problems[2]?.message).toContain('"b" is not name=value');
+    expect(model.groups.find((g) => g.name === 'edge')?.vars.map((v) => v.key)).toEqual([
+      VALUE,
+      VALUE,
+      'ntp 192.0.2.5',
+      'site',
+    ]);
+
+    const tool = await inventoryTool(
+      {
+        read: async () => ({
+          data: await readInventory(memoryFs({ [file]: INI }), file),
+          label: 'x',
+        }),
+        write: async () => undefined,
+      } as never,
+      { action: 'list', group: 'edge' },
+    );
+    expect(tool.text).toContain('leak-4');
+    expect(maskListed(tool.text)).not.toMatch(/leak-[45]/);
+  });
+
+  it('is not in the variables the editor offers', async () => {
+    const index = await buildVarIndex(memoryFs({ [file]: INI }), { inventory: file });
+    expect(JSON.stringify(withoutSecrets(index))).not.toContain('leak');
   });
 });
