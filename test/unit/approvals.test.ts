@@ -221,7 +221,11 @@ function executor(dataDir: string, follow?: ExecutorOptions['follow']) {
   );
 }
 
-async function launch(which = config, by = 'dana', request: { limit?: string; mode?: 'check' } = {}) {
+async function launch(
+  which = config,
+  by = 'dana',
+  request: { limit?: string; mode?: 'check' } = {},
+) {
   const c = (await new LaunchConfigs(database.db, git).get(which)) as NonNullable<
     Awaited<ReturnType<LaunchConfigs['get']>>
   >;

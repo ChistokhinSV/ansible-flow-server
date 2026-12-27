@@ -25,10 +25,12 @@ import { CONTAINER, runProcess } from '@ansible-flow/core/run/command';
 import { summarizeRun } from '@ansible-flow/core/run/events';
 import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
+import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { isOutage } from '../../src/server/db/outage';
 import { modelOfText, WorkspaceInventories } from '../../src/server/inventories/store';
 import { LaunchConfigs } from '../../src/server/launch/configs';
 import { keepPlan, planOf } from '../../src/server/launch/plan';
@@ -218,6 +220,7 @@ function executor(
       slots: 2,
       timeoutMs: options.timeoutMs ?? 60_000,
       heartbeatMs: 30,
+      dbAgainMs: 20,
       pollMs: 20,
       ...(options.repoConfig ? { repoConfig: options.repoConfig } : {}),
       ...(options.defaultImage ? { defaultImage: options.defaultImage } : {}),
@@ -1629,6 +1632,50 @@ describe('a run', () => {
       expect(await next.take()).toEqual({ state: 'held' });
       await next.release();
     });
+  });
+
+  it('AFS-499: a run that ends while the database takes nothing keeps its real end, and is not lost', async () => {
+    const readOnly = (on: boolean) =>
+      sql.raw(`PRAGMA query_only = ${on ? 'ON' : 'OFF'}`).execute(database.db);
+    const { ex } = executor(async () => {
+      await readOnly(true);
+      return { rc: 0 };
+    });
+    lines.length = 0;
+    const run = await launch();
+    try {
+      await ex.start();
+      await until(async () => lines.join('').includes('The database does not take what a run did'));
+      expect((await queue.get(run.id))?.state).toBe('running');
+    } finally {
+      await readOnly(false);
+      // The first thing the server does then: look for leases that ran out meanwhile.
+      await queue.expire(new Date(Date.now() + 60 * 60_000));
+    }
+    await ended(run.id);
+    expect(await queue.get(run.id)).toMatchObject({ state: 'succeeded' });
+    expect(lines.join('')).not.toContain('A run failed before Ansible ran');
+    // It is let go: a run nothing here has in hand is lost as before.
+    await until(async () => queue.inHand.size === 0);
+    await ex.stop();
+  });
+
+  it('AFS-499: tells a database that is away from an error of what was asked', async () => {
+    for (const e of [
+      Object.assign(new Error('x'), { code: '57P01' }),
+      Object.assign(new Error('x'), { code: 'ECONNREFUSED' }),
+      Object.assign(new Error('x'), { errcode: 13 }),
+      new Error('Connection terminated unexpectedly'),
+      new Error('x', { cause: Object.assign(new Error('y'), { code: '53100' }) }),
+    ])
+      expect(isOutage(e)).toBe(true);
+    for (const e of [
+      Object.assign(new Error('duplicate key'), { code: '23505' }),
+      Object.assign(new Error('UNIQUE constraint failed'), { errcode: 2067 }),
+      new Error('No such run'),
+      undefined,
+    ])
+      expect(isOutage(e)).toBe(false);
   });
 
   it('AFS-479: a full disk fails the run that starts, and not the server or the run going', async () => {

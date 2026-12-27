@@ -236,6 +236,8 @@ export interface ExecutorOptions {
   watchMs?: number;
   /** Tests: how often the lease is kept alive. */
   heartbeatMs?: number;
+  /** Tests: how long until a database that is away is tried again. */
+  dbAgainMs?: number;
   pollMs?: number;
   /**
    * AFS-116: where runs reach this server, asked for each run (the certificate may change); none:
@@ -802,7 +804,9 @@ export class Executor implements Stepper {
     }
     // Nothing may fail from here on: a second try would sweep the runs taken since.
     const image = await this.defaultImage().catch(() => this.options.image);
-    this.deps.log.info({ engine, image, slots: this.options.slots }, 'Taking runs');
+    // A remote worker's slots are the server's to say, at its heartbeat (worker/agent.ts).
+    const slots = this.deps.queue ? { slots: this.options.slots } : {};
+    this.deps.log.info({ engine, image, ...slots }, 'Taking runs');
   }
 
   /**
@@ -943,6 +947,8 @@ export class Executor implements Stepper {
       ...(this.options.server ? { server: this.options.server } : {}),
       tokenUntil: () => new Date(Date.now() + this.options.timeoutMs + 15 * 60_000),
       handled: Date.now(),
+      stopping: () => this.stopping,
+      ...(this.options.dbAgainMs ? { againMs: this.options.dbAgainMs } : {}),
     });
   }
 
@@ -1462,6 +1468,8 @@ export class Executor implements Stepper {
     let cleanup: (() => Promise<void>) | undefined;
     /** AFS-241: the run's secrets, read once; closed as the run ends. */
     let secrets: JobSecrets | undefined;
+    /** AFS-499: the log says which: nothing ran, or something may have. */
+    let ansibleRan = false;
     try {
       // The commit's files (AFS-331: on a remote worker, the server's snapshot of the commit).
       workdir = await link.workdir();
@@ -1738,6 +1746,7 @@ export class Executor implements Stepper {
             log: line,
             // The engine gets the container's variables in its own environment, not as arguments.
             execute: async (spec, processEnv) => {
+              ansibleRan = true;
               // Ansible in the image writes its events into the run's folder: as its own user,
               // which is not the server's when the server runs as root (found on the lab VM).
               if (owner) await chown(folder(runId), owner.uid, owner.gid);
@@ -2158,7 +2167,12 @@ export class Executor implements Stepper {
           ? e.message
           : 'The run could not be prepared';
       line(`Error: ${message}`);
-      say.error({ err: e }, 'A run failed before Ansible ran');
+      say.error(
+        { err: e },
+        ansibleRan
+          ? 'A run ended with an error of the server, after Ansible had started'
+          : 'A run failed before Ansible ran',
+      );
       await finish(...(why ? stoppedWhy() : (['failed', message] as [Outcome, string]))).catch(
         (f) => say.error({ err: f }, 'Recording the run failed'),
       );

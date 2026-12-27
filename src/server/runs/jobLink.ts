@@ -17,6 +17,7 @@ import {
 } from '../approvals/gates';
 import type { Gate } from '../approvals/types';
 import { createRunToken, revokeRunTokens } from '../auth/tokens';
+import { isOutage } from '../db/outage';
 import type { Schema } from '../db/schema';
 import { boundCredentials } from '../inventories/store';
 import { credentialsMoved } from '../launch/savedAt';
@@ -156,6 +157,10 @@ export interface LocalLinkDeps {
   server?: () => { url: string; verifyTls: boolean } | undefined;
   /** When the run's token ends: past its timeout. */
   tokenUntil: () => Date;
+  /** AFS-499: the server is stopping: a database that is away is not waited for any more. */
+  stopping?: () => boolean;
+  /** AFS-499: how long until a database that is away is tried again. */
+  againMs?: number;
   /** When the worker took the job (the run's time when it has none of its own). */
   handled: number;
   /** AFS-45: where a scenario check's results go as each scenario ends. */
@@ -177,6 +182,7 @@ export class LocalLink implements JobLink {
     private readonly job: Job,
     private readonly deps: LocalLinkDeps,
   ) {
+    deps.queue.inHand.set(job.run.id, job.token);
     this.out = new OutputFile(deps.outputFile, {
       onFailed: (e) =>
         deps.log.error(
@@ -188,6 +194,29 @@ export class LocalLink implements JobLink {
 
   private get id(): string {
     return this.job.run.id;
+  }
+
+  /**
+   * AFS-499: asked until the database is there again. The run is over on its devices by then, or
+   * goes on there: an outage of the server's own must not make it lost, or failed.
+   */
+  private async patiently<T>(ask: () => Promise<T>): Promise<T> {
+    for (let told = false; ; ) {
+      try {
+        const answer = await ask();
+        if (told) this.deps.log.info({ run: this.id }, 'The database takes the run again');
+        return answer;
+      } catch (e) {
+        if (!isOutage(e) || this.deps.stopping?.()) throw e;
+        if (!told)
+          this.deps.log.warn(
+            { err: e, run: this.id },
+            'The database does not take what a run did: it is kept here and tried until it does',
+          );
+        told = true;
+        await new Promise((r) => setTimeout(r, this.deps.againMs ?? 2_000));
+      }
+    }
   }
 
   beat() {
@@ -395,11 +424,11 @@ export class LocalLink implements JobLink {
   }
 
   async approvals() {
-    return approvalsOf(await gatesOf(this.deps.db, this.id));
+    return this.patiently(async () => approvalsOf(await gatesOf(this.deps.db, this.id)));
   }
 
   async earlierEvents(): Promise<string[]> {
-    const before = await this.deps.queue.segments(this.id);
+    const before = await this.patiently(() => this.deps.queue.segments(this.id));
     return Promise.all(
       before.map((b) => readFile(join(b.dir, 'events.jsonl'), 'utf8').catch(() => '')),
     );
@@ -456,7 +485,9 @@ export class LocalLink implements JobLink {
   async finish(outcome: Outcome, error: string | undefined, ended: Date, view?: RunView) {
     const r = this.job.run;
     await this.lastKept();
-    const done = await this.deps.queue.finish(this.id, this.job.token, outcome, error, ended, view);
+    const done = await this.patiently(() =>
+      this.deps.queue.finish(this.id, this.job.token, outcome, error, ended, view),
+    );
     this.deps.hub?.ended(this.id);
     if (r.kind === 'scenarios') return done;
     // AFS-37: from the run's first start (a run that waited for approval spans several).
@@ -466,6 +497,8 @@ export class LocalLink implements JobLink {
   }
 
   async close(): Promise<void> {
+    if (this.deps.queue.inHand.get(this.id) === this.job.token)
+      this.deps.queue.inHand.delete(this.id);
     // AFS-116: the run's token ends with this turn (a run waiting for a person gets a new one).
     await revokeRunTokens(this.deps.db, this.id).catch(() => undefined);
     await this.out.end();

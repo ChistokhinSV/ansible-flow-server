@@ -475,6 +475,11 @@ credential as it is now. A run that has begun (it waits at an approval, say) goe
 credentials as they are. A value changed in a secret provider is not seen by this: it is read as the
 run starts.
 
+**The database is away as a run ends** (it restarts, or its disk is full): a run on the built-in
+worker is not lost for that. Its end is kept in the server and recorded when the database takes it
+again; the run reads running until then. Do not restart the server meanwhile: a run whose end was not
+recorded is `lost` after that.
+
 ## Out of contact and lost runs
 
 A run on a [worker](workers.md) whose worker stops answering is **out of contact**: its badge says

@@ -643,6 +643,13 @@ export class RunQueue {
   /** AFS-515: the flow a run ran, at its commit (the app sets it; the queue has no git). */
   flowOf?: (run: Pick<Run, 'project' | 'commit' | 'flow'>) => Promise<FlowDocument | undefined>;
 
+  /**
+   * AFS-499: the runs this server's own worker has in hand, each with its lease token. While the
+   * database is away their leases cannot be kept, and they are not lost for that: this process
+   * knows that they go, or holds their end until it can be recorded.
+   */
+  readonly inHand = new Map<string, string>();
+
   /** AFS-464: why the built-in worker of this server takes no run now (its executor says). */
   builtInWaits?: () => string | undefined;
 
@@ -1591,6 +1598,7 @@ export class RunQueue {
     const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
     if (row?.state !== 'running' || !row.lease_token || row.lease_token !== token) return undefined;
     if (row.lease_until && row.lease_until > iso(now)) return row;
+    if (this.inHand.get(id) === token) return row;
     return remoteOf(row) && startedNow(row) ? row : undefined;
   }
 
@@ -2406,6 +2414,8 @@ export class RunQueue {
       // AFS-147: who stopped it, by the name the pages show people by.
       const who = row.cancelled_by ? await nameOf(trx, row.cancelled_by) : undefined;
       const why = state === 'cancelled' ? stoppedBy(error, who) : error;
+      // AFS-499: never before it started: a worker's clock may be behind, or one here set back.
+      const ended = row.started_at && row.started_at > iso(now) ? row.started_at : iso(now);
       await trx
         .updateTable('run')
         .set({
@@ -2413,7 +2423,7 @@ export class RunQueue {
           ...(view !== undefined
             ? { view_json: JSON.stringify(view), ...hostCounts(view), outcome_counts_json: null }
             : {}),
-          ended_at: iso(now),
+          ended_at: ended,
           started_at: row.started_at ?? iso(now),
           error: state === 'succeeded' ? null : (why?.slice(0, 2000) ?? null),
           contact_lost_at: null,
@@ -2883,6 +2893,14 @@ export class RunQueue {
         .execute();
       const counts = { requeued: 0, lost: 0, cancelled: 0, outOfContact: 0 };
       for (const row of rows) {
+        if (row.lease_token && this.inHand.get(row.id) === row.lease_token) {
+          await trx
+            .updateTable('run')
+            .set({ lease_until: iso(new Date(now.getTime() + LEASE_MS)) })
+            .where('id', '=', row.id)
+            .execute();
+          continue;
+        }
         const released = {
           lease_owner: null,
           lease_token: null,
