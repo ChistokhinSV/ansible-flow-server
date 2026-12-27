@@ -16,11 +16,7 @@ import {
   type ModelVar,
 } from '@ansible-flow/core/inventory/model';
 import { defaultInventory, newInventoryText } from '@ansible-flow/core/inventory/origins';
-import {
-  type InventoryChangeOp,
-  type InventoryPlan,
-  planInventoryChanges,
-} from '@ansible-flow/core/inventory/plan';
+import type { InventoryChangeOp, InventoryPlan } from '@ansible-flow/core/inventory/plan';
 import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
 import { rootInventories } from './found';
@@ -34,6 +30,7 @@ import {
   VALUE_MASK,
   VAULT_MASK,
 } from './secretNames';
+import { planWithVaulted } from './vaulted';
 
 export { maskText } from './mask';
 
@@ -614,9 +611,7 @@ export async function planAt(
       'refused',
       `${cleanPath(inventory)} has no static YAML or INI file to change here`,
     );
-  const planned = ops.length
-    ? planInventoryChanges(data, ops)
-    : { writes: [], renames: [], lines: [] };
+  const planned = ops.length ? planWithVaulted(data, ops) : { writes: [], renames: [], lines: [] };
   if ('error' in planned) throw new InventoryRefused('refused', planned.error, planned.choose);
   const lossy = work.notUtf8(planned);
   if (lossy.length)

@@ -5,6 +5,7 @@
 // does not find them.
 import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
 import { namedSecret, secretInText, secretLooking } from '../server/inventory/secretNames';
+import { isVaultText } from '../server/inventory/vaultText';
 
 type Op = InventoryChangeOp;
 
@@ -43,6 +44,8 @@ function secretInside(value: unknown): boolean {
 export function isSecretOp(op: Op): boolean {
   if (held.has(op)) return true;
   if (op.op !== 'set_var') return false;
+  // AFS-520: encrypted, as it goes into the repository: nothing to keep off the browser.
+  if (isVaultText(op.value)) return false;
   return secretLooking(op.key) || secretInside(op.value);
 }
 
@@ -55,7 +58,6 @@ export function plainSecrets(ops: readonly Op[]): string[] {
   const names: string[] = [];
   for (const op of ops) {
     if (op.op !== 'set_var' || !isSecretOp(op)) continue;
-    if (typeof op.value === 'string' && /\$ANSIBLE_VAULT/.test(op.value)) continue;
     if (!names.includes(op.key)) names.push(op.key);
   }
   return names;
@@ -68,7 +70,7 @@ export function plainSecretWords(names: readonly string[]): string {
     names.length > 3
       ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
       : names.join(', ');
-  return `${listed} ${one ? 'looks' : 'look'} like ${one ? 'a secret' : 'secrets'}: Save writes ${one ? 'its value' : 'their values'} into the inventory as plain text, kept in the repository's history. Vault ${one ? 'it' : 'them'} first if ${one ? 'it is a real secret' : 'they are real secrets'}.`;
+  return `${listed} ${one ? 'looks' : 'look'} like ${one ? 'a secret' : 'secrets'}: Save writes ${one ? 'its value' : 'their values'} into the inventory as plain text, kept in the repository's history. Encrypt ${one ? 'it' : 'them'} instead if ${one ? 'it is a real secret' : 'they are real secrets'}.`;
 }
 
 export function loadSet(project: string, inventory: string): ChangeSet {

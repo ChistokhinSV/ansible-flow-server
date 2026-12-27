@@ -2497,6 +2497,7 @@ export const ANSWERS = {
     {},
     'Where the values of a commit come from',
   ),
+  vaulted: obj({ text: str }, {}, 'The vaulted text: `$ANSIBLE_VAULT;…` and its lines'),
   filesSaved: obj(
     SAVED_FILES.always,
     {

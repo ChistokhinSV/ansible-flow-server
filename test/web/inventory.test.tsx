@@ -383,8 +383,105 @@ describe('the inventory change set (AFS-302)', () => {
     ).toBeTruthy();
     // AFS-364: Save writes them in plain text: the bar says so before, and how not to.
     expect(document.querySelector('[data-inv-plain-secret]')?.textContent).toBe(
-      "ansible_password, api_token, creds look like secrets: Save writes their values into the inventory as plain text, kept in the repository's history. Vault them first if they are real secrets.",
+      "ansible_password, api_token, creds look like secrets: Save writes their values into the inventory as plain text, kept in the repository's history. Encrypt them instead if they are real secrets.",
     );
+  });
+
+  it('encrypts a value with a vault password, so no plain one joins the change set (AFS-520)', async () => {
+    const VAULTED = '$ANSIBLE_VAULT;1.1;AES256\n6162';
+    routes['GET /workspaces/net/credentials'] = () => ({
+      body: [
+        { id: 'c1', name: 'Switches', kind: 'login' },
+        { id: 'c2', name: 'Network vault', kind: 'vault' },
+      ],
+    });
+    let down = true;
+    routes['POST /credentials/c2/encrypt'] = () =>
+      down
+        ? { status: 502, body: { error: 'secret_unread', message: 'Cannot read the credential' } }
+        : { body: { text: VAULTED } };
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    const replace = screen.getByRole('form', { name: 'Replace ansible_password' });
+    // Offered encrypted at once; only vault passwords are choices.
+    const choice = (await within(replace).findByLabelText('Encrypt with')) as HTMLSelectElement;
+    await waitFor(() => expect(choice.value).toBe('c2'));
+    expect(choice.options).toHaveLength(2);
+    for (const input of within(replace).getAllByLabelText(/value of|again/i))
+      fireEvent.change(input, { target: { value: 'Fictional-Secret-7' } });
+    fireEvent.click(within(replace).getByRole('button', { name: 'Replace' }));
+    // Not encrypted: said, and nothing is set in plain text instead.
+    expect((await within(replace).findByRole('alert')).textContent).toMatch(/Cannot read/);
+    expect(sent('POST /projects/p1/inventory/changes')).toEqual([]);
+    down = false;
+    fireEvent.click(within(replace).getByRole('button', { name: 'Replace' }));
+    expect(await screen.findByText('1 change')).toBeTruthy();
+
+    // A plain name is not encrypted unless asked; a secret-looking one is, typed twice.
+    fireEvent.click(screen.getByRole('button', { name: 'Add variable' }));
+    const add = screen.getByRole('form', { name: 'Add variable' });
+    const field = (label: string) => within(add).getByLabelText(label) as HTMLInputElement;
+    fireEvent.change(field('Name'), { target: { value: 'ntp_server' } });
+    expect(field('Encrypt with').value).toBe('');
+    fireEvent.change(field('Name'), { target: { value: 'api_token' } });
+    expect(field('Encrypt with').value).toBe('c2');
+    expect(field('Value').type).toBe('password');
+    fireEvent.change(field('Value'), { target: { value: 'fictional-token-1' } });
+    expect((within(add).getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.change(field('Again'), { target: { value: 'fictional-token-1' } });
+    fireEvent.click(within(add).getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText('2 changes')).toBeTruthy();
+    const last = sent('POST /projects/p1/inventory/changes').at(-1) as { ops: unknown[] };
+    expect(last.ops).toEqual([
+      { op: 'set_var', host: 'sw-edge-01', key: 'ansible_password', value: VAULTED },
+      { op: 'set_var', host: 'sw-edge-01', key: 'api_token', value: VAULTED },
+    ]);
+    expect(stored()).not.toContain('ictional-');
+    expect(document.querySelector('[data-inv-plain-secret]')).toBeNull();
+
+    // Cancelled while the server encrypts: nothing joins the change set after.
+    fireEvent.click(screen.getByRole('button', { name: 'Add variable' }));
+    const third = screen.getByRole('form', { name: 'Add variable' });
+    fireEvent.change(within(third).getByLabelText('Name'), { target: { value: 'vpn_psk' } });
+    for (const label of ['Value', 'Again'])
+      fireEvent.change(within(third).getByLabelText(label), { target: { value: 'fictional-3' } });
+    fireEvent.click(within(third).getByRole('button', { name: 'Add' }));
+    fireEvent.click(within(third).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(sent('POST /credentials/c2/encrypt')).toHaveLength(4));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText('2 changes')).toBeTruthy();
+  });
+
+  it('takes the plain value off an INI line when the encrypted one goes to a file (AFS-520)', async () => {
+    const VAULTED = '$ANSIBLE_VAULT;1.1;AES256\n6162';
+    const get = routes['GET /projects/p1/inventory'] as () => { body: Record<string, unknown> };
+    routes['GET /projects/p1/inventory'] = () => ({
+      body: { ...get().body, inventory: 'inventories/lab.ini' },
+    });
+    routes['GET /workspaces/net/credentials'] = () => ({
+      body: [{ id: 'c2', name: 'Network vault', kind: 'vault' }],
+    });
+    routes['POST /credentials/c2/encrypt'] = () => ({ body: { text: VAULTED } });
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    const form = screen.getByRole('form', { name: 'Replace ansible_password' });
+    await within(form).findByLabelText('Encrypt with');
+    for (const input of within(form).getAllByLabelText(/value of|again/i))
+      fireEvent.change(input, { target: { value: 'Fictional-Secret-7' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Replace' }));
+    await waitFor(() => expect(sent('POST /projects/p1/inventory/changes')).toHaveLength(1));
+    expect((sent('POST /projects/p1/inventory/changes')[0] as { ops: unknown[] }).ops).toEqual([
+      { op: 'remove_var', host: 'sw-edge-01', key: 'ansible_password' },
+      {
+        op: 'set_var',
+        host: 'sw-edge-01',
+        key: 'ansible_password',
+        value: VAULTED,
+        where: 'file',
+      },
+    ]);
   });
 
   it('a text stays a text when it is typed over (AFD-507)', async () => {
