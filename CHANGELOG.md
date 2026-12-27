@@ -201,6 +201,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- While editing a flow whose last wire was deleted, pasting several steps or adding a failure pattern that brings several wires works. It was refused with "overlapping edits".
 - A backup restored into a server that was still running had its waiting runs started at once, a second time. `restore` now refuses while a server runs on the data folder or uses the PostgreSQL database, and changes nothing.
 - While the database is away or the disk is full, pages and the API say so (`503`) instead of "The server could not do this". A page opened meanwhile comes back by itself.
 - The readiness check no longer leaves a file in the data folder when the disk is full.
