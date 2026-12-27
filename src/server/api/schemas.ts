@@ -116,7 +116,7 @@ const HOST_OUTCOME = obj(
   },
   {
     step: obj({ key: str, title: str }),
-    stoppedWhere: of('before', 'after', 'at'),
+    stoppedWhere: of('before', 'after', 'at', 'in'),
     // AFS-407: the end it reached (label: its result label, else its title), a rollback that
     // ran for it and what is known of the device afterwards.
     end: obj({ key: str, title: str, label: str, failed: bool }),

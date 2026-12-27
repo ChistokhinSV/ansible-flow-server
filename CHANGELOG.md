@@ -6,6 +6,11 @@ All notable changes to Ansible Flow Server.
 
 ### Added
 
+- Approval evidence says when a device has another address, or other variables, than in the check.
+- A run says who paused it. The list of a run's hosts can be asked for one result only (`?count=`).
+- The queue says when a run waits for the run its schedule started before.
+- **Give up on it** also works for a run whose container engine does not answer.
+- The server notices when two workers use one identity (a copied data folder): the worker reads "not ready", gets no job, and the audit log says so.
 - A worker whose container engine does not answer, or whose disk is full, is shown as not ready with the reason. It takes no run; runs wait or go to their next target.
 - The API is also served at `/api/v2`, with the same routes, rights and answers as `/api/v1`. `GET /api/meta` says which API versions the server speaks and what each offers. An unknown address under `/api` answers 404 in JSON, also under `/api/v2`. Addresses that moved in 1.4 now point to their `/api/v2` place.
 - An operation's check over the API says the plan a launch would run (the commit, the devices in order, the inventory version, the inputs, approvals) with a fingerprint. A launch that sends the fingerprint runs only that plan: when something changed since, it is refused with the plan as it is now and nothing runs. A real run started with a token at `/api/v2` must send it. **Run again** and a published operation's run have the same check and fingerprint; a published operation's runner sees the plan without its credentials. Each run keeps the plan it was launched with, scheduled runs included. The launch form runs what it showed: when something changed before the run started, nothing runs and the form says what changed. Over MCP, an agent's real run needs the fingerprint of the plan it showed.
@@ -99,6 +104,15 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- A schedule's runs never overlap, also when the project may run several at once.
+- A flow whose approvals cannot wait for a person is refused at the launch, with the reason.
+- A queued run does not start when a credential it uses was changed after its launch.
+- A locked SSH key needs its passphrase when it is saved, an operation takes one vault password, and environment variables that change how Ansible or the server runs (such as `PATH` or `ANSIBLE_CONFIG`) are refused. Credentials saved before stay.
+- A directory's person filter that does not read is refused. One that matches nobody disables nobody, and a sync never disables the only administrator left.
+- A token for one workspace lists that workspace's runs instead of an error.
+- A project cannot be changed to a branch that is not there.
+- Trusted summaries stay inside their own box on the page and no longer keep `class` attributes.
+- A worker's log says when the server's certificate did not match, and how many jobs it runs at once.
 - Results of scenarios count only for this version's way to check and the image the flow runs in now. Others read as not checked: run the scenarios again before a real run that needs them.
 - Hosts with credentials named in the inventory use only those. If such hosts need a become password, name it there too: the operation's is not used for them any more. Hosts that name only a become password connect as before.
 - Whoever made or changed a schedule, or changed the operation after a schedule or signed link was made, does not decide the approvals of its runs.
@@ -185,6 +199,29 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A password with `{{` in it was read as a template.
+- A broken line in an INI inventory could show a password.
+- The base64 form of a run's secrets is hidden in its output and on its page.
+- A run that ends while the database is away or its disk is full keeps its real result, and no run ends before it started when a worker's clock is behind.
+- A device that failed before contact was lost reads failed at its step, and lost runs count it.
+- A schedule goes on at the right time after the server's clock was ahead.
+- A webhook or mail server that hangs no longer holds up everyone's notifications.
+- Git sources: the reason is shown instead of git's advice, and `git@host:/path` keeps its path from the root.
+- An empty environment variable no longer hides a saved setting, and settings that need each other apply at one start.
+- Health checks and pages answer signed-in browsers while the database is away.
+- A backup can be restored into a server that has only started once, and a full disk gives a clear message.
+- Files a killed server had unpacked to read a commit are removed at the next start.
+- Runs with more than 500 devices: the Failed filter and the result groups show their devices.
+- The debugger named the person who launched a run as the one who paused it, and sometimes a login instead of a name.
+- The launch page no longer says "Reading the inventory" forever to people who may not read it, or when the read fails.
+- Runs, Audit log and History in the menu show the whole list again after a filter.
+- The keyboard focus stays near the button you pressed after saving start values, opening the publish form or reading older entries.
+- Long paths in a failure's reason no longer widen the page on a phone, and the browser tab names the run in the Report view.
+- Live output no longer breaks non-English letters and colours. Green output is easier to read in the light theme, and the chosen tab can be told with Windows contrast themes.
+- Running an operation again asks whether it is a check or a real run.
+- After a reload with full browser storage, the Files page says that unsaved changes are an older copy.
+- A page left open while the server was updated asks to be reloaded.
+- Looking at a variable without choosing a host says to name one.
 - Before a check run, the server also looks at the action plugins and collections in your repository. What sits behind a link out of the repository is reported as not known.
 - An inventory value that is text, such as 0600, stays text when you type another value over it.
 - **Effect verified** needs a check that looked at the device itself, after any change of its own. A look at the controller, a ping or a plain wait no longer counts, and a change made through the device's address or its second name does. A report written on the controller, or a copy to a backup server, leaves the device verified. After a step ran over its timeout the effect stays **unknown**. After a rollback, a ping is still enough for **recovery verified**.
