@@ -32,6 +32,9 @@
 //
 // Where a host went wrong is its earliest failing node: inside a subflow the inner step (a pause
 // point works there), except in a rolling subflow, which is one play: the subflow itself.
+import type { FlowDocument, Ulid } from '@ansible-flow/core/flow/types';
+import type { RunSummary } from '@ansible-flow/core/run/events';
+import { readWork } from '@ansible-flow/core/run/work';
 import type { StepRequest } from '../launch/prepare';
 
 /** The part of a flow's nodes this reads: titles, ends, subflows and their rolling setting. */
@@ -71,6 +74,8 @@ export interface ViewOfHosts {
     timings?: Record<string, { start: number; end: number }>;
     problems?: Record<string, Record<string, Problem>>;
     exits?: Record<string, Record<string, string[]>>;
+    /** What each step did on each host, as the designer reads it. */
+    work?: RunSummary['work'];
   };
   step?: {
     /**
@@ -103,6 +108,8 @@ export interface HostAt {
   after?: true;
   /** AFS-256: a stopped host that waited at `node`, an approval, when the run was stopped. */
   waiting?: true;
+  /** AFD-494: a stopped host that had started `node` and not finished it. */
+  inside?: true;
   /** AFS-256: a failed host that `node`, an approval, did not let on (rejected or timed out). */
   notApproved?: 'rejected' | 'timed out';
 }
@@ -325,6 +332,13 @@ export function hostSets(
     else wrong(host, p, { host, msg: why });
   }
 
+  // AFD-494: whether the host had started the step, by the designer's own rule, so that the
+  // header and the host's line say the same. Older runs do not tell.
+  const work = s.work?.told
+    ? readWork({ nodes, edges } as unknown as FlowDocument, s as RunSummary)
+    : undefined;
+  const started = (node: string, host: string) => !!work?.of(node as Ulid, host)?.cut;
+
   // AFS-247: once the outcome play ran, a host it did not fail went well: only a run that ended
   // before it (stopped, or stopped early) has hosts that stopped before the end.
   let stoppedHosts: string[] = [];
@@ -389,6 +403,7 @@ export function hostSets(
         ...at(host, node),
         ...(after ? { after: true as const } : {}),
         ...(waiting ? { waiting: true as const } : {}),
+        ...(!after && !waiting && node && started(node, host) ? { inside: true as const } : {}),
       };
     }),
     handled: hosts
@@ -540,9 +555,11 @@ export function hostsOfReasons(reasons: readonly HostReason[], codes: readonly s
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** Where a stopped host stopped, as a word before the step: after, at (an approval), before. */
-export function stoppedWord(h: Pick<HostAt, 'after' | 'waiting'>): string {
-  return h.after ? 'after' : h.waiting ? 'at' : 'before';
+/** Where a stopped host stopped, as a word before the step: after, at (an approval), in, before. */
+export function stoppedWord(
+  h: Pick<HostAt, 'after' | 'waiting' | 'inside'>,
+): 'after' | 'at' | 'in' | 'before' {
+  return h.after ? 'after' : h.waiting ? 'at' : h.inside ? 'in' : 'before';
 }
 
 /**

@@ -20,6 +20,7 @@ import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
+import { hostSets, outcomeLine } from '../../src/server/runs/hostSets';
 import {
   countEnded,
   failStranded,
@@ -1128,6 +1129,38 @@ describe('one line per host (AFS-213)', () => {
     const stopped = by.get('sw-edge-01');
     expect(stopped).toMatchObject({ outcome: 'stopped', stoppedWhere: 'after' });
     expect(outcomeWords(stopped as never)).toBe('sw-edge-01: stopped after Check the host answers');
+  });
+
+  it('a host stopped inside a step reads so in its line and in the header alike (AFD-494)', async () => {
+    const view = {
+      ...VIEW,
+      state: 'error',
+      summary: {
+        hosts: ['sw-edge-01'],
+        nodes: {},
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        stoppedEarly: true,
+        work: {
+          told: true,
+          steps: { [PING]: [{ hosts: ['sw-edge-01'], first: 1, last: 2, cut: true }] },
+        },
+      },
+      stoppedAt: PING,
+    };
+    const run = await ended(view, 'cancelled');
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string }[];
+    };
+    expect(body.hosts[0]).toMatchObject({ stoppedWhere: 'in', step: { key: 'ping' } });
+    expect(outcomeWords(body.hosts[0] as never)).toBe(
+      'sw-edge-01: stopped in Check the host answers',
+    );
+    const flow = [{ id: PING, key: 'ping', title: 'Check the host answers', type: 'task' }];
+    expect(outcomeLine(hostSets(view as never, flow, true))).toBe(
+      'The host did not go well: 1 stopped before the end (in Check the host answers)',
+    );
   });
 
   it('is empty while the run goes, and 404 for no run', async () => {

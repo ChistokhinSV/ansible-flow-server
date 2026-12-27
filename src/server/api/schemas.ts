@@ -249,6 +249,7 @@ const HOST_AT = obj(
     msg: str,
     after: { const: true },
     waiting: { const: true },
+    inside: { const: true },
     notApproved: of('rejected', 'timed out'),
   },
 );

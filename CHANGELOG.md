@@ -200,6 +200,12 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A device stopped while a step ran on it reads "stopped in" that step, not "stopped before" it, on its line and in the run's header.
+- A device or the controller reached by a second name, or moved with `add_host`, no longer reads **effect verified** after a later change to it. A device whose name cannot be looked up reads unknown when another device is changed after its check; giving it an address avoids that.
+- A rollback that went well no longer reads "recovery failed" when its devices leave the subflow as failed.
+- A flow with a module step that can never run, such as `include_role`, is refused with the reason. A mistyped built-in module and a step tagged `never` are named.
+- An imported task file whose include is tagged `never` no longer runs.
+- Run output and the debugger also hide SNMP communities and passwords inside URLs.
 - A password written in a repository's inventory with the `!unsafe` tag no longer appears in the server's own log.
 - A password with `{{` in it was read as a template.
 - A broken line in an INI inventory could show a password.
