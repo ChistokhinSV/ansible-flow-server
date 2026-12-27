@@ -286,6 +286,34 @@ describe('host sets', () => {
     );
   });
 
+  it('AFD-494: a host stopped inside a step it had started is in it, not before it', () => {
+    const summary = {
+      hosts: ['sw-1', 'sw-2'],
+      nodes: { [APPLY]: { ok_hosts: ['sw-1', 'sw-2'] } },
+      outcome: {},
+      failures: [],
+      unreachable: [],
+      stoppedEarly: true,
+      work: {
+        told: true as const,
+        steps: { [VERIFY]: [{ hosts: ['sw-1'], first: 3, last: 4, cut: true as const }] },
+      },
+    };
+    const sets = hostSets({ summary }, NODES, true, EDGES);
+    expect(sets.stopped).toEqual([
+      { host: 'sw-1', node: VERIFY, title: 'Verify', inside: true },
+      { host: 'sw-2', node: VERIFY, title: 'Verify' },
+    ]);
+    expect(outcomeLine(sets)).toBe(
+      'Neither host went well: 2 stopped before the end (1 in Verify, 1 before Verify)',
+    );
+    // A run kept from before does not tell, so it says no more than it did.
+    const { work: _, ...older } = summary;
+    expect(outcomeLine(hostSets({ summary: older }, NODES, true, EDGES))).toBe(
+      'Neither host went well: 2 stopped before the end (before Verify)',
+    );
+  });
+
   it('AFD-375: the engine says a failure pause stop: failed hosts failed, others after', () => {
     const view = {
       summary: {

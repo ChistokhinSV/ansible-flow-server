@@ -1043,9 +1043,9 @@ export function failureWords(msg: string): string {
   return said;
 }
 
-/** AFS-256: where a stopped host stopped, as a word before the step: after, at (an approval), before. */
-const stoppedWord = (h: Pick<HostAt, 'after' | 'waiting'>) =>
-  h.after ? 'after' : h.waiting ? 'at' : 'before';
+/** AFS-256: where a stopped host stopped, as a word before the step: after, at (an approval), in, before. */
+const stoppedWord = (h: Pick<HostAt, 'after' | 'waiting' | 'inside'>) =>
+  h.after ? 'after' : h.waiting ? 'at' : h.inside ? 'in' : 'before';
 
 interface HostLine {
   host: string;

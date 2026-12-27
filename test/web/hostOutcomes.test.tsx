@@ -230,7 +230,7 @@ describe('host outcome lines', () => {
       'no change reported',
     );
     // AFS-362: a stopped host in the run header's words, not "stopped at" a step it never ran.
-    const stopped = (stoppedWhere: 'before' | 'after' | 'at') =>
+    const stopped = (stoppedWhere: 'before' | 'after' | 'at' | 'in') =>
       outcomeText({
         name: 'sw-edge-01',
         outcome: 'stopped',
@@ -241,6 +241,7 @@ describe('host outcome lines', () => {
     expect(stopped('before')).toBe('stopped before Hold the host');
     expect(stopped('after')).toBe('stopped after Hold the host');
     expect(stopped('at')).toBe('stopped at Hold the host');
+    expect(stopped('in')).toBe('stopped in Hold the host');
     const output = [
       'TASK [apply] ***',
       'ok: [sw-edge-01]',

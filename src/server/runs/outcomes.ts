@@ -46,6 +46,7 @@ import {
   type FlowEdge,
   type FlowStep,
   hostSets,
+  stoppedWord,
   type ViewOfHosts,
 } from './hostSets';
 import { changeUnsaid } from './playbookChanges';
@@ -65,9 +66,10 @@ export interface HostOutcomeLine {
   step?: { key: string; title: string };
   /**
    * AFS-362: a stopped host's place against `step`, as the run's header says it: before the step
-   * it had not finished, after the one a failure pause was stopped at, at an approval.
+   * it had not started, in the one it had started and not finished, after the one a failure pause
+   * was stopped at, at an approval.
    */
-  stoppedWhere?: 'before' | 'after' | 'at';
+  stoppedWhere?: 'before' | 'after' | 'at' | 'in';
   /** AFS-407: the end of the flow it reached, and the word its count shows (`label`). */
   end?: { key: string; title: string; label: string; failed: boolean };
   /** AFS-407: a rollback step ran for it. */
@@ -520,7 +522,7 @@ function stoppedWhere(
     const key = id ? keyOf(id, doc.nodes as unknown as FlowStep[]) : undefined;
     // AFS-362: in the header's words: at an approval it waited at, after a step a failure pause
     // was stopped at, else before the step it was on its way to.
-    const place = at?.waiting ? 'at' : at?.after ? 'after' : 'before';
+    const place = at ? stoppedWord(at) : 'before';
     return id && key && at?.title
       ? { ...line, step: { id, key, title: at.title }, stoppedWhere: place }
       : line;

@@ -24,7 +24,7 @@ export interface HostOutcomeLine {
   ok: boolean;
   step?: { key: string; title: string };
   /** AFS-362: a stopped host's place against `step` (the header's words). */
-  stoppedWhere?: 'before' | 'after' | 'at';
+  stoppedWhere?: 'before' | 'after' | 'at' | 'in';
   /** AFS-407: the end of the flow it reached; `label` is the word its count shows. */
   end?: { key: string; title: string; label: string; failed: boolean };
   /** AFS-407: a rollback step ran for it. */
