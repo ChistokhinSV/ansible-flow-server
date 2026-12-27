@@ -22,10 +22,11 @@ import { createInterface } from 'node:readline';
 import { type Kysely, sql, type Transaction } from 'kysely';
 import * as tar from 'tar';
 import type { Config } from '../config';
-import { type Database, openDatabase } from '../db/database';
+import { type Database, openDatabase, SERVER_NAME } from '../db/database';
 import { appliedMigrations, migrate, migrateTo, migrationNames } from '../db/migrations';
 import { getSetting, INSTANCE, setSetting } from '../db/settings';
 import { serverMeta } from '../meta';
+import { FolderHold } from '../runs/folderHold';
 import { KEY_FILE, keyId, loadMasterKey, MasterKeyError, parseKey } from '../secrets/masterKey';
 import { markRestored, restoring } from './restored';
 
@@ -223,6 +224,8 @@ export interface RestoreResult {
   /** Changes the database got after the rows were in (a backup of an older server). */
   migrated: string[];
   keyFile?: string;
+  /** Why it could not be told whether a server runs on the data folder. */
+  unheld?: string;
 }
 
 /** What git keeps beside the repositories (projects/git.ts), made at every start. */
@@ -305,6 +308,18 @@ async function keyFor(
   return { file: place, text };
 }
 
+/** AFS-521: a server with another data folder may use the same PostgreSQL database. */
+async function noServerOn(database: Database): Promise<void> {
+  const { rows } = await sql<{ at: string | null }>`
+    select host(client_addr) as at from pg_stat_activity
+    where datname = current_database() and application_name = ${SERVER_NAME}`.execute(database.db);
+  if (!rows.length) return;
+  const at = [...new Set(rows.map((r) => r.at).filter(Boolean))].join(' and ');
+  throw new BackupError(
+    `A server uses this database now${at ? ` (from ${at})` : ''}: stop it, then restore again. Nothing was changed.`,
+  );
+}
+
 /**
  * Restores a backup into this server's data folder and database. The server must be stopped.
  * The database must have no data, or `force` drops its tables first; the data folder's
@@ -324,12 +339,22 @@ export async function restore(
       `The backup was made by a newer server (${manifest.server}): its database has ${unknown[0]}, which this server does not know. Restore it with that version or later.`,
     );
 
+  // AFS-521: a server that runs would take the backup's queued runs at once: what holds them back
+  // acts at a server's start only. Held until the end, so that none starts meanwhile.
+  await mkdir(config.dataDir, { recursive: true });
+  const hold = new FolderHold(config.dataDir);
+  const held = await hold.take();
+  if (held.state === 'taken')
+    throw new BackupError(
+      `A server runs on the data folder ${config.dataDir}: stop it, then restore again. Nothing was changed.`,
+    );
+
   const staging = join(config.dataDir, META);
   const database = openDatabase(config.database);
   try {
+    if (database.kind === 'postgres') await noServerOn(database);
     // AFS-476: all that can refuse the backup comes before anything of this server is dropped.
     await rm(staging, { recursive: true, force: true });
-    await mkdir(config.dataDir, { recursive: true });
     const key = await keyFor(config, file, manifest);
     const db = database.db as unknown as AnyDb;
     const existing = (await db.introspection.getTables()).map((t) => t.name);
@@ -411,9 +436,16 @@ export async function restore(
     });
     const migrated = await migrate(db as never);
     await finished();
-    return { manifest, rows, migrated, ...(key.file ? { keyFile: key.file } : {}) };
+    return {
+      manifest,
+      rows,
+      migrated,
+      ...(key.file ? { keyFile: key.file } : {}),
+      ...(held.state === 'unknown' ? { unheld: held.why } : {}),
+    };
   } finally {
     await rm(staging, { recursive: true, force: true }).catch(() => undefined);
     await database.close().catch(() => undefined);
+    await hold.release();
   }
 }

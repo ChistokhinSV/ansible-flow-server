@@ -310,6 +310,30 @@ describe('before anyone is signed in', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/does not answer/);
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
+
+  it('AFS-523: comes back by itself once the server answers again', async () => {
+    vi.useFakeTimers();
+    try {
+      let away = true;
+      vi.stubGlobal('fetch', async (url: string) => {
+        if (away) throw new TypeError('Failed to fetch');
+        const setup = String(url).includes('/setup');
+        return new Response(JSON.stringify(setup ? { needed: false } : { error: 'unauthorized' }), {
+          status: setup ? 200 : 401,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+      render(<App />);
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+      away = false;
+      await act(() => vi.advanceTimersByTimeAsync(10_100));
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      expect(screen.getByRole('button', { name: /sign in/i })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('signed in', () => {

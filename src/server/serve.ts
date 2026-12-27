@@ -18,7 +18,7 @@ import { setupAddress, setupCode } from './auth/setup';
 import { sweepTokens } from './auth/tokens';
 import { prunePreviews } from './awx/imports';
 import { type Config, publicHost, withoutPassword } from './config';
-import { openDatabase } from './db/database';
+import { openDatabase, SERVER_NAME } from './db/database';
 import { migrate } from './db/migrations';
 import { instanceId } from './db/settings';
 import { Environments } from './environments/environments';
@@ -40,6 +40,7 @@ import { Git } from './projects/git';
 import { ProjectSync } from './projects/sync';
 import { lostReportOf } from './runs/contactRoutes';
 import { Executor, outputFileOf } from './runs/executor';
+import { FolderHold } from './runs/folderHold';
 import { RunHub } from './runs/hub';
 import { countEnded, recountLost } from './runs/outcomes';
 import { RunQueue } from './runs/queue';
@@ -198,6 +199,26 @@ export async function startServer(
   log: Logger,
   options: StartOptions = {},
 ): Promise<RunningServer> {
+  // AFS-521: from before the database is opened until it is closed, with or without a container
+  // engine: `restore` asks for it. Taken by another server: this one starts and takes no runs.
+  mkdirSync(given.dataDir, { recursive: true });
+  const hold = new FolderHold(given.dataDir);
+  await hold.take();
+  try {
+    const running = await startHeld(given, log, options, hold);
+    return { ...running, stop: (why) => running.stop(why).finally(() => hold.release()) };
+  } catch (e) {
+    await hold.release();
+    throw e;
+  }
+}
+
+async function startHeld(
+  given: Config,
+  log: Logger,
+  options: StartOptions,
+  hold: FolderHold,
+): Promise<RunningServer> {
   const meta = serverMeta();
   log.info({ version: meta.version, designer: meta.designer.version }, `${meta.name} starts`);
 
@@ -209,7 +230,7 @@ export async function startServer(
 
   // AFS-200: the database before the rest, for the settings saved in the pages: they apply over
   // the environment's defaults (the environment wins), and those saved for a restart apply now.
-  const database = openDatabase(given.database);
+  const database = openDatabase(given.database, SERVER_NAME);
   let settings: ServerSettings;
   try {
     await database.ping();
@@ -838,6 +859,7 @@ export async function startServer(
       },
       {
         dataDir: config.dataDir,
+        hold,
         engine: config.containerEngine,
         get image() {
           return config.eeImage;
