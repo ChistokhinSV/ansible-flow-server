@@ -73,6 +73,8 @@ export type DraftNotice =
   /** AFS-186: whether the draft changes anything (Save is off while it does not). */
   | { type: 'afs-draft-changed'; changed: boolean }
   | { type: 'afs-draft-undone' }
+  /** AFS-525: a paste is in the draft; what did not come over one to one (none: all did). */
+  | { type: 'afs-draft-pasted'; notes: string[] }
   /** `away`: saved or discarded while this tab was not told (AFS-483). */
   | {
       type: 'afs-draft-gone';
@@ -629,7 +631,13 @@ export function editDraft(options: {
             sending.add(going);
             void going.finally(() => sending.delete(going)).catch(() => undefined);
             void going.then(
-              (r) =>
+              (r) => {
+                if (r.ok && message.command.kind === 'pasteNodes') {
+                  const notes = (r.data?.notes as string[] | undefined) ?? [];
+                  // On the page around: a message on the canvas goes in 4 s, too soon to read these.
+                  tellPage({ type: 'afs-draft-pasted', notes });
+                  if (notes.length && window.parent === window) notify(notes.join(' '), 'info');
+                }
                 send({
                   type: 'ack',
                   reqId,
@@ -640,7 +648,8 @@ export function editDraft(options: {
                         ...(r.data?.pasted ? { pasted: r.data.pasted as string[] } : {}),
                       }
                     : { error: String(r.data?.message ?? answerWords(r.status)) }),
-                } as HostMessage),
+                } as HostMessage);
+              },
               () => send({ type: 'ack', reqId, ok: false, error: 'The server does not answer' }),
             );
             return;

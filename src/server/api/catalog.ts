@@ -652,7 +652,10 @@ export const ROUTES: Record<string, RouteDoc> = {
     'Editing',
     'signed in',
     D,
-  )("One of the designer's commands, on the draft as it is now", json(ANSWERS.draftEdited)),
+  )(
+    "One of the designer's commands, on the draft as it is now; `pasteNodes` also takes Ansible tasks, a block or a play as its `text`, and `notes` says what to look at",
+    json(ANSWERS.draftEdited),
+  ),
   'POST /api/v1/drafts/:id/undo': S(
     'Editing',
     'signed in',

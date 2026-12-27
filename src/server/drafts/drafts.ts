@@ -18,6 +18,7 @@ import { isFailPort } from '@ansible-flow/core/flow/ports';
 import { planSave } from '@ansible-flow/core/flow/save';
 import { diffFlows } from '@ansible-flow/core/flow/semanticDiff';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
+import { type PasteOptions, pasteSource } from '@ansible-flow/core/import/pasteTasks';
 import { applyEdits } from '@ansible-flow/core/yaml/edits';
 import { layoutLevel, shownLayout, shownPositions } from '@ansible-flow/node/autoLayout';
 import { mergeFlowTexts } from '@ansible-flow/node/flowMerge';
@@ -41,7 +42,7 @@ import {
   roleName,
   roleWrites,
 } from './roleDraft';
-import { type DraftFile, hasNoSteps, startedFrom } from './startFrom';
+import { type DraftFile, hasNoSteps, refuseDamaged, repositoryIO, startedFrom } from './startFrom';
 
 /** AFS-403: how long a draft's commit is kept for its check run. */
 const DRAFT_CHECK_HOURS = 24;
@@ -714,15 +715,23 @@ export class Drafts {
     id: string,
     by: Editor,
     command: FlowCommand,
-  ): Promise<{ revision: number; created?: string; pasted?: string[] }> {
+    /** AFS-525: full module names, as the flow's image has them, for pasted Ansible tasks. */
+    resolveModule?: PasteOptions['resolveModule'],
+  ): Promise<{ revision: number; created?: string; pasted?: string[]; notes?: string[] }> {
     return this.one(id, async () => {
       const current = await this.text(id);
       if (!current) throw new DraftError('not_found', 'No such draft');
-      // A decision records who made it: the person, as the server knows them.
-      const cmd =
-        command.kind === 'setDecision' && !command.by ? { ...command, by: by.login } : command;
+      let notes: string[] = [];
       let planned: ReturnType<typeof planCommand>;
       try {
+        // A decision records who made it: the person, as the server knows them.
+        let cmd =
+          command.kind === 'setDecision' && !command.by ? { ...command, by: by.login } : command;
+        if (cmd.kind === 'pasteNodes') {
+          const source = await this.pasted(id, current.text, cmd.text, resolveModule);
+          notes = source.notes;
+          cmd = { ...cmd, text: source.text };
+        }
         planned = planCommand(current.text, cmd, { newId: this.newId });
       } catch (e) {
         if (e instanceof CommandError || e instanceof Error)
@@ -730,13 +739,41 @@ export class Drafts {
         throw e;
       }
       const extra = {
+        ...(notes.length ? { notes: notes.slice(0, 40) } : {}),
         ...(planned.created ? { created: planned.created } : {}),
         ...(planned.pasted ? { pasted: planned.pasted } : {}),
       };
       if (planned.text === current.text) return { revision: current.revision, ...extra };
-      const kind = cmd.kind === 'tidyUp' ? 'layout' : 'command';
+      const kind = command.kind === 'tidyUp' ? 'layout' : 'command';
       return { revision: await this.write(id, by, kind, current, planned.text), ...extra };
     });
+  }
+
+  /**
+   * AFS-525: what a paste holds, as flow nodes: those of a flow as they are, Ansible tasks as the
+   * designer imports them, with the roles of the repository at the draft's commit.
+   */
+  private async pasted(
+    id: string,
+    flow: string,
+    text: string,
+    resolveModule: PasteOptions['resolveModule'],
+  ): Promise<{ text: string; notes: string[] }> {
+    const draft = await this.get(id);
+    const project = draft && (await this.projectOf(id));
+    if (!project) throw new DraftError('not_found', 'No such draft');
+    const io = repositoryIO(this.deps.git, project.id, draft.baseCommit);
+    const doc = parseFlow(flow).doc as FlowDocument | undefined;
+    const source = await pasteSource(text, {
+      newId: this.newId,
+      flowInputs: doc?.flow?.inputs ?? {},
+      io,
+      ...(resolveModule ? { resolveModule } : {}),
+      layout: (level) => layoutLevel(level),
+    });
+    if (source.error !== undefined) throw new DraftError('refused', source.error);
+    refuseDamaged(source.text, io);
+    return source;
   }
 
   /**
