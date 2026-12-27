@@ -40,7 +40,8 @@ export function looksLikeInventory(path: string, text: string): boolean {
   }
   let doc: unknown;
   try {
-    doc = parse(text, { uniqueKeys: false, maxAliasCount: 50 });
+    // A warning quotes its line, a password of an `!unsafe` value too, into the server's log.
+    doc = parse(text, { uniqueKeys: false, maxAliasCount: 50, logLevel: 'error' });
   } catch {
     return false;
   }

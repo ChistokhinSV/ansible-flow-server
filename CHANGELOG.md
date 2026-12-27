@@ -199,6 +199,7 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A password written in a repository's inventory with the `!unsafe` tag no longer appears in the server's own log.
 - A password with `{{` in it was read as a template.
 - A broken line in an INI inventory could show a password.
 - The base64 form of a run's secrets is hidden in its output and on its page.

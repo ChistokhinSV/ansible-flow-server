@@ -47,7 +47,8 @@ function options(raw: unknown): Record<string, CatalogOption> {
 export function entryPoints(text: string): RoleInfo['entry_points'] {
   let doc: unknown;
   try {
-    doc = parse(text);
+    // A warning would quote the file into the server's log.
+    doc = parse(text, { logLevel: 'error' });
   } catch {
     return {};
   }
@@ -106,7 +107,9 @@ async function collectionVersion(
       if (v) return String(v);
     }
     if (small(`${dir}galaxy.yml`)) {
-      const doc: unknown = parse((await read(`${dir}galaxy.yml`)) ?? '');
+      const doc: unknown = parse((await read(`${dir}galaxy.yml`)) ?? '', {
+        logLevel: 'error',
+      });
       if (isMap(doc) && doc.version != null) return String(doc.version);
     }
   } catch {

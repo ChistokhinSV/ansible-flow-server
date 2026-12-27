@@ -133,7 +133,7 @@ describe('credentials on inventory groups and hosts', () => {
     const file = join(dir, 'inventory.yml');
     // Windows keeps no Unix modes.
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
-    const run = parse(readFileSync(file, 'utf8'));
+    const run = parse(readFileSync(file, 'utf8'), { logLevel: 'error' });
     expect(run.all.vars).toEqual({ ansible_user: 'ops', ansible_password: 'op3rator-pw' });
     const branch = run.all.children.branch;
     expect(branch.vars).toEqual({
@@ -168,7 +168,7 @@ describe('credentials on inventory groups and hosts', () => {
     const bound = await boundCredentials(db(), key, workspace, text);
     const creds = await credentialsFor(operation, dir, undefined, [], { text, bound });
     const written = readFileSync(join(dir, 'inventory.yml'), 'utf8');
-    return { notes: creds.notes, written, all: parse(written).all };
+    return { notes: creds.notes, written, all: parse(written, { logLevel: 'error' }).all };
   };
   const OPERATION: Revealed[] = [
     { kind: 'ssh_key', name: 'ops-key', fields: { username: 'ops' }, secret: { privateKey: SSH } },
