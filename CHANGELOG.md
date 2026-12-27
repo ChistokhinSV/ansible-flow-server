@@ -203,6 +203,9 @@ Carries Ansible Flow Designer 2.0.0-rc.9.
 
 ### Fixed
 
+- **No log** and **Ignore errors** on a step that includes a task file reach the tasks of the file. The output of those tasks was printed in the run. Generate such flows again.
+- An included task file runs with the `become` of its play or block when an import or a paste keeps it as one step. It ran without it, and nothing said so. Import or paste such tasks again.
+- Pasting Ansible tasks names passwords copied as plain text, refuses text that starts inside a task, and no longer asks to look at paths already written from the repository root.
 - While editing a flow whose last wire was deleted, pasting several steps or adding a failure pattern that brings several wires works. It was refused with "overlapping edits".
 - A backup restored into a server that was still running had its waiting runs started at once, a second time. `restore` now refuses while a server runs on the data folder or uses the PostgreSQL database, and changes nothing.
 - While the database is away or the disk is full, pages and the API say so (`503`) instead of "The server could not do this". A page opened meanwhile comes back by itself.
