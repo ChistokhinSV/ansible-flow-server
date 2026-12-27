@@ -24,10 +24,11 @@ import {
 import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
 import { rootInventories } from './found';
-import { type HiddenAt, hiddenByAnchor, maskText } from './mask';
+import { brokenLine, type HiddenAt, hasSecretWord, hiddenByAnchor, maskText } from './mask';
 import {
   NAME_MASK,
   namedSecret,
+  secretInLine,
   secretInText,
   secretLooking,
   VALUE_MASK,
@@ -236,6 +237,10 @@ export const firstChoice = (choices: InventoryChoice[]): string | undefined =>
 /** No value of a masked variable reaches a page, whatever the model put beside it. */
 function withoutMasked(model: InventoryModel, hiddenAt: HiddenAt): InventoryModel {
   const clean = (v: ModelVar): ModelVar => {
+    if (brokenLine(v.key, v.file)) {
+      const { value: _v, ...rest } = v;
+      return { ...rest, key: VALUE_MASK, text: VALUE_MASK, masked: VALUE_MASK };
+    }
     if (v.masked) {
       const { value: _v, ...rest } = v;
       return rest;
@@ -262,8 +267,31 @@ function withoutMasked(model: InventoryModel, hiddenAt: HiddenAt): InventoryMode
   };
 }
 
-/** AFS-488: Ansible's refusal of a host with a value names the value: not a secret one. */
-export function withoutSecret<T extends { message: string }>(problem: T): T {
+/**
+ * AFS-488: Ansible's refusal of a host with a value names the value: not a secret one. AFS-505: nor
+ * do the refusals of an INI line quote one that has a secret (`texts`: the files they are of).
+ */
+export function withoutSecret<T extends { message: string; file?: string; line?: number }>(
+  problem: T,
+  texts: readonly { path: string; text: string }[] = [],
+): T {
+  const ini = /: a variable is written name=value$/.test(problem.message)
+    ? 'A line without "=": a variable is written name=value'
+    : /^(\S+): ".*" is not name=value \(/s.exec(problem.message)?.[1];
+  if (ini) {
+    const line = texts.find((t) => t.path === problem.file)?.text.split(/\r?\n/)[
+      problem.line ?? -1
+    ];
+    // Not found: the message is all there is to tell by.
+    const seen = line ?? problem.message;
+    if (!secretInLine(seen) && !hasSecretWord(seen)) return problem;
+    return {
+      ...problem,
+      message: ini.startsWith('A line')
+        ? ini
+        : `${ini}: a word on its line is not name=value (a host's address is written ansible_host=192.0.2.10)`,
+    };
+  }
   const said = /^(.+?) has the value (.*?): a host's variables/s.exec(problem.message);
   if (!said || !(secretLooking(said[1] as string) || secretInText(said[2] as string)))
     return problem;
@@ -318,7 +346,7 @@ export async function modelOfFs(
   host?: string,
 ): Promise<{ data: InventoryData; model: InventoryModel; hostVarsLeftOut: boolean }> {
   const read = await readInventory(fs, inventory);
-  const data = { ...read, problems: read.problems.map(withoutSecret) };
+  const data = { ...read, problems: read.problems.map((p) => withoutSecret(p, read.texts)) };
   const overview = inventoryModel(data, { hostVars: false });
   const large = overview.hosts.length > INVENTORY_HOST_VARS_UP_TO;
   const model = large
