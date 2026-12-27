@@ -260,6 +260,8 @@ describe('backup and restore', () => {
         }),
         port: 0,
       };
+      // Its rows and its key are the backup's: the shared test database has other files' rows.
+      await restore(to, file, { force: true });
       const running = await startServer(to, log);
       try {
         for (const force of [false, true])
@@ -269,13 +271,14 @@ describe('backup and restore', () => {
         if (url)
           await expect(
             restore({ ...to, dataDir: join(root, 'live-other') }, file, { force: true }),
-          ).rejects.toThrow(/A server uses this database now.*Nothing was changed/);
+          ).rejects.toThrow(
+            /A server uses this database now \(from [\d.:a-f]+\): .*Nothing was changed/,
+          );
         expect((await fetch(`${running.url}/readyz`)).status).toBe(200);
       } finally {
         await running.stop('test');
       }
-      // Stopped, the same restore goes through (its own new key set aside).
-      rmSync(join(dir, 'master.key'), { force: true });
+      // Stopped, the same restore goes through.
       expect((await restore(to, file, { force: true })).rows).toBeGreaterThan(0);
     },
   );

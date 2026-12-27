@@ -311,7 +311,7 @@ async function keyFor(
 /** AFS-521: a server with another data folder may use the same PostgreSQL database. */
 async function noServerOn(database: Database): Promise<void> {
   const { rows } = await sql<{ at: string | null }>`
-    select client_addr::text as at from pg_stat_activity
+    select host(client_addr) as at from pg_stat_activity
     where datname = current_database() and application_name = ${SERVER_NAME}`.execute(database.db);
   if (!rows.length) return;
   const at = [...new Set(rows.map((r) => r.at).filter(Boolean))].join(' and ');
