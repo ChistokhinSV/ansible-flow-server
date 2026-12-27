@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { memoryFs } from '@ansible-flow/core/inventory/memoryFs';
 import type { InventoryModel } from '@ansible-flow/core/inventory/model';
 import { newInventoryText } from '@ansible-flow/core/inventory/origins';
-import { type InventoryChangeOp, planInventoryChanges } from '@ansible-flow/core/inventory/plan';
+import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
 import type { Kysely } from 'kysely';
 import { isAlias, parseDocument, visit } from 'yaml';
 import type { Schema, WorkspaceInventoryTable } from '../db/schema';
@@ -19,6 +19,7 @@ import {
   modelOfFs,
 } from '../inventory/inventory';
 import { NotRestored, restoreHidden, shownText } from '../inventory/mask';
+import { planWithVaulted } from '../inventory/vaulted';
 import { type Revealed, reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import type { SecretResolver } from '../secrets/providers/resolver';
@@ -568,7 +569,7 @@ export class WorkspaceInventories {
       );
       if (!ops.length) throw new InventoryError('invalid', 'There is nothing to save');
       const { data } = await modelOfText(row.text);
-      const plan = planInventoryChanges(data, ops);
+      const plan = planWithVaulted(data, ops);
       if ('error' in plan) throw new InventoryError('invalid', plan.error);
       if (plan.renames.length || plan.writes.some((w) => w.path !== INVENTORY_FILE))
         throw new InventoryError(

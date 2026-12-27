@@ -99,6 +99,8 @@ export const ACTIONS: Record<string, Action> = {
     parent: 'workspace',
   },
   'PATCH /api/v1/credentials/:id': { action: 'credential.change', id: at() },
+  // AFS-520: a value encrypted with a vault password: which credential, never the value.
+  'POST /api/v1/credentials/:id/encrypt': { action: 'credential.encrypt', id: at() },
   'DELETE /api/v1/credentials/:id': { action: 'credential.delete', id: at() },
   'POST /api/v1/projects/:id/operations': {
     action: 'operation.create',

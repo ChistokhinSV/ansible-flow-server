@@ -38,6 +38,10 @@ change a stored secret, send the whole secret again). Each secret field can be *
 - **Passwords are data.** A password or a user name with `{{` in it is given to Ansible as it is and is
   never read as a template.
 
+A `vault` credential also [encrypts a value](inventory.md#encrypting-a-value) on the inventory
+pages, for everyone with `rw` on the workspace; nothing on the pages decrypts one. Its vault id is
+the label written into what it encrypts. A run takes one vault password.
+
 ## SSH keys and host keys
 
 - **SSH keys with a passphrase**: during a run, passphrase-protected SSH keys are unlocked into an

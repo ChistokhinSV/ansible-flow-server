@@ -65,21 +65,39 @@ it (`creds:` with a `password:` inside) reads "(hidden: a value in it looks like
 the secrets in it hidden.
 
 Such a variable can be replaced (**Replace**: the new value typed twice, never shown) or removed,
-never read. The new value is written into the file as it is. Until **Save**, a change that holds a
-secret is not kept in this browser (it goes if the page is reloaded or closed); the change bar
-warns that **Save** writes it in plain text into the repository and its history, for example:
+never read. Until **Save**, a change that holds a secret in plain text is not kept in this browser
+(it goes if the page is reloaded or closed), and the change bar warns that **Save** writes it as it
+is into the repository and its history, for example:
 
 > api_token looks like a secret: Save writes its value into the inventory as plain text, kept in
-> the repository's history. Vault it first if it is a real secret.
+> the repository's history. Encrypt it instead if it is a real secret.
 
-To vault a value instead:
+### Encrypting a value
 
-1. On your computer, encrypt it with the vault password the runs use:
-   `ansible-vault encrypt_string --vault-id network@prompt --name api_token`.
-2. Put the result in a vaulted file of the group or host, such as `group_vars/edge/vault.yml`, with
-   **Files** (or a commit of your own). The Inventory tab lists its variables by name.
-3. Give the operation a `vault` [credential](credentials.md) with the same vault id and
-   password, so runs can decrypt it.
+With a `vault` [credential](credentials.md) in the workspace, **Add variable** and **Replace** have
+**Encrypt with**: pick the credential, type the value twice, and the server encrypts it with that
+password as Ansible Vault does. The file gets `api_token: !vault |` and the encrypted text. This
+works in a project's inventory and in a [workspace inventory](#workspace-inventories).
+
+- It is chosen for you when the name looks like a secret. Choose **nothing: plain text** to write
+  the value as it is.
+- To encrypt a variable that is there in plain text, use **Replace**, or **Add variable** with the
+  same name. The old value stays in the repository's history: change the secret itself too.
+- Nobody can read the value here afterwards, and it cannot be replaced here: remove the lines on
+  the **Files** tab (or the **YAML** tab of a workspace inventory) and add the variable again.
+- The value is a text, whatever you type: `120` is not a number and `[a, b]` is not a list.
+- An INI inventory line cannot hold an encrypted value, so it goes to `host_vars/` or
+  `group_vars/`, and the plain one is taken off the line.
+- Give the operation the same `vault` credential, so its runs can decrypt the value. A run takes
+  one vault password, so encrypt everything an operation reads with the same one.
+
+It needs `rw` on the workspace. The password never leaves the server, and the audit log says who
+encrypted a value with which credential, never the value.
+
+To do it on your computer instead, run
+`ansible-vault encrypt_string --vault-id network@prompt --name api_token` with the password the
+runs use, and put the result in the group's or host's variables file with **Files** (or a commit
+of your own).
 
 Masking goes by name, so a secret under another name (`note`) shows. Vault such values.
 

@@ -843,6 +843,15 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     K,
   )('Change a credential, or replace its secret', one('Credential')),
+  // AFS-520: a value for the inventory, vaulted with a password the caller never has.
+  'POST /api/v1/credentials/:id/encrypt': S(
+    'Credentials',
+    'signed in',
+    K,
+  )(
+    "Encrypt a value (`value`) with a `vault` credential's password, as `ansible-vault encrypt_string` does: `text` is the vaulted text, labelled with the credential's vault id. Send it as the `value` of a `set_var` inventory change and it is written as `!vault`. Nothing decrypts it but a run with that password",
+    json(ANSWERS.vaulted),
+  ),
   'DELETE /api/v1/credentials/:id': S(
     'Credentials',
     'administrators',
@@ -2318,6 +2327,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/workspaces/:id/credentials': 'ro on the workspace',
   'GET /api/v1/workspaces/:id/recipients': 'rw on the workspace',
   'GET /api/v1/credentials/:id': 'ro on the workspace',
+  'POST /api/v1/credentials/:id/encrypt': 'rw on the workspace',
   'GET /api/v1/projects/:id/operations': 'can see',
   // The flow is in the body: the handler asks for rw on it.
   'POST /api/v1/projects/:id/operations': 'can see',

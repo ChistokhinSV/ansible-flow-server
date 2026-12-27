@@ -60,6 +60,7 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'credential.change': 'changed a credential',
   'credential.create': 'added a credential',
   'credential.delete': 'deleted a credential',
+  'credential.encrypt': 'encrypted a value with a credential',
   'credential.test-read': 'tested a secret read',
   'dev-bundle.upload': 'uploaded from the designer',
   'draft.check': 'kept a draft for a check run',

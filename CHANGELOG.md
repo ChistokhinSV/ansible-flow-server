@@ -6,6 +6,7 @@ All notable changes to Ansible Flow Server.
 
 ### Added
 
+- An inventory variable can be encrypted on the pages: **Add variable** and **Replace** have **Encrypt with**, which takes a vault password of the workspace's credentials. The value is written as Ansible Vault text, in a project's inventory or a workspace's, and is never shown again. The API has it too: `POST /api/v2/credentials/{id}/encrypt`.
 - Approval evidence says when a device has another address, or other variables, than in the check.
 - A run says who paused it. The list of a run's hosts can be asked for one result only (`?count=`).
 - The queue says when a run waits for the run its schedule started before.
