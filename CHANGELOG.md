@@ -200,6 +200,9 @@ All notable changes to Ansible Flow Server.
 
 ### Fixed
 
+- A backup restored into a server that was still running had its waiting runs started at once, a second time. `restore` now refuses while a server runs on the data folder or uses the PostgreSQL database, and changes nothing.
+- While the database is away or the disk is full, pages and the API say so (`503`) instead of "The server could not do this". A page opened meanwhile comes back by itself.
+- The readiness check no longer leaves a file in the data folder when the disk is full.
 - A device stopped while a step ran on it reads "stopped in" that step, not "stopped before" it, on its line and in the run's header.
 - A device or the controller reached by a second name, or moved with `add_host`, no longer reads **effect verified** after a later change to it. A device whose name cannot be looked up reads unknown when another device is changed after its check; giving it an address avoids that.
 - A rollback that went well no longer reads "recovery failed" when its devices leave the subflow as failed.

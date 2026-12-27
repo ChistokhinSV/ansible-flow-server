@@ -6,12 +6,14 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { sql } from 'kysely';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/server/app';
 import { createUser } from '../../src/server/auth/users';
@@ -21,6 +23,7 @@ import { migrate } from '../../src/server/db/migrations';
 import { instanceId } from '../../src/server/db/settings';
 import { createLogger } from '../../src/server/log';
 import { backup, readManifest, restore } from '../../src/server/ops/backup';
+import { readiness } from '../../src/server/ops/health';
 import { Metrics } from '../../src/server/ops/metrics';
 import { createWorkspace } from '../../src/server/projects/store';
 import { createCredential, reveal } from '../../src/server/secrets/credentials';
@@ -37,6 +40,18 @@ vi.mock('tar', async (original) => {
     throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
   };
   return { ...tar, create };
+});
+
+/** AFS-524: the disk takes a file's name and not its text. */
+const noText = vi.hoisted(() => ({ on: false }));
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  const writeFile = async (...args: Parameters<typeof fs.writeFile>) => {
+    if (!noText.on) return fs.writeFile(...args);
+    await fs.writeFile(args[0], '');
+    throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+  };
+  return { ...fs, writeFile };
 });
 
 const root = mkdtempSync(join(tmpdir(), 'afs-ops-'));
@@ -223,6 +238,76 @@ describe('backup and restore', () => {
     const same = openDatabase(configOf(started).database);
     expect(await instanceId(same.db)).toBe(id);
     await same.close();
+  });
+
+  it.each([
+    ['SQLite', undefined],
+    ...(postgres ? [['PostgreSQL', postgres] as [string, string]] : []),
+  ])(
+    'AFS-521: a restore under a running server is refused, and changes nothing (%s)',
+    async (kind, url) => {
+      const { config } = await server(join(root, `live-from-${kind}`));
+      const file = join(root, `b-live-${kind}.tar.gz`);
+      await backup(config, file, { withKey: true });
+      // It runs no containers: it is a server all the same.
+      const env = { AFS_TLS: 'off', AFS_CONTAINER_ENGINE: 'off' };
+      const dir = join(root, `live-${kind}`);
+      const to: Config = {
+        ...loadConfig({
+          ...env,
+          AFS_DATA_DIR: dir,
+          ...(url ? { AFS_DATABASE_URL: url } : {}),
+        }),
+        port: 0,
+      };
+      const running = await startServer(to, log);
+      try {
+        for (const force of [false, true])
+          await expect(restore(to, file, { force })).rejects.toThrow(
+            /A server runs on the data folder .*stop it.*Nothing was changed/,
+          );
+        if (url)
+          await expect(
+            restore({ ...to, dataDir: join(root, 'live-other') }, file, { force: true }),
+          ).rejects.toThrow(/A server uses this database now.*Nothing was changed/);
+        expect((await fetch(`${running.url}/readyz`)).status).toBe(200);
+      } finally {
+        await running.stop('test');
+      }
+      // Stopped, the same restore goes through (its own new key set aside).
+      rmSync(join(dir, 'master.key'), { force: true });
+      expect((await restore(to, file, { force: true })).rows).toBeGreaterThan(0);
+    },
+  );
+
+  it('AFS-523: a full SQLite database says so, and not that there is nothing to roll back', async () => {
+    const database = openDatabase(configOf(join(root, 'small')).database);
+    await migrate(database.db as never);
+    await sql`pragma max_page_count = 1`.execute(database.db);
+    const write = database.db.transaction().execute((trx) =>
+      trx
+        .insertInto('setting')
+        .values({ name: 'big', value: 'x'.repeat(2_000_000), updated_at: '' })
+        .execute(),
+    );
+    await expect(write).rejects.toThrow(/database or disk is full/);
+    await database.close();
+  });
+
+  it('AFS-524: a full disk leaves no file of the readiness check behind', async () => {
+    const dir = join(root, 'probe');
+    mkdirSync(dir, { recursive: true });
+    noText.on = true;
+    try {
+      const r = await readiness({
+        database: { ping: async () => undefined } as never,
+        dataDir: dir,
+      });
+      expect(r.checks.data?.state).toBe('fail');
+    } finally {
+      noText.on = false;
+    }
+    expect(readdirSync(dir)).toEqual([]);
   });
 
   it('AFS-477: a restored server has an id of its own, and keeps it when it is restored again', async () => {

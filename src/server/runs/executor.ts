@@ -182,6 +182,8 @@ const COLLECTION_DEST =
 
 export interface ExecutorOptions {
   dataDir: string;
+  /** AFS-521: the hold on the data folder the server took as it started, and lets go itself. */
+  hold?: FolderHold;
   /** AFS-223: replaces the secret providers' HTTP call (tests: a provider answered by the test). */
   secretCaller?: Caller;
   /** The container engine; `auto` finds docker, else podman; `off` runs nothing. */
@@ -441,7 +443,7 @@ export class Executor implements Stepper {
         ? new Workdirs(join(options.dataDir, 'work'), deps.git, deps.sync)
         : undefined;
     this.serverImage = options.image;
-    this.hold = new FolderHold(options.dataDir);
+    this.hold = options.hold ?? new FolderHold(options.dataDir);
     // AFS-131: a stop asked on this server stops the run at once, not at the next heartbeat.
     // AFS-177: a paused step-by-step run is stopped where it waits (its stats written), not killed.
     if (deps.queue)
@@ -759,7 +761,7 @@ export class Executor implements Stepper {
         );
       }
       this.folderTaken = false;
-      if (this.stopping) return await this.hold.release();
+      if (this.stopping) return await this.letGo();
       const found = await hostPaths({
         dataDir: this.options.dataDir,
         ...(this.options.engineDataDir ? { engineDataDir: this.options.engineDataDir } : {}),
@@ -1089,7 +1091,12 @@ export class Executor implements Stepper {
     await Promise.allSettled([...this.active.values()].map((g) => g.done));
     clearTimeout(leave);
     await this.probes?.stop();
-    await this.hold.release();
+    await this.letGo();
+  }
+
+  /** Lets the data folder go, unless the server holds it: it stops after this. */
+  private async letGo(): Promise<void> {
+    if (!this.options.hold) await this.hold.release();
   }
 
   /**

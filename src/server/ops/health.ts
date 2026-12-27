@@ -72,6 +72,8 @@ export async function readiness(d: ReadinessDeps): Promise<Readiness> {
       if (low) d.log?.warn({ folder: d.dataDir, freeBytes }, 'Little disk space left for the data');
       checks.data = { state: low ? 'warn' : 'ok', freeBytes };
     } catch (e) {
+      // On a full disk the file is made, and only its text does not fit.
+      await rm(probe, { force: true }).catch(() => undefined);
       d.log?.error({ err: e, folder: d.dataDir }, 'The data folder cannot be written');
       checks.data = { state: 'fail' };
     }

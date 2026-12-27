@@ -4,6 +4,7 @@
 // folder tells: it answers as long as the process that made it lives, also from another container
 // on the same volume, and stops with it however it ends. A file with a time in it would read as
 // left while a busy server does not get to write it.
+// AFS-521: `restore` takes the hold too, so it never changes the data under a running server.
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';

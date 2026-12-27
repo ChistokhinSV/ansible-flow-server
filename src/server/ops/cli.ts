@@ -79,6 +79,10 @@ export async function opsCommand(
     );
     if (result.migrated.length)
       console.log(`  then brought up to this server: ${result.migrated.length} database changes`);
+    if (result.unheld)
+      console.log(
+        `  Whether a server runs on ${config.dataDir} could not be told here (${result.unheld}): if one does, stop it now`,
+      );
     if (result.keyFile) console.log(`  master key written to ${result.keyFile}`);
     console.log(
       '  At its first start the server runs nothing the backup had under way: runs that had not ended become lost, one-time schedules whose time has passed are turned off, and repeating schedules go on from their next time.',

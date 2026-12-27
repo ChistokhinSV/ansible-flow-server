@@ -33,6 +33,10 @@ for a restart under `restartNeeded`.
   slots (`afs_worker_slots`), HTTP latency and Node.js process stats. Metric labels never
   include user-typed flow or host names.
 
+**While the database is away or a disk is full**, pages and the API answer `503` and say which; a
+page opened meanwhile comes back by itself. A change that was being made may or may not have been
+done: look before you make it again.
+
 ## Backup and restore
 
 Create a consistent online backup while the server is running:
@@ -49,7 +53,8 @@ sudo -u afs /usr/local/bin/ansible-flow-server backup /var/lib/ansible-flow-serv
 - **Master key**: omitted by default so backups do not carry your encryption key — store
   `master.key` (or `AFS_MASTER_KEY`) separately, or pass `--with-key` and protect the archive like a
   secret.
-- **Restore**: stop the server and restore into an empty data directory and database (`--force`
+- **Restore**: stop the server (`restore` refuses while one runs on the data folder, or uses the
+  same PostgreSQL database) and restore into an empty data directory and database (`--force`
   overwrites existing data) with the matching master key in place. A server that has started but was
   never used counts as empty. Mismatched keys and backups from a newer server version are refused
   before anything is replaced:
@@ -110,9 +115,22 @@ was taken from may have finished it. At the first start after a restore:
 the copy a data folder (volume) and a database of its own and use `restore`. The restored server
 gets an identity of its own and never touches the containers of the original. It has the same
 credentials and schedules, so the schedules still ahead run there too: turn them off, or set
-`AFS_CONTAINER_ENGINE=off` for the copy, unless it is to take over. Never start two servers on one
-data folder: the second one takes no runs, and says so in its log and in the queue, until the first
-has stopped.
+`AFS_CONTAINER_ENGINE=off` for the copy, unless it is to take over. **With Docker Compose, give the
+copy a project name of its own first**: the Compose file names its project `ansible-flow-server`, so
+in any folder on the same machine its commands act on the server that is running. In the copy's
+`.env`, before the first command:
+
+```sh
+COMPOSE_PROJECT_NAME=afs-rehearsal
+AFS_PUBLISH_PORT=9443
+AFS_CONTAINER_ENGINE=off
+```
+
+`docker compose config` must then show `name: afs-rehearsal`. `docker compose down -v` in that folder
+removes the copy with its data.
+
+Never start two servers on one data folder: the second one takes no runs, and says so in its log and
+in the queue, until the first has stopped.
 
 The log and the [audit log](audit.md) say what was held. Only `restore` does this: a copy of the
 data folder or of the database put back by other means looks like an ordinary restart, and the
