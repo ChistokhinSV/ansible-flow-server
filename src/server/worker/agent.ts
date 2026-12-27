@@ -30,7 +30,7 @@ import { certificatesOf } from '../tls/certificates';
 import type { WorkerJob } from '../workers/jobs';
 import type { HeartbeatAnswer } from '../workers/registry';
 import type { WorkerImage } from '../workers/types';
-import { type Reply, ServerClient, Unreachable } from './client';
+import { CertificateRefused, type Reply, ServerClient, Unreachable } from './client';
 import { normalFingerprint, type WorkerConfig } from './config';
 import { Outbox, type Route, type Sent, SpoolBudget } from './outbox';
 import { RemoteLink } from './remoteLink';
@@ -125,7 +125,10 @@ export class WorkerAgent {
   private readonly probeHidden = new Set<string>();
   /** Outboxes of jobs over here that still have something to send. */
   private readonly sending = new Set<Outbox>();
+  /** AFS-499: this process: a copy of its data folder on another machine has another. */
+  private readonly instance = randomUUID();
   private slots = 1;
+  private slotsSaid = false;
   private drain = false;
   private updateNeeded = false;
   /** AFS-473: why it can run nothing now; undefined when it can. */
@@ -138,6 +141,7 @@ export class WorkerAgent {
   private beating: Promise<void> | undefined;
   private beatAgain = false;
   private contact = true;
+  private certRefused = false;
   private stopping = false;
   private refusedWhy: string | undefined;
   private heartbeatMs = 15_000;
@@ -316,16 +320,24 @@ export class WorkerAgent {
     );
   }
 
-  private setContact(ok: boolean): void {
-    if (ok === this.contact) return;
+  /**
+   * `why`: what stood in the way (AFS-499): a certificate that is refused is for a person to set
+   * right, unlike an outage that passes. Said again when it changes from one to the other.
+   */
+  private setContact(ok: boolean, why?: unknown): void {
+    const refused = why instanceof CertificateRefused;
+    if (ok === this.contact && (ok || !why || refused === this.certRefused)) return;
     this.contact = ok;
+    this.certRefused = refused;
     if (ok) {
       this.log.info({ waiting: this.waitingReports() }, 'In contact with the server again');
       for (const o of this.sending) o.retry();
     } else
       this.log.warn(
-        { running: this.going.size },
-        'The server cannot be reached: running jobs go on, no new job is taken, their reports wait',
+        { running: this.going.size, ...(why instanceof Error ? { why: why.message } : {}) },
+        refused
+          ? "The server's certificate did not match: nothing is sent to it. Running jobs go on, no new job is taken, their reports wait"
+          : 'The server cannot be reached: running jobs go on, no new job is taken, their reports wait',
       );
   }
 
@@ -453,6 +465,7 @@ export class WorkerAgent {
     const images = await this.imagesNow();
     const health = await this.healthNow();
     const { notReady } = this;
+    const named = this.features.includes('instance');
     let reply: Reply<HeartbeatAnswer & { message?: string }>;
     try {
       reply = await this.client.call('POST', '/api/v1/worker/heartbeat', {
@@ -468,6 +481,7 @@ export class WorkerAgent {
           health: {
             ...health,
             ...(notReady && this.features.includes('not-ready') ? { notReady } : {}),
+            ...(named ? { instance: this.instance } : {}),
           },
           ...(this.restarted ? { restarted: true } : {}),
         },
@@ -476,7 +490,7 @@ export class WorkerAgent {
     } catch (e) {
       if (e instanceof Unreachable) {
         this.log.debug({ why: e.message }, 'A heartbeat did not reach the server');
-        this.setContact(false);
+        this.setContact(false, e);
         return;
       }
       throw e;
@@ -498,20 +512,20 @@ export class WorkerAgent {
       changed = true;
       this.log.info('The server gave the worker a new token');
     }
-    const named = (answer.fingerprints ?? [])
+    const pins = (answer.fingerprints ?? [])
       .map((f) => normalFingerprint(f))
       .filter((f): f is string => !!f);
     // The fingerprints the server names now, besides the one this worker was started with: a
     // renewed certificate is taken while both are named.
-    if (named.length) {
+    if (pins.length) {
       const next = [
-        ...new Set([...(this.config.fingerprint ? [this.config.fingerprint] : []), ...named]),
+        ...new Set([...(this.config.fingerprint ? [this.config.fingerprint] : []), ...pins]),
       ];
       const before = [...this.pins].sort().join();
       if (next.sort().join() !== before) {
         this.pins.clear();
         for (const p of next) this.pins.add(p);
-        this.state = { ...this.state, pins: named };
+        this.state = { ...this.state, pins };
         changed = true;
       }
     }
@@ -524,7 +538,12 @@ export class WorkerAgent {
     const told = this.features.includes('not-ready');
     this.features = answer.features ?? [];
     if (answer.settings?.heartbeatSec) this.heartbeatMs = answer.settings.heartbeatSec * 1000;
-    this.slots = Math.max(1, Math.min(32, answer.slots ?? this.slots));
+    const slots = Math.max(1, Math.min(32, answer.slots ?? this.slots));
+    // AFS-499: its slots are set on its page: its log says them as the server does.
+    if (slots !== this.slots || !this.slotsSaid)
+      this.log.info({ slots }, 'The jobs this worker runs at once');
+    this.slots = slots;
+    this.slotsSaid = true;
     if (answer.drain !== this.drain)
       this.log.info(answer.drain ? 'Draining: no new job is taken' : 'Taking jobs again');
     this.drain = answer.drain;
@@ -540,7 +559,11 @@ export class WorkerAgent {
       else if (j.cancel) this.executor?.abort(j.id, 'cancel');
     }
     // The first answer says that it can be told: told now, not at the next heartbeat.
-    if (notReady && !told && this.features.includes('not-ready')) await this.beatOnce();
+    if (
+      (notReady && !told && this.features.includes('not-ready')) ||
+      (!named && this.features.includes('instance'))
+    )
+      await this.beatOnce();
   }
 
   /** AFS-472: a full disk must not end the worker: it goes on with what it has in memory. */
@@ -591,7 +614,7 @@ export class WorkerAgent {
           timeoutMs: (wait + 30) * 1000,
         });
       } catch (e) {
-        if (e instanceof Unreachable) this.setContact(false);
+        if (e instanceof Unreachable) this.setContact(false, e);
         else this.log.error({ err: e }, 'Claiming a job failed');
         await this.pause(pauseMs);
         continue;

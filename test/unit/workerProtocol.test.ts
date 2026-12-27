@@ -51,6 +51,7 @@ import { type AgentOptions, imagesOf, WorkerAgent } from '../../src/server/worke
 import { ServerClient, trusted, Unreachable } from '../../src/server/worker/client';
 import { loadWorkerConfig, normalFingerprint } from '../../src/server/worker/config';
 import { Outbox, SpoolBudget } from '../../src/server/worker/outbox';
+import { copiedWords, heardFrom } from '../../src/server/workers/instances';
 import { WorkerJobs } from '../../src/server/workers/jobs';
 import { WorkerRegistry } from '../../src/server/workers/registry';
 import { FakeEngine } from './helpers/engine';
@@ -927,6 +928,86 @@ describe('AFS-473: a worker that cannot run, and two with one name', () => {
     }
   });
 
+  it('AFS-499: a copy of a worker beside it is seen, recorded, and neither gets a job; a restart is not one', async () => {
+    const w = await registered('dc-copied-1');
+    let ran = 0;
+    const play: Fake = async () => {
+      ran += 1;
+      return {};
+    };
+    const first = worker(w.token, play);
+    await first.agent.start();
+    await until(async () => (await registry.get(w.id))?.state === 'online');
+    await new Promise((r) => setTimeout(r, 400));
+    await first.agent.stop();
+    const again = worker(w.token, play, port, undefined, first.dataDir);
+    await again.agent.start();
+    await new Promise((r) => setTimeout(r, 600));
+    const notReady = async () => (await registry.get(w.id))?.health?.notReady;
+    expect(await notReady()).toBeUndefined();
+
+    const copyDir = join(root, 'worker-copy');
+    mkdirSync(copyDir, { recursive: true });
+    writeFileSync(
+      join(copyDir, 'worker.json'),
+      readFileSync(join(first.dataDir, 'worker.json'), 'utf8'),
+    );
+    const copy = worker(w.token, play, port, undefined, copyDir);
+    await copy.agent.start();
+    try {
+      await until(async () => !!(await notReady()));
+      expect(await notReady()).toMatch(/^two processes use its identity .* revoke the worker/);
+      const before = ran;
+      const run = await launch(w.id, 'dc-copied-1');
+      await new Promise((r) => setTimeout(r, 1_500));
+      expect(await stateOf(run.id)).toBe('queued');
+      expect(ran).toBe(before);
+      const audit = (await listAudit(database.db, { action: 'worker.copied' })).entries;
+      expect(audit).toHaveLength(1);
+      expect(audit[0]?.object).toMatchObject({ name: 'dc-copied-1' });
+      await queue.cancel(run.id, 'dana');
+    } finally {
+      await copy.agent.stop();
+      await again.agent.stop();
+    }
+  }, 20_000);
+
+  it('AFS-499: two processes heard in turn are a copy until one is silent for two minutes', () => {
+    const t = (s: number) => new Date(Date.parse('2026-01-05T10:00:00Z') + s * 1000);
+    const a = { id: 'a', address: '192.0.2.7' };
+    const b = { id: 'b', address: '192.0.2.8' };
+    let i = heardFrom({}, a, t(0));
+    i = heardFrom(i, undefined, t(10));
+    i = heardFrom(i, b, t(15));
+    expect(copiedWords(i)).toBeUndefined();
+    i = heardFrom(i, a, t(20));
+    expect(copiedWords(i)).toContain('192.0.2.7 and 192.0.2.8');
+    i = heardFrom(i, a, t(100));
+    expect(copiedWords(i)).toBeDefined();
+    i = heardFrom(i, a, t(150));
+    expect(copiedWords(i)).toBeUndefined();
+  });
+
+  it("AFS-499: a worker's clock that is behind does not end its run before it started", async () => {
+    const w = await registered('dc-skew-1');
+    const run = await launch(w.id, 'dc-skew-1');
+    const startedAt = new Date().toISOString();
+    await database.db
+      .updateTable('run')
+      .set({
+        state: 'running',
+        started_at: startedAt,
+        lease_token: 'lt',
+        lease_until: new Date(Date.now() + 60_000).toISOString(),
+      })
+      .where('id', '=', run.id)
+      .execute();
+    // The end by a clock five hours behind.
+    const behind = new Date(Date.now() - 5 * 3_600_000);
+    expect(await queue.finish(run.id, 'lt', 'succeeded', undefined, behind)).toBe(true);
+    expect(await queue.get(run.id)).toMatchObject({ startedAt, endedAt: startedAt });
+  });
+
   it('a full disk: it says so and takes no job', async () => {
     const w = await registered('dc-disk-1');
     let free = 3;
@@ -1072,6 +1153,12 @@ describe("the worker's TLS (ADR-0041 §1.4)", () => {
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
     const base = new URL(`https://localhost:${(server.address() as AddressInfo).port}`);
     const fp = new X509Certificate(pair.certificate).fingerprint256;
+    const pinnedDir = join(root, 'worker-pinned');
+    mkdirSync(pinnedDir, { recursive: true });
+    writeFileSync(
+      join(pinnedDir, 'worker.json'),
+      JSON.stringify({ server: base.origin, id: 'w1', name: 'dc-pin-1', token: 'afsw_example' }),
+    );
     const without = new ServerClient({ base, pins: () => new Set(), token: () => 'afsw_example' });
     await expect(without.call('GET', '/x')).rejects.toBeInstanceOf(Unreachable);
     expect(asked).toEqual([]);
@@ -1084,6 +1171,23 @@ describe("the worker's TLS (ADR-0041 §1.4)", () => {
     expect(asked).toEqual(['Bearer afsw_example']);
     without.close();
     pinned.close();
+
+    // AFS-499: a worker pinned to the certificate before says so in its log, also after a restart.
+    lines.length = 0;
+    const agent = new WorkerAgent(
+      loadWorkerConfig({
+        AFS_SERVER_URL: base.href,
+        AFS_REGISTRATION_TOKEN: `afsr_${'a'.repeat(43)}`,
+        AFS_WORKER_DATA_DIR: pinnedDir,
+        AFS_SERVER_FINGERPRINT: 'ab'.repeat(32),
+      }),
+      createLogger({ level: 'info', format: 'json', write: (l) => lines.push(l) }),
+      { heartbeatMs: 100, claimWaitSec: 1, pauseMs: 50, runner: async () => ({}) as RunView },
+    );
+    void agent.start().catch(() => undefined);
+    await until(() => lines.join('').includes('certificate did not match'));
+    expect(lines.join('')).toContain(normalFingerprint(fp) as string);
+    await agent.stop();
     await new Promise<void>((r) => server.close(() => r()));
   });
 });

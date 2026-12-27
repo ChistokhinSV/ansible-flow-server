@@ -162,6 +162,8 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'workspace.delete': 'deleted a workspace',
   'scenarios.check': 'checked scenarios',
   'worker.change': 'changed a worker',
+  // AFS-499: two processes use one worker's identity (the server is the actor).
+  'worker.copied': 'found a copy of a worker',
   'worker.drain': 'drained a worker',
   'worker.register': 'registered a worker',
   'worker.registered': 'a worker started for the first time',

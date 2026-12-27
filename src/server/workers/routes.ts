@@ -424,6 +424,7 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
                 cacheMb: { type: 'integer', minimum: 0 },
                 cacheMaxMb: { type: 'integer', minimum: 0 },
                 notReady: text(200),
+                instance: text(64),
               },
             },
             diskFreeMb: { type: 'integer', minimum: 0 },
@@ -440,7 +441,7 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
       const token = workerTokenOf(request.headers.authorization);
       const auth = token ? await registry.authenticate(token) : undefined;
       if (!auth) return noWorker(reply, address, token);
-      const { answer, rotated } = await registry.heartbeat(auth, request.body, request.ip);
+      const { answer, rotated, copied } = await registry.heartbeat(auth, request.body, request.ip);
       // AFS-338: a worker that started again holds none of the paused runs it had: they stop.
       if (request.body.restarted)
         await deps.queue?.stopPausedOf(
@@ -448,6 +449,19 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
           auth.row.name,
           (request.body.jobs ?? []).map((j) => j.id),
         );
+      if (copied) {
+        request.log.warn({ worker: auth.row.name, why: copied }, 'A worker was copied');
+        await recordAudit(db, {
+          actor: null,
+          source: 'server',
+          action: 'worker.copied',
+          object: { type: 'worker', id: auth.row.id, name: auth.row.name },
+          result: 'ok',
+          ip: request.ip,
+          request: request.id,
+          detail: { why: copied },
+        });
+      }
       // The schedule's rotation has no person behind it; one an administrator asked for was
       // recorded when asked.
       if (rotated === 'schedule')
