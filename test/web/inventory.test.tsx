@@ -433,11 +433,14 @@ describe('the inventory change set (AFS-302)', () => {
     fireEvent.change(field('Again'), { target: { value: 'fictional-token-1' } });
     fireEvent.click(within(add).getByRole('button', { name: 'Add' }));
     expect(await screen.findByText('2 changes')).toBeTruthy();
-    const last = sent('POST /projects/p1/inventory/changes').at(-1) as { ops: unknown[] };
-    expect(last.ops).toEqual([
-      { op: 'set_var', host: 'sw-edge-01', key: 'ansible_password', value: VAULTED },
-      { op: 'set_var', host: 'sw-edge-01', key: 'api_token', value: VAULTED },
-    ]);
+    // The count is shown before the server is asked what the changes make.
+    await waitFor(() => {
+      const last = sent('POST /projects/p1/inventory/changes').at(-1) as { ops: unknown[] };
+      expect(last.ops).toEqual([
+        { op: 'set_var', host: 'sw-edge-01', key: 'ansible_password', value: VAULTED },
+        { op: 'set_var', host: 'sw-edge-01', key: 'api_token', value: VAULTED },
+      ]);
+    });
     expect(stored()).not.toContain('ictional-');
     expect(document.querySelector('[data-inv-plain-secret]')).toBeNull();
 
