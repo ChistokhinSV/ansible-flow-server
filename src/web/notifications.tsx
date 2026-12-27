@@ -2,7 +2,7 @@
 // how it went, with a retry for those given up on) and, on a second tab, how the server sends (the
 // mail server, the key webhooks are signed with) and a test message. The log comes first: it is
 // what is looked at day to day; the settings are made once (AFS-88).
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { api, type Delivery, type NotifySettings, type SmtpSecurity } from './api';
 import { ask } from './confirm';
 import { Link } from './router';
@@ -16,6 +16,7 @@ import {
   Scroll,
   Tabs,
   Time,
+  useFocusLanding,
   useLoad,
 } from './ui';
 
@@ -259,6 +260,9 @@ function DeliveryLog({
   }, [status]);
   const list = newest && [...newest, ...older.filter((o) => !newest.some((n) => n.id === o.id))];
   const last = list?.at(-1);
+  // AFS-485: Show older goes with the last page: the focus stays on the line it was in.
+  const land = useFocusLanding();
+  const count = useRef<HTMLParagraphElement>(null);
   const showOlder = async () => {
     if (!last) return;
     setOlderError(undefined);
@@ -359,12 +363,20 @@ function DeliveryLog({
         </Scroll>
       )}
       {!!list?.length && (
-        <p className="muted small" data-log-count>
+        <p className="muted small" data-log-count ref={count} tabIndex={-1}>
           {list.length >= LOG_PAGE && more
             ? `The newest ${list.length} messages, newest first.`
             : `${list.length === 1 ? '1 message' : `${list.length} messages`}, newest first: all there are${status ? ' with this status' : ''}.`}{' '}
           {list.length >= LOG_PAGE && more && (
-            <button type="button" className="link" onClick={() => void showOlder()}>
+            <button
+              type="button"
+              className="link"
+              onClick={() =>
+                void showOlder().then(() =>
+                  land(() => count.current?.querySelector('button') ?? count.current),
+                )
+              }
+            >
               Show older
             </button>
           )}

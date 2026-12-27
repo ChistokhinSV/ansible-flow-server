@@ -1054,12 +1054,16 @@ describe('a stored secret input', () => {
     expect(document.body.textContent).not.toContain('s3cret-value');
     expect(screen.getByRole('button', { name: 'Replace the stored value' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Forget the stored value' }));
+    const forget = screen.getByRole('button', { name: 'Forget the stored value' });
+    forget.focus();
+    fireEvent.click(forget);
     await screen.findByText('The stored value of api_password is forgotten.');
     expect(asked.filter((a) => a.key === 'PATCH /operations/c1').at(-1)?.body).toEqual({
       storedInputs: { api_password: null },
     });
     await screen.findByRole('button', { name: 'Store this value' });
+    // AFS-485: Forget is gone: the focus is on its input, not on the page's body.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(/api_password/)));
   });
 
   it('who may only launch sees that it is stored, with no button to change it', async () => {
