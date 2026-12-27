@@ -304,6 +304,7 @@ export async function startServer(
   try {
     const git = new Git({
       reposDir: join(config.dataDir, 'repos'),
+      workDir: join(config.dataDir, 'work'),
       allowLocal: config.gitLocal,
       // With authorities of the network's own (AFS_CA_FILE), git is given all the server trusts.
       ...(config.caFile ? { caBundle: tls.getCACertificates('default').join('\n') } : {}),
