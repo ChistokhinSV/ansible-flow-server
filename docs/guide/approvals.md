@@ -139,7 +139,9 @@ filter as **rejected** (or **not decided in time**) rather than failed.
 ## Limits
 
 - Approval steps must sit at the top level of a flow and two gates cannot wait simultaneously
-  (`awx-segments`).
+  (`awx-segments`). A real launch of a flow with another one (in a subflow, two at once, or one that
+  is turned off) is refused with the reason (422), and so are its check (`/check`), a schedule and
+  a run again: nothing is queued. A check run goes, as it asks nobody.
 - Stopping a waiting run closes its gate and notifies the asked approvers that no decision is needed.
 
 The [API reference](/docs/api) lists `/api/v2/approvals`, `/api/v2/runs/:id/approvals` and who may

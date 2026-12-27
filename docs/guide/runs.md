@@ -469,6 +469,18 @@ different hosts (chosen by name or by reason) go side by side.
 again** — launch from an active operation instead. Re-running a run of another branch or commit
 than the operation names, or a dev run, requires `rw` on the flow.
 
+**A credential changed after the launch**: a run that waited in the queue does not start when a
+credential it uses (its workspace inventory's too) was changed or deleted since: it fails as "Not
+started", names the credential, and nothing runs on any device. Launch it again to run with the
+credential as it is now. A run that has begun (it waits at an approval, say) goes on with the
+credentials as they are. A value changed in a secret provider is not seen by this: it is read as the
+run starts.
+
+**The database is away as a run ends** (it restarts, or its disk is full): a run on the built-in
+worker is not lost for that. Its end is kept in the server and recorded when the database takes it
+again; the run reads running until then. Do not restart the server meanwhile: a run whose end was not
+recorded is `lost` after that.
+
 ## Out of contact and lost runs
 
 A run on a [worker](workers.md) whose worker stops answering is **out of contact**: its badge says
@@ -527,6 +539,12 @@ title and in its output says since when, that Ansible may still be changing host
 is not known. The API gives `engineAway.since`, and the MCP tool `run_status` says `engine-away`.
 **Stop** and the run timeout are carried out as soon as the engine answers: the run ends only when
 its container is gone.
+
+When the engine does not come back, **Give up on it…** beside that line (operators of the flow and
+administrators) loses the run now, with how far it got, so it can be run again. Its container is
+removed once the engine answers; until then Ansible may still be changing hosts in it, and a run
+again can change them twice. Look at the engine's machine first. The API is
+`POST /api/v2/runs/<id>/give-up`.
 
 A server that stops meanwhile records no end: the run reads **lost** at the next start, as what it
 did is not known. Its devices are listed as far as they got, as for a run lost with its worker.

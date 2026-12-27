@@ -154,6 +154,12 @@ How it works:
 - **Registration:** at its first start the worker spends the registration token and keeps its
   worker token in `worker.json` in its data folder (mode 0600). The token is sent only to the
   server it came from: a worker pointed at another address registers again.
+- **One identity, one process:** do not copy a worker's data folder to a second machine (a cloned
+  disk does it too). The server sees within about a minute that two processes use one identity: the
+  worker reads "not ready" with both addresses, neither gets a job, and the audit log has
+  `worker.copied`. Stop the copy, and jobs are given again about two minutes later; register the
+  second machine as a worker of its own. If you do not know the copy, **Revoke…** the worker: a copy
+  that took jobs before was sent their credentials.
 - **Jobs:** it takes a job only when it has a free slot, and holds none waiting. For each job it
   fetches the files of the run's commit (no git, no git credential: snapshots are kept by commit),
   then the job's secrets, once, then runs the flow in its own engine, in the run's image.
@@ -181,7 +187,7 @@ until it is given the new fingerprint.
 **A pinned worker offline through a whole certificate change.** A worker that trusts the server
 only by `AFS_SERVER_FINGERPRINT` and does not heartbeat in the 7 days after the certificate changes
 never learns the new fingerprint, and is refused at its next start (its log says the certificate
-did not match). To bring it back, either:
+did not match, and the fingerprint it was shown). To bring it back, either:
 
 - give it the new fingerprint: set `AFS_SERVER_FINGERPRINT` to the one the Server certificate page
   shows now and start the worker again. Its token and its name stay as they were; or
@@ -330,7 +336,8 @@ its free disk space, version and engine.
   `afs_worker_slots{worker,used}` (`used="true"`: slots in use; `"false"`: free).
 - [The audit log](audit.md) records `worker.register`, `worker.registered` (the worker's first
   start, with its version, engine and address), `worker.change` (old and new), `worker.drain`,
-  `worker.resume`, `worker.revoke`, `worker.token-rotate` (by an administrator, or by the 30-day
+  `worker.resume`, `worker.revoke`, `worker.copied` (two processes use its identity),
+  `worker.token-rotate` (by an administrator, or by the 30-day
   schedule) and `worker.remove`; for runs on workers, `run.secrets-sent`, `run.out-of-contact` and
   `run.contact-back`; `worker.probe-secrets` when a launch's inventory is read on a worker (the
   credentials by name).

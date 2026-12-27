@@ -6,7 +6,8 @@ import { approvalsOf, gatesOf, openGate } from '../../src/server/approvals/gates
 import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { gateSummary, hide } from '../../src/server/runs/executor';
+import { gateSummary } from '../../src/server/runs/executor';
+import { hide } from '../../src/server/runs/hide';
 import {
   maskSummaries,
   recordedSummaries,

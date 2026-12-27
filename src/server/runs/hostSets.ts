@@ -40,6 +40,8 @@ export interface FlowStep {
   key?: string;
   title?: string;
   type?: string;
+  /** An end: whether it fails the run. */
+  outcome?: string;
   settings?: { rolling?: string | number } & Record<string, unknown>;
   subflow?: { nodes?: FlowStep[]; edges?: FlowEdge[] };
 }
@@ -356,6 +358,15 @@ export function hostSets(
     }
     // The hosts already at one of the flow's ends (the wires into them, as the canvas counts).
     const finished = reached(nodes, edges, s.nodes ?? {}, hosts, view?.stoppedAt);
+    // AFS-517: at an end that fails the run it went wrong, as the outcome play would have said:
+    // at the step that sent it there.
+    const failing = nodes.filter((n) => n.type !== 'end' || n.outcome === 'failed');
+    for (const host of reached(failing, edges, s.nodes ?? {}, hosts, view?.stoppedAt) ?? []) {
+      const p = first(host);
+      const against = p ? undefined : notLetOn(host);
+      if (against && !failed.has(host) && !unreachable.has(host)) failed.set(host, against);
+      else wrong(host, p, { host });
+    }
     stoppedHosts = hosts.filter((h) => !failed.has(h) && !unreachable.has(h) && !finished?.has(h));
   }
   const bad = new Set([...failed.keys(), ...unreachable.keys(), ...stoppedHosts]);
@@ -421,6 +432,22 @@ function reached(
       });
   };
   return new Set(ends.flatMap((end) => arrivals(end, new Set())));
+}
+
+/**
+ * AFS-517: the hosts of a run that ended short which were already at an end of the flow, each with
+ * the step it went wrong at when that end fails the run. None without the flow.
+ */
+export function endedHosts(
+  view: ViewOfHosts | undefined,
+  nodes: readonly FlowStep[],
+  edges: readonly FlowEdge[],
+): Map<string, HostAt | undefined> {
+  const hosts = (view?.summary?.hosts ?? []).filter(named);
+  const at = reached(nodes, edges, view?.summary?.nodes ?? {}, hosts, view?.stoppedAt);
+  if (!at?.size) return new Map();
+  const wrong = new Map(hostSets(view, nodes, true, edges).failed.map((h) => [h.host, h]));
+  return new Map([...at].map((h) => [h, wrong.get(h)]));
 }
 
 /** The hosts a choice takes, in the run's order; `includeHandled` adds the handled ones. */

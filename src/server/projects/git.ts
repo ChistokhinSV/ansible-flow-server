@@ -4,6 +4,7 @@
 // about calling it safely: no shell, no prompts, no settings of the machine or its user, a time
 // limit on every call, and only addresses the server is willing to fetch from.
 import { type ChildProcessWithoutNullStreams, execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -134,6 +135,11 @@ export function gitReason(said: string): string {
 export interface GitOptions {
   /** Where the mirrors are kept (`<data folder>/repos`). */
   reposDir: string;
+  /**
+   * AFS-510: where a commit's files are put to be read (the folder of the run checkouts, swept at
+   * each start: `Workdirs.sweep`). Default: the system's temporary folder.
+   */
+  workDir?: string;
   /** Allow a repository that is a folder on this machine (tests, a single-machine install). */
   allowLocal: boolean;
   /**
@@ -189,6 +195,8 @@ export function gitUrlProblem(url: string, allowLocal: boolean): string | undefi
 export { refProblem };
 
 const COMMIT = /^[0-9a-f]{40}$/;
+/** AFS-510: a folder a commit's files are read in. */
+export const INSIDE = 'inside-';
 
 /** Takes what could be a secret out of git's words before they are shown or logged. */
 export const scrub = (text: string) => text.replace(/\/\/[^/\s@]+@/g, '//***@').trim();
@@ -992,6 +1000,30 @@ export class Git {
         );
     });
     return child.stdout;
+  }
+
+  /** AFS-510: folders this process reads a commit in now: a sweep leaves them. */
+  readonly reading = new Set<string>();
+
+  /** A commit's files for as long as `use` reads them, in a folder of their own. */
+  async withFiles<T>(
+    projectId: string,
+    commit: string,
+    use: (dir: string) => Promise<T>,
+  ): Promise<T> {
+    const base = this.options.workDir ? join(this.options.workDir, projectId) : tmpdir();
+    const dir = join(base, `${INSIDE}${randomUUID()}`);
+    this.reading.add(dir);
+    try {
+      await mkdir(base, { recursive: true });
+      await this.checkout(projectId, commit, dir);
+      return await use(dir);
+    } finally {
+      await this.removeCheckout(projectId, dir).catch(() =>
+        rm(dir, { recursive: true, force: true }),
+      );
+      this.reading.delete(dir);
+    }
   }
 
   /** Removes a working folder made by `checkout`. */

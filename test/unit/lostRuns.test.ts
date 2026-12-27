@@ -668,6 +668,35 @@ describe('a worker that stops answering mid-run (ADR-0041 §3)', () => {
   }, 40_000);
 });
 
+describe('a run whose container engine is silent (AFS-505)', () => {
+  it('can be given up on by an operator, with how far it got', async () => {
+    const run = await launch([]);
+    await targets(run.id, [{ id: 'server', name: 'server' }]);
+    await database.db
+      .updateTable('run')
+      .set({
+        state: 'running',
+        worker_id: 'server',
+        worker_name: 'server',
+        lease_token: 'held',
+        lease_until: new Date(Date.now() + 60_000).toISOString(),
+        started_at: new Date().toISOString(),
+        view_json: JSON.stringify({ state: 'running', summary: AT_LOSS }),
+      })
+      .where('id', '=', run.id)
+      .execute();
+    const url = `/api/v2/runs/${run.id}/give-up`;
+    expect((await api('POST', url, 'omar')).status).toBe(409);
+    await queue.keepEngineAway(run.id, { since: '2026-12-01T10:00:00.000Z' });
+    expect((await runOf(run.id)).lostReport?.hosts).toHaveLength(3);
+    expect((await api('POST', url, 'rita')).status).toBe(403);
+    const given = await api('POST', url, 'omar');
+    expect(given.status, JSON.stringify(given.json)).toBe(200);
+    expect(given.json).toMatchObject({ state: 'lost', lost: { engine: true, by: 'Omar Haddad' } });
+    expect((await runOf(run.id)).lostReport?.hosts).toHaveLength(3);
+  });
+});
+
 describe('a late report of a run stopped short (AFS-362)', () => {
   it('a host on its way into the next step is not finished, also when that step has no timing', async () => {
     const east = await registered('dc-east-4');

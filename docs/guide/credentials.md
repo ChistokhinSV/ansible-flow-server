@@ -87,6 +87,15 @@ Keep it to labs and throwaway hosts, and give production inventories their known
 Do not set `ANSIBLE_HOST_KEY_CHECKING` in an `env` (environment variables) credential: its values
 are secrets, so the word `False` would be masked wherever it shows in the run's output.
 
+## What a run hides
+
+The secret values of a run (its credentials, its secret inputs, what it read from a secret provider)
+read `********` in its output, on its page and in what its steps said. So does the base64 of a
+value, alone or inside a longer text (a basic sign-in header `user:password`, a manifest), also in
+its URL form and wrapped over lines. Values shorter than four characters are not hidden, as they
+stand in ordinary words. A value a task changed in another way (reversed, hashed, one part of it, base64
+made twice) is not recognised: use `no_log: true` on a task that handles one.
+
 ## The master key
 
 Stored secrets, sealed run inputs, the operations' stored secret inputs, TLS private

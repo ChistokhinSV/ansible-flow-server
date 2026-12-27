@@ -936,6 +936,16 @@ export async function inventoryNaming(
   return undefined;
 }
 
+/** The ids of the credentials an inventory names (AFS-499: a plan says which they were). */
+export async function boundCredentialIds(
+  db: Kysely<Schema>,
+  workspace: string,
+  text: string | undefined,
+): Promise<string[]> {
+  if (!text?.includes(CREDENTIAL_VAR)) return [];
+  return [...(await checkBindings(db, workspace, bindingsOf(text))).values()];
+}
+
 /**
  * AFS-425: the credentials a run's inventory names, read in full for its run (through the run's
  * resolver, as its own credentials are). None when it names none.

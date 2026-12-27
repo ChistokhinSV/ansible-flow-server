@@ -802,6 +802,7 @@ export const SCHEMAS = {
             lastContact: time,
             limit: time,
             worker: str,
+            engine: bool,
             paused: obj({ step: str }, { after: bool }),
           },
         ),
@@ -1406,7 +1407,7 @@ export const SCHEMAS = {
           { notReady: str },
         ),
         description:
-          'Its run reports not sent yet and its spool, and its snapshot cache; `notReady`: why an online worker can run nothing now (its container engine does not answer, its disk is full): it takes no job',
+          'Its run reports not sent yet and its spool, and its snapshot cache; `notReady`: why an online worker can run nothing now (its container engine does not answer, its disk is full, two processes use its identity): it takes no job',
       },
     },
     'A worker that runs jobs (never its token)',

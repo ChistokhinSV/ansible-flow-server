@@ -40,6 +40,8 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
   missed too: it is started after the server is back (about a minute later when the server was
   killed), or skipped, as you chose. It is recorded as missed and not run when the schedule was
   changed meanwhile, or when the server stopped a second time in the middle of the same fire.
+- **The server's clock was ahead and is set right**: a repeating schedule that fired meanwhile goes
+  on from its next time by the clock of now, and the server's log names it.
 - **After a restore from a backup** there is no catch-up run: a one-time schedule whose time has
   passed is turned off and says why, a repeating one goes on from its next time
   ([Operations](operations.md#backup-and-restore)).

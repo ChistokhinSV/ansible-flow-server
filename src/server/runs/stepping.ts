@@ -524,6 +524,9 @@ export function registerStepping(app: FastifyInstance, deps: StepRouteDeps): voi
         ...(ask.exprs ? { exprs: ask.exprs.map(bareExpr) } : {}),
       };
       const answer = await deps.stepper?.inspect?.(run.id, asked);
+      // AFS-499: the run says "No host does not wait at this pause" of a question that names none.
+      if (answer?.error && !ask.host && ask.op !== 'watch')
+        return { ...answer, error: 'Name the host to look at: one that waits at this pause' };
       if (!answer) {
         if (run.state === 'queued' || run.state === 'waiting')
           return reply

@@ -12,6 +12,7 @@ import type { Kysely } from 'kysely';
 import type { Schema, WorkerTable } from '../db/schema';
 import { contactOf } from '../runs/contact';
 import { LEASE_MS } from '../runs/queue';
+import { copiedWords, heardFrom, type Instances } from './instances';
 import { MAX_TAGS, tagProblem } from './tags';
 import type {
   WorkerHealth,
@@ -73,7 +74,7 @@ export interface HeartbeatReport {
   free: number;
   images?: WorkerImage[];
   /** AFS-338: its spool and snapshot cache. */
-  health?: WorkerHealth;
+  health?: WorkerHealth & { instance?: string };
   /** AFS-338: the first heartbeat of a new worker process (its paused runs cannot go on). */
   restarted?: boolean;
   diskFreeMb?: number;
@@ -102,12 +103,12 @@ export interface HeartbeatAnswer {
   name?: string;
   /**
    * AFS-473: what this server takes of a worker besides the first protocol: `not-ready`
-   * (`health.notReady`). A worker sends such a thing only to a server that names it.
+   * (`health.notReady`), `instance` (`health.instance`, AFS-499). A worker sends such a thing only to a server that names it.
    */
   features?: string[];
 }
 
-export const FEATURES = ['not-ready'];
+export const FEATURES = ['not-ready', 'instance'];
 
 /** AFS-331: what the heartbeat answers per job, from the queue. */
 export type JobBeats = (
@@ -324,7 +325,7 @@ export class WorkerRegistry {
         ...(row.built_in ? {} : { imageCount: images.length }),
         ...(withImages && !row.built_in ? { images } : {}),
         ...(row.health_json && !row.built_in
-          ? { health: parse<WorkerHealth>(row.health_json, healthOf({})) }
+          ? { health: healthOf(parse<Partial<WorkerHealth>>(row.health_json, {})) }
           : {}),
       };
       return info;
@@ -829,9 +830,17 @@ export class WorkerRegistry {
     report: HeartbeatReport,
     address: string,
     now = new Date(),
-  ): Promise<{ answer: HeartbeatAnswer; rotated?: Rotation }> {
+  ): Promise<{ answer: HeartbeatAnswer; rotated?: Rotation; copied?: string }> {
     const { row } = auth;
     const at = now.toISOString();
+    const kept = parse<Partial<WorkerHealth> & { instances?: Instances }>(row.health_json, {});
+    const instance = report.health?.instance;
+    const instances = heardFrom(
+      kept.instances ?? {},
+      instance ? { id: instance, address: address.slice(0, 64) } : undefined,
+      now,
+    );
+    const copied = copiedWords(instances);
     const images = (report.images ?? []).slice(0, MAX_IMAGES).map((i) => ({
       name: i.name.slice(0, 300),
       ...(i.digest ? { digest: i.digest.slice(0, 100) } : {}),
@@ -844,7 +853,14 @@ export class WorkerRegistry {
       offline_told_at: null,
       updated_at: at,
       ...(report.images ? { images_json: JSON.stringify(images) } : {}),
-      ...(report.health ? { health_json: JSON.stringify(healthOf(report.health)) } : {}),
+      ...(report.health
+        ? {
+            health_json: JSON.stringify({
+              ...healthOf({ ...report.health, ...(copied ? { notReady: copied } : {}) }),
+              instances,
+            }),
+          }
+        : {}),
       ...(report.diskFreeMb !== undefined ? { disk_free_mb: Math.floor(report.diskFreeMb) } : {}),
       ...(report.version ? { version: report.version.slice(0, 64) } : {}),
       ...(report.engine ? { engine: report.engine.slice(0, 100) } : {}),
@@ -890,6 +906,8 @@ export class WorkerRegistry {
         },
       },
       ...(rotated ? { rotated } : {}),
+      // Said once, as it begins.
+      ...(copied && !kept.instances?.copied ? { copied } : {}),
     };
   }
 

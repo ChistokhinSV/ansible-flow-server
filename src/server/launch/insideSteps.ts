@@ -2,9 +2,7 @@
 // `check_mode: false` changes devices in a check run too. The designer reads those files the way
 // Ansible would (@ansible-flow/node checkModeScan) and says which steps do, and which it cannot
 // know of; the server only puts the commit's files where it can read them.
-import { randomUUID } from 'node:crypto';
 import { lstat, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { externalSteps } from '@ansible-flow/core/ai/runTools';
 import { modelOf } from '@ansible-flow/core/flow/model';
@@ -72,15 +70,11 @@ async function read(
   const plain = external.every((s) => s.kind === 'task' && !s.lookups?.length);
   if (plain && !mayKeepPlugins(await git.files(projectId, commit)))
     return { steps: [], unknown: [] };
-  const dir = join(tmpdir(), `afs-inside-${randomUUID()}`);
-  try {
-    await git.checkout(projectId, commit, dir);
+  return git.withFiles(projectId, commit, async (dir) => {
     const hidden = await closeLinksOut(dir);
     const { found, unchecked } = await scanExternal(dir, join(dir, dirname(flowFile)), external);
     return { steps: found, unknown: [...unchecked, ...behindLinks(external, unchecked, hidden)] };
-  } finally {
-    await git.removeCheckout(projectId, dir).catch(() => rm(dir, { recursive: true, force: true }));
-  }
+  });
 }
 
 /**
