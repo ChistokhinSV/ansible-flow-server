@@ -125,8 +125,10 @@ role or a web page. `Ctrl+Z` takes the whole paste back.
 - **A whole play** becomes one subflow with the play's `vars` as its inputs. It runs on the hosts
   that arrive at it, not on the play's `hosts`.
 - **Roles** are found by name in the repository, at the commit the draft began from. One that is not
-  there becomes a draft step.
+  there is named: add it to `roles/`, or bind the step to another.
 - **Vaulted values** are never copied: each becomes an input of the flow, given at launch.
+- **Passwords in plain text** are copied, and named so that you can take them out before you save.
+- **Text that starts inside a task** is refused: select from the first line of a task.
 
 A message over the canvas lists what to look at until you dismiss it: relative paths (kept as
 written; write them from the repository root), variables the tasks read but do not set (inventory
