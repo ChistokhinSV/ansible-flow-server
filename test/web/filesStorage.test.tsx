@@ -201,6 +201,8 @@ describe('changes larger than the browser keeps (AFS-500)', () => {
       forgetFileChanges();
       for (const [k, v] of kept) window.sessionStorage.setItem(k, v);
       await open('a.yml');
+      // The page says it once the branch's files are read.
+      await screen.findByRole('button', { name: 'c.yml' });
     };
     const OLDER = /did not fit in this browser's storage/;
     await reload();
