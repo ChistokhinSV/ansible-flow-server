@@ -320,7 +320,16 @@ describe('sign-in with an LDAP directory', () => {
     expect(sync).toMatchObject({ checked: 1, disabled: 0 });
     expect(sync.message).toMatch(/^The Person filter matches nobody in ou=people/);
     expect((await call('GET', '/api/v2/session', mia)).statusCode).toBe(200);
-    await call('PATCH', page, admin, { userFilter: good });
+    // One the directory itself has disabled goes, whatever the filter says.
+    const entry = ldap.entries.get(MIA) as Record<string, string[]>;
+    const before = (await call('GET', page, admin)).json().adDisabled;
+    await call('PATCH', page, admin, { adDisabled: true });
+    ldap.entries.set(MIA, { ...entry, useraccountcontrol: ['514'] });
+    expect((await call('POST', `${page}/sync`, admin)).json()).toMatchObject({ disabled: 1 });
+    expect((await call('GET', '/api/v2/session', mia)).statusCode).toBe(401);
+    ldap.entries.set(MIA, entry);
+    await call('PATCH', page, admin, { userFilter: good, adDisabled: before ?? false });
+    expect((await call('POST', `${page}/sync`, admin)).json()).toMatchObject({ disabled: 0 });
   });
 
   it('AFS-505: the sync does not disable the only administrator left', async () => {

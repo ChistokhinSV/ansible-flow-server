@@ -380,8 +380,10 @@ export class LdapSignIn {
           })
         ).length;
       for (const { p, entry, excluded } of looked) {
-        if (nobody && excluded) continue;
-        const person = entry && !excluded ? await this.personOf(d, conn, entry) : undefined;
+        const person =
+          entry && (nobody || !excluded) ? await this.personOf(d, conn, entry) : undefined;
+        // The filter is not believed; an account the directory itself has disabled is.
+        if (nobody && excluded && !person?.disabled) continue;
         if (!person || person.disabled) {
           if (!p.disabled) {
             const me = await getUser(this.deps.db, p.user_id);
