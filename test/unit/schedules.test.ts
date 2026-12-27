@@ -394,6 +394,35 @@ for (const [name, config] of databases) {
         expect(await runsOf(id)).toHaveLength(1);
       });
 
+      it('AFS-499: fired while the clock was ahead, it goes on by the clock of now, and once', async () => {
+        const id = (
+          await call('rita', 'POST', at(), {
+            name: 'Nightly backup',
+            kind: 'cron',
+            cron: '0 2 * * *',
+            timezone: 'UTC',
+            mode: 'check',
+            overlap: 'queue',
+          })
+        ).json().id as string;
+        const real = (await row(id)).next_at as string;
+        await due(id);
+        await schedules.tick(later(5 * 86_400));
+        const ran = (await runsOf(id)).length;
+        expect(Date.parse((await row(id)).next_at as string)).toBeGreaterThan(
+          Date.parse(real) + 3 * 86_400_000,
+        );
+        await schedules.tick();
+        expect((await row(id)).next_at).toBe(real);
+        expect(await runsOf(id)).toHaveLength(ran);
+        // Set back by a moment just after a fire: that time is not fired again.
+        const next = new Date(Date.parse(real) + 86_400_000).toISOString();
+        await db().updateTable('schedule').set({ next_at: next }).where('id', '=', id).execute();
+        await schedules.tick(new Date(Date.parse(real) - 1000));
+        expect((await row(id)).next_at).toBe(next);
+        await call('rita', 'DELETE', at(`/${id}`));
+      });
+
       it('killed: one catch-up run, or missed when it is to skip those', async () => {
         const killed = async (missed: string) => {
           const id = await once(`Killed, ${missed}`, { missed });

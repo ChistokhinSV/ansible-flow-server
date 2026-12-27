@@ -204,6 +204,9 @@ describe('the first start after a restore (AFS-474)', () => {
     cpSync(join(from, 'master.key'), join(to, 'master.key'));
     await restore(configOf(to), file);
     // AFS-478: two more, taken to fire just as the backup was made.
+    const night = new Date();
+    night.setUTCHours(27, 0, 0, 0);
+    const nextNight = night.toISOString();
     await read(to, async (db) => {
       const row = await db
         .selectFrom('schedule')
@@ -216,7 +219,14 @@ describe('the first start after a restore (AFS-474)', () => {
         .insertInto('schedule')
         .values([
           { ...row, id: 'once-taken', enabled: 0, next_at: null, firing_json },
-          { ...row, id: 'nightly-taken', kind: 'cron', cron: '0 3 * * *', firing_json },
+          {
+            ...row,
+            id: 'nightly-taken',
+            kind: 'cron',
+            cron: '0 3 * * *',
+            next_at: nextNight,
+            firing_json,
+          },
         ])
         .execute();
     });
@@ -255,7 +265,7 @@ describe('the first start after a restore (AFS-474)', () => {
     expect(s('once-taken')?.off_why).toContain('whether it ran is not known');
     expect(s('nightly-taken')).toMatchObject({
       enabled: 1,
-      next_at: s('once-ahead')?.next_at,
+      next_at: nextNight,
       last_result: 'skipped',
       firing_json: null,
     });
