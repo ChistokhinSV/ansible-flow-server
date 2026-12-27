@@ -17,7 +17,7 @@ Projects › Add project**) are created, changed and deleted by administrators a
 [**Manage**](people-and-sign-in.md) on the workspace:
 
 - **Server-hosted repository** (no external URL): the server stores and serves the Git repository.
-- **Mirrored external repository** (`https://…`, `ssh://…` or `git@host:path`; URLs containing
+- **Mirrored external repository** (`https://…`, `ssh://…` or `git@host:path`, also `git@host:/path/from/the/root`; URLs containing
   passwords are refused, and local folders require `AFS_GIT_LOCAL=on`): the server mirrors your Git
   host, signing in with a workspace [credential](credentials.md) (`git_token` or `login` for HTTPS,
   `ssh_key` for SSH).

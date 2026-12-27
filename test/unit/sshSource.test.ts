@@ -7,7 +7,7 @@
 // private key files, the second with the passphrase AFS_TEST_SSH_PASSPHRASE; both keys may push.
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -19,7 +19,7 @@ import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { createLogger } from '../../src/server/log';
-import { Git, type GitError, sshHost } from '../../src/server/projects/git';
+import { Git, type GitError, gitReason, sshHost } from '../../src/server/projects/git';
 import {
   createProject,
   createWorkspace,
@@ -45,12 +45,44 @@ const FAKE_KEY =
 describe('ssh addresses', () => {
   it('names the host as known_hosts does', () => {
     expect(sshHost('git@git.example.net:network/flows.git')).toBe('git.example.net');
+    expect(sshHost('git@git.example.net:/srv/git/flows.git')).toBe('git.example.net');
     expect(sshHost('ssh://git@git.example.net/network/flows.git')).toBe('git.example.net');
     expect(sshHost('ssh://git@git.example.net:22/flows.git')).toBe('git.example.net');
     expect(sshHost('ssh://git.example.net:2222/flows.git')).toBe('[git.example.net]:2222');
     expect(sshHost('https://git.example.net/flows.git')).toBeUndefined();
     expect(sshHost('C:\\repos\\flows')).toBeUndefined();
     expect(sshHost('/srv/repos/flows.git')).toBeUndefined();
+  });
+});
+
+describe('why an ssh source cannot be read (AFS-510)', () => {
+  const advice =
+    'fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n';
+  it("is the reason, not the end of git's advice", async () => {
+    expect(
+      gitReason(
+        `Warning: Permanently added 'git.example.net' (ED25519) to the list of known hosts.\r\nssh: connect to host git.example.net port 22: Connection timed out\r\n${advice}`,
+      ),
+    ).toBe(
+      'The source could not be read: connect to host git.example.net port 22: Connection timed out',
+    );
+    expect(gitReason(`ERROR: Repository not found.\n${advice}`)).toBe(
+      'The source could not be read: ERROR: Repository not found.',
+    );
+    expect(gitReason(advice)).toMatch(/did not say why/);
+    expect(gitReason('fatal: one\nfatal: the last\n')).toBe('fatal: the last');
+
+    // A port nobody listens on.
+    const closed = createServer().listen(0, '127.0.0.1');
+    await new Promise((resolve) => closed.once('listening', resolve));
+    const { port } = closed.address() as AddressInfo;
+    await new Promise((resolve) => closed.close(resolve));
+    const git = new Git({ reposDir: join(root, 'unreachable'), allowLocal: false });
+    const said = await git.remoteBranches(`ssh://git@127.0.0.1:${port}/flows.git`).then(
+      () => 'read',
+      (e: GitError) => e.message,
+    );
+    expect(said).toMatch(/^The source could not be read: connect to (host|address) 127\.0\.0\.1/);
   });
 });
 

@@ -67,11 +67,14 @@ Before you decide, each gate shows what happens next:
     flow's own host inputs are compared under **Inputs**.
   - **Devices**: the hosts each run actually had. A group of the same name with other members
     reads "Limit filter: same" and "Devices: differ: +fw-02"; a host the check had and this run
-    does not is shown as "−sw-edge-03".
+    does not is shown as "−sw-edge-03". When both runs used a workspace inventory, the addresses
+    are compared too: "another address for fw-01" means that name now points at another device than
+    the one that was checked. Hosts of a file of the repository are compared by name.
   - **Inventory**: for a workspace inventory, its name and version: "same version" when both runs
     used the same version, and the two versions when they did not. A dynamic inventory read again
-    between the runs still reads "same version" and names both reads; what the reads gave is
-    compared under **Devices**. For a file of the repository, "same file" means the same file
+    between the runs still reads "same version" and names both reads; hosts and addresses are
+    compared under **Devices**, and "other variables for sw-edge-01" names the hosts that got other
+    values, without showing them. For a file of the repository, "same file" means the same file
     name: its content is not compared, and it may have changed between the two runs.
 
   A line whose data one of the runs did not keep (an older run, a run that never got its hosts)

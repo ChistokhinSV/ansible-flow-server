@@ -87,7 +87,8 @@ Code extension, scripts and [MCP agents](api-and-mcp.md#agents-mcp) authenticate
   They expire in 90 days by default (up to 365 days), stop
   immediately when revoked or when their owner is disabled, and cannot create/revoke tokens or
   change passwords (those require an interactive session).
-- **Scoping options**: restrict a token to **one workspace** (`403 out_of_scope` outside it), mark it
+- **Scoping options**: restrict a token to **one workspace** (`403 out_of_scope` outside it; the lists of
+  runs, approvals, the queue, the inbox and search give that workspace's only), mark it
   **read-only** (`403 read_only_token` on writes), or explicitly opt in to **MCP approvals**
   (`mcpApprovals`) or **MCP run control / debugging** (`mcpRunControl`).
 
@@ -120,11 +121,13 @@ Administrators configure external sign-in under **Govern › Settings › Sign-i
   - **Directory sync** runs every `60` minutes by default (`0` syncs only at sign-in), and on demand
     with **Sync now**. Users who left the directory, were disabled in Active Directory or no longer
     match the **Person filter** are disabled here (ending open sessions and tokens immediately) and
-    re-enabled if they return. After a change to the filter, press **Sync now** and read how many it
-    disabled: a filter that matches nobody disables everyone the directory made (accounts made on
-    this server stay as they are), and a corrected filter enables them at the next sync. **A
-    directory that does not answer disables nobody, and an account disabled here manually stays
-    disabled.**
+    re-enabled if they return. A filter that does not read (a missing bracket) is refused when you
+    save it. After a change to the filter, press **Sync now** and read how many it disabled. A
+    filter that matches nobody at all is taken for a mistake: it disables nobody, and the sync
+    says so. People it leaves out still cannot sign in, but whoever is signed in stays until you
+    correct the filter or disable their account. The only administrator left is never disabled by a
+    sync: the sync names them, so make another administrator, then sync again. **A directory that
+    does not answer disables nobody, and an account disabled here manually stays disabled.**
   - While a directory cannot be asked (it is down, its certificate is not trusted, or this server's
     own bind password is wrong), people read that the directory could not be asked, not that their
     password is wrong. Such tries do not count towards the lock after wrong passwords. Accounts of

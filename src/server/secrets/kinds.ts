@@ -144,3 +144,48 @@ export const privateKeyProblem = (key: string): string | undefined =>
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]+-----END [A-Z0-9 ]*PRIVATE KEY-----/.test(key)
     ? undefined
     : 'This is not a private key. Paste the whole key, from -----BEGIN to the -----END line.';
+
+/**
+ * AFS-498: whether a private key's text says it is locked with a passphrase. OpenSSH's own form
+ * names its cipher inside; the older PEM forms say it in a line of text.
+ */
+export function privateKeyLocked(key: string): boolean {
+  if (/-----BEGIN ENCRYPTED PRIVATE KEY-----|^Proc-Type:\s*4,\s*ENCRYPTED/m.test(key)) return true;
+  const body = /-----BEGIN OPENSSH PRIVATE KEY-----([\s\S]+?)-----END/.exec(key)?.[1];
+  if (!body) return false;
+  try {
+    const bytes = atob(body.replace(/\s+/g, ''));
+    const magic = 'openssh-key-v1\0';
+    if (!bytes.startsWith(magic)) return false;
+    // The magic, then the cipher's name after its length (4 bytes, the largest first).
+    const at = magic.length + 4;
+    const length = bytes.charCodeAt(at - 1);
+    return bytes.slice(at, at + length) !== 'none';
+  } catch {
+    return false;
+  }
+}
+
+export const LOCKED_KEY =
+  'This private key is locked with a passphrase, and without it nothing can sign in with the key. Give the passphrase too, or a key without one.';
+
+/**
+ * AFS-498: the variables a run sets itself, or that change which programs, code or files Ansible
+ * and the server's helper take. A credential's variables come after the run's own, so one of these
+ * would replace what the run needs. Ansible's other settings (ANSIBLE_TIMEOUT) are free to give.
+ */
+const RUN_VARIABLES = [
+  /^(PATH|HOME|TMPDIR|ENV|BASH_ENV|IFS|SSH_AUTH_SOCK)$/,
+  /^LD_/,
+  /^AF[SD]_/,
+  /^PYTHON(PATH|HOME|STARTUP|INSPECT|USERBASE|PLATLIBDIR|SAFEPATH|EXECUTABLE)$/,
+  /^ANSIBLE_(CONFIG|HOME|LIBRARY|MODULE_UTILS|LOCAL_TEMP|CALLBACKS_ENABLED|VARS_ENABLED|STRATEGY|HOST_PATTERN_MISMATCH)$/,
+  /^ANSIBLE_(ROLES_PATH|COLLECTIONS_PATHS?|VAULT_PASSWORD_FILE|VAULT_IDENTITY_LIST)$/,
+  /^ANSIBLE_\w+_PLUGINS$/,
+  /^ANSIBLE_INVENTORY(_ENABLED)?$/,
+];
+export const changesRun = (name: string): boolean => RUN_VARIABLES.some((r) => r.test(name));
+export const envNameProblem = (name: string): string | undefined =>
+  changesRun(name)
+    ? `${name} cannot be given to a run: it changes how Ansible or the server starts and follows the run, so the run could fail or be reported wrongly. Set it in the execution environment image or in the project's ansible.cfg, or choose another name.`
+    : undefined;

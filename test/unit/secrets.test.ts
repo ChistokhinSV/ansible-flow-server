@@ -15,6 +15,7 @@ import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { createLogger } from '../../src/server/log';
 import { createProject, createWorkspace, updateProject } from '../../src/server/projects/store';
+import { runCredentials } from '../../src/server/runs/credentials';
 import { secretsCommand } from '../../src/server/secrets/cli';
 import {
   CredentialError,
@@ -208,6 +209,86 @@ for (const [name, config] of databases) {
         .execute();
       await expect(reveal(db(), key, other.id)).rejects.toBeInstanceOf(SealError);
       expect(await reveal(db(), key, 'nothing')).toBeUndefined();
+    });
+
+    it('AFS-498: a key locked with a passphrase is not saved without it', async () => {
+      const make = (secret: Record<string, string>, name = 'locked') =>
+        refused(() => createCredential(db(), key, workspace, { name, kind: 'ssh_key', secret }));
+      // The head of OpenSSH's own form: the cipher's name says whether it is locked.
+      const openssh = (cipher: string) =>
+        `-----BEGIN OPENSSH PRIVATE KEY-----\n${Buffer.from(
+          `openssh-key-v1\0\0\0\0${String.fromCharCode(cipher.length)}${cipher}fictional`,
+          'latin1',
+        ).toString('base64')}\n-----END OPENSSH PRIVATE KEY-----`;
+      const pem = `-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\nQUFB\n-----END RSA PRIVATE KEY-----`;
+      const pkcs8 =
+        '-----BEGIN ENCRYPTED PRIVATE KEY-----\nQUFB\n-----END ENCRYPTED PRIVATE KEY-----';
+      const locked = openssh('aes256-ctr');
+      for (const privateKey of [locked, pem, pkcs8])
+        expect(await make({ privateKey })).toMatch(/^invalid.*locked with a passphrase/);
+      expect(await make({ privateKey: openssh('none') }, 'open')).toBe('done');
+      expect(await make({ privateKey: locked, passphrase: 'pw-lab-1' })).toBe('done');
+      const saved = (await listCredentials(db(), workspace)).find((c) => c.name === 'locked');
+      const change = (c: Parameters<typeof updateCredential>[3]) =>
+        refused(() => updateCredential(db(), key, saved?.id as string, c));
+      expect(await change({ secret: { privateKey: locked } })).toMatch(/locked with a passphrase/);
+
+      // One saved without it before: still renamed and given another user, and its run says why.
+      await db()
+        .updateTable('credential')
+        .set({
+          secret_enc: seal(key, JSON.stringify({ privateKey: locked }), `credential:${saved?.id}`),
+        })
+        .where('id', '=', saved?.id as string)
+        .execute();
+      expect(await change({ name: 'older', fields: { username: 'netops' } })).toBe('done');
+      const dir = mkdtempSync(join(tmpdir(), 'afs-locked-'));
+      const run = await runCredentials(db(), key, [saved?.id as string], join(dir, 'c'));
+      expect(run.notes.join()).toMatch(/locked with a passphrase and none is saved with it/);
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('AFS-498: variables that change how a run works are refused; saved ones stay editable', async () => {
+      const make = (secret: Record<string, string>, name = 'vars') =>
+        refused(() => createCredential(db(), key, workspace, { name, kind: 'env', secret }));
+      for (const name of [
+        'PATH',
+        'LD_PRELOAD',
+        'PYTHONPATH',
+        'ANSIBLE_CONFIG',
+        'ANSIBLE_INVENTORY',
+        'ANSIBLE_CALLBACK_PLUGINS',
+        'AFS_URL',
+        'AFS_TOKEN',
+        'AFD_SECRET_VARS',
+      ])
+        expect(await make({ [name]: 'x' })).toMatch(
+          new RegExp(`^invalid.*${name} cannot be given to a run`),
+        );
+      const fine = {
+        ANSIBLE_TIMEOUT: '10',
+        ANSIBLE_NET_USERNAME: 'x',
+        HTTPS_PROXY: 'x',
+        MY_PATH: 'x',
+      };
+      expect(await make(fine)).toBe('done');
+      const saved = (await listCredentials(db(), workspace)).find((c) => c.name === 'vars');
+      const id = saved?.id as string;
+      await db()
+        .updateTable('credential')
+        .set({
+          has_json: JSON.stringify(['PATH']),
+          secret_enc: seal(key, JSON.stringify({ PATH: '/usr/bin' }), `credential:${id}`),
+        })
+        .where('id', '=', id)
+        .execute();
+      const change = (c: Parameters<typeof updateCredential>[3]) =>
+        refused(() => updateCredential(db(), key, id, c));
+      expect(await change({ name: 'older vars' })).toBe('done');
+      expect(await change({ secret: { PATH: '/usr/bin:/bin', TOKEN: 'x' } })).toBe('done');
+      expect(await change({ secret: { PATH: '/usr/bin', LD_PRELOAD: 'x' } })).toMatch(/LD_PRELOAD/);
+      const run = await runCredentials(db(), key, [id], 'unused');
+      expect(run.notes.join()).toMatch(/PATH, TOKEN\. PATH can stop Ansible/);
     });
 
     it('each kind holds what it is for, and refuses the rest', async () => {

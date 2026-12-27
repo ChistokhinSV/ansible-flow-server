@@ -6,8 +6,8 @@ import { inventoryTool } from '@ansible-flow/core/ai/inventory';
 import { readInventory } from '@ansible-flow/core/inventory/files';
 import type { Git } from '../projects/git';
 import { deepMasked, Overlay, withoutSecret } from './inventory';
-import { type HiddenAt, hiddenByAnchor } from './mask';
-import { NAME_MASK, secretInText, secretLooking } from './secretNames';
+import { brokenLine, type HiddenAt, hiddenByAnchor } from './mask';
+import { NAME_MASK, secretInText, secretLooking, VALUE_MASK } from './secretNames';
 
 export const INVENTORY_TOOL = {
   name: 'inventory',
@@ -84,7 +84,7 @@ export async function listInventory(
         const data = await readInventory(overlay.fs(), chosen);
         hiddenAt = hiddenByAnchor([...data.texts, ...data.varFiles]);
         return {
-          data: { ...data, problems: data.problems.map(withoutSecret) },
+          data: { ...data, problems: data.problems.map((p) => withoutSecret(p, data.texts)) },
           label: `${chosen} at ${answer.commit?.slice(0, 12)}`,
         };
       },
@@ -120,7 +120,14 @@ export function maskListed(text: string, hiddenAt?: HiddenAt): string {
     .map((line) => {
       if (/\$ANSIBLE_VAULT/.test(line)) return line.replace(/\$ANSIBLE_VAULT.*$/, '(vaulted)');
       const listed = /^(\s*- [^=\s]+ = )(.*?)(\s{2}\([^()]*:\d+\))?$/.exec(line);
-      if (!listed) return line;
+      if (!listed) {
+        // AFS-505: a broken INI line, listed as a name with spaces in it.
+        const broken = /^(\s*- )(.+?) = .*?(\s{2}\([^()]*:\d+\))?$/.exec(line);
+        const [, dash = '', name = '', where = ''] = broken ?? [];
+        return broken && brokenLine(name, /\(([^()]*):\d+\)$/.exec(where)?.[1] ?? '')
+          ? `${dash}${VALUE_MASK}${where}`
+          : line;
+      }
       const [, head = '', shown = '', where = ''] = listed;
       const name = head.replace(/^\s*- | = $/g, '');
       const [, file = '', at = ''] = /\(([^()]*):(\d+)\)$/.exec(where) ?? [];

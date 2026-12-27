@@ -693,7 +693,10 @@ for (const [name, config] of databases) {
         expect((await get(net, '/api/v2/runs?operation=c-lab')).status).toBe(403);
         // AFS-408: the old name of the filter is told so, not taken for a list of every workspace.
         expect((await get(net, `/api/v2/runs?config=${c2}`)).status).toBe(400);
-        expect((await get(net, '/api/v2/runs?by=otto')).status).toBe(403);
+        // AFS-499: with no workspace, project or operation named, it is this workspace's.
+        const his = await get(net, '/api/v2/runs?by=otto');
+        expect(his.status).toBe(200);
+        expect(his.body.map((r: { id: string }) => r.id)).toEqual([ofB.id]);
         expect((await get(net, `/api/v2/runs?by=otto&project=${core.id}`)).status).toBe(200);
         // What spans workspaces is not for it.
         expect((await get(net, `/api/v2/users/${ids.gary}/access`)).status).toBe(403);

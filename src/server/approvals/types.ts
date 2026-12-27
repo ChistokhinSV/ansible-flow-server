@@ -259,7 +259,7 @@ export function comparedLines(
           : `same${c.how ? ` (${c.how})` : ''}`
         : c.is === 'differs'
           ? `${plural ? 'differ' : 'differs'}${c.how ? `: ${c.how}` : ''}`
-          : 'not verified';
+          : `not verified${c.how ? `: ${c.how}` : ''}`;
     return { key, label, is: c.is, text: `${label}: ${text}` };
   });
 }

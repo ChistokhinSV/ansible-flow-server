@@ -268,9 +268,29 @@ for (const [name, config] of databases) {
       expect(await status('GET', '/api/v2/approvals')).toBe(200);
       expect(await status('GET', '/api/v2/approvals?workspace=net')).toBe(200);
       expect(await status('GET', '/api/v2/approvals?workspace=lab')).toBe(403);
+      // AFS-499: and so does the list of runs.
+      const queue = new RunQueue(db(), database.kind, key);
+      for (const project of [core.id, toys.id])
+        await queue.enqueue(
+          {
+            operation: 'c-1',
+            project,
+            commit: 'a'.repeat(40),
+            ref: 'main',
+            flow: { file: 'ping.flow.yaml', key: 'ping', name: 'Ping', version: 1 },
+            mode: 'check',
+            inputs: {},
+            targets: [],
+            credentials: [],
+          },
+          {},
+          { id: 'u-dana', login: 'dana' },
+        );
+      const runs = await call('GET', '/api/v2/runs', token);
+      expect(runs.json().map((r: { project: string }) => r.project)).toEqual([core.id]);
+      expect((await call('GET', '/api/v2/runs', admin)).json()).toHaveLength(2);
       // What spans workspaces is out of its reach.
       expect(await status('GET', '/api/v2/workspaces')).toBe(403);
-      expect(await status('GET', '/api/v2/runs')).toBe(403);
       expect(await status('GET', '/api/v2/users')).toBe(403);
       expect(await status('GET', '/api/v2/audit')).toBe(403);
       const refused = await call('GET', '/api/v2/workspaces/lab', token);

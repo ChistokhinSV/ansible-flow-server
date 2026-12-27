@@ -407,6 +407,30 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
     return withMissing(access, project);
   });
 
+  /**
+   * AFS-498: a project set to a branch its repository has not has no commit, and nothing of it can
+   * be launched. The source is asked; when it cannot be read, the server's own copy is. A repository
+   * without a commit has no branch yet: any name is the one its first push makes.
+   */
+  const missingBranch = async (next: Project): Promise<string | undefined> => {
+    let branches: string[];
+    let unread = '';
+    try {
+      branches = next.gitUrl
+        ? await deps.git.remoteBranches(next.gitUrl, await deps.sync.auth(next))
+        : await deps.git.branches(next.id);
+    } catch (e) {
+      if (!(e instanceof GitError)) throw e;
+      // Another address that does not answer: the project says why, as for a new project.
+      const now = await getProject(db, next.id);
+      if (now?.gitUrl !== next.gitUrl) return undefined;
+      branches = await deps.git.branches(next.id).catch(() => []);
+      unread = ` in the server's copy, and the source cannot be read now (${e.message})`;
+    }
+    if (!branches.length || branches.includes(next.gitRef)) return undefined;
+    return `The repository has no branch ${next.gitRef}${unread} (it has ${branches.slice(0, 8).join(', ')}). Nothing was changed: push the branch first, or name one of these`;
+  };
+
   type ProjectChangeBody = {
     name?: string;
     description?: string | null;
@@ -442,7 +466,13 @@ export function registerProjects(app: FastifyInstance, deps: ProjectDeps): void 
           error: 'forbidden',
           message: 'Only an administrator makes a project a library',
         });
-      const changed = await updateProject(db, request.params.id, request.body, deps.allowLocal);
+      const changed = await updateProject(
+        db,
+        request.params.id,
+        request.body,
+        deps.allowLocal,
+        missingBranch,
+      );
       request.log.info({ by: me.login, project: changed.key }, 'Project changed');
       // A new source or branch is looked at right away.
       const moved =

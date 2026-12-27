@@ -27,6 +27,7 @@ import {
   allNames,
   bindingsOf,
   CREDENTIAL_VAR,
+  changedHosts,
   checkBindings,
   hostCredentials,
 } from './credentials';
@@ -818,6 +819,28 @@ export async function inventoryTextAt(
   const kept = await inventoryKept(db, id, version, read);
   // AFS-489: kept by an older server, its texts may be changed and its unsafe marks lost.
   return kept === undefined || (isDynamicRead(read) && isOldAnswer(kept)) ? undefined : kept;
+}
+
+type TextAt = { id: string; version: number; read: number | null };
+
+/**
+ * AFS-498: what two launches' workspace inventories give the same hosts otherwise
+ * (`changedHosts`). Undefined: one of the texts is no longer kept, or does not read.
+ */
+export async function hostsChanged(
+  db: Kysely<Schema>,
+  then: TextAt,
+  now: TextAt,
+  hosts: readonly string[],
+): Promise<{ address: string[]; other: string[] } | undefined> {
+  if (then.id === now.id && then.version === now.version && then.read === now.read)
+    return { address: [], other: [] };
+  const side = async (at: TextAt) => {
+    const text = await inventoryTextAt(db, at.id, at.version, at.read);
+    return text === undefined ? undefined : { text, model: (await modelOfText(text)).model };
+  };
+  const [a, b] = [await side(then), await side(now)];
+  return a && b ? changedHosts(a, b, hosts) : undefined;
 }
 
 const isDynamicRead = (read?: number | null): read is number => read !== undefined && read !== null;

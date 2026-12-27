@@ -27,11 +27,23 @@ change a stored secret, send the whole secret again). Each secret field can be *
 | `awx`               | `url`                | `token`                    | [Importing AWX templates](import-playbooks.md#import-from-awx-or-automation-controller) (never exposed to runs) |
 | `netbox` / `zabbix` | `address`            | `token`                    | Posting [published operation](actions.md) results back to NetBox or Zabbix                                      |
 
+- **One vault password per run.** An operation takes one `vault` credential. The run tries it on every
+  vaulted value, whatever its vault id: `vaultId` is a label for people. Values locked with different
+  passwords cannot be used in one run; re-key them to one password.
+- **Names an `env` credential cannot have.** Variables that change how Ansible or the server runs are
+  refused: `PATH`, `HOME`, `LD_…`, `AFS_…`, `AFD_…`, `PYTHONPATH`, `ANSIBLE_CONFIG`,
+  `ANSIBLE_INVENTORY`, `ANSIBLE_ROLES_PATH`, the `ANSIBLE_…_PLUGINS` folders and a few more. Set
+  those in the execution environment image or in the project's `ansible.cfg`. A credential saved with
+  such a name before stays as it is and can be changed; the run's output warns of it.
+- **Passwords are data.** A password or a user name with `{{` in it is given to Ansible as it is and is
+  never read as a template.
+
 ## SSH keys and host keys
 
 - **SSH keys with a passphrase**: during a run, passphrase-protected SSH keys are unlocked into an
   `ssh-agent` inside the container, so the execution environment image **must include
   `openssh-client`**. A wrong passphrase fails the run with `"The SSH key could not be unlocked"`.
+  A locked key is not saved without its passphrase.
 - **SSH Git mirrors and host keys**: SSH host keys of external Git sources are **trusted on first
   use** (stored in `<data>/repos/known_hosts`, fingerprint shown on **Settings** and audited as
   `git.host-key-trusted`). If the remote host later presents a different key, syncing stops with an

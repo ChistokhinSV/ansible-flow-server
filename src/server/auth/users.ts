@@ -179,7 +179,7 @@ export async function createUser(db: Db, input: NewUser): Promise<User> {
   return userOf(row, []);
 }
 
-async function otherAdmins(db: Db, id: string): Promise<number> {
+export async function otherAdmins(db: Db, id: string): Promise<number> {
   const row = await db
     .selectFrom('user_account')
     .select((eb) => eb.fn.countAll().as('n'))

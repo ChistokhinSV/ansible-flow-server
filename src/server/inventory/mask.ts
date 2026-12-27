@@ -445,8 +445,15 @@ function iniLines(lines: string[]): string[] {
     return first + (secretInLine(left) ? shown.replace(/\s[#;].*$/, '') : shown);
   });
 }
-const hasSecretWord = (line: string) =>
+export const hasSecretWord = (line: string) =>
   line.split(/[\s=:"',{}]+/).some((w) => w && secretLooking(w));
+
+/**
+ * AFS-505: a line of an INI `[group:vars]` section without `=` is read as one name with all of it
+ * (`passphrase: …`), so the name itself holds what a secret-looking word is given.
+ */
+export const brokenLine = (key: string, file: string): boolean =>
+  !YAML_PATH.test(file) && /[\s:]/.test(key) && (secretInLine(key) || hasSecretWord(key));
 
 const YAML_PATH = /\.(ya?ml|json)$|(^|\/)(host|group)_vars\//i;
 const VARS_PATH = /(^|\/)(host|group)_vars\//i;

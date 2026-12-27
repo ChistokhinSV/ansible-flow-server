@@ -12,6 +12,8 @@ describe('which addresses the server fetches from', () => {
       'https://git.example.net/network/flows.git',
       'ssh://git@git.example.net:2222/network/flows.git',
       'git@git.example.net:network/flows.git',
+      // AFS-498: a path from the host's root, as git takes it.
+      'git@git.example.net:/srv/git/flows.git',
     ])
       expect(gitUrlProblem(url, false), url).toBeUndefined();
   });
