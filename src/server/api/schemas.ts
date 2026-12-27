@@ -2603,7 +2603,11 @@ export const ANSWERS = {
     {},
     'A draft and its flow',
   ),
-  draftEdited: obj({ revision: int }, { created: str, pasted: strings }, "The draft's revision"),
+  draftEdited: obj(
+    { revision: int },
+    { created: str, pasted: strings, notes: strings },
+    "The draft's revision",
+  ),
   draftUndone: obj(
     { revision: int, steps: strings },
     {

@@ -93,6 +93,34 @@ describe("the draft's frame", () => {
     });
   });
 
+  it('hands what a paste left to look at to the page, where it stays (AFS-525)', async () => {
+    const told: Record<string, unknown>[] = [];
+    vi.stubGlobal('parent', { postMessage: (m: Record<string, unknown>) => told.push(m) });
+    let answer: Record<string, unknown> = { revision: 2, notes: ['Kept as written: files/a.txt'] };
+    vi.stubGlobal(
+      'fetch',
+      async () => ({ ok: true, status: 200, json: async () => answer }) as Response,
+    );
+    const root = document.createElement('div');
+    document.body.append(root);
+    editDraft({ root, draft: 'd1', me: 'dana', theme: 'dark', stateKey: 'k', tab: 'tab-b' });
+    const paste = () =>
+      transport?.post({ type: 'command', reqId: 1, command: { kind: 'pasteNodes', text: 'x' } });
+    const pasted = () => told.filter((m) => m.type === 'afs-draft-pasted');
+    paste();
+    await vi.waitFor(() =>
+      expect(pasted()).toEqual([
+        { type: 'afs-draft-pasted', notes: ['Kept as written: files/a.txt'] },
+      ]),
+    );
+    // A paste with nothing to say clears the notes of the one before.
+    answer = { revision: 3 };
+    paste();
+    await vi.waitFor(() =>
+      expect(pasted().at(-1)).toEqual({ type: 'afs-draft-pasted', notes: [] }),
+    );
+  });
+
   it('tells the page which fields hold text the draft does not, and never says it is in (AFD-505)', async () => {
     const told: Record<string, unknown>[] = [];
     const page = { postMessage: (m: Record<string, unknown>) => told.push(m) };

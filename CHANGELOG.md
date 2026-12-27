@@ -6,6 +6,7 @@ All notable changes to Ansible Flow Server.
 
 ### Added
 
+- **Paste Ansible tasks** while editing a flow: copy tasks, a block or a whole play from a playbook and press Ctrl+V on the canvas. Each task becomes a step bound to its module, wired in order; a play becomes one subflow. A message lists what to look at: relative paths, variables the tasks do not set, handlers that were not copied. Vaulted values are not copied.
 - An inventory variable can be encrypted on the pages: **Add variable** and **Replace** have **Encrypt with**, which takes a vault password of the workspace's credentials. The value is written as Ansible Vault text, in a project's inventory or a workspace's, and is never shown again. The API has it too: `POST /api/v2/credentials/{id}/encrypt`.
 - Approval evidence says when a device has another address, or other variables, than in the check.
 - A run says who paused it. The list of a run's hosts can be asked for one result only (`?count=`).

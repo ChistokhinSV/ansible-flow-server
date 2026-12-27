@@ -470,7 +470,14 @@ export function registerDrafts(
         },
       },
     },
-    editing((id, me, body: { command: FlowCommand }) => drafts.apply(id, me, body.command)),
+    editing(async (id, me, body: { command: FlowCommand }) =>
+      drafts.apply(
+        id,
+        me,
+        body.command,
+        body.command.kind === 'pasteNodes' ? await moduleNames(id) : undefined,
+      ),
+    ),
   );
   app.post<{ Params: { id: string }; Body: unknown }>(
     '/api/v1/drafts/:id/undo',
@@ -781,6 +788,21 @@ export function registerDrafts(
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** AFS-525: a module's full name in the flow's image; undefined until its catalog is read. */
+  async function moduleNames(id: string) {
+    const draft = await drafts.get(id);
+    const project = draft && (await drafts.projectOf(id));
+    if (!project || !deps.catalog) return undefined;
+    // An environment that cannot be read stops no paste: the short names stay as written.
+    const state = await imageOf(project.id, draft.file).then(
+      (image) => deps.catalog?.get(image),
+      () => undefined,
+    );
+    if (state?.state !== 'ready') return undefined;
+    const { index } = state;
+    return (name: string, collections: string[]) => index.resolve(name, collections).fqcn;
   }
 
   async function scriptText(
