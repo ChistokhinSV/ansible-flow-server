@@ -1,6 +1,6 @@
 // AFS-308: inventories that are not named hosts* or inventory*: a root lab.ini or a YAML
 // inventory reads as one; a playbook, a tool's INI settings or a variables file does not.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { inventoryFor } from '../../src/server/awx/imports';
 import { looksLikeInventory, rootInventories } from '../../src/server/inventory/found';
 
@@ -27,6 +27,14 @@ describe('a root file that reads as an inventory', () => {
     expect(looksLikeInventory('vars.yml', 'ntp_server: 192.0.2.1\n')).toBe(false);
     expect(looksLikeInventory('compose.yml', 'services:\n  web:\n    image: x\n')).toBe(false);
     expect(looksLikeInventory('bad.yml', 'a: [\n')).toBe(false);
+  });
+
+  it('prints no line of the file, whatever its tags', () => {
+    const warned = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    const text = 'all:\n  vars:\n    ansible_password: !unsafe "Fict-Pass-1"\n';
+    expect(looksLikeInventory('lab.yml', text)).toBe(true);
+    expect(warned).not.toHaveBeenCalled();
+    warned.mockRestore();
   });
 
   it('reads only root INI and YAML files', async () => {

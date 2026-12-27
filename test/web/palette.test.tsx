@@ -92,6 +92,29 @@ describe('the page’s colours for the canvas', () => {
   });
 });
 
+// AFS-485: Ansible's own colours in the output are read, so each is 4.5:1 on the output's ground.
+it('the output’s colours are readable in every theme', () => {
+  const lum = (hex: string) =>
+    [1, 3, 5]
+      .map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, v, i) => sum + v * ([0.2126, 0.7152, 0.0722][i] ?? 0), 0);
+  const all = (name: string) =>
+    [...STYLES.matchAll(new RegExp(`^\\s*${name}:\\s*(#[0-9a-f]{6});`, 'gm'))].map(
+      (m) => m[1] ?? '',
+    );
+  const grounds = all('--code-bg');
+  expect(grounds).toHaveLength(3);
+  const weak: string[] = [];
+  for (let n = 0; n < 16; n++)
+    all(`--ansi-${n}`).forEach((colour, theme) => {
+      const pair = [lum(colour), lum(grounds[theme] ?? '')].sort((a, b) => b - a);
+      const ratio = ((pair[0] ?? 0) + 0.05) / ((pair[1] ?? 0) + 0.05);
+      if (ratio < 4.5) weak.push(`--ansi-${n} ${colour}: ${ratio.toFixed(2)}`);
+    });
+  expect(weak).toEqual([]);
+});
+
 describe('following the page when the device turns light or dark', () => {
   it('gives the designer the page’s new colours', () => {
     const roles: Record<string, string> = { '--canvas-ground': '#12171e' };

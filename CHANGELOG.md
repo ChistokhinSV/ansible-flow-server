@@ -8,6 +8,12 @@ Carries Ansible Flow Designer 2.0.0-rc.6.
 
 ### Added
 
+- An inventory variable can be encrypted on the pages: **Add variable** and **Replace** have **Encrypt with**, which takes a vault password of the workspace's credentials. The value is written as Ansible Vault text, in a project's inventory or a workspace's, and is never shown again. The API has it too: `POST /api/v2/credentials/{id}/encrypt`.
+- Approval evidence says when a device has another address, or other variables, than in the check.
+- A run says who paused it. The list of a run's hosts can be asked for one result only (`?count=`).
+- The queue says when a run waits for the run its schedule started before.
+- **Give up on it** also works for a run whose container engine does not answer.
+- The server notices when two workers use one identity (a copied data folder): the worker reads "not ready", gets no job, and the audit log says so.
 - A worker whose container engine does not answer, or whose disk is full, is shown as not ready with the reason. It takes no run; runs wait or go to their next target.
 - The API is also served at `/api/v2`, with the same routes, rights and answers as `/api/v1`. `GET /api/meta` says which API versions the server speaks and what each offers. An unknown address under `/api` answers 404 in JSON, also under `/api/v2`. Addresses that moved in 1.4 now point to their `/api/v2` place.
 - An operation's check over the API says the plan a launch would run (the commit, the devices in order, the inventory version, the inputs, approvals) with a fingerprint. A launch that sends the fingerprint runs only that plan: when something changed since, it is refused with the plan as it is now and nothing runs. A real run started with a token at `/api/v2` must send it. **Run again** and a published operation's run have the same check and fingerprint; a published operation's runner sees the plan without its credentials. Each run keeps the plan it was launched with, scheduled runs included. The launch form runs what it showed: when something changed before the run started, nothing runs and the form says what changed. Over MCP, an agent's real run needs the fingerprint of the plan it showed.
@@ -101,6 +107,15 @@ Carries Ansible Flow Designer 2.0.0-rc.6.
 
 ### Changed
 
+- A schedule's runs never overlap, also when the project may run several at once.
+- A flow whose approvals cannot wait for a person is refused at the launch, with the reason.
+- A queued run does not start when a credential it uses was changed after its launch.
+- A locked SSH key needs its passphrase when it is saved, an operation takes one vault password, and environment variables that change how Ansible or the server runs (such as `PATH` or `ANSIBLE_CONFIG`) are refused. Credentials saved before stay.
+- A directory's person filter that does not read is refused. One that matches nobody disables nobody, and a sync never disables the only administrator left.
+- A token for one workspace lists that workspace's runs instead of an error.
+- A project cannot be changed to a branch that is not there.
+- Trusted summaries stay inside their own box on the page and no longer keep `class` attributes.
+- A worker's log says when the server's certificate did not match, and how many jobs it runs at once.
 - Results of scenarios count only for this version's way to check and the image the flow runs in now. Others read as not checked: run the scenarios again before a real run that needs them.
 - Hosts with credentials named in the inventory use only those. If such hosts need a become password, name it there too: the operation's is not used for them any more. Hosts that name only a become password connect as before.
 - Whoever made or changed a schedule, or changed the operation after a schedule or signed link was made, does not decide the approvals of its runs.
@@ -187,6 +202,36 @@ Carries Ansible Flow Designer 2.0.0-rc.6.
 
 ### Fixed
 
+- A device stopped while a step ran on it reads "stopped in" that step, not "stopped before" it, on its line and in the run's header.
+- A device or the controller reached by a second name, or moved with `add_host`, no longer reads **effect verified** after a later change to it. A device whose name cannot be looked up reads unknown when another device is changed after its check; giving it an address avoids that.
+- A rollback that went well no longer reads "recovery failed" when its devices leave the subflow as failed.
+- A flow with a module step that can never run, such as `include_role`, is refused with the reason. A mistyped built-in module and a step tagged `never` are named.
+- An imported task file whose include is tagged `never` no longer runs.
+- Run output and the debugger also hide SNMP communities and passwords inside URLs.
+- A password written in a repository's inventory with the `!unsafe` tag no longer appears in the server's own log.
+- A password with `{{` in it was read as a template.
+- A broken line in an INI inventory could show a password.
+- The base64 form of a run's secrets is hidden in its output and on its page.
+- A run that ends while the database is away or its disk is full keeps its real result, and no run ends before it started when a worker's clock is behind.
+- A device that failed before contact was lost reads failed at its step, and lost runs count it.
+- A schedule goes on at the right time after the server's clock was ahead.
+- A webhook or mail server that hangs no longer holds up everyone's notifications.
+- Git sources: the reason is shown instead of git's advice, and `git@host:/path` keeps its path from the root.
+- An empty environment variable no longer hides a saved setting, and settings that need each other apply at one start.
+- Health checks and pages answer signed-in browsers while the database is away.
+- A backup can be restored into a server that has only started once, and a full disk gives a clear message.
+- Files a killed server had unpacked to read a commit are removed at the next start.
+- Runs with more than 500 devices: the Failed filter and the result groups show their devices.
+- The debugger named the person who launched a run as the one who paused it, and sometimes a login instead of a name.
+- The launch page no longer says "Reading the inventory" forever to people who may not read it, or when the read fails.
+- Runs, Audit log and History in the menu show the whole list again after a filter.
+- The keyboard focus stays near the button you pressed after saving start values, opening the publish form or reading older entries.
+- Long paths in a failure's reason no longer widen the page on a phone, and the browser tab names the run in the Report view.
+- Live output no longer breaks non-English letters and colours. Green output is easier to read in the light theme, and the chosen tab can be told with Windows contrast themes.
+- Running an operation again asks whether it is a check or a real run.
+- After a reload with full browser storage, the Files page says that unsaved changes are an older copy.
+- A page left open while the server was updated asks to be reloaded.
+- Looking at a variable without choosing a host says to name one.
 - Before a check run, the server also looks at the action plugins and collections in your repository. What sits behind a link out of the repository is reported as not known.
 - An inventory value that is text, such as 0600, stays text when you type another value over it.
 - **Effect verified** needs a check that looked at the device itself, after any change of its own. A look at the controller, a ping or a plain wait no longer counts, and a change made through the device's address or its second name does. A report written on the controller, or a copy to a backup server, leaves the device verified. After a step ran over its timeout the effect stays **unknown**. After a rollback, a ping is still enough for **recovery verified**.
@@ -238,6 +283,8 @@ Carries Ansible Flow Designer 2.0.0-rc.6.
 - The draft of a flow that was deleted or renamed can be opened and saved; Save says it puts the file back.
 - Many open tabs no longer block Approve, Stop or loading pages. With four or more live pages open, tabs in the background are updated about every half minute, and at once when shown.
 - A run's output is no longer shown twice after a dropped connection.
+- A run opened while it writes shows the end of its output, not the top, also after changing between **Report** and **Diagram**.
+- F10 or F8 pressed just as a paused run goes on does what the bar says at that moment.
 - Live pages reconnect by themselves after a server restart behind a proxy.
 - A live page stops and says why, with Reload, when your access was taken away or you are signed out; it no longer looks as if it were still followed.
 - A draft begun before 2.0.0 no longer saves misread values such as `mode: 600` for `mode: 0600`: values nobody changed go back to what the file says, and Save lists those to look at.

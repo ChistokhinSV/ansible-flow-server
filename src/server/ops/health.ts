@@ -34,12 +34,29 @@ export interface ReadinessDeps {
   /** AFS-200: the settings saved for the next start (settings/settings.ts). */
   restartNeeded?: () => string[];
   log?: { error(o: object, m: string): void; warn(o: object, m: string): void };
+  /** How long the database may take to answer. */
+  waitMs?: number;
+}
+
+/** AFS-499: a database that hangs does not answer: who asks (Docker, a proxy) does not wait on. */
+const WAIT_MS = 5000;
+
+async function within(ms: number, what: Promise<void>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, no) => {
+    timer = setTimeout(() => no(new Error(`No answer in ${ms} ms`)), ms);
+  });
+  try {
+    await Promise.race([what, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function readiness(d: ReadinessDeps): Promise<Readiness> {
   const checks: Readiness['checks'] = { database: { state: 'ok' } };
   try {
-    await d.database.ping();
+    await within(d.waitMs ?? WAIT_MS, d.database.ping());
   } catch (e) {
     d.log?.error({ err: e }, 'The database does not answer');
     checks.database.state = 'fail';

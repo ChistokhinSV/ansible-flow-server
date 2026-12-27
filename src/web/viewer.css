@@ -184,3 +184,9 @@ fieldset.afd-chips.afd-launch-groups {
 .viewer-refused {
   z-index: 1001;
 }
+
+/* AFS-485: a trusted summary's own styles stay in its box in the side panel, and never lie over
+   the canvas. */
+.afd-summary-html {
+  contain: paint;
+}

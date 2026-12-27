@@ -32,6 +32,9 @@
 //
 // Where a host went wrong is its earliest failing node: inside a subflow the inner step (a pause
 // point works there), except in a rolling subflow, which is one play: the subflow itself.
+import type { FlowDocument, Ulid } from '@ansible-flow/core/flow/types';
+import type { RunSummary } from '@ansible-flow/core/run/events';
+import { readWork } from '@ansible-flow/core/run/work';
 import type { StepRequest } from '../launch/prepare';
 
 /** The part of a flow's nodes this reads: titles, ends, subflows and their rolling setting. */
@@ -40,6 +43,8 @@ export interface FlowStep {
   key?: string;
   title?: string;
   type?: string;
+  /** An end: whether it fails the run. */
+  outcome?: string;
   settings?: { rolling?: string | number } & Record<string, unknown>;
   subflow?: { nodes?: FlowStep[]; edges?: FlowEdge[] };
 }
@@ -69,6 +74,8 @@ export interface ViewOfHosts {
     timings?: Record<string, { start: number; end: number }>;
     problems?: Record<string, Record<string, Problem>>;
     exits?: Record<string, Record<string, string[]>>;
+    /** What each step did on each host, as the designer reads it. */
+    work?: RunSummary['work'];
   };
   step?: {
     /**
@@ -101,6 +108,8 @@ export interface HostAt {
   after?: true;
   /** AFS-256: a stopped host that waited at `node`, an approval, when the run was stopped. */
   waiting?: true;
+  /** AFD-494: a stopped host that had started `node` and not finished it. */
+  inside?: true;
   /** AFS-256: a failed host that `node`, an approval, did not let on (rejected or timed out). */
   notApproved?: 'rejected' | 'timed out';
 }
@@ -323,6 +332,13 @@ export function hostSets(
     else wrong(host, p, { host, msg: why });
   }
 
+  // AFD-494: whether the host had started the step, by the designer's own rule, so that the
+  // header and the host's line say the same. Older runs do not tell.
+  const work = s.work?.told
+    ? readWork({ nodes, edges } as unknown as FlowDocument, s as RunSummary)
+    : undefined;
+  const started = (node: string, host: string) => !!work?.of(node as Ulid, host)?.cut;
+
   // AFS-247: once the outcome play ran, a host it did not fail went well: only a run that ended
   // before it (stopped, or stopped early) has hosts that stopped before the end.
   let stoppedHosts: string[] = [];
@@ -356,6 +372,15 @@ export function hostSets(
     }
     // The hosts already at one of the flow's ends (the wires into them, as the canvas counts).
     const finished = reached(nodes, edges, s.nodes ?? {}, hosts, view?.stoppedAt);
+    // AFS-517: at an end that fails the run it went wrong, as the outcome play would have said:
+    // at the step that sent it there.
+    const failing = nodes.filter((n) => n.type !== 'end' || n.outcome === 'failed');
+    for (const host of reached(failing, edges, s.nodes ?? {}, hosts, view?.stoppedAt) ?? []) {
+      const p = first(host);
+      const against = p ? undefined : notLetOn(host);
+      if (against && !failed.has(host) && !unreachable.has(host)) failed.set(host, against);
+      else wrong(host, p, { host });
+    }
     stoppedHosts = hosts.filter((h) => !failed.has(h) && !unreachable.has(h) && !finished?.has(h));
   }
   const bad = new Set([...failed.keys(), ...unreachable.keys(), ...stoppedHosts]);
@@ -378,6 +403,7 @@ export function hostSets(
         ...at(host, node),
         ...(after ? { after: true as const } : {}),
         ...(waiting ? { waiting: true as const } : {}),
+        ...(!after && !waiting && node && started(node, host) ? { inside: true as const } : {}),
       };
     }),
     handled: hosts
@@ -421,6 +447,22 @@ function reached(
       });
   };
   return new Set(ends.flatMap((end) => arrivals(end, new Set())));
+}
+
+/**
+ * AFS-517: the hosts of a run that ended short which were already at an end of the flow, each with
+ * the step it went wrong at when that end fails the run. None without the flow.
+ */
+export function endedHosts(
+  view: ViewOfHosts | undefined,
+  nodes: readonly FlowStep[],
+  edges: readonly FlowEdge[],
+): Map<string, HostAt | undefined> {
+  const hosts = (view?.summary?.hosts ?? []).filter(named);
+  const at = reached(nodes, edges, view?.summary?.nodes ?? {}, hosts, view?.stoppedAt);
+  if (!at?.size) return new Map();
+  const wrong = new Map(hostSets(view, nodes, true, edges).failed.map((h) => [h.host, h]));
+  return new Map([...at].map((h) => [h, wrong.get(h)]));
 }
 
 /** The hosts a choice takes, in the run's order; `includeHandled` adds the handled ones. */
@@ -513,9 +555,11 @@ export function hostsOfReasons(reasons: readonly HostReason[], codes: readonly s
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** Where a stopped host stopped, as a word before the step: after, at (an approval), before. */
-export function stoppedWord(h: Pick<HostAt, 'after' | 'waiting'>): string {
-  return h.after ? 'after' : h.waiting ? 'at' : 'before';
+/** Where a stopped host stopped, as a word before the step: after, at (an approval), in, before. */
+export function stoppedWord(
+  h: Pick<HostAt, 'after' | 'waiting' | 'inside'>,
+): 'after' | 'at' | 'in' | 'before' {
+  return h.after ? 'after' : h.waiting ? 'at' : h.inside ? 'in' : 'before';
 }
 
 /**

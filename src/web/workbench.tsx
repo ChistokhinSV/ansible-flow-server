@@ -42,7 +42,7 @@ import {
   WatchView,
 } from './debugger';
 import { tellFrame } from './runFeed';
-import type { ShownStep } from './stepBar';
+import { pausedByName, type ShownStep } from './stepBar';
 import { Icon, keepFold, keptFold, Splitter, useKeptSize } from './ui';
 
 export type SideView = 'debug' | 'details';
@@ -134,20 +134,29 @@ export function useWorkbenchState(debug: boolean): WorkbenchState {
 
 /**
  * AFS-284: a terminal's output follows its end while it grows, unless the reader scrolled up; and
- * lands on its end when it comes into sight (a hidden box has no height to scroll). Returns what
- * the output's scroll event calls.
+ * lands on its end when it comes into sight (a hidden box has no height to scroll). AFS-518: so
+ * does a box drawn after its output (the page did not know yet which view to show, or the person
+ * changed the view): it is a new element, and nothing else says so. `inSight` is asked once the
+ * page is drawn. Returns what the output's scroll event calls.
  */
 export function useFollowEnd(
   ref: { current: HTMLElement | null },
   output: unknown,
-  inSight: boolean,
+  inSight: () => boolean,
 ): (e: { currentTarget: HTMLElement }) => void {
   const follow = useRef(true);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: when the output grows or shows
+  const last = useRef<{ el: HTMLElement | null; output: unknown; shown: boolean }>(undefined);
+  // After every render: a box that was replaced shows in its ref alone.
   useEffect(() => {
     const el = ref.current;
-    if (el && inSight && follow.current) el.scrollTop = el.scrollHeight;
-  }, [output, inSight]);
+    const shown = inSight();
+    const was = last.current;
+    last.current = { el, output, shown };
+    if (was?.el === el && was.output === output && was.shown === shown) return;
+    // A box of its own starts at its top, whatever the one before it was scrolled to.
+    if (was?.el !== el) follow.current = true;
+    if (el && shown && follow.current) el.scrollTop = el.scrollHeight;
+  });
   return useCallback((e) => {
     const el = e.currentTarget;
     // A box out of sight scrolls to 0: that is not the reader scrolling up.
@@ -351,14 +360,15 @@ export function DebugWorkbench({
     if (!drives) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      const command = debugKey(e, paused);
+      // AFS-518: whether it is paused is read at the press, as `send` is.
+      const command = debugKey(e, !!sRef.current.pause);
       if (!command) return;
       e.preventDefault();
       if (!e.repeat) void sRef.current.send(command);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [drives, paused]);
+  }, [drives]);
 
   // Ctrl+Shift+D: the Run and Debug view, as in VS Code (again: the side bar closes). AFS-266:
   // Ctrl+B folds the side bar and unfolds it, Ctrl+J the panel; the person's choice is kept.
@@ -519,6 +529,7 @@ export function DebugWorkbench({
     <DebugToolbar s={s} going={going} onRestart={onRestart} continueRef={continueRef} />
   );
 
+  const pauser = pausedByName(run, s.pause);
   // AFS-294: a debug run that ended says so as every run does ("went well · in 2 min · 4 hosts");
   // one stopped at a step keeps the debugger's line, which names the step.
   const status =
@@ -527,11 +538,11 @@ export function DebugWorkbench({
         <strong title={s.pause?.kind === 'failure' ? s.pause.retryRefused : undefined}>
           {s.reason}
         </strong>
-        {going && mayDrive && s.pause && <span> · paused by {launcher}</span>}
+        {going && mayDrive && pauser && <span> · paused by {pauser}</span>}
         {going && !mayDrive && (
           <span className="muted">
             {' '}
-            · {s.pause ? `Paused by ${launcher}` : `Debugged by ${launcher}`}: only {launcher} or an
+            · {pauser ? `Paused by ${pauser}. ` : ''}Debugged by {launcher}: only {launcher} or an
             administrator drives it and sees its variables
           </span>
         )}
@@ -642,8 +653,8 @@ export function DebugWorkbench({
               )}
               {debug && going && !mayDrive && (
                 <p className="muted small wb-empty" data-debug-reader>
-                  {s.pause ? `Paused by ${launcher}` : `Debugged by ${launcher}`}: only {launcher}{' '}
-                  or an administrator drives it and sees its variables.
+                  {pauser ? `Paused by ${pauser}. ` : ''}Debugged by {launcher}: only {launcher} or
+                  an administrator drives it and sees its variables.
                 </p>
               )}
               {debug && !going && kept}
@@ -683,7 +694,8 @@ export function DebugWorkbench({
             id="wb-canvas"
             aria-label="The run on the flow's canvas"
             hidden={active && !shows('flow')}
-            {...(phone ? { role: 'tabpanel', 'aria-labelledby': 'wb-tab-flow' } : {})}
+            // The tabs are there only with a run on the page (active).
+            {...(active && phone ? { role: 'tabpanel', 'aria-labelledby': 'wb-tab-flow' } : {})}
           >
             {canvas}
             {debug && tools && !phone && (

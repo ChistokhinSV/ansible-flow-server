@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/server/app';
 import { createUser } from '../../src/server/auth/users';
 import { type Config, loadConfig } from '../../src/server/config';
@@ -25,6 +25,19 @@ import { Metrics } from '../../src/server/ops/metrics';
 import { createWorkspace } from '../../src/server/projects/store';
 import { createCredential, reveal } from '../../src/server/secrets/credentials';
 import { loadMasterKey } from '../../src/server/secrets/masterKey';
+import { startServer } from '../../src/server/serve';
+
+/** AFS-499: the disk is full once part of the archive is written. */
+const full = vi.hoisted(() => ({ on: false }));
+vi.mock('tar', async (original) => {
+  const tar = await original<typeof import('tar')>();
+  const create = async (o: { file: string }, files: string[]) => {
+    if (!full.on) return tar.create(o, files);
+    writeFileSync(o.file, 'part of it');
+    throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+  };
+  return { ...tar, create };
+});
 
 const root = mkdtempSync(join(tmpdir(), 'afs-ops-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -131,6 +144,53 @@ describe('backup and restore', () => {
     await expect(restore(configOf(other), file)).rejects.toThrow(/another key than the backup/);
   });
 
+  it('AFS-499: restores into a server that has only started once, not into one that was used', async () => {
+    const from = await server(join(root, 'from-started'));
+    const file = join(root, 'started.tar.gz');
+    await backup(from.config, file);
+    const to = join(root, 'started-once');
+    mkdirSync(to, { recursive: true });
+    cpSync(join(from.config.dataDir, 'master.key'), join(to, 'master.key'));
+    const config = {
+      ...configOf(to),
+      host: '127.0.0.1',
+      port: 0,
+      containerEngine: 'off' as const,
+    };
+    // Its first start: a database, a built-in worker, a certificate of its own, empty folders.
+    const running = await startServer(config, log);
+    await running.stop('test');
+    expect(existsSync(join(to, 'tls', 'state.json'))).toBe(true);
+    expect(existsSync(join(to, 'repos'))).toBe(true);
+    // A certificate someone installed is not the server's to replace.
+    const state = readFileSync(join(to, 'tls', 'state.json'), 'utf8');
+    writeFileSync(join(to, 'tls', 'state.json'), state.replace('self-signed', 'installed'));
+    await expect(restore(config, file)).rejects.toThrow(/has tls\/ already/);
+    writeFileSync(join(to, 'tls', 'state.json'), state);
+
+    await restore(config, file);
+    expect(readFileSync(join(to, 'tls', 'server.crt'), 'utf8')).toBe('certificate\n');
+    expect(readFileSync(join(to, 'repos', 'p1.git', 'HEAD'), 'utf8')).toContain('main');
+    // Now it has data.
+    await expect(restore(config, file)).rejects.toThrow(/database has data/);
+  }, 60_000);
+
+  it('AFS-499: a backup that fails for a full disk says so and leaves nothing behind', async () => {
+    const { config } = await server(join(root, 'full'));
+    const file = join(root, 'full.tar.gz');
+    full.on = true;
+    try {
+      await expect(backup(config, file)).rejects.toThrow(/^No backup was made: the disk is full/);
+    } finally {
+      full.on = false;
+    }
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(join(config.dataDir, '.afs-backup'))).toBe(false);
+    // Room again: the same command works.
+    await backup(config, file);
+    expect(existsSync(file)).toBe(true);
+  });
+
   it('AFS-476: --force with a key of another server is refused before anything is dropped', async () => {
     const theirs = await server(join(root, 'theirs'));
     const file = join(root, 'b-theirs.tar.gz');
@@ -153,7 +213,7 @@ describe('backup and restore', () => {
     }
     // A folder that would be replaced refuses it as early.
     const started = join(root, 'started');
-    mkdirSync(join(started, 'repos'), { recursive: true });
+    mkdirSync(join(started, 'repos', 'p9.git'), { recursive: true });
     const fresh = openDatabase(configOf(started).database);
     await migrate(fresh.db as never);
     const id = await instanceId(fresh.db);

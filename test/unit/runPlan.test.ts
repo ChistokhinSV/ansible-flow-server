@@ -234,6 +234,111 @@ describe('the run plan (AFS-436)', () => {
   });
 });
 
+describe('a real run asks only what it can wait for (AFS-499)', () => {
+  it('an approval inside a subflow: its check and its launch are refused with why; a check run goes', async () => {
+    const flat = readFileSync(join(__dirname, '../fixtures/approval.flow.yaml'), 'utf8');
+    const [head, rest] = flat.split('  - id: 01JCRBN0000000000000000003\n');
+    const [gate, tail] = (rest ?? '').split('  - id: 01JCRBN0000000000000000004\n');
+    const inner = (gate ?? '').replace(/^/gm, '      ').trimEnd();
+    const nested = [
+      head,
+      '  - id: 01JCRBN0000000000000000003\n    key: window\n    type: subflow\n    title: Change window\n',
+      '    ports: [timeout]\n    subflow:\n      nodes:\n',
+      `        - id: 01JCRBN000000000000000000G\n${inner}\n`,
+      '      edges: []\n      boundary:\n        in: 01JCRBN000000000000000000G\n        outputs:\n',
+      ...Object.entries({ ok_hosts: 'approved', failed_hosts: 'rejected', timeout: 'timeout' }).map(
+        ([out, port]) =>
+          `          ${out}:\n            - { node: 01JCRBN000000000000000000G, port: ${port} }\n`,
+      ),
+      `  - id: 01JCRBN0000000000000000004\n${tail}`,
+    ]
+      .join('')
+      .replace('0003, port: approved', '0003, port: ok_hosts')
+      .replace('0003, port: rejected', '0003, port: failed_hosts');
+    const file = 'flows/nested/nested.flow.yaml';
+    const saved = await call({ cookie: dana }, 'POST', `/api/v2/projects/${projectId}/files`, {
+      changes: [{ op: 'write', path: file, text: nested }],
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const made = await call({ cookie: dana }, 'POST', `/api/v2/projects/${projectId}/operations`, {
+      name: 'Nested',
+      flowFile: file,
+      mode: 'real',
+      inventory: 'inventory.ini',
+      inputs: { devices: ['localhost'] },
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const url = `/api/v2/operations/${made.json().id}`;
+    for (const way of ['check', 'launch']) {
+      const refused = await call({ cookie: lina }, 'POST', `${url}/${way}`, {});
+      expect(refused.statusCode, `${way} ${refused.body}`).toBe(422);
+      expect(refused.json().problems).toEqual([
+        { message: expect.stringMatching(/cannot wait for a person: .*inside a subflow/) },
+      ]);
+    }
+    const shown = await call({ cookie: lina }, 'POST', `${url}/check`, { mode: 'check' });
+    expect(shown.statusCode, shown.body).toBe(200);
+    expect(shown.json().plan.approvals).toEqual([
+      { title: 'Change window › Approve the change', approvers: ['change-board'] },
+    ]);
+  });
+});
+
+describe('what a run takes from the store is the one shown (AFS-499)', () => {
+  it('a credential or a stored secret input replaced since: 409, nothing runs; its runner is not told which', async () => {
+    const credential = await call({ cookie: dana }, 'POST', '/api/v2/workspaces/net/credentials', {
+      name: 'edge-env',
+      kind: 'env',
+      secret: { SITE_TOKEN: 'fictional-one' },
+    });
+    expect(credential.statusCode, credential.body).toBe(201);
+    const id = credential.json().id as string;
+    const set = await call({ cookie: dana }, 'PATCH', at(), {
+      credentials: [id],
+      storedInputs: { api_token: 'stored-one' },
+    });
+    expect(set.statusCode, set.body).toBe(200);
+    const body = { inputs: { site: 'berlin' } };
+    const look = async () => (await call({ cookie: lina }, 'POST', `${at()}/check`, body)).json();
+    try {
+      const shown = await look();
+      expect(shown.plan).toMatchObject({ credentials: [id], inputs: { api_token: 'stored' } });
+      expect((await look()).expect).toBe(shown.expect);
+      await new Promise((r) => setTimeout(r, 5));
+      const swapped = await call({ cookie: dana }, 'PATCH', `/api/v2/credentials/${id}`, {
+        secret: { SITE_TOKEN: 'fictional-two' },
+      });
+      expect(swapped.statusCode, swapped.body).toBe(200);
+      const moved = await call({ cookie: lina }, 'POST', `${at()}/launch`, {
+        ...body,
+        expect: shown.expect,
+      });
+      expect(moved.statusCode, moved.body).toBe(409);
+      expect(moved.json()).toMatchObject({
+        error: 'plan_changed',
+        message: expect.stringContaining('credential'),
+      });
+      const now = await look();
+      expect(now.expect).toBe(moved.json().expect);
+      await new Promise((r) => setTimeout(r, 5));
+      await call({ cookie: dana }, 'PATCH', at(), { storedInputs: { api_token: 'stored-two' } });
+      const again = await look();
+      expect(again.expect).not.toBe(now.expect);
+      expect(JSON.stringify(again)).not.toMatch(/stored-two|fictional-two/);
+      const run = await call({ cookie: lina }, 'POST', `${at()}/launch`, {
+        ...body,
+        expect: again.expect,
+      });
+      expect(run.statusCode, run.body).toBe(201);
+    } finally {
+      await call({ cookie: dana }, 'PATCH', at(), {
+        credentials: [],
+        storedInputs: { api_token: null },
+      });
+    }
+  });
+});
+
 describe('the fingerprint', () => {
   it('is of the facts, not of how their keys were ordered; order of devices counts', () => {
     const plan = {

@@ -117,6 +117,11 @@ export interface Run {
   state: RunState;
   /** AFS-143: `name`, the person's display name, where the API adds it (runs/routes.ts). */
   requestedBy: { id: string; login: string; name?: string };
+  /**
+   * AFS-485: who pressed Pause of a step-by-step run, until someone lets it go on; absent when
+   * nobody did (it paused by itself), and for pauses from before this was recorded.
+   */
+  pausedBy?: { login: string; name?: string };
   /** AFS-493: who else decided what it does: they do not decide its approvals either. */
   changedBy?: RunChanger[];
   /** AFS-493: the signed link it was started through, by name. */
@@ -230,6 +235,8 @@ export interface Run {
     lastContact?: string;
     limit?: string;
     worker?: string;
+    /** AFS-505: given up on because its container engine did not answer. */
+    engine?: true;
     /** Paused before (or after) this step then: no host was in a step. */
     paused?: { step: string; after?: true };
   };
@@ -322,6 +329,8 @@ export interface RelaunchPlan {
  */
 export interface StepRecord extends StepAsked {
   control?: StepControl;
+  /** AFS-485: who pressed Pause (their login), until someone lets the run go on. */
+  pausedBy?: string;
 }
 
 /**
@@ -640,6 +649,13 @@ export class RunQueue {
 
   /** AFS-515: the flow a run ran, at its commit (the app sets it; the queue has no git). */
   flowOf?: (run: Pick<Run, 'project' | 'commit' | 'flow'>) => Promise<FlowDocument | undefined>;
+
+  /**
+   * AFS-499: the runs this server's own worker has in hand, each with its lease token. While the
+   * database is away their leases cannot be kept, and they are not lost for that: this process
+   * knows that they go, or holds their end until it can be recorded.
+   */
+  readonly inHand = new Map<string, string>();
 
   /** AFS-464: why the built-in worker of this server takes no run now (its executor says). */
   builtInWaits?: () => string | undefined;
@@ -1009,7 +1025,7 @@ export class RunQueue {
       ...(row.schedule_id ? { schedule: row.schedule_id } : {}),
       ...(row.action_title ? { published: row.action_title } : {}),
       ...(row.ee_default === 1 ? { serverDefault: true as const } : {}),
-      ...(row.step_json ? { step: stepAsked(row.step_json) } : {}),
+      ...(row.step_json ? { step: stepAsked(row.step_json), ...pausedByOf(row) } : {}),
       ...(row.step_paused
         ? row.step_paused_after
           ? { pausedAfter: row.step_paused }
@@ -1474,6 +1490,29 @@ export class RunQueue {
   }
 
   /**
+   * AFS-498: of these queued runs, the ones of a schedule that wait behind an earlier run of it
+   * which has not ended ("queue another behind it"), with that run's number. A project may run
+   * more than one at once; a schedule's runs do not.
+   */
+  private async behind(db: Db, rows: Row[]): Promise<Map<string, number>> {
+    const schedules = [...new Set(rows.flatMap((r) => r.schedule_id ?? []))];
+    const out = new Map<string, number>();
+    if (!schedules.length) return out;
+    const active = await db
+      .selectFrom('run')
+      .select(['schedule_id', 'number'])
+      .where('schedule_id', 'in', schedules)
+      .where('state', 'in', [...ACTIVE])
+      .orderBy('number')
+      .execute();
+    for (const row of rows) {
+      const first = active.find((r) => r.schedule_id === row.schedule_id);
+      if (row.schedule_id && first && first.number < row.number) out.set(row.id, first.number);
+    }
+    return out;
+  }
+
+  /**
    * AFS-330: `workerId` is the worker that claims (the built-in `server` unless a remote worker
    * does): it takes the oldest run it may, by the run's reached targets, the workspace, its slots
    * and the image (ADR-0041 §2). A run it may not take does not hold back the others.
@@ -1507,7 +1546,9 @@ export class RunQueue {
         .limit(500)
         .execute();
       const facts = await this.factsOf(trx, queued);
+      const behind = await this.behind(trx, queued);
       const next = queued.find((row) => {
+        if (behind.has(row.id)) return false;
         if (row.kind === 'scenarios') {
           if (checking.has(row.project_id)) return false;
         } else if ((byProject.get(row.project_id) ?? 0) >= this.limits.perProject) return false;
@@ -1589,6 +1630,7 @@ export class RunQueue {
     const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
     if (row?.state !== 'running' || !row.lease_token || row.lease_token !== token) return undefined;
     if (row.lease_until && row.lease_until > iso(now)) return row;
+    if (this.inHand.get(id) === token) return row;
     return remoteOf(row) && startedNow(row) ? row : undefined;
   }
 
@@ -1797,8 +1839,11 @@ export class RunQueue {
 
   /**
    * AFS-332 (ADR-0041 §3): Give up on it. An out-of-contact run is lost now, so it can be run again
-   * elsewhere before its contact limit. `report`: how far it got, as the server knows it now.
-   * Undefined when there is no such run; false when it is not out of contact.
+   * elsewhere before its contact limit. AFS-505: so is one its container engine does not answer
+   * for: it was held without end, as neither Stop nor its timeout can be carried out. Its worker
+   * hears that it is lost with its next heartbeat and removes the container once the engine
+   * answers. `report`: how far it got, as the server knows it now.
+   * Undefined when there is no such run; false when it is neither.
    */
   async giveUp(
     id: string,
@@ -1810,8 +1855,11 @@ export class RunQueue {
     const answer = await this.locked(async (trx) => {
       const row = await trx.selectFrom('run').selectAll().where('id', '=', id).executeTakeFirst();
       if (!row) return undefined;
-      if (row.state !== 'running' || !row.contact_lost_at || !remoteOf(row)) return false as const;
-      const heard = row.contact_lost_at.slice(11, 16);
+      const silent = remoteOf(row) ? row.contact_lost_at : null;
+      const engine = silent ? undefined : contactOf(row.late_report_json).engineAway?.since;
+      const since = silent ?? engine;
+      if (row.state !== 'running' || !since) return false as const;
+      const heard = since.slice(11, 16);
       await trx
         .updateTable('run')
         .set({
@@ -1830,13 +1878,16 @@ export class RunQueue {
               ...pausedRecord(row),
               by: by.login,
               byName: by.name,
-              lastContact: row.contact_lost_at,
+              ...(engine ? { engine: true } : {}),
+              lastContact: since,
               limit: new Date(this.limitOf(row)).toISOString(),
               ...(row.worker_name ? { worker: row.worker_name } : {}),
               ...(report ? { report } : {}),
             },
           } satisfies ContactRecord),
-          error: `${by.name} gave up on it: the worker ${row.worker_name ?? ''} was out of contact since ${heard} UTC, and what it did since is not known`,
+          error: engine
+            ? `${by.name} gave up on it: the container engine on ${row.worker_name ?? 'its worker'} did not answer since ${heard} UTC, and what it did since is not known. Ansible may still be changing hosts until the engine answers and its container is removed`
+            : `${by.name} gave up on it: the worker ${row.worker_name ?? ''} was out of contact since ${heard} UTC, and what it did since is not known`,
           updated_at: iso(now),
         })
         .where('id', '=', id)
@@ -2120,6 +2171,22 @@ export class RunQueue {
       .execute();
   }
 
+  /** AFS-485: who pressed Pause, or nobody any more (the run was let go on). */
+  async keepPausedBy(id: string, login: string | undefined): Promise<void> {
+    const step = await this.stepRecord(id);
+    if (!step || step.pausedBy === login) return;
+    const { pausedBy: _was, ...rest } = step;
+    await this.db
+      .updateTable('run')
+      .set({
+        step_json: JSON.stringify({ ...rest, ...(login ? { pausedBy: login } : {}) }),
+        // Watchers of the run look at this: the pages open on it say it too.
+        updated_at: iso(new Date()),
+      })
+      .where('id', '=', id)
+      .execute();
+  }
+
   /** The designer's folder of the run (its events), once it started. */
   async runDir(id: string): Promise<string | undefined> {
     const row = await this.db
@@ -2395,6 +2462,8 @@ export class RunQueue {
       // AFS-147: who stopped it, by the name the pages show people by.
       const who = row.cancelled_by ? await nameOf(trx, row.cancelled_by) : undefined;
       const why = state === 'cancelled' ? stoppedBy(error, who) : error;
+      // AFS-499: never before it started: a worker's clock may be behind, or one here set back.
+      const ended = row.started_at && row.started_at > iso(now) ? row.started_at : iso(now);
       await trx
         .updateTable('run')
         .set({
@@ -2402,7 +2471,7 @@ export class RunQueue {
           ...(view !== undefined
             ? { view_json: JSON.stringify(view), ...hostCounts(view), outcome_counts_json: null }
             : {}),
-          ended_at: iso(now),
+          ended_at: ended,
           started_at: row.started_at ?? iso(now),
           error: state === 'succeeded' ? null : (why?.slice(0, 2000) ?? null),
           contact_lost_at: null,
@@ -2642,11 +2711,31 @@ export class RunQueue {
       const facts = await this.factsOf(trx, queued);
       const waitMinutes = this.settings().queueWaitMinutes;
       const remote = workers.some((w) => !w.builtIn);
+      // AFS-498: a run behind its schedule's last one waits for that run, not for a worker: it
+      // keeps its target, and its wait for a worker begins as that run ends.
+      const behind = remote ? await this.behind(trx, queued) : new Map<string, number>();
+      const schedules = [...new Set(queued.flatMap((r) => r.schedule_id ?? []))];
+      const free = new Map(
+        remote && schedules.length
+          ? (
+              await trx
+                .selectFrom('run')
+                .select(['schedule_id', (eb) => eb.fn.max('ended_at').as('at')])
+                .where('schedule_id', 'in', schedules)
+                .groupBy('schedule_id')
+                .execute()
+            ).map((r) => [r.schedule_id, r.at] as const)
+          : [],
+      );
       for (const row of queued) {
+        if (behind.has(row.id)) continue;
         const targets = targetsOfRow(row) ?? [];
         const reached = row.target_reached ?? 0;
         const job = jobOf(row, facts);
-        const since = Date.parse(row.queued_at ?? row.created_at);
+        const since = Math.max(
+          Date.parse(row.queued_at ?? row.created_at),
+          Date.parse(free.get(row.schedule_id) ?? '') || 0,
+        );
         if (remote && now.getTime() - since >= waitMinutes * 60_000) {
           await trx
             .updateTable('run')
@@ -2750,6 +2839,7 @@ export class RunQueue {
       .execute();
     const byProject = new Map(running.map((r) => [r.project_id, Number(r.n)]));
     const builtIn = workers.find((w) => w.builtIn) as WorkerSnap;
+    const behind = await this.behind(this.db, seen);
     return seen.map((row) => {
       // A run from before targets waits for the built-in worker, as it did.
       const targets = targetsOfRow(row) ?? [{ worker: builtIn.id, name: builtIn.name }];
@@ -2760,23 +2850,25 @@ export class RunQueue {
         run: this.of(row),
         targets: targets.map((t, i) => ({ ...t, reached: i <= reached })),
         reached,
-        reason: waitReason({
-          targets,
-          reached,
-          heldSince: row.target_held_since,
-          moves: movesOfRow(row),
-          workers,
-          job: jobOf(row, facts),
-          now,
-          ...(full
-            ? {
-                projectFull: {
-                  name: facts.projects.get(row.project_id)?.name ?? row.project_id,
-                  limit,
-                },
-              }
-            : {}),
-        }),
+        reason: behind.has(row.id)
+          ? `behind run #${behind.get(row.id)} of the same schedule, which has not ended`
+          : waitReason({
+              targets,
+              reached,
+              heldSince: row.target_held_since,
+              moves: movesOfRow(row),
+              workers,
+              job: jobOf(row, facts),
+              now,
+              ...(full
+                ? {
+                    projectFull: {
+                      name: facts.projects.get(row.project_id)?.name ?? row.project_id,
+                      limit,
+                    },
+                  }
+                : {}),
+            }),
         waitingSince: row.queued_at ?? row.created_at,
       };
     });
@@ -2872,6 +2964,14 @@ export class RunQueue {
         .execute();
       const counts = { requeued: 0, lost: 0, cancelled: 0, outOfContact: 0 };
       for (const row of rows) {
+        if (row.lease_token && this.inHand.get(row.id) === row.lease_token) {
+          await trx
+            .updateTable('run')
+            .set({ lease_until: iso(new Date(now.getTime() + LEASE_MS)) })
+            .where('id', '=', row.id)
+            .execute();
+          continue;
+        }
         const released = {
           lease_owner: null,
           lease_token: null,
@@ -3200,6 +3300,12 @@ export function stepAsked(json: string): StepAsked {
         ? { failures: s.failures }
         : {}),
   };
+}
+
+/** AFS-485: who pressed Pause of a run still going. Not in stepAsked: a run again was not paused. */
+function pausedByOf(row: { state: string; step_json: string | null }): Pick<Run, 'pausedBy'> {
+  const by = (JSON.parse(row.step_json ?? '{}') as StepRecord).pausedBy;
+  return by && row.state === 'running' ? { pausedBy: { login: by } } : {};
 }
 
 /** AFS-177: the view of a paused run whose server went away: ended as stopped, saying why. */

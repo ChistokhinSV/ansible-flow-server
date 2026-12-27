@@ -366,7 +366,7 @@ describe('the panel', () => {
       />,
     );
     expect(screen.getByRole('status').textContent).toContain(
-      'Paused by Dana: only Dana or an administrator drives it',
+      'Debugged by Dana: only Dana or an administrator drives it',
     );
     expect(screen.queryByRole('toolbar', { name: 'Debug' })).toBeNull();
     expect(screen.queryByRole('list', { name: 'Hosts at the pause' })).toBeNull();

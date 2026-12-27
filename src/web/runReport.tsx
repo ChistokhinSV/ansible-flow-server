@@ -11,9 +11,10 @@ import {
   type HostOutcomeLine,
   type OutcomeCount,
   outcomeText,
+  useCountHosts,
 } from './hostOutcomes';
 import { SummaryText } from './summaryText';
-import { useLoad } from './ui';
+import { Loading, useLoad } from './ui';
 
 export interface RunStatus {
   state: string;
@@ -198,11 +199,14 @@ export function DeviceTable({
   exportable: boolean;
 }) {
   const [only, setOnly] = useState('');
+  const held = only ? lines.filter((l) => countOf(l).key === only) : lines;
+  const of = only ? (counts?.find((c) => c.key === only)?.count ?? held.length) : total;
+  // AFS-485: the lines are the run's first 500: a count's others are asked for when it is picked.
+  const picked = useCountHosts(run, only || undefined, held, of);
   if (!lines.length) return null;
-  const columns = [
-    ...new Set(Object.values(outputs ?? {}).flatMap((values) => Object.keys(values))),
-  ].sort();
-  const shown = only ? lines.filter((l) => countOf(l).key === only) : lines;
+  const shown = picked.lines;
+  const values = picked.outputs ? { ...outputs, ...picked.outputs } : outputs;
+  const columns = [...new Set(Object.values(values ?? {}).flatMap((v) => Object.keys(v)))].sort();
   const said = counts?.length
     ? `${total} ${total === 1 ? 'device' : 'devices'}: ${counts.map((c) => `${c.count} ${c.label}`).join(' · ')}`
     : undefined;
@@ -286,7 +290,7 @@ export function DeviceTable({
                     )}
                   </td>
                   {columns.map((c) => {
-                    const text = cellText(outputs?.[line.name]?.[c]);
+                    const text = cellText(values?.[line.name]?.[c]);
                     return (
                       <td key={c} className="mono" title={text}>
                         {text.length > 120 ? `${text.slice(0, 120)}…` : text}
@@ -299,9 +303,10 @@ export function DeviceTable({
           </tbody>
         </table>
       </div>
-      {total > lines.length && (
+      {only && <Loading state={picked.state} />}
+      {of > shown.length && !(only && picked.state.loading) && (
         <p className="muted small">
-          And {total - lines.length} more: {exportable ? 'the CSV lists' : "the run's output names"}{' '}
+          And {of - shown.length} more: {exportable ? 'the CSV lists' : "the run's output names"}{' '}
           them all.
         </p>
       )}

@@ -1,11 +1,11 @@
 // The audit log: who did what, newest first, filtered, a page at
 // a time, and taken away as CSV or JSON with the same filter.
-import { type FormEvent, Fragment, useEffect, useState } from 'react';
+import { type FormEvent, Fragment, useEffect, useRef, useState } from 'react';
 import { auditActionWords, AUDIT_KINDS as OBJECTS } from '../server/audit/kinds';
 import type { AuditRef } from '../server/audit/refs';
 import { type AuditEntry, type AuditFilter, api, auditExport } from './api';
-import { Link } from './router';
-import { Loading, messageOf, PageHead, Scroll } from './ui';
+import { Link, useQueryChoices } from './router';
+import { Loading, messageOf, PageHead, Scroll, useFocusLanding } from './ui';
 
 const SOURCE_LABEL: Record<string, string> = {
   ui: 'pages',
@@ -246,7 +246,23 @@ export function AuditPage() {
   const [next, setNext] = useState<string | undefined>();
   const [state, setState] = useState<{ loading: boolean; error?: string }>({ loading: true });
 
+  // AFS-485: Audit log in the menu is the whole log, also from a filtered one.
+  const write = useQueryChoices(() => {
+    const now = choicesInAddress();
+    setChoices(now);
+    setWho(now.who);
+    setFrom(now.since);
+    setTo(now.until);
+  });
+  // AFS-485: Older entries goes away while it reads and after the last page: the focus goes on to
+  // it, or to the line that says there is no more.
+  const land = useFocusLanding();
+  const olderButton = useRef<HTMLButtonElement>(null);
+  const oldest = useRef<HTMLParagraphElement>(null);
+  const [older, setOlder] = useState(false);
+
   const load = async (before?: string) => {
+    setOlder(!!before);
     setState({ loading: true });
     try {
       const page = await api.audit({ ...filter, ...(before ? { before } : {}), limit: 100 });
@@ -267,11 +283,7 @@ export function AuditPage() {
     const query = new URLSearchParams(
       Object.entries(choices).filter(([, v]) => v !== ''),
     ).toString();
-    window.history.replaceState(
-      window.history.state,
-      '',
-      `${window.location.pathname}${query ? `?${query}` : ''}`,
-    );
+    write(query);
   }, [key]);
 
   const set = (k: keyof Choices, value: string) => setChoices((c) => ({ ...c, [k]: value }));
@@ -461,9 +473,20 @@ export function AuditPage() {
       )}
       <Loading state={state} />
       {next && !state.loading && (
-        <button type="button" onClick={() => void load(next)}>
+        <button
+          type="button"
+          ref={olderButton}
+          onClick={() =>
+            void load(next).then(() => land(() => olderButton.current ?? oldest.current))
+          }
+        >
           Older entries
         </button>
+      )}
+      {older && !next && !state.loading && !state.error && (
+        <p className="muted small" ref={oldest} tabIndex={-1}>
+          No older entries.
+        </p>
       )}
     </>
   );

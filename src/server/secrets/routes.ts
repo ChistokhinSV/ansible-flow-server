@@ -11,6 +11,7 @@ import { changedKeys } from '../audit/changes';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { getWorkspace } from '../projects/store';
+import { encryptVault, vaultPasswordOf } from './ansibleVault';
 import {
   type CredentialChange,
   CredentialError,
@@ -21,11 +22,14 @@ import {
   getCredential,
   KINDS,
   listCredentials,
+  reveal,
   shownRefs,
   updateCredential,
 } from './credentials';
 import { SealError } from './crypto';
 import type { MasterKey } from './masterKey';
+import { SecretReadError } from './providers/http';
+import { SecretResolver } from './providers/resolver';
 import { REF } from './providers/routes';
 
 export interface SecretDeps {
@@ -211,6 +215,50 @@ export function registerCredentials(app: FastifyInstance, deps: SecretDeps): voi
         'Credential changed',
       );
       return changed;
+    }),
+  );
+
+  // AFS-520: encrypts and never decrypts. For who may change the inventory (rw, checked by the
+  // catalog): they may already launch with the credential, and get only what a run can open.
+  app.post<WithId & { Body: { value: string } }>(
+    '/api/v1/credentials/:id/encrypt',
+    {
+      bodyLimit: BODY_LIMIT,
+      schema: {
+        ...ID,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['value'],
+          properties: { value: text(64 * 1024, 1) },
+        },
+      },
+    },
+    answering(async (request, reply) => {
+      const me = signedIn(request, reply);
+      if (!me) return reply;
+      const credential = await getCredential(db, request.params.id);
+      if (!credential) return reply.code(404).send(NONE);
+      if (credential.kind !== 'vault')
+        throw new CredentialError(
+          'invalid',
+          `${credential.name} is not a vault password: only a vault password encrypts a value`,
+        );
+      const resolver = new SecretResolver(db, key, { log: request.log, purpose: 'encrypt' });
+      try {
+        const password = (await reveal(db, key, credential.id, resolver))?.secret.password ?? '';
+        if (!vaultPasswordOf(password))
+          throw new CredentialError('invalid', `The vault password ${credential.name} is empty`);
+        const sealed = await encryptVault(request.body.value, password, credential.fields.vaultId);
+        request.log.info({ by: me.login, credential: credential.name }, 'Value encrypted');
+        return { text: sealed };
+      } catch (e) {
+        if (e instanceof SecretReadError)
+          return reply.code(502).send({ error: 'secret_unread', message: e.message });
+        throw e;
+      } finally {
+        await resolver.close();
+      }
     }),
   );
 

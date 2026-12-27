@@ -29,6 +29,8 @@ export function lostWhy(run: Run): string {
   const lost = run.lost;
   const worker = lost?.worker ?? run.ranOn?.name ?? 'its worker';
   if (!lost) return `Lost with ${worker}`;
+  if (lost.reason === 'given-up' && lost.engine)
+    return `${lost.by ?? 'Someone'} gave up on it at ${hhmm(lost.at)}: the container engine on ${worker} did not answer, and may still run it until it does`;
   if (lost.reason === 'given-up')
     return `${lost.by ?? 'Someone'} gave up on it at ${hhmm(lost.at)}: ${worker} was out of contact`;
   if (lost.reason === 'stopped')
@@ -38,7 +40,7 @@ export function lostWhy(run: Run): string {
 }
 
 /**
- * The notices under the run's head: out of contact (with Give up on it), lost (with Run again on
+ * The notices under the run's head: out of contact or its engine silent (with Give up on it), lost (with Run again on
  * another worker), a late report, hosts changed twice. Nothing for a run in contact.
  */
 export function ContactNotices({
@@ -68,7 +70,9 @@ export function ContactNotices({
     const partWay = partWayOf(run);
     if (
       !(await ask(
-        `Give up on run #${run.number}? It is lost now and can be run again on another worker. ${worker} may still be running it${partWay.length ? ` (${list(partWay, 3)} part-way through a step)` : ''}. If it is, hosts can be changed twice when you run it again.`,
+        engineAway
+          ? `Give up on run #${run.number}? It is lost now and can be run again. The container engine on ${worker} does not answer, so Ansible may still be running and changing hosts${partWay.length ? ` (${list(partWay, 3)} part-way through a step)` : ''}: its container is removed only once the engine answers. If you run it again before that, hosts can be changed twice.`
+          : `Give up on run #${run.number}? It is lost now and can be run again on another worker. ${worker} may still be running it${partWay.length ? ` (${list(partWay, 3)} part-way through a step)` : ''}. If it is, hosts can be changed twice when you run it again.`,
         { yes: 'Give up on it', danger: true },
       ))
     )
@@ -114,6 +118,18 @@ export function ContactNotices({
             how it ended.
             {run.cancelRequested && ' Stop was asked: it is done as soon as the engine answers.'}
           </span>
+          {mayAct && (
+            <button
+              type="button"
+              className="danger"
+              disabled={busy || giving}
+              onClick={() => void giveUp()}
+              data-give-up
+            >
+              Give up on it…
+            </button>
+          )}
+          {(run.lostReport?.hosts.length ?? 0) > 0 && <LostReport run={run} />}
         </p>
       )}
       {lost && (

@@ -964,6 +964,39 @@ for (const width of [390, 1024, 1440] as const)
     expect([...new Set(found)], `the inventory at ${width}px`).toEqual([]);
   });
 
+// AFS-520: Replace and Add variable with a vault password to encrypt with: the most fields the
+// inventory's forms have.
+for (const width of [390, 1024, 1440] as const)
+  test(`inventory: the forms that encrypt at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
+    await page.route('**/api/v2/workspaces/*/credentials', (route) =>
+      route.fulfill({ json: [{ id: 'k1', name: 'Network devices vault', kind: 'vault' }] }),
+    );
+    await page.goto(stack.base + (stack.pages?.inventory ?? '/'));
+    await page.getByRole('button', { name: 'sw-edge-01' }).first().click({ timeout: 45_000 });
+    const found: string[] = [];
+    for (const [open, form] of [
+      ['Replace', /^Replace /],
+      ['Add variable', 'Add variable'],
+    ] as const) {
+      await page.getByRole('button', { name: open, exact: true }).first().click();
+      const fields = page.getByRole('form', { name: form });
+      if (open === 'Add variable') await fields.getByLabel('Name').fill('api_token');
+      await expect(fields.getByLabel('Encrypt with')).toHaveValue('k1');
+      await expect(fields.getByLabel('Again')).toBeVisible();
+      if (shots) {
+        mkdirSync(shots, { recursive: true });
+        await fields.scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: join(shots, `${info.project.name}-${width}-encrypt-${open.split(' ')[0]}.png`),
+        });
+      }
+      found.push(...(await page.evaluate(look)));
+      await fields.getByRole('button', { name: 'Cancel' }).click();
+    }
+    expect([...new Set(found)], `the forms that encrypt at ${width}px`).toEqual([]);
+  });
+
 // AFS-305: the certificate's install form, whose "Or a file:" broke letter by letter on a phone.
 for (const width of [390, 1024] as const)
   test(`certificate: the install form at ${width}px`, async ({ page }) => {

@@ -17,7 +17,7 @@ or notifying anyone.
   [Access levels](people-and-sign-in.md#access-levels)) — narrowed to the step's named `approvers`
   when set in the flow. Administrators can always decide.
 - **No self-approval by default**: whoever launched the run cannot approve it unless an
-  administrator enables **A launcher decides their own approvals** under **Govern › Access**
+  administrator enables **Who launched a run may decide its approvals** under **Govern › Access**
   (`selfApprove`).
 - **The same holds for who chose what an unattended run does.** A schedule or a
   [signed link](actions.md#signed-links-automated-triggers) launches as its owner, whoever changed
@@ -67,11 +67,14 @@ Before you decide, each gate shows what happens next:
     flow's own host inputs are compared under **Inputs**.
   - **Devices**: the hosts each run actually had. A group of the same name with other members
     reads "Limit filter: same" and "Devices: differ: +fw-02"; a host the check had and this run
-    does not is shown as "−sw-edge-03".
+    does not is shown as "−sw-edge-03". When both runs used a workspace inventory, the addresses
+    are compared too: "another address for fw-01" means that name now points at another device than
+    the one that was checked. Hosts of a file of the repository are compared by name.
   - **Inventory**: for a workspace inventory, its name and version: "same version" when both runs
     used the same version, and the two versions when they did not. A dynamic inventory read again
-    between the runs still reads "same version" and names both reads; what the reads gave is
-    compared under **Devices**. For a file of the repository, "same file" means the same file
+    between the runs still reads "same version" and names both reads; hosts and addresses are
+    compared under **Devices**, and "other variables for sw-edge-01" names the hosts that got other
+    values, without showing them. For a file of the repository, "same file" means the same file
     name: its content is not compared, and it may have changed between the two runs.
 
   A line whose data one of the runs did not keep (an older run, a run that never got its hosts)
@@ -112,10 +115,10 @@ Details in the editor; see the designer's guide on approvals).
   it as text, without the tags, at most 2,000 characters.
 - **Styles and pictures**: when your flows come from your own sources, an administrator can set
   **Summary HTML** to `trusted` (**Settings** → **Runs**, or `AFS_SUMMARY_HTML=trusted`). Then
-  summaries also keep `style` and `class` attributes and pictures (`<img>` from `https` or inline
-  `data:` images), for example
-  `<p style="color:red;">Checked {{ afd_hosts | length }} hosts</p>`. Scripts, event handlers,
-  forms, frames and `<style>` elements are removed at both levels. The flow's canvas renders the
+  summaries also keep `style` attributes and pictures (`<img>` from `https` or inline `data:`
+  images), for example `<p style="color:red;">Checked {{ afd_hosts | length }} hosts</p>`.
+  Whatever its styles say, a summary stays inside its own box on the page. `class` attributes,
+  scripts, event handlers, forms, frames and `<style>` elements are removed at both levels. The flow's canvas renders the
   summaries in its run panel at the same level.
 - **Secrets**: the run's secret values are masked in it, as in the run's output. A value that is
   secret but not known to the server as one (computed on a device, say) is not: do not put such
@@ -136,7 +139,9 @@ filter as **rejected** (or **not decided in time**) rather than failed.
 ## Limits
 
 - Approval steps must sit at the top level of a flow and two gates cannot wait simultaneously
-  (`awx-segments`).
+  (`awx-segments`). A real launch of a flow with another one (in a subflow, two at once, or one that
+  is turned off) is refused with the reason (422), and so are its check (`/check`), a schedule and
+  a run again: nothing is queued. A check run goes, as it asks nobody.
 - Stopping a waiting run closes its gate and notifies the asked approvers that no decision is needed.
 
 The [API reference](/docs/api) lists `/api/v2/approvals`, `/api/v2/runs/:id/approvals` and who may

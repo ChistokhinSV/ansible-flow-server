@@ -7,11 +7,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project } from '../../src/web/api';
 import { FlowPage } from '../../src/web/flow';
 import { bodyWords, ProjectHistory } from '../../src/web/history';
+import { navigate } from '../../src/web/router';
 import { compareOf, nothingOf } from '../../src/web/viewerPast';
 
 const TIP = 'c'.repeat(40);
@@ -134,9 +135,17 @@ describe("a project's History tab", () => {
     // The open commit is in the address, to share.
     expect(window.location.search).toContain(`commit=${C2}`);
 
-    fireEvent.click(screen.getByRole('button', { name: 'More commits' }));
+    const more = screen.getByRole('button', { name: 'More commits' });
+    more.focus();
+    fireEvent.click(more);
     await screen.findByText('First flows');
     expect(screen.queryByRole('button', { name: 'More commits' })).toBeNull();
+    // AFS-485: the button is gone: the focus is on the last commit, not on the page's body.
+    await waitFor(() =>
+      expect(document.activeElement?.closest('.commit-rows > li')?.textContent).toContain(
+        'First flows',
+      ),
+    );
 
     fireEvent.change(screen.getByPlaceholderText('message, author, hash or file'), {
       target: { value: 'greet' },
@@ -144,6 +153,11 @@ describe("a project's History tab", () => {
     await waitFor(() => expect(screen.queryByText('Tune the timeouts')).toBeNull());
     expect(asked).toContain('GET /projects/p1/commits?q=greet&limit=50');
     expect(window.location.search).toContain('q=greet');
+
+    // AFS-485: the History tab pressed on a filtered history shows all of it.
+    act(() => navigate('/w/net/core/history'));
+    await screen.findByText('Tune the timeouts');
+    expect(window.location.search).toBe('');
   });
 
   it('AFS-210: ?commit= with the short hash opens it, one at a time; a wrong one is said', async () => {

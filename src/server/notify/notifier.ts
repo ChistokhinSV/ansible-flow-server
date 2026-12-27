@@ -35,6 +35,7 @@ import {
 } from './recipients';
 import { replyTarget } from './replies';
 import {
+  dueTargets,
   enqueue,
   getDelivery,
   markFailed,
@@ -42,6 +43,7 @@ import {
   type Outgoing,
   pruneDeliveries,
   shownTarget,
+  type Taken,
   takeDue,
 } from './store';
 import type { ChannelKind, Delivery, EventKind, RunNotify } from './types';
@@ -62,6 +64,9 @@ export interface NotifierOptions {
 
 /** A time as a message says it: `2026-11-13 21:26 UTC` (the payload keeps the exact time). */
 const readable = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+
+/** AFS-498: how many places are sent to at once; the rest follow as these are done. */
+const LINES = 20;
 
 interface RunFacts {
   id: string;
@@ -112,6 +117,11 @@ export class Notifier {
   private readonly channels: Map<ChannelKind, Channel>;
   private timer: NodeJS.Timeout | undefined;
   private going: Promise<void> = Promise.resolve();
+  /**
+   * AFS-498: the places being sent to now, one message after another each. A receiver that hangs
+   * holds up its own messages and nobody else's.
+   */
+  private readonly lines = new Map<string, Promise<void>>();
   /** Work started by events: a server that stops waits for it. */
   private readonly pending = new Set<Promise<unknown>>();
   private stopped = false;
@@ -149,15 +159,21 @@ export class Notifier {
     clearInterval(this.timer);
     await Promise.allSettled([...this.pending]);
     await this.going;
+    await Promise.allSettled([...this.lines.values()]);
+    await this.going;
   }
 
   /** Resolves once the events told so far are written and what was due is sent (for tests). */
   async idle(): Promise<void> {
-    while (this.pending.size) await Promise.allSettled([...this.pending]);
+    do {
+      await Promise.allSettled([...this.pending]);
+      await this.going;
+      await Promise.allSettled([...this.lines.values()]);
+    } while (this.pending.size || this.lines.size);
     await this.going;
   }
 
-  /** Sends what is due, after whatever sending is going on now. */
+  /** Begins to send what is due; each place's messages go out on their own. */
   deliver(): Promise<void> {
     this.going = this.going
       .then(() => this.sendDue())
@@ -169,43 +185,67 @@ export class Notifier {
 
   private async sendDue(): Promise<void> {
     if (this.stopped) return;
-    for (const taken of await takeDue(this.db)) {
-      const channel = this.channels.get(taken.channel);
-      const sent = channel
-        ? await channel
-            .send(taken.target, taken.message, { id: taken.id, event: taken.event })
-            .catch((e: unknown): { ok: false; retry: boolean; error: string } => ({
-              ok: false,
-              retry: true,
-              error: (e as Error).message?.slice(0, 300) ?? 'unknown error',
-            }))
-        : { ok: false as const, retry: false, error: `No ${taken.channel} channel` };
-      if (sent.ok) {
-        await markSent(this.db, taken.id);
-        continue;
-      }
-      // A test is tried once: whoever sent it reads the answer now, not in hours.
-      const next = await markFailed(
-        this.db,
-        taken,
-        sent.error,
-        sent.retry && taken.event !== 'test',
-      );
-      // Never the target in full: a webhook's address can be its secret.
-      this.log.warn(
-        {
-          delivery: taken.id,
-          event: taken.event,
-          channel: taken.channel,
-          to: shownTarget(taken.channel, taken.target),
-          attempt: taken.attempts,
-          why: sent.error,
-        },
-        next === 'retry'
-          ? 'A notification was not sent: it is tried again'
-          : 'A notification was given up on',
-      );
+    const room = LINES - this.lines.size;
+    if (room <= 0) return;
+    for (const target of await dueTargets(this.db, [...this.lines.keys()], room)) {
+      const line = this.sendTo(target)
+        .catch((e) => {
+          this.log.error({ err: e }, 'Sending notifications failed');
+          return false;
+        })
+        .then((more) => {
+          this.lines.delete(target);
+          // What came for this place as its last message went, and places that found no room.
+          if (more) void this.deliver();
+        });
+      this.lines.set(target, line);
     }
+  }
+
+  /**
+   * Sends one place its messages, in the order they fell due. Each is taken as its turn comes: one
+   * taken early would fall due again, and go out twice, while the ones before it hang. Resolves
+   * with whether any was sent.
+   */
+  private async sendTo(target: string): Promise<boolean> {
+    let any = false;
+    while (!this.stopped) {
+      const [taken] = await takeDue(this.db, 1, new Date(), target);
+      if (!taken) break;
+      any = true;
+      await this.sendOne(taken);
+    }
+    return any;
+  }
+
+  private async sendOne(taken: Taken): Promise<void> {
+    const channel = this.channels.get(taken.channel);
+    const sent = channel
+      ? await channel
+          .send(taken.target, taken.message, { id: taken.id, event: taken.event })
+          .catch((e: unknown): { ok: false; retry: boolean; error: string } => ({
+            ok: false,
+            retry: true,
+            error: (e as Error).message?.slice(0, 300) ?? 'unknown error',
+          }))
+      : { ok: false as const, retry: false, error: `No ${taken.channel} channel` };
+    if (sent.ok) return markSent(this.db, taken.id);
+    // A test is tried once: whoever sent it reads the answer now, not in hours.
+    const next = await markFailed(this.db, taken, sent.error, sent.retry && taken.event !== 'test');
+    // Never the target in full: a webhook's address can be its secret.
+    this.log.warn(
+      {
+        delivery: taken.id,
+        event: taken.event,
+        channel: taken.channel,
+        to: shownTarget(taken.channel, taken.target),
+        attempt: taken.attempts,
+        why: sent.error,
+      },
+      next === 'retry'
+        ? 'A notification was not sent: it is tried again'
+        : 'A notification was given up on',
+    );
   }
 
   /** Removes sent and given-up messages past their keeping. */
@@ -915,7 +955,9 @@ export class Notifier {
     // Named by what the log may show: a webhook's address can be its secret.
     const place: Outgoing = { channel, recipient: shownTarget(channel, target), target };
     const [id] = await enqueue(this.db, { kind: 'test', message }, [place]);
+    // The answer is of this message: its place's own line, not every other's.
     await this.deliver();
+    await this.lines.get(target);
     return id ? getDelivery(this.db, id) : undefined;
   }
 }

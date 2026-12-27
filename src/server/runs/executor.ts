@@ -20,7 +20,6 @@ import type { RoleInfo, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { Environment } from '@ansible-flow/core/run/environment';
 import { createSummarizer } from '@ansible-flow/core/run/events';
-import { REDACTED } from '@ansible-flow/core/run/redact';
 import type {
   FailureFilters,
   InspectAnswer,
@@ -64,6 +63,7 @@ import { schemaIssues } from '../flows';
 import type { SourceRead } from '../inventories/reader';
 import { readSettings } from '../inventories/source';
 import { INVENTORY_FILE, inventoryGone, PROBE_INVENTORY } from '../inventories/store';
+import { cannotWait, hasApproval } from '../launch/approvalPlaces';
 import { typedHostsText } from '../launch/typedHosts';
 import {
   failUnserved,
@@ -84,6 +84,7 @@ import { AGENT_FAILURES, CredentialProblem } from './credentials';
 import { NO_EVENTS } from './cut';
 import { keepInspected } from './debugStore';
 import { FolderHold } from './folderHold';
+import { hide } from './hide';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
@@ -235,6 +236,8 @@ export interface ExecutorOptions {
   watchMs?: number;
   /** Tests: how often the lease is kept alive. */
   heartbeatMs?: number;
+  /** Tests: how long until a database that is away is tried again. */
+  dbAgainMs?: number;
   pollMs?: number;
   /**
    * AFS-116: where runs reach this server, asked for each run (the certificate may change); none:
@@ -351,17 +354,6 @@ export function gateSummary(
     ...(said ? { summary: hide(said, secrets) } : {}),
     ...(merged ? { approval: merged } : {}),
   };
-}
-
-/** A line of output with every secret value replaced, as written and as JSON would write it. */
-export function hide(text: string, secrets: readonly string[]): string {
-  let out = text;
-  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
-    out = out.split(secret).join(REDACTED);
-    const quoted = JSON.stringify(secret).slice(1, -1);
-    if (quoted !== secret) out = out.split(quoted).join(REDACTED);
-  }
-  return out;
 }
 
 /** AFS-205: a step-by-step command as the run's output says who gave it. */
@@ -812,7 +804,9 @@ export class Executor implements Stepper {
     }
     // Nothing may fail from here on: a second try would sweep the runs taken since.
     const image = await this.defaultImage().catch(() => this.options.image);
-    this.deps.log.info({ engine, image, slots: this.options.slots }, 'Taking runs');
+    // A remote worker's slots are the server's to say, at its heartbeat (worker/agent.ts).
+    const slots = this.deps.queue ? { slots: this.options.slots } : {};
+    this.deps.log.info({ engine, image, ...slots }, 'Taking runs');
   }
 
   /**
@@ -953,6 +947,8 @@ export class Executor implements Stepper {
       ...(this.options.server ? { server: this.options.server } : {}),
       tokenUntil: () => new Date(Date.now() + this.options.timeoutMs + 15 * 60_000),
       handled: Date.now(),
+      stopping: () => this.stopping,
+      ...(this.options.dbAgainMs ? { againMs: this.options.dbAgainMs } : {}),
     });
   }
 
@@ -1472,6 +1468,8 @@ export class Executor implements Stepper {
     let cleanup: (() => Promise<void>) | undefined;
     /** AFS-241: the run's secrets, read once; closed as the run ends. */
     let secrets: JobSecrets | undefined;
+    /** AFS-499: the log says which: nothing ran, or something may have. */
+    let ansibleRan = false;
     try {
       // The commit's files (AFS-331: on a remote worker, the server's snapshot of the commit).
       workdir = await link.workdir();
@@ -1748,6 +1746,7 @@ export class Executor implements Stepper {
             log: line,
             // The engine gets the container's variables in its own environment, not as arguments.
             execute: async (spec, processEnv) => {
+              ansibleRan = true;
               // Ansible in the image writes its events into the run's folder: as its own user,
               // which is not the server's when the server runs as root (found on the lab VM).
               if (owner) await chown(folder(runId), owner.uid, owner.gid);
@@ -2003,13 +2002,9 @@ export class Executor implements Stepper {
       const segments = check ? [] : (code.segments ?? []);
       // A flow with approvals that cannot be split would run with every approval passed by
       // itself, as a local run does: here a person must decide, so it does not run.
-      if (!check && segments.length === 0 && hasApproval(doc.nodes)) {
-        const why = code.findings.find((f) => f.code === 'codegen-segments');
-        return await finish(
-          'failed',
-          `The flow's approvals cannot wait for a person: ${why?.message ?? 'they are not on the top level, one at a time'}`,
-        );
-      }
+      // The launch says so already (AFS-499); a run queued by an earlier version is caught here.
+      const unasked = check ? undefined : cannotWait(doc, code);
+      if (unasked) return await finish('failed', unasked);
       if (segments.length === 0) {
         const runId = runName(r);
         const unkept = await cannotKeep();
@@ -2172,7 +2167,12 @@ export class Executor implements Stepper {
           ? e.message
           : 'The run could not be prepared';
       line(`Error: ${message}`);
-      say.error({ err: e }, 'A run failed before Ansible ran');
+      say.error(
+        { err: e },
+        ansibleRan
+          ? 'A run ended with an error of the server, after Ansible had started'
+          : 'A run failed before Ansible ran',
+      );
       await finish(...(why ? stoppedWhy() : (['failed', message] as [Outcome, string]))).catch(
         (f) => say.error({ err: f }, 'Recording the run failed'),
       );
@@ -2290,15 +2290,6 @@ function mergeInputs(
   const out: NonNullable<NonNullable<RunView['summary']>['inputs']> = { ...(a ?? {}) };
   for (const [node, byHost] of Object.entries(b ?? {})) out[node] = { ...out[node], ...byHost };
   return out;
-}
-
-/** True when the flow has an approval anywhere, inner levels included. */
-function hasApproval(nodes: readonly { type: string; subflow?: { nodes?: unknown[] } }[]): boolean {
-  return nodes.some(
-    (n) =>
-      n.type === 'approval' ||
-      hasApproval((n.subflow?.nodes ?? []) as { type: string; subflow?: { nodes?: unknown[] } }[]),
-  );
 }
 
 /**

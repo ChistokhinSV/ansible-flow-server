@@ -302,6 +302,16 @@ describe('the API', () => {
     expect((await post('wes', at, { op: 'scopes', host: 'localhost' })).statusCode).toBe(410);
   });
 
+  it('AFS-499: a question that names no host is told to name one', async () => {
+    const run = await going('wes');
+    const answer = { error: 'No host does not wait at this pause' } as InspectAnswer;
+    driving.set(run.id, { paused: true, sent: [], answer, asked: [] });
+    const r = await post('wes', `/api/v2/runs/${run.id}/inspect`, { op: 'scopes' });
+    expect(r.json().error).toBe('Name the host to look at: one that waits at this pause');
+    driving.delete(run.id);
+    await queue.finish(run.id, run.token, 'succeeded');
+  });
+
   it('AFS-391: a list index in an inspect path reaches the engine as a number, a key as text', async () => {
     await clear();
     const run = await going('wes');

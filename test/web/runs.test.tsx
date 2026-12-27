@@ -1,6 +1,7 @@
 // The run pages with the server played by the test: the list, and one run following its
 // stream (record, output, end), with Stop and Run again.
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INBOX_CHANGED, type Run } from '../../src/web/api';
 import { App } from '../../src/web/app';
+import { navigate } from '../../src/web/router';
 import { keepWaits } from '../../src/web/runFeed';
 import {
   againWords,
@@ -294,12 +296,43 @@ describe('the runs list', () => {
     };
     window.history.replaceState(null, '', '/runs');
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Older runs' }));
+    const older = await screen.findByRole('button', { name: 'Older runs' });
+    older.focus();
+    fireEvent.click(older);
     await screen.findByRole('link', { name: /#100/ });
     expect(screen.getByRole('link', { name: /#200/ })).toBeTruthy();
+    // AFS-485: the button is gone: the focus is on the line in its place, not on the page's body.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('No older runs.')));
     // A short page was the last one.
     expect(screen.queryByRole('button', { name: 'Older runs' })).toBeNull();
     expect(screen.getByText('No older runs.')).toBeTruthy();
+  });
+
+  it('AFS-485: Runs in the menu shows every run again, also from a filtered list', async () => {
+    const all = { ...run, id: 'r9', number: 2 };
+    routes = {
+      'GET /session': () => ({ body: omar }),
+      ...places,
+      'GET /runs?limit=100': () => ({ body: [all] }),
+      'GET /runs?q=hello&state=failed&limit=100': () => ({ body: [] }),
+      'GET /runs?by=omar&limit=100': () => ({ body: [] }),
+    };
+    window.history.replaceState(null, '', '/runs?state=failed&q=hello');
+    render(<App />);
+    await screen.findByText(/^No run for these choices\./);
+    const words = screen.getByRole('searchbox') as HTMLInputElement;
+    expect(words.value).toBe('hello');
+    act(() => navigate('/runs'));
+    await screen.findByRole('link', { name: /#2/ });
+    expect(words.value).toBe('');
+    expect((screen.getByLabelText('Failed') as HTMLInputElement).checked).toBe(false);
+    // What was typed does not come back once typing would have paused.
+    await new Promise((r) => setTimeout(r, 400));
+    expect(window.location.search).toBe('');
+    // The page's own choices still go in the address, and stay.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mine' }));
+    await waitFor(() => expect(window.location.search).toBe('?mine=1'));
+    expect((screen.getByRole('checkbox', { name: 'Mine' }) as HTMLInputElement).checked).toBe(true);
   });
 
   it('Mine asks the server for the runs of the person signed in, and stays in the address', async () => {
@@ -466,6 +499,53 @@ describe('a run', () => {
     expect(document.querySelector('.run-notes')).toBeNull();
     expect(screen.getByText('failed', { selector: '.badge' })).toBeTruthy();
     expect(stream.closed).toBe(true);
+  });
+
+  it('AFS-518: an output box drawn after its output lands on the end too', async () => {
+    const tall = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return (this.textContent?.split(NL).length ?? 0) * 20;
+      },
+    });
+    try {
+      routes = { 'GET /session': () => ({ body: omar }), 'GET /runs/r1': () => ({ body: run }) };
+      // What the person may do is read last: the output is there before the page draws its box.
+      let allow = () => {};
+      const read = new Promise<void>((done) => {
+        allow = done;
+      });
+      const answer = globalThis.fetch;
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        if (!url.endsWith('/projects/p1/access')) return answer(url, init);
+        await read;
+        const body = { admin: false, workspace: 'rw', flows: {} };
+        return { ok: true, status: 200, json: async () => body } as Response;
+      });
+      window.history.replaceState(null, '', '/runs/r1');
+      render(<App />);
+      await screen.findByRole('heading', { name: 'Hello, Ansible #7' });
+      const text = Array.from({ length: 20 }, (_, i) => `ok ${i}${NL}`).join('');
+      act(() => (FakeStream.last as FakeStream).emit('output', { text, next: 1 }));
+      expect(document.querySelector('pre.output')).toBeNull();
+      allow();
+      const box = async (inside: string) =>
+        (await waitFor(() => {
+          const found = document.querySelector(`${inside} pre.output`);
+          expect(found).toBeTruthy();
+          return found;
+        })) as HTMLPreElement;
+      const terminal = await box('#wb-panel-terminal');
+      await waitFor(() => expect(terminal.scrollTop).toBe(terminal.scrollHeight));
+      // The other view has a box of its own.
+      fireEvent.click(screen.getByText('Report'));
+      const report = await box('.run-output');
+      expect(report).not.toBe(terminal);
+      await waitFor(() => expect(report.scrollTop).toBe(report.scrollHeight));
+    } finally {
+      if (tall) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', tall);
+    }
   });
 
   it('AFS-284: the Terminal follows the end of a growing output, in the box that scrolls', async () => {
@@ -1429,6 +1509,13 @@ describe('AFS-398: a run as a report', () => {
     expect(screen.queryByTitle('Run 7 on the canvas')).toBeNull();
   });
 
+  it('AFS-485: the tab names the run in the report too', async () => {
+    routes = failedRun('ro');
+    await open();
+    await screen.findByRole('button', { name: 'Diagram' });
+    await waitFor(() => expect(document.title).toMatch(/ #7 · Ansible Flow Server$/));
+  });
+
   it('an operator runs the failed hosts again from a button of its own', async () => {
     let asked: unknown;
     routes = {
@@ -1682,6 +1769,49 @@ describe('AFS-205: the step bar', () => {
     fireEvent.keyDown(document.body, { key: 'F10' });
     await waitFor(() => expect(sent).toHaveLength(3));
     expect(sent[2]).toEqual({ command: 'step' });
+  });
+
+  it('AFS-518: a key pressed as the bar changes means what the bar says', async () => {
+    const sent: unknown[] = [];
+    routes = {
+      'GET /session': () => ({ body: dana }),
+      'GET /runs/r1': () => ({ body: stepping }),
+      'GET /runs/r1/view': () => ({ body: { state: 'running', step: paused } }),
+      'POST /runs/r1/step': () => ({ status: 202, body: { ...stepping, pausedBefore: undefined } }),
+    };
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (url.endsWith('/step')) sent.push(JSON.parse(String(init.body)));
+      return answer(url, init);
+    });
+    window.history.replaceState(null, '', '/runs/r1');
+    render(<App />);
+    await screen.findByText('step by step');
+    const stream = FakeStream.last as FakeStream;
+    stream.emit('view', { state: 'running', step: paused });
+    const bar = await barOf(/^Paused before Read a few facts/);
+    // At the very moment the bar says Running: Step has nothing to do, and F8 is Pause.
+    const pressed = new Promise<void>((done) => {
+      const watch = new MutationObserver(() => {
+        if (!/Running Read a few facts/.test(bar.textContent ?? '')) return;
+        watch.disconnect();
+        for (const key of ['F10', 'F8'])
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+        done();
+      });
+      watch.observe(bar, { childList: true, characterData: true, subtree: true });
+    });
+    stream.emit('view', {
+      state: 'running',
+      step: {
+        ...paused,
+        paused: undefined,
+        running: { node: 'n', play: '[facts] Read a few facts' },
+      },
+    });
+    await pressed;
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent).toEqual([{ command: 'pause' }]);
   });
 
   it("Stop of someone else's run asks, naming whose; a reader is told who may go on", async () => {

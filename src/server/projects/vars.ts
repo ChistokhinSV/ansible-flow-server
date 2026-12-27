@@ -7,7 +7,7 @@
 // `withoutSecrets` takes out those it does not know).
 import type { InventoryFs } from '@ansible-flow/core/inventory/files';
 import { buildVarIndex, type VarIndex } from '@ansible-flow/core/inventory/varIndex';
-import { type HiddenAt, hiddenByAnchor } from '../inventory/mask';
+import { brokenLine, type HiddenAt, hiddenByAnchor } from '../inventory/mask';
 import { secretInText, secretLooking } from '../inventory/secretNames';
 import type { Git, TreeEntry } from './git';
 
@@ -74,7 +74,9 @@ export function gitFs(git: Git, project: string, commit: string, tree: TreeEntry
  */
 export function withoutSecrets(index: VarIndex, hiddenAt?: HiddenAt): VarIndex {
   const defs: VarIndex['defs'] = {};
-  for (const [name, list] of Object.entries(index.defs))
+  for (const [name, list] of Object.entries(index.defs)) {
+    // AFS-505: a broken INI line is no variable, and its text may hold a secret.
+    if (list.some((d) => brokenLine(name, d.file))) continue;
     defs[name] = list.map((d) => {
       const shown = d.value ?? d.template;
       if (d.secret || shown === undefined) return d;
@@ -90,6 +92,7 @@ export function withoutSecrets(index: VarIndex, hiddenAt?: HiddenAt): VarIndex {
       const { value: _v, template: _t, ...rest } = d;
       return { ...rest, secret: true as const };
     });
+  }
   return { ...index, defs };
 }
 

@@ -15,7 +15,7 @@ import type {
 import type { FileDiff } from '../server/inventory/inventory';
 import { api, apiCall } from './api';
 import { ask } from './confirm';
-import { type BindableCredential, InventoryEditor } from './inventory';
+import { type BindableCredential, InventoryEditor, vaultsOf } from './inventory';
 import { Link, navigate } from './router';
 import {
   Breadcrumb,
@@ -264,15 +264,18 @@ export function WorkspaceInventoryPage({
   // AFS-426: a read going on is watched until it ends.
   useRefresh(view.poll, view.data?.inventory.dynamic?.reading ? 3000 : undefined);
   // AFS-425: what a group or host may connect and become with.
-  const credentials = useLoad(
-    async () =>
-      (await api.credentials(workspace).catch(() => [])).flatMap((c): BindableCredential[] =>
+  const credentials = useLoad(async () => {
+    const all = await api.credentials(workspace).catch(() => []);
+    return {
+      bindable: all.flatMap((c): BindableCredential[] =>
         c.kind === 'ssh_key' || c.kind === 'login' || c.kind === 'become'
           ? [{ name: c.name, kind: c.kind }]
           : [],
       ),
-    [workspace],
-  );
+      // AFS-520: what a variable can be encrypted with.
+      vaults: vaultsOf(all),
+    };
+  }, [workspace]);
   const [problem, setProblem] = useState<string>();
   const data = view.data;
   const inv = data?.inventory;
@@ -397,7 +400,8 @@ export function WorkspaceInventoryPage({
                 (h) => h.name === name,
               ),
             unsavedAt: inventoryAddress(workspace, inv.id),
-            ...(inv.dynamic ? {} : { credentials: credentials.data ?? [] }),
+            vaults: credentials.data?.vaults ?? [],
+            ...(inv.dynamic ? {} : { credentials: credentials.data?.bindable ?? [] }),
           }}
         />
       )}

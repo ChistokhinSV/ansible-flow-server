@@ -877,6 +877,9 @@ export const api = {
       refs?: Record<string, SecretRef> | null;
     },
   ) => call<Credential>('PATCH', `/credentials/${encodeURIComponent(id)}`, input),
+  /** AFS-520: a value vaulted with a vault password; nothing decrypts it here. */
+  encryptValue: (id: string, value: string) =>
+    call<{ text: string }>('POST', `/credentials/${encodeURIComponent(id)}/encrypt`, { value }),
   deleteCredential: (id: string) => call<void>('DELETE', `/credentials/${encodeURIComponent(id)}`),
   /** AFS-241: the secret providers a workspace's credentials may read from. */
   workspaceSecretProviders: (workspace: string) =>

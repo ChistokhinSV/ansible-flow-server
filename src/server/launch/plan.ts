@@ -12,6 +12,7 @@ import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import type { LaunchForm, PreparedLaunch } from './prepare';
 import { withinLimit } from './reach';
+import type { SavedAt } from './savedAt';
 import type { StepDevices } from './stepDevices';
 
 export const PLAN_VERSION = 1;
@@ -41,6 +42,11 @@ export interface RunPlan {
   /** Inputs as the flow gets them; a secret one only as `given`, `stored` or absent. */
   inputs: Record<string, unknown>;
   credentials: string[];
+  /**
+   * AFS-499: when each credential the run uses (its workspace inventory's too), by id, and each
+   * stored secret input it takes, by name, was last saved: replaced contents are another plan.
+   */
+  saved?: SavedAt;
   image?: string;
   /** The approvals a real run waits at, with who decides each. */
   approvals: { title: string; approvers: string[] }[];
@@ -73,7 +79,8 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
   // A value typed at launch wins over a stored one (AFS-400).
   for (const [name, field] of secret) {
     const value = launch.inputs[name];
-    if (value !== undefined && value !== '') inputs[name] = 'given';
+    if (launch.saved?.inputs?.[name]) inputs[name] = 'stored';
+    else if (value !== undefined && value !== '') inputs[name] = 'given';
     else if (field.stored) inputs[name] = 'stored';
   }
   const own = launch.workspaceInventory;
@@ -102,6 +109,7 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
         : {}),
     inputs,
     credentials: [...launch.credentials],
+    ...(launch.saved ? { saved: structuredClone(launch.saved) } : {}),
     ...(launch.eeImage ? { image: launch.eeImage } : {}),
     ...(launch.route ? { workers: structuredClone(launch.route) } : {}),
     approvals: (form.approvals ?? []).map((a) => ({ title: a.title, approvers: [...a.approvers] })),
@@ -160,7 +168,7 @@ export function planRefusal(opts: {
       body: {
         error: 'plan_changed',
         message:
-          'What this would run changed since it was shown (the commit, the inventory, the devices or an input): look at the plan again and send its expect',
+          'What this would run changed since it was shown (the commit, the inventory, the devices, an input or a credential): look at the plan again and send its expect',
         plan,
         expect: fingerprint,
       },
@@ -179,8 +187,8 @@ export function planRefusal(opts: {
 }
 
 /** A published operation's runner sees the plan without the credentials it runs with. */
-export function runnerPlan(plan: RunPlan): Omit<RunPlan, 'credentials'> {
-  const { credentials: _credentials, ...rest } = plan;
+export function runnerPlan(plan: RunPlan): Omit<RunPlan, 'credentials' | 'saved'> {
+  const { credentials: _credentials, saved: _saved, ...rest } = plan;
   return rest;
 }
 

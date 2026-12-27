@@ -177,6 +177,51 @@ describe('the live stream of a run', () => {
     ).toBe('ok: [fw-edge-01]\n');
   });
 
+  it('AFS-485: no letter and no colour code of a long output is cut in two', async () => {
+    const run = await queue.enqueue(launchOf(), {}, { id: 'u', login: 'dana' });
+    const outputOf = (events: Awaited<ReturnType<typeof watch>>) =>
+      events.filter((e) => e.event === 'output').map((e) => (e.data as { text: string }).text);
+    const strange = (texts: string[]) =>
+      texts.filter(
+        (t) =>
+          t.includes('\uFFFD') ||
+          /^(?:\[|[0-9;]*m)/.test(t) ||
+          (/^(?:\[[0-9;]*)?$/.test(t.split('\u001b').at(-1) ?? '') && t.includes('\u001b')),
+      ).length;
+    const colour = '\u001b[0;32m';
+    // One line of three-byte letters and codes, longer than two pieces: no newline to cut at.
+    const one = `ok: ${`${colour}Привет 你好`.repeat(24_000)}\u001b[0m\n`;
+    writeFileSync(outputFile(run.id), one);
+    const pieces = outputOf(
+      await watch(`/runs/${run.id}/events`, (e) => outputOf(e).join('').length >= one.length),
+    );
+    expect(pieces.length).toBeGreaterThan(1);
+    expect(pieces.join('')).toBe(one);
+    expect(strange(pieces)).toBe(0);
+    // The end of a longer output begins at a line, wherever the last megabyte begins.
+    const line = `ok: [вузол-01] => ${colour}你好\u001b[0m\n`;
+    for (const pad of ['', 'x', 'xx', 'xxxxx', 'x'.repeat(21), 'x'.repeat(30)]) {
+      writeFileSync(outputFile(run.id), `${line.repeat(40_000)}${pad}\n`);
+      const tail = outputOf(
+        await watch(
+          `/runs/${run.id}/events`,
+          (e) => outputOf(e).join('').endsWith(`${pad}\n`) && outputOf(e).length > 1,
+        ),
+      );
+      expect(tail[1]?.startsWith('ok: ['), JSON.stringify(tail[1]?.slice(0, 20))).toBe(true);
+      expect(strange(tail)).toBe(0);
+    }
+    // Half a letter written: it waits for the rest, or goes as it is once the run has ended.
+    const half = Buffer.from('конец ю').subarray(0, -1);
+    writeFileSync(outputFile(run.id), half);
+    const sofar = outputOf(await watch(`/runs/${run.id}/events`, (e) => outputOf(e).length > 0));
+    expect(sofar.join('')).toBe('конец ');
+    await queue.cancel(run.id, 'dana');
+    expect(outputOf(await watch(`/runs/${run.id}/events`, () => false)).join('')).toBe(
+      'конец \uFFFD',
+    );
+  }, 30_000);
+
   it('a long output starts with its end, and says so', async () => {
     const run = await queue.enqueue(launchOf(), {}, { id: 'u', login: 'dana' });
     await queue.cancel(run.id, 'dana');

@@ -161,6 +161,8 @@ describe('a project with a private source', () => {
     mirror = (await sync.sync(made.id)) as Project;
     expect(mirror.sync.state).toBe('error');
     expect(mirror.commit).toBeUndefined();
+    // AFS-498: git's own words are of a terminal nobody has.
+    expect(mirror.sync.error).toMatch(/^The source asks for a sign-in and the project has no cred/);
   });
 
   it('reads it once it has one, and the token is in no log line', async () => {
@@ -224,6 +226,7 @@ describe('a project with a private source', () => {
     });
     const after = (await sync.sync(mirror.id)) as Project;
     expect(after.sync.state).toBe('error');
+    expect(after.sync.error).toMatch(/^The source refused the sign-in: .*wrong, has expired/);
     expect(after.commit).toBe(before);
     expect(JSON.stringify(after)).not.toContain('afs_xxx');
   });

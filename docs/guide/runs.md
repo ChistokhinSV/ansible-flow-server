@@ -331,27 +331,29 @@ the total reads "unknown" and nothing is counted.
 
 Over the API, `GET /api/v2/runs/{id}` and `GET /api/v2/runs/{id}/hosts` give `counts`: each with
 `key` (`end:<key>` for an end, else the word), `label` and `count`, and `failed` for an end that
-fails the run.
+fails the run. `/hosts` answers 500 hosts a page; `?count=<key>` gives only the hosts of that count
+(`?count=failed`).
 
 ### How each host went
 
 Each host of a run that ended gets one line:
 
-| Line                                                                       | What happened                                                                                                                                                                                          |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sw-edge-01: change reported`                                              | It went well, and a task of its steps reported a change (in a check run: would change it)                                                                                                              |
-| `sw-edge-02: no change reported`                                           | It went well, and no task of its steps reported a change                                                                                                                                               |
-| `sw-edge-04: failed at Apply config, rollback ran · recovery not verified` | It failed at that step, then a rollback step of the flow ran for it; nothing checked the device afterwards                                                                                             |
-| `sw-edge-08: failed at Apply config, rollback ran · recovery verified`     | As above, and a step that verifies the recovery then went well for it (`recovery failed` when that step failed, or the rollback itself did)                                                            |
-| `sw-edge-05: failed at Apply config`                                       | It failed there, and no rollback ran for it                                                                                                                                                            |
-| `sw-edge-07: not approved at Change approval`                              | Its approval was rejected (or `not decided in time` when nobody decided)                                                                                                                               |
-| `fw-01: unreachable`                                                       | Ansible could not reach it                                                                                                                                                                             |
-| `fw-02: not reached`                                                       | The run never got to it (a host of its limit, or of a batch that had not started)                                                                                                                      |
-| `sw-edge-06: stopped before Validate`                                      | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
+| Line                                                                       | What happened                                                                                                                                                                                                                            |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sw-edge-01: change reported`                                              | It went well, and a task of its steps reported a change (in a check run: would change it)                                                                                                                                                |
+| `sw-edge-02: no change reported`                                           | It went well, and no task of its steps reported a change                                                                                                                                                                                 |
+| `sw-edge-04: failed at Apply config, rollback ran · recovery not verified` | It failed at that step, then a rollback step of the flow ran for it; nothing checked the device afterwards                                                                                                                               |
+| `sw-edge-08: failed at Apply config, rollback ran · recovery verified`     | As above, and a step that verifies the recovery then went well for it (`recovery failed` when that step failed, or the rollback itself did)                                                                                              |
+| `sw-edge-05: failed at Apply config`                                       | It failed there, and no rollback ran for it                                                                                                                                                                                              |
+| `sw-edge-07: not approved at Change approval`                              | Its approval was rejected (or `not decided in time` when nobody decided)                                                                                                                                                                 |
+| `fw-01: unreachable`                                                       | Ansible could not reach it                                                                                                                                                                                                               |
+| `fw-02: not reached`                                                       | The run never got to it (a host of its limit, or of a batch that had not started)                                                                                                                                                        |
+| `sw-edge-06: stopped before Validate`                                      | The run was stopped before the host reached an end, as the run's header says it: `before` the step it had not started, `in` the step it had not finished, `after` the step a failure pause was stopped at, `at` an approval it waited at |
 
 - **A run cut off in the middle** (Ansible was killed, the engine or the server stopped, the time
   was up, someone stopped the run inside a step) did not go well for the hosts that had reached no
-  end: they read `stopped before` the step they were in, their effect is **unknown** when that
+  end: they read `stopped in` the step they were in (`stopped before` it in runs of older versions),
+  their effect is **unknown** when that
   step may change them, and a recovery verified earlier reads **not verified**. The run's reason
   names the step. A host that had reached its end keeps its own line.
 - **Not checked** (`notChecked` in the API) is a device a check run learned nothing about: every task
@@ -390,6 +392,9 @@ Each host of a run that ended gets one line:
     the change turns any of these but a stop, a timeout and a rollback into **effect verified**.
     When a task writes to a machine that has only a name the server or worker cannot look up, every
     device may be that machine and reads unknown until a later check: add it to the inventory.
+    In the same way, a device whose own name cannot be looked up there (only a jump host knows it)
+    may be any other: it reads unknown once another device is changed after its check. Give it an
+    address (`ansible_host`) to avoid that.
 
   The API gives it as `effect` (`verified`, `none expected`, `unknown`); the CSV has it in its own
   column.
@@ -468,6 +473,18 @@ different hosts (chosen by name or by reason) go side by side.
 again** — launch from an active operation instead. Re-running a run of another branch or commit
 than the operation names, or a dev run, requires `rw` on the flow.
 
+**A credential changed after the launch**: a run that waited in the queue does not start when a
+credential it uses (its workspace inventory's too) was changed or deleted since: it fails as "Not
+started", names the credential, and nothing runs on any device. Launch it again to run with the
+credential as it is now. A run that has begun (it waits at an approval, say) goes on with the
+credentials as they are. A value changed in a secret provider is not seen by this: it is read as the
+run starts.
+
+**The database is away as a run ends** (it restarts, or its disk is full): a run on the built-in
+worker is not lost for that. Its end is kept in the server and recorded when the database takes it
+again; the run reads running until then. Do not restart the server meanwhile: a run whose end was not
+recorded is `lost` after that.
+
 ## Out of contact and lost runs
 
 A run on a [worker](workers.md) whose worker stops answering is **out of contact**: its badge says
@@ -526,6 +543,12 @@ title and in its output says since when, that Ansible may still be changing host
 is not known. The API gives `engineAway.since`, and the MCP tool `run_status` says `engine-away`.
 **Stop** and the run timeout are carried out as soon as the engine answers: the run ends only when
 its container is gone.
+
+When the engine does not come back, **Give up on it…** beside that line (operators of the flow and
+administrators) loses the run now, with how far it got, so it can be run again. Its container is
+removed once the engine answers; until then Ansible may still be changing hosts in it, and a run
+again can change them twice. Look at the engine's machine first. The API is
+`POST /api/v2/runs/<id>/give-up`.
 
 A server that stops meanwhile records no end: the run reads **lost** at the next start, as what it
 did is not known. Its devices are listed as far as they got, as for a run lost with its worker.

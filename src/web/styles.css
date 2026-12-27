@@ -1053,6 +1053,9 @@ textarea {
   padding: 0.5rem 0.75rem;
   border-left: 3px solid var(--line);
   background: var(--bg);
+  /* AFS-485: a trusted summary has its own styles: whatever their position, they stay in here and
+     never lie over the page. */
+  contain: paint;
 }
 .summary-text > :first-child {
   margin-top: 0;
@@ -1989,6 +1992,11 @@ textarea.code {
   white-space: nowrap;
   overflow-wrap: normal;
 }
+/* AFS-485: a long path in the reason wraps on a phone instead of widening the page. */
+.why {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .why pre {
   margin: 0;
   padding: 12px 14px;
@@ -2676,7 +2684,7 @@ html:has(.env-spec .form > .actions) {
 /* AFS-96: Ansible's colours in the run's terminal output, one palette per theme; bright colours
    (8-15) as Ansible uses them for changed/skipped/included. Contrast checked against --code-bg. */
 .output {
-  --ansi-0: #6b7684;
+  --ansi-0: #7a8594;
   --ansi-1: #f28b82;
   --ansi-2: #6ee7a8;
   --ansi-3: #f2c673;
@@ -2696,7 +2704,7 @@ html:has(.env-spec .form > .actions) {
 :root[data-theme="light"] .output {
   --ansi-0: #4a525d;
   --ansi-1: #b3261e;
-  --ansi-2: #1a7f37;
+  --ansi-2: #187733;
   --ansi-3: #8a5a00;
   --ansi-4: #1f5fbf;
   --ansi-5: #8b3fb5;
@@ -2715,7 +2723,7 @@ html:has(.env-spec .form > .actions) {
   :root:not([data-theme]) .output {
     --ansi-0: #4a525d;
     --ansi-1: #b3261e;
-    --ansi-2: #1a7f37;
+    --ansi-2: #187733;
     --ansi-3: #8a5a00;
     --ansi-4: #1f5fbf;
     --ansi-5: #8b3fb5;
@@ -9093,4 +9101,22 @@ button[data-run-stop]:hover:not([aria-disabled="true"]),
 }
 .not-live main * {
   animation: none !important;
+}
+
+/* AFS-485: with forced colours (Windows contrast themes) a line of no colour is drawn like any
+   other and shades are gone: every tab looked chosen, and the menu's own page did not. */
+@media (forced-colors: active) {
+  .tabs a,
+  .wb-tabs [role="tab"] {
+    border-bottom-color: Canvas;
+  }
+  .tabs a[aria-current="page"],
+  .wb-tabs [role="tab"][aria-selected="true"] {
+    border-bottom-color: Highlight;
+  }
+  button[aria-pressed="true"]:not(:focus-visible),
+  .side a[aria-current="page"]:not(:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }

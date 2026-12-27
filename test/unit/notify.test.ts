@@ -672,6 +672,56 @@ for (const [name, config] of databases) {
         .execute();
     });
 
+    it("AFS-498: a receiver that hangs holds up its own messages and nobody else's", async () => {
+      const got: string[] = [];
+      let letGo = () => {};
+      const hung = new Promise<void>((resolve) => {
+        letGo = resolve;
+      });
+      const own = new Notifier(
+        db(),
+        [
+          {
+            kind: 'webhook',
+            async send(target, message) {
+              if (target.endsWith('/hangs')) await hung;
+              got.push(`${new URL(target).pathname} ${message.subject}`);
+              return { ok: true };
+            },
+          },
+        ],
+        log,
+        { keepDays: 30 },
+      );
+      const put = (path: string, subject: string) =>
+        enqueue(db(), { kind: 'run.ended', message: { ...MESSAGE, subject } }, [
+          { channel: 'webhook', recipient: 'x', target: `https://hooks.example.net${path}` },
+        ]);
+      await put('/hangs', '1');
+      await put('/hangs', '2');
+      await put('/quick', '1');
+      await put('/quick', '2');
+      void own.deliver();
+      await expect.poll(() => got, { timeout: 3000 }).toEqual(['/quick 1', '/quick 2']);
+      // One told of later, while the first still hangs, goes out too; so does a test.
+      await put('/later', '1');
+      void own.deliver();
+      await expect.poll(() => got.at(-1), { timeout: 3000 }).toBe('/later 1');
+      expect((await own.test('webhook', 'https://hooks.example.net/tried', 'dana'))?.status).toBe(
+        'sent',
+      );
+      got.length = 0;
+      // What waits behind the hanging one is not taken yet: it would fall due again and go twice.
+      const waiting = (await listDeliveries(db(), { status: 'pending' })).filter((d) =>
+        d.target.startsWith('https://hooks.example.net'),
+      );
+      expect(waiting.map((d) => `${d.subject}: ${d.attempts}`).sort()).toEqual(['1: 1', '2: 0']);
+      letGo();
+      await own.idle();
+      expect(got).toEqual(['/hangs 1', '/hangs 2']);
+      await own.stop();
+    });
+
     describe('over HTTP', () => {
       let admin: string;
       let member: string;

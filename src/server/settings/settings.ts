@@ -110,6 +110,16 @@ export class ServerSettings {
     return !!this.env[name]?.trim();
   }
 
+  /**
+   * These values saved here with the environment's: a variable it gives wins. AFS-499: one it only
+   * names (`AFS_MAX_RUNS=`) gives nothing, so it does not take the place of a saved value.
+   */
+  private withEnv(saved: Env): Env {
+    const out: Env = { ...saved, ...this.env };
+    for (const [name, value] of Object.entries(saved)) if (!this.fixed(name)) out[name] = value;
+    return out;
+  }
+
   /** The values saved here and in use, by name, without secrets and those the environment sets. */
   private applied(): Record<string, string> {
     const out: Record<string, string> = {};
@@ -136,7 +146,7 @@ export class ServerSettings {
       if (names.length) {
         let parsed: Config;
         try {
-          parsed = loadConfig({ ...page, ...this.env });
+          parsed = loadConfig(this.withEnv(page));
         } catch (e) {
           if (!(e instanceof ConfigError)) throw e;
           const ours = new Set<string>();
@@ -188,25 +198,62 @@ export class ServerSettings {
     this.rebuild(false);
   }
 
-  /** At start: each pending value checked again, then applied, or refused and kept. */
+  /**
+   * At start: the pending values checked again, then applied, or refused and kept. AFS-499:
+   * together first, as they were checked when they were saved: two that need each other (HTTPS by
+   * the server off, and the trusted proxies) do not pass in every order. Else each on its own, and
+   * the refused ones again once others applied, so one that fails now does not hold back the rest.
+   */
   private async applyPending(probe?: StartProbe): Promise<void> {
     const applied = this.applied();
-    for (const def of SETTINGS) {
+    const waiting = SETTINGS.flatMap((def) => {
       const row = this.rows.get(def.name);
-      if (def.kind !== 'restart' || !row || row.pending === null || this.fixed(def.name)) continue;
-      const value = parse(row.pending) ?? null;
+      return def.kind !== 'restart' || !row || row.pending === null || this.fixed(def.name)
+        ? []
+        : [{ def, value: parse(row.pending) ?? null }];
+    });
+    const withThese = (some: typeof waiting) => {
       const next = { ...applied };
-      if (value === null) delete next[def.name];
-      else next[def.name] = value;
-      let why: string | undefined;
-      let config: Config | undefined;
+      for (const { def, value } of some)
+        if (value === null) delete next[def.name];
+        else next[def.name] = value;
+      return next;
+    };
+    const check = async (some: typeof waiting): Promise<string | undefined> => {
+      let config: Config;
       try {
-        config = loadConfig({ ...next, ...this.env });
+        config = loadConfig(this.withEnv(withThese(some)));
       } catch (e) {
         if (!(e instanceof ConfigError)) throw e;
-        why = e.problems.join('; ');
+        return e.problems.join('; ');
       }
-      if (!why && config) why = await probe?.(def.name, config);
+      for (const { def } of some) {
+        const why = await probe?.(def.name, config);
+        if (why) return why;
+      }
+      return undefined;
+    };
+    const refused = new Map<string, string>();
+    if (waiting.length && (await check(waiting))) {
+      const good: typeof waiting = [];
+      for (let left = waiting, before = -1; left.length && good.length > before; ) {
+        before = good.length;
+        const again: typeof waiting = [];
+        for (const one of left) {
+          const why = await check([...good, one]);
+          if (why) {
+            refused.set(one.def.name, why);
+            again.push(one);
+          } else {
+            refused.delete(one.def.name);
+            good.push(one);
+          }
+        }
+        left = again;
+      }
+    }
+    for (const { def, value } of waiting) {
+      const why = refused.get(def.name);
       const shown = value ?? 'the default';
       if (why) {
         this.log.error(
@@ -371,7 +418,7 @@ export class ServerSettings {
       else next[name] = value;
     for (const [name, value] of Object.entries(secrets)) if (value) next[name] = value;
     try {
-      const would = loadConfig({ ...next, ...this.env });
+      const would = loadConfig(this.withEnv(next));
       // AFS-346 (ADR-0041 §1.6): the last resort may not name the built-in worker while it is
       // off: every run without a target of its own would have nowhere to go. Said only when
       // this change touches either, so a server started that way is not stuck on other saves.

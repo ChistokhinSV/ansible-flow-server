@@ -30,22 +30,27 @@ import {
   recoveryText,
 } from '@ansible-flow/core/run/outcome';
 import type { FastifyInstance } from 'fastify';
+import type { Kysely } from 'kysely';
 import { signedIn } from '../auth/guards';
+import type { Schema } from '../db/schema';
 import { flowAt } from '../launch/configs';
 import { NOT_CHECKED } from '../launch/wrapped';
 import type { Git } from '../projects/git';
-import { lostReportOf, neverReachedOf } from './contactRoutes';
+import { eventsOf, lostReportOf, neverReachedOf } from './contactRoutes';
 import { countsText, type OutcomeCount } from './counts';
 import { cutOf, effectsOf, type ViewOfEnd } from './cut';
-import { hide } from './executor';
+import { hide } from './hide';
 import {
   droppedUnreachable,
+  endedHosts,
   type FlowEdge,
   type FlowStep,
   hostSets,
+  stoppedWord,
   type ViewOfHosts,
 } from './hostSets';
 import { changeUnsaid } from './playbookChanges';
+import { neverReached } from './playHosts';
 import { ACTIVE, type Run, type RunQueue } from './queue';
 
 /** One host's line, as the API gives it. */
@@ -61,9 +66,10 @@ export interface HostOutcomeLine {
   step?: { key: string; title: string };
   /**
    * AFS-362: a stopped host's place against `step`, as the run's header says it: before the step
-   * it had not finished, after the one a failure pause was stopped at, at an approval.
+   * it had not started, in the one it had started and not finished, after the one a failure pause
+   * was stopped at, at an approval.
    */
-  stoppedWhere?: 'before' | 'after' | 'at';
+  stoppedWhere?: 'before' | 'after' | 'at' | 'in';
   /** AFS-407: the end of the flow it reached, and the word its count shows (`label`). */
   end?: { key: string; title: string; label: string; failed: boolean };
   /** AFS-407: a rollback step ran for it. */
@@ -203,7 +209,7 @@ export async function runResults(
       ...(v.step?.stopped?.failed ?? []),
       ...limited,
       // AFS-516: the devices of batches that never started, which the summary does not name.
-      ...neverReachedOf(run, v),
+      ...(await neverReachedBy(deps.queue, run, v)),
       ...lost.map((h) => h.host),
     ]),
   ].filter((h) => h && !skipped.has(h));
@@ -272,7 +278,7 @@ export async function runResults(
   // AFS-465: read once each stopped host has its step: a host stopped inside a step that may
   // change it has an unknown effect.
   const effect = effectsOf(doc, summary, run.mode, short, run.state === 'lost');
-  const lines = (cut ? stoppedWhere(outcomes, doc, v) : outcomes)
+  const lines = (cut ? stoppedWhere(failedWhere(outcomes, doc, v, secrets), doc, v) : outcomes)
     .map((o) => ({ ...lineOf(o), ...effect(o) }))
     .map((line) =>
       notChecked.has(line.name)
@@ -395,6 +401,41 @@ export function hostsCsv(results: RunResults): string {
   return `${[head.map(cell).join(','), ...rows].join('\r\n')}\r\n`;
 }
 
+/**
+ * AFS-505: the devices the run ended before it came to: as its worker said at its end, else (its
+ * worker or its server went away while it was paused or running) by the events it left.
+ */
+async function neverReachedBy(queue: RunQueue, run: Run, view: ViewOfOutcomes): Promise<string[]> {
+  const said = neverReachedOf(run, view);
+  const unsaid = (view as { neverReached?: unknown }).neverReached === undefined;
+  if (!unsaid || view.errorCode !== 'cancelled' || !['cancelled', 'failed'].includes(run.state))
+    return said;
+  return neverReached([await eventsOf(queue, run.id)], view.summary?.hosts ?? []);
+}
+
+/**
+ * AFS-517: a run's counts are kept as it ends, and a lost run made by an earlier version was
+ * counted without the devices nobody heard of. Counted again as the server starts; only what
+ * differs is written.
+ */
+export async function recountLost(deps: {
+  db: Kysely<Schema>;
+  git: Git;
+  queue: RunQueue;
+}): Promise<void> {
+  const rows = await deps.db
+    .selectFrom('run')
+    .select('id')
+    .where('state', '=', 'lost')
+    .where('kind', '!=', 'scenarios')
+    .orderBy('created_at', 'desc')
+    .limit(RECOUNTED)
+    .execute();
+  for (const { id } of rows) await countEnded(deps, id).catch(() => undefined);
+}
+/** Lost runs are few: more than this is not a server's usual life. */
+const RECOUNTED = 500;
+
 /** AFS-407: counts the hosts of a run that ended and keeps the counts with it. */
 export async function countEnded(deps: { git: Git; queue: RunQueue }, id: string): Promise<void> {
   const run = await deps.queue.get(id);
@@ -418,6 +459,44 @@ export function countsOf(doc: FlowDocument, outcomes: readonly HostOutcome[]): O
 const sameCounts = (a: readonly OutcomeCount[] | undefined, b: readonly OutcomeCount[]) =>
   !!a && JSON.stringify(a) === JSON.stringify(b);
 
+/** A step's key by its id, inner levels too. */
+function keyOf(id: string, nodes: readonly FlowStep[]): string | undefined {
+  for (const n of nodes) {
+    if (n.id === id) return n.key;
+    const inner = n.subflow?.nodes ? keyOf(id, n.subflow.nodes) : undefined;
+    if (inner) return inner;
+  }
+  return undefined;
+}
+
+/**
+ * AFS-517: a host that was at a failed end when its run was cut off is named by the designer as
+ * failed at that end: it failed at the step that sent it there, as in a run that went to its end.
+ */
+function failedWhere(
+  lines: HostOutcome[],
+  doc: FlowDocument,
+  view: ViewOfOutcomes,
+  secrets: readonly string[],
+): HostOutcome[] {
+  const ends = new Set(doc.nodes.filter((n) => n.type === 'end').map((n) => n.id));
+  const atEnd = (l: HostOutcome) => l.outcome === 'failed' && !!l.step && ends.has(l.step.id);
+  if (!lines.some(atEnd)) return lines;
+  const nodes = doc.nodes as unknown as FlowStep[];
+  const where = endedHosts(view as ViewOfHosts, nodes, (doc.edges ?? []) as FlowEdge[]);
+  return lines.map((line) => {
+    const at = atEnd(line) ? where.get(line.name) : undefined;
+    const key = at?.node ? keyOf(at.node, nodes) : undefined;
+    if (!at?.node || !key) return line;
+    const said = at.msg ? hide(at.msg, secrets).replace(/\s+/g, ' ').trim() : '';
+    return {
+      ...line,
+      step: { id: at.node, key, title: at.title ?? key },
+      ...(said ? { error: said.length > 300 ? `${said.slice(0, 299)}…` : said } : {}),
+    };
+  });
+}
+
 /**
  * AFS-312: a host of a stopped run that the designer's words leave without a step (the run was
  * stopped while it waited at an approval, where no step runs) stopped where the run's header says
@@ -435,26 +514,15 @@ function stoppedWhere(
     true,
     (doc.edges ?? []) as FlowEdge[],
   );
-  const keyOf = (
-    id: string,
-    nodes: readonly FlowStep[] = doc.nodes as unknown as FlowStep[],
-  ): string | undefined => {
-    for (const n of nodes) {
-      if (n.id === id) return n.key;
-      const inner = n.subflow?.nodes ? keyOf(id, n.subflow.nodes) : undefined;
-      if (inner) return inner;
-    }
-    return undefined;
-  };
   const where = new Map(sets.stopped.map((h) => [h.host, h]));
   return lines.map((line) => {
     if (line.outcome !== 'stopped' || line.step) return line;
     const at = where.get(line.name);
     const id = at?.node;
-    const key = id ? keyOf(id) : undefined;
+    const key = id ? keyOf(id, doc.nodes as unknown as FlowStep[]) : undefined;
     // AFS-362: in the header's words: at an approval it waited at, after a step a failure pause
     // was stopped at, else before the step it was on its way to.
-    const place = at?.waiting ? 'at' : at?.after ? 'after' : 'before';
+    const place = at ? stoppedWord(at) : 'before';
     return id && key && at?.title
       ? { ...line, step: { id, key, title: at.title }, stoppedWhere: place }
       : line;
@@ -598,8 +666,20 @@ export function reportedWords(words: string): string {
       : words;
 }
 
+/**
+ * AFS-485: the count a line is in (`counts`' key), as the counts put it: where it ended, once. The
+ * pages have the same (hostOutcomes.tsx `countOf`).
+ */
+export function countKeyOf(line: HostOutcomeLine): string {
+  if (['unreachable', 'stopped', 'not reached'].includes(line.outcome)) return line.outcome;
+  if (line.rolledBack) return 'rolled back';
+  if (line.notChecked && line.ok) return 'not checked';
+  if (line.end) return `end:${line.end.key}`;
+  return line.outcome === 'failed' ? 'failed' : 'unknown';
+}
+
 export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: RunQueue }): void {
-  app.get<{ Params: { id: string }; Querystring: { page?: number } }>(
+  app.get<{ Params: { id: string }; Querystring: { page?: number; count?: string } }>(
     '/api/v1/runs/:id/hosts',
     {
       schema: {
@@ -610,7 +690,11 @@ export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: 
         },
         querystring: {
           type: 'object',
-          properties: { page: { type: 'integer', minimum: 1, maximum: 10_000 } },
+          properties: {
+            page: { type: 'integer', minimum: 1, maximum: 10_000 },
+            // AFS-485: only the hosts of one count, by its key.
+            count: { type: 'string', minLength: 1, maxLength: 200 },
+          },
           additionalProperties: false,
         },
       },
@@ -621,7 +705,8 @@ export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: 
       const run = await deps.queue.get(request.params.id);
       if (!run) return reply.code(404).send({ error: 'not_found', message: 'No such run' });
       const results = await runResults(deps, run);
-      const lines = results?.lines ?? [];
+      const { count } = request.query;
+      const lines = (results?.lines ?? []).filter((l) => !count || countKeyOf(l) === count);
       const page = request.query.page ?? 1;
       const from = (page - 1) * OUTCOME_PAGE;
       const hosts = lines.slice(from, from + OUTCOME_PAGE);
@@ -630,7 +715,9 @@ export function registerRunHosts(app: FastifyInstance, deps: { git: Git; queue: 
         ...(results ? { counts: results.counts } : {}),
         // AFS-411: the ends reached, for one block each; the outputs, for the table's columns.
         ...(results?.ends.length ? { ends: results.ends } : {}),
-        ...(results?.outputs && page === 1 ? { outputs: pick(results.outputs, hosts) } : {}),
+        ...(results?.outputs && (page === 1 || count)
+          ? { outputs: pick(results.outputs, hosts) }
+          : {}),
         total: lines.length,
         page,
         ...(from + OUTCOME_PAGE < lines.length ? { next: page + 1 } : {}),

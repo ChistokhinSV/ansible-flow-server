@@ -9,7 +9,7 @@ import type { Schema } from '../db/schema';
 import { runInventory } from '../inventories/credentials';
 import { modelOfText } from '../inventories/store';
 import { type Revealed, reveal } from '../secrets/credentials';
-import { KIND_NAME } from '../secrets/kinds';
+import { changesRun, KIND_NAME, privateKeyLocked } from '../secrets/kinds';
 import type { MasterKey } from '../secrets/masterKey';
 import type { SecretResolver } from '../secrets/providers/resolver';
 import type { RegistrySignIn } from './registry';
@@ -295,7 +295,12 @@ export async function credentialsFor(
         if (fields.username) result.vars.ansible_user = fields.username;
         result.cleanup = () => rm(secretsDir, { recursive: true, force: true });
         result.notes.push(
-          `SSH key "${c.name}"${fields.username ? ` as ${fields.username}` : ''}${s.passphrase ? ', with its passphrase, through an ssh-agent' : ''}`,
+          `SSH key "${c.name}"${fields.username ? ` as ${fields.username}` : ''}${s.passphrase ? ', with its passphrase, through an ssh-agent' : ''}${
+            // AFS-498: saved before this was refused, or read from a provider.
+            !s.passphrase && privateKeyLocked(s.privateKey ?? '')
+              ? '. The key is locked with a passphrase and none is saved with it: no host accepts it. Give the credential the passphrase'
+              : ''
+          }`,
         );
         break;
       }
@@ -323,7 +328,17 @@ export async function credentialsFor(
           result.processEnv[name] = value;
           secret(value);
         }
-        result.notes.push(`variables "${c.name}": ${Object.keys(s).join(', ')}`);
+        {
+          const names = Object.keys(s);
+          const risky = names.filter(changesRun);
+          result.notes.push(
+            `variables "${c.name}": ${names.join(', ')}${
+              risky.length
+                ? `. ${risky.join(', ')} can stop Ansible or this server's helper from working: if the run does not start, take it out of the credential`
+                : ''
+            }`,
+          );
+        }
         break;
       case 'registry':
         // Used before the run, to pull the image (registrySignIn, runs/registry.ts).

@@ -13,6 +13,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { type Kysely, sql } from 'kysely';
 import type { Schema } from '../db/schema';
 import { viaMcp } from '../mcp/mark';
+import { fromPage, reloadReply } from './moved';
 import { facadeOf, markFacade } from './v1facade';
 import { versionOf } from './versions';
 
@@ -105,7 +106,8 @@ export function registerV1Gate(app: FastifyInstance, deps: { db: Kysely<Schema> 
       counted.at = at;
     } else counts.set(`${key}\0${caller}`, { route: key, caller, count: 1, at });
     if (facade || PROTOCOL.some((p) => p.test(route))) return;
-    return reply.code(410).send(goneReply(request.originalUrl.split('?')[0] ?? ''));
+    const gone = goneReply(request.originalUrl.split('?')[0] ?? '');
+    return reply.code(410).send(fromPage(request) ? reloadReply(gone.movedTo) : gone);
   });
 }
 

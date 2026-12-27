@@ -27,6 +27,8 @@ import {
   useState,
 } from 'react';
 import type { FileDiff, InventoryView } from '../server/inventory/inventory';
+import { secretLooking } from '../server/inventory/secretNames';
+import type { Credential } from '../server/secrets/credentials';
 import { atLeast, useProjectAccess } from './access';
 import { ApiError, api, apiCall, type User } from './api';
 import { ask } from './confirm';
@@ -183,6 +185,11 @@ export function InventoryPage({
   const inventory = data?.inventory;
   const mayChange = !!data?.mayChange;
 
+  // AFS-520: the vault passwords a variable can be encrypted with.
+  const vaults = useLoad(
+    async () => (mayChange ? vaultsOf(await api.credentials(workspace).catch(() => [])) : []),
+    [workspace, mayChange],
+  );
   const [made, setMade] = useState<string>();
   const branches = useLoad(
     async () => (id && mayRead ? (await api.branches(id)).branches : undefined),
@@ -345,6 +352,7 @@ export function InventoryPage({
                 (h) => h.name === name,
               ),
             unsavedAt: `/w/${workspace}/${key}/inventory`,
+            vaults: vaults.data ?? [],
           }}
         />
       )}
@@ -383,7 +391,18 @@ export interface InventorySource {
    * each, kept as its `afs_credential` variable. Absent: a project's inventory, which has none.
    */
   credentials?: BindableCredential[];
+  /** AFS-520: the workspace's vault passwords, to encrypt a variable's value with. */
+  vaults: VaultPassword[];
 }
+
+/** AFS-520: a `vault` credential as the forms offer it. */
+export interface VaultPassword {
+  id: string;
+  name: string;
+}
+
+export const vaultsOf = (credentials: readonly Credential[]): VaultPassword[] =>
+  credentials.filter((c) => c.kind === 'vault').map(({ id, name }) => ({ id, name }));
 
 /** AFS-425: a credential a group or host of a workspace inventory may name. */
 export interface BindableCredential {
@@ -421,10 +440,10 @@ export function InventoryEditor({
   };
   const add = (...ops: Op[]) => {
     setSaid(undefined);
-    update({
-      ...((set.base ?? source.base) ? { base: set.base ?? source.base } : {}),
-      ops: [...set.ops, ...ops],
-    });
+    // AFS-520: the newest set: a value being encrypted joins it later than it was typed.
+    const now = newest.current;
+    const base = now.base ?? src.current.base;
+    update({ ...(base ? { base } : {}), ops: [...now.ops, ...ops] });
   };
   // AFS-313: a control that goes with what it did (the Save form, Discard's bar, Take back's
   // notice) leaves the focus on the change bar, else on the tree, not on the page's body.
@@ -691,6 +710,7 @@ export function InventoryEditor({
                 <Detail
                   hostOf={(name) => src.current.hostOf(name)}
                   ini={source.ini}
+                  vaults={source.vaults}
                   {...(source.credentials ? { credentials: source.credentials } : {})}
                   {...(source.oneFile ? { oneFile: true } : {})}
                   model={model}
@@ -1264,6 +1284,7 @@ function AddForm({
 function Detail({
   hostOf,
   ini,
+  vaults,
   credentials,
   oneFile,
   model,
@@ -1279,6 +1300,7 @@ function Detail({
 }: {
   hostOf(name: string): Promise<ModelHost | undefined>;
   ini: boolean;
+  vaults: VaultPassword[];
   credentials?: BindableCredential[];
   oneFile?: boolean;
   model: InventoryModel;
@@ -1518,6 +1540,7 @@ function Detail({
       <Variables
         hostOf={hostOf}
         ini={ini}
+        vaults={vaults}
         {...(oneFile ? { oneFile: true } : {})}
         host={host}
         group={group}
@@ -1617,6 +1640,7 @@ function Connection({
 function Variables({
   hostOf,
   ini,
+  vaults,
   oneFile,
   host,
   group,
@@ -1630,6 +1654,7 @@ function Variables({
 }: {
   hostOf(name: string): Promise<ModelHost | undefined>;
   ini: boolean;
+  vaults: VaultPassword[];
   oneFile?: boolean;
   host: ModelHost | undefined;
   group: ModelGroup | undefined;
@@ -1653,6 +1678,20 @@ function Variables({
   const stateOf = (v: ModelVar) => {
     const was = before?.find((b) => b.key === v.key);
     return !was ? 'new' : was.text !== v.text || was.file !== v.file ? 'changed' : undefined;
+  };
+  /**
+   * AFS-520: the encrypted value in place of the plain one. No INI line holds one, so there it
+   * goes to a variables file; written in another place than now, the plain value is taken out of
+   * the old one, or it would stay readable there.
+   */
+  const setEncrypted = (key: string, value: string, asked?: 'file' | 'inventory') => {
+    const was = vars.find((v) => v.key === key);
+    const to = asked ?? (ini ? 'file' : undefined);
+    const stays = was && (!to || (was.where === 'inventory') === (to === 'inventory'));
+    onOps([
+      ...(was && !stays ? [{ op: 'remove_var', ...target, key } as Op] : []),
+      { op: 'set_var', ...target, key, value, ...(to && !stays ? { where: to } : {}) } as Op,
+    ]);
   };
   return (
     <>
@@ -1693,6 +1732,8 @@ function Variables({
       {form?.kind === 'replace' && (
         <ReplaceSecret
           name={form.key}
+          vaults={vaults}
+          onEncrypted={(text) => setEncrypted(form.key, text)}
           onCancel={() => setForm(undefined)}
           onSet={(value) =>
             onOps([holdInMemory({ op: 'set_var', ...target, key: form.key, value })])
@@ -1706,6 +1747,8 @@ function Variables({
             ini={ini}
             {...(oneFile ? { oneFile: true } : {})}
             vars={vars}
+            vaults={vaults}
+            onEncrypted={setEncrypted}
             onCancel={() => setForm(undefined)}
             onAdd={(key, value, where) =>
               onOps([{ op: 'set_var', ...target, key, value, ...(where ? { where } : {}) }])
@@ -1773,7 +1816,7 @@ function VarRow({
       <td className="muted small inv-var-file">
         {v.file}:{v.line + 1}
         {v.readOnly && (
-          <span className="tag">{/vault/i.test(v.readOnly) ? 'vaulted file' : 'read-only'}</span>
+          <span className="tag">{/vault/i.test(v.readOnly) ? 'vaulted' : 'read-only'}</span>
         )}
       </td>
       <td className="inv-var-actions">
@@ -1961,13 +2004,71 @@ function PickGroup({
   );
 }
 
-/** A value of a masked variable: typed twice, never shown, sent as it is. */
+/** AFS-520: a value encrypted by the server for a form: busy meanwhile, and why it was not. */
+function useEncrypt() {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  // Cancelled meanwhile: the form is gone, and its value joins nothing.
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  const encrypt = async (vault: string, value: string, done: (text: string) => void) => {
+    setBusy(true);
+    setProblem(undefined);
+    try {
+      const { text } = await api.encryptValue(vault, value);
+      if (open.current) done(text);
+    } catch (e) {
+      setProblem(messageOf(e));
+      setBusy(false);
+    }
+  };
+  return { busy, problem, encrypt };
+}
+
+/** AFS-520: which vault password a value is encrypted with, or none. */
+function EncryptWith({
+  vaults,
+  value,
+  onChange,
+}: {
+  vaults: VaultPassword[];
+  value: string;
+  onChange(id: string): void;
+}) {
+  return (
+    <label>
+      Encrypt with
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">nothing: plain text</option>
+        {vaults.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const ENCRYPTED_NOTE =
+  'The server encrypts it with Ansible Vault. Nobody can read it here afterwards, and a run needs the same vault password among its credentials.';
+
+/** A value of a masked variable: typed twice, never shown; AFS-520: encrypted when it can be. */
 function ReplaceSecret({
   name,
+  vaults,
+  onEncrypted,
   onCancel,
   onSet,
 }: {
   name: string;
+  vaults: VaultPassword[];
+  onEncrypted(text: string): void;
   onCancel(): void;
   onSet(value: string): void;
 }) {
@@ -1975,6 +2076,10 @@ function ReplaceSecret({
   useOpenerReturn();
   const [one, setOne] = useState('');
   const [two, setTwo] = useState('');
+  // Encrypted unless the person says otherwise, also when the credentials come after the form.
+  const [chosen, setChosen] = useState<string>();
+  const vault = chosen ?? vaults[0]?.id ?? '';
+  const { busy, problem, encrypt } = useEncrypt();
   const differ = !!two && one !== two;
   return (
     <form
@@ -1982,7 +2087,9 @@ function ReplaceSecret({
       aria-label={`Replace ${name}`}
       onSubmit={(e) => {
         e.preventDefault();
-        if (one && one === two) onSet(one);
+        if (!one || one !== two || busy) return;
+        if (vault) void encrypt(vault, one, onEncrypted);
+        else onSet(one);
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') onCancel();
@@ -2009,15 +2116,25 @@ function ReplaceSecret({
           aria-invalid={differ}
         />
       </label>
+      {vaults.length > 0 && <EncryptWith vaults={vaults} value={vault} onChange={setChosen} />}
       {differ && <span className="bad-text small">The two differ.</span>}
-      <button type="submit" className="primary" disabled={!one || one !== two}>
-        Replace
+      <button type="submit" className="primary" disabled={!one || one !== two || busy}>
+        {busy ? 'Encrypting…' : 'Replace'}
       </button>
       <button type="button" onClick={onCancel}>
         Cancel
       </button>
+      {problem && (
+        <p className="bad-text small inv-form-note" role="alert">
+          {problem}
+        </p>
+      )}
       <p className="muted small inv-form-note">
-        Better vaulted: this writes the value in the file as it is.
+        {vault
+          ? ENCRYPTED_NOTE
+          : vaults.length
+            ? 'This writes the value in the file as it is.'
+            : 'This writes the value in the file as it is. With a vault password among the credentials of the workspace, it can be encrypted here.'}
       </p>
     </form>
   );
@@ -2042,6 +2159,8 @@ function AddVariable({
   ini,
   oneFile,
   vars,
+  vaults,
+  onEncrypted,
   onCancel,
   onAdd,
 }: {
@@ -2051,6 +2170,8 @@ function AddVariable({
   oneFile?: boolean;
   /** The variables there are: a name typed again replaces that one's value. */
   vars: readonly ModelVar[];
+  vaults: VaultPassword[];
+  onEncrypted(key: string, text: string, where?: 'file' | 'inventory'): void;
   onCancel(): void;
   onAdd(key: string, value: unknown, where?: 'file' | 'inventory'): void;
 }) {
@@ -2059,25 +2180,36 @@ function AddVariable({
   const [key, setKey] = useState('');
   const [value, setValue] = useState('');
   const [where, setWhere] = useState<'' | 'file' | 'inventory'>('');
+  // AFS-520: offered encrypted for a name that looks like a secret, until the person chooses.
+  const [chosen, setChosen] = useState<string>();
+  const [again, setAgain] = useState('');
+  const { busy, problem: notEncrypted, encrypt } = useEncrypt();
+  const vault = chosen ?? (secretLooking(key.trim()) ? (vaults[0]?.id ?? '') : '');
+  const differ = !!vault && !!again && again !== value;
   // AFS-302: a name Ansible refuses is said here, not by the server's refusal of the change set.
   const parsed = parseValue(value, vars.find((v) => v.key === key.trim())?.value);
   // AFS-313: an INI line holds simple values: a list or mapping "next to the others" goes to
   // host_vars/ or group_vars/ instead of being refused when the change set is saved.
-  const nested = ini && parsed !== null && typeof parsed === 'object';
+  const nested = ini && !vault && parsed !== null && typeof parsed === 'object';
   const varsDir = isHost ? 'host_vars/' : 'group_vars/';
   const problem = key.trim() ? varNameProblem(key.trim()) : undefined;
   const lineProblem =
-    nested && where === 'inventory'
-      ? `An INI inventory line holds simple values: put a list or mapping in ${varsDir}`
-      : undefined;
+    ini && vault && where === 'inventory'
+      ? `An INI inventory line cannot hold an encrypted value: put it in ${varsDir}`
+      : nested && where === 'inventory'
+        ? `An INI inventory line holds simple values: put a list or mapping in ${varsDir}`
+        : undefined;
   return (
     <form
       className="inv-form"
       aria-label="Add variable"
       onSubmit={(e) => {
         e.preventDefault();
-        if (key.trim() && !problem && !lineProblem)
-          onAdd(key.trim(), parsed, where || (nested ? 'file' : undefined));
+        if (!key.trim() || problem || lineProblem || busy) return;
+        if (vault) {
+          if (value && value === again)
+            void encrypt(vault, value, (text) => onEncrypted(key.trim(), text, where || undefined));
+        } else onAdd(key.trim(), parsed, where || (nested ? 'file' : undefined));
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') onCancel();
@@ -2098,11 +2230,26 @@ function AddVariable({
       <label>
         Value
         <input
+          type={vault ? 'password' : 'text'}
+          autoComplete={vault ? 'new-password' : 'off'}
           value={value}
-          placeholder="192.0.2.1, 120, true, [a, b]"
+          placeholder={vault ? undefined : '192.0.2.1, 120, true, [a, b]'}
           onChange={(e) => setValue(e.target.value)}
         />
       </label>
+      {vault && (
+        <label>
+          Again
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={again}
+            aria-invalid={differ}
+            onChange={(e) => setAgain(e.target.value)}
+          />
+        </label>
+      )}
+      {vaults.length > 0 && <EncryptWith vaults={vaults} value={vault} onChange={setChosen} />}
       {!oneFile && (
         <label>
           Where
@@ -2116,9 +2263,15 @@ function AddVariable({
       <button
         type="submit"
         className="primary"
-        disabled={!key.trim() || !!problem || !!lineProblem}
+        disabled={
+          !key.trim() ||
+          !!problem ||
+          !!lineProblem ||
+          busy ||
+          (!!vault && (!value || value !== again))
+        }
       >
-        Add
+        {busy ? 'Encrypting…' : 'Add'}
       </button>
       <button type="button" onClick={onCancel}>
         Cancel
@@ -2128,6 +2281,13 @@ function AddVariable({
           {problem}.
         </p>
       )}
+      {differ && <p className="bad-text small inv-form-note">The two differ.</p>}
+      {notEncrypted && (
+        <p className="bad-text small inv-form-note" role="alert">
+          {notEncrypted}
+        </p>
+      )}
+      {vault && <p className="muted small inv-form-note">{ENCRYPTED_NOTE}</p>}
       {lineProblem ? (
         <p className="bad-text small inv-form-note" role="alert">
           {lineProblem}.

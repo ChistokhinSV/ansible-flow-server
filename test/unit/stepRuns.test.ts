@@ -251,6 +251,63 @@ describe('the API', () => {
     await queue.finish(run.id, job?.token as string, 'succeeded');
   });
 
+  it('AFS-485, AFS-326: says who pressed Pause until it goes on, and people by name', async () => {
+    await clear();
+    await db()
+      .updateTable('user_account')
+      .set({ name: 'Dana Whitfield' })
+      .where('login', '=', 'dana')
+      .execute();
+    await db()
+      .updateTable('user_account')
+      .set({ name: 'Omar Haddad' })
+      .where('login', '=', 'omar')
+      .execute();
+    const run = (await launch('dana', { step: { points: [FACTS] } })).json();
+    const job = await queue.claim('w');
+    await queue.start(run.id, job?.token as string);
+    const read = async () =>
+      (await app.inject({ url: `/api/v2/runs/${run.id}`, headers: as('dana') })).json();
+    expect((await read()).pausedBy).toBeUndefined();
+    driving.set(run.id, { paused: false, sent: [] });
+    const before = await queue.changedAt(run.id);
+    await new Promise((r) => setTimeout(r, 5));
+    const omar = { login: 'omar', name: 'Omar Haddad' };
+    const pressed = await step('omar', run.id, { command: 'pause' });
+    expect(pressed.json()).toMatchObject({
+      pausedBy: omar,
+      requestedBy: { login: 'dana', name: 'Dana Whitfield' },
+    });
+    expect(await read()).toMatchObject({ pausedBy: omar });
+    // The pages open on the run are told.
+    expect(await queue.changedAt(run.id)).not.toBe(before);
+    // Points keep it; Continue lets it go on: the next pause is not omar's.
+    driving.set(run.id, { paused: true, sent: [] });
+    expect((await step('dana', run.id, { points: [PING] })).json().pausedBy).toEqual(omar);
+    const went = (await step('dana', run.id, { command: 'continue' })).json();
+    expect(went.pausedBy).toBeUndefined();
+    expect(went.requestedBy.name).toBe('Dana Whitfield');
+    expect((await read()).pausedBy).toBeUndefined();
+    // Whose pause points: by name too.
+    await queue.keepControl(run.id, undefined, 'omar');
+    expect((await read()).step).toMatchObject({ pointsBy: 'omar', pointsByName: 'Omar Haddad' });
+    // Stop from the page's own button answers with the name as well.
+    driving.delete(run.id);
+    const stop = await app.inject({
+      method: 'POST',
+      url: `/api/v2/runs/${run.id}/cancel`,
+      headers: as('dana'),
+    });
+    expect(stop.json().requestedBy.name).toBe('Dana Whitfield');
+    await queue.finish(run.id, job?.token as string, 'cancelled');
+    for (const login of ['dana', 'omar'])
+      await db()
+        .updateTable('user_account')
+        .set({ name: login })
+        .where('login', '=', login)
+        .execute();
+  });
+
   it('refuses plainly: not step by step, ended, not started; Stop of a queued one stops it', async () => {
     const plain = (await launch('dana')).json();
     const notStep = await step('dana', plain.id, { command: 'step' });

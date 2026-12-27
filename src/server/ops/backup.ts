@@ -9,7 +9,13 @@
 // the rows name). Folders the server makes again are left out: checkouts, the probe, temporary
 // secrets, the database file itself.
 import { randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync } from 'node:fs';
+import {
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  readdirSync,
+  readFileSync,
+} from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -176,6 +182,14 @@ export async function backup(
       [META, ...folders],
     );
     return { file, manifest };
+  } catch (e) {
+    // AFS-499: what was written of it is no backup, and would be in the way of the next one.
+    await rm(file, { force: true }).catch(() => undefined);
+    if ((e as NodeJS.ErrnoException).code === 'ENOSPC')
+      throw new BackupError(
+        `No backup was made: the disk is full. A backup needs room for the database's rows in ${config.dataDir} and for ${file}: free some, or name a file on another disk`,
+      );
+    throw e;
   } finally {
     await database.close().catch(() => undefined);
     await rm(staging, { recursive: true, force: true });
@@ -211,9 +225,30 @@ export interface RestoreResult {
   keyFile?: string;
 }
 
+/** What git keeps beside the repositories (projects/git.ts), made at every start. */
+const GIT_OWN = ['gitconfig', 'known_hosts', 'ca-bundle.pem', 'hooks'];
+
+/**
+ * AFS-499: a folder as a server's first start makes it: empty, the certificate it signed itself, or
+ * git's own settings with no repository yet.
+ */
+function asStarted(dataDir: string, folder: string): boolean {
+  const dir = join(dataDir, folder);
+  try {
+    if (folder !== 'tls')
+      return readdirSync(dir).every((n) => folder === 'repos' && GIT_OWN.includes(n));
+    const state = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as { source?: string };
+    return state.source === 'self-signed';
+  } catch {
+    return false;
+  }
+}
+
 /** Refuses folders of the backup that this server has already, unless they are to be replaced. */
-function foldersFree(config: Config, manifest: Manifest, force = false): void {
-  const there = manifest.folders.find((f) => existsSync(join(config.dataDir, f)));
+function foldersFree(config: Config, manifest: Manifest, force = false, started = false): void {
+  const there = manifest.folders.find(
+    (f) => existsSync(join(config.dataDir, f)) && !(started && asStarted(config.dataDir, f)),
+  );
   if (there && !force)
     throw new BackupError(
       `The data folder has ${there}/ already: restore into a new one, or with --force to replace it`,
@@ -302,14 +337,13 @@ export async function restore(
     // Set when this server has started before (below).
     let instance: string | undefined;
     if (existing.length) {
-      // A server that only started once has its settings (instance id, setup code) and nothing
-      // else: that is an empty database too.
+      // A server that only started once has its settings (instance id, setup code), its built-in
+      // worker and nothing else: that is an empty database too.
       let rows = 0;
       for (const t of order.filter((n) => n !== 'setting')) {
-        const r = await db
-          .selectFrom(t)
-          .select(db.fn.countAll<number>().as('n'))
-          .executeTakeFirst();
+        let query = db.selectFrom(t).select(db.fn.countAll<number>().as('n'));
+        if (t === 'worker') query = query.where('built_in', '=', 0);
+        const r = await query.executeTakeFirst();
         rows += Number(r?.n ?? 0);
       }
       if (rows > 0 && !options.force)
@@ -318,7 +352,8 @@ export async function restore(
         );
       if (existing.includes('setting')) instance = await getSetting(db as never, INSTANCE);
     }
-    foldersFree(config, manifest, options.force);
+    // Its database is empty here, or `force` is given: what the first start made may go.
+    foldersFree(config, manifest, options.force, existing.length > 0);
     // Before the drop too: a place it cannot be written to leaves this server as it was.
     if (key.write) await writeFile(key.write, key.text, { mode: 0o600, flag: 'wx' });
     const finished = await restoring(config.dataDir, file);

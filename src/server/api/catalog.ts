@@ -77,9 +77,10 @@ export type Reach =
   | { gitWorkspace: string }
   /**
    * A list narrowed by its query: to a project, else to an operation (its project's),
-   * else (AFS-274) to a workspace by its key.
+   * else (AFS-274) to a workspace by its key. `narrows` (AFS-499): with none of them, the route
+   * itself keeps a token made for one workspace to that workspace.
    */
-  | { projectQuery: string; operationQuery?: string; workspaceQuery?: string }
+  | { projectQuery: string; operationQuery?: string; workspaceQuery?: string; narrows?: true }
   /** AFS-76: a flow's draft, which reaches its project and flow. */
   | { draft: string }
   /** AFS-46: an AWX import or preview, which reaches its project. */
@@ -842,6 +843,15 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     K,
   )('Change a credential, or replace its secret', one('Credential')),
+  // AFS-520: a value for the inventory, vaulted with a password the caller never has.
+  'POST /api/v1/credentials/:id/encrypt': S(
+    'Credentials',
+    'signed in',
+    K,
+  )(
+    "Encrypt a value (`value`) with a `vault` credential's password, as `ansible-vault encrypt_string` does: `text` is the vaulted text, labelled with the credential's vault id. Send it as the `value` of a `set_var` inventory change and it is written as `!vault`. Nothing decrypts it but a run with that password",
+    json(ANSWERS.vaulted),
+  ),
   'DELETE /api/v1/credentials/:id': S(
     'Credentials',
     'administrators',
@@ -1092,8 +1102,9 @@ export const ROUTES: Record<string, RouteDoc> = {
     projectQuery: 'project',
     operationQuery: 'operation',
     workspaceQuery: 'workspace',
+    narrows: true,
   })(
-    "Runs, newest first; filters workspace (a key), project, flow, state, operation (an operation's id), by (who asked, a login), worker (the id or name of the worker that took it), q (words in the flow's name or file, the operation's name or a login; or a run number); `limit` and `before` (the last run's createdAt,number,id, or a time) for paging",
+    "Runs, newest first (a token made for one workspace: that workspace's); filters workspace (a key), project, flow, state, operation (an operation's id), by (who asked, a login), worker (the id or name of the worker that took it), q (words in the flow's name or file, the operation's name or a login; or a run number); `limit` and `before` (the last run's createdAt,number,id, or a time) for paging",
     list('Run'),
   ),
   'GET /api/v1/runs/:id': S(
@@ -1145,7 +1156,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     R,
   )(
-    'Give up on an out-of-contact run (its remote worker fell silent): it is lost now, with how far it got as the server knows it, so it can be run again on another worker before its contact limit. Its worker may still be running it: when it reconnects it is told to stop, and its report is still kept. 409 when the run is not out of contact',
+    'Give up on an out-of-contact run (its remote worker fell silent): it is lost now, with how far it got as the server knows it, so it can be run again on another worker before its contact limit. Its worker may still be running it: when it reconnects it is told to stop, and its report is still kept. Also a run whose container engine does not answer (engineAway): Ansible may go on in its container until the engine answers, then the container is removed. 409 for any other run',
     one('Run'),
   ),
   'POST /api/v1/runs/:id/step': S(
@@ -1302,7 +1313,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     R,
   )(
-    "How each host of a run that ended went, one line per host (`page`, 500 a page): `outcome` changed, not changed (what its steps reported to Ansible, in a check what they would change: not an effect checked on the device), went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `stoppedWhere` before, after or at that step for a stopped host (as the run's header says it); `end` the end of the flow it reached ({key, title, label, failed}: `label` is the end's result label, else its title); `rolledBack` when a rollback step ran for it (then `ok` is false, whatever end it reached); `recovery` verified, failed or not verified: what is known of the device after the rollback (verified only when a step that verifies the recovery then went well for it); `effect` verified, none expected or unknown: what is known of the device itself, apart from what Ansible reported (none expected only where no step that ran could have changed it: in a check a module or role step only reports, in a real run it reported no change; unknown where a shell, command, raw, script or playbook step ran, a real change went unchecked, a step failed or the run stopped in one); `error` the first failed task's message, masked, at most 300 characters; `notApproved` rejected or timed out when its approval let it go no further. `counts` the run's hosts counted once each by where they ended, adding up to the total: an end of the flow (`end:<key>`, by its label), else rolled back (a rollback ran for it, whatever end it reached), failed, unreachable, stopped, not reached or unknown (the run does not say). Empty while the run goes",
+    "How each host of a run that ended went, one line per host (`page`, 500 a page; `count`, the key of one of `counts`: only the hosts it counts, and `total` is theirs): `outcome` changed, not changed (what its steps reported to Ansible, in a check what they would change: not an effect checked on the device), went well (a run that does not say what changed), failed, unreachable, stopped or not reached; `step` where it went wrong; `stoppedWhere` before, after, at or in that step for a stopped host; `end` the end of the flow it reached ({key, title, label, failed}: `label` is the end's result label, else its title); `rolledBack` when a rollback step ran for it (then `ok` is false, whatever end it reached); `recovery` verified, failed or not verified: what is known of the device after the rollback (verified only when a step that verifies the recovery then went well for it); `effect` verified, none expected or unknown: what is known of the device itself, apart from what Ansible reported (none expected only where no step that ran could have changed it: in a check a module or role step only reports, in a real run it reported no change; unknown where a shell, command, raw, script or playbook step ran, a real change went unchecked, a step failed or the run stopped in one); `error` the first failed task's message, masked, at most 300 characters; `notApproved` rejected or timed out when its approval let it go no further. `counts` the run's hosts counted once each by where they ended, adding up to the total: an end of the flow (`end:<key>`, by its label), else rolled back (a rollback ran for it, whatever end it reached), failed, unreachable, stopped, not reached or unknown (the run does not say). Empty while the run goes",
     json(ANSWERS.runHosts),
   ),
   'GET /api/v1/runs/:id/hosts.csv': S(
@@ -2316,6 +2327,7 @@ const NEEDS: Record<string, Who> = {
   'GET /api/v1/workspaces/:id/credentials': 'ro on the workspace',
   'GET /api/v1/workspaces/:id/recipients': 'rw on the workspace',
   'GET /api/v1/credentials/:id': 'ro on the workspace',
+  'POST /api/v1/credentials/:id/encrypt': 'rw on the workspace',
   'GET /api/v1/projects/:id/operations': 'can see',
   // The flow is in the body: the handler asks for rw on it.
   'POST /api/v1/projects/:id/operations': 'can see',
@@ -2930,6 +2942,12 @@ export function registerCatalog(app: FastifyInstance, deps: { db: Kysely<Schema>
     if (!scope || !route) return undefined;
     const doc = ROUTES[`${request.method} ${route}`];
     if (!doc || doc.reach === 'self' || doc.reach === 'anyone') return undefined;
+    if (typeof doc.reach === 'object' && 'projectQuery' in doc.reach && doc.reach.narrows) {
+      const { projectQuery, operationQuery, workspaceQuery } = doc.reach;
+      const query = request.query as Record<string, string | undefined>;
+      if (![projectQuery, operationQuery, workspaceQuery].some((q) => q && query[q]))
+        return undefined;
+    }
     const reached = (await targetOf(deps.db, doc.reach, request))?.workspace;
     if (reached === scope) return undefined;
     return {

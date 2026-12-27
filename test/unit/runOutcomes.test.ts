@@ -4,7 +4,7 @@
 // they ended (an end by its result label), a host a rollback ran for as rolled back whatever end it
 // reached and never "put back as it was"; the counts kept with the run; a run again of the hosts
 // that did not go well takes a rolled-back host also when the rollback led to a good end.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -20,7 +20,13 @@ import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { createProject, createWorkspace, type Project } from '../../src/server/projects/store';
 import { ProjectSync } from '../../src/server/projects/sync';
-import { countEnded, failStranded, outcomeWords } from '../../src/server/runs/outcomes';
+import { hostSets, outcomeLine } from '../../src/server/runs/hostSets';
+import {
+  countEnded,
+  failStranded,
+  outcomeWords,
+  recountLost,
+} from '../../src/server/runs/outcomes';
 import { RunQueue } from '../../src/server/runs/queue';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { emptyPeople, emptyWorkspaces } from './helpers/clean';
@@ -283,6 +289,14 @@ describe('one line per host (AFS-213)', () => {
       total: number;
     };
     expect(body.total).toBe(5);
+    // AFS-485: the hosts of one count, for a run of more than a page: as many as it says.
+    for (const c of body.counts) {
+      const of = (await (
+        await get(`/api/v2/runs/${run.id}/hosts?count=${encodeURIComponent(c.key)}`)
+      ).json()) as { hosts: unknown[]; total: number; counts: unknown[] };
+      expect([c.key, of.hosts.length, of.total]).toEqual([c.key, c.count, c.count]);
+      expect(of.counts).toEqual(body.counts);
+    }
     // Five hosts, five counted: the rolled-back host once, not also at the Failed end it reached.
     expect(body.counts).toEqual([
       { key: 'end:done', label: 'upgraded', count: 2 },
@@ -975,6 +989,94 @@ describe('one line per host (AFS-213)', () => {
     });
   });
 
+  /** Its events, where the steps' titles are, in a folder of its own. */
+  const withEvents = async (id: string, events: object[]) => {
+    const dir = mkdtempSync(join(root, 'run-'));
+    writeFileSync(join(dir, 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n'));
+    await db().updateTable('run').set({ run_dir: dir }).where('id', '=', id).execute();
+  };
+  const PLAYS = [
+    { event: 'play', node: PING, name: '[ping] Check the host answers' },
+    { event: 'play', node: FACTS, name: '[facts] Read a few facts' },
+  ];
+  /** sw-edge-05 failed at the ping and is at the Stopped end; sw-edge-01 is in the next step. */
+  const oneFailed = (extra: object = {}) => ({
+    ...VIEW,
+    state: 'running',
+    rc: undefined,
+    ...extra,
+    summary: {
+      hosts: ['sw-edge-01', 'sw-edge-05'],
+      nodes: { [PING]: { ok_hosts: ['sw-edge-01'], failed_hosts: ['sw-edge-05'] } },
+      outcome: {},
+      failures: [],
+      unreachable: [],
+      stoppedEarly: false,
+      changed: {},
+      running: FACTS,
+      timings: { [PING]: { start: 1, end: 2 }, [FACTS]: { start: 3, end: 0 } },
+      problems: { [PING]: { 'sw-edge-05': VIEW.summary.problems[PING]['sw-edge-05'] } },
+    },
+  });
+
+  it('a host that failed before the others went on failed at its step, not in theirs and not at the end (AFS-517)', async () => {
+    const run = await ended(oneFailed());
+    await withEvents(run.id, PLAYS);
+    await db().updateTable('run').set({ state: 'lost' }).where('id', '=', run.id).execute();
+    const lost = (await (await get(`/api/v2/runs/${run.id}`)).json()) as {
+      lostReport: { step?: string; hosts: object[] };
+    };
+    expect(lost.lostReport).toEqual({
+      step: 'Read a few facts',
+      hosts: [
+        { host: 'sw-edge-01', place: 'in', step: 'Read a few facts', finished: false },
+        { host: 'sw-edge-05', place: 'failed', step: 'Check the host answers', finished: true },
+      ],
+    });
+    expect((await linesOf(run.id)).find((l) => l.name === 'sw-edge-05')).toMatchObject({
+      outcome: 'failed',
+      ok: false,
+      step: { key: 'ping' },
+      error: 'Timeout waiting for the prompt',
+    });
+    const offer = (await (await get(`/api/v2/runs/${run.id}/relaunch`)).json()) as {
+      sets: { failed: { host: string }[]; handled: unknown[]; notOk: string[] };
+    };
+    expect(offer.sets.failed.map((h) => h.host)).toEqual(['sw-edge-05']);
+    expect(offer.sets.handled).toEqual([]);
+    expect([...offer.sets.notOk].sort()).toEqual(['sw-edge-01', 'sw-edge-05']);
+  });
+
+  it('counts a lost run again after an upgrade, as its hosts are listed (AFS-517)', async () => {
+    const run = await ended(oneFailed());
+    await withEvents(run.id, PLAYS);
+    // As a release before kept it: one of its two hosts.
+    await db()
+      .updateTable('run')
+      .set({
+        state: 'lost',
+        outcome_counts_json: JSON.stringify([{ key: 'stopped', label: 'stopped', count: 1 }]),
+      })
+      .where('id', '=', run.id)
+      .execute();
+    const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
+    await recountLost({ db: db(), git, queue });
+    const counts = (await queue.get(run.id))?.counts ?? [];
+    expect(counts.reduce((n, c) => n + c.count, 0)).toBe(2);
+  });
+
+  it('a paused run its server left names the batches that never started (AFS-505)', async () => {
+    const run = await ended(midway({ errorCode: 'cancelled', state: 'error' }), 'cancelled');
+    await withEvents(run.id, [
+      ...PLAYS,
+      { event: 'play_hosts', hosts: ['sw-edge-01', 'sw-edge-02', 'sw-edge-03', 'localhost'] },
+    ]);
+    expect((await linesOf(run.id)).map((l) => [l.name, l.outcome])).toContainEqual([
+      'sw-edge-03',
+      'not reached',
+    ]);
+  });
+
   it('says unreachable for a host Ansible could not reach at the step a debug run was stopped after (AFS-322)', async () => {
     const run = await ended(
       {
@@ -1027,6 +1129,38 @@ describe('one line per host (AFS-213)', () => {
     const stopped = by.get('sw-edge-01');
     expect(stopped).toMatchObject({ outcome: 'stopped', stoppedWhere: 'after' });
     expect(outcomeWords(stopped as never)).toBe('sw-edge-01: stopped after Check the host answers');
+  });
+
+  it('a host stopped inside a step reads so in its line and in the header alike (AFD-494)', async () => {
+    const view = {
+      ...VIEW,
+      state: 'error',
+      summary: {
+        hosts: ['sw-edge-01'],
+        nodes: {},
+        outcome: {},
+        failures: [],
+        unreachable: [],
+        stoppedEarly: true,
+        work: {
+          told: true,
+          steps: { [PING]: [{ hosts: ['sw-edge-01'], first: 1, last: 2, cut: true }] },
+        },
+      },
+      stoppedAt: PING,
+    };
+    const run = await ended(view, 'cancelled');
+    const body = (await (await get(`/api/v2/runs/${run.id}/hosts`)).json()) as {
+      hosts: { name: string }[];
+    };
+    expect(body.hosts[0]).toMatchObject({ stoppedWhere: 'in', step: { key: 'ping' } });
+    expect(outcomeWords(body.hosts[0] as never)).toBe(
+      'sw-edge-01: stopped in Check the host answers',
+    );
+    const flow = [{ id: PING, key: 'ping', title: 'Check the host answers', type: 'task' }];
+    expect(outcomeLine(hostSets(view as never, flow, true))).toBe(
+      'The host did not go well: 1 stopped before the end (in Check the host answers)',
+    );
   });
 
   it('is empty while the run goes, and 404 for no run', async () => {

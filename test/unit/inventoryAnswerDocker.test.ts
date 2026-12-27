@@ -144,4 +144,47 @@ describe.skipIf(!image)('a dynamic inventory answer read by Ansible itself', () 
     const seen = /"msg": "(.*?)@@"/.exec(said)?.[1] ?? '';
     expect(JSON.parse(Buffer.from(seen, 'base64').toString('utf8'))).toEqual(TEXTS);
   });
+
+  it('AFS-498: a password with braces reaches Ansible as it is, from YAML and from an answer', {
+    timeout: 180_000,
+  }, async () => {
+    const braces = 'a{{ 7 * 7 }}b{% c';
+    const login = (name: string, password: string) =>
+      ({
+        id: name,
+        name,
+        kind: 'login',
+        fields: { username: 'netops' },
+        secret: { password },
+      }) as never;
+    const texts = [
+      'all:\n  hosts:\n    fw-01:\n      afs_credential: braces\n    sw-edge-01:\n      afs_credential: digits\n    sw-edge-02:\n',
+      answerText(
+        '{"_meta": {"hostvars": {"fw-01": {"afs_credential": "braces"}, "sw-edge-01": {"afs_credential": "digits"}, "sw-edge-02": {}}}, "all": {"children": ["ungrouped"]}}',
+      ).text,
+    ];
+    for (const text of texts) {
+      const run = await runInventory(
+        modelOfText,
+        text,
+        [login('braces', braces), login('digits', '0600')],
+        { vars: { ansible_password: `op-${braces}` } },
+        '/tmp/none',
+        '/tmp/none',
+        undefined,
+      );
+      const said = inImage(
+        'inventory.yml',
+        run?.text as string,
+        `ANSIBLE_STDOUT_CALLBACK=default ansible -i inventory.yml all -c local -m debug -a "msg='@{{ inventory_hostname }}={{ ansible_password | b64encode }}@'"`,
+      );
+      const seen = Object.fromEntries(
+        [...said.matchAll(/@([\w-]+)=([\w+/=]*)@/g)].map((m) => [
+          m[1],
+          Buffer.from(m[2] ?? '', 'base64').toString('utf8'),
+        ]),
+      );
+      expect(seen).toEqual({ 'fw-01': braces, 'sw-edge-01': '0600', 'sw-edge-02': `op-${braces}` });
+    }
+  });
 });

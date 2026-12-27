@@ -60,6 +60,7 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'credential.change': 'changed a credential',
   'credential.create': 'added a credential',
   'credential.delete': 'deleted a credential',
+  'credential.encrypt': 'encrypted a value with a credential',
   'credential.test-read': 'tested a secret read',
   'dev-bundle.upload': 'uploaded from the designer',
   'draft.check': 'kept a draft for a check run',
@@ -162,6 +163,8 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   'workspace.delete': 'deleted a workspace',
   'scenarios.check': 'checked scenarios',
   'worker.change': 'changed a worker',
+  // AFS-499: two processes use one worker's identity (the server is the actor).
+  'worker.copied': 'found a copy of a worker',
   'worker.drain': 'drained a worker',
   'worker.register': 'registered a worker',
   'worker.registered': 'a worker started for the first time',
@@ -178,7 +181,7 @@ export const AUDIT_ACTION_WORDS: Record<string, string> = {
   // AFS-333: a launch's inventory read on a worker got what it needs of the credentials.
   'worker.probe-secrets': "sent what a launch's inventory needs of its credentials to a worker",
   // AFS-332: lost runs, late reports, hosts changed by two runs.
-  'run.give-up': 'gave up on an out-of-contact run',
+  'run.give-up': 'gave up on a run nothing was heard of',
   'run.lost': 'lost a run with its worker',
   // AFS-470: its approval was decided too long before the server came back.
   'run.not-resumed': 'ended a run that was approved too long ago to go on by itself',

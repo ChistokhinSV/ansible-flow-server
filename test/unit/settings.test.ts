@@ -292,6 +292,31 @@ describe('ServerSettings', () => {
     ).toMatchObject({ result: 'ok', detail: { setting: 'AFS_PORT', value: '9443' } });
   });
 
+  it('AFS-499: a value saved here is used where the environment names the variable without a value', async () => {
+    const settings = await start({ AFS_MAX_RUNS: ' ', AFS_PORT: '' });
+    await settings.change({ AFS_MAX_RUNS: '8', AFS_PORT: '9443' }, DANA);
+    expect(settings.config.maxRuns).toBe(8);
+    expect(find(settings.view(), 'AFS_MAX_RUNS')).toMatchObject({ source: 'page', running: '8' });
+    const next = await start({ AFS_MAX_RUNS: ' ', AFS_PORT: '' });
+    expect([next.config.maxRuns, next.config.port]).toEqual([8, 9443]);
+  });
+
+  it('AFS-499: settings that need each other, reset in one save, apply at one start', async () => {
+    const pair = { AFS_TLS: 'off', AFS_TRUSTED_PROXIES: '10.0.0.0/8' };
+    await (await start()).change(pair, DANA);
+    const behind = await start();
+    expect([behind.config.tls, behind.config.trustedProxies]).toEqual(['off', ['10.0.0.0/8']]);
+    // One more that fails at the start does not hold the two back.
+    const reset = { AFS_TLS: null, AFS_TRUSTED_PROXIES: null, AFS_PORT: '9443' };
+    expect((await behind.change(reset, DANA)).ok).toBe(true);
+    const next = await start({}, async (name) =>
+      name === 'AFS_PORT' ? 'port 9443 is in use' : undefined,
+    );
+    expect(next.refusedAtStart().map((r) => r.name)).toEqual(['AFS_PORT']);
+    expect(find(next.view(), 'AFS_TLS').running).toBe('on');
+    expect(find(next.view(), 'AFS_TRUSTED_PROXIES').running ?? '').toBe('');
+  });
+
   it('a pending value that fails at start is refused, kept and told, and the server starts as before', async () => {
     await (await start()).change({ AFS_PORT: '9443', AFS_HOST: '0.0.0.0' }, DANA);
     const next = await start({}, async (name) =>

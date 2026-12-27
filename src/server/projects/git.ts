@@ -4,6 +4,7 @@
 // about calling it safely: no shell, no prompts, no settings of the machine or its user, a time
 // limit on every call, and only addresses the server is willing to fetch from.
 import { type ChildProcessWithoutNullStreams, execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -103,9 +104,42 @@ function sshReason(said: string): { message: string; hostKeyChanged?: boolean } 
   return undefined;
 }
 
+/** What git adds after the reason it could not read a source, and ssh's note of a new host. */
+const GIT_TRAILER =
+  /^(fatal: Could not read from remote repository\.?|Please make sure you have the correct access rights|and the repository exists\.|Warning: Permanently added .*)$/;
+
+/** AFS-498: git's words when the source wants a name or a password nobody gave, or refused them. */
+const SIGN_IN_WANTED = /could not read (Username|Password) for|Authentication failed for/;
+const SIGN_IN_REFUSED =
+  "The source refused the sign-in: the project's credential is wrong, has expired or does not reach this repository. Give the project a token or a login that works";
+const SIGN_IN_NEEDED =
+  'The source asks for a sign-in and the project has no credential (some hosts say so of a repository that does not exist too). Choose a git token or a login for the project';
+
+/**
+ * Why git failed, from what it said. AFS-510: the end of git's words on an unreadable source is
+ * advice in three lines ("... and the repository exists."): the reason stands before it.
+ */
+export function gitReason(said: string): string {
+  const lines = said
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const own = lines.filter((l) => !GIT_TRAILER.test(l));
+  if (own.length === lines.length) return lines.at(-1) ?? 'Git failed';
+  const why = own.at(-1)?.replace(/^(fatal|ssh): /, '');
+  return why
+    ? `The source could not be read: ${why}`
+    : 'The source could not be read, and it did not say why: check the address, and that the credential reaches the repository';
+}
+
 export interface GitOptions {
   /** Where the mirrors are kept (`<data folder>/repos`). */
   reposDir: string;
+  /**
+   * AFS-510: where a commit's files are put to be read (the folder of the run checkouts, swept at
+   * each start: `Workdirs.sweep`). Default: the system's temporary folder.
+   */
+  workDir?: string;
   /** Allow a repository that is a folder on this machine (tests, a single-machine install). */
   allowLocal: boolean;
   /**
@@ -120,7 +154,7 @@ export interface GitOptions {
 
 /**
  * Why an address is not one the server fetches from; undefined when it is.
- * - `https://host/path` and `ssh://host/path`, and `git@host:path`
+ * - `https://host/path` and `ssh://host/path`, and `git@host:path` (`git@host:/path` too)
  * - never a password in the address: it would be kept, logged and shown
  * - a folder of this machine only when the settings allow it
  */
@@ -128,7 +162,8 @@ export function gitUrlProblem(url: string, allowLocal: boolean): string | undefi
   if (!url || /[\s\0]/.test(url)) return 'The repository address is empty or has spaces';
   // An address must never read as an option of the git program.
   if (url.startsWith('-')) return 'The repository address cannot start with a dash';
-  if (/^[\w.-]+@[\w.-]+:[^/\\].*$/.test(url) && !/^[a-zA-Z]:[\\/]/.test(url)) return undefined;
+  // AFS-498: `git@host:/srv/git/flows.git`, a path from the host's root, is git's own form too.
+  if (/^[\w.-]+@[\w.-]+:[^\\].*$/.test(url)) return undefined;
   if (/^(https|ssh):\/\//i.test(url)) {
     try {
       const u = new URL(url);
@@ -160,6 +195,8 @@ export function gitUrlProblem(url: string, allowLocal: boolean): string | undefi
 export { refProblem };
 
 const COMMIT = /^[0-9a-f]{40}$/;
+/** AFS-510: a folder a commit's files are read in. */
+export const INSIDE = 'inside-';
 
 /** Takes what could be a secret out of git's words before they are shown or logged. */
 export const scrub = (text: string) => text.replace(/\/\/[^/\s@]+@/g, '//***@').trim();
@@ -174,7 +211,7 @@ const isKey = (auth: GitAuth | undefined): auth is Extract<GitAuth, { privateKey
 
 /** AFS-60: the host of an ssh address as known_hosts names it (`[host]:port` off port 22). */
 export function sshHost(url: string): string | undefined {
-  const scp = /^[\w.-]+@([\w.-]+):[^/\\]/.exec(url);
+  const scp = /^[\w.-]+@([\w.-]+):[^\\]/.exec(url);
   if (scp && !/^ssh:/i.test(url)) return scp[1];
   if (!/^ssh:\/\//i.test(url)) return undefined;
   try {
@@ -411,6 +448,10 @@ export class Git {
           "The source refused the SSH key (Permission denied), or the key's passphrase is wrong",
           e.detail,
         );
+      // AFS-498: "could not read Username ... terminal prompts disabled" is what git says of a wrong
+      // token too.
+      if (e instanceof GitError && !e.hostKeyChanged && SIGN_IN_WANTED.test(e.detail))
+        throw new GitError(auth ? SIGN_IN_REFUSED : SIGN_IN_NEEDED, e.detail);
       throw e;
     } finally {
       sign.dispose();
@@ -554,7 +595,7 @@ export class Git {
             new GitError(
               timedOut
                 ? `Git did not finish in ${Math.round(options.timeoutMs / 1000)} seconds`
-                : (ssh?.message ?? said.split('\n').filter(Boolean).at(-1) ?? 'Git failed'),
+                : (ssh?.message ?? gitReason(said)),
               said,
               ssh?.hostKeyChanged,
             ),
@@ -959,6 +1000,30 @@ export class Git {
         );
     });
     return child.stdout;
+  }
+
+  /** AFS-510: folders this process reads a commit in now: a sweep leaves them. */
+  readonly reading = new Set<string>();
+
+  /** A commit's files for as long as `use` reads them, in a folder of their own. */
+  async withFiles<T>(
+    projectId: string,
+    commit: string,
+    use: (dir: string) => Promise<T>,
+  ): Promise<T> {
+    const base = this.options.workDir ? join(this.options.workDir, projectId) : tmpdir();
+    const dir = join(base, `${INSIDE}${randomUUID()}`);
+    this.reading.add(dir);
+    try {
+      await mkdir(base, { recursive: true });
+      await this.checkout(projectId, commit, dir);
+      return await use(dir);
+    } finally {
+      await this.removeCheckout(projectId, dir).catch(() =>
+        rm(dir, { recursive: true, force: true }),
+      );
+      this.reading.delete(dir);
+    }
   }
 
   /** Removes a working folder made by `checkout`. */

@@ -9,10 +9,13 @@ import { useId, useState } from 'react';
 import {
   BECOME_METHODS,
   type CredentialKind,
+  envNameProblem,
   fieldProblem,
   GIT_KINDS,
   KIND_NAME,
   KINDS,
+  LOCKED_KEY,
+  privateKeyLocked,
   privateKeyProblem,
   SPEC,
 } from '../server/secrets/kinds';
@@ -55,7 +58,7 @@ const FIELD_LABEL: Record<string, string> = {
 };
 const FIELD_HINT: Record<string, string> = {
   method: 'sudo unless given',
-  vaultId: 'Only for a vault with an id',
+  vaultId: 'A label for you: a run takes one vault password and tries it on every vault id',
   host: 'registry.example.net',
   url: 'https://awx.example.net (to import its templates into a flow)',
   address:
@@ -495,6 +498,8 @@ function CredentialForm({
         if (v.ref) checkRef(`variable-ref-${i}`, v.ref);
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n))
           refuse(`variable-${i}`, 'Letters, digits and underscores, not starting with a digit.');
+        const reserved = editing?.has.includes(n) ? undefined : envNameProblem(n);
+        if (reserved) refuse(`variable-${i}`, reserved);
         // AFS-150: an empty value is most likely one forgotten (a Replace gives them all again).
         if (!v.value && !v.ref)
           refuse(`variable-value-${i}`, `${n} has no value: give one, or remove it.`);
@@ -509,6 +514,8 @@ function CredentialForm({
     }
     const keyProblem = secret.privateKey ? privateKeyProblem(secret.privateKey) : undefined;
     if (keyProblem) refuse('privateKey', keyProblem);
+    if (secret.privateKey && !secret.passphrase && !refs.passphrase)
+      if (privateKeyLocked(secret.privateKey)) refuse('passphrase', LOCKED_KEY);
   };
   return (
     <Form
@@ -931,6 +938,6 @@ export function GitCredentialChoice({
 /** A source that could not be read because it asks for a sign-in. */
 export const needsSignIn = (error?: string) =>
   !!error &&
-  /could not read Username|Authentication failed|authentication required|returned error: 40[13]|Invalid username or password/i.test(
+  /asks for a sign-in|refused the sign-in|could not read Username|Authentication failed|authentication required|returned error: 40[13]|Invalid username or password/i.test(
     error,
   );

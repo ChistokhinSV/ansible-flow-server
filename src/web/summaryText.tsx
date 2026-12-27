@@ -4,7 +4,9 @@
 // style, no form, no picture, no frame, no attribute but the few below; links only to http(s) and
 // mailto, opened in a new tab. The pages' content policy blocks the rest twice over.
 // AFS-419: a server whose flows come from its own sources may trust them more (AFS_SUMMARY_HTML):
-// then also styles and classes, and pictures. Still no script, form, frame or <style> element.
+// then also styles, and pictures. Still no script, form, frame or <style> element. AFS-485: and no
+// classes: with no <style> element the only ones there are the pages' own, so a class could only
+// make a summary look like the product (its buttons, its notices).
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { useEffect, useMemo, useState } from 'react';
@@ -36,9 +38,9 @@ function hook(): void {
   });
 }
 
-/** AFS-419: what trusted summaries add: pictures, and styles and classes on any allowed tag. */
+/** AFS-419: what trusted summaries add: pictures, and styles on any allowed tag. */
 const TRUSTED_TAGS = [...TAGS, 'img'];
-const TRUSTED_PLAIN = [...PLAIN_ATTRS, 'style', 'class', 'alt', 'width', 'height'];
+const TRUSTED_PLAIN = [...PLAIN_ATTRS, 'style', 'alt', 'width', 'height'];
 const TRUSTED_ATTRS = ['href', 'src', ...TRUSTED_PLAIN];
 
 /** The summary as HTML that is safe to put in the page at `level` (safe unless said). */
