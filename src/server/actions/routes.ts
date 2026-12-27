@@ -503,7 +503,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         : [
             mode === 'real'
               ? 'It may change the machines it runs on.'
-              : 'It reports what would change. Only steps set to run even in a check change anything.',
+              : 'It reports what would change, where a step supports it. Only steps set to run even in a check change anything.',
           ]),
     ];
     // AFS-463: the devices its steps reach besides the ones picked, as far as they are known now.

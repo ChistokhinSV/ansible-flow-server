@@ -439,8 +439,9 @@ export function AfterCheck({
         </p>
       )}
       <p className="small">
-        Check mode reports what would change. Tasks marked <code>check_mode: false</code> ran for
-        real, and steps that depend on a real change were not tested.
+        Check mode reports what would change, where a step supports it. Tasks marked{' '}
+        <code>check_mode: false</code> ran for real, and steps that depend on a real change were not
+        tested.
       </p>
       {(onReal || schedule || action) && (
         <div className="oc-next">

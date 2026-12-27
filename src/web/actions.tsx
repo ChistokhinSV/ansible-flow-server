@@ -265,7 +265,7 @@ function OperationCard({
             // still run, and the approvals a real run waits for pass by themselves.
             <span
               className="check-mark"
-              title="Ansible's check mode: it reports what would change. Steps set to run even in a check still run, and approvals pass by themselves."
+              title="Ansible's check mode: it reports what would change, where a step supports it. Steps set to run even in a check still run, and approvals pass by themselves."
             >
               Check · shows what would change
             </span>

@@ -419,14 +419,15 @@ export function FirstCheckSheet({
               <p className="fc-note">
                 Makes the operation <strong>{configName}</strong> and starts a{' '}
                 <strong>check run</strong>; when the flow asks for inputs, its launch form opens
-                first. A check reports what would change; tasks marked{' '}
+                first. A check reports what would change, where a step supports it; tasks marked{' '}
                 <code>check_mode: false</code> still run.
               </p>
             ) : (
               <p className="fc-note">
                 Makes one commit on <strong>{offer.branch}</strong>, the operation{' '}
                 <strong>{configName}</strong>, and starts a <strong>check run</strong>. A check
-                reports what would change; tasks marked <code>check_mode: false</code> still run.
+                reports what would change, where a step supports it; tasks marked{' '}
+                <code>check_mode: false</code> still run.
               </p>
             )}
             {problem && (

@@ -106,6 +106,7 @@ All notable changes to Ansible Flow Server.
 
 ### Changed
 
+- A check run says "It reports what would change, where a step supports it": not every module can tell in a check.
 - A schedule's runs never overlap, also when the project may run several at once.
 - A flow whose approvals cannot wait for a person is refused at the launch, with the reason.
 - A queued run does not start when a credential it uses was changed after its launch.
