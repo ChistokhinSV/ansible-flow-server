@@ -15,12 +15,15 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { satisfies } from '@ansible-flow/core/lens/requirements';
 import type { Kysely } from 'kysely';
+import { isOutage } from '../db/outage';
 import type { Schema } from '../db/schema';
+import { getSetting, setSetting } from '../db/settings';
 import type { Logger } from '../log';
 import type { MetricsSink } from '../ops/metrics';
 import { getWorkspace } from '../projects/store';
 import { type Engine, findEngine } from '../runs/executor';
 import { OutputFile } from '../runs/outputFile';
+import { ACTIVE } from '../runs/queue';
 import { minutesOf } from '../runs/targets';
 import { getCredential, reveal } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
@@ -75,6 +78,11 @@ export function buildFailure(code: number, output: string): string {
 /** AFS-307: "1 collection", "3 collections". */
 const plural = (n: number) => (n === 1 ? '1 collection' : `${n} collections`);
 
+/** Images of deleted environments that are still on the engine, as a JSON list. */
+const LEFTOVER = 'environments.leftover-images';
+/** How often images that could not be removed, or that a run still needed, are tried again. */
+const TIDY_MS = 10 * 60_000;
+
 /** AFS-305: how many configurations an environment's page names (the rest are counted). */
 export const USED_BY_NAMED = 20;
 
@@ -92,6 +100,9 @@ export class EnvironmentError extends Error {
 const invalid = (message: string, field?: string) =>
   new EnvironmentError('invalid', message, field);
 const now = () => new Date().toISOString();
+/** A build's image on the engine: its own tag, and the one of the name it was pushed under. */
+const imagesOf = (b: Pick<BuildRow, 'image' | 'pushed_image'>): string[] =>
+  [b.image, b.pushed_image].filter((i): i is string => !!i);
 const NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const IMAGE = /^[A-Za-z0-9][\w.\-/:@]{0,299}$/;
 /** A build log is read back at most this long, its end. */
@@ -198,6 +209,9 @@ export class Environments {
   private readonly run: Runner;
   private engine?: Engine;
   private again: NodeJS.Timeout | undefined;
+  private tidying: NodeJS.Timeout | undefined;
+  private tidied: Promise<unknown> = Promise.resolve();
+  private changing: Promise<unknown> = Promise.resolve();
   private building?: Promise<void>;
   private stopped = false;
 
@@ -516,16 +530,28 @@ export class Environments {
       .execute();
     if (builds.some((b) => b.state === 'building' || b.state === 'queued'))
       throw new EnvironmentError('in_use', 'A build of it is going: wait for it to end');
+    // A run that waits (for its turn, at an approval) starts its container later.
+    const images =
+      env.kind === 'spec' ? builds.filter((b) => !b.pruned).flatMap((b) => imagesOf(b)) : [];
+    const runs = await this.runsIn(images);
+    if (runs.length) {
+      const some = runs.slice(0, 5).map((r) => `#${r.number} of ${r.flow_name}`);
+      const more = runs.length > some.length ? ` and ${runs.length - some.length} more` : '';
+      const one = runs.length === 1;
+      throw new EnvironmentError(
+        'in_use',
+        `${one ? 'Run' : 'Runs'} ${some.join(', ')}${more} ${one ? 'has' : 'have'} not ended and ${one ? 'needs' : 'need'} its image: wait for ${one ? 'it' : 'them'}, or stop ${one ? 'it' : 'them'} first`,
+      );
+    }
     await this.db.transaction().execute(async (trx) => {
       await trx.deleteFrom('environment_build').where('environment_id', '=', id).execute();
       await trx.deleteFrom('environment').where('id', '=', id).execute();
     });
-    if (env.kind === 'spec')
-      for (const b of builds.filter((b) => b.image && !b.pruned)) {
-        await this.removeImage(b.image as string);
-        // AFS-71: the local tag of the pushed name; the registry keeps its copy.
-        if (b.pushed_image) await this.removeImage(b.pushed_image);
-      }
+    // AFS-71: with the local tag of the pushed name; the registry keeps its copy.
+    if (images.length) {
+      await this.leftover((list) => [...list, ...images]);
+      await this.removeLeftover();
+    }
     for (const b of builds) rmSync(this.buildDir(b.id), { recursive: true, force: true });
   }
 
@@ -631,6 +657,12 @@ export class Environments {
       if (this.deps.engine !== 'off') this.askAgain();
     }
     this.kick();
+    this.tidying = setInterval(() => {
+      this.tidied = this.tidy().catch((e) => {
+        if (!isOutage(e)) this.deps.log.warn({ err: e }, 'Old environment images are still there');
+      });
+    }, TIDY_MS);
+    this.tidying.unref();
     return this.engine;
   }
 
@@ -651,6 +683,8 @@ export class Environments {
   async stop(): Promise<void> {
     this.stopped = true;
     clearTimeout(this.again);
+    clearInterval(this.tidying);
+    await this.tidied;
     await this.building?.catch(() => undefined);
   }
 
@@ -921,11 +955,77 @@ export class Environments {
     });
   }
 
-  private async removeImage(image: string): Promise<void> {
-    if (!this.engine) return;
-    const done = await this.run(this.engine, ['rmi', image], { timeoutMs: 120_000 });
-    if (done.code !== 0)
-      this.deps.log.warn({ image }, 'An old environment image could not be removed (in use?)');
+  /** The runs that have not ended and are for one of these images. */
+  private async runsIn(images: readonly string[]) {
+    return images.length
+      ? this.db
+          .selectFrom('run')
+          .select(['number', 'flow_name', 'ee_image'])
+          .where('state', 'in', [...ACTIVE])
+          .where('ee_image', 'in', [...images])
+          .orderBy('number')
+          .execute()
+      : [];
+  }
+
+  /** Whether the image is gone from the engine. False: it is to be tried again. */
+  private async removeImage(image: string): Promise<boolean> {
+    if (!this.engine) return false;
+    let said = '';
+    const done = await this.run(this.engine, ['rmi', image], {
+      timeoutMs: 120_000,
+      log: (text) => {
+        if (said.length < 4000) said += text;
+      },
+    });
+    if (done.code === 0 || /no such image|image not known/i.test(said)) return true;
+    // A container started in it lives on for a moment (a look at an inventory, a catalog).
+    this.deps.log.info(
+      { image, why: said.trim().split('\n').at(-1) },
+      'An old environment image is still in use: it is removed later',
+    );
+    return false;
+  }
+
+  /** One change at a time to what is kept of the leftover images. */
+  private leftover(change: (list: string[]) => string[]): Promise<string[]> {
+    const next = this.changing.then(async () => {
+      const kept = await getSetting(this.db, LEFTOVER);
+      const before = kept ? (JSON.parse(kept) as string[]) : [];
+      const after = [...new Set(change(before))];
+      if (after.join() !== before.join())
+        await setSetting(this.db, LEFTOVER, JSON.stringify(after));
+      return after;
+    });
+    this.changing = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Removes the images of deleted environments, but one that is needed again. */
+  private async removeLeftover(): Promise<void> {
+    for (const image of await this.leftover((list) => list)) {
+      // The same name and spec, made again, have the same tag.
+      const again = await this.db
+        .selectFrom('environment_build')
+        .select('id')
+        .where('pruned', '=', 0)
+        .where((eb) => eb.or([eb('image', '=', image), eb('pushed_image', '=', image)]))
+        .executeTakeFirst();
+      if (!again && (await this.runsIn([image])).length) continue;
+      if (again || (await this.removeImage(image)))
+        await this.leftover((list) => list.filter((i) => i !== image));
+    }
+  }
+
+  /** Tries again to remove the old images that were in use when it was their turn. */
+  async tidy(): Promise<void> {
+    // Not beside a build: it may make the tag that is being removed.
+    if (!this.engine || this.building || this.stopped) return;
+    await this.removeLeftover();
+    for (const env of await this.rows({})) {
+      if (this.stopped || this.building) return;
+      if (env.kind === 'spec') await this.prune(env);
+    }
   }
 
   /** Removes the images of builds beyond the environment's `keep` newest good ones. */
@@ -938,14 +1038,18 @@ export class Environments {
       .where('pruned', '=', 0)
       .orderBy('number', 'desc')
       .execute();
-    const kept = new Set(good.slice(0, env.keep).map((b) => b.image));
-    for (const b of good.slice(env.keep)) {
+    const kept = new Set(good.slice(0, env.keep).flatMap((b) => imagesOf(b)));
+    const old = good.slice(env.keep);
+    const needed = new Set((await this.runsIn(old.flatMap(imagesOf))).map((r) => r.ee_image));
+    for (const b of old) {
       // The same spec builds the same tag: a kept build may share it.
-      if (b.image && !kept.has(b.image)) {
-        await this.removeImage(b.image);
-        // AFS-71: the local copy of the pushed name only; the registry keeps its own.
-        if (b.pushed_image) await this.removeImage(b.pushed_image);
-      }
+      // AFS-71: the local copy of the pushed name only; the registry keeps its own.
+      const images = imagesOf(b).filter((i) => !kept.has(i));
+      // A run that has not ended starts in it later: it goes once the run has ended.
+      if (images.some((i) => needed.has(i))) continue;
+      let gone = true;
+      for (const image of images) gone = (await this.removeImage(image)) && gone;
+      if (!gone) continue;
       await this.db
         .updateTable('environment_build')
         .set({ pruned: 1 })

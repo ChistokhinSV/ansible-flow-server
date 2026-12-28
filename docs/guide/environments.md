@@ -50,7 +50,10 @@ the registry's answer, and runs on the server keep using the local image. Fix th
 again. A change to the registry or its credential applies from the next build.
 
 Removing old builds beyond **Images kept** deletes only the server's local copies. The pushed images
-stay in the registry. A credential an environment pushes with cannot be deleted until the
+stay in the registry. An image that a run still needs (it is queued, going or waits at an approval) is
+kept until that run has ended, and one that is in use at that moment is tried again every ten
+minutes. An environment built here is not deleted while such a run needs it: the message names the
+runs. A credential an environment pushes with cannot be deleted until the
 environment uses another one.
 
 An environment's page names the operations that run in it under **Used by**, each a
