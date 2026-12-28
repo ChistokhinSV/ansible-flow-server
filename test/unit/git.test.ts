@@ -1,9 +1,10 @@
 // The git layer against real repositories on this machine.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Git, GitError, gitUrlProblem, refProblem } from '../../src/server/projects/git';
+import { Git, GitError, gitReason, gitUrlProblem, refProblem } from '../../src/server/projects/git';
 import { type TestRepo, testRepo } from './helpers/repo';
 
 describe('which addresses the server fetches from', () => {
@@ -124,5 +125,102 @@ describe('a mirror of a repository', () => {
   it('does not use the settings of the machine or its user', async () => {
     // The file git is pointed at instead of them is empty.
     expect(readFileSync(join(reposDir, 'gitconfig'), 'utf8')).toBe('');
+  });
+});
+
+describe('a change the Git host refuses', () => {
+  const root = mkdtempSync(join(tmpdir(), 'afs-refused-'));
+  const git = new Git({ reposDir: join(root, 'repos'), allowLocal: true });
+  const seed = testRepo();
+  afterAll(() => {
+    seed.remove();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("is refused with the host's own reason, and without what the server signed in with", async () => {
+    const source = join(root, 'source.git');
+    execFileSync('git', ['clone', '--quiet', '--bare', seed.dir, source]);
+    writeFileSync(
+      join(source, 'hooks', 'pre-receive'),
+      `#!/bin/sh
+echo "====================" >&2
+echo >&2
+echo "ERROR: You are not allowed to push code to protected branches (as t0ken-of-dana)." >&2
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    const old = await git.sync('p1', source, 'main');
+    const author = { name: 'Dana Whitfield', email: 'dana@example.net' };
+    const commit = await git.commitFile('p1', {
+      parent: old,
+      path: 'a.txt',
+      text: 'a\n',
+      author,
+      message: 'Add a.txt',
+    });
+    const auth = { username: 'dana', password: 't0ken-of-dana' };
+    const why =
+      'The Git host refused the change: You are not allowed to push code to protected branches (as ********).';
+    const failed = await git
+      .publish('p1', 'main', old, commit, { url: source, auth })
+      .catch((e: GitError) => e);
+    expect(failed).toBeInstanceOf(GitError);
+    expect((failed as GitError).message).toBe(why);
+    expect((failed as GitError).detail).not.toContain('t0ken-of-dana');
+    // A new branch too, and nothing of either is kept here.
+    await expect(
+      git.setBranch('p1', 'try/idea', { commit: old }, { url: source, auth }),
+    ).rejects.toThrow(why);
+    expect(await git.branches('p1')).toEqual(['main']);
+    expect(await git.resolve('p1', 'main')).toBe(old);
+
+    // The source moved on: no refusal by a rule, and said so.
+    rmSync(join(source, 'hooks', 'pre-receive'));
+    const direct = join(root, 'direct');
+    execFileSync('git', ['clone', '--quiet', source, direct]);
+    const as = ['-c', 'user.name=Dana Whitfield', '-c', 'user.email=dana@example.net'];
+    execFileSync('git', [...as, 'commit', '--quiet', '--allow-empty', '-m', 'x'], { cwd: direct });
+    execFileSync('git', ['push', '--quiet', 'origin', 'main'], { cwd: direct, stdio: 'ignore' });
+    await expect(git.publish('p1', 'main', old, commit, { url: source })).rejects.toThrow(
+      /^The branch has moved at the Git host meanwhile/,
+    );
+  });
+
+  it('is told in the words of the hosts people use', () => {
+    const refused = (remote: string[], end: string[]) =>
+      gitReason([...remote.map((l) => `remote: ${l}        `), ...end].join('\n'));
+    const declined = (why: string) => [
+      'To ssh://git.example.net/network/flows.git',
+      ` ! [remote rejected] 1f2e3d4 -> main (${why})`,
+      "error: failed to push some refs to 'ssh://git.example.net/network/flows.git'",
+    ];
+    expect(
+      refused(
+        [
+          'error: GH006: Protected branch update failed for refs/heads/main.',
+          'error: Changes must be made through a pull request.',
+        ],
+        declined('protected branch hook declined'),
+      ),
+    ).toBe(
+      'The Git host refused the change: GH006: Protected branch update failed for refs/heads/main. Changes must be made through a pull request.',
+    );
+    // A host that gives its reason in the refusal only.
+    expect(refused([], declined('deny updating a hidden ref'))).toBe(
+      'The Git host refused the change: deny updating a hidden ref',
+    );
+    expect(
+      refused(
+        ['Permission to network/flows.git denied to dana.'],
+        [
+          "fatal: unable to access 'https://git.example.net/network/flows.git/': The requested URL returned error: 403",
+        ],
+      ),
+    ).toBe('The Git host refused the request: Permission to network/flows.git denied to dana.');
+    // Long words are cut, and a host's colours are not shown.
+    const long = refused(['\u001b[31mNo\u001b[0m', 'x'.repeat(2000)], declined('hook declined'));
+    expect(long).toMatch(/^The Git host refused the change: No x+…$/);
+    expect(long.length).toBeLessThan(600);
   });
 });

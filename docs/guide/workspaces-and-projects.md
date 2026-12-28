@@ -27,6 +27,8 @@ Projects › Add project**) are created, changed and deleted by administrators a
   - **Empty mirrors**: an external mirror with no commits yet (empty upstream or not yet fetched)
     has **no Files tab and no New flow button** — push the initial commit to the upstream repository
     with Git first, then let the server poll or click **Look at the source now**.
+  - **Refused saves**: when your Git host refuses a save or a new branch (a protected branch, a rule
+    for commits), the page shows the host's own reason, and nothing is kept on the server.
 
 On a project's **Overview**, flows that share a title also show their file paths, so they can be
 told apart. A flow whose checks found errors or warnings has a badge with the count; it opens the

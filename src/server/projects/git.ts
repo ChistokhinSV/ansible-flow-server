@@ -24,6 +24,7 @@ import {
   parseLog,
 } from '@ansible-flow/node/history/gitLog';
 import * as tar from 'tar';
+import { hide } from '../runs/hide';
 import { refProblem } from './refName';
 
 /** How long a fetch may take. */
@@ -115,6 +116,43 @@ const SIGN_IN_REFUSED =
 const SIGN_IN_NEEDED =
   'The source asks for a sign-in and the project has no credential (some hosts say so of a repository that does not exist too). Choose a git token or a login for the project';
 
+/** The most of a Git host's own words that is shown. */
+const HOST_WORDS = 500;
+
+/** What the Git host itself said (git marks it `remote:`), without its frames, as one text. */
+function hostWords(lines: string[]): string {
+  const text = lines
+    .flatMap((l) => /^remote:(.*)$/.exec(l)?.[1] ?? [])
+    .map((l) =>
+      l
+        // A host's colours and other control characters.
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is taken out
+        .replace(/\u001b\[[0-9;]*[A-Za-z]|[\u0000-\u001f\u007f]/g, '')
+        .trim()
+        .replace(/^(error|fatal): /i, ''),
+    )
+    .filter((l) => /[\p{L}\p{N}]/u.test(l))
+    .join(' ');
+  return text.length > HOST_WORDS ? `${text.slice(0, HOST_WORDS)}…` : text;
+}
+
+/** Why a push was refused; undefined when these are not the words of one that was. */
+function pushReason(lines: string[]): string | undefined {
+  const refused = lines
+    .map((l) => /^! \[(remote )?rejected\] .*\((.+)\)$/.exec(l))
+    .find((m) => m !== null);
+  const words = hostWords(lines);
+  if (refused?.[1]) return `The Git host refused the change: ${words || refused[2]}`;
+  if (refused)
+    return /stale info|fetch first|non-fast-forward/.test(refused[2] ?? '')
+      ? 'The branch has moved at the Git host meanwhile, so nothing was pushed: try again'
+      : `The change was not pushed: ${refused[2]}`;
+  // Over HTTPS a host can refuse the whole push, or the repository, before any branch is named.
+  if (words && /^fatal: unable to access .*error: 403$/.test(lines.at(-1) ?? ''))
+    return `The Git host refused the request: ${words}`;
+  return undefined;
+}
+
 /**
  * Why git failed, from what it said. AFS-510: the end of git's words on an unreadable source is
  * advice in three lines ("... and the repository exists."): the reason stands before it.
@@ -124,6 +162,8 @@ export function gitReason(said: string): string {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
+  const push = pushReason(lines);
+  if (push) return push;
   const own = lines.filter((l) => !GIT_TRAILER.test(l));
   if (own.length === lines.length) return lines.at(-1) ?? 'Git failed';
   const why = own.at(-1)?.replace(/^(fatal|ssh): /, '');
@@ -220,6 +260,16 @@ export function sshHost(url: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The host's own words are shown: what the server signed in with is taken out of them. */
+function withoutAuth(e: unknown, auth: GitAuth | undefined): unknown {
+  const secrets = (isKey(auth) ? [auth.passphrase] : [auth?.password]).filter(
+    (s): s is string => !!s && s.length >= 4,
+  );
+  if (!(e instanceof GitError) || !secrets.length) return e;
+  const clean = (text: string) => hide(text, secrets);
+  return new GitError(clean(e.message), clean(e.detail), e.hostKeyChanged);
 }
 
 /** A path for the shell line git runs ssh with (forward slashes, quoted). */
@@ -436,7 +486,8 @@ export class Git {
     const sign = this.signIn(url, auth);
     try {
       return await call(sign.env);
-    } catch (e) {
+    } catch (cause) {
+      const e = withoutAuth(cause, auth);
       // ssh on Linux says a wrong passphrase as a refused key.
       if (
         e instanceof GitError &&
