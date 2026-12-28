@@ -173,7 +173,7 @@ describe('a backup beside people who save', () => {
 
   it('a repository that is broken on the server is said, and taken only when asked for', async () => {
     const dir = join(root, 'broken');
-    const s = await server(dir, ['a', 'b']);
+    const s = await server(dir, ['a', 'b'], 150);
     const id = s.ids[0] as string;
     const before = await s.save(id);
     const commit = await s.git.commitFile(id, {

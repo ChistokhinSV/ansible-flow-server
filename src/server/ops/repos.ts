@@ -133,24 +133,51 @@ export async function readRefs(dir: string): Promise<BranchAt[]> {
     .map(([name, commit]) => ({ name, commit }));
 }
 
-/** Its objects: single ones, and packs that are complete. False: some went while it was read. */
+/** More single objects than this are put into one pack: a file each takes long to copy and pack. */
+const SINGLE = 100;
+
+/**
+ * Its objects: single ones, and packs that are complete. False: some went while it was read. Many
+ * single ones (each save leaves some, and nothing packs them on the server) become one pack; when
+ * git cannot read one of them they are taken as they are, and the check says what it means.
+ */
 async function takeObjects(from: string, to: string): Promise<boolean> {
   let whole = true;
   const got = async (folder: string, name: string) => {
     if (!(await take(join(from, folder, name), join(to, folder, name)))) whole = false;
   };
   await folderLike(from, to);
+  await folderLike(join(from, 'pack'), join(to, 'pack'));
+  const single: [string, string[]][] = [];
   for (const e of (await entries(from)) ?? []) {
     if (!/^[0-9a-f]{2}$/.test(e.name)) continue;
-    await folderLike(join(from, e.name), join(to, e.name));
     const names = ((await entries(join(from, e.name))) ?? []).map((f) => f.name);
-    await together(
-      names.filter((n) => /^[0-9a-f]{38}$/.test(n)),
-      (n) => got(e.name, n),
-    );
+    single.push([e.name, names.filter((n) => /^[0-9a-f]{38}$/.test(n))]);
   }
+  const all = single.flatMap(([folder, names]) => names.map((n) => folder + n));
+  const packed =
+    all.length > SINGLE &&
+    (
+      await git(
+        join(from, '..'),
+        [
+          '-c',
+          'pack.compression=1',
+          'pack-objects',
+          '--quiet',
+          '--window=0',
+          join(to, 'pack', 'pack'),
+        ],
+        `${all.join('\n')}\n`,
+      )
+    ).ok;
+  if (!packed)
+    for (const [folder, names] of single) {
+      await folderLike(join(from, folder), join(to, folder));
+      await together(names, (n) => got(folder, n));
+    }
+  // After the single ones: one that git packed in between is found here.
   const packs = ((await entries(join(from, 'pack'))) ?? []).map((f) => f.name);
-  await folderLike(join(from, 'pack'), join(to, 'pack'));
   const there = new Set(packs);
   for (const name of packs) {
     const m = /^(pack-[0-9a-f]+)\.(pack|idx|rev|bitmap|mtimes)$/.exec(name);
