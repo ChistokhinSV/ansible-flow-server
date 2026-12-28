@@ -23,6 +23,7 @@ import {
 } from '@ansible-flow/core/inventory/plan';
 import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
+import { asShown } from './ansibleNames';
 import { rootInventories } from './found';
 import { brokenLine, type HiddenAt, hasSecretWord, hiddenByAnchor, maskText } from './mask';
 import {
@@ -347,7 +348,8 @@ export async function modelOfFs(
   host?: string,
 ): Promise<{ data: InventoryData; model: InventoryModel; hostVarsLeftOut: boolean }> {
   const read = await readInventory(fs, inventory);
-  const data = { ...read, problems: read.problems.map((p) => withoutSecret(p, read.texts)) };
+  const named = asShown(read);
+  const data = { ...named, problems: named.problems.map((p) => withoutSecret(p, read.texts)) };
   const overview = inventoryModel(data, { hostVars: false });
   const large = overview.hosts.length > INVENTORY_HOST_VARS_UP_TO;
   const model = large
@@ -356,7 +358,8 @@ export async function modelOfFs(
       : overview
     : inventoryModel(data);
   return {
-    data,
+    // A change is made in the files as they are.
+    data: { ...data, texts: read.texts },
     model: withoutMasked(model, hiddenByAnchor([...data.texts, ...data.varFiles])),
     hostVarsLeftOut: large && !host,
   };

@@ -39,6 +39,12 @@ A project with no inventory offers **New inventory**: an empty YAML inventory at
     the host or group). Written in several of them, it has a row for each, and the last row is the
     value a run uses.
 
+A host has the name Ansible gives it: `sw-01:2222` and `"sw-01"` in a file are the device `sw-01`,
+and `[2001:db8::2]:22` is `2001:db8::2`. Use that name in a launch, a limit and a published
+operation; a rename keeps the port that is written with it. A name YAML reads as a number, a date or
+yes and no (`10:`) needs quotes (`"10":`): Ansible refuses a file with one, so a launch and a
+workspace inventory refuse it too and name the line.
+
 Problems Ansible would refuse in the files (a host written in two forms, a group name Ansible warns
 about) are listed above the tree, with the file and line. So are variables files Ansible does not
 read, such as `group_vars/core.yml` beside a folder `group_vars/core/`, and files too large to read

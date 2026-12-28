@@ -6,7 +6,8 @@
 // the index holds no secret value (the designer keeps none of a vaulted or secret-looking one, and
 // `withoutSecrets` takes out those it does not know).
 import type { InventoryFs } from '@ansible-flow/core/inventory/files';
-import { buildVarIndex, type VarIndex } from '@ansible-flow/core/inventory/varIndex';
+import type { VarIndex } from '@ansible-flow/core/inventory/varIndex';
+import { type NamedIndex, namesIndex } from '../inventory/ansibleNames';
 import { brokenLine, type HiddenAt, hiddenByAnchor } from '../inventory/mask';
 import { secretInText, secretLooking } from '../inventory/secretNames';
 import type { Git, TreeEntry } from './git';
@@ -72,7 +73,7 @@ export function gitFs(git: Git, project: string, commit: string, tree: TreeEntry
  * does not look inside a value (`creds: {password: …}`). A mapping cut in the middle may have lost
  * the name that would say so: it is taken out too.
  */
-export function withoutSecrets(index: VarIndex, hiddenAt?: HiddenAt): VarIndex {
+export function withoutSecrets<T extends VarIndex>(index: T, hiddenAt?: HiddenAt): T {
   const defs: VarIndex['defs'] = {};
   for (const [name, list] of Object.entries(index.defs)) {
     // AFS-505: a broken INI line is no variable, and its text may hold a secret.
@@ -98,7 +99,7 @@ export function withoutSecrets(index: VarIndex, hiddenAt?: HiddenAt): VarIndex {
 
 /** The index of a project's repository at a commit, built once per commit and request. */
 export class VarIndexes {
-  private readonly kept = new Map<string, Promise<VarIndex>>();
+  private readonly kept = new Map<string, Promise<NamedIndex>>();
 
   constructor(
     private readonly git: Git,
@@ -110,7 +111,7 @@ export class VarIndexes {
     return this.kept.size;
   }
 
-  index(project: string, commit: string, request: VarsRequest): Promise<VarIndex> {
+  index(project: string, commit: string, request: VarsRequest): Promise<NamedIndex> {
     const roles = [...new Set(request.roles ?? [])].sort();
     const files = [...new Set(request.files ?? [])].sort();
     const inventory = request.inventory?.trim() ?? '';
@@ -126,7 +127,7 @@ export class VarIndexes {
       const tree = await this.git.tree(project, commit);
       const fs = gitFs(this.git, project, commit, tree);
       const texts = new Map<string, string>();
-      const index = await buildVarIndex(
+      const index = await namesIndex(
         {
           ...fs,
           read: async (path) => {

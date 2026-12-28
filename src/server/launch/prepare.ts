@@ -5,7 +5,6 @@
 import { effectiveTargets } from '@ansible-flow/core/engine/targets';
 import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
-import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
 import {
   type LaunchField,
   launchFields,
@@ -27,6 +26,7 @@ import {
   inventoryFs,
   modelOfText,
 } from '../inventories/store';
+import { namesIndex } from '../inventory/ansibleNames';
 import { type Git, GitError, refProblem, type TreeEntry } from '../projects/git';
 import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
@@ -467,7 +467,7 @@ export async function prepareLaunch(
   const namesOf = () => {
     inventoryNames ??= (
       kept
-        ? buildVarIndex(inventoryFs(kept.text), { inventory: INVENTORY_FILE })
+        ? namesIndex(inventoryFs(kept.text), { inventory: INVENTORY_FILE })
         : varsFor(deps).index(project.id, commit, { inventory: inventory ?? '' })
     ).catch(() => undefined);
     return inventoryNames;
@@ -513,6 +513,10 @@ export async function prepareLaunch(
 
   const problems: Problem[] = [];
   if (limitProblem) problems.push({ field: 'limit', message: limitProblem });
+  // Its hosts are offered as they are written, and Ansible would find none of them.
+  const refused = (await namesOf())?.refused;
+  if (refused)
+    problems.push({ field: 'inventory', message: `Ansible refuses the inventory: ${refused}` });
   // AFS-492: files the commit names and the server has not: a run would not notice.
   const missing = await missingFiles(deps.git, project.id, commit).catch((e) => {
     if (!(e instanceof GitError)) throw e;
