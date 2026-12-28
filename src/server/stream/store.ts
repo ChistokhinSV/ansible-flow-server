@@ -191,7 +191,10 @@ function syslogOf(
   input: NonNullable<SinkInput['syslog']>,
   before?: SyslogSettings,
 ): SyslogSettings {
-  const host = String(input.host ?? '').trim();
+  // An IPv6 address as an address bar has it, in brackets: connections are made to it without.
+  const host = String(input.host ?? '')
+    .trim()
+    .replace(/^\[(.*)\]$/, '$1');
   if (!HOST.test(host))
     throw new StreamError('Not the name or address of a receiver', 'syslog.host');
   const transport = input.transport ?? before?.transport ?? 'tls';
@@ -710,9 +713,14 @@ export async function markDropped(db: Db, sink: string, keys: Key[], error: stri
       .where('ref_id', 'in', refs)
       .execute(),
   );
+  await countDropped(db, sink, keys.length);
+}
+
+/** So many more were not sent and never will be. */
+export async function countDropped(db: Db, sink: string, rows: number) {
   await db
     .updateTable('stream_sink')
-    .set((eb) => ({ dropped: eb('dropped', '+', keys.length) }))
+    .set((eb) => ({ dropped: eb('dropped', '+', rows) }))
     .where('id', '=', sink)
     .execute();
 }

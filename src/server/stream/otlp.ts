@@ -304,15 +304,21 @@ export const tracesPayload = (spans: unknown[], resource: ReturnType<typeof reso
 
 export interface Posted {
   ok: boolean;
-  /** Worth trying again later (the collector is down or busy). */
+  /** The destination's fault, whatever is sent: worth trying again later, as it is. */
   retry: boolean;
   status?: number;
   error?: string;
-  /** What the collector refused of the payload (`partialSuccess`), in its words. */
+  /** What the collector refused of the payload (`partialSuccess`), in its words, and how much. */
   rejected?: string;
+  rejectedCount?: number;
 }
 
-const RETRY_STATUS = new Set([408, 429, 502, 503, 504]);
+/**
+ * The answers that may be about what was sent: the payload is bad or too large, or the collector
+ * fails on it (500). Every other one (an expired token, a wrong path, a redirect, too busy) is
+ * about the destination, and says nothing against the entries that wait.
+ */
+const MAY_BE_PAYLOAD = new Set([400, 413, 422, 500]);
 
 export interface PostOptions {
   ca?: string;
@@ -326,7 +332,8 @@ export interface PostOptions {
 
 /**
  * One POST of a payload to `<endpoint>/v1/logs` or `/v1/traces`; one try: the outbox tries again.
- * 2xx: sent; 408, 429, 502-504 and network errors: try again later; any other: not.
+ * 2xx: sent; 400, 413, 422 and 500: maybe because of the payload (`retry` false); any other answer
+ * and network errors: the destination's fault, try again later.
  */
 export function post(
   endpoint: string,
@@ -365,17 +372,24 @@ export function post(
           const status = response.statusCode ?? 0;
           if (status >= 200 && status < 300) {
             let rejected: string | undefined;
+            let rejectedCount = 0;
             try {
               const partial = (text ? JSON.parse(text) : {}).partialSuccess;
-              if (partial?.rejectedLogRecords || partial?.rejectedSpans)
-                rejected = `${partial.rejectedLogRecords ?? partial.rejectedSpans} rejected: ${partial.errorMessage ?? ''}`;
+              rejectedCount = Number(partial?.rejectedLogRecords || partial?.rejectedSpans) || 0;
+              if (rejectedCount)
+                rejected = `${rejectedCount} rejected: ${String(partial.errorMessage ?? '').slice(0, 300)}`;
             } catch {}
-            resolve({ ok: true, retry: false, status, ...(rejected ? { rejected } : {}) });
+            resolve({
+              ok: true,
+              retry: false,
+              status,
+              ...(rejected ? { rejected, rejectedCount } : {}),
+            });
             return;
           }
           resolve({
             ok: false,
-            retry: RETRY_STATUS.has(status),
+            retry: !MAY_BE_PAYLOAD.has(status),
             status,
             error: `HTTP ${status}${text ? `: ${text.replace(/\s+/g, ' ').slice(0, 300)}` : ''}`,
           });
