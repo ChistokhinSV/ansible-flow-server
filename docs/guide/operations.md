@@ -41,6 +41,12 @@ devices, and their ends are recorded once the database takes them again
 that goes on after an approval, waits for it up to ten minutes, then ends and says what ran and what
 did not.
 
+**When PostgreSQL moves to another machine** (a failover) or a firewall drops its connections, a
+query gets neither an answer nor an error. The server asks PostgreSQL about one that has waited a
+minute: one it still works on goes on, for up to ten minutes (migrations and the clean-up as long as
+they take); the others end, and the next ones go over a new connection. Schedules that were due
+meanwhile fire then, as after a restart. No server restart is needed.
+
 ## Backup and restore
 
 Create a consistent online backup while the server is running:

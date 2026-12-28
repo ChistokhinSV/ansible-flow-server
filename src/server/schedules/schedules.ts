@@ -26,6 +26,7 @@ import {
 import { recordAudit } from '../audit/store';
 import { getUser } from '../auth/users';
 import { laterThan, Moved, onNewest, refuseChanged, type Was } from '../changedSince';
+import { isOutage } from '../db/outage';
 import type { ScheduleTable, Schema } from '../db/schema';
 import type { FlowError } from '../flowErrors';
 import { type LaunchConfig, LaunchConfigs } from '../launch/configs';
@@ -898,6 +899,9 @@ export class Schedules {
       return this.settle(row, now, 'skipped', `Missed at ${row.next_at} while the server was down`);
     await this.fire(row, now).catch((e) => {
       if (e instanceof GivenBack) throw e;
+      // The run may be queued although the database gave no answer: a later look finds out
+      // (`findCutOff`), and only then is it fired again or said how it went.
+      if (isOutage(e)) throw e;
       return this.settle(row, now, 'failed', (e as Error).message || 'The launch failed');
     });
   }
@@ -958,7 +962,7 @@ export class Schedules {
           row,
           now,
           'failed',
-          `Missed: due at ${due}, and the server stopped twice while it was starting the run. Nothing ran: run the operation yourself if it is still wanted`,
+          `Missed: due at ${due}, and the server or its database stopped twice while it was starting the run. Nothing ran: run the operation yourself if it is still wanted`,
         );
       else if (
         row.updated_at !== firing.rev ||
@@ -968,12 +972,12 @@ export class Schedules {
           row,
           now,
           'skipped',
-          `Missed: due at ${due}, the server stopped while it was starting the run, and the schedule was changed since. Nothing ran`,
+          `Missed: due at ${due}, the server or its database stopped while it was starting the run, and the schedule was changed since. Nothing ran`,
         );
       else
         this.deps.log.warn(
           { schedule: row.name, due: firing.due },
-          'The server stopped while this schedule was starting its run: it is due again',
+          'The server or its database stopped while this schedule was starting its run: it is due again',
         );
     }
   }

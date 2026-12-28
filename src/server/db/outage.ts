@@ -1,8 +1,11 @@
 // AFS-499: whether a database call failed because the database (or its disk) is not there now, so
 // the same call may go through later, and not because of what was asked.
 
-/** PostgreSQL: a connection's error (08), no room (53), stopped or starting (57P), read-only. */
-const POSTGRES = /^(08|53|57P)|^25006$/;
+/**
+ * PostgreSQL: a connection's error (08), no room (53), stopped or starting (57P), read-only, or a
+ * query it took too long for and that was cancelled (57014: nothing of it was done).
+ */
+const POSTGRES = /^(08|53|57P)|^(25006|57014)$/;
 const NETWORK =
   /^(ECONNREFUSED|ECONNRESET|EPIPE|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN|ENOSPC|EIO)$/;
 const SQLITE = /^SQLITE_(BUSY|LOCKED|READONLY|IOERR|FULL|CANTOPEN)/;

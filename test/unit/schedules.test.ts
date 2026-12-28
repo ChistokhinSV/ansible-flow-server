@@ -463,6 +463,29 @@ for (const [name, config] of databases) {
         expect(await last(id)).toMatchObject({ result: 'ok' });
       });
 
+      it.each([
+        ['queued', 1],
+        ['not queued', 0],
+      ])(
+        'R2T3-4: the database fell silent as the run was %s: it runs once, and that is said',
+        async (what, made) => {
+          const id = await once(`Fell silent, ${what}`);
+          await due(id);
+          const { enqueue } = queue;
+          queue.enqueue = async (...args) => {
+            if (made) await enqueue.apply(queue, args);
+            throw new Error('Connection terminated unexpectedly');
+          };
+          await expect(schedules.tick()).rejects.toThrow('terminated');
+          queue.enqueue = enqueue;
+          expect(await runsOf(id)).toHaveLength(made);
+          expect((await last(id))?.result).not.toBe('failed');
+          await schedules.tick(later(60));
+          expect(await runsOf(id)).toHaveLength(1);
+          expect(await last(id)).toMatchObject({ result: 'ok' });
+        },
+      );
+
       it('killed after the run was queued: that run is found, no second one is made', async () => {
         const id = await once('Queued already');
         await due(id);
