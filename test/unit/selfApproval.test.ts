@@ -227,6 +227,46 @@ for (const [name, config] of databases) {
       await end(last);
     });
 
+    it('says when nobody can decide, before the launch and at the approval (R3T6-5)', async () => {
+      const form = async (who: string) =>
+        (await call(who, 'GET', `/operations/${operation}/form?mode=real`)).json().approvals[0];
+      expect((await form('dana')).nobodyDecides).toBeUndefined();
+      const run = await fire(await nightly('dana', 'Alone'));
+      const seen = async (who: string) =>
+        (await call(who, 'GET', '/approvals')).json()[0].gate.nobodyDecides;
+      expect(await seen('dana')).toBeUndefined();
+      const others = (disabled: number) =>
+        db()
+          .updateTable('user_account')
+          .set({ disabled })
+          .where('id', 'in', [ids.pat as string, ids.sam as string])
+          .execute();
+      await others(1);
+      try {
+        // The only administrator launched it: nobody is left. The way to the setting is hers.
+        expect((await form('dana')).nobodyDecides).toEqual({ accessPage: '/w/net/-/access' });
+        expect(await seen('dana')).toEqual({ accessPage: '/w/net/-/access' });
+        // Somebody else's launch the administrator can decide.
+        expect((await form('ci')).nobodyDecides).toBeUndefined();
+        // With the setting on she decides her own.
+        await db()
+          .updateTable('workspace')
+          .set({ self_approve: 1 })
+          .where('id', '=', workspace)
+          .execute();
+        expect((await form('dana')).nobodyDecides).toBeUndefined();
+        expect(await seen('dana')).toBeUndefined();
+      } finally {
+        await others(0);
+        await db()
+          .updateTable('workspace')
+          .set({ self_approve: 0 })
+          .where('id', '=', workspace)
+          .execute();
+        await end(run);
+      }
+    });
+
     it('a new name, a pause, or a change after the run was launched bans nobody', async () => {
       const id = await nightly('dana', 'Weekly');
       const change = (body: object) =>

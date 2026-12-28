@@ -7,6 +7,7 @@ import {
   comparedLines,
   decidersWords,
   evidenceWords,
+  NOBODY_FIX,
   throughWords,
   waysOut,
 } from '../server/approvals/types';
@@ -282,6 +283,31 @@ const STATUS_TONE: Record<string, string> = {
  */
 const gateWord = (status: string): string => (status === 'cancelled' ? 'run stopped' : status);
 
+/** R3T6-5: nobody can decide: said where it matters, with the setting and the way to it. */
+export function NobodyDecides({
+  of,
+  launching = false,
+}: {
+  of: NonNullable<Gate['nobodyDecides']>;
+  /** Before the launch: what would happen. */
+  launching?: boolean;
+}) {
+  return (
+    <p className="notice warn" role="note" data-nobody-decides>
+      {launching
+        ? 'Nobody else on this server can decide it, and you may not decide a run you launch: it would wait without an answer. '
+        : 'Nobody on this server can decide it now: it waits without an answer. '}
+      {of.accessPage ? (
+        <>
+          To change that, {NOBODY_FIX}: <Link to={of.accessPage}>Govern › Access</Link>.
+        </>
+      ) : (
+        <>An administrator can {NOBODY_FIX}, under Govern › Access.</>
+      )}
+    </p>
+  );
+}
+
 /** R3T6-4: the devices that fell out before the approval: a yes is not for them. */
 function NotHere({ hosts }: { hosts: NonNullable<Gate['notHere']> }) {
   const [all, setAll] = useState(false);
@@ -364,7 +390,7 @@ function GateCard({
           Waiting since <Time at={gate.createdAt} /> ({span(gate.createdAt)})
           {/* AFS-133, AFS-146: who may decide, always, by name. AFS-211: as it is now, not as
               if it were decided. AFS-271: when it times out is said with what happens then. */}{' '}
-          · Who decides: {decidersText(gate)}
+          · Who decides: {gate.nobodyDecides ? 'nobody can now' : decidersText(gate)}
         </p>
       ) : (
         <p className="muted">
@@ -383,6 +409,7 @@ function GateCard({
           {gate.comment && <q className="comment">{gate.comment}</q>}
         </p>
       )}
+      {gate.nobodyDecides && <NobodyDecides of={gate.nobodyDecides} />}
       {gate.status === 'waiting' && <Consequences gate={gate} />}
       {/* AFS-431: a decided one shows the evidence it was decided on, as it was kept. */}
       {gate.status !== 'waiting' && gate.evidence && <EarlierCheck evidence={gate.evidence} />}
@@ -392,7 +419,7 @@ function GateCard({
         ) : (
           // AFS-193: why not (Who decides is already in the line above).
           <p className="muted" data-gate-why>
-            {why ? `${why}.` : `${decidersText(gate)} decides it.`}
+            {why ? `${why}.` : gate.nobodyDecides ? '' : `${decidersText(gate)} decides it.`}
           </p>
         ))}
     </div>

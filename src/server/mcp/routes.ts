@@ -25,6 +25,7 @@ import {
   comparedLines,
   evidenceWords,
   type Gate,
+  NOBODY_DECIDES,
   throughWords,
   waysOut,
 } from '../approvals/types';
@@ -1041,6 +1042,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               ...(throughWords(a).length ? { launchedThrough: throughWords(a) } : {}),
               mayDecide: a.mayDecide,
               ...(a.why ? { why: a.why } : {}),
+              ...(gate.nobodyDecides ? { nobodyDecides: NOBODY_DECIDES } : {}),
             };
           }),
         );

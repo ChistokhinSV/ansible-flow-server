@@ -40,6 +40,7 @@ import {
   type Run,
   type User,
 } from './api';
+import { NobodyDecides } from './approvals';
 import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { EnvironmentCheck, environmentAddress } from './environments';
@@ -1043,6 +1044,7 @@ function WillRun({
   project: string;
 }) {
   const approvals = form.approvals ?? [];
+  const nobody = approvals.find((a) => a.nobodyDecides)?.nobodyDecides;
   const credentials = c.credentialNames?.length ? c.credentialNames : c.credentials;
   return (
     <aside className="panel will-run" aria-labelledby="will-run" data-will-run>
@@ -1071,6 +1073,7 @@ function WillRun({
         <dt>Approval</dt>
         <dd data-will-approvals>{approvalWords(approvals, real)}</dd>
       </dl>
+      {real && nobody && <NobodyDecides of={nobody} launching />}
       {form.inventoryProblem && (
         <p className="notice error" role="note" data-inventory-problem>
           A run will not start: {form.inventoryProblem}

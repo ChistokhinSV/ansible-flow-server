@@ -29,6 +29,10 @@ a run also ends there when the name of a waiting device holds the text of a secr
 - **No self-approval by default**: whoever launched the run cannot approve it unless an
   administrator enables **Who launched a run may decide its approvals** under **Govern › Access**
   (`selfApprove`).
+- **When nobody can decide**: on a server with one administrator, a run they launch has no one left
+  to decide it. The launch page says so before you start it, and the approval says so while it
+  waits, with the link to **Govern › Access**: give someone else **Approve**, or turn that setting
+  on.
 - **The same holds for who chose what an unattended run does.** A schedule or a
   [signed link](actions.md#signed-links-automated-triggers) launches as its owner, whoever changed
   it last. So the run's approvals are not decided by:

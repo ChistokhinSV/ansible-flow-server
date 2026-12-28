@@ -868,6 +868,7 @@ export const SCHEMAS = {
       notHere: listOf(obj({ name: str, words: str }, { reason: str })),
       decidedByName: str,
       deciders: strings,
+      nobodyDecides: obj({}, { accessPage: str }),
       next: obj({}, { approved: str, rejected: str, timeout: str }),
       after: strings,
       rejectedAfter: strings,
@@ -1177,7 +1178,9 @@ export const SCHEMAS = {
       limit: str,
       origins: textMap,
       steps: strings,
-      approvals: listOf(obj({ title: str, approvers: strings })),
+      approvals: listOf(
+        obj({ title: str, approvers: strings }, { nobodyDecides: obj({}, { accessPage: str }) }),
+      ),
       happens: obj(
         {
           contact: { type: 'string', enum: ['yes', 'no', 'unknown'] },

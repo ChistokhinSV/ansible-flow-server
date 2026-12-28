@@ -580,6 +580,7 @@ async function start(): Promise<void> {
       mayDecide: boolean;
       why?: string;
       deciders?: string[];
+      nobodyDecides?: object;
       hosts?: string[];
       notHere?: { name: string; words: string; reason?: string }[];
       next?: Record<string, string>;
@@ -598,7 +599,12 @@ async function start(): Promise<void> {
             ...(g.mayDecide ? { mayDecide: true } : {}),
             // AFS-193: why this person does not decide it (a designer after 1.0.2-rc.3 says it).
             ...(!g.mayDecide && g.why ? { why: g.why } : {}),
-            ...(g.deciders ? { deciders: g.deciders } : {}),
+            // R3T6-5: the canvas says "<deciders> decides it".
+            ...(g.nobodyDecides
+              ? { deciders: ['Nobody on this server'] }
+              : g.deciders
+                ? { deciders: g.deciders }
+                : {}),
             ...(g.hosts?.length ? { hosts: g.hosts } : {}),
             // R3T6-4: said by a designer that knows it; an older one leaves it out.
             ...(g.notHere?.length ? { notHere: g.notHere } : {}),

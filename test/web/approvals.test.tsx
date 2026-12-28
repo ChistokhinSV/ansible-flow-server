@@ -291,7 +291,14 @@ describe('approvals', () => {
     const old = {
       ...waiting('r2', false, 'Only change-board may decide this approval'),
       // A gate opened before the steps were kept: the next step alone; no check run yet.
-      gate: gate({ id: 'g-r2', run: 'r2', next: { approved: 'Upgrade' }, evidence: {} }),
+      gate: gate({
+        id: 'g-r2',
+        run: 'r2',
+        next: { approved: 'Upgrade' },
+        evidence: {},
+        deciders: [],
+        nobodyDecides: { accessPage: '/w/net/-/access' },
+      }),
     };
     routes = {
       'GET /session': () => ({ body: omar }),
@@ -347,6 +354,14 @@ describe('approvals', () => {
     // A gate opened before the rejected path was kept says its rejected step, or that the hosts
     // stop.
     expect(within(others).getByText('The hosts do not go on')).toBeTruthy();
+    // R3T6-5: nobody can decide it: said, with the setting and the way to it.
+    expect(others.textContent).toContain('Who decides: nobody can now');
+    expect(others.querySelector('[data-nobody-decides]')?.textContent).toMatch(
+      /it waits without an answer\..*"Who launched a run may decide its approvals": Govern › Access\./,
+    );
+    expect(within(others).getByRole('link', { name: 'Govern › Access' }).getAttribute('href')).toBe(
+      '/w/net/-/access',
+    );
     expect(within(others).getByText('No earlier check of this operation')).toBeTruthy();
   });
 

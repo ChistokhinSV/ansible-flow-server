@@ -62,6 +62,8 @@ export interface Gate {
    * holding approve on the flow or its workspace (administrators may always).
    */
   deciders?: string[];
+  /** R3T6-5: while it waits: nobody on the server may decide it, as things are now. */
+  nobodyDecides?: NobodyDecides;
   /** AFS-146: the step each decision sends the waiting hosts to, by its title. */
   next?: { approved?: string; rejected?: string; timeout?: string };
   /**
@@ -123,6 +125,22 @@ export interface CheckRunEvidence {
    */
   compared?: Compared;
 }
+
+/**
+ * R3T6-5: nobody can decide an approval. `accessPage`: where that is changed, for an administrator.
+ */
+export interface NobodyDecides {
+  accessPage?: string;
+}
+export const accessPageOf = (workspace: string): string =>
+  `/w/${encodeURIComponent(workspace)}/-/access`;
+
+/** What to do about it; the setting's own words, so that it is found on the page. */
+export const NOBODY_FIX =
+  'give someone else Approve, or turn on "Who launched a run may decide its approvals"';
+
+/** R3T6-5: the same for agents and for the page of a published operation, in one sentence. */
+export const NOBODY_DECIDES = `Nobody on this server can decide it now, so the run would wait without an answer. An administrator can ${NOBODY_FIX}, under Govern › Access.`;
 
 /** AFS-412: how one thing of the earlier check compares with this run. */
 export type Likeness = 'same' | 'differs' | 'not verified';

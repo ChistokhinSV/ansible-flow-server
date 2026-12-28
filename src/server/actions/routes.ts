@@ -27,8 +27,15 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
 import { asNow, endRefused, KEEP_ALIVE_MS, sayAlive } from '../api/streams';
 import { versionOf } from '../api/versions';
-import { approveHolders, decidersOf, gatesOf } from '../approvals/gates';
+import {
+  approvalPlace,
+  approveHolders,
+  decidersOf,
+  gatesOf,
+  nobodyDecides,
+} from '../approvals/gates';
 import { changersOf, type LaunchedThrough, throughOf } from '../approvals/shapers';
+import { NOBODY_DECIDES } from '../approvals/types';
 import { changedKeys } from '../audit/changes';
 import { administrator, inSession, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
@@ -552,6 +559,14 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
               ? orWords(holders)
               : 'an administrator';
           happens.push(`It waits at ${node.title} until ${who} decides.`);
+          // R3T6-5: as the launch page says it, before anyone starts a run that nobody can let on.
+          const where = await approvalPlace(
+            db,
+            { id: place.project, workspace: place.workspace },
+            place.file,
+          );
+          if (await nobodyDecides(db, named, where, where.selfApprove ? [] : [user.id]))
+            happens.push(NOBODY_DECIDES);
         }
     }
     // AFS-176 (AFS-175's note): the values the action keeps fixed are not listed by their

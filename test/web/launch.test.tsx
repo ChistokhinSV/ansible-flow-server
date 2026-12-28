@@ -1718,7 +1718,16 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
       }),
       'GET /operations/c1/form?': () => ({ body: { ...form, steps, approvals, happens } }),
       'GET /operations/c1/form?mode=real': () => ({
-        body: { ...form, mode: 'real', steps, approvals, happens },
+        body: {
+          ...form,
+          mode: 'real',
+          steps,
+          approvals: approvals.map((a) => ({
+            ...a,
+            nobodyDecides: { accessPage: '/w/net/-/access' },
+          })),
+          happens,
+        },
       }),
       'POST /operations/c1/facts': () => ({ body: facts }),
     };
@@ -1774,6 +1783,10 @@ describe('AFS-272: what will run, and the run Launch starts', () => {
         'It waits for change-board at Change approval',
       ),
     );
+    // R3T6-5: nobody could decide it: said before the launch, with the way to the setting.
+    const nobody = (await summary()).querySelector('[data-nobody-decides]') as HTMLElement;
+    expect(nobody.textContent).toMatch(/it would wait without an answer/);
+    expect(within(nobody).getByRole('link').getAttribute('href')).toBe('/w/net/-/access');
     expect(
       [...(await summary()).querySelectorAll('[data-will-changes] .happens-line')].map(
         (l) => l.textContent,

@@ -20,7 +20,9 @@ import { heldToForm, inventoryOf } from '../actions/form';
 import { scopeRefusal } from '../actions/scope';
 import { actionFields, getAction } from '../actions/store';
 import { versionOf } from '../api/versions';
+import { approvalPlace, nobodyDecides } from '../approvals/gates';
 import { throughOf } from '../approvals/shapers';
+import { accessPageOf } from '../approvals/types';
 import { signedIn } from '../auth/guards';
 import { WAS, type Was } from '../changedSince';
 import { environmentImage } from '../environments/image';
@@ -616,8 +618,28 @@ export function registerLaunch(
           !!project &&
           (access?.admin === true ||
             atLeast(access?.onFlow(project.workspace, project.id, config.flowFile), 'rw'));
+        // R3T6-5: an approval that nobody could decide is said before the launch, not after it.
+        const place = project && (await approvalPlace(deps.db, project, config.flowFile));
+        const approvals =
+          place &&
+          (await Promise.all(
+            (prepared.form.approvals ?? []).map(async (a) =>
+              (await nobodyDecides(
+                deps.db,
+                a.approvers,
+                place,
+                place.selfApprove || !request.user ? [] : [request.user.id],
+              ))
+                ? {
+                    ...a,
+                    nobodyDecides: access?.admin ? { accessPage: accessPageOf(place.key) } : {},
+                  }
+                : a,
+            ),
+          ));
         return {
           ...prepared.form,
+          ...(approvals?.length ? { approvals } : {}),
           ...(read ? { origins: read.origins } : {}),
           ...(read?.dynamic ? { dynamic: true } : {}),
           ...(read?.inventoryProblem ? { inventoryProblem: read.inventoryProblem } : {}),
