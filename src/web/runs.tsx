@@ -1141,6 +1141,15 @@ export function hostLines(
           why: said,
         });
     }
+  // R2T6-7: a host its role ended (`meta: end_host`) has no failed task: the step it was in, and
+  // what Ansible left, is all there is to say, and it is said.
+  for (const h of against ? [] : (sets?.failed ?? [])) {
+    const line = problem.get(h.host);
+    if (line && !line.why && h.title && h.msg && !h.notApproved)
+      line.why = { task: h.title, msg: plainWhy(h.msg) };
+  }
+  // R2T6-1: a device the run was for, and its inventory did not have.
+  const lacking = new Set((view as { notInInventory?: string[] }).notInInventory ?? []);
   const stopped = new Map((sets?.stopped ?? []).map((h) => [h.host, h]));
   const never = new Set((sets?.notReached ?? []).map((h) => h.host));
   const all = [
@@ -1154,28 +1163,30 @@ export function hostLines(
     .filter((h) => !problem.has(h))
     .map(
       (host): HostLine =>
-        never.has(host)
-          ? { host, words: 'not reached', tone: 'muted' }
-          : state === 'cancelled'
-            ? {
-                host,
-                words: stopped.get(host)?.title
-                  ? `stopped ${stoppedWord(stopped.get(host) as HostAt)} ${stopped.get(host)?.title}`
-                  : 'stopped',
-                tone: 'muted',
-              }
-            : // AFS-146: a run held at an approval: its hosts wait for the decision, they are
-              // not in progress.
-              state === 'waiting'
-              ? { host, words: 'waiting for a decision', tone: 'muted' }
-              : // AFS-205: a host waiting at a step-by-step run's pause waits for Step or Continue.
-                waits.has(host)
-                ? { host, words: 'waiting for Step or Continue', tone: 'muted' }
-                : going && view.state === 'running'
-                  ? { host, words: 'in progress', tone: 'muted' }
-                  : going
-                    ? { host, words: 'waiting', tone: 'muted' }
-                    : { host, words: 'went well', tone: 'ok-text' },
+        lacking.has(host)
+          ? { host, words: 'not in the inventory', tone: 'bad-text' }
+          : never.has(host)
+            ? { host, words: 'not reached', tone: 'muted' }
+            : state === 'cancelled'
+              ? {
+                  host,
+                  words: stopped.get(host)?.title
+                    ? `stopped ${stoppedWord(stopped.get(host) as HostAt)} ${stopped.get(host)?.title}`
+                    : 'stopped',
+                  tone: 'muted',
+                }
+              : // AFS-146: a run held at an approval: its hosts wait for the decision, they are
+                // not in progress.
+                state === 'waiting'
+                ? { host, words: 'waiting for a decision', tone: 'muted' }
+                : // AFS-205: a host waiting at a step-by-step run's pause waits for Step or Continue.
+                  waits.has(host)
+                  ? { host, words: 'waiting for Step or Continue', tone: 'muted' }
+                  : going && view.state === 'running'
+                    ? { host, words: 'in progress', tone: 'muted' }
+                    : going
+                      ? { host, words: 'waiting', tone: 'muted' }
+                      : { host, words: 'went well', tone: 'ok-text' },
     );
   return [...problem.values(), ...rest];
 }

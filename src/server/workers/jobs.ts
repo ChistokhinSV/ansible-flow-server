@@ -100,6 +100,8 @@ export interface WorkerJob {
   /** The inputs, the secret ones left out (they come with the secrets, once). */
   inputs: Record<string, unknown>;
   limitHosts?: string[];
+  /** R2T6-1: the names it is started for. An older worker does not look for them. */
+  wanted?: string[];
   /** AFS-424: its workspace inventory's text, at the version it was launched with. */
   inventoryText?: string;
   /** AFS-489: why it has none though the run names one. An older worker says it in its own words. */
@@ -224,6 +226,7 @@ export class WorkerJobs {
       // AFS-333: a step-by-step or debug run is driven on the worker, through commands.
       const step = r.step ? await queue.stepRecord(r.id) : undefined;
       const gate = segments.length ? await lastGate(this.deps.db, r.id) : undefined;
+      const wanted = await queue.wantedOf?.(r, job.limitHosts).catch(() => undefined);
       const earlierEvents = segments.length
         ? await queue.events(
             r.id,
@@ -240,6 +243,7 @@ export class WorkerJobs {
         serverDefault: !r.eeImage,
         inputs,
         ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
+        ...(wanted?.length ? { wanted } : {}),
         ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
         ...(job.inventoryProblem ? { inventoryProblem: job.inventoryProblem } : {}),
         timeoutMinutes: this.deps.timeoutMinutes(),

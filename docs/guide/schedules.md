@@ -32,7 +32,8 @@ outcomes; editors (`rw` on the flow) add, edit, pause and delete schedules, and 
 - **Scenarios**: when its operation says **Real runs need passing scenarios**, a real fire whose
   commit's [scenarios](scenarios.md) did not pass in Ansible is refused, and the owner is told.
 - **Overrides**: a schedule can override the operation's mode (`check` or `real`), non-secret
-  inputs, and pinned commit. An input field left empty takes the operation's start value; over the
+  inputs, and pinned commit. An input field left empty takes the operation's start value (one the schedule was given empty stays
+  empty until you type in it); over the
   API, an input sent as `""` or `[]` is given empty, and a host list may be a JSON list
   (`["fw-01", "fw-02"]`).
 - **Secret inputs**: a schedule keeps none. A flow that needs one runs on a schedule once the value

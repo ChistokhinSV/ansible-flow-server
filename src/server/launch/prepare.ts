@@ -243,6 +243,11 @@ export interface LaunchForm {
    */
   dynamic?: boolean;
   /**
+   * R2T6-1: why Ansible will not read its inventory to the end (a host range it refuses): a run
+   * then ends before its first step. Only on the form route's answer.
+   */
+  inventoryProblem?: string;
+  /**
    * AFS-401 (ADR-0042 §5): the configuration's launch form, when it has one that is on: the
    * inputs it asks, in its words. `limited`: this person may not change the flow, so only those
    * may differ from the start values. Only on the form route's answer.

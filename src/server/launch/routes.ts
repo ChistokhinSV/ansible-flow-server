@@ -12,7 +12,7 @@
 
 import { modelOf } from '@ansible-flow/core/flow/model';
 import { flowInputUses } from '@ansible-flow/core/flow/origin';
-import { indexInputs } from '@ansible-flow/core/inventory/varIndex';
+import { buildVarIndex, indexInputs } from '@ansible-flow/core/inventory/varIndex';
 import { checkInputs } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
@@ -26,11 +26,14 @@ import { WAS, type Was } from '../changedSince';
 import { environmentImage } from '../environments/image';
 import type { InventoryReads } from '../inventories/reader';
 import {
+  INVENTORY_FILE,
   inventoryConnections,
   inventoryForLaunch,
+  inventoryFs,
   inventoryTextAt,
   PROBE_INVENTORY,
 } from '../inventories/store';
+import { rangeProblem } from '../inventory/ranges';
 import { GitError } from '../projects/git';
 import { getProject } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
@@ -200,7 +203,9 @@ export async function inputOrigins(
   config: { project: string; flowFile: string },
   form: LaunchForm,
   repo: boolean,
-): Promise<{ origins: Record<string, string>; dynamic?: boolean } | undefined> {
+): Promise<
+  { origins: Record<string, string>; dynamic?: boolean; inventoryProblem?: string } | undefined
+> {
   const flow = await flowAt(deps.git, config.project, form.commit, config.flowFile).catch(
     () => undefined,
   );
@@ -214,11 +219,21 @@ export async function inputOrigins(
           })
           .catch(() => undefined)
       : undefined;
+  const own = form.workspaceInventory;
+  const text =
+    own && repo && deps.db
+      ? await inventoryTextAt(deps.db, own.id, own.version, own.read).catch(() => undefined)
+      : undefined;
+  const hosts = text
+    ? (await buildVarIndex(inventoryFs(text), { inventory: INVENTORY_FILE })).hosts
+    : (index?.hosts ?? []);
+  const inventoryProblem = hosts.map(rangeProblem).find((p) => p);
   const uses = flowInputUses(modelOf(flow.doc), index ? { index } : {});
   return {
     origins: Object.fromEntries(Object.entries(uses).map(([name, use]) => [name, use.text])),
     // AFS-410: the devices of a dynamic source are decided when the run starts.
     ...(index?.dynamic ? { dynamic: true } : {}),
+    ...(inventoryProblem ? { inventoryProblem } : {}),
   };
 }
 
@@ -583,6 +598,7 @@ export function registerLaunch(
           ...prepared.form,
           ...(read ? { origins: read.origins } : {}),
           ...(read?.dynamic ? { dynamic: true } : {}),
+          ...(read?.inventoryProblem ? { inventoryProblem: read.inventoryProblem } : {}),
           ...(action?.enabled
             ? {
                 launchForm: {

@@ -39,7 +39,8 @@ A project with no inventory offers **New inventory**: an empty YAML inventory at
     the host or group). Written in several of them, it has a row for each, and the last row is the
     value a run uses.
 
-Problems Ansible would refuse in the files (a host written in two forms, a group name Ansible warns
+Problems Ansible would refuse in the files (a host written in two forms, a range it cannot read such
+as `sw[01-04]` for `sw[01:04]`, a group name Ansible warns
 about) are listed above the tree, with the file and line. So are variables files Ansible does not
 read, such as `group_vars/core.yml` beside a folder `group_vars/core/`, and files too large to read
 here.

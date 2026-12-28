@@ -110,6 +110,8 @@ const GENERIC =
 export const GENERIC_REASON = 'The step failed; see its output';
 export const UNREACHABLE_REASON = "Ansible could not reach it; see the step's output";
 
+export const NOT_IN_INVENTORY = 'Not in the inventory Ansible read, so nothing ran there';
+
 /** The reason line of a host that did not go well; none for one that did, or that stopped. */
 export function reasonOf(line: HostOutcomeLine): HostOutcomeLine['reason'] {
   if (line.notApproved) return undefined;
@@ -156,6 +158,8 @@ interface ViewOfOutcomes extends Omit<ViewOfEnd, 'summary' | 'step'> {
   notChecked?: string[];
   /** Devices a check run skipped a task for and looked at with another one. */
   partlyChecked?: string[];
+  /** R2T6-1: what the run was for and the inventory Ansible read did not have. */
+  notInInventory?: string[];
 }
 
 /** The lines of a run that ended, or undefined while it goes or when it never reached a host. */
@@ -200,6 +204,8 @@ export async function runResults(
   const doc: FlowDocument | undefined = flow && 'doc' in flow ? flow.doc : undefined;
   if (!doc) return undefined;
   const skipped = new Set(run.skippedTargets ?? []);
+  // R2T6-1: a device the run was for is a line of its results, though its inventory lacked it.
+  const lacking = new Set(run.state === 'succeeded' ? [] : (v.notInInventory ?? []));
   // AFS-432: every device of the limit file, read in full: `hostLimit` keeps 20 names for the
   // pages, so a 21st host never reached went missing, and localhost (there for a wrapped
   // playbook's controller plays) counted as a device.
@@ -212,9 +218,10 @@ export async function runResults(
       ...limited,
       // AFS-516: the devices of batches that never started, which the summary does not name.
       ...(await neverReachedBy(deps.queue, run, v)),
+      ...lacking,
       ...lost.map((h) => h.host),
     ]),
-  ].filter((h) => h && !skipped.has(h));
+  ].filter((h) => h && (!skipped.has(h) || lacking.has(h)));
   // The values of the inputs it shows as ***: what an error must not say either.
   const secrets = await deps.queue.secretsOf(run.id).catch(() => []);
   // AFS-349: a run lost with its worker did not go to its end either: its hosts read as a stop
@@ -295,7 +302,10 @@ export async function runResults(
     )
     .map(notApproved)
     .map((line) => {
-      const reason = reasonOf(line);
+      const reason =
+        lacking.has(line.name) && line.outcome === 'not reached'
+          ? { kind: 'reported' as const, text: NOT_IN_INVENTORY }
+          : reasonOf(line);
       return reason ? { ...line, reason } : line;
     });
   const reached = countsOf(doc, outcomes);

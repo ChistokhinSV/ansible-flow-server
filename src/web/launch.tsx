@@ -1055,6 +1055,11 @@ function WillRun({
             hasTargets={hasTargets}
             dynamic={!!form.dynamic}
           />
+          {form.inventoryProblem && (
+            <p className="notice error" role="note" data-inventory-problem>
+              A run will not start: {form.inventoryProblem}
+            </p>
+          )}
         </dd>
         <dt>Contact</dt>
         <dd data-will-contact>{contactWords(form.happens)}</dd>

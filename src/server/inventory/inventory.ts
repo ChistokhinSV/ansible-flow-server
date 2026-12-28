@@ -25,6 +25,7 @@ import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
 import { rootInventories } from './found';
 import { brokenLine, type HiddenAt, hasSecretWord, hiddenByAnchor, maskText } from './mask';
+import { rangeProblems } from './ranges';
 import {
   NAME_MASK,
   namedSecret,
@@ -347,7 +348,8 @@ export async function modelOfFs(
   host?: string,
 ): Promise<{ data: InventoryData; model: InventoryModel; hostVarsLeftOut: boolean }> {
   const read = await readInventory(fs, inventory);
-  const data = { ...read, problems: read.problems.map((p) => withoutSecret(p, read.texts)) };
+  const problems = [...read.problems, ...rangeProblems(read.texts, read.problems)];
+  const data = { ...read, problems: problems.map((p) => withoutSecret(p, read.texts)) };
   const overview = inventoryModel(data, { hostVars: false });
   const large = overview.hosts.length > INVENTORY_HOST_VARS_UP_TO;
   const model = large

@@ -53,6 +53,7 @@ import {
   usernsOptions,
 } from '../../src/server/runs/executor';
 import { FolderHold } from '../../src/server/runs/folderHold';
+import { runOutcomes } from '../../src/server/runs/outcomes';
 import { OutputFile } from '../../src/server/runs/outputFile';
 import { RunQueue } from '../../src/server/runs/queue';
 import { registryOf } from '../../src/server/runs/registry';
@@ -742,14 +743,73 @@ describe('a run', () => {
         },
       },
     );
+    const run = await launch({ inputs: { devices: 'fw-edge-01, ghost-01' } });
+    await ex.start();
+    await ended(run.id);
+    await ex.stop();
+    // R2T6-1: it did not do what it was launched for, and says which device it left out.
+    expect(await queue.get(run.id)).toMatchObject({
+      state: 'failed',
+      error: 'Not in the inventory Ansible read, so nothing ran there: ghost-01',
+    });
+    expect(await queue.view(run.id)).toMatchObject({
+      skippedTargets: ['ghost-01'],
+      neverReached: ['ghost-01'],
+    });
+    const now = (await queue.get(run.id)) as NonNullable<Awaited<ReturnType<typeof queue.get>>>;
+    expect((await runOutcomes({ git, queue }, now))?.map((l) => [l.name, l.ok])).toEqual([
+      ['fw-edge-01', true],
+      ['ghost-01', false],
+    ]);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.commit).toBe(run.commit);
+  });
+
+  it('R2T6-1: gives the run the names it is for, and says why its inventory refused it', async () => {
+    let names: unknown;
+    let env: NodeJS.ProcessEnv | undefined;
+    queue.wantedOf = async () => ['fw-edge-01', 'sw-edge-01'];
+    const { ex } = executor(
+      async (request, hooks) => {
+        const dir = join(runsDir(request.storage, request.doc.flow.id), request.id as string);
+        mkdirSync(dir, { recursive: true });
+        const spec = {
+          command: 'docker',
+          args: ['run', 'image', 'sh', '-c', 'ansible-playbook x'],
+        };
+        const execution = await hooks.execute?.({ ...spec, env: {} } as never, {}, () => true);
+        await execution?.exit;
+        names = JSON.parse(readFileSync(join(dir, 'wanted.json'), 'utf8'));
+        return { rc: 4, error: 'The run produced no events' };
+      },
+      {
+        engine: {
+          follow: ((_spec: unknown, processEnv: NodeJS.ProcessEnv, said: (t: string) => void) => {
+            env = processEnv;
+            said(
+              'Not started: Ansible could not read the inventory inventory/hosts.yaml to its end',
+            );
+            return {
+              terminate: () => {},
+              exit: Promise.resolve(4),
+              left: false,
+              notStarted: false,
+            };
+          }) as never,
+        },
+      },
+    );
     const run = await launch();
     await ex.start();
     await ended(run.id);
     await ex.stop();
-    expect((await queue.get(run.id))?.state).toBe('succeeded');
-    expect(await queue.view(run.id)).toMatchObject({ skippedTargets: ['ghost-01'] });
-    expect(questions).toHaveLength(1);
-    expect(questions[0]?.commit).toBe(run.commit);
+    delete queue.wantedOf;
+    expect(names).toEqual(['fw-edge-01', 'sw-edge-01']);
+    expect(env?.AFD_WANTED).toBe('/afd-run/wanted.json');
+    expect(await queue.get(run.id)).toMatchObject({
+      state: 'failed',
+      error: 'Not started: Ansible could not read the inventory inventory/hosts.yaml to its end',
+    });
   });
 
   it('names the targets Ansible skipped, on a run that went well too (AFS-147)', async () => {

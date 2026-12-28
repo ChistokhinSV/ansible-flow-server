@@ -1191,6 +1191,7 @@ export const SCHEMAS = {
         },
       ),
       dynamic: bool,
+      inventoryProblem: str,
       // AFS-422: a flow that wraps a playbook: the devices it runs on, and the picked names that do not.
       devices: obj({ run: strings, dropped: listOf(obj({ name: str, why: str })) }),
       launchForm: obj({
@@ -1882,6 +1883,10 @@ export const ANSWERS = {
     },
     {
       limitHosts: listOf(str),
+      wanted: {
+        ...listOf(str),
+        description: 'The names it is started for: those its inventory lacks did not run',
+      },
       inventoryText: { ...str, description: "AFS-424: the run's workspace inventory (YAML)" },
       inventoryProblem: { ...str, description: 'AFS-489: why the run cannot have its inventory' },
       gate: open(obj({})),
