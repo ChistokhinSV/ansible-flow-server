@@ -49,6 +49,11 @@ minute: one it still works on goes on, for up to ten minutes (migrations and the
 they take); the others end, and the next ones go over a new connection. Schedules that were due
 meanwhile fire then, as after a restart. No server restart is needed.
 
+**A standby that takes over must not lag behind.** What the old database had written last is then
+missing: a run it had already started reads as waiting, starts again, and its first step reaches
+its devices **a second time**. Use synchronous replication, or stop the server before the switch and
+look at the runs that were going before you start it again.
+
 ## Backup and restore
 
 Create a consistent online backup while the server is running:
