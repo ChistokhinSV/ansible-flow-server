@@ -90,6 +90,8 @@ export async function contactItems(
   const twice = await db
     .selectFrom('run')
     .select([...fields])
+    // Said by itself too: the index of the few runs with such a report is used then.
+    .where('late_report_json', 'is not', null)
     .where('late_report_json', 'like', '%"changedTwice"%')
     .where('updated_at', '>=', new Date(now.getTime() - TWICE_DAYS * DAY_MS).toISOString())
     .orderBy('updated_at', 'desc')

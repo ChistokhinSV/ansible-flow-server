@@ -515,6 +515,78 @@ export interface WorkerTargets {
 
 type Db = Kysely<Schema>;
 type Row = Schema['run'];
+/** A run as lists read it: its view alone may be of megabytes, and no list shows it (R3T3-2). */
+type Listed = Omit<Row, 'view_json' | 'inputs_enc'>;
+const LISTED = Object.keys({
+  id: 1,
+  number: 1,
+  project_id: 1,
+  config_id: 1,
+  config_name: 1,
+  commit_id: 1,
+  git_ref: 1,
+  flow_file: 1,
+  flow_key: 1,
+  flow_name: 1,
+  flow_version: 1,
+  mode: 1,
+  inventory: 1,
+  inventory_id: 1,
+  inventory_name: 1,
+  inventory_version: 1,
+  inventory_read: 1,
+  typed_hosts: 1,
+  plan_json: 1,
+  ee_image: 1,
+  ee_default: 1,
+  run_limit: 1,
+  inputs_shown_json: 1,
+  targets_json: 1,
+  credentials_json: 1,
+  state: 1,
+  requested_by: 1,
+  requested_login: 1,
+  created_at: 1,
+  updated_at: 1,
+  claimed_at: 1,
+  started_at: 1,
+  ended_at: 1,
+  attempts: 1,
+  lease_owner: 1,
+  lease_token: 1,
+  lease_until: 1,
+  cancel_requested: 1,
+  cancelled_by: 1,
+  error: 1,
+  host_count: 1,
+  failed_count: 1,
+  outcome_counts_json: 1,
+  run_dir: 1,
+  segments_json: 1,
+  dev_bundle: 1,
+  schedule_id: 1,
+  shaped_by_json: 1,
+  action_title: 1,
+  step_json: 1,
+  step_paused: 1,
+  step_paused_after: 1,
+  relaunch_of_json: 1,
+  limit_hosts_json: 1,
+  kind: 1,
+  worker_targets_json: 1,
+  target_reached: 1,
+  target_since: 1,
+  target_held_since: 1,
+  queued_at: 1,
+  worker_wait_from: 1,
+  moves_json: 1,
+  worker_id: 1,
+  worker_name: 1,
+  events_seq: 1,
+  contact_lost_at: 1,
+  lost_reason: 1,
+  late_report_json: 1,
+} satisfies Record<keyof Listed, 1>) as (keyof Listed)[];
 /** A run's worker targets; null for a run from before targets (only the built-in takes it). */
 const targetsOfRow = (row: Pick<Row, 'worker_targets_json'>): RunTarget[] | null =>
   row.worker_targets_json ? (JSON.parse(row.worker_targets_json) as RunTarget[]) : null;
@@ -1067,7 +1139,7 @@ export class RunQueue {
     });
   }
 
-  private of(row: Row): Run {
+  private of(row: Listed): Run {
     return {
       id: row.id,
       number: row.number,
@@ -1159,7 +1231,7 @@ export class RunQueue {
   }
 
   /** AFS-332: out of contact now, lost with its worker, its late report, hosts changed twice. */
-  private contactFacts(row: Row): Partial<Run> {
+  private contactFacts(row: Listed): Partial<Run> {
     const record = contactOf(row.late_report_json);
     const out: Partial<Run> = {};
     if (row.state === 'running' && row.contact_lost_at)
@@ -1464,7 +1536,7 @@ export class RunQueue {
   async list(filter: RunFilter = {}): Promise<Run[]> {
     let query = this.db
       .selectFrom('run')
-      .selectAll()
+      .select(LISTED)
       .orderBy('created_at', 'desc')
       .orderBy('number', 'desc')
       // Numbers count within a project: the id settles runs of two projects made at once, so
@@ -3151,7 +3223,7 @@ export class RunQueue {
    */
   async queueView(visible?: Visible, now = new Date(), run?: string): Promise<QueuedRun[]> {
     if (visible && !visible.workspaces.length && !visible.flows.length) return [];
-    let query = this.db.selectFrom('run').selectAll().where('state', '=', 'queued');
+    let query = this.db.selectFrom('run').select(LISTED).where('state', '=', 'queued');
     if (visible) query = query.where(seenBy(visible));
     if (run) query = query.where('id', '=', run);
     const seen = await query

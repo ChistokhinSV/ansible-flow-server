@@ -25,35 +25,38 @@ export async function pruneRuns(
   now = new Date(),
 ): Promise<number> {
   const cutoff = new Date(now.getTime() - keep.days * 24 * 60 * 60 * 1000).toISOString();
-  const ended = await db
-    .selectFrom('run')
-    .select((eb) => [
-      'id',
-      'project_id',
-      'flow_file',
-      'run_dir',
-      'segments_json',
-      'kind',
-      eb.fn.coalesce('ended_at', 'created_at').as('ended'),
-    ])
-    .where('state', 'not in', [...ACTIVE])
-    .orderBy('ended', 'desc')
-    .orderBy('created_at', 'desc')
-    .execute();
+  // R3T3-2: only what decides is read of every run. The kind is asked for, not read: in SQLite it
+  // stands behind the run's view, which may be of megabytes.
+  const endedOf = (kind: 'flow' | 'scenarios') =>
+    db
+      .selectFrom('run')
+      .select((eb) => [
+        'id',
+        'project_id',
+        'flow_file',
+        eb.fn.coalesce('ended_at', 'created_at').as('ended'),
+      ])
+      .where('kind', '=', kind)
+      .where('state', 'not in', [...ACTIVE])
+      .orderBy('ended', 'desc')
+      .orderBy('created_at', 'desc')
+      .execute();
   const seen = new Map<string, number>();
-  const gone: { id: string; run_dir: string | null; segments_json: string | null }[] = [];
-  for (const run of ended) {
-    // AFS-45: a scenario check's job is not one of the flow's runs: it goes by age only.
-    if (run.kind === 'scenarios') {
-      if (run.ended < cutoff) gone.push(run);
-      continue;
-    }
+  // AFS-45: a scenario check's job is not one of the flow's runs: it goes by age only.
+  const gone = (await endedOf('scenarios')).filter((run) => run.ended < cutoff).map((r) => r.id);
+  for (const run of await endedOf('flow')) {
     const flow = `${run.project_id}\u0000${run.flow_file}`;
     const rank = (seen.get(flow) ?? 0) + 1;
     seen.set(flow, rank);
-    if (run.ended < cutoff || rank > keep.perFlow) gone.push(run);
+    if (run.ended < cutoff || rank > keep.perFlow) gone.push(run.id);
   }
-  for (const run of gone) {
+  for (const id of gone) {
+    const run = await db
+      .selectFrom('run')
+      .select(['id', 'run_dir', 'segments_json'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!run) continue;
     await db.deleteFrom('run').where('id', '=', run.id).execute();
     await rm(outputFile(run.id), { force: true }).catch(() => undefined);
     // A run of a flow with approvals has a folder per segment, and its gates (AFS-28).
