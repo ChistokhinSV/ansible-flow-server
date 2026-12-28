@@ -29,12 +29,14 @@
 //   POST   /api/v1/worker/probes/:id/secrets         what the inventory needs of the credentials, once
 //   POST   /api/v1/worker/probes/:id/answer          the inventory as the probe read it
 // Tokens are never logged and never kept: the answer that carries one is the only place it is.
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { recordOwnAudit } from '../audit/own';
 import { recordAudit } from '../audit/store';
 import { administrator, inSession } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
+import { refuseChanged, WAS, type Was } from '../changedSince';
 import type { Schema } from '../db/schema';
 import type { InventoryAnswer } from '../launch/facts';
 import type { RunQueue } from '../runs/queue';
@@ -207,14 +209,31 @@ export function registerWorkers(app: FastifyInstance, deps: WorkerDeps): void {
     }),
   );
 
-  app.patch<{ Params: { id: string }; Body: WorkerInput }>(
+  app.patch<{ Params: { id: string }; Body: WorkerInput & { was?: Was } }>(
     '/api/v1/admin/workers/:id',
     {
-      schema: { ...ID, body: { type: 'object', additionalProperties: false, properties: FIELDS } },
+      schema: {
+        ...ID,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { ...FIELDS, was: WAS },
+        },
+      },
     },
     answering(async (request, reply) => {
       if (!administrator(request, reply)) return reply;
-      const { before, after } = await registry.change(request.params.id, request.body);
+      const { was: seen, ...change } = request.body;
+      const is = seen && (await registry.get(request.params.id));
+      // As a change says it: the workspaces by id, or `all`.
+      if (is)
+        refuseChanged('The worker', seen, {
+          name: is.name,
+          tags: is.tags,
+          workspaces: is.allWorkspaces ? 'all' : is.workspaces.map((s) => s.id),
+          slots: is.slots,
+        });
+      const { before, after } = await registry.change(request.params.id, change);
       // Old and new, of what really changed (not every field the form sent).
       const was = { name: before.name, ...auditOf(before) };
       const now = { name: after.name, ...auditOf(after) };

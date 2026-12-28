@@ -7,6 +7,7 @@ import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { launchFields, parseInput } from '@ansible-flow/core/run/launch';
 import type { Kysely, Selectable } from 'kysely';
 import { changedSettings, forgetChanges, inputSettings, noteChanges } from '../approvals/shapers';
+import { laterThan, Moved, onNewest, refuseChanged, type Was } from '../changedSince';
 import type { Schema } from '../db/schema';
 import { environmentImage } from '../environments/image';
 import { errorsSentence, type FlowError } from '../flowErrors';
@@ -658,9 +659,26 @@ export class LaunchConfigs {
     change: Partial<LaunchConfigInput>,
     /** AFS-493: who changes it: they do not approve what it then runs unattended. */
     by?: { id: string; login: string },
+    /** R1T6-2: the settings the change was made on: refused when one is another by now. */
+    was?: Was,
+  ): Promise<LaunchConfig> {
+    return onNewest(() => this.updateNow(id, change, by, was));
+  }
+
+  /** The whole row is written, so it must still be the one read: else `Moved`, and once more. */
+  private async updateNow(
+    id: string,
+    change: Partial<LaunchConfigInput>,
+    by?: { id: string; login: string },
+    seen?: Was,
   ): Promise<LaunchConfig> {
     const current = await this.get(id);
     if (!current) throw new LaunchError('not_found', 'No such operation');
+    refuseChanged('The operation', seen, current, (field, value) =>
+      field === 'targets' && Array.isArray(value)
+        ? value.map(({ workerName: _shown, ...t }) => t)
+        : value,
+    );
     const project = await getProject(this.db, current.project);
     if (!project) throw new LaunchError('not_found', 'No such project');
     const merged: LaunchConfigInput = {
@@ -710,11 +728,13 @@ export class LaunchConfigs {
           .selectAll()
           .where('id', '=', id)
           .executeTakeFirst();
-        await trx
+        const done = await trx
           .updateTable('launch_config')
-          .set({ ...columns, updated_at: now() })
+          .set({ ...columns, updated_at: laterThan(current.updatedAt) })
           .where('id', '=', id)
-          .execute();
+          .where('updated_at', '=', current.updatedAt)
+          .executeTakeFirst();
+        if (was && Number(done.numUpdatedRows) !== 1) throw new Moved();
         await this.write(id, credentials, trx);
         const { name: _name, description: _said, notify_json: _told, ...runs } = columns;
         const { inputs_json, ...rest } = runs;

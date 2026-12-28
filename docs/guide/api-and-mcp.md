@@ -94,9 +94,15 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   `operation_changed` with the `form` as it is now when the mode, the commit, the inventory or the
   form moved since, and nothing runs. A real run by a signed-in person's session that sends neither
   `seen` nor `expect` is refused (428 `page_outdated`: reload the page).
+- **Changing settings**: a change (`PATCH`, and `PUT` of a publication or a group's members) may
+  carry `was`, the settings as you read them (null: not set), as in
+  `{"limit": "sw-edge-01", "was": {"limit": null}}`. If one of them is another by now, nothing is
+  saved: 409 `changed_since`, with those settings as they are in `now`. Without `was` the change is
+  made on what is there, and a setting left out stays as it is.
 - **Pinned publications**: a published operation's `commit` is the commit it runs when pinned
   (`follow: true`: its branch's newest, by choice). `GET /api/v2/operations/<id>/publication/update`
-  says what an update brings (the commits since, at most 50, and the files they change);
+  says what an update brings (the commits since, at most 50, and the files they change; `gone`: the
+  fields its form loses, with the inputs `added` and the start values `unused`);
   `POST` the same with `{"to": "<latest>"}` runs that commit from then on (409 `latest_changed` when
   the branch moved since). `GET /api/v2/upgrade-report` (administrators) lists the publications and
   schedules with real runs that follow a branch, each with the commit it runs now, and in `unscoped`

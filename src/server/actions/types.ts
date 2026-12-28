@@ -398,6 +398,8 @@ export interface PublishedStanding {
   commit?: string;
   pinned?: string;
   unsaved?: boolean;
+  /** R1T6-10: fields it asks for that the flow it runs has no input for: not on the form. */
+  gone?: { name: string; label: string }[];
 }
 
 /** "Published · follows main, now at 3f2a…" or "Published · pinned to 3f2a…". No version counter. */

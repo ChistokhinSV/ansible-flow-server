@@ -2,6 +2,7 @@
 // page (cards), an action's short form (only what it asks, what will happen in words, Run), and
 // the plain progress view of a run of it. No canvas, no YAML, no Ansible words. And the action's
 // settings, links and grants (AFS-201: on its own page, /operations/<id>/edit).
+
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import {
   actionEditAddress,
@@ -23,6 +24,7 @@ import {
   api,
   type LaunchRequest,
 } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { launchHeld } from './heldDevices';
 import { midnight, runAddress } from './home';
@@ -1414,6 +1416,25 @@ function PublicationCommit({
             </ul>
           )}
           {data.more && <p className="muted">And older ones.</p>}
+          {!!data.gone?.length && (
+            <p className="warn-text" data-form-loses>
+              The form stops asking for {data.gone.map((g) => `${g.label} (${g.name})`).join(', ')}:
+              the flow at {short(data.latest as string)} has no such input
+              {data.added?.length ? ` (its new inputs: ${data.added.join(', ')})` : ''}. Runners can
+              no longer give it, so a run uses what the flow does without it. Change the form after
+              the update to ask for the new name.
+            </p>
+          )}
+          {!!data.unused?.length && (
+            <p className="warn-text" data-unused-values>
+              Start values it no longer uses: {data.unused.join(', ')}.
+            </p>
+          )}
+          {data.unread && (
+            <p className="warn-text">
+              The flow at {short(data.latest as string)} cannot be read: {data.unread}
+            </p>
+          )}
           <p>
             {data.files.length
               ? `Files it changes: ${data.files.map((f) => `${f.file} (${f.change})`).join(', ')}${
@@ -1476,6 +1497,22 @@ export async function inventoryGroupSizes(
   }
 }
 
+const PUBLICATION_LABELS: Record<string, string> = {
+  title: 'Title',
+  summary: 'What it does',
+  asked: 'What it asks',
+  mode: 'It runs',
+  confirm: 'Asks to confirm',
+  enabled: 'Enabled',
+  scope: 'Device scope',
+  reply: 'Result back',
+  commit: 'The commit it runs',
+  follow: 'Follows its branch',
+};
+
+const scopeWords = (s: { allow: string[]; max: number }) =>
+  `${s.allow.join(', ')}, at most ${s.max === 1 ? 'one device' : `${s.max} devices`}`;
+
 /** The action of a configuration: make it one, change its words, and who may run it. */
 export function ConfigActionSection({
   config,
@@ -1534,47 +1571,120 @@ export function ConfigActionSection({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
+  const hostList = (n: string) => inputs.find((i) => i.name === n)?.type === 'host_list';
+  /** What the form sends, as it stands. */
+  const bodyOf = (
+    settings: ActionSettings,
+    rows: Record<string, AskedRow>,
+    allow: string[],
+    max: number,
+  ) => ({
+    ...settings,
+    asked: Object.entries(rows)
+      .filter(([, r]) => r.on)
+      .map(([n, r]) => ({
+        name: n,
+        label: r.label.trim(),
+        ...(r.help.trim() ? { help: r.help.trim() } : {}),
+        ...(names(r.choices).length ? { choices: names(r.choices) } : {}),
+        ...(r.group.trim() ? { group: r.group.trim() } : {}),
+        ...(hostList(n) && r.start.trim() ? { start: names(r.start).join(', ') } : {}),
+        ...(hostList(n) && Number(r.max) > 0 ? { max: Number(r.max) } : {}),
+      })),
+    scope: allow.length ? { allow, max } : null,
+  });
+  const body = () => bodyOf(settings, rows, names(scopeAllow), Number(scopeMax));
+  /** R1T6-2: the publication as it was when the form was opened, and what untouched it sends. */
+  const [base, setBase] = useState<{
+    was: Record<string, unknown>;
+    opened: Record<string, unknown>;
+  }>({ was: {}, opened: {} });
+  const changed = useChangedSince({
+    body: () => ({ ...body() }),
+    ...base,
+    whole: true,
+    send: (b) => {
+      // Unpublished meanwhile: published again as it stands here, not half of it.
+      const all = b.title ? b : { ...body(), was: b.was };
+      return api.setConfigAction(config, all as unknown as ActionSettings);
+    },
+    done: (now) => {
+      setSaved(action ? 'The published operation is changed.' : 'It is published now.');
+      close();
+      // AFS-413: a first publish ends on the operation's form as its runners see it.
+      if (!action && now.enabled) {
+        navigate(`/operations/${encodeURIComponent(config)}#published`);
+        return;
+      }
+      state.reload();
+      onChange?.();
+    },
+    drop: () => {
+      close();
+      state.reload();
+    },
+    labels: PUBLICATION_LABELS,
+    // The form shows the inputs the flow has: another field asked for is no change of it.
+    asSent: (field, value) =>
+      field === 'asked' && Array.isArray(value)
+        ? value.filter((a: { name: string }) => inputs.some((i) => i.name === a.name && !i.secret))
+        : value,
+    words: (field, value) =>
+      field === 'mode' && value
+        ? value === 'real'
+          ? 'for real'
+          : 'as a check'
+        : field === 'commit' && typeof value === 'string'
+          ? value.slice(0, 12)
+          : field === 'scope' && value
+            ? scopeWords(value as NonNullable<Action['scope']>)
+            : undefined,
+  });
+
   const start = (a: Action | undefined) => {
-    setSettings(
-      a
-        ? {
-            title: a.title,
-            summary: a.summary,
-            asked: a.asked,
-            mode: a.mode,
-            confirm: a.confirm,
-            enabled: a.enabled,
-            reply: a.reply ?? null,
-            // AFS-436: as it is; one made before pins keeps following until this is changed.
-            ...(a.commit ? { follow: false } : a.follow ? { follow: true } : {}),
-          }
-        : { ...NEW, title: name },
-    );
+    const settings: ActionSettings = a
+      ? {
+          title: a.title,
+          summary: a.summary,
+          asked: a.asked,
+          mode: a.mode,
+          confirm: a.confirm,
+          enabled: a.enabled,
+          reply: a.reply ?? null,
+          // AFS-436: as it is; one made before pins keeps following until this is changed.
+          ...(a.commit ? { follow: false } : a.follow ? { follow: true } : {}),
+        }
+      : { ...NEW, title: name };
+    setSettings(settings);
     // AFS-437: the scope as typed: its groups or hosts, and how many at most.
     setScopeAllow(a?.scope?.allow.join(', ') ?? '');
     setScopeMax(a?.scope ? String(a.scope.max) : '');
     setSaved(undefined);
-    setRows(
-      Object.fromEntries(
-        inputs
-          .filter((i) => !i.secret)
-          .map((i) => {
-            const asked = a?.asked.find((x) => x.name === i.name);
-            return [
-              i.name,
-              {
-                on: !!asked,
-                label: asked?.label ?? i.name,
-                help: asked?.help ?? i.description ?? '',
-                choices: asked?.choices?.join(', ') ?? '',
-                group: asked?.group ?? '',
-                start: asked?.start ?? '',
-                max: asked?.max ? String(asked.max) : '',
-              },
-            ];
-          }),
-      ),
+    const rows = Object.fromEntries(
+      inputs
+        .filter((i) => !i.secret)
+        .map((i) => {
+          const asked = a?.asked.find((x) => x.name === i.name);
+          return [
+            i.name,
+            {
+              on: !!asked,
+              label: asked?.label ?? i.name,
+              help: asked?.help ?? i.description ?? '',
+              choices: asked?.choices?.join(', ') ?? '',
+              group: asked?.group ?? '',
+              start: asked?.start ?? '',
+              max: asked?.max ? String(asked.max) : '',
+            },
+          ];
+        }),
     );
+    setRows(rows);
+    setBase({
+      // Not published: a publication somebody made meanwhile is not saved over.
+      was: a ? wasOf(a, Object.keys(PUBLICATION_LABELS)) : { title: null },
+      opened: { ...bodyOf(settings, rows, a?.scope?.allow ?? [], a?.scope?.max ?? 0) },
+    });
     setError(undefined);
     setEditing(true);
     land(() => panel.current?.querySelector<HTMLElement>('input[name="title"]'));
@@ -1620,31 +1730,9 @@ export function ConfigActionSection({
       setError('Device scope: name the groups or hosts it may run on, or clear the count.');
       return;
     }
-    const scope = allow.length ? { allow, max } : null;
     setBusy(true);
     try {
-      const hostList = (n: string) => inputs.find((i) => i.name === n)?.type === 'host_list';
-      const asked = Object.entries(rows)
-        .filter(([, r]) => r.on)
-        .map(([n, r]) => ({
-          name: n,
-          label: r.label.trim(),
-          ...(r.help.trim() ? { help: r.help.trim() } : {}),
-          ...(names(r.choices).length ? { choices: names(r.choices) } : {}),
-          ...(r.group.trim() ? { group: r.group.trim() } : {}),
-          ...(hostList(n) && r.start.trim() ? { start: names(r.start).join(', ') } : {}),
-          ...(hostList(n) && Number(r.max) > 0 ? { max: Number(r.max) } : {}),
-        }));
-      await api.setConfigAction(config, { ...settings, asked, scope });
-      setSaved(action ? 'The published operation is changed.' : 'It is published now.');
-      close();
-      // AFS-413: a first publish ends on the operation's form as its runners see it.
-      if (!action && settings.enabled) {
-        navigate(`/operations/${encodeURIComponent(config)}#published`);
-        return;
-      }
-      state.reload();
-      onChange?.();
+      await changed.save();
     } catch (e) {
       setError(messageOf(e));
       land(() => panel.current?.querySelector<HTMLElement>('button[type="submit"]'));
@@ -1655,7 +1743,6 @@ export function ConfigActionSection({
 
   if (!state.data) return <Loading state={state} />;
   if (!manage && !action) return null;
-  const hostList = (n: string) => inputs.find((i) => i.name === n)?.type === 'host_list';
   /** A host list's line under Hosts: what narrows it, or how many it takes, or its start. */
   const hostLine = (a: Action['asked'][number]) =>
     a.group || a.max || a.start || (a.choices?.length && hostList(a.name));
@@ -1711,6 +1798,14 @@ export function ConfigActionSection({
                 {action.asked.length
                   ? action.asked.map((a) => `${a.label} (${a.name})`).join(', ')
                   : 'nothing'}
+                {!!state.data.standing?.gone?.length && (
+                  <p className="warn-text" data-gone-fields>
+                    Not on the form: {state.data.standing.gone.map((g) => g.label).join(', ')}. The
+                    flow it runs has no input{' '}
+                    {state.data.standing.gone.map((g) => g.name).join(', ')}. Change the form to ask
+                    for what the flow takes now.
+                  </p>
+                )}
               </dd>
             </div>
             <div>
@@ -1739,7 +1834,7 @@ export function ConfigActionSection({
               <dt>Device scope</dt>
               <dd data-scope-line>
                 {action.scope
-                  ? `${action.scope.allow.join(', ')}, at most ${action.scope.max === 1 ? 'one device' : `${action.scope.max} devices`} a run`
+                  ? `${scopeWords(action.scope)} a run`
                   : 'none: a run reaches any device its form lets a runner pick'}
               </dd>
             </div>
@@ -2019,6 +2114,7 @@ export function ConfigActionSection({
               />
               Enabled (off: nobody can run it; its settings and grants are kept)
             </label>
+            {changed.notice}
             {error && (
               <p className="notice error" role="alert">
                 {error}

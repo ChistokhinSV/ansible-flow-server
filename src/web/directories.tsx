@@ -1,6 +1,7 @@
 // LDAP and Active Directory directories on the Sign-in page (AFS-31): administrators add one from
 // a preset (Active Directory, OpenLDAP), map its groups to server groups or administrator, test
 // it (with a login: what is found for it), and sync its people now.
+
 import { useState } from 'react';
 import {
   type Directory,
@@ -10,9 +11,10 @@ import {
 } from '../server/auth/ldap/types';
 import type { Group } from '../server/auth/users';
 import { api } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { followKey } from './flowFiles';
-import { MappingRows } from './signin';
+import { MappingRows, mappingWords } from './signin';
 import { Field, Form, Labelled, Loading, messageOf, Time, useLoad, useOpenerLanding } from './ui';
 
 type Draft = DirectoryInput & { id?: string; replacePassword: boolean };
@@ -61,6 +63,27 @@ const draftOf = (d: Directory): Draft => ({
   replacePassword: !d.hasBindPassword,
 });
 
+const DIRECTORY_LABELS: Record<string, string> = {
+  key: 'Key',
+  name: 'Name',
+  url: 'Address',
+  startTls: 'StartTLS',
+  bindDn: 'Service account',
+  userBase: 'People under',
+  userFilter: 'Person filter',
+  idAttr: 'Id attribute',
+  loginAttr: 'Login attribute',
+  nameAttr: 'Name attribute',
+  emailAttr: 'Email attribute',
+  groupMode: 'How groups are found',
+  groupBase: 'Groups under',
+  groupFilter: 'Group filter',
+  adDisabled: 'Accounts disabled in Active Directory',
+  syncMinutes: 'Sync every (minutes)',
+  enabled: 'Enabled',
+  mappings: 'Groups and administrators',
+};
+
 function DirectoryForm({
   draft,
   groups,
@@ -74,6 +97,28 @@ function DirectoryForm({
 }) {
   const [d, setD] = useState(draft);
   const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
+  const body = (): Partial<DirectoryInput> => {
+    const { id: _id, replacePassword, bindPassword, ...rest } = d;
+    return {
+      ...rest,
+      bindDn: d.bindDn || null,
+      groupBase: d.groupMode === 'search' ? d.groupBase || null : null,
+      groupFilter: d.groupMode === 'search' ? d.groupFilter || null : null,
+      mappings: d.mappings?.filter((m) => m.value.trim()),
+      ...(replacePassword ? { bindPassword: bindPassword || null } : {}),
+    };
+  };
+  const [opened] = useState(() => ({ ...body(), bindPassword: null }));
+  const changed = useChangedSince({
+    body,
+    opened,
+    was: wasOf(draft, Object.keys(DIRECTORY_LABELS)),
+    send: (b) => api.changeDirectory(d.id as string, b),
+    done: onDone,
+    drop: onDone,
+    labels: DIRECTORY_LABELS,
+    words: (field, value) => (field === 'mappings' ? mappingWords(value, groups) : undefined),
+  });
   // AFS-305: what only Active Directory has (disabled accounts, nested groups in a search) is
   // offered for it only: an OpenLDAP directory showed AD's option and hint.
   const [ad, setAd] = useState(() => isActiveDirectory(draft));
@@ -109,17 +154,8 @@ function DirectoryForm({
         submit={d.id ? 'Save' : 'Add'}
         onCancel={onCancel}
         onSubmit={async () => {
-          const { id, replacePassword, bindPassword, ...rest } = d;
-          const input: Partial<DirectoryInput> = {
-            ...rest,
-            bindDn: d.bindDn || null,
-            groupBase: d.groupMode === 'search' ? d.groupBase || null : null,
-            groupFilter: d.groupMode === 'search' ? d.groupFilter || null : null,
-            mappings: d.mappings?.filter((m) => m.value.trim()),
-            ...(replacePassword ? { bindPassword: bindPassword || null } : {}),
-          };
-          if (id) await api.changeDirectory(id, input);
-          else await api.addDirectory(input as DirectoryInput);
+          if (d.id) return changed.save();
+          await api.addDirectory(body() as DirectoryInput);
           onDone();
         }}
       >
@@ -269,6 +305,7 @@ function DirectoryForm({
             </>
           }
         />
+        {changed.notice}
       </Form>
     </section>
   );

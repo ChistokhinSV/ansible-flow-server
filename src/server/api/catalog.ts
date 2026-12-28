@@ -898,7 +898,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     C,
   )(
-    "Change an operation. `storedInputs` (AFS-400): secret inputs of the flow to store, by name; write-only, sealed with the server's key, used by every launch that gives no value of its own (schedules and published operations too) and masked in the run; null or an empty text forgets one. The launch form marks such an input `stored`. 400 for an input that is not secret",
+    "Change an operation: what is left out stays as it is. With `was` (settings as you read them), refused with 409 `changed_since` when somebody changed one since. `storedInputs` (AFS-400): secret inputs of the flow to store, by name; write-only, sealed with the server's key, used by every launch that gives no value of its own (schedules and published operations too) and masked in the run; null or an empty text forgets one. The launch form marks such an input `stored`. 400 for an input that is not secret",
     one('Operation'),
   ),
   'DELETE /api/v1/operations/:id': S(
@@ -1024,7 +1024,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     C,
   )(
-    'Publish an operation, or change its publication: title, sentence, the inputs it asks, mode, confirm, on or off',
+    'Publish an operation, or change its publication: title, sentence, the inputs it asks, mode, confirm, on or off. What is left out of confirm, enabled, reply, scope and follow stays as it is. With `was` (the settings as you read them; `{"title": null}` for one not published yet), refused with 409 `changed_since` when somebody changed one since',
     one('Publication'),
   ),
   'GET /api/v1/operations/:id/publication/update': S(
@@ -1032,7 +1032,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     C,
   )(
-    'What "Update to latest" brings a pinned publication: the commits since its commit (at most 50) and the files they change. Nothing changes',
+    'What "Update to latest" brings a pinned publication: the commits since its commit (at most 50), the files they change, and the fields its form loses with them. Nothing changes',
     json(ANSWERS.publicationUpdate),
   ),
   'POST /api/v1/operations/:id/publication/update': S(
@@ -2872,6 +2872,12 @@ export function openApi(routes: Seen[], version: ApiVersion = 'v1'): Record<stri
                       type: 'object',
                       properties: { field: { type: 'string' }, message: { type: 'string' } },
                     },
+                  },
+                  now: {
+                    type: 'object',
+                    description:
+                      '`changed_since` (409): the settings of `was` that are another by now, as they are now (null: not set). Nothing was saved',
+                    additionalProperties: true,
                   },
                 },
               },

@@ -21,6 +21,7 @@
 import type { ServerResponse } from 'node:http';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { RunView } from '@ansible-flow/core/protocol';
+import type { LaunchField } from '@ansible-flow/core/run/launch';
 import { parseInput } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
@@ -33,6 +34,7 @@ import { administrator, inSession, signedIn } from '../auth/guards';
 import { FailureLimiter } from '../auth/limiter';
 import { preferencesOf } from '../auth/preferences';
 import type { SessionUser } from '../auth/sessions';
+import { onNewest, refuseChanged, WAS, type Was } from '../changedSince';
 import type { LaunchConfig } from '../launch/configs';
 import { flowAt, LaunchConfigs } from '../launch/configs';
 import {
@@ -175,6 +177,7 @@ const SETTINGS = {
     },
     // AFS-436: true: it runs the branch's newest commit; false: one commit until updated.
     follow: { type: 'boolean' },
+    was: WAS,
     reply: {
       anyOf: [
         { type: 'null' },
@@ -192,6 +195,10 @@ const SETTINGS = {
     },
   },
 };
+
+/** The settings as sent: a switch or the reply left out stays as it is. */
+type SentSettings = Omit<ActionSettings, 'confirm' | 'enabled'> &
+  Partial<Pick<ActionSettings, 'confirm' | 'enabled'>>;
 
 /** AFS-176: a wrong signed-link token counts as a wrong attempt: it must not be guessable. */
 const TOKEN_WINDOW_MS = 15 * 60_000;
@@ -1341,7 +1348,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       // AFS-176: its signed links, by name (never the tokens).
       ...(manage && action ? { tokens: await actionTokens(db, place.config) } : {}),
       // AFS-413: what it runs and who may run it, said where it is published.
-      ...(manage ? { standing: await standingOf(place, action?.commit) } : {}),
+      ...(manage ? { standing: await standingOf(place, action) } : {}),
       mayManage: manage,
     };
   });
@@ -1352,9 +1359,10 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
    */
   const standingOf = async (
     place: NonNullable<Awaited<ReturnType<typeof placeOf>>>,
-    /** AFS-436: the commit its publication runs, when pinned. */
-    pin?: string,
+    action?: Action,
   ) => {
+    // AFS-436: the commit its publication runs, when pinned.
+    const pin = action?.commit;
     const config = await configs.get(place.config);
     const project = await getProject(db, place.project);
     const branch = config?.gitRef ?? project?.gitRef ?? '';
@@ -1368,7 +1376,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       .where('project_id', '=', place.project)
       .where('file', '=', place.file)
       .executeTakeFirst();
+    // R1T6-10: fields it asks for that the flow it runs does not take.
+    const inputs = action && config ? await inputsAt(config, action) : undefined;
+    const gone = action && inputs?.fields ? goneOf(action, inputs.fields) : [];
     return {
+      ...(gone.length ? { gone } : {}),
       ...((pin ?? config?.commit)
         ? { pinned: (pin ?? config?.commit) as string }
         : { branch, ...(now ? { commit: now } : {}) }),
@@ -1379,94 +1391,139 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     };
   };
 
-  app.put<WithId & { Body: ActionSettings }>(
+  app.put<WithId & { Body: SentSettings & { was?: Was } }>(
     '/api/v1/operations/:id/publication',
     { schema: { ...ID, body: SETTINGS } },
     answering(async (request, reply) => {
       const me = signedIn(request, reply);
       if (!me) return reply;
-      const config = await configs.get(request.params.id);
-      if (!config)
-        return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
-      const before = await getAction(db, config.id);
-      const prepared = await prepareLaunch(
-        deps,
-        atPin(config, { mode: request.body.mode, commit: before?.commit }),
-        {},
-        false,
-      );
-      if (!prepared.form)
-        throw new ActionError(
-          'invalid',
-          `The flow cannot be read: ${prepared.ok ? '' : (prepared.problems[0]?.message ?? '')}`,
-          'asked',
-        );
-      const settings = checkSettings(request.body, prepared.form.fields);
-      // AFS-207: a group the inventory does not have would offer its runners nothing to pick.
-      const groups = [...new Set(settings.asked.flatMap((a) => (a.group ? [a.group] : [])))];
-      // AFS-254: nor would a host list's choice the inventory does not have.
-      const hostLists = new Set(
-        prepared.form.fields.filter((f) => f.type === 'host_list').map((f) => f.name),
-      );
-      const chosen = settings.asked.filter((a) => a.choices?.length && hostLists.has(a.name));
-      if (chosen.length) {
-        const inventory = await inventoryOf(config, prepared.form);
-        if (inventory && !inventory.dynamic && !inventory.cut)
-          for (const a of chosen) {
-            const unknown = hostsOf((a.choices ?? []).join(', '), inventory).unknown[0];
-            if (unknown !== undefined)
-              throw new ActionError(
-                'invalid',
-                `A choice of ${a.label}: ${unknown.slice(0, 60)} is not a host or group of the inventory`,
-                'asked',
-              );
-          }
-      }
-      if (groups.length) {
-        const inventory = await inventoryOf(config, prepared.form);
-        const missing = inventory && !inventory.dynamic && groups.find((g) => !inventory.groups[g]);
-        if (missing)
-          throw new ActionError(
-            'invalid',
-            `The inventory has no group ${missing.slice(0, 60)}${
-              inventory && Object.keys(groupSizes(inventory.groups)).length
-                ? `: its groups are ${Object.keys(groupSizes(inventory.groups)).slice(0, 8).join(', ')}`
-                : ''
-            }`,
-            'asked',
-          );
-      }
-      // AFS-176: the result goes back with a credential of this workspace, of the system's kind.
-      if (settings.reply) {
-        const place = await placeOf(db, config.id);
-        const credential = await db
-          .selectFrom('credential')
-          .select(['kind', 'workspace_id'])
-          .where('id', '=', settings.reply.credential)
-          .executeTakeFirst();
-        if (!credential || credential.workspace_id !== place?.workspace)
-          throw new ActionError('invalid', 'No such credential in this workspace', 'reply');
-        if (credential.kind !== settings.reply.system)
-          throw new ActionError(
-            'invalid',
-            `The credential is not a ${SYSTEM_NAME[settings.reply.system]} token`,
-            'reply',
-          );
-      }
-      const pin = pinChoice(before, settings, prepared.form.commit);
-      const action = await setAction(db, config.id, settings, me, pin);
-      request.auditDetail = {
-        title: action.title,
-        asked: action.asked.map((a) => a.name),
-        mode: action.mode,
-        // AFS-436: the commit it runs, when that was set now.
-        ...(pin ? (pin.follow || !pin.commit ? { follow: true } : { commit: pin.commit }) : {}),
-        // AFS-207: the fields it really changed, not every field the form sent.
-        ...(before ? { changed: changedKeys(request.body, before, action) } : { made: true }),
-      };
-      return action;
+      const { was, ...given } = request.body;
+      const found = await configs.get(request.params.id);
+      if (!found) return reply.code(404).send({ error: 'not_found', message: 'No such operation' });
+      // Read, checked and written again when someone else saved it meanwhile.
+      return onNewest(() => publish(request, found, given, me, was));
     }),
   );
+
+  const publish = async (
+    request: FastifyRequest,
+    config: LaunchConfig,
+    given: SentSettings,
+    me: { id: string; login: string },
+    was?: Was,
+  ): Promise<Action> => {
+    const before = await getAction(db, config.id);
+    refuseChanged("The operation's form", was, before);
+    // R1T6-2: what is not sent stays as it is, as the scope and the pin do: a client that did
+    // not know of a switch turned an operation that was off on again.
+    const sent: ActionSettings = {
+      confirm: before?.confirm ?? false,
+      enabled: before?.enabled ?? true,
+      ...(before?.reply ? { reply: before.reply } : {}),
+      ...given,
+    };
+    const prepared = await prepareLaunch(
+      deps,
+      atPin(config, { mode: sent.mode, commit: before?.commit }),
+      {},
+      false,
+    );
+    if (!prepared.form)
+      throw new ActionError(
+        'invalid',
+        `The flow cannot be read: ${prepared.ok ? '' : (prepared.problems[0]?.message ?? '')}`,
+        'asked',
+      );
+    const settings = checkSettings(sent, prepared.form.fields);
+    // AFS-207: a group the inventory does not have would offer its runners nothing to pick.
+    const groups = [...new Set(settings.asked.flatMap((a) => (a.group ? [a.group] : [])))];
+    // AFS-254: nor would a host list's choice the inventory does not have.
+    const hostLists = new Set(
+      prepared.form.fields.filter((f) => f.type === 'host_list').map((f) => f.name),
+    );
+    const chosen = settings.asked.filter((a) => a.choices?.length && hostLists.has(a.name));
+    if (chosen.length) {
+      const inventory = await inventoryOf(config, prepared.form);
+      if (inventory && !inventory.dynamic && !inventory.cut)
+        for (const a of chosen) {
+          const unknown = hostsOf((a.choices ?? []).join(', '), inventory).unknown[0];
+          if (unknown !== undefined)
+            throw new ActionError(
+              'invalid',
+              `A choice of ${a.label}: ${unknown.slice(0, 60)} is not a host or group of the inventory`,
+              'asked',
+            );
+        }
+    }
+    if (groups.length) {
+      const inventory = await inventoryOf(config, prepared.form);
+      const missing = inventory && !inventory.dynamic && groups.find((g) => !inventory.groups[g]);
+      if (missing)
+        throw new ActionError(
+          'invalid',
+          `The inventory has no group ${missing.slice(0, 60)}${
+            inventory && Object.keys(groupSizes(inventory.groups)).length
+              ? `: its groups are ${Object.keys(groupSizes(inventory.groups)).slice(0, 8).join(', ')}`
+              : ''
+          }`,
+          'asked',
+        );
+    }
+    // AFS-176: the result goes back with a credential of this workspace, of the system's kind.
+    if (settings.reply) {
+      const place = await placeOf(db, config.id);
+      const credential = await db
+        .selectFrom('credential')
+        .select(['kind', 'workspace_id'])
+        .where('id', '=', settings.reply.credential)
+        .executeTakeFirst();
+      if (!credential || credential.workspace_id !== place?.workspace)
+        throw new ActionError('invalid', 'No such credential in this workspace', 'reply');
+      if (credential.kind !== settings.reply.system)
+        throw new ActionError(
+          'invalid',
+          `The credential is not a ${SYSTEM_NAME[settings.reply.system]} token`,
+          'reply',
+        );
+    }
+    const pin = pinChoice(before, settings, prepared.form.commit);
+    const action = await setAction(db, config.id, settings, me, pin, before ?? null);
+    request.auditDetail = {
+      title: action.title,
+      asked: action.asked.map((a) => a.name),
+      mode: action.mode,
+      // AFS-436: the commit it runs, when that was set now.
+      ...(pin ? (pin.follow || !pin.commit ? { follow: true } : { commit: pin.commit }) : {}),
+      // AFS-207: the fields it really changed, not every field the form sent.
+      ...(before ? { changed: changedKeys(given, before, action) } : { made: true }),
+    };
+    return action;
+  };
+
+  /**
+   * R1T6-10: the flow's inputs at a commit, as the publication's form reads them; or why the flow
+   * cannot be read there.
+   */
+  const inputsAt = async (config: LaunchConfig, action: Action, commit?: string) => {
+    const read = await prepareLaunch(
+      deps,
+      atPin(config, { mode: action.mode, commit: commit ?? action.commit }),
+      {},
+      false,
+    ).catch((e) => ({
+      ok: false as const,
+      form: undefined,
+      problems: [{ message: String((e as Error).message) }],
+    }));
+    return read.form
+      ? { fields: read.form.fields }
+      : { unread: (read.ok ? undefined : read.problems[0]?.message) ?? 'The flow cannot be read' };
+  };
+  /** The fields its form asks for that these inputs do not have: a runner never sees them. */
+  const goneOf = (action: Action, fields: readonly LaunchField[]) =>
+    action.asked
+      .filter((a) => !fields.some((f) => f.name === a.name && !f.secret))
+      .map((a) => ({ name: a.name, label: a.label }));
 
   /** AFS-436: the commit an operation's branch is at now (its own pin, when it has one). */
   const latestOf = async (config: LaunchConfig): Promise<{ branch?: string; latest?: string }> => {
@@ -1507,6 +1564,18 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         date: c.date,
       }));
       const files = await deps.git.changedFiles(config.project, pinned, latest).catch(() => []);
+      // R1T6-10: an input renamed or removed takes its field off the form, and with it what the
+      // field allowed: said before, not found out by a runner.
+      const next = await inputsAt(config, action, latest);
+      const now = await inputsAt(config, action);
+      const has = (fields: readonly LaunchField[], name: string) =>
+        fields.some((f) => f.name === name);
+      const { fields } = next;
+      const gone = fields ? goneOf(action, fields) : [];
+      const added = fields
+        ? fields.filter((f) => now.fields && !has(now.fields, f.name)).map((f) => f.name)
+        : [];
+      const unused = fields ? Object.keys(config.inputs).filter((name) => !has(fields, name)) : [];
       return {
         ...base,
         onBranch,
@@ -1515,6 +1584,10 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         ...(onBranch && since < 0 ? { more: true } : {}),
         files: files.slice(0, 200),
         ...(files.length > 200 ? { moreFiles: files.length - 200 } : {}),
+        ...(gone.length ? { gone } : {}),
+        ...(added.length ? { added } : {}),
+        ...(unused.length ? { unused } : {}),
+        ...(next.unread ? { unread: next.unread } : {}),
       };
     },
   );
@@ -1548,7 +1621,15 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           ...(latest ? { latest } : {}),
         });
       await pinAction(db, config.id, latest, me);
-      request.auditDetail = { title: action.title, from: action.commit ?? 'branch', to: latest };
+      const { fields } = await inputsAt(config, action, latest);
+      const gone = fields ? goneOf(action, fields) : [];
+      request.auditDetail = {
+        title: action.title,
+        from: action.commit ?? 'branch',
+        to: latest,
+        // R1T6-10: the fields its form lost with it.
+        ...(gone.length ? { gone: gone.map((g) => g.name) } : {}),
+      };
       return (await getAction(db, config.id)) as Action;
     },
   );

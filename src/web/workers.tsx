@@ -7,6 +7,7 @@
 // AFS-338 (mock-up `worker`): the page also lists the worker's runs now (Stop on each, as on the
 // run's page) and its last ones, its unsent reports and snapshot cache, and the configurations
 // that name it; Drain and Revoke say first which of those have nowhere else to go.
+
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { MAX_TAGS, tagProblem } from '../server/workers/tags';
 import type {
@@ -16,7 +17,8 @@ import type {
   WorkerJobs,
   WorkerRegistration,
 } from '../server/workers/types';
-import { ApiError, api, apiCall } from './api';
+import { ApiError, api, apiCall, type OnWas } from './api';
+import { useChangedSince } from './changedSince';
 import { ask } from './confirm';
 import { Link, navigate, noteHere } from './router';
 import { ModeBadge, RunWords } from './runs';
@@ -52,7 +54,7 @@ export const workersApi = {
   register: (input: WorkerInput & { name: string }) =>
     apiCall<WorkerRegistration>('POST', '/admin/workers', input),
   newRegistration: (id: string) => apiCall<WorkerRegistration>('POST', path(id, '/registration')),
-  change: (id: string, input: WorkerInput) => apiCall<WorkerInfo>('PATCH', path(id), input),
+  change: (id: string, input: WorkerInput & OnWas) => apiCall<WorkerInfo>('PATCH', path(id), input),
   remove: (id: string) => apiCall<void>('DELETE', path(id)),
   drain: (id: string) => apiCall<WorkerInfo>('POST', path(id, '/drain')),
   resume: (id: string) => apiCall<WorkerInfo>('POST', path(id, '/resume')),
@@ -1410,14 +1412,32 @@ function Details({
 
 function EditForm({ worker, onDone }: { worker: WorkerInfo; onDone(after?: WorkerInfo): void }) {
   const [draft, setDraft] = useState(draftOf(worker));
+  const [opened] = useState(() => ({
+    name: worker.name,
+    tags: worker.tags,
+    workspaces: worker.allWorkspaces ? 'all' : worker.workspaces.map((s) => s.id),
+    slots: worker.slots,
+  }));
+  const spaces = useLoad(() => api.workspaces().catch(() => []), []);
+  const changed = useChangedSince({
+    body: () => ({ ...inputOf(draft) }),
+    opened,
+    was: opened,
+    send: (b) => workersApi.change(worker.id, b),
+    done: (after) => onDone(after),
+    drop: async () => onDone(await workersApi.get(worker.id)),
+    labels: { name: 'Name', tags: 'Tags', workspaces: 'Workspaces', slots: 'Slots' },
+    words: (field, value) =>
+      field !== 'workspaces'
+        ? undefined
+        : Array.isArray(value)
+          ? value.map((id) => spaces.data?.find((s) => s.id === id)?.name ?? id).join(', ')
+          : 'all',
+  });
   return (
-    <Form
-      submit="Save"
-      onCancel={() => onDone()}
-      open
-      onSubmit={async () => onDone(await workersApi.change(worker.id, inputOf(draft)))}
-    >
+    <Form submit="Save" onCancel={() => onDone()} open onSubmit={changed.save}>
       <WorkerFields draft={draft} set={setDraft} />
+      {changed.notice}
     </Form>
   );
 }

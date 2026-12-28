@@ -5,6 +5,7 @@
 // private key can come from a file. And the choice of the credential a project's git source signs
 // in with. AFS-241: each secret part is stored here or taken from a secret provider (a reference,
 // with a Test read that never shows the value).
+
 import { useId, useState } from 'react';
 import {
   BECOME_METHODS,
@@ -28,6 +29,7 @@ import {
   type SecretRef,
 } from '../server/secrets/providers/types';
 import { api, type Credential } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { Link } from './router';
 import {
@@ -517,6 +519,47 @@ function CredentialForm({
     if (secret.privateKey && !secret.passphrase && !refs.passphrase)
       if (privateKeyLocked(secret.privateKey)) refuse('passphrase', LOCKED_KEY);
   };
+  const change = () => {
+    const refsGiven = refPart();
+    return {
+      name: name.trim(),
+      description: description.trim() || null,
+      ...(kind === 'env' ? {} : { fields: visible() }),
+      ...(replace ? { secret: secretPart() } : {}),
+      // AFS-241: the references go whole; an env credential's with its variables.
+      ...(refsToo && (kind !== 'env' || replace) && (Object.keys(refsGiven).length || editing?.refs)
+        ? { refs: Object.keys(refsGiven).length ? refsGiven : null }
+        : {}),
+    };
+  };
+  const [base] = useState(() =>
+    editing
+      ? {
+          opened: { ...change(), refs: refPart() },
+          // The references are read, and sent, by an administrator only.
+          was: wasOf(editing, ['name', 'description', 'fields', ...(refsToo ? ['refs'] : [])]),
+        }
+      : { opened: {}, was: {} },
+  );
+  const changed = useChangedSince({
+    body: change,
+    ...base,
+    send: (b) => api.changeCredential(editing?.id ?? '', b),
+    done: onDone,
+    drop: onDone,
+    labels: {
+      name: 'Name',
+      description: 'Description',
+      fields: 'Settings',
+      refs: 'Read from a secret provider',
+    },
+    asSent: (field, value) =>
+      field === 'refs' && value
+        ? Object.fromEntries(
+            Object.entries(value as NonNullable<Credential['refs']>).map(([n, r]) => [n, refOf(r)]),
+          )
+        : value,
+  });
   return (
     <Form
       open
@@ -525,29 +568,16 @@ function CredentialForm({
       onCancel={onCancel}
       onSubmit={async () => {
         check();
+        if (editing) return changed.save();
         const refsGiven = refPart();
-        if (editing)
-          await api.changeCredential(editing.id, {
-            name: name.trim(),
-            description: description.trim() || null,
-            ...(kind === 'env' ? {} : { fields: visible() }),
-            ...(replace ? { secret: secretPart() } : {}),
-            // AFS-241: the references go whole; an env credential's with its variables.
-            ...(refsToo &&
-            (kind !== 'env' || replace) &&
-            (Object.keys(refsGiven).length || editing.refs)
-              ? { refs: Object.keys(refsGiven).length ? refsGiven : null }
-              : {}),
-          });
-        else
-          await api.addCredential(workspace, {
-            name: name.trim(),
-            kind,
-            ...(description.trim() ? { description: description.trim() } : {}),
-            ...(kind === 'env' ? {} : { fields: visible() }),
-            secret: secretPart(),
-            ...(refsToo && Object.keys(refsGiven).length ? { refs: refsGiven } : {}),
-          });
+        await api.addCredential(workspace, {
+          name: name.trim(),
+          kind,
+          ...(description.trim() ? { description: description.trim() } : {}),
+          ...(kind === 'env' ? {} : { fields: visible() }),
+          secret: secretPart(),
+          ...(refsToo && Object.keys(refsGiven).length ? { refs: refsGiven } : {}),
+        });
         onDone();
       }}
     >
@@ -676,6 +706,7 @@ function CredentialForm({
           ))}
         </datalist>
       )}
+      {changed.notice}
     </Form>
   );
 }

@@ -22,6 +22,7 @@ import { actionFields, getAction } from '../actions/store';
 import { versionOf } from '../api/versions';
 import { throughOf } from '../approvals/shapers';
 import { signedIn } from '../auth/guards';
+import { WAS, type Was } from '../changedSince';
 import { environmentImage } from '../environments/image';
 import type { InventoryReads } from '../inventories/reader';
 import {
@@ -430,7 +431,9 @@ export function registerLaunch(
     };
   });
 
-  app.patch<WithId & { Body: Partial<LaunchConfigInput> & { storedInputs?: StoredChanges } }>(
+  app.patch<
+    WithId & { Body: Partial<LaunchConfigInput> & { storedInputs?: StoredChanges; was?: Was } }
+  >(
     '/api/v1/operations/:id',
     {
       schema: {
@@ -446,6 +449,7 @@ export function registerLaunch(
               maxProperties: 50,
               additionalProperties: { type: ['string', 'null'], maxLength: 20000 },
             },
+            was: WAS,
           },
         },
       },
@@ -454,7 +458,7 @@ export function registerLaunch(
       // rw on its flow: checked before; pointed at another flow, rw on that one too.
       const me = signedIn(request, reply);
       if (!me) return reply;
-      const { storedInputs, ...body } = request.body;
+      const { storedInputs, was, ...body } = request.body;
       request.body = body;
       const before = await configs.get(request.params.id);
       // AFS-400: checked before anything changes: only a secret input of the flow is stored.
@@ -487,7 +491,7 @@ export function registerLaunch(
         return reply;
       // AFS-187: a refused change names the fields it asked to change, not every field sent.
       request.auditDetail = { changed: changedKeys(request.body, before, request.body) };
-      const changed = await configs.update(request.params.id, request.body, request.user);
+      const changed = await configs.update(request.params.id, request.body, request.user, was);
       // AFS-201: which start values changed, by input name (an action's Values save here too);
       // never their values.
       const inputs = request.body.inputs

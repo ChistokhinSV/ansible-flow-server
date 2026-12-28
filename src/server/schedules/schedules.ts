@@ -25,6 +25,7 @@ import {
 } from '../approvals/shapers';
 import { recordAudit } from '../audit/store';
 import { getUser } from '../auth/users';
+import { laterThan, Moved, onNewest, refuseChanged, type Was } from '../changedSince';
 import type { ScheduleTable, Schema } from '../db/schema';
 import type { FlowError } from '../flowErrors';
 import { type LaunchConfig, LaunchConfigs } from '../launch/configs';
@@ -558,9 +559,22 @@ export class Schedules {
     change: Partial<ScheduleInput> & { owner?: { id: string; login: string } },
     /** AFS-493: who changes it: they do not decide the approvals of what it then launches. */
     by: { id: string; login: string },
+    /** R1T6-2: the settings the change was made on: refused when one is another by now. */
+    was?: Was,
+  ): Promise<Schedule> {
+    return onNewest(() => this.updateNow(id, change, by, was));
+  }
+
+  /** The whole row is written, so it must still be the one read: else `Moved`, and once more. */
+  private async updateNow(
+    id: string,
+    change: Partial<ScheduleInput> & { owner?: { id: string; login: string } },
+    by: { id: string; login: string },
+    seen?: Was,
   ): Promise<Schedule> {
     const before = await this.row(id);
     if (!before) throw new ScheduleError('not_found', 'No such schedule');
+    refuseChanged('The schedule', seen, of(before, new Date()));
     const config = await this.configs.get(before.config_id);
     if (!config) throw new ScheduleError('not_found', 'The schedule’s operation is gone');
     const kind = change.kind ?? (before.kind as ScheduleKind);
@@ -600,20 +614,26 @@ export class Schedules {
       next_at: enabled
         ? nextTime({ kind, cron: s.cron, timezone: s.timezone, once_at: s.onceAt }, now)
         : null,
-      updated_at: iso(now),
+      updated_at: laterThan(before.updated_at),
       // What was left of a fire cut off before is over; one under way goes on (AFS-478).
       ...(firingOf(before)?.due ? {} : { firing_json: null }),
       ...(change.owner ? { owner_id: change.owner.id, owner_login: change.owner.login } : {}),
     };
     await this.db.transaction().execute(async (trx) => {
-      // Read again: what somebody else changed meanwhile is overwritten by this whole row, so it
-      // is this person's now.
       const was = await trx
         .selectFrom('schedule')
         .selectAll()
         .where('id', '=', id)
         .executeTakeFirst();
-      await trx.updateTable('schedule').set(set).where('id', '=', id).execute();
+      const done = await trx
+        .updateTable('schedule')
+        .set(set)
+        .where('id', '=', id)
+        .where('updated_at', '=', before.updated_at)
+        .executeTakeFirst();
+      // A fire taken meanwhile moved its next time (or ended a one-time schedule) and is no save.
+      const fired = was && (was.enabled !== before.enabled || was.next_at !== before.next_at);
+      if (was && (fired || Number(done.numUpdatedRows) !== 1)) throw new Moved();
       const runs = (r: Partial<Row>) => ({
         when: [r.kind, r.cron, r.timezone, r.once_at],
         enabled: r.enabled,

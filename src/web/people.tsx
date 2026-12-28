@@ -4,11 +4,13 @@
 // AFS-87: people and groups are two tabs, each a table first with its add form behind a button; a
 // person's page starts with what they reach and ends with disable and delete; a group's page
 // starts with its members and the workspaces that name it.
+
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { actionEditAddress } from '../server/actions/types';
 import { PASSWORD_RULES, passwordProblem } from '../server/auth/passwordRules';
 import { flowTitle, LEVEL_NAME, throughWords, useFlowTitles } from './access';
 import { api, type Group, type User, type UserReach } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { Link, navigate, noteHere } from './router';
 import { TokensPanel } from './tokens';
@@ -389,12 +391,49 @@ export function PeoplePage({ tab }: { tab: 'people' | 'groups' }) {
 
 // --- one person
 
+const PROFILE = ['name', 'email', 'webhookUrl', 'admin'];
+
 function UserProfile({ user, me, onSaved }: { user: User; me: User; onSaved(u: User): void }) {
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email ?? '');
   const [webhook, setWebhook] = useState(user.webhookUrl ?? '');
   const [admin, setAdmin] = useState(user.admin);
   const [saved, setSaved] = useState(false);
+  const body = () => ({
+    name: name.trim(),
+    email: email.trim() || null,
+    webhookUrl: webhook.trim() || null,
+    ...(user.service ? {} : { admin }),
+  });
+  const [base, setBase] = useState(() => ({ was: wasOf(user, PROFILE), opened: body() }));
+  const show = (u: User) => {
+    setName(u.name);
+    setEmail(u.email ?? '');
+    setWebhook(u.webhookUrl ?? '');
+    setAdmin(u.admin);
+    const { name, email = null, webhookUrl = null } = u;
+    setBase({
+      was: wasOf(u, PROFILE),
+      opened: { name, email, webhookUrl, ...(u.service ? {} : { admin: u.admin }) },
+    });
+    onSaved(u);
+  };
+  const changed = useChangedSince({
+    body,
+    ...base,
+    send: (b) => api.changeUser(user.id, b),
+    done: (u) => {
+      setSaved(true);
+      show(u);
+    },
+    drop: async () => show(await api.user(user.id)),
+    labels: {
+      name: 'Display name',
+      email: 'Email address',
+      webhookUrl: 'Webhook',
+      admin: 'Administrator',
+    },
+  });
   return (
     <section className="panel" aria-labelledby="profile">
       <h2 id="profile">Profile</h2>
@@ -402,14 +441,7 @@ function UserProfile({ user, me, onSaved }: { user: User; me: User; onSaved(u: U
         submit="Save"
         onSubmit={async () => {
           setSaved(false);
-          const changed = await api.changeUser(user.id, {
-            name: name.trim(),
-            email: email.trim() || null,
-            webhookUrl: webhook.trim() || null,
-            ...(user.service ? {} : { admin }),
-          });
-          setSaved(true);
-          onSaved(changed);
+          await changed.save();
         }}
       >
         <Field label="Display name" value={name} onChange={(e) => setName(e.target.value)} />
@@ -438,6 +470,7 @@ function UserProfile({ user, me, onSaved }: { user: User; me: User; onSaved(u: U
             Saved like this, you stop being an administrator at once and leave these pages.
           </p>
         )}
+        {changed.notice}
         {saved && (
           <p className="notice ok" role="status">
             Saved.
@@ -768,6 +801,34 @@ function GroupProfile({ group, onSaved }: { group: Group; onSaved(g: Group): voi
   const [email, setEmail] = useState(group.email ?? '');
   const [webhook, setWebhook] = useState(group.webhookUrl ?? '');
   const [saved, setSaved] = useState(false);
+  const body = () => ({
+    name: name.trim(),
+    email: email.trim() || null,
+    webhookUrl: webhook.trim() || null,
+  });
+  const [base, setBase] = useState(() => ({
+    was: wasOf(group, ['name', 'email', 'webhookUrl']),
+    opened: body(),
+  }));
+  const show = (g: Group) => {
+    setName(g.name);
+    setEmail(g.email ?? '');
+    setWebhook(g.webhookUrl ?? '');
+    const now = { name: g.name, email: g.email ?? null, webhookUrl: g.webhookUrl ?? null };
+    setBase({ was: now, opened: now });
+    onSaved(g);
+  };
+  const changed = useChangedSince({
+    body,
+    ...base,
+    send: (b) => api.changeGroup(group.id, b),
+    done: (g) => {
+      show(g);
+      setSaved(true);
+    },
+    drop: async () => show(await api.group(group.id)),
+    labels: { name: 'Group name', email: 'Email address', webhookUrl: 'Webhook' },
+  });
   return (
     <section className="panel" aria-labelledby="group-profile">
       <h2 id="group-profile">Name and contacts</h2>
@@ -775,14 +836,7 @@ function GroupProfile({ group, onSaved }: { group: Group; onSaved(g: Group): voi
         submit="Save"
         onSubmit={async () => {
           setSaved(false);
-          onSaved(
-            await api.changeGroup(group.id, {
-              name: name.trim(),
-              email: email.trim() || null,
-              webhookUrl: webhook.trim() || null,
-            }),
-          );
-          setSaved(true);
+          await changed.save();
         }}
       >
         <Field
@@ -806,6 +860,7 @@ function GroupProfile({ group, onSaved }: { group: Group; onSaved(g: Group): voi
           value={webhook}
           onChange={(e) => setWebhook(e.target.value)}
         />
+        {changed.notice}
         {saved && (
           <p className="notice ok" role="status">
             Saved.
@@ -827,6 +882,29 @@ function Members({ group, onSaved }: { group: Group; onSaved(g: Group): void }) 
   // AFS-307: the heading counts the members the group has, as the page's head does; ticks not
   // saved yet are said beside it.
   const unsaved = chosen.size !== group.members.length || group.members.some((m) => !chosen.has(m));
+  const [opened, setOpened] = useState({ members: group.members });
+  const show = (g: Group) => {
+    setChosen(new Set(g.members));
+    setOpened({ members: g.members });
+    onSaved(g);
+  };
+  const changed = useChangedSince({
+    body: () => ({ members: [...chosen] }),
+    opened,
+    was: opened,
+    whole: true,
+    send: (b) => {
+      const logins = b.members as string[];
+      const ids = (users.data ?? []).filter((u) => logins.includes(u.login)).map((u) => u.id);
+      return api.setMembers(group.id, ids, b.was);
+    },
+    done: (g) => {
+      show(g);
+      setSaved(true);
+    },
+    drop: async () => show(await api.group(group.id)),
+    labels: { members: 'Members' },
+  });
   return (
     <section className="panel" aria-labelledby="members">
       <h2 id="members">
@@ -844,9 +922,7 @@ function Members({ group, onSaved }: { group: Group; onSaved(g: Group): void }) 
           submit="Save members"
           onSubmit={async () => {
             setSaved(false);
-            const ids = (users.data ?? []).filter((u) => chosen.has(u.login)).map((u) => u.id);
-            onSaved(await api.setMembers(group.id, ids));
-            setSaved(true);
+            await changed.save();
           }}
         >
           <Field
@@ -877,6 +953,7 @@ function Members({ group, onSaved }: { group: Group; onSaved(g: Group): void }) 
               </label>
             ))}
           </fieldset>
+          {changed.notice}
           {saved && (
             <p className="notice ok" role="status">
               Saved.

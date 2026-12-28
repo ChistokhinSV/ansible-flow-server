@@ -39,6 +39,7 @@ import {
   type Run,
   type User,
 } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { EnvironmentCheck, environmentAddress } from './environments';
 import { SameAsLine, useSameAs } from './firstCheck';
@@ -1669,6 +1670,51 @@ export function LaunchConfigPage({
     setFilledFrom(plan.line);
   }, [source, form.data, config.data, accessKnown, access, me.admin]);
 
+  /** R1T6-2: the start values were kept from another page while these were typed. */
+  const flowFields = form.data?.fields ?? [];
+  const typedInputs = (texts: Record<string, string>) => {
+    const kept = flowFields.filter((f) => !f.secret && (texts[f.name] ?? '').trim() !== '');
+    const read = readFields(kept, texts);
+    return 'error' in read ? {} : read.inputs;
+  };
+  /** Read again, the texts start from what is kept now; what is typed in secret inputs stays. */
+  const startAgain = () =>
+    setTexts((t) =>
+      Object.fromEntries(
+        Object.entries(t).filter(([n]) => flowFields.some((f) => f.name === n && f.secret)),
+      ),
+    );
+  const keeping = useChangedSince({
+    body: () => ({ inputs: typedInputs(texts) }),
+    opened: { inputs: typedInputs(Object.fromEntries(flowFields.map((f) => [f.name, f.text]))) },
+    was: { inputs: config.data?.inputs ?? {} },
+    send: (b) => api.changeLaunchConfig(id, b),
+    done: (changed, merged) => {
+      setError(undefined);
+      if (merged) startAgain();
+      config.reload();
+      // The kept values are the form's start values now: no longer unsaved.
+      form.reload();
+      setTyped(
+        (names) =>
+          new Set([...names].filter((n) => flowFields.some((f) => f.name === n && f.secret))),
+      );
+      setSaved(
+        `Start values kept: ${Object.keys(changed.inputs).join(', ') || 'none'}. Secret inputs are stored one by one, with Store this value.`,
+      );
+    },
+    drop: () => {
+      setError(undefined);
+      startAgain();
+      setTyped(
+        (names) =>
+          new Set([...names].filter((n) => flowFields.some((f) => f.name === n && f.secret))),
+      );
+      config.reload();
+      form.reload();
+    },
+    labels: { inputs: 'Start values' },
+  });
   const c = config.data;
   // AFS-152: a project or a configuration not there (or not shared): what was looked for, with a
   // way back to a page the person can open.
@@ -2025,16 +2071,7 @@ export function LaunchConfigPage({
       return;
     }
     try {
-      const changed = await api.changeLaunchConfig(c.id, { inputs: read.inputs });
-      config.reload();
-      // The kept values are the form's start values now: no longer unsaved.
-      form.reload();
-      setTyped(
-        (names) => new Set([...names].filter((n) => fields.some((f) => f.name === n && f.secret))),
-      );
-      setSaved(
-        `Start values kept: ${Object.keys(changed.inputs).join(', ') || 'none'}. Secret inputs are stored one by one, with Store this value.`,
-      );
+      await keeping.save();
     } catch (e) {
       refused(e);
     } finally {
@@ -2816,6 +2853,7 @@ export function LaunchConfigPage({
                     </button>
                   )}
                 </div>
+                {keeping.notice}
                 {mayLaunch && offWhy && (
                   <p className="muted small" id="launch-off-why" data-launch-off-why>
                     {offWhy}
@@ -2901,18 +2939,63 @@ export function inventoryGuess(
  * The fields of an operation: adding one to a project, or changing `existing`. Who shows
  * it says where to go once it is saved.
  */
-function ConfigForm({
+function ConfigForm(props: {
+  workspace: string;
+  project: Project;
+  existing?: LaunchConfig;
+  onSaved(saved: LaunchConfig): void;
+  onCancel?(): void;
+}) {
+  // R1T6-2: read again after somebody else's change, its fields start from what is saved.
+  const [again, setAgain] = useState<{ config: LaunchConfig; saved: boolean; turn: number }>();
+  return (
+    <ConfigFields
+      key={again?.turn ?? 0}
+      {...props}
+      {...(again ? { existing: again.config } : {})}
+      justSaved={!!again?.saved}
+      onAnew={(config, saved) => setAgain({ config, saved, turn: (again?.turn ?? 0) + 1 })}
+    />
+  );
+}
+
+const CONFIG_LABELS: Record<string, string> = {
+  name: 'Name',
+  description: 'Description',
+  flowFile: 'Flow',
+  gitRef: 'Branch',
+  commit: 'Pinned commit',
+  inventory: 'Inventory',
+  inventoryId: 'Workspace inventory',
+  eeImage: 'Image',
+  environment: 'Environment',
+  mode: 'Mode',
+  limit: 'Limit',
+  credentials: 'Credentials',
+  notify: 'Notify',
+  targets: 'Where runs go',
+  lastResort: 'Last resort',
+  requireScenarios: 'Real runs need passing scenarios',
+  controllerPlays: 'Plays on the server itself',
+};
+
+function ConfigFields({
   workspace,
   project,
   existing,
   onSaved,
   onCancel,
+  justSaved,
+  onAnew,
 }: {
   workspace: string;
   project: Project;
   existing?: LaunchConfig;
   onSaved(saved: LaunchConfig): void;
   onCancel?(): void;
+  justSaved: boolean;
+  /** Its fields start again from this configuration. */
+  onAnew(config: LaunchConfig, saved: boolean): void;
 }) {
   const pid = project.id;
   const flows = useLoad(async () => (await api.flows(pid)).flows, [pid]);
@@ -2964,7 +3047,7 @@ function ConfigForm({
     errors?: FlowError[];
   }>();
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(justSaved);
   // AFS-362 (R2E3-2): Save is disabled while it saves, which drops the focus on the body: saved,
   // it goes back to Save (the "Saved." note is beside it).
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -3069,50 +3152,99 @@ function ConfigForm({
     reveal(shown, shown?.querySelector<HTMLElement>('input, select, textarea') ?? shown);
   }, [problem]);
 
+  // Empty means "not set": the project's branch, no pin, the default image.
+  const blank = (text: string | null | undefined) => (text?.trim() ? text.trim() : null);
+  const body = (): LaunchConfigInput => ({
+    name: input.name.trim(),
+    description: input.description?.trim() ?? '',
+    flowFile: input.flowFile,
+    gitRef: blank(input.gitRef),
+    commit: blank(input.commit),
+    // AFS-424: a workspace inventory or a file, never both.
+    inventory: input.inventoryId ? null : blank(input.inventory),
+    inventoryId: blank(input.inventoryId),
+    eeImage: blank(input.eeImage),
+    environment: blank(input.environment),
+    mode: input.mode ?? 'check',
+    limit: blank(input.limit),
+    credentials: input.credentials ?? [],
+    notify: (() => {
+      const to = tellTo
+        .split(',')
+        .map((n) => n.trim())
+        .filter(Boolean);
+      return tellWhen && to.length ? { when: tellWhen, to } : null;
+    })(),
+    targets: inputsOf(targets),
+    lastResort: noResort ? 'none' : null,
+    ...(input.requireScenarios !== undefined ? { requireScenarios: input.requireScenarios } : {}),
+    ...(input.controllerPlays !== undefined ? { controllerPlays: input.controllerPlays } : {}),
+  });
+  const settled = (done: LaunchConfig) => {
+    setBusy(false);
+    setSaved(true);
+    setKept(holds);
+    release();
+    landSaved(() => saveButton.current);
+    onSaved(done);
+  };
+  const [readAs, setReadAs] = useState(() =>
+    existing
+      ? { opened: { ...body() }, was: wasOf(existing, Object.keys(CONFIG_LABELS)) }
+      : { opened: {}, was: {} },
+  );
+  const changed = useChangedSince({
+    body: () => ({ ...body() }),
+    ...readAs,
+    send: (b) => api.changeLaunchConfig(existing?.id ?? '', b),
+    done: (now, merged) => {
+      setReadAs({ opened: { ...body() }, was: wasOf(now, Object.keys(CONFIG_LABELS)) });
+      settled(now);
+      if (merged) onAnew(now, true);
+    },
+    drop: () => {
+      api
+        .launchConfig(existing?.id ?? '')
+        .then((now) => {
+          release();
+          onAnew(now, false);
+          onSaved(now);
+        })
+        .catch((e) => setProblem({ message: messageOf(e) }));
+    },
+    labels: CONFIG_LABELS,
+    asSent: (field, value) =>
+      field === 'targets'
+        ? inputsOf(draftsOf((value ?? undefined) as NonNullable<LaunchConfig['targets']>))
+        : value,
+    words: (field, value) => {
+      if (field === 'credentials' && Array.isArray(value) && value.length)
+        return value.map((k) => credentials.data?.find((c) => c.id === k)?.name ?? k).join(', ');
+      if (field === 'environment' && value)
+        return environments.data?.find((e) => e.id === value)?.name;
+      if (field === 'inventoryId' && value)
+        return keptInventories.data?.find((i) => i.id === value)?.name;
+      if (field === 'targets' && Array.isArray(value))
+        return value
+          .map((t: { worker?: string; tags?: string[] }) =>
+            t.worker
+              ? (choices.data?.workers.find((w) => w.id === t.worker)?.name ?? t.worker)
+              : (t.tags ?? []).join(' + '),
+          )
+          .join(', then ');
+      return undefined;
+    },
+  });
+
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
     setSaved(false);
     setProblem(undefined);
-    // Empty means "not set": the project's branch, no pin, the default image.
-    const blank = (text: string | null | undefined) => (text?.trim() ? text.trim() : null);
-    const body: LaunchConfigInput = {
-      name: input.name.trim(),
-      description: input.description?.trim() ?? '',
-      flowFile: input.flowFile,
-      gitRef: blank(input.gitRef),
-      commit: blank(input.commit),
-      // AFS-424: a workspace inventory or a file, never both.
-      inventory: input.inventoryId ? null : blank(input.inventory),
-      inventoryId: blank(input.inventoryId),
-      eeImage: blank(input.eeImage),
-      environment: blank(input.environment),
-      mode: input.mode ?? 'check',
-      limit: blank(input.limit),
-      credentials: input.credentials ?? [],
-      notify: (() => {
-        const to = tellTo
-          .split(',')
-          .map((n) => n.trim())
-          .filter(Boolean);
-        return tellWhen && to.length ? { when: tellWhen, to } : null;
-      })(),
-      targets: inputsOf(targets),
-      lastResort: noResort ? 'none' : null,
-      ...(input.requireScenarios !== undefined ? { requireScenarios: input.requireScenarios } : {}),
-      ...(input.controllerPlays !== undefined ? { controllerPlays: input.controllerPlays } : {}),
-    };
     try {
-      const done = existing
-        ? await api.changeLaunchConfig(existing.id, body)
-        : await api.addLaunchConfig(pid, body);
-      setBusy(false);
-      setSaved(true);
-      setKept(holds);
-      release();
-      landSaved(() => saveButton.current);
-      onSaved(done);
+      if (existing) await changed.save();
+      else settled(await api.addLaunchConfig(pid, body()));
     } catch (e) {
       setProblem({
         ...(e instanceof ApiError && e.details.field ? { field: e.details.field } : {}),
@@ -3516,6 +3648,7 @@ function ConfigForm({
           )}
         </Labelled>
       </div>
+      {changed.notice}
       {(general || fieldless) && (
         <p className="notice error" role="alert" tabIndex={-1}>
           {general ?? fieldless}

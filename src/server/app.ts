@@ -20,6 +20,7 @@ import { LdapSignIn } from './auth/ldap/ldap';
 import { registerPreferences } from './auth/preferences';
 import { registerAuth } from './auth/routes';
 import { registerAwxImport } from './awx/routes';
+import { ChangedSince } from './changedSince';
 import type { SummaryHtml } from './config';
 import type { Database } from './db/database';
 import { outageWords } from './db/outage';
@@ -572,6 +573,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   app.setErrorHandler(async (error: FastifyError, request, reply) => {
+    if (error instanceof ChangedSince)
+      return reply
+        .code(409)
+        .send({ error: 'changed_since', message: error.message, now: error.now });
     const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
     if (status >= 500) request.log.error({ err: error }, 'The request failed');
     // AFS-523: nothing is wrong with the request, and it may go through soon.
@@ -582,15 +587,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         .header('retry-after', '10')
         .send({ error: 'unavailable', message: outage, request: request.id });
     // What went wrong inside stays inside: a 500 says only that it happened, and which request.
-    return reply
-      .code(status)
-      .send(
-        status >= 500
-          ? { error: 'internal', message: 'The server could not do this', request: request.id }
-          : error.validation
-            ? { error: 'invalid', ...plainInvalid(error.validation) }
-            : { error: error.code ?? 'bad_request', message: error.message },
-      );
+    return reply.code(status).send(
+      status >= 500
+        ? { error: 'internal', message: 'The server could not do this', request: request.id }
+        : error.validation
+          ? { error: 'invalid', ...plainInvalid(error.validation) }
+          : {
+              error: error.code ?? (status === 409 ? 'conflict' : 'bad_request'),
+              message: error.message,
+            },
+    );
   });
 
   return app;

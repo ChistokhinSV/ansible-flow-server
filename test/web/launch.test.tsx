@@ -580,6 +580,54 @@ describe("an operation's tabs (AFS-85)", () => {
     expect(asked.some((a) => a.key === 'DELETE /operations/c1')).toBe(true);
   });
 
+  it('R1T6-2: Settings saved over somebody else keeps the typing and their limit', async () => {
+    let now: Record<string, unknown> = { ...config, limit: undefined };
+    routes = {
+      ...common(dana),
+      'GET /operations/c1': () => ({ body: now }),
+      'GET /projects/p1/flows': () => ({ body: { flows: [{ ...flow, problems: [] }] } }),
+      'GET /workspaces/net/credentials': () => ({
+        body: [{ id: 'k1', name: 'lab key', kind: 'ssh_key' }],
+      }),
+      'GET /workspaces/net/environments': () => ({ body: [] }),
+      'PATCH /operations/c1': (body) => {
+        const { was, ...sent } = body as { was: Record<string, unknown> };
+        if ((was.limit ?? undefined) !== now.limit)
+          return {
+            status: 409,
+            body: {
+              error: 'changed_since',
+              message: 'The operation was changed by someone else',
+              now: { limit: now.limit, credentials: [] },
+            },
+          };
+        now = { ...now, ...sent };
+        return { body: now };
+      },
+    };
+    page('settings');
+    const name = () => screen.getByLabelText('Name') as HTMLInputElement;
+    await screen.findByLabelText('Name');
+    fireEvent.change(name(), { target: { value: 'Nightly' } });
+    now = { ...now, limit: 'fw-edge-01', credentials: [] };
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(document.querySelector('[data-changed-since]')?.textContent).toMatch(
+        /Credentials: lab key before, none now.*Limit: none before, fw-edge-01 now|Limit: none before, fw-edge-01 now.*Credentials: lab key before, none now/,
+      ),
+    );
+    expect(name().value).toBe('Nightly');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep their changes and save mine' }));
+    expect((await screen.findByRole('status')).textContent).toBe('Saved.');
+    expect(now).toMatchObject({ name: 'Nightly', limit: 'fw-edge-01', credentials: [] });
+    // The form shows theirs now: a second save does not send the old limit again.
+    expect((screen.getByLabelText(/^Limit/) as HTMLInputElement).value).toBe('fw-edge-01');
+    fireEvent.change(name(), { target: { value: 'Nightly check' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(now.name).toBe('Nightly check'));
+    expect(now).toMatchObject({ limit: 'fw-edge-01', credentials: [] });
+  });
+
   it('Settings: who may not change them reads them', async () => {
     routes = common(omar);
     page('settings', omar);
@@ -998,7 +1046,10 @@ describe('the launch form', () => {
     await screen.findByText(/Start values kept: devices, retries/);
     await waitFor(() => expect(document.activeElement).toBe(keep));
     const patch = asked.find((a) => a.key === 'PATCH /operations/c1');
-    expect(patch?.body).toEqual({ inputs: { devices: ['fw-edge-01'], retries: 5 } });
+    expect(patch?.body).toEqual({
+      inputs: { devices: ['fw-edge-01'], retries: 5 },
+      was: { inputs: { devices: ['fw-edge-01'] } },
+    });
 
     fireEvent.click(screen.getByRole('button', { name: LAUNCH }));
     await waitFor(() => expect(window.location.pathname).toBe('/runs/r9'));

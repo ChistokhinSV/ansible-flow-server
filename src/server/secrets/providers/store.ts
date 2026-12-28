@@ -340,7 +340,8 @@ export async function updateSecretProvider(
   }
   const settings =
     input.settings !== undefined ? checkedSettings(before.kind, input.settings) : before.settings;
-  set.settings_json = JSON.stringify(settings);
+  // Only what is named is written: the settings may have changed since they were read above.
+  if (input.settings !== undefined) set.settings_json = JSON.stringify(settings);
   let has = before.has;
   if (input.secret !== undefined) {
     const secret = checkedSecret(before.kind, input.secret);

@@ -1,10 +1,12 @@
 // Sign-in with OIDC providers in the pages (AFS-30): the providers' buttons on the sign-in page,
 // and the administrators' page that sets them up, with what their groups claim means here and
 // who may still sign in with a password.
+
 import { type ReactNode, useState } from 'react';
 import type { Mapping, Provider, ProviderInput, SignInMethods } from '../server/auth/oidc/types';
 import type { Group } from '../server/auth/users';
 import { api } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { DirectoriesSection } from './directories';
 import { followKey } from './flowFiles';
@@ -86,6 +88,30 @@ const draftOf = (p: Provider): Draft => ({
   secretNew: '',
   replaceSecret: !p.hasSecret,
 });
+
+const PROVIDER_LABELS: Record<string, string> = {
+  key: 'Key',
+  name: 'Name',
+  issuer: 'Issuer',
+  clientId: 'Client ID',
+  scopes: 'Scopes',
+  groupsClaim: 'Groups claim',
+  loginClaim: 'Login claim',
+  enabled: 'Enabled',
+  mappings: 'Groups and administrators',
+};
+
+/** R1T6-2: what the groups of a sign-in mean here, in words: "net-admins: administrator". */
+export const mappingWords = (value: unknown, groups: readonly Group[]): string =>
+  ((value ?? []) as { value: string; group?: string; admin?: boolean }[])
+    .map(
+      (m) =>
+        `${m.value}: ${[
+          ...(m.admin ? ['administrator'] : []),
+          ...(m.group ? [groups.find((g) => g.id === m.group)?.name ?? m.group] : []),
+        ].join(' and ')}`,
+    )
+    .join('; ') || 'none';
 
 export function MappingRows({
   mappings,
@@ -179,26 +205,37 @@ function ProviderForm({
 }) {
   const [d, setD] = useState(draft);
   const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
+  const body = (): Partial<ProviderInput> => ({
+    key: d.key,
+    name: d.name,
+    issuer: d.issuer,
+    clientId: d.clientId,
+    scopes: d.scopes,
+    groupsClaim: d.groupsClaim,
+    loginClaim: d.loginClaim,
+    enabled: d.enabled,
+    mappings: d.mappings?.filter((m) => m.value.trim()),
+    ...(d.replaceSecret ? { clientSecret: d.secretNew || null } : {}),
+  });
+  const [opened] = useState(() => ({ ...body(), clientSecret: null }));
+  const changed = useChangedSince({
+    body,
+    opened,
+    was: wasOf(draft, Object.keys(PROVIDER_LABELS)),
+    send: (b) => api.changeOidcProvider(d.id as string, b),
+    done: onDone,
+    drop: onDone,
+    labels: PROVIDER_LABELS,
+    words: (field, value) => (field === 'mappings' ? mappingWords(value, groups) : undefined),
+  });
   return (
     <section className="panel sheet" aria-label={d.id ? `Change ${d.name}` : 'Add a provider'}>
       <Form
         submit={d.id ? 'Save' : 'Add'}
         onCancel={onCancel}
         onSubmit={async () => {
-          const input: Partial<ProviderInput> = {
-            key: d.key,
-            name: d.name,
-            issuer: d.issuer,
-            clientId: d.clientId,
-            scopes: d.scopes,
-            groupsClaim: d.groupsClaim,
-            loginClaim: d.loginClaim,
-            enabled: d.enabled,
-            mappings: d.mappings?.filter((m) => m.value.trim()),
-            ...(d.replaceSecret ? { clientSecret: d.secretNew || null } : {}),
-          };
-          if (d.id) await api.changeOidcProvider(d.id, input);
-          else await api.addOidcProvider(input as ProviderInput);
+          if (d.id) return changed.save();
+          await api.addOidcProvider(body() as ProviderInput);
           onDone();
         }}
       >
@@ -309,6 +346,7 @@ function ProviderForm({
           groups={groups}
           onChange={(mappings) => set({ mappings })}
         />
+        {changed.notice}
       </Form>
     </section>
   );

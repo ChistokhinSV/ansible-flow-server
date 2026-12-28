@@ -3,6 +3,7 @@
 // administrator hands one to a service account. The cron's next times are shown as it is typed.
 // AFS-139: a schedule's rule is in its own time zone (a cron, a one-time At); every time the page
 // shows is in this browser's zone, named. The list follows fires and their runs while it is open.
+
 import { useEffect, useId, useRef, useState } from 'react';
 import { errorsLead } from '../server/flowErrors';
 import {
@@ -13,6 +14,7 @@ import {
   type ScheduleInput,
   type User,
 } from './api';
+import { useChangedSince, wasOf } from './changedSince';
 import { ask } from './confirm';
 import { FlowErrorsNote } from './launch';
 import { Link } from './router';
@@ -183,6 +185,19 @@ const offWord = (s: Schedule): 'done' | 'off' | 'paused' => {
   return passed(s) ? 'off' : 'paused';
 };
 
+const SCHEDULE_LABELS: Record<string, string> = {
+  name: 'Name',
+  kind: 'Runs',
+  cron: 'Cron',
+  timezone: 'Time zone',
+  onceAt: 'At',
+  mode: 'Mode',
+  commit: 'Pinned commit',
+  missed: 'When the server was down at its time',
+  overlap: 'When its last run has not ended',
+  inputs: 'Inputs',
+};
+
 function ScheduleForm({
   config,
   form,
@@ -222,6 +237,46 @@ function ScheduleForm({
   const zone = input.timezone.trim() || 'UTC';
   // AFS-150: the hints name the zone only when it is one: a wrong one is said at its own field.
   const zoneWords = live('timezone') || !knownZone(zone) ? 'the time zone above' : zone;
+  const body = (): ScheduleInput => ({
+    name: input.name.trim(),
+    kind: input.kind,
+    timezone: input.timezone.trim(),
+    ...(input.kind === 'cron'
+      ? { cron: input.cron.trim() }
+      : // AFS-139: At is on the clocks of the schedule's time zone, as its hint says.
+        { onceAt: zonedToIso(input.onceAt, input.timezone.trim() || 'UTC') }),
+    mode: input.mode ? (input.mode as 'check' | 'real') : null,
+    commit: input.commit.trim() || null,
+    missed: input.missed as 'once' | 'skip',
+    overlap: input.overlap as 'skip' | 'queue',
+    inputs: Object.fromEntries(Object.entries(inputs).filter(([, v]) => v.trim() !== '')),
+  });
+  const [base] = useState(() =>
+    editing
+      ? { opened: { ...body() }, was: wasOf(editing, Object.keys(SCHEDULE_LABELS)) }
+      : { opened: {}, was: {} },
+  );
+  const changed = useChangedSince({
+    body: () => ({ ...body() }),
+    ...base,
+    // One that is over is given a new time to run then; one a person paused stays paused.
+    send: (b) =>
+      api.changeSchedule(config, editing?.id ?? '', {
+        ...b,
+        ...(editing && !editing.enabled && offWord(editing) !== 'paused' && input.kind === 'once'
+          ? { enabled: true }
+          : {}),
+      }),
+    done: onDone,
+    drop: onDone,
+    labels: SCHEDULE_LABELS,
+    words: (field, value) =>
+      field === 'mode' && !value
+        ? 'as the operation says'
+        : field === 'onceAt' && typeof value === 'string'
+          ? `${zonedInput(value, zone).replace('T', ' ')} (${zone})`
+          : undefined,
+  });
   const onceIso = input.kind === 'once' && knownZone(zone) ? zonedToIso(input.onceAt, zone) : '';
   return (
     <Form
@@ -229,28 +284,8 @@ function ScheduleForm({
       submit={editing ? 'Save' : 'Add schedule'}
       onCancel={onCancel}
       onSubmit={async () => {
-        const body: ScheduleInput = {
-          name: input.name.trim(),
-          kind: input.kind,
-          timezone: input.timezone.trim(),
-          ...(input.kind === 'cron'
-            ? { cron: input.cron.trim() }
-            : // AFS-139: At is on the clocks of the schedule's time zone, as its hint says.
-              { onceAt: zonedToIso(input.onceAt, input.timezone.trim() || 'UTC') }),
-          mode: input.mode ? (input.mode as 'check' | 'real') : null,
-          commit: input.commit.trim() || null,
-          missed: input.missed as 'once' | 'skip',
-          overlap: input.overlap as 'skip' | 'queue',
-          inputs: Object.fromEntries(Object.entries(inputs).filter(([, v]) => v.trim() !== '')),
-        };
-        // One that is over is given a new time to run then; one a person paused stays paused.
-        const again = editing && offWord(editing) !== 'paused' && !editing.enabled;
-        if (editing)
-          await api.changeSchedule(config, editing.id, {
-            ...body,
-            ...(again && input.kind === 'once' ? { enabled: true } : {}),
-          });
-        else await api.addSchedule(config, body);
+        if (editing) return changed.save();
+        await api.addSchedule(config, body());
         onDone();
       }}
     >
@@ -392,6 +427,7 @@ function ScheduleForm({
           <option value="queue">queue another behind it</option>
         </select>
       </div>
+      {changed.notice}
     </Form>
   );
 }

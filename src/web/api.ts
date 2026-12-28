@@ -193,6 +193,9 @@ export interface LaunchCheck {
   expect: string;
 }
 
+/** R1T6-2: the settings a change was made on, as they were read (null: not set). */
+export type OnWas = { was?: Record<string, unknown> };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -215,6 +218,8 @@ export class ApiError extends Error {
       run?: { id: string; number: number; progress: string };
       /** AFS-436: the plan as it is now, when the one shown changed (`plan_changed`). */
       plan?: Record<string, unknown>;
+      /** R1T6-2: what somebody else changed since (`changed_since`), as it is now. */
+      now?: Record<string, unknown>;
     } = {},
   ) {
     super(message);
@@ -280,6 +285,7 @@ export async function call<T>(
       ...(Array.isArray(data?.errors) ? { errors: data.errors } : {}),
       ...(typeof data?.run?.id === 'string' ? { run: data.run } : {}),
       ...(data?.plan && typeof data.plan === 'object' ? { plan: data.plan } : {}),
+      ...(data?.now && typeof data.now === 'object' ? { now: data.now } : {}),
     },
   );
 }
@@ -876,7 +882,7 @@ export const api = {
       secret?: Record<string, string>;
       /** AFS-241: replaces the parts taken from secret providers, whole; null: none. */
       refs?: Record<string, SecretRef> | null;
-    },
+    } & OnWas,
   ) => call<Credential>('PATCH', `/credentials/${encodeURIComponent(id)}`, input),
   /** AFS-520: a value vaulted with a vault password; nothing decrypts it here. */
   encryptValue: (id: string, value: string) =>
@@ -901,7 +907,7 @@ export const api = {
   /** `storedInputs` (AFS-400): secret inputs to store, write-only; null forgets one. */
   changeLaunchConfig: (
     id: string,
-    input: Partial<LaunchConfigInput> & { storedInputs?: Record<string, string | null> },
+    input: Partial<LaunchConfigInput> & { storedInputs?: Record<string, string | null> } & OnWas,
   ) => call<LaunchConfig>('PATCH', `/operations/${encodeURIComponent(id)}`, input),
   deleteLaunchConfig: (id: string) => call<void>('DELETE', `/operations/${encodeURIComponent(id)}`),
   /** AFS-100: administrators delete a project (refused while its runs go) or an empty workspace. */
@@ -971,7 +977,7 @@ export const api = {
   changeSchedule: (
     config: string,
     id: string,
-    input: Partial<ScheduleInput> & { owner?: string },
+    input: Partial<ScheduleInput> & { owner?: string } & OnWas,
   ) =>
     call<Schedule>(
       'PATCH',
@@ -1047,7 +1053,7 @@ export const api = {
       standing?: PublishedStanding;
       mayManage: boolean;
     }>('GET', `/operations/${encodeURIComponent(config)}/publication`),
-  setConfigAction: (config: string, settings: ActionSettings) =>
+  setConfigAction: (config: string, settings: ActionSettings & OnWas) =>
     call<Action>('PUT', `/operations/${encodeURIComponent(config)}/publication`, settings),
   removeConfigAction: (config: string) =>
     call<void>('DELETE', `/operations/${encodeURIComponent(config)}/publication`),
@@ -1061,6 +1067,11 @@ export const api = {
       onBranch?: boolean;
       more?: boolean;
       moreFiles?: number;
+      /** R1T6-10: what its form loses, what the flow takes anew, start values without an input. */
+      gone?: { name: string; label: string }[];
+      added?: string[];
+      unused?: string[];
+      unread?: string;
       commits: { commit: string; subject: string; author: string; date: string }[];
       files: { file: string; change: 'added' | 'changed' | 'removed' }[];
     }>('GET', `/operations/${encodeURIComponent(config)}/publication/update`),
@@ -1209,7 +1220,7 @@ export const api = {
   signInMethods: () => call<SignInMethods>('GET', '/auth/methods'),
   oidcProviders: () => call<Provider[]>('GET', '/admin/oidc-providers'),
   addOidcProvider: (input: ProviderInput) => call<Provider>('POST', '/admin/oidc-providers', input),
-  changeOidcProvider: (id: string, input: Partial<ProviderInput>) =>
+  changeOidcProvider: (id: string, input: Partial<ProviderInput> & OnWas) =>
     call<Provider>('PATCH', `/admin/oidc-providers/${encodeURIComponent(id)}`, input),
   deleteOidcProvider: (id: string) =>
     call<void>('DELETE', `/admin/oidc-providers/${encodeURIComponent(id)}`),
@@ -1223,7 +1234,7 @@ export const api = {
   directories: () => call<Directory[]>('GET', '/admin/ldap-directories'),
   addDirectory: (input: DirectoryInput) =>
     call<Directory>('POST', '/admin/ldap-directories', input),
-  changeDirectory: (id: string, input: Partial<DirectoryInput>) =>
+  changeDirectory: (id: string, input: Partial<DirectoryInput> & OnWas) =>
     call<Directory>('PATCH', `/admin/ldap-directories/${encodeURIComponent(id)}`, input),
   deleteDirectory: (id: string) =>
     call<void>('DELETE', `/admin/ldap-directories/${encodeURIComponent(id)}`),
@@ -1241,7 +1252,7 @@ export const api = {
   secretProviders: () => call<SecretProvider[]>('GET', '/admin/secret-providers'),
   addSecretProvider: (input: SecretProviderInput) =>
     call<SecretProvider>('POST', '/admin/secret-providers', input),
-  changeSecretProvider: (id: string, input: Partial<SecretProviderInput>) =>
+  changeSecretProvider: (id: string, input: Partial<SecretProviderInput> & OnWas) =>
     call<SecretProvider>('PATCH', `/admin/secret-providers/${encodeURIComponent(id)}`, input),
   deleteSecretProvider: (id: string) =>
     call<void>('DELETE', `/admin/secret-providers/${encodeURIComponent(id)}`),
@@ -1270,7 +1281,7 @@ export const api = {
       webhookUrl?: string | null;
       admin?: boolean;
       disabled?: boolean;
-    },
+    } & OnWas,
   ) => call<User>('PATCH', `/users/${encodeURIComponent(id)}`, input),
   setUserPassword: (id: string, password: string) =>
     call<void>('PUT', `/users/${encodeURIComponent(id)}/password`, { password }),
@@ -1294,11 +1305,14 @@ export const api = {
     call<Group>('POST', '/groups', input),
   changeGroup: (
     id: string,
-    input: { name?: string; email?: string | null; webhookUrl?: string | null },
+    input: { name?: string; email?: string | null; webhookUrl?: string | null } & OnWas,
   ) => call<Group>('PATCH', `/groups/${encodeURIComponent(id)}`, input),
   /** `users`: their ids. */
-  setMembers: (id: string, users: string[]) =>
-    call<Group>('PUT', `/groups/${encodeURIComponent(id)}/members`, { users }),
+  setMembers: (id: string, users: string[], was?: Record<string, unknown>) =>
+    call<Group>('PUT', `/groups/${encodeURIComponent(id)}/members`, {
+      users,
+      ...(was ? { was } : {}),
+    }),
   deleteGroup: (id: string) => call<void>('DELETE', `/groups/${encodeURIComponent(id)}`),
 
   notifySettings: () => call<NotifySettings>('GET', '/notifications/settings'),

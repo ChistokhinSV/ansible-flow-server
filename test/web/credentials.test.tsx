@@ -124,7 +124,12 @@ describe("a workspace's credentials", () => {
     fireEvent.click(within(change).getByRole('button', { name: 'Save' }));
     await within(section).findByText('edge-ssh-2026');
     expect(sent('PATCH /credentials/c1')).toEqual([
-      { name: 'edge-ssh-2026', description: null, fields: { username: 'netops' } },
+      {
+        name: 'edge-ssh-2026',
+        description: null,
+        fields: { username: 'netops' },
+        was: { name: 'edge-ssh', description: null, fields: { username: 'netops' }, refs: null },
+      },
     ]);
 
     // AFS-134: operations use it: Delete is not offered, and says why.
