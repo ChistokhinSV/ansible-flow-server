@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunView } from '@ansible-flow/core/protocol';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
+import { runsDir } from '@ansible-flow/node/run/pastRuns';
 import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlow';
 import type { FastifyInstance } from 'fastify';
 import { sql } from 'kysely';
@@ -1533,6 +1534,40 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     expect(job.ranIn).toEqual([]);
     expect(await queue.segments(run.id)).toMatchObject([{ name: 'start', image: ['a1'] }]);
   });
+
+  it("a remote worker's run knows the names asked for from those only read here (R3T2-1)", async () => {
+    const w = await registered('dc-east-31');
+    queue.wantedOf = async () => ({ names: ['fw-01'], read: ['README', 'sw-edge-01'] });
+    const spec = { command: 'docker', args: ['run', 'img', 'sh', '-c', 'ansible-playbook x'] };
+    const follow = (() => ({
+      terminate: () => {},
+      exit: Promise.resolve(4),
+      left: false,
+      notStarted: false,
+    })) as never;
+    const { agent } = worker(
+      w.token,
+      async (request, hooks) => {
+        const dir = join(runsDir(request.storage, request.doc.flow.id), request.id as string);
+        mkdirSync(dir, { recursive: true });
+        await (await hooks.execute?.({ ...spec, env: {} } as never, {}, () => true))?.exit;
+        const asked = JSON.parse(readFileSync(join(dir, 'wanted.json'), 'utf8'));
+        expect(asked).toEqual(['fw-01', 'README', 'sw-edge-01']);
+        const said = { event: 'inventory', missing: ['README'] };
+        writeFileSync(join(dir, 'events.jsonl'), `${JSON.stringify(said)}\n`);
+        return { rc: 0 };
+      },
+      port,
+      { follow },
+    );
+    await agent.start();
+    const run = await launch(w.id, 'dc-east-31');
+    await until(async () => /succeeded|failed/.test(String(await stateOf(run.id))), 15_000);
+    await agent.stop();
+    delete queue.wantedOf;
+    expect(await queue.get(run.id)).toMatchObject({ state: 'succeeded' });
+    expect(outputOf(run.id)).toContain('README');
+  }, 30_000);
 
   it('a run that left no record of what it did names its devices as unknown (R2T3-8)', async () => {
     const w = await registered('dc-east-29');
