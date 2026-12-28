@@ -175,6 +175,35 @@ describe('a wrapped playbook is held to the picked devices (AFS-422)', () => {
     expect(none.json().error).toBe('not_ready');
   });
 
+  it('words of a file beside the inventory never widen or narrow the limit (R3T2-1)', async () => {
+    const saved = await call('POST', `/api/v2/projects/${project.id}/files`, {
+      changes: [
+        { op: 'write', path: 'every.yml', text: '- hosts: all\n  tasks: [{ping: }]\n' },
+        { op: 'write', path: 'inv/hosts.yml', text: HOSTS },
+        { op: 'write', path: 'inv/Makefile', text: 'all:\n\tansible-inventory -i . --graph\n' },
+        { op: 'write', path: 'inv/README', text: '* Ask Dana\n! Edit hosts.yml only\n' },
+      ],
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const id = await operationOf('every.yml');
+    const inventory = await call('PATCH', `/api/v2/operations/${id}`, { inventory: 'inv' });
+    expect(inventory.statusCode, inventory.body).toBe(200);
+    const launch = await call('POST', `/api/v2/operations/${id}/launch`, {
+      inputs: { devices: 'all' },
+    });
+    expect(launch.statusCode, launch.body).toBe(201);
+    const { limit_hosts_json } = await database.db
+      .selectFrom('run')
+      .select('limit_hosts_json')
+      .where('id', '=', launch.json().id)
+      .executeTakeFirstOrThrow();
+    const held = JSON.parse(limit_hosts_json ?? '[]') as string[];
+    expect(held).toContain('fw-01');
+    // Ansible takes each of these for a pattern: every host, or all but some.
+    expect(held.filter((h) => /[*!]|^all\b/.test(h))).toEqual([]);
+    await call('POST', `/api/v2/runs/${launch.json().id}/cancel`);
+  });
+
   it('refuses a play on the controller until the operation allows it', async () => {
     const id = await operationOf('report.yml');
     const check = () =>

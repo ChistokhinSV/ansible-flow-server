@@ -59,6 +59,25 @@ import {
 /** The variables a credential gives a run, over an input of the same name (runs/credentials.ts). */
 const SIGN_IN = /^ansible_(user|password|become_(password|method|user))$/;
 
+/**
+ * R3T2-1: a word that in a limit is a pattern: every host (`all:` of a Makefile, a README's `*`),
+ * or an exclusion. No host is called that, and one among the devices would change which others run.
+ */
+const isPattern = (n: string) =>
+  /[*?[\]]|^[!&~]/.test(n) || n.split(/[:,]/).some((p) => p.trim() === 'all');
+
+function onlyHosts(names: InventoryNames): InventoryNames {
+  if (!names.hosts.some(isPattern)) return names;
+  const rest = (hosts: readonly string[]) => hosts.filter((h) => !isPattern(h));
+  return {
+    ...names,
+    hosts: rest(names.hosts),
+    groups: Object.fromEntries(
+      Object.entries(names.groups).map(([n, g]) => [n, { ...g, hosts: rest(g.hosts) }]),
+    ),
+  };
+}
+
 /** What a launch may say beyond its configuration. */
 export type { TypedHosts } from './typedHosts';
 
@@ -476,7 +495,7 @@ export async function prepareLaunch(
       kept
         ? namesIndex(inventoryFs(kept.text), { inventory: INVENTORY_FILE })
         : varsFor(deps).index(project.id, commit, { inventory: inventory ?? '' })
-    ).catch(() => undefined);
+    ).then(onlyHosts, () => undefined);
     return inventoryNames;
   };
   const fields: FormField[] = launchFields(flow.doc, config.inputs, mode === 'check', false);

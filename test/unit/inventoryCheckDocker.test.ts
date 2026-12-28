@@ -11,6 +11,7 @@ import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { wrappedFlowText } from '../../src/server/firstCheck/wrap';
 import { LaunchConfigs } from '../../src/server/launch/configs';
+import { keepPlan, planOf } from '../../src/server/launch/plan';
 import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
@@ -153,6 +154,7 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
       { id: 'u1', login: 'mia' },
       'Edge',
     );
+    await keepPlan(database.db, queued.id, planOf(prepared.launch, prepared.form));
     await ex.fill();
     const end = Date.now() + 240_000;
     while (Date.now() < end) {
