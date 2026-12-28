@@ -23,10 +23,12 @@ import {
 } from '@ansible-flow/core/inventory/plan';
 import { inventoryCandidates } from '@ansible-flow/core/view/inventorySources';
 import type { Git, TreeEntry } from '../projects/git';
-import { asAnsible, asShown } from './ansibleNames';
+import { asShown, readNamed, stopsAt } from './ansibleNames';
 import { rootInventories } from './found';
 import { brokenLine, type HiddenAt, hasSecretWord, hiddenByAnchor, maskText } from './mask';
 import { rangeProblems } from './ranges';
+import type { Said } from './reads';
+import { cfgText, LINK, linkReader, type RepoFs, repoFs } from './repoFs';
 import {
   NAME_MASK,
   namedSecret,
@@ -110,10 +112,24 @@ export class Overlay {
       });
   }
 
+  /** Where a path leads in the end when a link is on its way: such a file is changed there. */
+  async behind(path: string): Promise<string | undefined> {
+    const at = await linkReader(
+      (p) => this.files.get(p)?.mode,
+      (p) => this.target(p),
+    )(path);
+    return 'why' in at || at.path !== path ? ('why' in at ? path : at.path) : undefined;
+  }
+
+  private async target(link: string): Promise<string | undefined> {
+    const bytes = await this.git.read(this.project, this.commit, link).catch(() => undefined);
+    return bytes?.toString('utf8');
+  }
+
   async text(path: string): Promise<string | undefined> {
     const held = this.files.get(path);
     // A link may point anywhere, a big file is not an inventory: neither is read.
-    if (!held || held.mode === '120000' || held.size > INVENTORY_MAX_FILE_BYTES) return undefined;
+    if (!held || held.mode === LINK || held.size > INVENTORY_MAX_FILE_BYTES) return undefined;
     if (held.text !== undefined) return held.text;
     if (++this.reads > INVENTORY_MAX_FILES) return undefined;
     const bytes = await this.git.read(this.project, this.commit, path).catch(() => undefined);
@@ -140,32 +156,12 @@ export class Overlay {
   }
 
   /** The designer's file interface over this overlay. */
-  fs(): InventoryFs {
-    const clean = (p: string) => p.replace(/^\.\//, '').replace(/\/+$/, '');
-    const isDir = (p: string) =>
-      p === '' || [...this.files.keys()].some((f) => f.startsWith(`${p}/`));
-    return {
-      read: (path) => this.text(clean(path)),
-      kind: async (path) => {
-        const p = clean(path);
-        return this.files.has(p) ? 'file' : isDir(p) ? 'dir' : undefined;
-      },
-      list: async (path) => {
-        const p = clean(path);
-        if (!isDir(p)) return undefined;
-        const pre = p ? `${p}/` : '';
-        const names = new Map<string, boolean>();
-        for (const f of this.files.keys())
-          if (f.startsWith(pre)) {
-            const rest = f.slice(pre.length);
-            const name = rest.split('/')[0] as string;
-            names.set(name, (names.get(name) ?? false) || rest.includes('/'));
-          }
-        return [...names]
-          .map(([name, dir]) => ({ name, dir }))
-          .sort((a, b) => a.name.localeCompare(b.name));
-      },
-    };
+  fs(): RepoFs {
+    return repoFs(
+      this.files,
+      (path) => (this.files.get(path)?.mode === LINK ? this.target(path) : this.text(path)),
+      INVENTORY_MAX_FILE_BYTES,
+    );
   }
 }
 
@@ -217,7 +213,7 @@ export async function inventoryChoices(
   overlay: Overlay,
   used: readonly UsedInventory[] = [],
 ): Promise<InventoryChoice[]> {
-  const cfg = (await overlay.text('ansible.cfg')) ?? '';
+  const cfg = cfgText((await overlay.text('ansible.cfg')) ?? '');
   const names = defaultInventory(cfg).map(cleanPath);
   const named = names.filter(inRepo);
   const out: InventoryChoice[] = named.map((path) => ({ path, named: true }));
@@ -357,9 +353,9 @@ export async function modelOfFs(
   inventory: string,
   host?: string,
 ): Promise<{ data: InventoryData; model: InventoryModel; hostVarsLeftOut: boolean }> {
-  const read = await readInventory(fs, inventory);
-  const named = asShown(read);
-  const problems = [...named.problems, ...rangeProblems(read.texts, named.problems)];
+  const { read, strict } = await readNamed(fs, inventory);
+  const named = asShown(read, strict);
+  const problems: Said[] = [...named.problems, ...rangeProblems(read.texts, named.problems)];
   const data = { ...named, problems: problems.map((p) => withoutSecret(p, read.texts)) };
   const overview = inventoryModel(data, { hostVars: false });
   const large = overview.hosts.length > INVENTORY_HOST_VARS_UP_TO;
@@ -371,40 +367,45 @@ export async function modelOfFs(
   return {
     // A change is made in the files as they are.
     data: { ...data, texts: read.texts },
-    model: withoutMasked(model, hiddenByAnchor([...data.texts, ...data.varFiles])),
+    model: await withReasons(
+      withoutMasked(model, hiddenByAnchor([...data.texts, ...data.varFiles])),
+      fs as Partial<RepoFs>,
+    ),
     hostVarsLeftOut: large && !host,
   };
 }
 
-/** Said on the Inventory tab, but Ansible goes on: it skips that key, or reads a value as a name. */
-const GOES_ON =
-  /has a value where its hosts, vars and children belong|a group holds hosts, vars and children only| is a value: write |: a section is a group, \[group:vars\] or \[group:children\]$/;
+/** Why a source was not read, in the words of who tried, not the designer's one guess. */
+async function withReasons(model: InventoryModel, fs: Partial<RepoFs>): Promise<InventoryModel> {
+  if (!fs.why) return model;
+  return {
+    ...model,
+    sources: model.sources.map((s) => {
+      const why = fs.why?.(s.path);
+      return why
+        ? {
+            ...s,
+            changeable: false,
+            reason: `${why}: it could not be read here. Its hosts are known when a run starts.`,
+          }
+        : s;
+    }),
+  };
+}
 
 /**
  * R2T6-1, R2T5-11: why a run with this inventory will not start: the first line at which Ansible
  * stops reading one of its files (2.19 to 2.21), leaving out the hosts and variables after it.
- * Empty `inventory`: what ansible.cfg names. In a folder a file that holds no host is no reason (a
- * README, a requirements file), as in the run's own check.
+ * Empty `inventory`: what ansible.cfg names.
  */
 export async function refusedInventory(
   fs: InventoryFs,
   inventory: string,
 ): Promise<string | undefined> {
-  const read = asAnsible(await readInventory(fs, inventory));
-  const named = new Set(read.named.map(cleanPath));
-  const holds = (file: string) => {
-    if (named.has(file)) return true;
-    if (!read.entries.some((e) => e.file === file)) return false;
-    if (/\.(ya?ml|json|ini)$/i.test(file)) return true;
-    const text = read.texts.find((t) => t.path === file)?.text ?? '';
-    return !/\.\w+$/.test(file) && /^\s*\[[^\]\s]+\]|^[\w-]+:\s*$/m.test(text);
-  };
-  const ofHosts = new Set(read.texts.map((t) => t.path).filter(holds));
-  const first = [...read.problems, ...rangeProblems(read.texts, read.problems)].find(
-    (p) => ofHosts.has(p.file) && !GOES_ON.test(p.message),
-  );
+  const read = await readNamed(fs, inventory);
+  const first = stopsAt(read);
   if (!first) return undefined;
-  return `${first.file}, line ${first.line + 1}: ${withoutSecret(first, read.texts).message}`;
+  return `${first.file}, line ${first.line + 1}: ${withoutSecret(first, read.read.texts).message}`;
 }
 
 /** The answer of GET …/inventory, kept per project, commit, inventory and host asked. */
@@ -662,6 +663,19 @@ export async function planAt(
     );
   const planned = ops.length ? planWithVaulted(data, ops) : { writes: [], renames: [], lines: [] };
   if ('error' in planned) throw new InventoryRefused('refused', planned.error, planned.choose);
+  for (const path of [
+    ...planned.writes.map((w) => pathBefore(w.path, planned.renames)),
+    ...planned.renames.map(([from]) => from),
+  ]) {
+    const behind = await work.behind(path);
+    if (behind)
+      throw new InventoryRefused(
+        'refused',
+        behind === path
+          ? `${path} is behind a link that cannot be followed here: change it on the Files tab. Nothing was changed.`
+          : `${path} is a link to ${behind}: choose that inventory, or change the file on the Files tab. Nothing was changed.`,
+      );
+  }
   const unsafe = await unsafeWrite(work, data, planned);
   if (unsafe) throw new InventoryRefused('refused', `${unsafe}. Nothing was changed.`);
   const lossy = work.notUtf8(planned);

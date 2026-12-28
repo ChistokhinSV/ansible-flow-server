@@ -610,7 +610,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     values: Record<string, string>,
     inventory: InventoryNames | undefined,
   ): Record<string, number> | undefined => {
-    if (!inventory || inventory.dynamic) return undefined;
+    if (!inventory || inventory.dynamic || inventory.cut) return undefined;
     const counts: Record<string, number> = {};
     for (const f of fields)
       if (f.type === 'host_list' && values[f.name]?.trim()) {
@@ -1477,7 +1477,11 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
     }
     if (groups.length) {
       const inventory = await inventoryOf(config, prepared.form);
-      const missing = inventory && !inventory.dynamic && groups.find((g) => !inventory.groups[g]);
+      const missing =
+        inventory &&
+        !inventory.dynamic &&
+        !inventory.cut &&
+        groups.find((g) => !inventory.groups[g]);
       if (missing)
         throw new ActionError(
           'invalid',

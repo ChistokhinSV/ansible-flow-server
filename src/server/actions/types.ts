@@ -316,6 +316,10 @@ export interface ActionHosts {
   sizes?: Record<string, number>;
   /** Why there are no names to pick. */
   why?: string;
+  /** Why a part of the inventory could not be read here: other names may be typed, the run checks them. */
+  unread?: string;
+  /** The file and line at which Ansible stops reading the inventory: a run will not start. */
+  stops?: string;
   /** AFS-447: the publication's scope; who is held to it is offered only names inside it. */
   scope?: { allow: string[]; max: number };
 }

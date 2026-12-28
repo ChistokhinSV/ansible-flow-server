@@ -135,7 +135,7 @@ export function pickedWords(picked: readonly string[], sizes: Record<string, num
 
 /** AFS-207: how many hosts a host list's value names, from the group sizes the form read. */
 function countOf(value: string, hosts: ActionHosts | undefined): number | undefined {
-  if (!hosts?.sizes || hosts.dynamic) return undefined;
+  if (!hosts?.sizes || hosts.dynamic || hosts.unread) return undefined;
   let n = 0;
   for (const name of names(value)) n += hosts.sizes[name] ?? 1;
   return n;
@@ -436,6 +436,10 @@ interface Picks {
   why?: string;
   /** AFS-215: a dynamic source finds hosts when it runs: other names may be typed. */
   dynamic?: boolean;
+  /** Why a part of the inventory could not be read here: other names may be typed too. */
+  unread?: string;
+  /** The file and line at which Ansible stops reading the inventory. */
+  stops?: string;
 }
 
 /** AFS-215: how many names the picker lists at once; a search narrows the rest. */
@@ -470,7 +474,7 @@ function HostPicker({
   const all = p?.names ?? [];
   const sizes = p?.sizes ?? {};
   // Free names: a source that finds hosts when it runs, or nothing to pick from.
-  const free = !!p && (!!p.dynamic || (!all.length && !!p.why));
+  const free = !!p && (!!p.dynamic || !!p.unread || (!all.length && !!p.why));
   const typed = query.trim();
   const q = typed.toLowerCase();
   const matching = all.filter((n) => !q || n.toLowerCase().includes(q));
@@ -616,8 +620,13 @@ function HostPicker({
         <small className="muted" id={`${id}-hint`}>
           {hint}
           {free
-            ? `${hint ? ' ' : ''}${p?.dynamic ? 'Names the inventory finds when it runs may be typed: they are checked when the run starts.' : `${p?.why ?? ''}.`}`
+            ? `${hint ? ' ' : ''}${p?.unread ? `The inventory could not be read here: ${p.unread}. Other names may be typed: they are checked when the run starts.` : p?.dynamic ? 'Names the inventory finds when it runs may be typed: they are checked when the run starts.' : `${p?.why ?? ''}.`}`
             : ''}
+        </small>
+      )}
+      {p?.stops && all.length > 0 && (
+        <small className="bad-text">
+          A run will not start: Ansible stops reading the inventory at {p.stops}.
         </small>
       )}
       {problem && (
@@ -856,13 +865,22 @@ export function picksFor(
     const inGroup = data.inGroup?.[field.group];
     return inGroup?.length
       ? { names: inGroup }
-      : { names: [], why: `The inventory names no hosts in ${field.group}` };
+      : {
+          names: [],
+          why: data.unread
+            ? `Who is in ${field.group} cannot be told: the inventory could not be read here (${data.unread})`
+            : data.stops
+              ? `A run will not start: Ansible stops reading the inventory at ${data.stops}`
+              : `The inventory names no hosts in ${field.group}`,
+        };
   }
   return {
     names: [...data.groups, ...data.hosts],
     ...(data.sizes ? { sizes: data.sizes } : {}),
     ...(data.why ? { why: data.why } : {}),
     ...(data.dynamic ? { dynamic: true } : {}),
+    ...(data.unread ? { unread: data.unread } : {}),
+    ...(data.stops ? { stops: data.stops } : {}),
   };
 }
 

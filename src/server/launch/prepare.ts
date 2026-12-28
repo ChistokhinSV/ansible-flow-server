@@ -26,7 +26,7 @@ import {
   inventoryFs,
   modelOfText,
 } from '../inventories/store';
-import { namesIndex } from '../inventory/ansibleNames';
+import { commentedSources, namesIndex } from '../inventory/ansibleNames';
 import { type Git, GitError, refProblem, type TreeEntry } from '../projects/git';
 import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
@@ -766,17 +766,26 @@ export async function prepareLaunch(
           files,
           sets,
           stats,
-          reading: async () =>
-            readInventoryVars(
+          reading: async () => {
+            const cfg = kept || inventory ? undefined : await readText('ansible.cfg');
+            const said = typeof cfg === 'string' ? commentedSources(cfg) : undefined;
+            const got = await readInventoryVars(
               deps.git,
               project.id,
               commit,
               await treeOf(),
               kept
                 ? { own: (await inventoryFs(kept.text).read(INVENTORY_FILE)) ?? '' }
-                : { inventory: inventory ?? '' },
+                : { inventory: inventory ?? said?.[0] ?? '' },
               await namesOf(),
-            ),
+            );
+            return said && said.length > 1
+              ? {
+                  ...got,
+                  unread: [...got.unread, 'ansible.cfg has a comment behind several inventories'],
+                }
+              : got;
+          },
         }
       : {}),
   });

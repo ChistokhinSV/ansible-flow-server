@@ -68,6 +68,10 @@ export function scopeProblem(
 ): ScopeRefusal | undefined {
   if (!inventory)
     return refusal('The inventory cannot be read now, so the scope cannot be checked: try again');
+  if (inventory.unread)
+    return refusal(
+      `The scope cannot be checked: the inventory could not be read here (${inventory.unread})`,
+    );
   const allowed = allowedOf(scope, inventory);
   const lists: { field?: string; names: string[] }[] = [];
   const asList = (v: unknown): string[] =>

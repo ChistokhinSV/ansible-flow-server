@@ -50,7 +50,9 @@ Problems Ansible would refuse in the files (a host written in two forms, a range
 as `sw[01-04]` for `sw[01:04]`, a group name Ansible warns
 about) are listed above the tree, with the file and line. So are variables files Ansible does not
 read, such as `group_vars/core.yml` beside a folder `group_vars/core/`, and files too large to read
-here. Where such a line makes Ansible stop reading (a `; comment` behind a host in an INI file too), the
+here. What Ansible refuses and what it only reads another way are two lists. A name written twice in one
+YAML file is of the second kind: the last one counts, as in a run, and the file is not changed here
+until the others are taken out. Where a refused line makes Ansible stop reading (a `; comment` behind a host in an INI file too), the
 launch page says that a run will not start, with the file and line.
 
 ### What cannot be changed here, and why
@@ -62,6 +64,7 @@ The tab says why on the row:
 | A host of a range, `sw-edge-[01:04]`        | From a range in `inventories/lab.ini`: its line is not edited; its variables still go to `host_vars/` |
 | A dynamic source (`netbox.yml`, a script)   | Dynamic source `inventories/netbox.yml` (an inventory plugin): its hosts are known when a run starts  |
 | A vaulted file, `group_vars/edge/vault.yml` | A vaulted file: its variables are listed by name and never changed here                               |
+| A file that could not be read here          | Why: encrypted with Ansible Vault, over 1 MB, or a link that leads out of the repository              |
 | A YAML anchor or alias, a TOML inventory    | The reason, in the designer's words                                                                   |
 
 Static YAML and INI inventories are changed here. Dynamic sources are read-only: their hosts are

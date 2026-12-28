@@ -1812,7 +1812,10 @@ export function LaunchConfigPage({
     ? new Set([...hostNames.data.hosts, ...hostNames.data.groups])
     : undefined;
   const pickable = (value: string) =>
-    !!known?.size && !hostNames.data?.dynamic && listNames(value).every((n) => known.has(n));
+    !!known?.size &&
+    !hostNames.data?.dynamic &&
+    !hostNames.data?.unread &&
+    listNames(value).every((n) => known.has(n));
   // AFS-140: a problem goes once the field it is about is changed.
   const settle = (field: string) =>
     setProblems((before) =>

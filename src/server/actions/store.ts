@@ -1014,6 +1014,10 @@ export interface InventoryNames {
   cut?: string;
   /** Why Ansible reads none of the hosts of one of its files: the name of a host is a number. */
   refused?: string;
+  /** The file and line at which Ansible stops reading it. */
+  stops?: string;
+  /** Why a part of it could not be read here, though a run reads it (`cut` is set then). */
+  unread?: string;
   /** Its variables' definitions, where they were read. */
   defs?: Record<
     string,
@@ -1067,7 +1071,9 @@ export function hostProblem(
   const unknown = got.unknown[0];
   // AFS-254: a choice is checked too: the inventory may not have it (or no longer).
   if (!inventory.dynamic && !inventory.cut && unknown !== undefined)
-    return at(`${unknown.slice(0, 60)} is not a host or group of the inventory`);
+    return at(
+      `${unknown.slice(0, 60)} is not a host or group of the inventory${inventory.stops ? ` (Ansible stops reading it at ${inventory.stops})` : ''}`,
+    );
   if (!field.max) return undefined;
   // AFS-215: a one-host input never takes a group, of whatever size: the person picks the host.
   if (field.max === 1) {
@@ -1115,6 +1121,8 @@ export function outsideGroup(
   field: Pick<ActionField, 'name' | 'label' | 'group'>,
   text: string,
   hosts: readonly string[],
+  /** Why nobody knows here who is in the group. */
+  unread?: string,
 ): { field: string; message: string } | undefined {
   if (!field.group) return undefined;
   const outside = names(text).find((n) => n !== field.group && !hosts.includes(n));
@@ -1122,7 +1130,9 @@ export function outsideGroup(
     ? undefined
     : {
         field: field.name,
-        message: `${field.label}: ${outside.slice(0, 60)} is not in ${field.group}`,
+        message: unread
+          ? `${field.label}: whether ${outside.slice(0, 60)} is in ${field.group} cannot be checked. The inventory could not be read here: ${unread}`
+          : `${field.label}: ${outside.slice(0, 60)} is not in ${field.group}`,
       };
 }
 
