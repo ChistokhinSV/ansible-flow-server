@@ -13,6 +13,11 @@
 // AFS-461: not after the server took it away (its last event is `refused`, or it answers 401, 403,
 // 404 or 410): the stream is over then, and the page says so. Each stream is refused by itself; a
 // sign-in that ended concerns all of them, so the others, in every tab, ask whether theirs did.
+//
+// R3T6-3: a line can also go silent without an error. The server says `alive` every 15 s; a stream
+// that is held and hears nothing for longer is opened again, and the page says that it is not up to
+// date (behind.ts) until it is.
+import { sayBehind, sayUpToDate } from './behind';
 import { isRefusal, type Refusal, refusalOf, sayRefused } from './refused';
 
 /** Streams held open by all tabs together: with one opened for a moment, two connections are free. */
@@ -37,6 +42,10 @@ const AGAIN_HIDDEN_MS = 20_000;
 /** After a break: soon, then less often while nothing answers. */
 const RETRY_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
+/** Two words of the server missed, and some room. */
+export const SILENT_MS = 40_000;
+/** A break shorter than this (a restart, a proxy) is not worth a word on the page. */
+export const BREAK_MS = 5_000;
 
 export interface LiveOptions {
   /** Where the stream is, asked each time it is opened. */
@@ -229,6 +238,10 @@ const onAsleep = () => {
     stream.sleep();
   }
 };
+/** The computer is on a network again. */
+const onOnline = () => {
+  for (const stream of [...open]) stream.now();
+};
 const onAwake = () => {
   asleep = false;
   sayAll();
@@ -245,6 +258,7 @@ function join(stream: LiveStream): void {
     window.addEventListener('storage', onStorage);
     window.addEventListener('pagehide', onAsleep);
     window.addEventListener('pageshow', onAwake);
+    window.addEventListener('online', onOnline);
     ticking = setInterval(sayAll, TICK_MS);
   }
   open.add(stream);
@@ -265,6 +279,7 @@ function part(stream: LiveStream): void {
   window.removeEventListener('storage', onStorage);
   window.removeEventListener('pagehide', onAsleep);
   window.removeEventListener('pageshow', onAwake);
+  window.removeEventListener('online', onOnline);
   clearInterval(ticking);
 }
 
@@ -281,6 +296,11 @@ export class LiveStream {
   /** The end of an opening for a moment: when quiet, and at the latest. */
   private quiet: ReturnType<typeof setTimeout> | undefined;
   private longest: ReturnType<typeof setTimeout> | undefined;
+  /** When the server was heard last. */
+  private heard = Date.now();
+  private silent: ReturnType<typeof setTimeout> | undefined;
+  /** Until the page says that it is not up to date. */
+  private losing: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly o: LiveOptions) {
     this.first = !!o.first;
@@ -301,7 +321,8 @@ export class LiveStream {
       clearTimeout(this.quiet);
       clearTimeout(this.longest);
       giveTurn(this.id);
-      if (!this.source) this.connect();
+      if (this.source) this.listen(SILENT_MS);
+      else this.connect();
       return;
     }
     if (was) this.o.yields?.();
@@ -318,6 +339,7 @@ export class LiveStream {
   close(): void {
     this.over = true;
     this.stop();
+    this.found();
     part(this);
   }
 
@@ -333,11 +355,37 @@ export class LiveStream {
   /** Closed until the tab is there again. */
   sleep(): void {
     this.stop();
+    clearTimeout(this.losing);
+    this.losing = undefined;
     this.held = undefined;
+  }
+
+  /** A held stream has `ms` to be heard; then it is taken for broken, whatever the browser says. */
+  private listen(ms: number): void {
+    clearTimeout(this.silent);
+    if (!this.held || !this.source) return;
+    this.silent = setTimeout(() => {
+      this.lost();
+      this.stop();
+      this.later(0);
+    }, ms);
+  }
+
+  private lost(): void {
+    const left = BREAK_MS - (Date.now() - this.heard);
+    this.losing ??= setTimeout(() => sayBehind(this.id, this.heard), Math.max(0, left));
+  }
+
+  private found(): void {
+    this.heard = Date.now();
+    clearTimeout(this.losing);
+    this.losing = undefined;
+    sayUpToDate(this.id);
   }
 
   private stop(): void {
     clearTimeout(this.next);
+    clearTimeout(this.silent);
     clearTimeout(this.quiet);
     clearTimeout(this.longest);
     const source = this.source;
@@ -376,9 +424,22 @@ export class LiveStream {
       clearTimeout(this.quiet);
       this.quiet = setTimeout(leave, QUIET_MS);
     };
-    if (!this.held) this.longest = setTimeout(leave, ANSWER_MS);
+    if (this.held) this.listen(ANSWER_MS);
+    else
+      this.longest = setTimeout(() => {
+        if (mine() && !this.held) this.lost();
+        leave();
+      }, ANSWER_MS);
+    const heard = () => {
+      this.found();
+      this.listen(SILENT_MS);
+    };
+    source.addEventListener('alive', () => {
+      if (mine()) heard();
+    });
     source.addEventListener('open', () => {
       if (!mine()) return;
+      heard();
       this.retry = RETRY_MS;
       moment();
       if (!this.held) {
@@ -391,6 +452,7 @@ export class LiveStream {
     source.addEventListener('error', () => {
       if (!mine()) return;
       const refused = source.readyState === 2;
+      this.lost();
       this.stop();
       const wait = this.retry;
       this.retry = Math.min(this.retry * 2, RETRY_MAX_MS);
@@ -415,6 +477,7 @@ export class LiveStream {
     for (const [kind, hear] of Object.entries(this.o.on))
       source.addEventListener(kind, (event) => {
         if (!mine()) return;
+        heard();
         moment();
         const data = JSON.parse((event as MessageEvent).data || 'null') as unknown;
         if (kind === this.o.end) this.close();

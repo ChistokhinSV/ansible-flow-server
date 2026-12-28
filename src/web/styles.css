@@ -9116,7 +9116,8 @@ button[data-run-stop]:hover:not([aria-disabled="true"]),
 .refused-note span {
   flex: 1 1 16rem;
 }
-.not-live main * {
+.not-live main *,
+.behind main * {
   animation: none !important;
 }
 

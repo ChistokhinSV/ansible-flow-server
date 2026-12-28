@@ -29,6 +29,7 @@ import { ApiDocs } from './apiPage';
 import { APPROVALS_CHANGED, ApprovalsPage } from './approvals';
 import { AuditPage } from './audit';
 import { AwxImportPage } from './awxImport';
+import { BehindNotice } from './behindNotice';
 import { CertificateBanner, CertificatePage } from './certificate';
 import { useNarrow } from './debugger';
 import { Entry, Setup, SignIn } from './entry';
@@ -1411,6 +1412,7 @@ export function App() {
           </div>
           <main id="main" className={kind}>
             <RefusedNotice path={path} />
+            <BehindNotice />
             {me.admin && <CertificateBanner path={path} />}
             <BarSlot.Provider value={barSlot}>
               {/* AFS-175: Home waits to know whether actions are all this person has. */}

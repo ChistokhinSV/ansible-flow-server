@@ -16,6 +16,7 @@ import {
   type LaunchConfig,
   type Run,
 } from './api';
+import { behindSince } from './behind';
 import { ask } from './confirm';
 import { useNarrow } from './debugger';
 import { AWAY_WORDS, allFit, changeWords, oldValueWords, subjectOf } from './draftWords';
@@ -691,7 +692,7 @@ export function FlowPage({
   useEffect(() => {
     if (!waitsWhileEditing) return;
     setClock(Date.now());
-    const timer = setInterval(() => refusedNow() ?? setClock(Date.now()), 15_000);
+    const timer = setInterval(() => refusedNow() ?? behindSince() ?? setClock(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, [waitsWhileEditing]);
   // AFS-287: a canvas loaded again while a debug run is in place here (after Stop editing, in

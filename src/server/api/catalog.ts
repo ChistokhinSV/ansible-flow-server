@@ -1146,7 +1146,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     R,
   )(
-    'The run as it goes, as server-sent events: run, view, output, end',
+    'The run as it goes, as server-sent events: run, view, output, end, and `alive` every 15 seconds while the server can read it (every stream has it)',
     EVENTS('run, view, output and end: the run as it goes'),
   ),
   'POST /api/v1/runs/:id/cancel': S(

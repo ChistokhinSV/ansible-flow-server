@@ -32,6 +32,7 @@ import type {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf } from '../access/grants';
+import { KEEP_ALIVE_MS, sayAlive } from '../api/streams';
 import { signedIn } from '../auth/guards';
 import type { SessionUser } from '../auth/sessions';
 import type { Schema } from '../db/schema';
@@ -52,7 +53,6 @@ const HERE_MS = 45_000;
 const FLUSH_MS = 3_000;
 /** How often a stream reads the draft's revision (an edit made through another server). */
 const LOOK_MS = 1_500;
-const KEEP_ALIVE_MS = 25_000;
 /** AFS-393: how long the role list waits for an image's collection roles the first time. */
 const ROLES_WAIT_MS = 20_000;
 
@@ -402,10 +402,12 @@ export function registerDrafts(
       savingListeners.set(id, savingSet);
       // An edit made through another server is seen here by its revision; a draft saved or
       // discarded there is gone here.
+      let looked = Date.now();
       const looking = setInterval(() => {
         void drafts
           .text(id)
           .then((t) => {
+            looked = Date.now();
             if (!t) {
               send('discarded', {});
               finish();
@@ -415,7 +417,7 @@ export function registerDrafts(
           .catch(() => undefined);
       }, LOOK_MS);
       const alive = setInterval(() => {
-        if (open) raw.write(': still here\n\n');
+        if (open) sayAlive(raw, looked);
       }, KEEP_ALIVE_MS);
       const finish = () => {
         if (!open) return;

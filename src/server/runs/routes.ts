@@ -18,6 +18,7 @@ import { hostOutput, type OutputEntry } from '@ansible-flow/core/run/events';
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { accessOf } from '../access/grants';
+import { KEEP_ALIVE_MS, sayAlive } from '../api/streams';
 import { closeGates, type Gate, gatesOf } from '../approvals/gates';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
@@ -36,7 +37,6 @@ const NONE = { error: 'not_found', message: 'No such run' };
 const FIRST_OUTPUT = 1024 * 1024;
 /** How often a watcher's stream looks at the run's record, and says it is still there. */
 const LOOK_MS = 1000;
-const KEEP_ALIVE_MS = 15_000;
 
 /**
  * AFS-485: how much of the output's `bytes` ends whole: not inside a letter of more bytes than
@@ -429,9 +429,11 @@ export function registerRuns(
         else if (news.kind === 'output') void flush();
       });
       // The record is looked at too: a run another server has, a cancel, a run that ended.
+      let looked = Date.now();
       looking = setInterval(() => {
         void (async () => {
           const at = await queue.changedAt(id);
+          looked = Date.now();
           if (at === changed) return;
           changed = at;
           run = await nameOne(await queue.get(id));
@@ -441,7 +443,7 @@ export function registerRuns(
         })().catch(() => undefined);
       }, LOOK_MS);
       alive = setInterval(() => {
-        if (streaming) raw.write(': still here\n\n');
+        if (streaming) sayAlive(raw, looked);
       }, KEEP_ALIVE_MS);
       return reply;
     },

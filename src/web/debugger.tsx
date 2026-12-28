@@ -35,6 +35,7 @@ import {
 } from 'react';
 import { pauseTitle } from '../server/runs/words';
 import { ApiError, api, type Run } from './api';
+import { behindSince } from './behind';
 import { ask } from './confirm';
 import { refusedNow } from './refused';
 import { type ShownStep, stepKey, stepLine, stepName, stopsIn } from './stepBar';
@@ -779,7 +780,7 @@ export function useDebugSession({
 
   useEffect(() => {
     if (!pause) return;
-    const timer = setInterval(() => refusedNow() ?? setNow(Date.now()), 15_000);
+    const timer = setInterval(() => refusedNow() ?? behindSince() ?? setNow(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, [pause]);
 

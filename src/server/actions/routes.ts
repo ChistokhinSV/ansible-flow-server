@@ -25,7 +25,7 @@ import type { LaunchField } from '@ansible-flow/core/run/launch';
 import { parseInput } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { type Access, accessOf, atLeast } from '../access/grants';
-import { asNow, endRefused } from '../api/streams';
+import { asNow, endRefused, KEEP_ALIVE_MS, sayAlive } from '../api/streams';
 import { versionOf } from '../api/versions';
 import { approveHolders, decidersOf, gatesOf } from '../approvals/gates';
 import { changersOf, type LaunchedThrough, throughOf } from '../approvals/shapers';
@@ -130,7 +130,6 @@ const NO_RUN = { error: 'not_found', message: 'No such run' };
 const LOOK_MS = 1000;
 /** AFS-207: the same person, action and values within this long is taken for the same press. */
 const TWIN_MS = 30_000;
-const KEEP_ALIVE_MS = 15_000;
 
 const SETTINGS = {
   type: 'object',
@@ -1280,6 +1279,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         });
         let open = true;
         let last = '';
+        let looked = Date.now();
         const send = async () => {
           if (!open) return;
           if (!(await queue.get(id))) return;
@@ -1295,6 +1295,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           }
           const { run } = may;
           const now = await progress(may);
+          looked = Date.now();
           const said = JSON.stringify(now);
           if (said !== last && open) {
             last = said;
@@ -1332,7 +1333,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         });
         looking = setInterval(() => void send().catch(() => undefined), LOOK_MS * 2);
         alive = setInterval(() => {
-          if (open) raw.write(': still here\n\n');
+          if (open) sayAlive(raw, looked);
         }, KEEP_ALIVE_MS);
         return reply;
       },
