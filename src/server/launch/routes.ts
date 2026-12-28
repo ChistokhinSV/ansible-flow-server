@@ -12,6 +12,7 @@
 
 import { modelOf } from '@ansible-flow/core/flow/model';
 import { flowInputUses } from '@ansible-flow/core/flow/origin';
+import type { FlowNode } from '@ansible-flow/core/flow/types';
 import { indexInputs } from '@ansible-flow/core/inventory/varIndex';
 import { checkInputs } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -238,11 +239,41 @@ export async function inputOrigins(
       : undefined;
   const uses = flowInputUses(modelOf(flow.doc), index ? { index } : {});
   return {
-    origins: Object.fromEntries(Object.entries(uses).map(([name, use]) => [name, use.text])),
+    origins: Object.fromEntries(
+      Object.entries(uses).map(([name, use]) => [name, mayBeRead(use.text, flow.doc.nodes)]),
+    ),
     // AFS-410: the devices of a dynamic source are decided when the run starts.
     ...(index?.dynamic ? { dynamic: true } : {}),
     ...(inventoryProblem ? { inventoryProblem } : {}),
   };
+}
+
+/**
+ * R3T6-7: "No step reads it" is not known when a role, a playbook, a task file or a template of the
+ * flow sees every input. The designer after 2.0.0-rc.10 says it itself (`mayReadInputs`), and its
+ * words are left as they are: when the server moves to it, this goes.
+ */
+export function mayBeRead(text: string, nodes: readonly FlowNode[]): string {
+  const unread = /^No step reads it(, though a run must give it)?/;
+  if (!unread.test(text)) return text;
+  const names = new Set<string>();
+  for (const { impl } of nodes) {
+    if (!impl?.ref) continue;
+    const module = impl.ref.replace(/^ansible\.(builtin|legacy)\./, '');
+    const param = (name: string) =>
+      typeof impl.params?.[name] === 'string' ? ` ${impl.params[name]}` : '';
+    if (impl.kind === 'role') names.add(`the role ${impl.ref}`);
+    else if (impl.kind === 'playbook') names.add(`the playbook ${impl.ref}`);
+    else if (impl.kind !== 'module') continue;
+    else if (module === 'import_role') names.add(`the role${param('name')}`);
+    else if (module === 'include_tasks' || module === 'import_tasks')
+      names.add(`the task file${param('file') || param('_raw_params')}`);
+    else if (module === 'template') names.add(`the template${param('src')}`);
+  }
+  const [first, ...more] = names;
+  if (!first) return text;
+  const who = more.length ? `${first} or ${more.length} more` : first;
+  return text.replace(unread, `No step names it, but ${who} may read it`);
 }
 
 /** Why Ansible would not read the repository's inventory of this launch to its end. */
