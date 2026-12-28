@@ -12,7 +12,7 @@ import type { Schema } from '../db/schema';
 import { defaultBody, defaultMessage } from './changeWords';
 import { type Git, GitError, MAX_FILE_BYTES, refProblem, type TreeEntry } from './git';
 import { missingFiles } from './notHeld';
-import { archiveFiles, MAX_FILES } from './start';
+import { archiveFiles, fileAndFolder, MAX_FILES } from './start';
 import { type Project, recordPushes } from './store';
 import type { ProjectSync } from './sync';
 
@@ -265,13 +265,8 @@ export async function planChanges(
     }
   }
   // A path cannot be a file and a folder at once.
-  const paths = [...tree.keys()].sort();
-  for (let i = 0; i + 1 < paths.length; i++) {
-    const a = paths[i] as string;
-    const b = paths[i + 1] as string;
-    if (b.startsWith(`${a}/`))
-      throw new FilesRefused('invalid', `${a} would be a file and a folder at once`);
-  }
+  const both = fileAndFolder(tree);
+  if (both) throw new FilesRefused('invalid', `${both} would be a file and a folder at once`);
   return tree;
 }
 
