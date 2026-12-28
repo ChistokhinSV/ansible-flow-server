@@ -47,6 +47,21 @@ export const runsWhenEmpty = (
     : undefined;
 
 /**
+ * Whether the spaces round a one-line text go as it is read: said at the field, since they can be
+ * meant (a banner). A text that started with such spaces, or has several lines, keeps them.
+ */
+export const losesSpaces = (
+  field: { type?: string | undefined; text: string },
+  text: string,
+): boolean =>
+  (field.type === undefined || field.type === 'string' || field.type === 'any') &&
+  !!text.trim() &&
+  text !== text.trim() &&
+  text !== field.text &&
+  !`${text}${field.text}`.includes('\n') &&
+  field.text === field.text.trim();
+
+/**
  * The texts of a form as a launch sends them. A field that started empty and stayed so is not given;
  * one that had a value and was emptied is given empty, so its start value does not come back.
  */

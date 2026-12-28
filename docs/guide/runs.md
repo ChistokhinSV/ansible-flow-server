@@ -48,7 +48,8 @@ is given empty; one that started empty and stayed so is not given, so the invent
 number or a yes or no has no empty value: emptied, it runs with its start value or the flow's
 default, which the form then shows; with neither, it is not given. A secret given as an empty text
 reaches the run empty, unless a value is stored for it. Over the API, `[]` is the input given empty
-and `null` is an input not given. **Run again** at the same commit gives just what the run had.
+and `null` is an input not given. Spaces before and after a one-line text typed at launch are
+left out, and the form says so; a text of several lines keeps them. **Run again** at the same commit gives just what the run had.
 
 A host list takes names separated by commas, or a JSON list. A device whose name has a blank in it is
 written `["core 01"]` (in **Limit**: `core 01,`, with a comma after it): Ansible would read `core 01`

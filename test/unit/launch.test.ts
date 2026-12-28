@@ -9,6 +9,7 @@ import { engineFor } from '@ansible-flow/core/engine/engines';
 import { parseFlow } from '@ansible-flow/core/flow/document';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { LaunchField } from '@ansible-flow/core/run/launch';
+import { parseInput } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/server/app';
@@ -32,6 +33,7 @@ import {
   withoutSecrets,
 } from '../../src/server/launch/prepare';
 import type { InventoryReader } from '../../src/server/launch/routes';
+import { losesSpaces } from '../../src/server/launch/values';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import {
@@ -1058,6 +1060,20 @@ describe('a host list typed as JSON (AFS-191)', () => {
   });
   const read = (devices: string, inv: typeof inventory | (() => Promise<undefined>) = inventory) =>
     readHostLists(fields, { devices, note: '[x' }, inv);
+  it('says when the spaces round a text go (R3T1-7)', () => {
+    const typed = { type: 'string', text: '' };
+    expect(losesSpaces(typed, ' a ')).toBe(true);
+    expect(parseInput('string', ' a ')).toEqual({ value: 'a' });
+    for (const [field, text] of [
+      [typed, 'a b'],
+      [typed, ' '],
+      [typed, ' a\nb '],
+      [{ type: 'string', text: ' a' }, ' b '],
+      [{ type: 'integer', text: '' }, ' 1 '],
+    ] as const)
+      expect(losesSpaces(field, text), text).toBe(false);
+  });
+
   it('reads as its names; commas and other inputs are left as typed', async () => {
     expect(await read(' ["a", "b", 7] ')).toMatchObject({
       inputs: { devices: ['a', 'b', '7'] },
