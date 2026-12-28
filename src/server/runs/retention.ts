@@ -1,13 +1,14 @@
-// How long ended runs are kept: a run older than `days`, or beyond the newest `perFlow` ended
-// runs of its flow in its project, goes, with its output and the designer's run folder. Runs
-// that are going are never removed.
+// How long ended runs are kept: a run that ended more than `days` ago, or beyond the `perFlow`
+// runs of its flow in its project that ended last, goes, with its output and the designer's run
+// folder. Counted from its end, not its start: a run may wait for an approval for longer than runs
+// are kept, and what it then did must stay to be read. Runs that are going are never removed.
 import { rm } from 'node:fs/promises';
 import type { Kysely } from 'kysely';
 import type { Schema } from '../db/schema';
 import { ACTIVE } from './queue';
 
 export interface Retention {
-  /** Ended runs older than this many days go. */
+  /** Runs that ended more than this many days ago go. */
   days: number;
   /** Of one flow in one project, at most this many ended runs stay. */
   perFlow: number;
@@ -26,8 +27,17 @@ export async function pruneRuns(
   const cutoff = new Date(now.getTime() - keep.days * 24 * 60 * 60 * 1000).toISOString();
   const ended = await db
     .selectFrom('run')
-    .select(['id', 'project_id', 'flow_file', 'created_at', 'run_dir', 'segments_json', 'kind'])
+    .select((eb) => [
+      'id',
+      'project_id',
+      'flow_file',
+      'run_dir',
+      'segments_json',
+      'kind',
+      eb.fn.coalesce('ended_at', 'created_at').as('ended'),
+    ])
     .where('state', 'not in', [...ACTIVE])
+    .orderBy('ended', 'desc')
     .orderBy('created_at', 'desc')
     .execute();
   const seen = new Map<string, number>();
@@ -35,13 +45,13 @@ export async function pruneRuns(
   for (const run of ended) {
     // AFS-45: a scenario check's job is not one of the flow's runs: it goes by age only.
     if (run.kind === 'scenarios') {
-      if (run.created_at < cutoff) gone.push(run);
+      if (run.ended < cutoff) gone.push(run);
       continue;
     }
     const flow = `${run.project_id}\u0000${run.flow_file}`;
     const rank = (seen.get(flow) ?? 0) + 1;
     seen.set(flow, rank);
-    if (run.created_at < cutoff || rank > keep.perFlow) gone.push(run);
+    if (run.ended < cutoff || rank > keep.perFlow) gone.push(run);
   }
   for (const run of gone) {
     await db.deleteFrom('run').where('id', '=', run.id).execute();
