@@ -82,6 +82,10 @@ function show(question: string, options: AskOptions): Promise<boolean> {
     }
     options.signal?.addEventListener('abort', () => finish(false), { once: true });
     no.addEventListener('click', () => finish(false));
+    // A tap beside the dialog (the second of a double tap) leaves the focus on its button.
+    dialog.addEventListener('mousedown', (event) => {
+      if (event.target === dialog) event.preventDefault();
+    });
     // A modal dialog's Escape is a `cancel`; where there is no modal (an older browser), the key.
     dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
