@@ -20,7 +20,8 @@ const GLOB = /[*?]/;
 /** `*` any run of characters, `?` one; everything else as written (readScope takes no other). */
 const globOf = (pattern: string): RegExp =>
   new RegExp(
-    `^${[...pattern].map((c) => (c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.-]/g, '\\$&'))).join('')}$`,
+    `^${[...pattern].map((c) => (c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.+()]/g, '\\$&'))).join('')}$`,
+    'u',
   );
 
 /** The inventory hosts a scope allows, and its patterns to match other names against. */
@@ -28,7 +29,8 @@ function allowedOf(scope: PublicationScope, inventory: InventoryNames) {
   const hosts = new Set<string>();
   const globs: RegExp[] = [];
   for (const a of scope.allow)
-    if (inventory.groups[a]) for (const h of groupHosts(inventory.groups, a) ?? []) hosts.add(h);
+    if (Object.hasOwn(inventory.groups, a))
+      for (const h of groupHosts(inventory.groups, a) ?? []) hosts.add(h);
     else if (GLOB.test(a)) globs.push(globOf(a));
     else hosts.add(a);
   return (name: string) => hosts.has(name) || globs.some((g) => g.test(name));

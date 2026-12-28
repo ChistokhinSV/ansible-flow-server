@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { commitReader, readInventoryVars } from '../../src/server/launch/reading';
 import { Git } from '../../src/server/projects/git';
+import { followLinks } from '../../src/server/projects/links';
 
 const root = mkdtempSync(join(tmpdir(), 'afs-scope-reading-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -101,12 +102,6 @@ describe('the variables of an inventory, for a device scope', () => {
     expect(await unread({ 'host_vars/fw-01.yml': big })).toEqual([
       expect.stringMatching(/^host_vars\/fw-01\.yml is too large/),
     ]);
-    expect(
-      await unread({ 'group_vars/edge.yml': 'link:../shared.yml', 'shared.yml': 'a: 1\n' }),
-    ).toEqual(['group_vars/edge.yml is a link, which is not followed']);
-    expect(await unread({ group_vars: 'link:shared', 'shared/all.yml': 'a: 1\n' })).toEqual([
-      'group_vars is a link, which is not followed',
-    ]);
     expect(await unread({ 'group_vars/all.yml': Buffer.from([0x61, 0x3a, 0xff, 0xfe]) })).toEqual([
       'group_vars/all.yml is not UTF-8 text',
     ]);
@@ -115,8 +110,64 @@ describe('the variables of an inventory, for a device scope', () => {
     ]);
   });
 
+  it('follows a link inside the repository, wherever it stands in the path (R3T2-3)', async () => {
+    const evil = "ansible_host: '{{ where }}'\n";
+    const prod = 'inventories/prod';
+    for (const files of [
+      { 'group_vars/edge.yml': 'link:../shared.yml', 'shared.yml': evil },
+      { group_vars: 'link:shared', 'shared/all.yml': evil },
+      { [`${prod}/group_vars`]: 'link:../../group_vars', 'group_vars/all.yml': evil },
+      { [`${prod}/group_vars/all/00.yml`]: 'link:../../../../shared.yml', 'shared.yml': evil },
+      { [`${prod}/host_vars/fw-01`]: 'link:../../../per/fw-01', 'per/fw-01/net.yml': evil },
+      // `..` is of the folder the link leads to, not of the path as it is written.
+      {
+        'group_vars/all': 'link:../deep/in/side',
+        'deep/in/side/x.yml': 'link:../y.yml',
+        'deep/in/y.yml': evil,
+      },
+    ] as Record<string, string>[]) {
+      const at = `${prod}/hosts.ini`;
+      const { project, commit, tree } = await commitOf({ [at]: INI, ...files });
+      const from = { inventory: at };
+      const got = await readInventoryVars(git, project, commit, tree, from, NAMES);
+      expect(got.unread, JSON.stringify(files)).toEqual([]);
+      expect(got.defs.ansible_host?.[0], JSON.stringify(files)).toMatchObject({
+        template: '{{ where }}',
+      });
+    }
+    const { project, commit, tree } = await commitOf({
+      'inv/hosts': 'link:../real/hosts.ini',
+      'real/hosts.ini': `${INI}[edge:vars]\nsite=north\n`,
+    });
+    const from = { inventory: 'inv/hosts' };
+    const got = await readInventoryVars(git, project, commit, tree, from, NAMES);
+    expect(got).toMatchObject({ unread: [], defs: { site: [{ value: 'north' }] } });
+    // Many small commits: slow where a process is.
+  }, 120_000);
+
+  it('a link that leaves the repository, or leads nowhere or in a circle, is refused', async () => {
+    const is = (path: string, why: string) => [`${path} is a link that ${why}`];
+    const file = 'group_vars/edge.yml';
+    for (const [to, why] of [
+      ['/etc/ansible/all.yml', 'leads out of the repository'],
+      ['../../outside.yml', 'leads out of the repository'],
+      ['../none.yml', 'leads to nothing in the repository'],
+      ['edge.yml', 'leads in a circle'],
+    ] as const)
+      expect(await unread({ [file]: `link:${to}` })).toEqual(is(file, why));
+    expect(await unread({ [file]: 'link:all.yml', 'group_vars/all.yml': 'link:edge.yml' })).toEqual(
+      expect.arrayContaining(is(file, 'leads in a circle')),
+    );
+    expect(await unread({ group_vars: 'link:/srv/vars' })).toEqual(
+      is('group_vars', 'leads out of the repository'),
+    );
+    expect(
+      await unread({ 'group_vars/all/up': 'link:..', 'group_vars/all/a.yml': 'a: 1\n' }),
+    ).toEqual(expect.arrayContaining([expect.stringMatching(/leads in a circle$/)]));
+  });
+
   it('an inventory that is a link, too large or outside the repository is named', async () => {
-    expect((await unread({ 'inv/a.ini': 'link:../hosts.ini' }, 'inv/a.ini'))[0]).toMatch(
+    expect((await unread({ 'inv/a.ini': 'link:/srv/hosts.ini' }, 'inv/a.ini'))[0]).toMatch(
       /inv\/a\.ini/,
     );
     expect((await unread({ 'big.ini': `${INI}# ${'x'.repeat(300_000)}\n` }, 'big.ini'))[0]).toMatch(
@@ -131,14 +182,13 @@ it('a role or task file: not there, not read, or behind a link', async () => {
     'roles/linked': 'link:backup',
     'roles/away': 'link:/srv/roles/away',
   });
-  const scoped = commitReader(git, project, commit, tree);
-  expect(await scoped('roles/backup/tasks/main.yml')).toContain('ping');
-  expect(await scoped('roles/none/tasks/main.yml')).toBeUndefined();
-  expect(await scoped('roles/linked/tasks/main.yml')).toEqual({
-    unread: 'roles/linked is a link, which is not followed',
+  const all = await followLinks(git, project, tree);
+  const read = commitReader(all, project, commit);
+  expect(await read('roles/backup/tasks/main.yml')).toContain('ping');
+  expect(await read('roles/none/tasks/main.yml')).toBeUndefined();
+  expect(await read('roles/linked/tasks/main.yml')).toContain('ping');
+  expect(all.tree.map((e) => e.path)).toContain('roles/linked/tasks/main.yml');
+  expect(await read('roles/away/tasks/main.yml')).toEqual({
+    unread: 'roles/away is a link that leads out of the repository',
   });
-  // No scope: a link inside the repository is what it leads to, as Ansible follows it.
-  const open = commitReader(git, project, commit, tree, { follow: true });
-  expect(await open('roles/linked/tasks/main.yml')).toContain('ping');
-  expect(await open('roles/away/tasks/main.yml')).toMatchObject({ unread: expect.any(String) });
 });

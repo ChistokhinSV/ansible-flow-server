@@ -2,6 +2,9 @@
 
 [The guide](README.md)
 
+A message about a check run says so in its subject and in its text; its hosts are counted by where
+the check would have taken them.
+
 The server sends notifications by **email** and **webhook** whenever action or attention is needed:
 
 | Event                                             | Recipients                                                                                  |

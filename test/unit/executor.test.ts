@@ -751,7 +751,7 @@ describe('a run', () => {
     await limited.ex.stop();
     // AFS-147: said plainly: which targets, which limit, which inventory.
     expect((await queue.get(none2.id))?.error).toBe(
-      'No host ran: none of the targets (fw-edge-01) is in the inventory',
+      'No host ran: fw-edge-01 has no hosts in the inventory',
     );
     const limited2 = executor(async (_request, hooks) => {
       hooks.log?.(LIMIT);
@@ -811,7 +811,7 @@ describe('a run', () => {
   it('R2T6-1: gives the run the names it is for, and says why its inventory refused it', async () => {
     let names: unknown;
     let env: NodeJS.ProcessEnv | undefined;
-    queue.wantedOf = async () => ['fw-edge-01', 'sw-edge-01'];
+    queue.wantedOf = async () => ({ names: ['fw-edge-01'], read: ['sw-edge-01'] });
     const { ex } = executor(
       async (request, hooks) => {
         const dir = join(runsDir(request.storage, request.doc.flow.id), request.id as string);
@@ -1363,6 +1363,12 @@ describe('a run', () => {
       );
       expect(killed.view).toMatchObject({ cutOff: true, stoppedAt: facts });
     }
+    // R3T2-8: it gave up before any task: nobody has to look at the devices.
+    const early = await run(
+      `${JSON.stringify({ event: 'start', ts: 1 })}\n${JSON.stringify({ event: 'play', name: 'x', node: ping, ts: 1 })}`,
+      4,
+    );
+    expect(early.run?.error).toMatch(/\(Ansible ended with code 4\)\. No task ran on any device$/);
     // AFS-516: a failure the flow handled earlier is not why Ansible was killed.
     handled = true;
     const later = await run(events(), 137);

@@ -161,6 +161,7 @@ interface ViewOfOutcomes extends Omit<ViewOfEnd, 'summary' | 'step'> {
   partlyChecked?: string[];
   /** R2T6-1: what the run was for and the inventory Ansible read did not have. */
   notInInventory?: string[];
+  onlyRead?: string[];
 }
 
 /** The lines of a run that ended, or undefined while it goes or when it never reached a host. */
@@ -205,7 +206,8 @@ export async function runResults(
   );
   const doc: FlowDocument | undefined = flow && 'doc' in flow ? flow.doc : undefined;
   if (!doc) return undefined;
-  const skipped = new Set(run.skippedTargets ?? []);
+  // R3T2-1: what the server took for a device and Ansible did not have is none.
+  const skipped = new Set([...(run.skippedTargets ?? []), ...(v.onlyRead ?? [])]);
   // R2T6-1: a device the run was for is a line of its results, though its inventory lacked it.
   const lacking = new Set(run.state === 'succeeded' ? [] : (v.notInInventory ?? []));
   // AFS-432: every device of the limit file, read in full: `hostLimit` keeps 20 names for the

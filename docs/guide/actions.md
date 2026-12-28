@@ -74,7 +74,7 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   operation and schedule with real runs that still follows a branch, each with the commit it runs
   now. They keep working; pin each from its Settings. It also lists the published operations with
   no device scope, with who set each up.
-- **Device scope**: the groups, hosts or patterns (`edge`, `fw-0?`) every run of the operation may
+- **Device scope**: the groups, hosts or patterns (`edge`, `fw-0?`, between commas) every run of the operation may
   reach, and how many devices one run may reach at most. It holds every way a run starts: this
   form, links, the operation's **Launch** tab, the API and MCP, schedules and **Run again**. The
   devices a launch picks are worked out on the inventory the run would use, and a launch that
@@ -85,14 +85,20 @@ main, now at 3f2ac91e04b7_ (the branch's newest commit, which a run takes when i
   picked, and are named in **What would run**. Whatever sends a task to another address than the
   inventory's is refused: `ansible_host` or the ssh arguments (`ansible_ssh_common_args` and its
   like) set by a step, a role with its variable files or a wrapped playbook, or built in the
-  inventory from an input or from something the run sets. A step whose devices only the run can
+  inventory from an input or from something the run sets. The same holds for what chooses the way to
+  a device (`ansible_connection`, `ansible_port`, `ansible_network_os` and their like, also as
+  `connection` or `port` of a step): a fixed value, or one the inventory has per host or group, is
+  fine; one built from an input is refused, and the reason names the variable to give a fixed value.
+  A name put together in a template (`lookup('vars', 'mgmt_' ~ site)`) is refused when it can be an
+  input's name. A step whose devices only the run can
   tell (a template that is not one of the inputs, a pattern, a group of a dynamic inventory, a role
   the repository does not have, `add_host`, `include_vars` of a file named by anything but the
   host's facts, variable files of a role encrypted as a whole) is refused with the reason: name the host in the flow or
   in an input. An input that a run leaves out counts as one of those: the inventory may have a
   variable of that name. A file of the repository that was not read (an inventory, `group_vars`,
-  `host_vars`, a role or a task file that is a link, over the size limit or not text) is refused
-  too, and named. A `group_vars` or `host_vars` file encrypted as a whole with Ansible Vault is not
+  `host_vars`, a role or a task file that is over the size limit or not text) is refused
+  too, and named. A link is followed inside the repository; one that leads out of it, nowhere or in
+  a circle is refused. A `group_vars` or `host_vars` file encrypted as a whole with Ansible Vault is not
   read and not refused: do not set addresses in one. The controller (`localhost`) is not a device. What a script or a shell command
   connects to by itself cannot be seen. No confirmation gets past it. A schedule outside it cannot be saved, and a fire outside
   it (after the scope changed) is refused and says why. Someone who may change the operation can

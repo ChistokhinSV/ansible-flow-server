@@ -16,6 +16,7 @@ import { createUser } from '../../src/server/auth/users';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
 import { stepDevicesOf, withinLimit } from '../../src/server/launch/reach';
+import { readPlaybook } from '../../src/server/launch/wrapped';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
 import { ProjectSync } from '../../src/server/projects/sync';
@@ -382,6 +383,112 @@ describe('the devices the steps reach on their own', () => {
     ).toMatch(/which the run sets/);
     expect(await why(HELLO, {}, ssh(local, { value: '192.0.2.9' }))).toMatch(/another address/);
     expect(await why(HELLO, {}, ssh(local, { value: '127.0.0.1' }))).toBe('');
+  });
+
+  it('the way to a device is known before the run: fixed, or no value of the run turns it (R3T2-5)', async () => {
+    const files: Record<string, string> = { 'pb/a.yml': '- hosts: all\n  tasks: []\n' };
+    const read = async (path: string) => files[path];
+    const why = async (text: string, vars: Record<string, string>, inputs = {}, more = {}) =>
+      (
+        await stepDevicesOf({
+          doc: parse(text) as FlowDocument,
+          inputs: { devices: ['fw-01'], where: 'sw-core-01', ...inputs },
+          inventory: async () => INVENTORY,
+          read,
+          files: async () => Object.keys(files),
+          reading: async () => ({
+            unread: [],
+            defs: Object.fromEntries(
+              Object.entries(vars).map(([n, v]) => [
+                n,
+                [
+                  {
+                    scope: { kind: 'group' },
+                    ...(/\{[{%]/.test(v) ? { template: v } : { value: v }),
+                  },
+                ],
+              ]),
+            ),
+          }),
+          ...more,
+        })
+      )
+        .map((u) => u.unknown ?? u.hosts.join())
+        .join('; ');
+
+    // What network teams have: all of it fixed, or built from the inventory's own names.
+    for (const vars of [
+      { ansible_connection: 'ansible.netcommon.network_cli', ansible_network_os: 'cisco.ios.ios' },
+      { ansible_connection: 'winrm', ansible_port: '5986' },
+      { ansible_connection: 'local' },
+      { ansible_connection: 'httpapi', ansible_httpapi_port: '8443' },
+      { ansible_connection: '{{ conn }}', conn: 'network_cli' },
+      { ansible_port: '{{ mgmt_port | default(22) }}', mgmt_port: '2022' },
+      { ansible_host: '{{ hostvars[inventory_hostname].mgmt_ip }}', mgmt_ip: '192.0.2.1' },
+      { ansible_host: "{{ hostvars[inventory_hostname]['mgmt_ip'] }}", mgmt_ip: '192.0.2.1' },
+      { ansible_host: "{{ lookup('vars', 'mgmt_ip') }}", mgmt_ip: '192.0.2.1' },
+      { ansible_host: "{{ lookup('vars', 'mgmt_' ~ site) }}", mgmt_a: '192.0.2.1', site: 'a' },
+      { ansible_host: "{{ vars['mgmt_ip'] }}", mgmt_ip: '192.0.2.1' },
+      { ansible_host: "{{ lookup('env', 'X') or {'a': {'b': '192.0.2.1'}}['a']['b'] }}" },
+      { ansible_host: "{{ ['a'] | map('extract', hostvars, 'mgmt_ip') | first }}" },
+      { ansible_host: "{{ mgmt_ip.split('/')[0] }}", mgmt_ip: '192.0.2.1/24' },
+      { ansible_ssh_common_args: "{{ '-J hop' if 'hop' in hostvars else '' }}" },
+    ] as Record<string, string>[])
+      expect(await why(HELLO, vars), JSON.stringify(vars)).toBe('');
+
+    for (const vars of [
+      { ansible_connection: "{{ where if where != '-' else 'ssh' }}" },
+      { ansible_port: "{{ 22 if where == '-' else where }}" },
+      { ansible_httpapi_port: '{{ p }}', p: '{{ where }}' },
+      { ansible_network_os: '{{ where }}' },
+      { ansible_kubectl_context: '{{ where }}' },
+      { ansible_host: "{{ lookup('vars', 'whe' ~ 're') }}" },
+      { ansible_host: "{{ lookup('ansible.builtin.vars', 'whe' + 're', default='x') }}" },
+      { ansible_host: "{{ query('vars', n) }}", n: 'where' },
+      { ansible_host: '{{ vars[n] }}', n: 'where' },
+      { ansible_host: '{{ hostvars[inventory_hostname][n] }}', n: 'where' },
+      { ansible_host: '{{ hostvars[inventory_hostname].get(n) }}', n: 'where' },
+      { ansible_host: "{{ [inventory_hostname] | map('extract', hostvars, n) | first }}", n: 'x' },
+      { ansible_host: "{{ {'a': {'b': 1}}['a'] ~ where }}" },
+      { ansible_host: "{{ lookup('template', 'a.j2') }}" },
+    ] as Record<string, string>[])
+      expect(await why(HELLO, vars), JSON.stringify(vars)).toMatch(
+        /the inventory builds ansible_\w+ from .*the input (where|devices).*: give ansible_\w+ a value of its own/,
+      );
+    for (const name of ['ansible_connection', 'ansible_port', 'ansible_network_os'])
+      expect(await why(HELLO, {}, { [name]: 'x' })).toMatch(/take the input out/);
+
+    // A step, a role and a playbook: a fixed one is the flow's own choice.
+    const step = (more: string) => flowWith(`    keywords:\n${more}`);
+    expect(await why(step('      connection: local\n      port: 22\n'), {})).toBe('');
+    expect(await why(step('      vars: {ansible_connection: local}\n'), {})).toBe('');
+    const from = /sets ansible_\w+ from the input where, .*give it a fixed value/;
+    expect(await why(step("      connection: '{{ where }}'\n"), {})).toMatch(from);
+    expect(await why(step("      vars: {ansible_port: '{{ where }}'}\n"), {})).toMatch(from);
+    const role = async (tasks: string) => {
+      files['roles/backup/tasks/main.yml'] = tasks;
+      return why(ROLE, {});
+    };
+    expect(await role('- ping:\n  connection: local\n  vars: {ansible_port: 22}\n')).toBe('');
+    expect(await role("- set_fact: {ansible_connection: '{{ c }}'}\n  vars: {c: local}\n")).toBe(
+      '',
+    );
+    expect(await role("- set_fact: {ansible_connection: '{{ where }}'}\n")).toMatch(from);
+    expect(await role('- set_fact: ansible_port={{ where }}\n')).toMatch(from);
+    expect(await role("- block: [{ping: }]\n  port: '{{ where }}'\n")).toMatch(from);
+    const playbook = async (text: string) => {
+      const r = await readPlaybook(
+        async () => text,
+        'pb/a.yml',
+        async () => [],
+      );
+      expect(r.refused).toEqual([]);
+      return why(HELLO, {}, {}, { sets: r.sets, ways: r.ways });
+    };
+    const play = (more: string) => `- hosts: all\n${more}  tasks: [{ping: }]\n`;
+    expect(await playbook(play('  connection: network_cli\n'))).toBe('');
+    expect(await playbook(play("  connection: '{{ where }}'\n"))).toMatch(from);
+    expect(await playbook(play("  vars: {ansible_port: '{{ where }}'}\n"))).toMatch(from);
   });
 
   it('a limit narrows where a step runs, never where it delegates', async () => {

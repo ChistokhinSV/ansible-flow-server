@@ -23,6 +23,7 @@ import {
 } from 'yaml';
 import { hostsOf, type InventoryNames } from '../actions/store';
 import { patternWords } from './hostNames';
+import { type Assigned, assign, textOf, WAY, type WaySet, wayIn } from './ways';
 
 /** Names that are the controller, never a device. */
 export const CONTROLLER = new Set(['localhost', '127.0.0.1', '::1']);
@@ -87,8 +88,10 @@ export interface PlaybookReading {
   refused: string[];
   /** Its `vars_prompt` without a default: nobody can answer them in a run. */
   prompts?: { name: string; at: string }[];
-  /** AFS-463: every name its code may give a value to (more than it does). */
-  sets?: Set<string>;
+  /** AFS-463: every name its code may give a value to (more than it does), with those it writes. */
+  sets?: Assigned;
+  /** R3T2-5: where its code sets the way to a device by a template. */
+  ways?: WaySet[];
   /** The names it gives `set_stats`: after an approval they take the place of the run's inputs. */
   stats?: Set<string>;
 }
@@ -103,8 +106,10 @@ export interface CodeReading {
   loops: Set<string>;
   /** What cannot be known before the run, each with where it is. */
   refused: string[];
-  /** Every name the code may give a value to (more than it does). */
-  sets: Set<string>;
+  /** Every name the code may give a value to (more than it does), with the values it writes. */
+  sets: Assigned;
+  /** R3T2-5: where it sets the way to a device by a template. */
+  ways: WaySet[];
   /** The names it gives `set_stats`: after an approval they take the place of the run's inputs. */
   stats: Set<string>;
 }
@@ -123,7 +128,8 @@ export async function readCode(
     delegates: [],
     loops: new Set(),
     refused: [],
-    sets: new Set(),
+    sets: new Map(),
+    ways: [],
     stats: new Set(),
   };
   const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed);
@@ -190,7 +196,7 @@ export async function readPlaybook(
     controller: [],
     refused: [],
     prompts: [],
-    ...(listed ? { sets: new Set<string>(), stats: new Set<string>() } : {}),
+    ...(listed ? { sets: new Map(), ways: [], stats: new Set<string>() } : {}),
   };
   await codeReader(read, path, out, undefined, listed).playbook(
     posix.normalize(path),
@@ -356,6 +362,7 @@ function codeReader(
     const inText = (s: Node) => {
       const found = addressIn(text(s) ?? '');
       if (found) sets(s, found);
+      way('', s, at(s));
     };
     // What an alias stands for is in the same file, and read there.
     if (isSeq(n)) for (const i of n.items) addresses(i, at);
@@ -364,25 +371,51 @@ function codeReader(
       for (const p of n.items) {
         const name = text(p.key) ?? '';
         const value = text(p.value) ?? '';
-        note(name);
+        // A register names its variable there; a `vars_prompt` and a loop too, below.
+        note(name, p.value as Node | null);
+        way(name, p.value as Node | null, at(p.key as Node));
         if (name === 'vars_prompt' && isSeq(p.value))
           for (const i of p.value.items) {
             const asked = isMap(i) ? (text(i.get('name', true)) ?? '') : '';
             note(asked);
-            if (ADDRESS.test(asked)) sets(i as Node, asked);
+            if (ADDRESS.test(asked) || WAY.test(asked)) sets(i as Node, asked);
           }
         if (ADDRESS.test(name)) sets(p.key as Node, name);
         else if (isScalar(p.key)) inText(p.key as Node);
         if (NAMES_VARIABLE.has(name)) {
           note(value);
-          if (ADDRESS.test(value)) sets(p.key as Node, value);
+          if (ADDRESS.test(value) || WAY.test(value)) sets(p.key as Node, value);
         }
         addresses(p.value, at);
       }
   };
   /** A name the code may give a value to: an address of the inventory may be built from it. */
-  const note = (name: string) => {
-    if (name) (code ?? out).sets?.add(name);
+  const note = (name: string, value?: Node | null) =>
+    assign((code ?? out).sets, name, value === undefined ? undefined : plain(value));
+  /** A value as data; undefined: an alias of something this does not have. */
+  const plain = (value: Node | null): unknown => {
+    const node = isAlias(value) ? doc && value.resolve(doc) : (value ?? new Scalar(''));
+    return node ? (node.toJSON() ?? '') : undefined;
+  };
+  /** The way to a device, set by a template: whether a value of the run turns it is asked later. */
+  const way = (name: string, value: Node | null, at: string, whole = false) => {
+    const given = plain(value);
+    if (given === undefined) {
+      if (WAY.test(name)) out.refused.push(`${at}: it sets ${name} by an alias that is not read`);
+      return;
+    }
+    // A map or a list is gone through by itself.
+    if (!name && typeof given === 'object') return;
+    const found = wayIn(name, given, whole);
+    if (found) (code ?? out).ways?.push({ name: found, value: textOf(given), at });
+  };
+  /** The keywords of a play, a block or a task that choose the way for all in it. */
+  const keywordWays = (item: YAMLMap, at: string) => {
+    if (!files) return;
+    for (const k of ['connection', 'port']) {
+      const value = item.get(k, true) as Node | undefined;
+      if (value) way(`ansible_${k}`, value, at);
+    }
   };
   const varFile = async (file: string, why: string) => {
     if (seen.has(file)) return;
@@ -401,7 +434,8 @@ function codeReader(
     if (isMap(of.contents))
       for (const p of of.contents.items) {
         const name = text(p.key) ?? '';
-        note(name);
+        note(name, p.value as Node | null);
+        way(name, p.value as Node | null, file);
         if (ADDRESS.test(name))
           out.refused.push(`${why}: ${file} sets ${name}, so it may connect to another device`);
       }
@@ -422,6 +456,8 @@ function codeReader(
     const line = text(fact) ?? '';
     for (const [, name] of line.matchAll(/(\w+)=/g)) note(name ?? '');
     const oneLine = addressIn(line, true);
+    if (line && fact) way('', fact, where, true);
+    keywordWays(item, where);
     if (oneLine)
       out.refused.push(`${where}: it sets ${oneLine}, so it may connect to another device`);
     const stats = key(item, 'set_stats');
@@ -591,6 +627,7 @@ function codeReader(
                 (isMap(d) ? (text(d.get('role', true)) ?? text(d.get('name', true))) : undefined);
               if (isMap(d)) {
                 if (files) addresses(d, m.at);
+                keywordWays(d, at);
                 delegation(d, at);
               }
               if (n) await role(n, at);
@@ -619,8 +656,10 @@ function codeReader(
       for (const name of ['include_tasks', 'include_role', 'args']) {
         const n = key(item, name);
         const apply = isMap(n) ? n.get('apply', true) : undefined;
-        if (isMap(apply)) delegation(merged(apply), where);
-        else if (apply !== undefined) out.refused.push(`${where}: apply that cannot be read`);
+        if (isMap(apply)) {
+          delegation(merged(apply), where);
+          keywordWays(merged(apply), where);
+        } else if (apply !== undefined) out.refused.push(`${where}: apply that cannot be read`);
       }
       if (code) {
         const control = item.get('loop_control', true);
@@ -707,6 +746,7 @@ function codeReader(
       const where = at(given as Node);
       const item = merged(given);
       if (files) addresses(item, at);
+      keywordWays(item, where);
       const imported = key(item, 'import_playbook');
       if (imported !== undefined) {
         const p = fileOf(imported, where, 'import_playbook');
@@ -750,7 +790,10 @@ function codeReader(
           const n =
             text(r) ??
             (isMap(r) ? (text(r.get('role', true)) ?? text(r.get('name', true))) : undefined);
-          if (isMap(r)) delegation(r, at(r as Node));
+          if (isMap(r)) {
+            delegation(r, at(r as Node));
+            keywordWays(r, at(r as Node));
+          }
           if (n) await role(n, at(r as Node));
         }
     }

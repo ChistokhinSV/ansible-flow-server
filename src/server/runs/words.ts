@@ -95,14 +95,31 @@ export function noHostWhy(run: {
   targets: readonly string[];
   limit?: string | undefined;
   inventory?: string | undefined;
+  /** The names Ansible said it does not know. */
   skipped?: readonly string[];
+  /** The hosts it was held to: run again for some, or devices picked. */
+  limitHosts?: readonly string[] | undefined;
 }): string {
   const inventory = run.inventory ? `the inventory ${run.inventory}` : 'the inventory';
   const skipped = run.skipped ?? [];
   if (run.limit && skipped.length < run.targets.length)
     return `No host ran: the limit ${run.limit} matched none of the targets (${list(run.targets)}) in ${inventory}`;
   if (!run.targets.length) return 'No host ran: the flow has no targets';
-  return `No host ran: none of the targets (${list(run.targets)}) is in ${inventory}`;
+  // R3T2-7: only a name Ansible does not know is not there; a group without hosts is.
+  const held = run.limitHosts?.length ? run.limitHosts : undefined;
+  const asked = held ?? run.targets;
+  const gone = asked.filter((n) => skipped.includes(n));
+  const rest = asked.filter((n) => !skipped.includes(n));
+  const is = (names: readonly string[]) => (names.length === 1 ? 'is' : 'are');
+  if (held && gone.length) return `No host ran: ${list(gone)} ${is(gone)} not in ${inventory}`;
+  if (held)
+    return `No host ran: none of the devices it was held to (${list(held)}) is one of the targets in ${inventory}`;
+  if (!rest.length)
+    return `No host ran: none of the targets (${list(run.targets)}) is in ${inventory}`;
+  const empty = `${list(rest)} ${rest.length === 1 ? 'has' : 'have'} no hosts`;
+  return gone.length
+    ? `No host ran: ${list(gone)} ${is(gone)} not in ${inventory}, and ${empty} there`
+    : `No host ran: ${empty} in ${inventory}`;
 }
 
 /** AFS-167: what ansible-playbook's exit codes mean. */
@@ -313,3 +330,14 @@ export const notBegun = (why: string, later: boolean, first?: string): string =>
   later
     ? `Stopped before its next part: ${why}. What the parts before it did stands, and nothing after them ran. ${first ? `${first} and look` : 'Look'} at their results before you run it again`
     : `Not started: ${why}, so nothing ran on any device. ${first ? `${first}, then run` : 'Run'} it again`;
+
+/**
+ * R3T2-8: Ansible gave up by itself before a task started on any device (variables it cannot
+ * decrypt, say): its events have a play, and no host that started or answered. Of one that was
+ * killed nothing is said: its last lines may not have been written.
+ */
+export function beforeAnyTask(events: string, rc: number | undefined): boolean {
+  if (rc === undefined || rc === 0 || rc >= 99) return false;
+  const kinds = new Set([...events.matchAll(/"event":\s*"(\w+)"/g)].map((m) => m[1]));
+  return kinds.has('play') && !['host', 'result', 'inputs', 'pause'].some((k) => kinds.has(k));
+}

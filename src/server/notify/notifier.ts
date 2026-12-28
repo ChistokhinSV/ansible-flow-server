@@ -103,6 +103,16 @@ const endedWords = (run: RunFacts): string =>
       ? 'not decided in time'
       : (ENDED_WORDS[run.state] ?? run.state);
 
+/** R3T2-2: what a check run is, in every message of one: a mail alone read as a real upgrade. */
+const isCheck = (run: RunFacts) => run.mode !== 'real';
+const CHECK_LINE =
+  "It was a check run (Ansible's check mode): it shows what would change. Only steps set to run even in a check did anything.";
+/** Where its hosts ended; of a check these are the ends they would come to. */
+const hostsLine = (run: RunFacts): string[] =>
+  run.counts?.length
+    ? [`${isCheck(run) ? 'Hosts, in the check only' : 'Hosts'}: ${countsText(run.counts)}.`]
+    : [];
+
 /** AFS-312: a decided approval's mail subject starts with what was decided. */
 const DECIDED_SUBJECT: Record<string, string> = {
   approved: 'Approved',
@@ -378,7 +388,7 @@ export class Notifier {
 
   // AFS-143: a run as the pages name it (flow #number), its workspace and project by name.
   private where(run: RunFacts) {
-    return `${run.flowName} #${run.number} (${run.workspace.name} / ${run.project.name})`;
+    return `${isCheck(run) ? 'The check run ' : ''}${run.flowName} #${run.number} (${run.workspace.name} / ${run.project.name})`;
   }
 
   /** Who a waiting approval asks (its approvers), and who it tells (its notify list). */
@@ -654,8 +664,9 @@ export class Notifier {
         run.state === 'lost' ? await this.lostReport?.(run.id).catch(() => undefined) : undefined;
       const lines = [
         `${this.where(run)} ${endedWords(run)}.`,
+        ...(isCheck(run) ? [CHECK_LINE] : []),
         // AFS-407: "Hosts: 5 hosts: 2 upgraded · 1 rolled back · 2 skipped".
-        ...(run.counts?.length ? [`Hosts: ${countsText(run.counts)}.`] : []),
+        ...hostsLine(run),
         ...(run.configName ? [`Operation: ${run.configName}.`] : []),
         `Launched by ${run.requestedName}.`,
         ...(run.error && run.state !== 'succeeded' ? [`Why: ${run.error}`] : []),
@@ -663,7 +674,7 @@ export class Notifier {
         ...(link ? [link] : []),
       ];
       const message: Message = {
-        subject: `Run ${endedWords(run)}: ${run.flowName} #${run.number}`,
+        subject: `${isCheck(run) ? 'Check run' : 'Run'} ${endedWords(run)}: ${run.flowName} #${run.number}`,
         text: lines.join('\n'),
         payload: this.envelope('run.ended', {
           run: this.runPayload(run),
@@ -717,17 +728,19 @@ export class Notifier {
     const lines = [
       `Ansible Flow Server: "${reply.title}" ${how} (${run.mode === 'real' ? 'run' : 'check run'} #${run.number}).`,
       `Started by ${run.requestedName} from a ${system} link.`,
-      ...(run.counts?.length ? [`Hosts: ${countsText(run.counts)}.`] : []),
+      ...(isCheck(run) ? [CHECK_LINE] : []),
+      ...hostsLine(run),
       ...(run.error && run.state !== 'succeeded' ? [`Why: ${run.error.slice(0, 500)}`] : []),
       ...(link ? [`How it went: ${link}`] : []),
     ];
     const message: Message = {
-      subject: `${reply.title} ${how}`,
+      subject: `${reply.title} ${how}${isCheck(run) ? ' (check run)' : ''}`,
       text: lines.join('\n'),
       payload: {
         kind:
           run.state === 'succeeded' ? 'success' : run.state === 'cancelled' ? 'warning' : 'danger',
         run: run.id,
+        mode: run.mode,
         object: reply.object,
       },
     };
@@ -841,7 +854,7 @@ export class Notifier {
         flowFile: run.flowFile,
       };
       const link = this.link(`/runs/${run.id}`);
-      const subject = `Out of contact: ${run.flowName} #${run.number} on ${worker}`;
+      const subject = `Out of contact: ${isCheck(run) ? 'check run ' : ''}${run.flowName} #${run.number} on ${worker}`;
       const lines = [
         `${this.where(run)}: its worker ${worker} was last heard at ${readable(lastContact)}.`,
         'It finishes the run and reports when it reconnects; until then what it does is not known. If nothing comes by the contact limit the run is lost. Operators of the flow can give up on it and run it again on another worker.',

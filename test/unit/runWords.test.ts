@@ -2,6 +2,7 @@
 import type { RunView } from '@ansible-flow/core/protocol';
 import { describe, expect, it } from 'vitest';
 import {
+  beforeAnyTask,
   exitWords,
   failedWhy,
   noHostWhy,
@@ -41,7 +42,7 @@ describe('a run in words (AFS-147)', () => {
 
   it('says why no host ran: the limit, the targets, the inventory', () => {
     expect(noHostWhy({ targets: ['all'], inventory: 'inventory.ini' })).toBe(
-      'No host ran: none of the targets (all) is in the inventory inventory.ini',
+      'No host ran: all has no hosts in the inventory inventory.ini',
     );
     expect(noHostWhy({ targets: ['sw-edge-01'], limit: 'nosuchhost' })).toBe(
       'No host ran: the limit nosuchhost matched none of the targets (sw-edge-01) in the inventory',
@@ -50,6 +51,30 @@ describe('a run in words (AFS-147)', () => {
     expect(noHostWhy({ targets: ['ghost'], limit: 'ghost', skipped: ['ghost'] })).toMatch(
       /none of the targets \(ghost\) is in the inventory/,
     );
+  });
+
+  it('names only what the inventory does not have (R3T2-7)', () => {
+    // A group that is there, with no hosts in it.
+    expect(noHostWhy({ targets: ['spare'] })).toBe(
+      'No host ran: spare has no hosts in the inventory',
+    );
+    expect(noHostWhy({ targets: ['spare', 'ghost'], skipped: ['ghost'] })).toBe(
+      'No host ran: ghost is not in the inventory, and spare has no hosts there',
+    );
+    // Run again for one host that is gone: the others are there, and were not asked for.
+    expect(
+      noHostWhy({ targets: ['fw-01', 'fw-02'], limitHosts: ['fw-02'], skipped: ['fw-02'] }),
+    ).toBe('No host ran: fw-02 is not in the inventory');
+  });
+
+  it('a run that ended before any task says no device is half-way (R3T2-8)', () => {
+    const lines = (...kinds: string[]) => kinds.map((k) => JSON.stringify({ event: k })).join('\n');
+    expect(beforeAnyTask(lines('start', 'play'), 4)).toBe(true);
+    expect(beforeAnyTask(lines('start', 'play', 'host'), 4)).toBe(false);
+    expect(beforeAnyTask(lines('start', 'play', 'result'), 1)).toBe(false);
+    // Killed: its last lines may be missing.
+    expect(beforeAnyTask(lines('start', 'play'), 137)).toBe(false);
+    expect(beforeAnyTask('', 4)).toBe(false);
   });
 
   it('names the controller beside the devices, and does not count it (R2T2-3)', () => {

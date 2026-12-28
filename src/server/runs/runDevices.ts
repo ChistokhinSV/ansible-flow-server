@@ -6,8 +6,9 @@ import { hostsOf, type InventoryNames } from '../actions/store';
 import type { Schema } from '../db/schema';
 import { INVENTORY_FILE, inventoryFs, inventoryTextAt } from '../inventories/store';
 import { namesIndex } from '../inventory/ansibleNames';
+import type { RunPlan } from '../launch/plan';
 import type { VarIndexes } from '../projects/vars';
-import { globbed, wantedNames } from './inventoryCheck';
+import { globbed, type Wanted, wantedNames } from './inventoryCheck';
 import type { Run } from './queue';
 
 async function namesFor(
@@ -58,10 +59,19 @@ export async function runWanted(
   deps: { db: Kysely<Schema>; vars: VarIndexes },
   run: Run,
   limitHosts?: readonly string[],
-): Promise<string[]> {
+): Promise<Wanted> {
+  // Its launch named the devices, or its limit file is only what the server read of a group.
+  const row = limitHosts?.length
+    ? await deps.db
+        .selectFrom('run')
+        .select('plan_json')
+        .where('id', '=', run.id)
+        .executeTakeFirst()
+    : undefined;
+  const plan = row?.plan_json ? (JSON.parse(row.plan_json) as RunPlan) : undefined;
   const names =
     run.workspaceInventory || run.inventory
       ? await namesFor(deps, run).catch(() => undefined)
       : undefined;
-  return wantedNames(run, limitHosts, names);
+  return wantedNames(run, limitHosts, names, { named: !plan || !!plan.narrowed });
 }

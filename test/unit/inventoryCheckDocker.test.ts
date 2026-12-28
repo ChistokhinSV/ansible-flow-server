@@ -2,14 +2,16 @@
 // Ansible does not have is no success, in the real engine with the designer's probe as installed.
 // AFS_TEST_STEP_IMAGE=afd-ee:2.19 npx vitest run test/unit/inventoryCheckDocker.test.ts (and
 // 2.20, 2.21). Skipped otherwise.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunView } from '@ansible-flow/core/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { wrappedFlowText } from '../../src/server/firstCheck/wrap';
 import { LaunchConfigs } from '../../src/server/launch/configs';
+import { keepPlan, planOf } from '../../src/server/launch/plan';
 import { prepareLaunch, withoutSecrets } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
@@ -28,6 +30,22 @@ const key: MasterKey = { key: bytes, id: keyId(bytes), source: 'env' };
 const LOCAL = '{ansible_connection: local}';
 const hosts = (...names: string[]) =>
   `all:\n  children:\n    access:\n      hosts:\n${names.map((n) => `        ${n}: ${LOCAL}\n`).join('')}`;
+/** Files beside an inventory that are none, as Ansible tries to read them. */
+const PAPERS: Record<string, string> = {
+  README: 'Inventory of the Oslo site\n\nEdit hosts.yml and push. Ask Dana.\n',
+  LICENSE: 'MIT License\n\nPermission is hereby granted, free of charge\n',
+  Makefile: 'all:\n\tansible-inventory -i . --graph\n',
+  'hosts.j2': '[access]\n{% for h in access %}\n{{ h }}\n{% endfor %}\n',
+  'export.csv': 'name;address;rack one\nsw-edge-01;192.0.2.1;row two\n',
+  'hosts.example': '[access]\nsw-old-01 here goes the address\n',
+  'hosts.yml.orig': 'all: [unclosed\n',
+  'hosts.yml~': 'all: [unclosed\n',
+  'last.retry': 'sw old 01\n',
+  '.gitkeep': '',
+  '.notes/hosts': 'one two three\n',
+  keep: '',
+  notes: 'Racks in Oslo\nAsk Dana for the key of room two.\n',
+};
 const HELLO = readFileSync(join(__dirname, '../fixtures/hello.flow.yaml'), 'utf8');
 
 describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
@@ -39,6 +57,7 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
   let ex: Executor;
   let git: Git;
   let project: Project;
+  let count = 0;
 
   beforeAll(async () => {
     database = openDatabase({ kind: 'sqlite', file: ':memory:' });
@@ -57,7 +76,26 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
       'lab/README.md': 'Our lab: the hosts live here\n',
       'lab/requirements.yml': '- name: community.general\n',
       'flows/hello.flow.yaml': HELLO,
+      // R3T2-1: a folder as teams keep it. The server's reader takes words of these for hosts.
+      'site/hosts.yml': hosts('sw-edge-01', 'sw-edge-02'),
+      ...Object.fromEntries(Object.entries(PAPERS).map(([name, text]) => [`site/${name}`, text])),
+      // A program that is no inventory: run by Ansible, and its answer is none.
+      'half/refresh.tool': '#!/bin/sh\necho done\n',
+      'flat/00_vars.yml': 'all: {vars: {ansible_connection: local}}\n',
+      'flat/switches': 'sw-01 rack=A1\nsw-02 rack A2\nsw-03 rack=A3\n',
+      'tool/hosts.yml': hosts('sw-edge-01'),
+      'tool/cmdb.py': '#!/bin/sh\n# --list\necho "no answer"\nexit 1\n',
+      'half/hosts.yml': hosts('sw-edge-01'),
+      'half/hosts.j2': '[core]\n{% for h in core %}\n{{ h }}\n{% endfor %}\n',
+      'flows/all.flow.yaml': await wrappedFlowText({ playbook: 'pb/all.yml' }, 'All', 'all'),
+      'pb/all.yml':
+        '- hosts: all\n  gather_facts: false\n  tasks:\n    - ansible.builtin.debug: {msg: hi}\n',
+      'ign/hosts.yml': hosts('sw-edge-01'),
+      'ign/broken.yml': 'all: [unclosed\n',
     });
+    for (const program of ['tool/cmdb.py', 'half/refresh.tool'])
+      chmodSync(join(source.dir, program), 0o755);
+    source.commit({});
     const vars = new VarIndexes(git);
     queue.wantedOf = (r, limitHosts) => runWanted({ db, vars }, r, limitHosts);
     const workspace = (await createWorkspace(db, { key: 'net', name: 'Network' })).id;
@@ -95,10 +133,15 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const run = async (inventory: string, devices: string, limit?: string) => {
+  const run = async (
+    inventory: string,
+    devices: string,
+    limit?: string,
+    flowFile = 'flows/hello.flow.yaml',
+  ) => {
     const c = await new LaunchConfigs(database.db, git).create(project.id, {
-      name: `${inventory} ${devices} ${limit ?? ''}`,
-      flowFile: 'flows/hello.flow.yaml',
+      name: `${inventory} ${devices} ${limit ?? ''} ${flowFile} ${++count}`,
+      flowFile,
       inventory,
       inputs: { devices },
       ...(limit ? { limit } : {}),
@@ -111,6 +154,7 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
       { id: 'u1', login: 'mia' },
       'Edge',
     );
+    await keepPlan(database.db, queued.id, planOf(prepared.launch, prepared.form));
     await ex.fill();
     const end = Date.now() + 240_000;
     while (Date.now() < end) {
@@ -160,4 +204,48 @@ describe.skipIf(!image)('the inventory of a run in the engine (R2T6-1)', () => {
     expect(r.state).toBe('failed');
     expect(r.error).toBe('Not in the inventory Ansible read, so nothing ran there: sw-07');
   }, 300_000);
+
+  it('goes well beside files that are no inventory, on all, a group and a playbook (R3T2-1)', async () => {
+    for (const [devices, flow] of [
+      ['all', undefined],
+      ['access', undefined],
+      ['all', 'flows/all.flow.yaml'],
+    ] as const) {
+      const { run: r, summary } = await run('site', devices, undefined, flow);
+      expect(r.state, `${devices}: ${r.error}`).toBe('succeeded');
+      expect([...(summary?.hosts ?? [])].sort()).toEqual(['sw-edge-01', 'sw-edge-02']);
+    }
+    // A name of a person's own is another matter, whatever the server read.
+    const { run: r } = await run('site', 'sw-edge-01, Inventory');
+    expect(r.error).toBe('Not in the inventory Ansible read, so nothing ran there: Inventory');
+    // With a template beside it that Ansible reads the first line of, and a tool it runs.
+    const { run: t } = await run('half', 'all');
+    expect(t.state, t.error ?? '').toBe('succeeded');
+  }, 600_000);
+
+  it('does not start beside a flat list with a mistake, or a program that fails', async () => {
+    for (const [inventory, file] of [
+      ['flat', 'flat/switches'],
+      ['tool', 'tool/cmdb.py'],
+      ['ign', 'ign/broken.yml'],
+    ] as const) {
+      const { run: r } = await run(inventory, 'all');
+      expect(r.state).toBe('failed');
+      expect(r.error).toContain(`Not started: Ansible could not read the inventory ${file}`);
+      expect(r.error).toContain('inventory_ignore_patterns');
+    }
+  }, 600_000);
+
+  it('follows what ansible.cfg says of files to pass over', async () => {
+    source.commit({
+      'ansible.cfg':
+        '[defaults]\ninventory_ignore_extensions = .pyc\ninventory_ignore_patterns = ^broken\n',
+      'site/README.md': 'Inventory of the Oslo site\n',
+    });
+    await sync.sync(project.id);
+    for (const inventory of ['site', 'ign']) {
+      const { run: r } = await run(inventory, 'all');
+      expect(r.state, `${inventory}: ${r.error}`).toBe('succeeded');
+    }
+  }, 600_000);
 });

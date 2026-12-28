@@ -624,6 +624,46 @@ for (const [name, config] of databases) {
       expect(said).not.toContain('Run failed');
     });
 
+    it('every message of a check run says it was one, however it ended (R3T2-2)', async () => {
+      const told = async (mode: 'check' | 'real', state: 'succeeded' | 'failed' | 'cancelled') => {
+        const { id } = await launch('dana');
+        await db()
+          .updateTable('run')
+          .set({
+            mode,
+            state,
+            outcome_counts_json: JSON.stringify([{ key: 'end:done', label: 'upgraded', count: 2 }]),
+            // A debug run is told as the others are.
+            step_json: JSON.stringify({ debug: true }),
+          })
+          .where('id', '=', id)
+          .execute();
+        notifier.runEnded(id);
+        await notifier.idle();
+        return readable(smtp.received.at(-1)?.data ?? '');
+      };
+      for (const [state, how] of [
+        ['succeeded', 'went well'],
+        ['failed', 'failed'],
+        ['cancelled', 'stopped'],
+      ] as const) {
+        const mail = await told('check', state);
+        expect(mail).toContain(`Check run ${how}:`);
+        expect(mail).toContain('it shows what would change');
+        expect(mail).toContain('Hosts, in the check only: 2 hosts: 2 upgraded.');
+      }
+      const real = await told('real', 'succeeded');
+      expect(real).toContain('Run went well:');
+      expect(real).toContain('Hosts: 2 hosts: 2 upgraded.');
+      expect(real).not.toMatch(/check run/i);
+
+      const lost = await launch('dana');
+      await db().updateTable('run').set({ mode: 'check' }).where('id', '=', lost.id).execute();
+      notifier.runOutOfContact(lost.id, 'worker-1', new Date().toISOString());
+      await notifier.idle();
+      expect(readable(smtp.received.at(-1)?.data ?? '')).toContain('Out of contact: check run');
+    });
+
     it('the certificate: administrators are told at each step once, whatever restarts between', async () => {
       const info = (daysLeft: number): CertificateInfo => ({
         subject: 'CN=flows.example.net',

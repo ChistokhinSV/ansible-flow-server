@@ -15,40 +15,60 @@ const inventory = {
 const run = (targets: string[], more = {}) => ({ targets, ...more });
 
 describe('the names a run is started for', () => {
-  it('are its devices, those of its groups as the server read them, and what nobody has', () => {
-    expect(wantedNames(run(['edge', 'ghost']), undefined, inventory)).toEqual([
-      'ghost',
-      'fw-01',
-      'fw-02',
-    ]);
-    expect(wantedNames(run(['core 01', 'sw-*']), undefined, inventory)).toEqual([
-      'core 01',
-      'sw-01',
-    ]);
+  const wanted = (...args: Parameters<typeof wantedNames>) => wantedNames(...args);
+
+  it('are those asked for; the hosts of a group are only what the server read (R3T2-1)', () => {
+    expect(wanted(run(['edge', 'ghost']), undefined, inventory)).toEqual({
+      names: ['ghost', 'edge'],
+      read: ['fw-01', 'fw-02'],
+    });
+    expect(wanted(run(['core 01', 'sw-*']), undefined, inventory)).toEqual({
+      names: ['core 01'],
+      read: ['sw-01'],
+    });
+    expect(wanted(run(['all']), undefined, inventory)).toEqual({
+      names: [],
+      read: [...inventory.hosts].sort(),
+    });
     // Without an inventory of its own only the names are known: Ansible has the groups.
-    expect(wantedNames(run(['edge', 'fw-01']), undefined)).toEqual(['edge', 'fw-01']);
+    expect(wanted(run(['edge', 'fw-01']), undefined).names).toEqual(['edge', 'fw-01']);
   });
 
-  it('ask nothing for an empty group, the controller, all, or a pattern of Ansible', () => {
-    for (const target of ['empty', 'localhost', 'edge:!fw-01'])
-      expect(wantedNames(run([target]), undefined, inventory)).toEqual([]);
-    expect(wantedNames(run(['all']), undefined)).toEqual([]);
+  it('ask nothing for the controller, all, or a pattern of Ansible', () => {
+    for (const target of ['localhost', 'edge:!fw-01'])
+      expect(wanted(run([target]), undefined, inventory)).toEqual({ names: [], read: [] });
+    expect(wanted(run(['all']), undefined)).toEqual({ names: [], read: [] });
   });
 
   it('are narrowed by the limit, whose own names count too', () => {
     expect(
-      wantedNames(run(['edge', 'ghost'], { limit: 'fw-01,typo' }), undefined, inventory),
-    ).toEqual(['fw-01', 'typo']);
+      wanted(run(['edge', 'ghost'], { limit: 'fw-01,typo' }), undefined, inventory).names,
+    ).toEqual(['edge', 'fw-01', 'typo']);
     // What such a limit leaves of a group only Ansible knows.
-    expect(wantedNames(run(['edge'], { limit: 'edge:!fw-02' }), undefined, inventory)).toEqual([]);
-  });
-
-  it('are the picked devices only when a run is held to them, or run again for some', () => {
-    expect(wantedNames(run(['all']), ['fw-01', 'localhost'], inventory)).toEqual(['fw-01']);
-    const relaunchOf = { id: 'r1', number: 1 } as never;
-    expect(wantedNames(run(['fw-01', 'ghost'], { relaunchOf }), ['fw-01'], inventory)).toEqual([
+    expect(wanted(run(['edge'], { limit: 'edge:!fw-02' }), undefined, inventory)).toEqual({
+      names: [],
+      read: [],
+    });
+    // A device of a limit that no target has was not meant to run.
+    expect(wanted(run(['edge'], { limit: 'fw-01,sw-01' }), undefined, inventory).names).toEqual([
+      'edge',
       'fw-01',
     ]);
+  });
+
+  it('are the picked devices when a run is held to them, or run again for some', () => {
+    expect(wanted(run(['all']), ['fw-01', 'localhost'], inventory).names).toEqual(['fw-01']);
+    const relaunchOf = { id: 'r1', number: 1 } as never;
+    expect(wanted(run(['fw-01', 'ghost'], { relaunchOf }), ['fw-01'], inventory)).toEqual({
+      names: ['fw-01'],
+      read: [],
+    });
+    // The limit file of a playbook launched on all: the server's reading, nobody's pick.
+    expect(wanted(run(['all']), ['fw-01', 'Notes'], inventory, { named: false })).toEqual({
+      names: [],
+      read: ['fw-01', 'Notes'],
+    });
+    expect(wanted(run(['fw-01']), ['fw-01'], inventory, { named: false }).names).toEqual(['fw-01']);
   });
 });
 

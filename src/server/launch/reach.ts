@@ -11,6 +11,17 @@ import { hostNames, patternWords } from './hostNames';
 import type { InventoryReading } from './reading';
 import type { StepDevices } from './stepDevices';
 import {
+  type Assigned,
+  assign,
+  mergeAssigned,
+  type Turns,
+  textOf,
+  turnedBy,
+  WAY,
+  type WaySet,
+  wayIn,
+} from './ways';
+import {
   ADDRESS,
   addressIn,
   addressSet,
@@ -98,40 +109,22 @@ function delegated(
     : { hosts: [], unknown: `${short(host)} is not a host of the inventory` };
 }
 
-/** The names a template reads: an attribute or a text is one only behind `vars` and `hostvars`. */
-function variables(template: string): string[] {
-  const any = /\b(host)?vars\b/.test(template);
-  const text = any ? template : template.replace(/'[^']*'|"[^"]*"/g, ' ');
-  return [...text.matchAll(any ? /[A-Za-z_]\w*/g : /(?<![\w.])[A-Za-z_]\w*/g)].map(([w]) => w);
-}
-
 /**
- * What in the inventory's own variables leads elsewhere than its names say: an address built, also
- * through other variables, from an input of the run or from what its code sets, and a localhost
- * that is another machine.
+ * What in the inventory's own variables leads elsewhere than its names say: an address, or the way
+ * to it, built, also through other variables, from an input of the run or from what its code sets,
+ * and a localhost that is another machine.
  */
-function redirected(
-  defs: NonNullable<InventoryNames['defs']>,
-  inputs: readonly string[],
-  sets: ReadonlySet<string>,
-): string | undefined {
-  const given = new Set(inputs);
+function redirected(turns: Turns): string | undefined {
+  const { defs } = turns;
   for (const [name, own] of Object.entries(defs)) {
-    if (!ADDRESS.test(name)) continue;
-    const seen = new Set([name]);
-    const reads = [name];
-    for (let v = reads.pop(); v !== undefined; v = reads.pop())
-      // A template inside a map or a list is in its value.
-      for (const d of Object.hasOwn(defs, v) ? (defs[v] ?? []) : [])
-        for (const m of (d.template ?? d.value ?? '').matchAll(/\{[{%](.*?)(?:[%}]\}|$)/gs))
-          for (const word of variables(m[1] ?? '')) {
-            if (given.has(word)) return `the inventory builds ${name} from the input ${word}`;
-            if (seen.has(word)) continue;
-            if (sets.has(word))
-              return `the inventory builds ${name} from ${word}, which the run sets`;
-            seen.add(word);
-            reads.push(word);
-          }
+    const address = ADDRESS.test(name);
+    if (!address && !WAY.test(name)) continue;
+    const by = turnedBy(
+      own.map((d) => d.template ?? d.value ?? ''),
+      turns,
+      { fixed: !address, seen: new Set([name]) },
+    );
+    if (by) return `the inventory builds ${name} from ${by}: ${FIX(name)}`;
     for (const d of own) {
       const host = d.scope.kind === 'host' ? d.scope.host : undefined;
       if (
@@ -145,6 +138,9 @@ function redirected(
   }
   return undefined;
 }
+
+/** What to change where a value of the run chooses the device, or the way to it. */
+const FIX = (name: string) => `give ${name} a value of its own per host or group instead`;
 
 const moduleOf = (ref: string | undefined) =>
   (ref ?? '').trim().replace(/^ansible\.(builtin|legacy)\./, '');
@@ -164,8 +160,10 @@ export interface ReachOf {
   read?: Reader;
   /** Every file of the commit, for the variable files of those roles. */
   files?: () => Promise<readonly string[]>;
-  /** The names the playbooks it wraps may give a value to. */
-  sets?: Iterable<string>;
+  /** The names the playbooks it wraps may give a value to, and the values that are written there. */
+  sets?: Assigned;
+  /** Where those playbooks set the way to a device by a template. */
+  ways?: readonly WaySet[];
   /** The names those playbooks give `set_stats`. */
   stats?: Iterable<string>;
   /** The inventory's variables read whole; absent: the short ones its names came with. */
@@ -201,7 +199,9 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
   };
 
   /** Names the run's own code may give a value to. */
-  const assigned = new Set<string>(opts.sets);
+  const assigned: Assigned = new Map();
+  mergeAssigned(assigned, opts.sets);
+  const ways: (WaySet & { node?: FlowNode })[] = [...(opts.ways ?? [])];
   /** What the part of the run after an approval gets over its inputs (`set_stats`). */
   const carried = new Set<string>(opts.stats);
   const approval = [...model.nodes.values()].some(({ node }) => node.type === 'approval');
@@ -234,7 +234,31 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       ...shadowed,
       ...[impl.register, keywords.register].filter((n) => typeof n === 'string'),
     ];
-    for (const name of names) assigned.add(name);
+    // An input of a step takes its value from another step, unless one is written there.
+    const written = Object.entries(node.inputs ?? {}).filter(([, v]) => typeof v !== 'object');
+    const fixed: Record<string, unknown> = {
+      ...Object.fromEntries(written),
+      ...(line
+        ? Object.fromEntries(
+            [...line.matchAll(/([^\s=]+)=("[^"]*"|'[^']*'|\S*)/g)].map((m) => [m[1], m[2]]),
+          )
+        : given),
+      ...vars,
+    };
+    for (const name of names) assign(assigned, name, fixed[name]);
+    // The way to the device: fixed it is the flow's own choice, a template may be a runner's.
+    const way = (name: string, value: unknown, whole = false) => {
+      const found = wayIn(name, value, whole);
+      if (found) ways.push({ name: found, value: textOf(value), at: '', node });
+    };
+    for (const [name, value] of Object.entries(fixed)) way(name, value);
+    if (line) way('', line, true);
+    for (const k of ['connection', 'port']) way(`ansible_${k}`, keywords[k] ?? '');
+    const taken = opts.read ? names.find((n) => WAY.test(n) && fixed[n] === undefined) : undefined;
+    if (taken)
+      add(node, 'delegate', taken, {
+        unknown: `the step sets ${taken} when it runs, so it may connect to another device`,
+      });
     const address =
       names.find((n) => ADDRESS.test(n)) ??
       addressSet(keywords) ??
@@ -307,7 +331,10 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       },
       opts.files ?? (async () => []),
     );
-    for (const name of got.sets) assigned.add(name);
+    mergeAssigned(assigned, got.sets);
+    ways.push(...got.ways.map((w) => ({ ...w, node })));
+    // A loop's variable has a value per turn.
+    for (const name of got.loops) assign(assigned, name);
     for (const name of got.stats) carried.add(name);
     for (const why of got.refused) add(node, 'delegate', String(file ?? role), { unknown: why });
     // An outer loop's variable is seen by the tasks inside.
@@ -315,6 +342,16 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
       add(node, 'delegate', d.to.trim(), { shadowed: new Set([...shadowed, ...got.loops]) });
   }
   const names = [...Object.keys(inputs), ...(opts.hidden ?? [])];
+  const wayInput = opts.read ? names.find((n) => WAY.test(n)) : undefined;
+  if (wayInput)
+    uses.set(wayInput, {
+      steps: ['every step'],
+      by: 'delegate',
+      to: wayInput,
+      hosts: [],
+      shadowed: new Set(),
+      unknown: `the input ${wayInput} chooses how every step connects: take the input out, and ${FIX(wayInput)} in the inventory`,
+    });
   const own = names.find((n) => ADDRESS.test(n));
   if (own)
     uses.set(own, {
@@ -328,9 +365,27 @@ export async function stepDevicesOf(opts: ReachOf): Promise<StepDevices[]> {
   if (!uses.size && !opts.read) return [];
   const inventory = await opts.inventory();
   const reading = opts.read ? await opts.reading?.() : undefined;
-  const redirects = opts.read
-    ? redirected(reading?.defs ?? inventory?.defs ?? {}, names, assigned)
-    : undefined;
+  // After an approval what `set_stats` gave stands in the place of an input.
+  if (approval) for (const name of carried) assign(assigned, name);
+  const turns: Turns = {
+    defs: reading?.defs ?? inventory?.defs ?? {},
+    inputs: new Set(names),
+    sets: assigned,
+  };
+  const redirects = opts.read ? redirected(turns) : undefined;
+  for (const w of opts.read ? ways : []) {
+    const by = turnedBy([w.value], turns, { fixed: true, seen: new Set([w.name]) });
+    if (!by) continue;
+    const why = `${w.at || 'the step'} sets ${w.name} from ${by}, so it may connect to another device: give it a fixed value`;
+    uses.set(why, {
+      steps: [w.node?.title?.trim() || w.node?.key || 'the playbook'],
+      by: 'delegate',
+      to: w.name,
+      hosts: [],
+      shadowed: new Set(),
+      unknown: why,
+    });
+  }
   for (const why of [...(redirects ? [redirects] : []), ...(reading?.unread ?? [])])
     uses.set(why, {
       steps: ['every step'],

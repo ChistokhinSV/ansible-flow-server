@@ -29,7 +29,12 @@ export interface VarsRequest {
 }
 
 /** The repository at `commit` as the designer's file interface, from git's tree of it. */
-export function gitFs(git: Git, project: string, commit: string, tree: TreeEntry[]): InventoryFs {
+export function gitFs(
+  git: Pick<Git, 'read'>,
+  project: string,
+  commit: string,
+  tree: TreeEntry[],
+): InventoryFs {
   const files = new Map<string, TreeEntry>();
   const dirs = new Set<string>(['']);
   for (const e of tree) {

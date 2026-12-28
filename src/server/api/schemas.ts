@@ -1901,6 +1901,11 @@ export const ANSWERS = {
         ...listOf(str),
         description: 'The names it is started for: those its inventory lacks did not run',
       },
+      alsoRead: {
+        ...listOf(str),
+        description:
+          'Devices the server read of the inventory for those names: one Ansible does not have is said, and is no failure',
+      },
       inventoryText: { ...str, description: "AFS-424: the run's workspace inventory (YAML)" },
       inventoryProblem: { ...str, description: 'AFS-489: why the run cannot have its inventory' },
       gate: open(obj({})),

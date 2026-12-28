@@ -28,6 +28,7 @@ import {
 } from '../inventories/store';
 import { namesIndex } from '../inventory/ansibleNames';
 import { type Git, GitError, refProblem, type TreeEntry } from '../projects/git';
+import { followLinks } from '../projects/links';
 import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
@@ -46,6 +47,7 @@ import { type SavedAt, savedAt } from './savedAt';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
 import { emptyValue, givenValue, runsWhenEmpty, valueText } from './values';
+import { type Assigned, mergeAssigned, type WaySet } from './ways';
 import {
   CONTROLLER,
   type DroppedDevice,
@@ -56,6 +58,25 @@ import {
 
 /** The variables a credential gives a run, over an input of the same name (runs/credentials.ts). */
 const SIGN_IN = /^ansible_(user|password|become_(password|method|user))$/;
+
+/**
+ * R3T2-1: a word that in a limit is a pattern: every host (`all:` of a Makefile, a README's `*`),
+ * or an exclusion. No host is called that, and one among the devices would change which others run.
+ */
+const isPattern = (n: string) =>
+  /[*?[\]]|^[!&~]/.test(n) || n.split(/[:,]/).some((p) => p.trim() === 'all');
+
+function onlyHosts(names: InventoryNames): InventoryNames {
+  if (!names.hosts.some(isPattern)) return names;
+  const rest = (hosts: readonly string[]) => hosts.filter((h) => !isPattern(h));
+  return {
+    ...names,
+    hosts: rest(names.hosts),
+    groups: Object.fromEntries(
+      Object.entries(names.groups).map(([n, g]) => [n, { ...g, hosts: rest(g.hosts) }]),
+    ),
+  };
+}
 
 /** What a launch may say beyond its configuration. */
 export type { TypedHosts } from './typedHosts';
@@ -474,7 +495,7 @@ export async function prepareLaunch(
       kept
         ? namesIndex(inventoryFs(kept.text), { inventory: INVENTORY_FILE })
         : varsFor(deps).index(project.id, commit, { inventory: inventory ?? '' })
-    ).catch(() => undefined);
+    ).then(onlyHosts, () => undefined);
     return inventoryNames;
   };
   const fields: FormField[] = launchFields(flow.doc, config.inputs, mode === 'check', false);
@@ -657,15 +678,22 @@ export async function prepareLaunch(
       .where('id', '=', config.id)
       .executeTakeFirst()
   )?.form_scope;
-  const files = () => deps.git.files(project.id, commit);
   let tree: Promise<TreeEntry[]> | undefined;
   const treeOf = () => {
     tree ??= deps.git.tree(project.id, commit);
     return tree;
   };
+  // Links lead where they do in the run's checkout, which is of the same commit.
+  let followed: ReturnType<typeof followLinks> | undefined;
+  const followedOf = async () => {
+    followed ??= followLinks(deps.git, project.id, await treeOf());
+    return followed;
+  };
+  const files = async () => (await followedOf()).tree.map((e) => e.path);
   let reader: ReturnType<typeof commitReader> | undefined;
   const readText = async (path: string) => {
-    reader ??= commitReader(deps.git, project.id, commit, await treeOf(), { follow: !scoped });
+    const all = await followedOf();
+    reader ??= commitReader(all, project.id, commit);
     return reader(path);
   };
   let wrapped: { devices: string[]; limitHosts: string[]; narrowed?: true } | undefined;
@@ -676,7 +704,8 @@ export async function prepareLaunch(
     form,
   });
   if (asked && 'problem' in asked) return refuseDevices(asked.problem);
-  const sets = new Set<string>();
+  const sets: Assigned = new Map();
+  const ways: WaySet[] = [];
   const stats = new Set<string>();
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
@@ -686,7 +715,8 @@ export async function prepareLaunch(
       ),
     );
     for (const r of readings) {
-      for (const name of r.sets ?? []) sets.add(name);
+      mergeAssigned(sets, r.sets);
+      ways.push(...(r.ways ?? []));
       for (const name of r.stats ?? []) stats.add(name);
     }
     // Ansible gives a prompt nobody answers no value: a template wrote the word "None" on a device.
@@ -745,7 +775,7 @@ export async function prepareLaunch(
     wrapped = {
       devices: runs,
       limitHosts: held.limit.filter((h) => runs.includes(h) || CONTROLLER.has(h)),
-      ...(runs.length < held.devices.length ? { narrowed: true as const } : {}),
+      ...(asked ? { narrowed: true as const } : {}),
     };
   }
 
@@ -765,6 +795,7 @@ export async function prepareLaunch(
           read: readText,
           files,
           sets,
+          ways,
           stats,
           reading: async () =>
             readInventoryVars(
