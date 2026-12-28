@@ -693,6 +693,8 @@ export const api = {
           coAuthors?: string[];
           /** AFS-173: the files a start from a sample added with the flow. */
           added?: string[];
+          /** R3T5-4: comments that found no place in the flow merged with the branch. */
+          leftOut?: string[];
           conflicts?: undefined;
         }
       | {
@@ -705,6 +707,7 @@ export const api = {
           unchanged?: undefined;
           coAuthors?: undefined;
           added?: undefined;
+          leftOut?: undefined;
         }
     >('POST', `/drafts/${id}/save`, input),
   /** AFS-186: `tab`: this page, whose typing is not waited for. */

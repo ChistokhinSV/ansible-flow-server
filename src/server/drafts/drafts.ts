@@ -32,6 +32,7 @@ import type { Git } from '../projects/git';
 import { getProject, type Project, recordPushes } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
 import { notUtf8 } from '../projects/utf8';
+import { commentsLeftOut, newErrors } from './mergeCheck';
 import { type OldValues, putBackOldValues, stillThere } from './oldValues';
 import {
   openRoleDraft,
@@ -101,6 +102,13 @@ export interface SaveConflict {
   draft: string | null;
   branch: string | null;
 }
+
+/** R3T5-6: a save whose merge would break the flow: refused, the draft stays as it is. */
+const breaks = (errors: string[]) =>
+  new DraftError(
+    'refused',
+    `Nothing is saved: together with what changed on the branch since the draft began, the flow would break: ${errors.slice(0, 5).join('; ')}${errors.length > 5 ? ` and ${errors.length - 5} more` : ''}. Your draft is kept. If you were asked whose changes to keep, choose the other side; if not, or if that breaks it too, undo your change to these steps in the draft (an Update of a shared subflow the branch has updated too, for example) and save again`,
+  );
 
 /** AFS-149: what one edit did, in words for the others' pages. */
 export interface EditChange {
@@ -1099,7 +1107,14 @@ export class Drafts {
       /** AFS-513: the person was shown the values an earlier version may have misread. */
       seenValues?: boolean;
     } = {},
-  ): Promise<{ commit: string; unchanged?: boolean; coAuthors?: string[]; added?: string[] }> {
+  ): Promise<{
+    commit: string;
+    unchanged?: boolean;
+    coAuthors?: string[];
+    added?: string[];
+    /** R3T5-4: comments of the draft or the branch that found no place in the merged flow. */
+    leftOut?: string[];
+  }> {
     const row = await this.row(id);
     if (!row) throw new DraftError('not_found', 'No such draft');
     const { git, sync } = this.deps;
@@ -1126,6 +1141,7 @@ export class Drafts {
         await this.refuseLossy(id);
         const headText = headBytes?.toString('utf8');
         let text = draft.text;
+        let leftOut: string[] = [];
         if (headText !== undefined && head !== draft.base_commit) {
           const base = (await git.read(project.id, draft.base_commit, draft.file))?.toString(
             'utf8',
@@ -1138,7 +1154,7 @@ export class Drafts {
           );
           const merged =
             base !== undefined ? mergeFlowTexts(base, draft.text, headText, choices) : undefined;
-          if (merged?.kind !== 'merged')
+          if (base === undefined || merged?.kind !== 'merged')
             throw new DraftError(
               'refused',
               'The branch changed this flow in a way that cannot be merged',
@@ -1151,6 +1167,15 @@ export class Drafts {
             draft: shortValue(c.ours),
             branch: shortValue(c.theirs),
           }));
+          // R3T5-6: no answer to the clashes makes a whole flow: nothing to ask.
+          if (open.length && !options.force) {
+            const answers = (['ours', 'theirs'] as const).map((side) => {
+              const all = Object.fromEntries(clashes.map((c) => [c.id, side]));
+              const m = mergeFlowTexts(base, draft.text, headText, all);
+              return m.kind === 'merged' ? newErrors(draft.text, headText, m.text) : [];
+            });
+            if (answers.every((errors) => errors.length)) throw breaks(answers[0] ?? []);
+          }
           if (open.length && !options.force)
             throw new DraftError(
               'conflict',
@@ -1171,7 +1196,21 @@ export class Drafts {
               clashes,
               draft.revision,
             );
-          text = merged.text;
+          // R3T5-4: only one side touched the file: that side, byte for byte.
+          text = headText === base ? draft.text : draft.text === base ? headText : merged.text;
+          leftOut = commentsLeftOut(base, draft.text, headText, text);
+          // A designer that does not say `lost` keeps only the draft's comments, which are mostly
+          // the base's. What someone wrote since is in the branch: written over that one instead.
+          if (leftOut.length && !Object.hasOwn(merged, 'lost'))
+            try {
+              const over = writeMergedFlow(headText, merged.merge.doc);
+              const without = commentsLeftOut(base, draft.text, headText, over);
+              if (without.length < leftOut.length) [text, leftOut] = [over, without];
+            } catch {
+              // An anchor in the way: as merged, and what is missing is said.
+            }
+          const broken = newErrors(draft.text, headText, text);
+          if (broken.length) throw breaks(broken);
         }
         // AFS-173: what a start from a sample brings, but never over what the branch has (it may
         // have come since the start): a role there already keeps its own whole folder.
@@ -1185,7 +1224,7 @@ export class Drafts {
         if (text === headText && !adds.length) {
           await this.drop(id);
           this.tell(id, { kind: 'saved', commit: head, by, coAuthors: [] });
-          return { commit: head, unchanged: true };
+          return { commit: head, unchanged: true, ...(leftOut.length ? { leftOut } : {}) };
         }
         // AFS-171: a save that changes the flow moves flow.version on once from the branch's, as a
         // save in VS Code does (ADR-0006): a run then names the version it ran, and the badge moves.
@@ -1207,6 +1246,7 @@ export class Drafts {
           commit,
           coAuthors,
           ...(adds.length ? { added: adds.map((f) => f.path) } : {}),
+          ...(leftOut.length ? { leftOut } : {}),
         };
       }),
     );
@@ -1484,6 +1524,12 @@ export class Drafts {
       // The new draft's side at each clash: what people did since is not written over.
       const merged = mergeFlows(b, ours, theirs);
       const text = writeMergedFlow(current.text, merged.doc);
+      const broken = newErrors(current.text, kept.text, text);
+      if (broken.length)
+        throw new DraftError(
+          'refused',
+          `The discarded draft cannot be brought into the new one, the two together break the flow: ${broken.slice(0, 5).join('; ')}. Save or discard the new draft first, then bring the other back (it is kept for ${KEEP_DISCARDED_MS / 60_000} minutes)`,
+        );
       if (text !== current.text || kept.files.length)
         await this.write(
           target,
