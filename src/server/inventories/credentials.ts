@@ -236,6 +236,25 @@ export function hostCredentials(model: InventoryModel, text: string): Map<string
   return result;
 }
 
+/**
+ * The text with an `all` group to put variables on: Ansible has that group whether an inventory
+ * writes it or not, and one with no hosts changes nothing.
+ */
+function withAll(text: string): string {
+  const doc = parseDocument(text, { uniqueKeys: false, logLevel: 'error' });
+  const top = doc.contents;
+  if (!isMap(top) || doc.has('all')) return text;
+  if (top.flow) {
+    const at = text.indexOf('{', top.range?.[0]) + 1;
+    return `${text.slice(0, at)}all: {}, ${text.slice(at)}`;
+  }
+  // On a line of its own before the first group's, however that one is written.
+  const first = top.items[0]?.key;
+  const at = text.lastIndexOf('\n', ((isNode(first) && first.range?.[0]) || 0) - 1) + 1;
+  const indent = /^ */.exec(text.slice(at))?.[0] ?? '';
+  return `${text.slice(0, at)}${indent}all: {}\n${text.slice(at)}`;
+}
+
 /** Where a host is reached: another value is another device under the same name. */
 const ADDRESS_VARS = ['ansible_host', 'ansible_ssh_host', 'ansible_port', 'ansible_ssh_port'];
 
@@ -541,9 +560,13 @@ export async function runInventory(
   let base = text;
   let places = read.places;
   if (ops.length && !isAnswer(text)) {
-    const plan = planInventoryChanges(data as never, ops);
+    const written = withAll(text);
+    const plan = planInventoryChanges(
+      (written === text ? data : (await readData(written)).data) as never,
+      ops,
+    );
     if ('error' in plan) throw new Error(plan.error);
-    base = plan.writes[0]?.text ?? text;
+    base = plan.writes[0]?.text ?? written;
     for (const [word, value] of marked) {
       const parts = base.split(word);
       if (parts.length !== 2)

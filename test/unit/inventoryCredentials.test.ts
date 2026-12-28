@@ -390,6 +390,32 @@ describe('credentials on inventory groups and hosts', () => {
     });
   });
 
+  it('an inventory that does not write the group all has the operation beneath its own too', async () => {
+    const operation: Revealed[] = [
+      { kind: 'login', name: 'ops', fields: { username: 'ops' }, secret: { password: 'op3' } },
+    ];
+    const vars = { ansible_user: 'ops', ansible_password: 'op3' };
+    const edge = { ansible_user: 'fwadmin', ansible_password: 'f1rewall-lab' };
+    for (const text of [
+      'edge:\n  vars: {afs_credential: fw-login}\n  hosts: {fw-01: {}}\ncore: {hosts: {sw-01: {}}}\n',
+      '---\n# The edge\nedge: # ours\n    vars:\n        afs_credential: fw-login\n    hosts:\n        fw-01:\ncore:\n    hosts:\n        sw-01:\n...\n',
+      '  "edge":\n    vars: {afs_credential: fw-login}\n    hosts: {fw-01: }\n  core: {hosts: {sw-01: }}',
+      '# c {\n{edge: {vars: {afs_credential: fw-login}, hosts: {fw-01: {}}}, core: {hosts: {sw-01: {}}}}\n',
+      '{"edge": {"vars": {"afs_credential": "fw-login"}, "hosts": {"fw-01": {}}},\n "core": {"hosts": {"sw-01": {}}}}',
+    ]) {
+      const { written, all } = await runOf(text, operation);
+      const run = parse(written, { logLevel: 'error' });
+      expect(Object.keys(run), text).toEqual(['all', 'edge', 'core']);
+      expect(all, text).toEqual({ vars });
+      expect(run.edge.vars, text).toEqual(edge);
+      expect(Object.keys(run.edge.hosts), text).toEqual(['fw-01']);
+      expect(Object.keys(run.core.hosts), text).toEqual(['sw-01']);
+    }
+    // `all` written with nothing in it, or not first.
+    const last = await runOf('edge:\n  vars: {afs_credential: fw-login}\nall:\n', operation);
+    expect(last.all.vars).toEqual(vars);
+  });
+
   it('a key with a passphrase is refused on a group, by name', async () => {
     const bound: Revealed[] = [
       {
