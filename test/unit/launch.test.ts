@@ -18,7 +18,7 @@ import { createUser } from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
-import { approvalProblem } from '../../src/server/launch/approvalPlaces';
+import { approvalProblem, cannotWait } from '../../src/server/launch/approvalPlaces';
 import { LaunchConfigs, LaunchError } from '../../src/server/launch/configs';
 import { FactsCache } from '../../src/server/launch/factsCache';
 import { wholeLimit } from '../../src/server/launch/hostNames';
@@ -1050,6 +1050,117 @@ describe('AFS-499: approvals a real run cannot wait at', () => {
     expect(approvalsOf(inner)).toEqual([
       { title: 'Change › Approve the change', approvers: ['change-board'] },
     ]);
+  });
+});
+
+// A host waiting at an approval on one branch of a parallel is on the other branch too. Designer
+// packages without `held` on their segments ran what follows the join too early, twice or never.
+describe('an approval beside another branch that meets it again', () => {
+  const id = (n: number) => `01JCRBQ${String(n).padStart(19, '0')}`;
+  const node = (n: number, key: string, type: string, more = {}) =>
+    ({ id: id(n), key, type, title: key, ...more }) as FlowDocument['nodes'][number];
+  const flow = (wires: [number, string, number][], mode = 'all'): FlowDocument => ({
+    schema_version: 1,
+    flow: {
+      id: id(90),
+      key: 'beside',
+      name: 'Beside',
+      version: 1,
+      inputs: { devices: { type: 'host_list', required: true, targets: true } },
+    } as FlowDocument['flow'],
+    nodes: [
+      node(1, 'start', 'start'),
+      node(2, 'both-ways', 'parallel', { branches: 2 }),
+      node(3, 'approve', 'approval'),
+      node(4, 'drain', 'task'),
+      node(5, 'both', 'join', { join_mode: mode }),
+      node(6, 'upgrade', 'task'),
+      node(7, 'done', 'end', { outcome: 'success' }),
+      node(8, 'failed', 'end', { outcome: 'failed' }),
+    ],
+    edges: wires.map(([from, port, to], i) => ({
+      id: id(100 + i),
+      from: { node: id(from), port },
+      to: { node: id(to), port: 'in' },
+    })),
+  });
+  const joined: [number, string, number][] = [
+    [1, 'ok_hosts', 2],
+    [2, 'branch_1', 3],
+    [2, 'branch_2', 4],
+    [3, 'approved', 5],
+    [3, 'rejected', 8],
+    [4, 'ok_hosts', 5],
+    [4, 'failed_hosts', 8],
+    [5, 'ok_hosts', 6],
+    [6, 'ok_hosts', 7],
+  ];
+  const [parallel, approve, drain, both, upgrade] = [2, 3, 4, 5, 6];
+
+  it('is refused at the launch, unless the packages hold those steps', () => {
+    for (const mode of ['all', 'any']) {
+      const doc = flow(joined, mode);
+      const code = engineFor(doc).generate(doc, { source: 'a.flow.yaml', root: '..' });
+      const older = {
+        ...code,
+        segments: code.segments?.map(({ name, file, gate }) => ({ name, file, gate })),
+      };
+      expect(
+        older.segments?.some((s) => s.gate),
+        mode,
+      ).toBe(true);
+      expect(cannotWait(doc, older), mode).toMatch(
+        /^The flow's approvals cannot wait for a person: "both" is reached past "approve" and by a branch beside it/,
+      );
+      const newer = { ...older, segments: older.segments?.map((s) => ({ ...s, held: [] })) };
+      expect(cannotWait(doc, newer), mode).toBeUndefined();
+    }
+  });
+
+  it('is no matter where the branches only share an end, or the approval is before or after', () => {
+    const older = (doc: FlowDocument) => {
+      const code = engineFor(doc).generate(doc, { source: 'a.flow.yaml', root: '..' });
+      return {
+        ...code,
+        segments: code.segments?.map(({ name, file, gate }) => ({ name, file, gate })),
+      };
+    };
+    const ends = flow([
+      [1, 'ok_hosts', parallel],
+      [parallel, 'branch_1', approve],
+      [parallel, 'branch_2', drain],
+      [approve, 'approved', upgrade],
+      [approve, 'rejected', 8],
+      [drain, 'ok_hosts', 7],
+      [drain, 'failed_hosts', 8],
+      [upgrade, 'ok_hosts', 7],
+    ]);
+    expect(cannotWait(ends, older(ends))).toBeUndefined();
+    const before = flow([
+      [1, 'ok_hosts', approve],
+      [approve, 'approved', parallel],
+      [approve, 'rejected', 8],
+      [parallel, 'branch_1', drain],
+      [parallel, 'branch_2', both],
+      [drain, 'ok_hosts', both],
+      [both, 'ok_hosts', upgrade],
+      [upgrade, 'ok_hosts', 7],
+    ]);
+    expect(cannotWait(before, older(before))).toBeUndefined();
+    const after = flow([
+      [1, 'ok_hosts', parallel],
+      [parallel, 'branch_1', drain],
+      [parallel, 'branch_2', both],
+      [drain, 'ok_hosts', both],
+      [both, 'ok_hosts', approve],
+      [approve, 'approved', upgrade],
+      [approve, 'rejected', 8],
+      [upgrade, 'ok_hosts', 7],
+    ]);
+    expect(cannotWait(after, older(after))).toBeUndefined();
+    // Hosts take one way out of a step: the failed ones do not wait at the approval.
+    const doc = parseFlow(fixture('approval.flow.yaml')).doc as FlowDocument;
+    expect(cannotWait(doc, older(doc))).toBeUndefined();
   });
 });
 
