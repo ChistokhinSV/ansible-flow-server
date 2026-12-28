@@ -44,7 +44,7 @@ import { stepDevicesOf } from './reach';
 import { type SavedAt, savedAt } from './savedAt';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
-import { emptyValue, givenValue, valueText } from './values';
+import { emptyValue, givenValue, runsWhenEmpty, valueText } from './values';
 import {
   CONTROLLER,
   type DroppedDevice,
@@ -71,7 +71,10 @@ export interface LaunchRequest {
    * either, and does not take the operation's start value of today.
    */
   exact?: true;
-  /** The inputs as typed: text per input, read as the input's type. An empty one is given empty. */
+  /**
+   * The inputs as typed: text per input, read as the input's type. An empty one is given empty; an
+   * empty number, or yes or no, is not given: its start value, or its default, runs.
+   */
   inputs?: Record<string, string>;
   limit?: string;
   /**
@@ -524,7 +527,9 @@ export async function prepareLaunch(
     fields.map((field) => [
       field.name,
       (field.stored ? request.inputs?.[field.name] || stored[field.name] : undefined) ??
-        request.inputs?.[field.name] ??
+        (runsWhenEmpty(field, request.inputs?.[field.name])
+          ? field.text
+          : request.inputs?.[field.name]) ??
         (request.exact && !field.secret ? '' : field.text),
     ]),
   );
@@ -552,9 +557,11 @@ export async function prepareLaunch(
   // An empty value is a value: left out, an inventory's of the same name took its place.
   if ('inputs' in read)
     for (const field of fields) {
-      if (field.secret || texts[field.name]?.trim()) continue;
+      if (texts[field.name]?.trim()) continue;
       const given = request.inputs?.[field.name] !== undefined;
-      const start = config.inputs[field.name] ?? flow.doc.flow.inputs?.[field.name]?.default;
+      const start = field.secret
+        ? undefined
+        : (config.inputs[field.name] ?? flow.doc.flow.inputs?.[field.name]?.default);
       const empty = emptyValue(field.type);
       if (empty !== undefined && (given || (start !== undefined && !request.exact)))
         read.inputs[field.name] = empty;

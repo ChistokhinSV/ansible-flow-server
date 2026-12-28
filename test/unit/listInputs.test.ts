@@ -20,11 +20,18 @@ it('a list of an input is read as its JSON text, of one item too; other kinds ar
   );
   const send = (inputs: unknown) =>
     app.inject({ method: 'POST', url: '/run', payload: { inputs } as object });
-  const got = await send({ two: ['fw-01', 'core 01'], one: ['core 01'], none: [], text: 'fw-01' });
+  const got = await send({
+    two: ['fw-01', 'core 01'],
+    one: ['core 01'],
+    none: [],
+    text: 'fw-01',
+    unset: null,
+  });
   expect(got.json().inputs).toEqual({
     two: '["fw-01","core 01"]',
     one: '["core 01"]',
-    none: '[]',
+    // Given empty, whatever its kind; null is not given (R2T2-8, R2T2-11).
+    none: '',
     text: 'fw-01',
   });
   expect((await send({ map: { a: 1 } })).statusCode).toBe(400);

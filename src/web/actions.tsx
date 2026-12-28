@@ -12,7 +12,7 @@ import {
   UNSAVED_WORDS,
 } from '../server/actions/types';
 import { hostNames, hostText } from '../server/launch/hostNames';
-import { givenTexts } from '../server/launch/values';
+import { givenTexts, runsWhenEmpty } from '../server/launch/values';
 import { ActionLinks, ValueLink } from './actionLinks';
 import {
   type Action,
@@ -92,7 +92,7 @@ export const sentence = (text: string) => {
 
 /** AFS-207: a host list's value with how many hosts it names, when it is more than its names. */
 export function valueWords(field: ActionField, value: string, count?: number): string {
-  if (!value) return '(none)';
+  if (!value) return runsWhenEmpty(field, value) ?? '(none)';
   if (field.type !== 'host_list' || count === undefined || count === names(value).length)
     return value;
   return `${value} (${count === 1 ? 'one host' : `${count} hosts`})`;
@@ -648,8 +648,10 @@ export function ActionInput({
   const one = field.max === 1;
   const sizes = hosts && hosts !== 'reading' ? hosts.sizes : undefined;
   // AFS-207: how many it takes, said with the help line.
+  const uses = runsWhenEmpty(field, value);
   const hint = [
     field.help ? sentence(field.help) : undefined,
+    uses ? `Empty: it runs with ${uses}.` : undefined,
     field.max ? `It takes ${takesWords(field.max)}.` : undefined,
   ]
     .filter(Boolean)

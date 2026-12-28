@@ -494,7 +494,9 @@ def input_text(value):
 
 
 def input_texts(inputs):
-    return dict((k, input_text(v)) for k, v in (inputs or {}).items())
+    """An input that is null (an Ansible variable nobody set) is not given: as text it reached the
+    devices as the word "null"."""
+    return dict((k, input_text(v)) for k, v in (inputs or {}).items() if v is not None)
 
 
 # --- a run's outcome

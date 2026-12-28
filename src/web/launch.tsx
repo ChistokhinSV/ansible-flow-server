@@ -20,7 +20,7 @@ import { errorsLead, type FlowError } from '../server/flowErrors';
 import type { FactsReply } from '../server/launch/facts';
 import { hostNames, hostText } from '../server/launch/hostNames';
 import { type StepDevices, stepDevicesWords } from '../server/launch/stepDevices';
-import { emptyValue, givenTexts, valueText } from '../server/launch/values';
+import { emptyValue, givenTexts, runsWhenEmpty, valueText } from '../server/launch/values';
 import { type CredentialKind, KIND_NAME as KIND_LABEL } from '../server/secrets/kinds';
 import { atLeast, flowLevel, useProjectAccess } from './access';
 import { LaunchFormSection } from './actionEdit';
@@ -502,8 +502,10 @@ function InputField({
     </>
   );
   const sentence = (text?: string) => (text && !/[.!?]$/.test(text) ? `${text}.` : text);
+  const uses = field.secret ? undefined : runsWhenEmpty(field, value);
   const hint = [
     sentence(field.description),
+    uses ? `Empty: it runs with ${uses}.` : '',
     // AFS-191: a host list with its own description is not described twice.
     field.targets
       ? field.description
@@ -540,7 +542,7 @@ function InputField({
       {(props) =>
         field.type === 'boolean' ? (
           <select {...props} value={value} onChange={(e) => onChange(e.target.value)}>
-            <option value="">(not set)</option>
+            <option value="">{uses ? `(empty: ${uses})` : '(not set)'}</option>
             <option value="true">true</option>
             <option value="false">false</option>
           </select>
