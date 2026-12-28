@@ -400,7 +400,10 @@ describe('a pinned publication', () => {
     expect(
       await screen.findByText(/main has moved on to bbbbbbbbbbbb \(1 newer commit\)/),
     ).toBeTruthy();
+    screen.getByRole('button', { name: 'Update to latest' }).focus();
     fireEvent.click(screen.getByRole('button', { name: 'Update to latest' }));
+    // The button goes: the focus is on the one that does it, not at the top of the page.
+    await waitFor(() => expect(document.activeElement?.hasAttribute('data-update-to')).toBe(true));
     expect(screen.getByText(/Wait longer for sw-edge-01/)).toBeTruthy();
     expect(screen.getByText(/Files it changes: restart\.flow\.yaml \(changed\)/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Update to bbbbbbbbbbbb' }));

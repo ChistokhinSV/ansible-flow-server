@@ -1358,6 +1358,9 @@ function PublicationCommit({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const land = useFocusLanding();
+  const box = useRef<HTMLDivElement>(null);
+  const at = (what: string) => () => box.current?.querySelector<HTMLElement>(what);
   const data = state.data;
   if (!data) return null;
   const pinTo = async (to: string) => {
@@ -1367,6 +1370,7 @@ function PublicationCommit({
       await api.updatePublication(config, to);
       setOpen(false);
       onChange();
+      land(at('[data-commit-words]'));
     } catch (e) {
       setError(messageOf(e));
       state.reload();
@@ -1397,8 +1401,8 @@ function PublicationCommit({
     );
   const behind = data.latest && data.latest !== data.pinned;
   return (
-    <div className="publication-commit" data-publication-commit="pinned">
-      <p className="muted">
+    <div className="publication-commit" data-publication-commit="pinned" ref={box}>
+      <p className="muted" tabIndex={-1} data-commit-words>
         {behind
           ? `${data.branch ?? 'Its branch'} has moved on to ${short(data.latest as string)}${
               data.commits.length
@@ -1408,7 +1412,14 @@ function PublicationCommit({
           : `It runs the newest commit of ${data.branch ?? 'its branch'}.`}
       </p>
       {behind && !open && (
-        <button type="button" onClick={() => setOpen(true)} data-update-latest>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(true);
+            land(at('[data-update-to]'));
+          }}
+          data-update-latest
+        >
           Update to latest
         </button>
       )}
@@ -1461,12 +1472,20 @@ function PublicationCommit({
             <button
               type="button"
               className="primary"
+              data-update-to
               disabled={busy}
               onClick={() => pinTo(data.latest as string)}
             >
               Update to {short(data.latest as string)}
             </button>
-            <button type="button" disabled={busy} onClick={() => setOpen(false)}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setOpen(false);
+                land(at('[data-update-latest]'));
+              }}
+            >
               Cancel
             </button>
           </div>
