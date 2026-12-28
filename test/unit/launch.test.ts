@@ -29,6 +29,7 @@ import {
   readHostLists,
   STEPS_SHOWN,
   stepsOf,
+  withoutSecrets,
 } from '../../src/server/launch/prepare';
 import type { InventoryReader } from '../../src/server/launch/routes';
 import { createLogger } from '../../src/server/log';
@@ -500,6 +501,24 @@ for (const [name, config] of databases) {
       const got = await prepareLaunch(deps(), saved, {});
       if (!got.ok) throw new Error(JSON.stringify(got.problems));
       expect(got.launch.inputs).toMatchObject({ on: false, num: 5, vlans: [{ id: 1 }] });
+      // R3T1-2: numbers JavaScript has not are kept as they were typed, and shown so.
+      const id = '664280945037056789';
+      const long = await prepareLaunch(deps(), saved, {
+        inputs: { num: id, vlans: '[17.0, 3]' },
+      });
+      if (!long.ok) throw new Error(JSON.stringify(long.problems));
+      expect(long.launch.inputs).toMatchObject({ num: `\u0000${id}`, vlans: ['\u000017.0', 3] });
+      expect(withoutSecrets(long.launch, long.form.fields).inputs).toMatchObject({
+        num: id,
+        vlans: ['17.0', 3],
+      });
+      await expect(
+        configs.create(project.id, {
+          name: 'Rounded',
+          flowFile: 'texts.flow.yaml',
+          inputs: { devices: ['fw-edge-01'], num: JSON.parse(id) },
+        }),
+      ).rejects.toThrow(/send it as a text/);
     });
 
     it('an input given empty reaches the run empty; one not given takes its start value (R1T2-8)', async () => {

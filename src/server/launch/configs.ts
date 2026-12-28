@@ -30,6 +30,7 @@ import {
 import type { CredentialKind } from '../secrets/credentials';
 import { KIND_NAME } from '../secrets/kinds';
 import { readHostList } from './hostNames';
+import { ROUNDED, rounded } from './numbers';
 import { emptyValue, valueText } from './values';
 
 export type RunMode = 'check' | 'real';
@@ -493,6 +494,7 @@ export class LaunchConfigs {
           `${key} is a secret input: it is not kept as a start value. Store it on the launch form (Store this value), use a credential, or give it at launch`,
           key,
         );
+      if (rounded(value)) throw invalid(`${key}: ${ROUNDED}`, key);
       const text = valueText(value, field.type);
       // An empty start value is one: its launches are given it empty.
       if (!text.trim() && emptyValue(field.type) !== undefined) continue;
