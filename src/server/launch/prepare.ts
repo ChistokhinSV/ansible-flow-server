@@ -745,7 +745,7 @@ export async function prepareLaunch(
     wrapped = {
       devices: runs,
       limitHosts: held.limit.filter((h) => runs.includes(h) || CONTROLLER.has(h)),
-      ...(runs.length < held.devices.length ? { narrowed: true as const } : {}),
+      ...(asked ? { narrowed: true as const } : {}),
     };
   }
 

@@ -91,7 +91,9 @@ import {
   addInventoryCheck,
   missingSaid,
   missingWords,
+  onlyReadWords,
   WANTED_FILE,
+  type Wanted,
   wantedNames,
 } from './inventoryCheck';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
@@ -1376,11 +1378,16 @@ export class Executor implements Stepper {
     // AFS-147: targets Ansible ignored because the inventory does not have them.
     const skipped = new Set<string>();
     /** R2T6-1: the names the run is started for, and those of them Ansible's inventory lacked. */
-    let wanted: string[] = [];
+    let wanted: Wanted = { names: [], read: [] };
     let lacking: string[] = [];
     const added = new Set<string>();
+    /** R3T2-1: devices only the server read in the inventory. */
+    let onlyRead: string[] = [];
     const absent = () => [
-      ...new Set([...lacking, ...[...skipped].filter((n) => wanted.includes(n) && !added.has(n))]),
+      ...new Set([
+        ...lacking,
+        ...[...skipped].filter((n) => wanted.names.includes(n) && !added.has(n)),
+      ]),
     ];
     /** AFS-196: the targets the inventory does not have, read beside the run; added at its end. */
     let missing: Promise<string[]> | undefined;
@@ -1477,7 +1484,7 @@ export class Executor implements Stepper {
       later.push(...gone.filter((name) => !later.includes(name)));
       const notThere = [...new Set([...skipped, ...gone])];
       const kept =
-        view && (at || notThere.length || cutOff || why || later.length)
+        view && (at || notThere.length || onlyRead.length || cutOff || why || later.length)
           ? {
               ...view,
               ...(at ? { stoppedAt: at } : {}),
@@ -1486,6 +1493,7 @@ export class Executor implements Stepper {
               ...(why && pausedAt ? { endedPaused: true } : {}),
               ...(notThere.length ? { skippedTargets: notThere } : {}),
               ...(gone.length ? { notInInventory: gone } : {}),
+              ...(onlyRead.length ? { onlyRead } : {}),
               ...(later.length ? { neverReached: later } : {}),
             }
           : view;
@@ -1690,11 +1698,12 @@ export class Executor implements Stepper {
         );
       }
       wanted =
-        job.wanted ??
+        (job.wanted && { names: job.wanted, read: job.alsoRead ?? [] }) ??
         (await this.deps.queue?.wantedOf?.(r, job.limitHosts).catch(() => undefined)) ??
         wantedNames(r, job.limitHosts);
       // Beside the run's events: the check in the server's probe reads it there.
-      if (wanted.length) serverEnv.AFD_WANTED = `${CONTAINER.run}/${WANTED_FILE}`;
+      const asksFor = [...wanted.names, ...wanted.read];
+      if (asksFor.length) serverEnv.AFD_WANTED = `${CONTAINER.run}/${WANTED_FILE}`;
 
       const engine = this.engine as Engine;
       const env: Environment = {
@@ -1873,9 +1882,9 @@ export class Executor implements Stepper {
                   ...(!job.limitHosts?.length && r.limit ? { limit: r.limit } : {}),
                   ...guardHosts(doc, r.targets, inputs),
                 });
-              if (wanted.length) {
+              if (asksFor.length) {
                 await mkdir(folder(runId), { recursive: true });
-                await writeFile(join(folder(runId), WANTED_FILE), JSON.stringify(wanted));
+                await writeFile(join(folder(runId), WANTED_FILE), JSON.stringify(asksFor));
               }
               const inventoryFile = ownInventory ? join(folder(runId), INVENTORY_FILE) : undefined;
               if (inventoryFile) {
@@ -1927,7 +1936,11 @@ export class Executor implements Stepper {
         );
         const events = await readFile(join(folder(runId), 'events.jsonl'), 'utf8').catch(() => '');
         const said = missingSaid(events);
-        lacking = [...new Set([...lacking, ...said.missing])];
+        const also = new Set(wanted.read);
+        lacking = [...new Set([...lacking, ...said.missing.filter((n) => !also.has(n))])];
+        const more = said.missing.filter((n) => also.has(n) && !onlyRead.includes(n));
+        if (more.length) line(onlyReadWords(more));
+        onlyRead = [...onlyRead, ...more];
         for (const name of said.added) added.add(name);
         const at = unfinishedAt(events, code.routes);
         // AFS-177: a run stopped at a step boundary has its own words for where.
@@ -2052,7 +2065,10 @@ export class Executor implements Stepper {
         // AFS-422: a device counts as done only when a task of the wrapped playbook ran for it.
         const wrappedSteps = playbookSteps(doc);
         const devices = (job.limitHosts ?? []).filter(
-          (h) => !['localhost', '127.0.0.1', '::1'].includes(h) && !absent().includes(h),
+          (h) =>
+            !['localhost', '127.0.0.1', '::1'].includes(h) &&
+            !absent().includes(h) &&
+            !onlyRead.includes(h),
         );
         if (
           view.state === 'done' &&

@@ -51,6 +51,7 @@ import { type LastRun, readBefore } from './cursor';
 import { guardEvents, readEvents, settleEvents } from './eventsFile';
 import { secretTexts } from './hideRun';
 import { hostCounts } from './hostCounts';
+import type { Wanted } from './inventoryCheck';
 import { JumpWatch, Silences } from './silence';
 import {
   BUILT_IN,
@@ -378,6 +379,8 @@ export interface Job {
   limitHosts?: string[];
   /** R2T6-1: a remote worker's: the names it is started for (`wantedOf`). */
   wanted?: string[];
+  /** R3T2-1: and the devices the server read of the inventory for those names (`Wanted.read`). */
+  alsoRead?: string[];
   /** AFS-424: the text of its workspace inventory, at the version it was launched with. */
   inventoryText?: string;
   /** AFS-489: why it has none though it names an inventory, and what to do. */
@@ -730,7 +733,7 @@ export class RunQueue {
   /** The devices a run was for, where it said no word of them itself (the app sets it too). */
   devicesOf?: (run: Run) => Promise<string[]>;
   /** R2T6-1: the names a run is started for, to say which the inventory Ansible reads lacks. */
-  wantedOf?: (run: Run, limitHosts?: readonly string[]) => Promise<string[]>;
+  wantedOf?: (run: Run, limitHosts?: readonly string[]) => Promise<Wanted>;
 
   /**
    * AFS-499: the runs this server's own worker has in hand, each with its lease token. While the

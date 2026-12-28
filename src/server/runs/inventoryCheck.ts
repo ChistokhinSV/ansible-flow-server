@@ -9,6 +9,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hostsOf, type InventoryNames } from '../actions/store';
+import { hostNames } from '../launch/hostNames';
 import { CONTROLLERS, type Run } from './queue';
 
 /** The file of a run's folder with the names it was started for (the designer's name for it). */
@@ -55,20 +56,33 @@ CONTROLLER = ("localhost", "127.0.0.1", "::1")
 
 # Beside inventories in a folder: these never list hosts, though Ansible tries to read them.
 PAPERS = re.compile(
-    r"^(readme|licen[cs]e|copying|notice|authors|changelog|changes|codeowners|contributing|todo|"
-    r"makefile|justfile|dockerfile|vagrantfile|jenkinsfile|requirements|galaxy)\b",
+    r"^(readme|licen[cs]e|copying|notice|authors|changelog|changes|codeowners|contribut(ing|ors)|"
+    r"maintainers|todo|makefile|gnumakefile|justfile|taskfile|dockerfile|containerfile|vagrantfile|"
+    r"jenkinsfile|pyproject|pipfile|requirements|galaxy)\b",
     re.IGNORECASE,
 )
+# The endings Ansible passes over by itself are here too: ansible.cfg can set others in their place.
 OTHER = re.compile(
-    r"\.(py|sh|bash|ps1|js|ts|rb|go|j2|jinja2?|csv|tsv|xlsx?|docx?|pdf|html?|xml|sql|tf|tfvars|"
-    r"tfstate|log|lock|pem|key|crt|cer|csr|pub|p12|png|jpe?g|gif|svg|drawio|zip|gz|tgz|tar|env|"
-    r"example|sample|dist|disabled|tmp|old|save|sha256|sig|asc)$",
+    r"(\.(py|pyc|pyo|sh|bash|ps1|js|ts|rb|go|j2|jinja2?|md|rst|adoc|csv|tsv|xlsx?|docx?|pdf|html?|"
+    r"xml|sql|tf|tfvars|tfstate|log|lock|pem|key|crt|cer|csr|pub|p12|png|jpe?g|gif|svg|drawio|vsdx?|"
+    r"zip|gz|tgz|tar|rpm|env|example|sample|template|tmpl|tpl|dist|disabled|off|tmp|swp|swo|bak|"
+    r"backup|old|orig|rej|retry|save|cfg|sha256|sig|asc)|~|\#)$",
     re.IGNORECASE,
 )
 DATA = (".yml", ".yaml", ".json")
 # A line only an INI inventory has: a [section], a host range, a connection variable.
-INVENTORY_LINE = re.compile(r"^\s*[\w.-]*\[[^\]\s]+\]|\bansible_\w+\s*=", re.MULTILINE)
+INVENTORY_LINE = re.compile(
+    r"^\s*\[[^\]]+\]\s*([#;].*)?$|^\s*[\w.-]+\[[^\]\s]+\]|\bansible_\w+\s*=", re.MULTILINE
+)
 INVENTORY_NAME = re.compile(r"host|invent", re.IGNORECASE)
+# A line of a flat list of hosts: a name and its variables, or a lone name that is no common word.
+HOST_LINE = re.compile(
+    r"(\w([\w.:-]*\w)?(\s+[\w.-]+=(\"[^\"]*\"|'[^']*'|\S*))+|(?=.*[\d.-])\w([\w.:-]*\w)?)\s*(#.*)?"
+)
+# A program that answers Ansible with hosts; another one beside the inventory is a tool.
+GIVES_HOSTS = re.compile(
+    r"--list\b|_meta\b|hostvars|\bhosts\b|inventory|json|argv|argparse|\$[@*1]", re.IGNORECASE
+)
 
 
 def _starts(path: str) -> str:
@@ -85,7 +99,7 @@ def _is_other(path: str, loader) -> bool:
     name = os.path.basename(path)
     text = _starts(path)
     if text.startswith("#!") and os.access(path, os.X_OK):
-        return False
+        return not GIVES_HOSTS.search(text)
     if PAPERS.search(name) or OTHER.search(name):
         return True
     ending = os.path.splitext(name)[1].lower()
@@ -105,7 +119,14 @@ def _is_other(path: str, loader) -> bool:
                 return True
     if ending in (".ini", ".toml"):
         return False
-    return not (INVENTORY_LINE.search(text) or INVENTORY_NAME.search(name))
+    # A program that is no text may be the inventory's.
+    if "\0" in text:
+        return not os.access(path, os.X_OK)
+    if INVENTORY_LINE.search(text) or INVENTORY_NAME.search(name):
+        return False
+    # A flat list with a mistake in it is mostly lines of hosts; a text for people is not.
+    lines = [x for x in map(str.strip, text.splitlines()) if x and x[0] not in "#;"]
+    return 2 * sum(1 for x in lines if HOST_LINE.fullmatch(x)) < len(lines) or not lines
 
 
 def _ignored(name: str) -> bool:
@@ -271,6 +292,11 @@ class CallbackModule(CallbackBase):
             f"{REFUSED}Ansible could not read the inventory {first['file']} to its end, so hosts "
             f"may be missing from it{more}: {first['reason']}"
         )
+        if unread[0] not in [unfrackpath(str(s), follow=False) for s in manager._sources]:
+            line += (
+                ". If that file is no inventory, move it out of the folder, or name it in "
+                "inventory_ignore_patterns of ansible.cfg"
+            )
         sys.stdout.flush()
         self._display.display(line)
         sys.stdout.flush()
@@ -313,6 +339,10 @@ export function missingSaid(events: string): { missing: string[]; added: string[
 export const missingWords = (names: readonly string[]): string =>
   `Not in the inventory Ansible read, so nothing ran there: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ` and ${names.length - 20} more` : ''}`;
 
+/** The words for names the server read as devices and Ansible did not: no failure (R3T2-1). */
+export const onlyReadWords = (names: readonly string[]): string =>
+  `Read as devices by the server and not by Ansible, so nothing ran there: ${names.slice(0, 20).join(', ')}${names.length > 20 ? ` and ${names.length - 20} more` : ''}. A file beside the inventory that is no inventory is often why`;
+
 /** Whether a host pattern of only names, * and ? takes this host. */
 export const globbed = (pattern: string, host: string) =>
   /^[\w.*?-]+$/.test(pattern) &&
@@ -320,48 +350,69 @@ export const globbed = (pattern: string, host: string) =>
     host,
   );
 
+/** What a run is started for. */
+export interface Wanted {
+  /** What was asked for by name: that the inventory lacks one is a run that did not do its work. */
+  names: string[];
+  /**
+   * R3T2-1: more devices the server read of the inventory for those names (all, the hosts of a
+   * group). Its reading is not Ansible's: it took the words of a README for hosts. That Ansible has
+   * none of a name here is said in the output, and is no failure.
+   */
+  read: string[];
+}
+
 /**
  * What a run is started for: the names of its targets and its limit, and the devices its groups
- * have as the server reads them. A run held to some devices is for those, and one again of some
- * hosts for nothing else.
+ * have as the server reads them. `held`: it was started for just the devices of its limit file, by
+ * name, as is one again of some hosts.
  */
 export function wantedNames(
   run: Pick<Run, 'targets' | 'limit' | 'typedHosts' | 'relaunchOf'>,
   limitHosts: readonly string[] | undefined,
   names: InventoryNames = { hosts: [], groups: {} },
-): string[] {
+  { named = true }: { named?: boolean } = {},
+): Wanted {
   const device = (n: string) => !CONTROLLERS.has(n) && n !== 'all';
+  const once = (list: readonly string[]) => [...new Set(list.filter(device))];
   const held = (limitHosts ?? []).filter(device);
-  if (held.length && run.relaunchOf) return [...new Set(held)];
+  if (held.length && run.relaunchOf) return { names: once(held), read: [] };
   const read = (text: string) => {
-    const got = hostsOf(text, names);
-    const globs = got.patterns.flatMap((p) => names.hosts.filter((h) => globbed(p, h)));
-    return {
-      hosts: [...got.hosts, ...globs],
-      unknown: got.unknown,
-      whole: got.patterns.every((p) => /^[\w.*?-]+$/.test(p)),
-    };
+    const asked: string[] = [];
+    const groups: { name: string; hosts: string[] }[] = [];
+    let whole = true;
+    for (const name of hostNames(text)) {
+      const got = hostsOf(name, names);
+      const globs = got.patterns.flatMap((p) => names.hosts.filter((h) => globbed(p, h)));
+      whole &&= got.patterns.every((p) => /^[\w.*?-]+$/.test(p));
+      if (got.unknown.length || got.hosts.includes(name)) asked.push(name);
+      else groups.push({ name: got.patterns.length ? '' : name, hosts: [...got.hosts, ...globs] });
+    }
+    return { asked, groups, whole, all: [...asked, ...groups.flatMap((g) => g.hosts)] };
   };
   const targets = read(run.targets.join(','));
   const limit = run.limit && !run.limit.startsWith('@') ? read(run.limit) : undefined;
   // A limit that only Ansible can read may leave any of a group out: only what is named counts.
   const inside = held.length
     ? new Set(held)
-    : limit && (limit.whole ? new Set([...limit.hosts, ...limit.unknown]) : new Set<string>());
-  const devices = inside ? targets.hosts.filter((h) => inside.has(h)) : targets.hosts;
+    : limit && (limit.whole ? new Set(limit.all) : new Set<string>());
+  const within = (list: readonly string[]) =>
+    inside ? list.filter((n) => inside.has(n)) : [...list];
   // Named, and left out by the limit of the same launch: nobody meant it to run.
-  const meant = (named: readonly string[]) =>
-    !held.length && limit?.whole ? named.filter((n) => inside?.has(n)) : named;
+  const meant = (list: readonly string[]) => (held.length || !limit?.whole ? list : within(list));
+  const known = (n: string) => names.hosts.includes(n);
+  const devices = within(targets.groups.flatMap((g) => g.hosts));
   // A group only Ansible knows (a dynamic inventory) is a name here too: Ansible has it then.
-  return [
-    ...new Set(
-      [
-        ...meant(targets.unknown),
-        ...devices,
-        ...(limit?.unknown ?? []),
-        ...held,
-        ...meant(run.typedHosts?.hosts ?? []),
-      ].filter(device),
-    ),
-  ];
+  const asked = once([
+    ...meant(targets.asked.filter((n) => !known(n))),
+    ...within(targets.asked.filter(known)),
+    // The group itself is asked for: one Ansible does not have ran nowhere.
+    ...targets.groups
+      .filter((g) => g.name && (!inside || within(g.hosts).length))
+      .map((g) => g.name),
+    ...(limit?.asked ?? []).filter((n) => !known(n) || targets.all.includes(n)),
+    ...(named ? held : []),
+    ...meant(run.typedHosts?.hosts ?? []),
+  ]);
+  return { names: asked, read: once([...devices, ...held]).filter((n) => !asked.includes(n)) };
 }

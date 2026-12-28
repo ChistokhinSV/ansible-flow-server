@@ -811,7 +811,7 @@ describe('a run', () => {
   it('R2T6-1: gives the run the names it is for, and says why its inventory refused it', async () => {
     let names: unknown;
     let env: NodeJS.ProcessEnv | undefined;
-    queue.wantedOf = async () => ['fw-edge-01', 'sw-edge-01'];
+    queue.wantedOf = async () => ({ names: ['fw-edge-01'], read: ['sw-edge-01'] });
     const { ex } = executor(
       async (request, hooks) => {
         const dir = join(runsDir(request.storage, request.doc.flow.id), request.id as string);
