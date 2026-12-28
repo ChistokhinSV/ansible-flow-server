@@ -124,6 +124,7 @@ import {
 import { recordedSummaries } from './summaries';
 import { minutesOf } from './targets';
 import {
+  beforeAnyTask,
   failedWhy,
   LOST_WIRE,
   NO_HOSTS,
@@ -1308,6 +1309,8 @@ export class Executor implements Stepper {
      */
     let endedIn: string | undefined;
     let cutOff = false;
+    /** R3T2-8: Ansible began a play and gave up before a task started on any device. */
+    let noTask = false;
     /** AFS-464: this program stopped before the engine said that the container ended. */
     let left = false;
     /** AFS-464: the container of this turn never started, because the engine did not answer. */
@@ -1946,6 +1949,7 @@ export class Executor implements Stepper {
         // AFS-177: a run stopped at a step boundary has its own words for where.
         cutOff = !!at && !view.step?.stopped;
         endedIn = view.stoppedAt ?? at?.step;
+        noTask = beforeAnyTask(events, view.rc);
         return view;
       };
       /** How a run that has ended is recorded, from the view of how it went. */
@@ -2162,9 +2166,11 @@ export class Executor implements Stepper {
         // AFS-147: "1 of 4 hosts failed at Pre-checks", then the exit code in words (AFS-170).
         // AFS-462: Ansible that did not get to its end says so, and where it was.
         const during = titleOf(steps, endedIn);
-        const partWay = cutOff
-          ? `. It ended${during ? ` during ${during}` : ''}, before its last word: devices may be part-way through a step`
-          : '';
+        const partWay = !cutOff
+          ? ''
+          : noTask && !unrecorded
+            ? `. No task ran on any device${laterPart ? ' after the approval' : ''}`
+            : `. It ended${during ? ` during ${during}` : ''}, before its last word: devices may be part-way through a step`;
         if (view.state === 'done')
           return await finish(
             'failed',
