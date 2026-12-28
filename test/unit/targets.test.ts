@@ -13,6 +13,7 @@ import { createUser } from '../../src/server/auth/users';
 import type { Config } from '../../src/server/config';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
+import { setSetting } from '../../src/server/db/settings';
 import type { PreparedLaunch } from '../../src/server/launch/prepare';
 import { createLogger } from '../../src/server/log';
 import { Git } from '../../src/server/projects/git';
@@ -99,8 +100,18 @@ for (const [name, config] of databases) {
     let b: string;
     const db = () => database.db;
     const limits: QueueLimits = { maxRuns: 2, perProject: 5 };
-    const queue = (wait = 60) =>
-      new RunQueue(db(), database.kind, key, limits, { version: VERSION, queueWaitMinutes: wait });
+    /** `watched`: a server looked all the time, whatever time a test leaves out. */
+    const queue = (wait = 60, watched = true) => {
+      const settings = { version: VERSION, queueWaitMinutes: wait };
+      const q = new RunQueue(db(), database.kind, key, limits, settings);
+      const advance = q.advance.bind(q);
+      if (watched)
+        q.advance = async (now = new Date()) => {
+          await setSetting(db(), 'queue.looked', new Date(now.getTime() - 15_000).toISOString());
+          return advance(now);
+        };
+      return q;
+    };
 
     const addWorker = async (
       id: string,
@@ -234,6 +245,17 @@ for (const [name, config] of databases) {
         .execute();
       expect((await q.claim('server:test', min(1)))?.run.id).toBe(old.id);
     });
+
+    /** Looks once a minute, as the ticker does (more often), and what came of them. */
+    const looks = async (q: RunQueue, from: number, to: number) => {
+      const sum = { moved: 0, failed: 0 };
+      for (let m = from; m <= to; m++) {
+        const n = await q.advance(min(m));
+        sum.moved += n.moved;
+        sum.failed += n.failed;
+      }
+      return sum;
+    };
 
     it('moves to the next target once its condition held for its wait, and records the move', async () => {
       await addWorker('dc-east-1', ['site-a']);
@@ -420,6 +442,36 @@ for (const [name, config] of databases) {
       expect(await q.claim('server:test', T0)).toBeDefined();
       expect(await q.advance(min(600))).toEqual({ moved: 0, failed: 0 });
       expect((await q.get(waiting.id))?.state).toBe('queued');
+    });
+
+    it('R3T3-6: time in which no server looked counts for no wait, however often it was off', async () => {
+      await addWorker('dc-east-1', ['site-a'], { seen: T0, slots: 1 });
+      await addConfig('waits', [{ worker: 'dc-east-1' }], 'none');
+      await addConfig('moves', [{ worker: 'dc-east-1' }]);
+      const q = queue(60, false);
+      await q.enqueue(launchOf('waits', b), {}, DANA, undefined, T0);
+      expect(await q.claim('afs-worker', T0, 'dc-east-1')).toBeDefined();
+      const waits = await q.enqueue(launchOf('waits'), {}, DANA, undefined, T0);
+      const moves = await q.enqueue(launchOf('moves'), {}, DANA, undefined, T0);
+      // The worker is not heard of from the start: the move's wait of 5 minutes begins.
+      expect(await looks(q, 1, 3)).toEqual({ moved: 0, failed: 0 });
+      // Off for 62 minutes, and for a day after 1 more; another process each time.
+      expect(await queue(60, false).advance(min(65))).toEqual({ moved: 0, failed: 0 });
+      expect(await looks(queue(60, false), 66, 66)).toEqual({ moved: 0, failed: 0 });
+      const later = 66 + 24 * 60;
+      const again = queue(60, false);
+      expect(await looks(again, later, later + 1)).toEqual({ moved: 0, failed: 0 });
+      // It was looked at for 5 minutes in all now, and for 60 at the end.
+      expect(await looks(again, later + 2, later + 2)).toEqual({ moved: 1, failed: 0 });
+      expect((await again.get(moves.id))?.targetReached).toBe(1);
+      await again.cancel(moves.id, 'dana', min(later + 2));
+      expect(await looks(again, later + 3, later + 56)).toEqual({ moved: 0, failed: 0 });
+      expect(await looks(again, later + 57, later + 57)).toEqual({ moved: 0, failed: 1 });
+      expect((await again.get(waits.id))?.error).toMatch(/^No target took it in 60 minutes/);
+      // A clock set back in between makes nothing fail either.
+      const next = await again.enqueue(launchOf('waits'), {}, DANA, undefined, min(later + 60));
+      expect(await looks(again, 10, 12)).toEqual({ moved: 0, failed: 0 });
+      expect((await again.get(next.id))?.state).toBe('queued');
     });
 
     /** A run that worker took at that moment. */

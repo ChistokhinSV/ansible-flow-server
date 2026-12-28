@@ -29,6 +29,7 @@ import { changersJson, type LaunchedThrough } from '../approvals/shapers';
 import type { Gate, RunChanger } from '../approvals/types';
 import { recordAudit } from '../audit/store';
 import type { Schema } from '../db/schema';
+import { getSetting, setSetting } from '../db/settings';
 import { inventoryProblem, inventoryTextAt } from '../inventories/store';
 import { DRAFT_PREFIX } from '../launch/dev';
 import type { PreparedLaunch, StepAsked } from '../launch/prepare';
@@ -651,6 +652,10 @@ export const ranInOf = (segments: readonly { image?: string[] }[]): string[] =>
 const QUEUE_PAGE = 500;
 /** How many runs one tick moves or ends: each is told and audited; the next tick goes on. */
 const TICK_CHANGES = 500;
+/** When a server last looked at the waiting runs (R3T3-6), and how long two looks may be apart. */
+const LOOKED = 'queue.looked';
+const LOOK_GAP_MS = 2 * 60_000;
+const LOOK_WRITE_MS = 25_000;
 /** `worker_wait_from` of a run that waits for its project's place alone. */
 const HELD = 'held';
 /** What choosing among the queued runs reads: not their inputs or what the canvas shows of them. */
@@ -3076,6 +3081,9 @@ export class RunQueue {
    * It does not count, and begins anew after, while a worker is there for the run and only its
    * project's limit holds it. Nor while no remote worker is in use (added, but never started) and
    * the built-in one takes its runs: as before workers, they wait for its slots.
+   *
+   * R3T3-6: nor does time count in which no server looked (it was off, or its database away), for
+   * the queue wait and for a move's wait: no worker could ask for the run then, nor be seen.
    */
   async advance(now = new Date()): Promise<{ moved: number; failed: number }> {
     const audits: { row: QueuedRow; move: Move; targets: RunTarget[] }[] = [];
@@ -3091,9 +3099,16 @@ export class RunQueue {
         group.ids.push(id);
         alike.set(key, group);
       };
+      const looked = Date.parse((await getSetting(trx, LOOKED)) ?? '');
+      const apart = now.getTime() - looked;
+      // Never looked, as far as is known: counted from now too.
+      const unseen = !(apart <= LOOK_GAP_MS);
+      const seenSince = (from: number) => (from < looked ? from + apart : now.getTime());
+      let any = false;
       for await (const page of this.queuedPages(trx)) {
         const queued = page.filter((row) => row.worker_targets_json !== null);
         if (!queued.length) continue;
+        any = true;
         state ??= { workers: await this.workersNow(trx, now), places: await this.places(trx) };
         const { workers, places } = state;
         const facts = await this.factsOf(trx, queued);
@@ -3130,11 +3145,15 @@ export class RunQueue {
           const before = row.worker_wait_from;
           if (held !== (before === HELD))
             change(row.id, { worker_wait_from: held ? HELD : iso(now) });
-          const since = Math.max(
+          let since = Math.max(
             Date.parse(row.queued_at ?? row.created_at),
             Date.parse(free.get(row.schedule_id) ?? '') || 0,
             before === HELD ? now.getTime() : Date.parse(before ?? '') || 0,
           );
+          if (unseen && !held) {
+            since = seenSince(since);
+            change(row.id, { worker_wait_from: iso(new Date(since)) });
+          }
           if (!held && now.getTime() - since >= waitMinutes * 60_000) {
             if (failed.length >= TICK_CHANGES) continue;
             await trx
@@ -3158,7 +3177,11 @@ export class RunQueue {
             failed.push(row.id);
             continue;
           }
-          const step = nextStep(targets, reached, row.target_held_since, workers, job, now);
+          const heldSince =
+            unseen && row.target_held_since
+              ? iso(new Date(seenSince(Date.parse(row.target_held_since))))
+              : row.target_held_since;
+          const step = nextStep(targets, reached, heldSince, workers, job, now);
           if (step.move) {
             if (audits.length >= TICK_CHANGES) continue;
             const move: Move = {
@@ -3184,6 +3207,7 @@ export class RunQueue {
             change(row.id, { target_held_since: step.heldSince });
         }
       }
+      if (any && !(apart >= 0 && apart < LOOK_WRITE_MS)) await setSetting(trx, LOOKED, iso(now));
       for (const { set, ids } of alike.values())
         for (let i = 0; i < ids.length; i += QUEUE_PAGE)
           await trx
