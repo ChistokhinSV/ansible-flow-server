@@ -30,6 +30,16 @@ it('makes the changes of a list and of a map one by one', () => {
   ]);
 });
 
+it('keeps a value set to false, and one emptied, where there was none', () => {
+  const opened = { devices: 'fw-01', note: 'n' };
+  const mine = { devices: 'fw-01', note: '', write_mem: false };
+  const merged = onTheirs(mine, opened, { ...opened, vlan: 77 });
+  expect(merged).toEqual({ devices: 'fw-01', note: '', write_mem: false, vlan: 77 });
+  expect(settingWords(merged)).toBe('devices: fw-01, note: (empty), vlan: 77, write_mem: false');
+  // An unticked box of a form is no value of its own where nobody touched it.
+  expect(onTheirs(false, undefined, true)).toBe(true);
+});
+
 it('says a setting in words', () => {
   expect(settingWords(null)).toBe('none');
   expect(settingWords(false)).toBe('off');

@@ -87,6 +87,13 @@ import { hide } from './hide';
 import { type Mask, maskAnswer, maskEvents, maskView, secretTexts } from './hideRun';
 import { hostPaths, rewriteMounts, sameAs, type ToHost } from './hostPaths';
 import type { RunHub } from './hub';
+import {
+  addInventoryCheck,
+  missingSaid,
+  missingWords,
+  WANTED_FILE,
+  wantedNames,
+} from './inventoryCheck';
 import { type JobLink, type JobSecrets, LocalLink } from './jobLink';
 import { addsController, runLimit, withLimit } from './limit';
 import { GUARD_REFUSED, guardHosts, withGuard, writeGuard } from './limitGuard';
@@ -802,6 +809,7 @@ export class Executor implements Stepper {
     await rm(this.probeDir, { recursive: true, force: true });
     await cp(assetsProbe(), this.probeDir, { recursive: true });
     await addPlayHosts(this.probeDir);
+    await addInventoryCheck(this.probeDir);
     if (this.stopping) return;
     // Known to the rest (inventory reads, catalogs) only now: they mount by the same paths.
     this.engine = engine;
@@ -1346,6 +1354,13 @@ export class Executor implements Stepper {
     const errorLines: string[] = [];
     // AFS-147: targets Ansible ignored because the inventory does not have them.
     const skipped = new Set<string>();
+    /** R2T6-1: the names the run is started for, and those of them Ansible's inventory lacked. */
+    let wanted: string[] = [];
+    let lacking: string[] = [];
+    const added = new Set<string>();
+    const absent = () => [
+      ...new Set([...lacking, ...[...skipped].filter((n) => wanted.includes(n) && !added.has(n))]),
+    ];
     /** AFS-196: the targets the inventory does not have, read beside the run; added at its end. */
     let missing: Promise<string[]> | undefined;
     const addMissing = async () => {
@@ -1408,6 +1423,18 @@ export class Executor implements Stepper {
         return;
       }
       await addMissing();
+      // R2T6-1: a device the run was for and that its inventory did not have is no success, and
+      // whoever reads how the run ended reads its name.
+      const gone = absent();
+      if (gone.length && outcome === 'succeeded') {
+        outcome = 'failed';
+        error = missingWords(gone);
+        line(error);
+      } else if (gone.length && outcome === 'failed' && view?.summary && error)
+        // Before "1 of 4 hosts failed at …": pages leave that out where the hosts are counted.
+        error = /^\d+ of \d+ hosts? /.test(error)
+          ? `${missingWords(gone)}. ${error}`
+          : `${error.replace(/[.\s]+$/, '')}. ${missingWords(gone)}`;
       const ended = new Date();
       // AFS-147: the step a stopped run was in (the canvas marks it), and the targets it skipped.
       const at =
@@ -1424,15 +1451,18 @@ export class Executor implements Stepper {
         view && outcome !== 'succeeded' && eventsAtEnd
           ? neverReached(await eventsAtEnd(), view.summary?.hosts ?? [])
           : [];
+      later.push(...gone.filter((name) => !later.includes(name)));
+      const notThere = [...new Set([...skipped, ...gone])];
       const kept =
-        view && (at || skipped.size || cutOff || why || later.length)
+        view && (at || notThere.length || cutOff || why || later.length)
           ? {
               ...view,
               ...(at ? { stoppedAt: at } : {}),
               // AFS-462: its results read it as stopped short, whatever the exit code says.
               ...(cutOff || (why && outcome === 'failed') ? { cutOff: true } : {}),
               ...(why && pausedAt ? { endedPaused: true } : {}),
-              ...(skipped.size ? { skippedTargets: [...skipped] } : {}),
+              ...(notThere.length ? { skippedTargets: notThere } : {}),
+              ...(gone.length ? { notInInventory: gone } : {}),
               ...(later.length ? { neverReached: later } : {}),
             }
           : view;
@@ -1631,6 +1661,12 @@ export class Executor implements Stepper {
           `Hosts not in the inventory, for this run: ${typedHosts.hosts.join(', ')}${typedHosts.group ? ` (in ${typedHosts.group})` : ''}`,
         );
       }
+      wanted =
+        job.wanted ??
+        (await this.deps.queue?.wantedOf?.(r, job.limitHosts).catch(() => undefined)) ??
+        wantedNames(r, job.limitHosts);
+      // Beside the run's events: the check in the server's probe reads it there.
+      if (wanted.length) serverEnv.AFD_WANTED = `${CONTAINER.run}/${WANTED_FILE}`;
 
       const engine = this.engine as Engine;
       const env: Environment = {
@@ -1809,6 +1845,10 @@ export class Executor implements Stepper {
                   ...(!job.limitHosts?.length && r.limit ? { limit: r.limit } : {}),
                   ...guardHosts(doc, r.targets, inputs),
                 });
+              if (wanted.length) {
+                await mkdir(folder(runId), { recursive: true });
+                await writeFile(join(folder(runId), WANTED_FILE), JSON.stringify(wanted));
+              }
               const inventoryFile = ownInventory ? join(folder(runId), INVENTORY_FILE) : undefined;
               if (inventoryFile) {
                 await writeFile(inventoryFile, job.inventoryText as string, { mode: 0o600 });
@@ -1858,6 +1898,9 @@ export class Executor implements Stepper {
           },
         );
         const events = await readFile(join(folder(runId), 'events.jsonl'), 'utf8').catch(() => '');
+        const said = missingSaid(events);
+        lacking = [...new Set([...lacking, ...said.missing])];
+        for (const name of said.added) added.add(name);
         const at = unfinishedAt(events, code.routes);
         // AFS-177: a run stopped at a step boundary has its own words for where.
         cutOff = !!at && !view.step?.stopped;
@@ -1910,7 +1953,15 @@ export class Executor implements Stepper {
         // run says who decided and what they said, not Ansible's exit code.
         if (decided && !(view.state === 'done' && view.rc === 0 && !view.error))
           return await finish('failed', decided, view);
-        if (agentFailure) return await finish('failed', agentFailure, view);
+        if (agentFailure)
+          return await finish(
+            'failed',
+            // Devices had their first part already: that this one did not start is not "not started".
+            laterPart
+              ? agentFailure.replace(GUARD_REFUSED, 'Stopped before its next part: ')
+              : agentFailure,
+            view,
+          );
         // AFS-132: no events, and the container said why (an image that cannot be pulled, an
         // engine error): that is the reason, not "no events".
         // AFS-147: no host to target says which targets or limit left none, not Ansible's words.
@@ -1938,7 +1989,7 @@ export class Executor implements Stepper {
         // AFS-422: a device counts as done only when a task of the wrapped playbook ran for it.
         const wrappedSteps = playbookSteps(doc);
         const devices = (job.limitHosts ?? []).filter(
-          (h) => !['localhost', '127.0.0.1', '::1'].includes(h),
+          (h) => !['localhost', '127.0.0.1', '::1'].includes(h) && !absent().includes(h),
         );
         if (
           view.state === 'done' &&

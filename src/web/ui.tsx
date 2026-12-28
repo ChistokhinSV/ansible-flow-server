@@ -122,10 +122,12 @@ export const refuse = (field: string, message: string): never => {
 };
 
 /** AFS-140: the field a form's refusal is about, and what the form's fields say they are. */
-const FormProblems = createContext<{
+export const FormProblems = createContext<{
   problem?: { field?: string; message: string };
   claim(field: string): () => void;
-}>({ claim: () => () => undefined });
+  /** What the form was refused for is settled another way. */
+  clear(): void;
+}>({ claim: () => () => undefined, clear: () => undefined });
 
 /**
  * AFS-140: the problem of a form's refusal when it is about the field `name` (the field shows it,
@@ -520,7 +522,10 @@ export function Form({
     const name = (event.target as HTMLInputElement).name;
     if (problem && (!problem.field || problem.field === name)) setProblem(undefined);
   };
-  const context = useMemo(() => ({ problem, claim }), [problem, claim]);
+  const context = useMemo(
+    () => ({ problem, claim, clear: () => setProblem(undefined) }),
+    [problem, claim],
+  );
   return (
     <form
       ref={form}

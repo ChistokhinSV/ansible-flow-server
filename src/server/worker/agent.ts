@@ -866,6 +866,7 @@ export class WorkerAgent {
       leaseUntil: job.leaseUntil,
       inputs: job.inputs,
       ...(job.limitHosts ? { limitHosts: job.limitHosts } : {}),
+      ...(job.wanted ? { wanted: job.wanted } : {}),
       ...(job.inventoryText !== undefined ? { inventoryText: job.inventoryText } : {}),
       ...(job.inventoryProblem ? { inventoryProblem: job.inventoryProblem } : {}),
     };

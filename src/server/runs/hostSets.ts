@@ -312,6 +312,17 @@ export function hostSets(
     return undefined;
   };
 
+  /**
+   * R2T6-7: the step of a host the outcome play failed though no task of it did (its role ended
+   * it, `meta: end_host`): the one it was on its way to, else the flow's first.
+   */
+  const endedIn = (host: string): string | undefined => {
+    if (Object.keys(s.nodes ?? {}).some((node) => left(node, host))) return nextStep(host);
+    const start = nodes.find((n) => n.type === 'start')?.id;
+    const to = edges.find((e) => e.from.node === start)?.to.node;
+    return to && steps.get(to)?.step.type !== 'end' ? to : undefined;
+  };
+
   const unreachable = new Map<string, HostAt>();
   for (const host of s.unreachable ?? []) {
     const p = first(host);
@@ -342,7 +353,7 @@ export function hostSets(
     const p = unrouted(host) ?? first(host);
     const against = p ? undefined : notLetOn(host);
     if (against && !failed.has(host) && !unreachable.has(host)) failed.set(host, against);
-    else wrong(host, p, { host, msg: why });
+    else wrong(host, p, { ...at(host, endedIn(host)), msg: why });
   }
 
   // AFD-494: whether the host had started the step, by the designer's own rule, so that the

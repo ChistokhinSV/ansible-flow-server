@@ -9,6 +9,7 @@ import type { HostMessage } from '@ansible-flow/core/protocol';
 import type { LaunchField, LaunchPlan } from '@ansible-flow/core/run/launch';
 import { type FailureFilters, type PointSpec, pointNode } from '@ansible-flow/core/run/step';
 import type { FactsReply } from '../server/launch/facts';
+import { hostNames } from '../server/launch/hostNames';
 import { emptyValue, valueText } from '../server/launch/values';
 import type { LaunchCheck, LaunchForm } from './api';
 import { noHostWhy } from './noHost';
@@ -85,6 +86,11 @@ const givenOf = (fields: readonly LaunchField[], inputs: Record<string, unknown>
   ),
   ...texts(inputs),
 });
+/** The host lists among these inputs: what the hosts on show were read for. */
+const hostsAsked = (fields: readonly LaunchField[], given: Record<string, string>) =>
+  JSON.stringify(
+    fields.filter((f) => f.type === 'host_list').map((f) => hostNames(given[f.name] ?? '')),
+  );
 /** The dialog's values as the server reads typed inputs: text per input. */
 const texts = (inputs: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(inputs).map(([name, value]) => [name, valueText(value)]));
@@ -98,7 +104,16 @@ export function launcher(deps: LauncherDeps) {
   /** The dialogs open now, by token: their configuration and plan. */
   const open = new Map<
     string,
-    { config: string; choice: ConfigChoice; plan: LaunchPlan; form: Form; facts?: FactsReply }
+    {
+      config: string;
+      choice: ConfigChoice;
+      plan: LaunchPlan;
+      form: Form;
+      facts?: FactsReply;
+      /** The host lists those facts are of (hostsAsked); of the newest question, once answered. */
+      readFor?: string;
+      question?: object;
+    }
   >();
   /** AFS-177: launched step by step: every step, with the person's pause points. */
   // AFS-179: a debug run pauses at the pause points (before each step when there are none), and
@@ -191,6 +206,7 @@ export function launcher(deps: LauncherDeps) {
       plan,
       form: form.data as Form,
       facts: answer,
+      readFor: hostsAsked(fields, start),
     });
     deps.send({ type: 'launch', plan });
   }
@@ -199,10 +215,16 @@ export function launcher(deps: LauncherDeps) {
   async function check(token: string, inputs: Record<string, unknown>): Promise<void> {
     const dialog = open.get(token);
     if (!dialog) return;
+    const question = {};
+    dialog.question = question;
+    dialog.readFor = undefined;
     const read = await facts(dialog.config, {
       mode: dialog.plan.mode,
       inputs: texts(inputs),
     }).catch(() => undefined);
+    // Asked again meanwhile: the answer to come is the one of what the dialog holds.
+    if (dialog.question !== question) return;
+    dialog.readFor = hostsAsked(dialog.form.fields, texts(inputs));
     const answer = read?.ok ? (read.data as FactsReply) : undefined;
     dialog.facts = answer;
     deps.send({
@@ -265,6 +287,7 @@ export function launcher(deps: LauncherDeps) {
       if (form && hosts) {
         dialog.form = form;
         dialog.facts = hosts;
+        dialog.readFor = hostsAsked(form.fields, typed);
         const { facts: _old, factsError: _why, inventory: _file, ...rest } = dialog.plan;
         dialog.plan = {
           ...rest,
@@ -288,6 +311,11 @@ export function launcher(deps: LauncherDeps) {
     } = screenFacts(dialog.form as LaunchForm, { credentials: [] }, { mode: dialog.plan.mode });
     const moved = movedWords(shown, now);
     if (moved) return renew(moved);
+    // The question names the hosts of what it was read for: other names since, and it asks again.
+    if (dialog.plan.mode === 'real' && dialog.readFor !== hostsAsked(dialog.form.fields, typed))
+      return renew(
+        'Nothing ran: the hosts of what you typed were not read yet. Look at the hosts it names now, then run it.',
+      );
     const reply = await call(`${at}/launch`, { ...body, expect, ...stepBody(step, debug) }).catch(
       () => undefined,
     );

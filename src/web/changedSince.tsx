@@ -2,9 +2,9 @@
 // has, with what it was opened with (`was`), and the server refuses to put an old value back over
 // theirs. Nothing typed is lost: the form stays as it is, what they changed is said beside it, and
 // the person's own changes can be saved on top of theirs, or dropped.
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useContext, useRef, useState } from 'react';
 import { ApiError } from './api';
-import { messageOf } from './ui';
+import { FormProblems, messageOf, useFocusLanding } from './ui';
 
 type Fields = Record<string, unknown>;
 
@@ -30,6 +30,26 @@ const said = (v: unknown): string =>
 const alike = (a: unknown, b: unknown): boolean =>
   unset(a) || unset(b) ? unset(a) && unset(b) : said(a) === said(b);
 
+/**
+ * What the form says now against what it said when it was opened. Both are the form's own words, so
+ * inside a map of values (the start values) `false` and an emptied text are values: "(not set)"
+ * made `false` is a change.
+ */
+const exactly = (v: unknown): string =>
+  JSON.stringify(v ?? null, (_key, x: unknown) =>
+    isMap(x)
+      ? Object.fromEntries(
+          Object.entries(x)
+            .filter(([, y]) => y !== undefined && y !== null)
+            .sort(([a], [b]) => (a < b ? -1 : 1)),
+        )
+      : x,
+  );
+const untouched = (mine: unknown, opened: unknown, inMap = false): boolean =>
+  !inMap && !isMap(mine) && !Array.isArray(mine)
+    ? alike(mine, opened)
+    : exactly(mine) === exactly(opened) || (!inMap && unset(mine) && unset(opened));
+
 const allText = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === 'string');
 /** A list of things by name (what a form asks, the variables of a run) as a map, and back. */
@@ -46,8 +66,8 @@ const byName = (v: unknown): Fields | undefined =>
  * list gets what was added and loses what was taken out here, a map is taken key by key. A single
  * value both changed is `mine`: the page says so before it is sent.
  */
-export function onTheirs(mine: unknown, opened: unknown, theirs: unknown): unknown {
-  if (alike(mine, opened)) return theirs;
+export function onTheirs(mine: unknown, opened: unknown, theirs: unknown, inMap = false): unknown {
+  if (untouched(mine, opened, inMap)) return theirs;
   if (alike(theirs, opened)) return mine;
   if (allText(mine) && allText(theirs) && (unset(opened) || allText(opened))) {
     const before = (opened as string[] | undefined) ?? [];
@@ -66,7 +86,7 @@ export function onTheirs(mine: unknown, opened: unknown, theirs: unknown): unkno
 function mapOnTheirs(mine: Fields, opened: Fields, theirs: Fields): Fields {
   const out: Fields = {};
   for (const key of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
-    const value = onTheirs(mine[key], opened[key], theirs[key]);
+    const value = onTheirs(mine[key], opened[key], theirs[key], true);
     if (value !== undefined && value !== null) out[key] = value;
   }
   return out;
@@ -81,7 +101,8 @@ export function settingWords(v: unknown): string {
   const named = byName(v);
   if (Array.isArray(v) && named)
     return v
-      .map(({ name, label, ...rest }: Fields) => {
+      .map(({ name, label, ...all }: Fields) => {
+        const rest = Object.fromEntries(Object.entries(all).filter(([, x]) => !unset(x)));
         const more = settingWords(rest);
         return `${label ?? name}${more === 'none' ? '' : ` (${more})`}`;
       })
@@ -89,8 +110,10 @@ export function settingWords(v: unknown): string {
   if (Array.isArray(v)) return v.map(settingWords).join('; ');
   if (isMap(v))
     return Object.entries(v)
-      .filter(([, x]) => !unset(x))
-      .map(([k, x]) => `${k}: ${settingWords(x)}`)
+      .filter(([, x]) => x === false || x === '' || !unset(x))
+      .map(
+        ([k, x]) => `${k}: ${typeof x === 'boolean' ? x : x === '' ? '(empty)' : settingWords(x)}`,
+      )
       .join(', ');
   return String(v);
 }
@@ -118,6 +141,42 @@ export interface ChangedSinceForm<R> {
   whole?: boolean;
   /** A setting of the server's as this form sends it. */
   asSent?: (field: string, value: unknown) => unknown;
+  /** Where the focus goes once the notice is gone; without it, to the form's submit button. */
+  after?: () => HTMLElement | null | undefined;
+}
+
+/** The two ways on. Either settles what the form's own Save was refused for. */
+function WaysOn({ save, drop }: { save: () => Promise<void>; drop: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const { clear } = useContext(FormProblems);
+  return (
+    <div className="actions">
+      <button
+        type="button"
+        disabled={busy}
+        data-save-mine
+        onClick={() => {
+          setBusy(true);
+          save()
+            .then(clear, () => undefined)
+            .finally(() => setBusy(false));
+        }}
+      >
+        {busy ? 'Saving…' : 'Keep their changes and save mine'}
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        data-drop-mine
+        onClick={() => {
+          clear();
+          drop();
+        }}
+      >
+        Drop mine, show what is saved
+      </button>
+    </div>
+  );
 }
 
 /**
@@ -132,8 +191,20 @@ export function useChangedSince<R>(form: ChangedSinceForm<R>): {
   latest.current = form;
   /** What is another by now, as the server gave it. */
   const [now, setNow] = useState<Fields>();
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // The button pressed goes with the notice, and the focus with it to the top of the page.
+  const land = useFocusLanding();
+  const box = useRef<HTMLDivElement>(null);
+  const landing = () => {
+    const form = box.current?.closest('form');
+    land(
+      () =>
+        latest.current.after?.() ??
+        (form?.isConnected
+          ? form.querySelector<HTMLElement>('button[type="submit"]:not(:disabled)')
+          : document.querySelector<HTMLElement>('h1[tabindex]')),
+    );
+  };
 
   const attempt = async (over?: Fields) => {
     const { body, opened, was, send, done, whole, asSent = (_f, v) => v } = latest.current;
@@ -145,7 +216,7 @@ export function useChangedSince<R>(form: ChangedSinceForm<R>): {
             ...Object.fromEntries(
               Object.entries(mine)
                 // What was not touched here is left as it is there.
-                .filter(([k, v]) => whole || !alike(v, opened[k]))
+                .filter(([k, v]) => whole || !untouched(v, opened[k]))
                 .map(([k, v]) => [
                   k,
                   k in over ? (onTheirs(v, opened[k], asSent(k, over[k])) ?? null) : v,
@@ -177,7 +248,7 @@ export function useChangedSince<R>(form: ChangedSinceForm<R>): {
             mine = form.opened[k];
           }
           const theirs = asSent(k, now[k]);
-          const both = !alike(mine, form.opened[k]) && !alike(mine, theirs);
+          const both = !untouched(mine, form.opened[k]) && !alike(mine, theirs);
           return {
             key: k,
             label: form.labels[k],
@@ -191,7 +262,7 @@ export function useChangedSince<R>(form: ChangedSinceForm<R>): {
   return {
     save: () => attempt(),
     notice: now ? (
-      <div className="notice warn" data-changed-since>
+      <div className="notice warn" data-changed-since ref={box}>
         <p>
           Somebody else saved this while it was open here. Nothing of yours is saved yet; what you
           typed is still in the form. They changed:
@@ -214,32 +285,19 @@ export function useChangedSince<R>(form: ChangedSinceForm<R>): {
             {error}
           </p>
         )}
-        <div className="actions">
-          <button
-            type="button"
-            disabled={busy}
-            data-save-mine
-            onClick={() => {
-              setBusy(true);
-              attempt(now)
-                .catch((e) => setError(messageOf(e)))
-                .finally(() => setBusy(false));
-            }}
-          >
-            {busy ? 'Saving…' : 'Keep their changes and save mine'}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            data-drop-mine
-            onClick={() => {
-              setNow(undefined);
-              latest.current.drop();
-            }}
-          >
-            Drop mine, show what is saved
-          </button>
-        </div>
+        <WaysOn
+          save={() =>
+            attempt(now).then(landing, (e) => {
+              setError(messageOf(e));
+              throw e;
+            })
+          }
+          drop={() => {
+            setNow(undefined);
+            latest.current.drop();
+            landing();
+          }}
+        />
       </div>
     ) : null,
   };

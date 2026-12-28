@@ -103,6 +103,9 @@ for (const [name, config] of databases) {
         'flows/firewall-upgrade.flow.yaml': fixture('firewall-upgrade.flow.yaml'),
         'broken.flow.yaml': 'flow: [this is not\n',
         'inventory/prod/hosts.yaml': 'all:\n  hosts:\n    fw-edge-01: {}\n',
+        // R2T5-11: Ansible stops at the semicolon, before the group's variables.
+        'inventory/half.ini':
+          '[web]\nfw-edge-01\nfw-edge-02 ansible_host=192.0.2.2 ; spare\n\n[web:vars]\nchange=safe\n',
         'README.md': 'Flows\n',
       });
       const log = createLogger({ level: 'error', format: 'json', write: () => undefined });
@@ -809,6 +812,29 @@ for (const [name, config] of databases) {
       });
       expect(asList.statusCode).toBe(200);
       expect(asList.json().launch.targets).toEqual(['fw-edge-01', 'fw-edge-02']);
+      // R2T5-11: an inventory Ansible reads half of is said before a run, on a group too.
+      expect(ready.json().form.inventoryProblem).toBeUndefined();
+      const op = await call('POST', list, {
+        cookie: admin,
+        body: {
+          ...body,
+          name: 'half',
+          inventory: 'inventory/half.ini',
+          inputs: { devices: 'web' },
+        },
+      });
+      expect(op.statusCode).toBe(201);
+      const at = `/api/v2/operations/${op.json().id}`;
+      const why = /^inventory\/half\.ini, line 3: fw-edge-02: ";" is not name=value/;
+      const half = await call('POST', `${at}/check`, {
+        cookie: member,
+        body: { inputs: { devices: 'web', api_password: 'S3CR3T-typed' } },
+      });
+      expect(half.statusCode, half.body).toBe(200);
+      expect(half.json().form.inventoryProblem).toMatch(why);
+      const page = await call('GET', `${at}/form`, { cookie: member });
+      expect(page.json().inventoryProblem).toMatch(why);
+      expect((await call('DELETE', at, { cookie: admin })).statusCode).toBeLessThan(300);
       expect((await call('POST', check, { body: {} })).statusCode).toBe(401);
       expect(
         (await call('POST', check, { cookie: member, body: { mode: 'dry' } })).statusCode,

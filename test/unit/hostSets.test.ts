@@ -179,6 +179,24 @@ describe('host sets', () => {
     expect(hostSets(view, NODES, true).notOk).toEqual(['fw-a', 'fw-b', 'fw-c']);
   });
 
+  it('R2T6-7: a host its role ended is failed at the step it was in, by its last port or the first step', () => {
+    const summary = (nodes: Record<string, Record<string, string[]>>) => ({
+      hosts: [h1, h2],
+      nodes,
+      outcome: { [h2]: 'Ansible ended the host before it reached an end' },
+      failures: [],
+      unreachable: [],
+      stoppedEarly: false,
+      timings: { [APPLY]: { start: 1, end: 2 } },
+    });
+    const at = (nodes: Record<string, Record<string, string[]>>) =>
+      hostSets({ summary: summary(nodes) }, NODES, false, EDGES).failed;
+    expect(at({ [APPLY]: { ok_hosts: [h1] } })).toMatchObject([
+      { host: h2, title: 'Apply config' },
+    ]);
+    expect(at({ [APPLY]: { ok_hosts: [h1, h2] } })).toMatchObject([{ host: h2, title: 'Verify' }]);
+  });
+
   it('AFS-247: a finished run whose hosts reached a success end went well', () => {
     // As the designer's summary has it: ports hosts left by; nothing "leaves" an end.
     const hello = {
