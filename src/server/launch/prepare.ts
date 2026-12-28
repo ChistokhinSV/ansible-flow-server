@@ -170,6 +170,10 @@ export interface PreparedLaunch {
   limitHosts?: string[];
   /** The launch named fewer devices than it would run on. */
   narrowed?: true;
+  /** A step runs on the controller: a limit of chosen devices needs localhost beside them. */
+  needsController?: true;
+  /** A step runs on the controller, which neither the inventory nor the launch names as a device. */
+  controllerSteps?: true;
   /** AFS-463: the devices some steps reach besides those the run starts on, before any limit. */
   stepDevices?: StepDevices[];
   /** AFS-463: the hosts the limit names, when it is names and groups: it narrows `stepDevices`. */
@@ -767,6 +771,9 @@ export async function prepareLaunch(
         }
       : {}),
   });
+  const onController = [...effectiveTargets(modelOf(flow.doc)).values()].some((t) =>
+    CONTROLLER.has(t.trim()),
+  );
   if (asked && !playbooks.length) {
     const names = await namesOf();
     const held = narrowed({
@@ -776,13 +783,24 @@ export async function prepareLaunch(
       ...(names ? { inventory: names } : {}),
       ...(typedHosts ? { typedHosts } : {}),
       stepDevices,
-      onController: [...effectiveTargets(modelOf(flow.doc)).values()].some((t) =>
-        CONTROLLER.has(t.trim()),
-      ),
+      onController,
     });
     if ('problem' in held) return refuseDevices(held.problem);
     wrapped = { ...held, narrowed: true };
   }
+  // R2T2-2, R2T2-3: whether localhost has to be in a limit of chosen devices, and whether it is one.
+  const isController = (h: string) => CONTROLLER.has(h);
+  const works = onController || !!wrapped?.limitHosts.some(isController);
+  const inv = works ? await namesOf() : undefined;
+  const starts = !!inv && hostsOf(targets.join(','), inv).hosts.some(isController);
+  const aside =
+    works &&
+    !!inv &&
+    !inv.dynamic &&
+    !inv.cut &&
+    ![...inv.hosts, ...targets, ...(wrapped?.devices ?? []), ...(typedHosts?.hosts ?? [])].some(
+      isController,
+    );
   const limitNames = stepDevices.length && limit ? await namesOf() : undefined;
   const limited = limit && limitNames ? hostsOf(limit, limitNames) : undefined;
   const limitedTo =
@@ -820,6 +838,8 @@ export async function prepareLaunch(
       ...(saved ? { saved } : {}),
       ...(route(config) ?? {}),
       ...(wrapped ?? {}),
+      ...(works && !starts ? { needsController: true as const } : {}),
+      ...(aside ? { controllerSteps: true as const } : {}),
       ...(stepDevices.length ? { stepDevices, ...(limitedTo ? { limitedTo } : {}) } : {}),
     },
   };

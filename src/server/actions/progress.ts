@@ -6,6 +6,7 @@ import type { FlowDocument, FlowNode } from '@ansible-flow/core/flow/types';
 import type { RunView } from '@ansible-flow/core/protocol';
 import type { Gate } from '../approvals/types';
 import { valueText } from '../launch/values';
+import { devicesOnly } from '../runs/controller';
 import type { Run } from '../runs/queue';
 import { failedWhy, stoppedBy } from '../runs/words';
 import type { Action, ActionInput, ActionProgress, ActionRunLine, StepState } from './types';
@@ -221,7 +222,7 @@ export function progressOf(p: ProgressInput): ActionProgress {
     run.state === 'running' && step >= 0
       ? { at: step + 1, of: total, title: steps[step]?.title ?? '' }
       : undefined;
-  const devices = summary?.hosts?.length;
+  const devices = devicesOnly(view, run.controllerSteps)?.summary?.hosts?.length;
   const notChecked = (view as { notChecked?: string[] } | undefined)?.notChecked?.length ?? 0;
   const headline = ((): string => {
     switch (run.state) {

@@ -5,6 +5,7 @@
 import type { RunView } from '@ansible-flow/core/protocol';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { actionEditAddress } from '../server/actions/types';
+import { devicesOnly } from '../server/runs/controller';
 import type { WorkerInfo } from '../server/workers/types';
 import { atLeast, flowLevel, launchesAny, useMyAccess, useProjectAccess } from './access';
 import { AnsiText } from './ansi';
@@ -1804,7 +1805,12 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const problemsFound = useMemo(
     () =>
       run && view
-        ? hostLines(view, run.state, run.decidedAgainst, offer?.sets).some((l) => l.why)
+        ? hostLines(
+            devicesOnly(view, run.controllerSteps),
+            run.state,
+            run.decidedAgainst,
+            offer?.sets,
+          ).some((l) => l.why)
         : false,
     [run, view, offer?.sets],
   );
@@ -1987,7 +1993,9 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
   const viewer = `/viewer.html?project=${encodeURIComponent(run.project)}&path=${encodeURIComponent(
     run.flow.file,
   )}&commit=${run.commit}&run=${run.id}&feed=1&theme=${theme === 'system' ? 'auto' : theme}`;
-  const lines = view ? hostLines(view, run.state, run.decidedAgainst, offer?.sets) : [];
+  const lines = view
+    ? hostLines(devicesOnly(view, run.controllerSteps), run.state, run.decidedAgainst, offer?.sets)
+    : [];
   const failed = lines.filter((l) => l.tone === 'bad-text').length;
   // AFS-258: a run paused before its first step counts the hosts waiting there.
   const hostCount = lines.length || ((step ?? view?.step)?.paused?.hosts.length ?? 0);

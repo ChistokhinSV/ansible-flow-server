@@ -38,6 +38,7 @@ import {
   type LostReason,
   type LostReport,
 } from './contact';
+import { controllerAside, devicesOnly } from './controller';
 import { type LastRun, readBefore } from './cursor';
 import { guardEvents, readEvents, settleEvents } from './eventsFile';
 import { secretTexts } from './hideRun';
@@ -198,6 +199,11 @@ export interface Run {
    * limit): how many, and the first of them by name.
    */
   hostLimit?: { count: number; hosts: string[] };
+  /**
+   * Some steps ran on the controller (localhost), which neither the inventory nor the launch names
+   * as a device: it is not counted or listed as one. Absent on runs of earlier versions.
+   */
+  controllerSteps?: true;
   /**
    * AFS-330 (ADR-0041 §2): where it may go: its worker targets as launched (the last resort
    * resolved), the index of the one it reached and when, and its moves along them. (`targets`
@@ -1101,6 +1107,7 @@ export class RunQueue {
         ? { relaunchOf: JSON.parse(row.relaunch_of_json) as RelaunchOf }
         : {}),
       ...(row.limit_hosts_json ? { hostLimit: hostLimitOf(row.limit_hosts_json) } : {}),
+      ...(controllerAside(row.plan_json) ? { controllerSteps: true as const } : {}),
       ...(row.worker_targets_json
         ? {
             workerTargets: targetsOfRow(row) ?? [],
@@ -2071,7 +2078,11 @@ export class RunQueue {
         .set({
           late_report_json: JSON.stringify(next),
           ...(view !== undefined
-            ? { view_json: JSON.stringify(view), ...hostCounts(view), outcome_counts_json: null }
+            ? {
+                view_json: JSON.stringify(view),
+                ...hostCounts(devicesOnly(view, controllerAside(row.plan_json))),
+                outcome_counts_json: null,
+              }
             : {}),
           // Its report is all in: nothing more is taken with that token.
           lease_token: null,
@@ -2384,11 +2395,16 @@ export class RunQueue {
 
   /** How the run went so far, while it waits: what its page and canvas show. */
   async saveView(id: string, view: unknown, now = new Date()): Promise<void> {
+    const row = await this.db
+      .selectFrom('run')
+      .select('plan_json')
+      .where('id', '=', id)
+      .executeTakeFirst();
     await this.db
       .updateTable('run')
       .set({
         view_json: JSON.stringify(view),
-        ...hostCounts(view, true),
+        ...hostCounts(devicesOnly(view, controllerAside(row?.plan_json)), true),
         outcome_counts_json: null,
         updated_at: iso(now),
       })
@@ -2611,7 +2627,11 @@ export class RunQueue {
         .set({
           state,
           ...(view !== undefined
-            ? { view_json: JSON.stringify(view), ...hostCounts(view), outcome_counts_json: null }
+            ? {
+                view_json: JSON.stringify(view),
+                ...hostCounts(devicesOnly(view, controllerAside(row.plan_json))),
+                outcome_counts_json: null,
+              }
             : {}),
           ended_at: ended,
           started_at: row.started_at ?? iso(now),

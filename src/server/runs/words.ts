@@ -1,6 +1,7 @@
 // AFS-147: how a run that ended says why, in plain words: hosts that failed and at which step,
 // targets the inventory does not have, a limit that leaves no host, who stopped it and where.
 import type { RunView } from '@ansible-flow/core/protocol';
+import { CONTROLLER_NAMES } from './controller';
 
 /** Ansible's warning for a target the inventory does not have: the target, or undefined. */
 const SKIPPED = /Could not match supplied host pattern, ignoring: (.+?)\s*$/;
@@ -15,6 +16,7 @@ interface Titled {
   id: string;
   title?: string;
   key?: string;
+  settings?: { inventory_target?: unknown };
   subflow?: { nodes?: Titled[] };
 }
 
@@ -109,6 +111,12 @@ export const EXIT_CODES: Readonly<Record<number, string>> = {
   250: 'Ansible stopped on an unexpected error',
 };
 
+/** R2T2-12: "fw-01: non-zero return code" of a failed task's line, whose rest is its whole result. */
+function plainFatal(line: string | undefined): string | undefined {
+  const at = /^fatal: \[([^\]]+)\]: FAILED! => \{.*?"msg": "((?:[^"\\]|\\.)+)"/s.exec(line ?? '');
+  return at ? `${at[1]}: ${at[2]?.replace(/\\n/g, ' ').replace(/\\(["\\])/g, '$1')}` : line;
+}
+
 /**
  * AFS-167: "One or more hosts could not be reached: fatal: [sw-edge-01]: UNREACHABLE! (Ansible
  * ended with code 3)". The meaning of the code, and Ansible's last error line, which names the
@@ -117,7 +125,9 @@ export const EXIT_CODES: Readonly<Record<number, string>> = {
  */
 export function exitWords(rc: number | undefined, error?: string): string {
   const outside = rc === 99 || (rc !== undefined && rc > 127 && rc < 250);
-  const said = outside ? undefined : error?.replace(/^(ERROR!|\[?error\]?:?)\s*/i, '').trim();
+  const said = outside
+    ? undefined
+    : plainFatal(error?.replace(/^(ERROR!|\[?error\]?:?)\s*/i, '').trim());
   const code =
     rc === undefined ? 'Ansible ended without an exit code' : `Ansible ended with code ${rc}`;
   const meaning = rc === undefined ? undefined : EXIT_CODES[rc];
@@ -144,6 +154,58 @@ function codeAfter(rc: number | undefined, unreachable = false): string {
 /** With what a newer designer says of a step that has a target of its own. */
 type Summary = NonNullable<RunView['summary']> & { targetFailed?: Record<string, string[]> };
 
+/** The steps, inner ones too, whose own target (or their subflow's) is the controller. */
+function controllerStepIds(nodes: readonly Titled[], around = false, out = new Set<string>()) {
+  for (const n of nodes) {
+    const target = n.settings?.inventory_target;
+    const here =
+      typeof target === 'string' && target ? CONTROLLER_NAMES.has(target.trim()) : around;
+    if (here) out.add(n.id);
+    if (n.subflow?.nodes) controllerStepIds(n.subflow.nodes, here, out);
+  }
+  return out;
+}
+
+/** The steps where these hosts had a problem, by title. */
+const titlesAt = (s: Summary, nodes: readonly Titled[], hosts: readonly string[]) => [
+  ...new Set(
+    [
+      ...s.failures.filter((f) => hosts.includes(f.host)).map((f) => f.node),
+      ...Object.entries(s.problems ?? {})
+        .filter(([, byHost]) => hosts.some((h) => byHost[h]))
+        .map(([node]) => node),
+    ]
+      .map((id) => titleOf(nodes, id))
+      .filter((t): t is string => !!t),
+  ),
+];
+
+/**
+ * The controller, where it only did steps of its own: it went on from none, and what went wrong on
+ * it was at one of those. A run on localhost alone, or that starts there too, has it as a device.
+ */
+function asideIn(s: Summary, nodes: readonly Titled[]): string[] {
+  const names = s.hosts.filter((h) => CONTROLLER_NAMES.has(h));
+  if (!names.length || names.length === s.hosts.length) return [];
+  const own = controllerStepIds(nodes);
+  if (!own.size) return [];
+  const at = (h: string) => [
+    ...s.failures.filter((f) => f.host === h).map((f) => f.node ?? ''),
+    ...Object.entries(s.problems ?? {})
+      .filter(([, byHost]) => byHost[h])
+      .map(([node]) => node),
+    ...Object.entries(s.targetFailed ?? {})
+      .filter(([, hosts]) => hosts.includes(h))
+      .map(([node]) => node),
+  ];
+  return names.filter(
+    (h) =>
+      !Object.values(s.nodes ?? {}).some((ports) =>
+        Object.values(ports).some((list) => list.includes(h)),
+      ) && at(h).every((node) => own.has(node)),
+  );
+}
+
 /**
  * "1 of 4 hosts failed at Pre-checks (Ansible ended with code 2: one or more hosts failed)": a run
  * whose hosts failed, in words.
@@ -164,7 +226,14 @@ export function failedWhy(
     // The step's own target failed: the devices that arrived there leave by its fail port.
     ...Object.values(s.targetFailed ?? {}).flat(),
   ]);
-  if (!failed.size) return code;
+  // R2T2-3: the controller did a step of its own beside the devices: named, not counted as one.
+  const beside = asideIn(s, nodes);
+  const besideFailed = beside.filter((h) => failed.delete(h));
+  if (!failed.size) {
+    if (!besideFailed.length) return code;
+    const where = titlesAt(s, nodes, besideFailed);
+    return `The controller (${list(besideFailed)}) failed${where.length ? ` at ${list(where)}` : ''}${codeAfter(rc)}`;
+  }
   // AFS-256: a host the outcome play failed because Ansible could not reach it (an unreachable
   // port that is not enabled) was not reached: its problems say UNREACHABLE and nothing else.
   const problemsOf = (host: string) =>
@@ -192,7 +261,8 @@ export function failedWhy(
         .filter((t): t is string => !!t),
     ),
   ];
-  const total = Math.max(s.hosts.length, failed.size);
+  const total = Math.max(s.hosts.length - beside.length, failed.size);
+  const onIt = besideFailed.length ? `, and the controller (${list(besideFailed)})` : '';
   const of = (n: number) => `${n} of ${total} ${total === 1 ? 'host' : 'hosts'}`;
   const at = steps.length ? ` at ${list(steps)}` : '';
   // Only unreachable hosts: that, with their names, says more than "failed".
@@ -202,7 +272,7 @@ export function failedWhy(
     ? `, ${unreachable.size} could not be reached (${list([...unreachable])})`
     : '';
   // With 4, Ansible says that a host could not be reached, when the run knows of one.
-  return `${of(failedOnly.size)} failed${at}${notReached}${codeAfter(rc, rc === 4 && unreachable.size > 0)}`;
+  return `${of(failedOnly.size)} failed${at}${onIt}${notReached}${codeAfter(rc, rc === 4 && unreachable.size > 0)}`;
 }
 
 /** "Stopped by Dana Whitfield during Upgrade", from the worker's "Stopped on request …". */

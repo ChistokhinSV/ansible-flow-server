@@ -37,6 +37,7 @@ import { flowAt } from '../launch/configs';
 import { NOT_CHECKED } from '../launch/wrapped';
 import type { Git } from '../projects/git';
 import { eventsOf, lostReportOf, neverReachedOf } from './contactRoutes';
+import { CONTROLLER_NAMES, devicesOnly } from './controller';
 import { countsText, type OutcomeCount } from './counts';
 import { cutOf, effectsOf, type ViewOfEnd } from './cut';
 import { hide } from './hide';
@@ -193,6 +194,7 @@ export async function runResults(
         nodes: {},
       },
     } as ViewOfOutcomes;
+  v = devicesOnly(v, run.controllerSteps);
   if (!v?.summary) return undefined;
   const flow = await flowAt(deps.git, run.project, run.commit, run.flow.file).catch(
     () => undefined,
@@ -214,7 +216,7 @@ export async function runResults(
       ...(await neverReachedBy(deps.queue, run, v)),
       ...lost.map((h) => h.host),
     ]),
-  ].filter((h) => h && !skipped.has(h));
+  ].filter((h) => h && !skipped.has(h) && !(run.controllerSteps && CONTROLLER_NAMES.has(h)));
   // The values of the inputs it shows as ***: what an error must not say either.
   const secrets = await deps.queue.secretsOf(run.id).catch(() => []);
   // AFS-349: a run lost with its worker did not go to its end either: its hosts read as a stop
