@@ -51,6 +51,7 @@ import { type LastRun, readBefore } from './cursor';
 import { guardEvents, readEvents, settleEvents } from './eventsFile';
 import { secretTexts } from './hideRun';
 import { hostCounts } from './hostCounts';
+import { JumpWatch, Silences } from './silence';
 import {
   BUILT_IN,
   DEFAULT_SETTINGS,
@@ -63,11 +64,11 @@ import {
   mayTake,
   nextStep,
   noWorkerProblem,
-  ONLINE_MS,
   probeWorker,
   queueWaitFailure,
   type RunTarget,
   resolveTargets,
+  seenNow,
   type TargetSettings,
   type TargetSpec,
   takesJobsOf,
@@ -737,6 +738,10 @@ export class RunQueue {
    * knows that they go, or holds their end until it can be recorded.
    */
   readonly inHand = new Map<string, string>();
+  /** A clock that never jumps, in ms; tests give their own. */
+  clock = () => performance.now();
+  private readonly silences = new Silences(LEASE_MS);
+  private readonly jumps = new JumpWatch();
   /** Ends whose write got no answer: the lease and the time each was written with. */
   private readonly unsaid = new Map<string, { token: string; ended: string }>();
 
@@ -801,7 +806,7 @@ export class RunQueue {
       const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
       const heard = builtIn
         ? !builtInOff
-        : (row.state === 'active' || row.state === 'draining') && now.getTime() - seen <= ONLINE_MS;
+        : (row.state === 'active' || row.state === 'draining') && seenNow(seen, now);
       // AFS-473: without its engine it is no better than an offline one: a run moves on.
       const notReady = !builtIn && heard ? notReadyOf(row.health_json) : undefined;
       const online = heard && !notReady;
@@ -1143,7 +1148,11 @@ export class RunQueue {
   /** AFS-332: the contact limit of a remote worker's attempt: its start, the run timeout, 15 minutes. */
   private limitOf(row: Pick<Row, 'claimed_at' | 'started_at' | 'created_at'>): number {
     const from = Date.parse(row.claimed_at ?? row.started_at ?? row.created_at);
-    return from + (this.targeting.runTimeoutMinutes ?? 120) * 60_000 + CONTACT_GRACE_MS;
+    return from + this.contactMs();
+  }
+
+  private contactMs(): number {
+    return (this.targeting.runTimeoutMinutes ?? 120) * 60_000 + CONTACT_GRACE_MS;
   }
 
   /** AFS-332: out of contact now, lost with its worker, its late report, hosts changed twice. */
@@ -3272,7 +3281,7 @@ export class RunQueue {
    * Runs whose lease ran out: the worker stopped answering. Not started yet: back in the queue
    * (or cancelled, if that was asked; or lost after MAX_ATTEMPTS). Started: lost.
    */
-  async expire(now = new Date()): Promise<{
+  async expire(at?: Date): Promise<{
     requeued: number;
     lost: number;
     cancelled: number;
@@ -3281,13 +3290,42 @@ export class RunQueue {
     const gone: string[] = [];
     const contact: ContactChange[] = [];
     const lostNow: (ContactChange & { reason: LostReason })[] = [];
+    const now = at ?? new Date();
+    // A time that is given (tests) is one both clocks agree on.
+    const steady = at ? at.getTime() : this.clock();
+    const jumped = !at && this.jumps.jumped(now.getTime(), steady);
     const result = await this.locked(async (trx) => {
-      const rows = await trx
+      const going = await trx
         .selectFrom('run')
-        .selectAll()
+        .select(['id', 'lease_token', 'lease_until', 'claimed_at', 'started_at', 'created_at'])
         .where('state', '=', 'running')
-        .where('lease_until', '<=', iso(now))
         .execute();
+      const silence = this.silences.look(
+        going.map((r) => ({
+          id: r.id,
+          token: r.lease_token,
+          leaseUntil: r.lease_until,
+          since: r.claimed_at ?? r.started_at ?? r.created_at,
+        })),
+        now.getTime(),
+        steady,
+        jumped,
+      );
+      const silent = going
+        .filter((r) => r.lease_until && (silence.get(r.id)?.silentMs ?? 0) >= LEASE_MS)
+        .map((r) => r.id);
+      const rows: Row[] = [];
+      for (let i = 0; i < silent.length; i += 500)
+        rows.push(
+          ...(await trx
+            .selectFrom('run')
+            .selectAll()
+            .where('id', 'in', silent.slice(i, i + 500))
+            .execute()),
+        );
+      /** When it was last to be heard; never a time still to come (the clock was set back). */
+      const leaseEnd = (row: Row) =>
+        (row.lease_until as string) > iso(now) ? iso(now) : (row.lease_until as string);
       const counts = { requeued: 0, lost: 0, cancelled: 0, outOfContact: 0 };
       for (const row of rows) {
         if (row.lease_token && this.inHand.get(row.id) === row.lease_token) {
@@ -3334,9 +3372,9 @@ export class RunQueue {
         // the worker finishes it and reports when it reconnects. Lost only at the contact limit
         // (the attempt's start, the run timeout, 15 minutes more), when nothing came.
         if (remoteOf(row) && startedNow(row)) {
-          const lastContact = row.contact_lost_at ?? (row.lease_until as string);
+          const lastContact = row.contact_lost_at ?? leaseEnd(row);
           const limit = this.limitOf(row);
-          if (now.getTime() >= limit) {
+          if ((silence.get(row.id)?.goingMs ?? 0) >= this.contactMs()) {
             const heard = new Date(lastContact).toISOString().slice(11, 16);
             await trx
               .updateTable('run')
@@ -3427,7 +3465,7 @@ export class RunQueue {
                 lost: {
                   reason: 'stopped',
                   at: iso(now),
-                  ...(row.lease_until ? { lastContact: row.lease_until } : {}),
+                  ...(row.lease_until ? { lastContact: leaseEnd(row) } : {}),
                   ...(row.worker_name ? { worker: row.worker_name } : {}),
                 },
               } satisfies ContactRecord),
@@ -3466,7 +3504,7 @@ export class RunQueue {
           lostNow.push({
             run: { id: row.id, number: row.number, flow: row.flow_name },
             worker: { id: row.worker_id ?? BUILT_IN, name: row.worker_name ?? BUILT_IN },
-            lostAt: row.lease_until as string,
+            lostAt: leaseEnd(row),
             reason: 'stopped',
           });
         if (begun && row.step_paused) counts.cancelled++;

@@ -20,6 +20,12 @@ export const MAX_WAIT_MINUTES = 1440;
 export const BUILT_IN = 'server';
 /** As the worker registry says it: online with a heartbeat in the last 45 seconds. */
 export const ONLINE_MS = 45_000;
+/**
+ * Whether a worker last heard at `seen` is in contact. A time well ahead of now is one of a clock
+ * that was set back since: a worker that lives says another within seconds.
+ */
+export const seenNow = (seen: number, now: Date): boolean =>
+  Math.abs(now.getTime() - seen) <= ONLINE_MS;
 /** A tag, as the worker registry takes them. */
 export const TAG = /^[a-z0-9][a-z0-9._:-]{0,39}$/;
 export const MAX_TAGS = 16;

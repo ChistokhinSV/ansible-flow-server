@@ -456,8 +456,10 @@ for (const [name, config] of databases) {
     const stop = async (run: { id: string }) =>
       expect((await call('rita', 'POST', `/runs/${run.id}/cancel`)).statusCode).toBe(202);
     const removed = (image: string) => asked.filter((a) => a[0] === 'rmi' && a[1] === image).length;
-    const own = async (name: string): Promise<{ id: string; spec: object }> =>
-      (
+    const own = async (name: string): Promise<{ id: string; spec: object }> => {
+      // The same tags as on the other database.
+      asked.length = 0;
+      return (
         await call('rita', 'POST', '/workspaces/net/environments', {
           name,
           kind: 'spec',
@@ -465,6 +467,7 @@ for (const [name, config] of databases) {
           spec: { python: ['netaddr'] },
         })
       ).json();
+    };
     const rebuilt = async (env: { id: string; spec: object }, python: string[]) => {
       await call('rita', 'PATCH', `/environments/${env.id}`, { spec: { ...env.spec, python } });
       return (await build(env.id)).image as string;

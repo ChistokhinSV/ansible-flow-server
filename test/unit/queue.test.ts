@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../src/server/app';
 import { createToken } from '../../src/server/auth/tokens';
 import { createUser } from '../../src/server/auth/users';
@@ -30,6 +30,7 @@ import {
   MAX_ATTEMPTS,
   RunQueue,
 } from '../../src/server/runs/queue';
+import { seenNow } from '../../src/server/runs/targets';
 import { keyId, type MasterKey, newKey } from '../../src/server/secrets/masterKey';
 import { emptyPeople, emptyWorkspaces } from './helpers/clean';
 import { grant } from './helpers/grant';
@@ -263,6 +264,100 @@ for (const [name, config] of databases) {
       expect(await q.start(id, job.token, late)).toBe(false);
       expect(await q.finish(id, job.token, 'succeeded', undefined, late)).toBe(false);
       expect(await q.finish('nothing', job.token, 'failed')).toBe(false);
+    });
+
+    describe('a clock that jumps', () => {
+      const HOUR = 3_600_000;
+      /** A queue whose wall clock and steady clock go together until one of them jumps. */
+      const clocks = (runTimeoutMinutes = 30) => {
+        const q = new RunQueue(
+          db(),
+          database.kind,
+          key,
+          { maxRuns: 4, perProject: 4 },
+          { runTimeoutMinutes },
+        );
+        let steady = 1_000;
+        q.clock = () => steady;
+        const pass = (ms: number, jump = 0) => {
+          steady += ms;
+          vi.setSystemTime(Date.now() + ms + jump);
+        };
+        return { q, pass };
+      };
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'], now: T0 });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+      /** A run that goes on a worker elsewhere, which the server heard of just now. */
+      const elsewhere = async (q: RunQueue) => {
+        const [run] = await fill(q, [a]);
+        const job = await q.claim('w1');
+        const token = job?.token as string;
+        await q.start(run?.id as string, token);
+        await db()
+          .updateTable('run')
+          .set({ worker_id: 'w-east', worker_name: 'dc-east-1', events_seq: 0 })
+          .where('id', '=', run?.id as string)
+          .execute();
+        return { id: run?.id as string, token };
+      };
+      const stateNow = async (q: RunQueue, id: string) => (await q.get(id))?.state;
+
+      it('ahead past the contact limit: a run whose worker is heard goes on (R2T3-1)', async () => {
+        const { q, pass } = clocks();
+        const { id, token } = await elsewhere(q);
+        await q.expire();
+        pass(15_000, 2 * HOUR);
+        expect(await q.expire()).toMatchObject({ lost: 0, outOfContact: 0 });
+        pass(15_000);
+        await q.heartbeat(id, token);
+        for (let i = 0; i < 8; i++) {
+          pass(15_000);
+          expect(await q.expire()).toMatchObject({ lost: 0, outOfContact: 0 });
+          await q.heartbeat(id, token);
+        }
+      });
+
+      it('ahead: one whose worker is gone is still lost, at its limit by the time that passed (R2T3-1)', async () => {
+        const { q, pass } = clocks();
+        const { id } = await elsewhere(q);
+        await q.expire();
+        pass(15_000, 2 * HOUR);
+        await q.expire();
+        pass(60_000);
+        expect(await q.expire()).toMatchObject({ lost: 0, outOfContact: 1 });
+        pass(43 * 60_000);
+        expect(await q.expire()).toMatchObject({ lost: 0 });
+        pass(60_000);
+        expect(await q.expire()).toMatchObject({ lost: 1 });
+        expect(await stateNow(q, id)).toBe('lost');
+      });
+
+      it('set back: a run of a server that was killed is lost a lease later, not an hour (R2T3-2)', async () => {
+        const { q, pass } = clocks();
+        const [run] = await fill(q, [a]);
+        const job = await q.claim('server');
+        await q.start(run?.id as string, job?.token as string);
+        pass(1_000, -HOUR);
+        const next = clocks();
+        await next.q.expire();
+        next.pass(LEASE_MS - 1);
+        expect(await next.q.expire()).toMatchObject({ lost: 0 });
+        next.pass(1);
+        expect(await next.q.expire()).toMatchObject({ lost: 1 });
+        const lost = await q.get(run?.id as string);
+        expect(Date.parse(lost?.lost?.lastContact as string)).toBeLessThanOrEqual(Date.now());
+      });
+
+      it('set back: a worker last heard in the future is not in contact (R2T3-2)', () => {
+        const now = new Date(T0);
+        expect(seenNow(T0.getTime() + HOUR, now)).toBe(false);
+        expect(seenNow(T0.getTime() - 10_000, now)).toBe(true);
+        expect(seenNow(T0.getTime() - HOUR, now)).toBe(false);
+      });
     });
 
     it('a worker that goes away: its run is given out again before it started, lost after', async () => {

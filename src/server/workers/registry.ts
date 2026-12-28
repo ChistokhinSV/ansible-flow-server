@@ -12,6 +12,8 @@ import type { Kysely } from 'kysely';
 import type { Schema, WorkerTable } from '../db/schema';
 import { contactOf } from '../runs/contact';
 import { LEASE_MS } from '../runs/queue';
+import { JumpWatch } from '../runs/silence';
+import { ONLINE_MS, seenNow } from '../runs/targets';
 import { copiedWords, heardFrom, type Instances } from './instances';
 import { MAX_TAGS, tagProblem } from './tags';
 import type {
@@ -33,8 +35,6 @@ export const REGISTRATION_PREFIX = 'afsr_';
 export const WORKER_TOKEN_PREFIX = 'afsw_';
 /** A registration not spent within the hour stops working. */
 export const REGISTRATION_MS = 60 * 60 * 1000;
-/** Online: a heartbeat in the last 45 seconds (three missed at 15 s). */
-export const ONLINE_MS = 45_000;
 export const HEARTBEAT_SEC = 15;
 /** A worker offline this long is told to the administrators, once per outage. */
 export const OFFLINE_ALERT_MS = 10 * 60 * 1000;
@@ -162,6 +162,7 @@ export interface RegistryOptions {
 
 export class WorkerRegistry {
   private builtIn: Promise<void> | undefined;
+  private readonly jumps = new JumpWatch();
 
   constructor(
     private readonly db: Db,
@@ -220,7 +221,7 @@ export class WorkerRegistry {
     if (row.state === 'revoked') return 'revoked';
     if (row.state === 'waiting') return 'waiting';
     const seen = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
-    if (now.getTime() - seen > ONLINE_MS) return 'offline';
+    if (!seenNow(seen, now)) return 'offline';
     if (row.version !== this.options.version) return 'update-needed';
     if (row.state === 'draining') return used > 0 ? 'draining' : 'drained';
     return 'online';
@@ -915,7 +916,10 @@ export class WorkerRegistry {
    * The workers offline for 10 minutes whose outage nobody was told of yet: marked told, so each
    * outage is told once (a heartbeat clears the mark).
    */
-  async offlineDue(now = new Date()): Promise<WorkerInfo[]> {
+  async offlineDue(at?: Date): Promise<WorkerInfo[]> {
+    const now = at ?? new Date();
+    // Just after a jump of the clock every worker looks long gone, until it is heard again.
+    if (!at && this.jumps.jumped(now.getTime(), performance.now(), 2 * ONLINE_MS)) return [];
     const before = new Date(now.getTime() - OFFLINE_ALERT_MS).toISOString();
     const rows = await this.db
       .selectFrom('worker')
