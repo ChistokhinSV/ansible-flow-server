@@ -263,6 +263,81 @@ describe("a project's inventory", () => {
     });
   });
 
+  it('changes a variable in the file asked for, or says no: never in another', async () => {
+    const at = { host: 'fw-01', key: 'mtu' };
+    const lab = 'two/lab.yml';
+    const vars = 'two/host_vars/fw-01.yml';
+    const made = await call(dana, 'POST', `/api/v2/projects/${project.id}/files`, {
+      message: 'Add an MTU written twice',
+      changes: [
+        { op: 'write', path: lab, text: 'all:\n  hosts:\n    fw-01:\n      mtu: 1500\n' },
+        { op: 'write', path: vars, text: 'mtu: 9216\nntp: 192.0.2.5\n' },
+      ],
+    });
+    expect(made.statusCode).toBe(201);
+    const ask = (op: Record<string, unknown>) =>
+      change(omar, { inventory: lab, preview: true, ops: [{ ...at, ...op }] });
+    for (const file of [lab, vars]) {
+      const set = await ask({ op: 'set_var', value: 1400, file });
+      expect(set.statusCode).toBe(200);
+      expect(set.json().files.map((f: { path: string }) => f.path)).toEqual([file]);
+      const removed = await ask({ op: 'remove_var', file });
+      // The designer packages before `file` know one place only: refused, not done elsewhere.
+      if (removed.statusCode === 200)
+        expect(removed.json().files.map((f: { path: string }) => f.path)).toEqual([file]);
+      else {
+        expect(removed.statusCode).toBe(422);
+        expect(removed.json().message).toMatch(/not to two\/.*: change it on the Files tab/);
+      }
+    }
+    // The same place again in one change set, also when the first op makes it.
+    const twice = await change(omar, {
+      inventory: lab,
+      preview: true,
+      ops: [
+        { op: 'set_var', group: 'all', key: 'x', value: 1, where: 'file' },
+        { op: 'set_var', group: 'all', key: 'x', value: 2, file: 'two/group_vars/all.yml' },
+      ],
+    });
+    expect([twice.statusCode, twice.json().message]).toEqual([200, undefined]);
+  });
+
+  it('never writes over a variables file it did not read', async () => {
+    const dir = 'big/host_vars/';
+    const big = `${dir}fw-01.yml`;
+    const made = await call(dana, 'POST', `/api/v2/projects/${project.id}/files`, {
+      message: 'Add a large variables file',
+      changes: [
+        { op: 'write', path: 'big/lab.yml', text: 'all:\n  hosts:\n    fw-01:\n    fw-02:\n' },
+        { op: 'write', path: `${dir}fw-02/README.md`, text: 'notes\n' },
+      ],
+    });
+    expect(made.statusCode).toBe(201);
+    // Larger than the Files tab takes: it came with a push.
+    const base = made.json().commit;
+    const pushed = await git.commitFile(project.id, {
+      parent: base,
+      path: big,
+      text: `mtu: 9216\n${'# notes\n'.repeat(140_000)}`,
+      author: { name: 'Lina', email: 'lina@example.net' },
+      message: 'Add notes',
+    });
+    await git.publish(project.id, 'main', base, pushed);
+    for (const host of ['fw-01', 'fw-02']) {
+      const reply = await change(omar, {
+        inventory: 'big/lab.yml',
+        ops: [{ op: 'set_var', host, key: 'ntp', value: '192.0.2.5', where: 'file' }],
+      });
+      // Where Ansible reads the folder fw-02, a new fw-02.yml beside it is not the place.
+      if (reply.statusCode === 201 && host === 'fw-02') {
+        expect(reply.json().files).toEqual([`${dir}fw-02/vars.yml`]);
+        continue;
+      }
+      expect(reply.statusCode).toBe(422);
+      expect(reply.json().message).toMatch(/was not read|Ansible reads/);
+    }
+  });
+
   it('makes a new YAML inventory', async () => {
     expect(
       (await change(omar, { inventory: 'inventories/new.ini', create: true, ops: [] })).statusCode,
