@@ -91,6 +91,39 @@ async function tablesInOrder(db: AnyDb, kind: Database['kind']): Promise<string[
   return ordered;
 }
 
+/**
+ * A table's rows, a page at a time, each page going on where the last one ended: skipping the pages
+ * before it (OFFSET, over a sort of every column) made the time grow with the square of the rows.
+ * PostgreSQL reads on with a cursor; SQLite by its row numbers, which every table here has.
+ */
+async function* pagesOf(
+  trx: Transaction<Record<string, Record<string, unknown>>>,
+  kind: Database['kind'],
+  table: string,
+): AsyncGenerator<Record<string, unknown>[]> {
+  if (kind === 'postgres') {
+    await sql`declare afs_backup no scroll cursor for select * from ${sql.ref(table)}`.execute(trx);
+    for (;;) {
+      const { rows } = await sql<
+        Record<string, unknown>
+      >`fetch ${sql.lit(PAGE)} from afs_backup`.execute(trx);
+      if (rows.length) yield rows;
+      if (rows.length < PAGE) break;
+    }
+    await sql`close afs_backup`.execute(trx);
+    return;
+  }
+  let after = Number.MIN_SAFE_INTEGER;
+  for (;;) {
+    const { rows } = await sql<Record<string, unknown> & { afs_row: number }>`
+      select rowid as afs_row, * from ${sql.ref(table)}
+      where rowid > ${after} order by rowid limit ${sql.lit(PAGE)}`.execute(trx);
+    after = rows.at(-1)?.afs_row ?? after;
+    if (rows.length) yield rows.map(({ afs_row: _, ...row }) => row);
+    if (rows.length < PAGE) return;
+  }
+}
+
 /** Writes every table's rows, read in one transaction, a row a line. */
 async function exportRows(
   database: Database,
@@ -99,12 +132,9 @@ async function exportRows(
   const db = database.db as unknown as AnyDb;
   const migrations = await appliedMigrations(db as never);
   const order = await tablesInOrder(db, database.kind);
-  // Asked before the transaction: SQLite has one connection, and the transaction holds it.
-  const shape = await db.introspection.getTables();
   const read = async (trx: Transaction<Record<string, Record<string, unknown>>>) => {
     const tables: Manifest['tables'] = [];
     for (const name of order) {
-      const columns = shape.find((t) => t.name === name)?.columns.map((c) => c.name) as string[];
       const out = createWriteStream(join(dir, `${name}.jsonl`));
       // AFS-479: a full disk ends the backup with its reason, not the process: end() says it.
       let failed: Error | undefined;
@@ -112,15 +142,10 @@ async function exportRows(
         failed = e;
       });
       let rows = 0;
-      for (let offset = 0; ; offset += PAGE) {
-        // Every column, so pages do not overlap (not every table has a single key).
-        let query = trx.selectFrom(name).selectAll();
-        for (const c of columns) query = query.orderBy(sql.ref(c));
-        const page = await query.limit(PAGE).offset(offset).execute();
+      for await (const page of pagesOf(trx, database.kind, name)) {
         for (const row of page) out.write(`${JSON.stringify(row)}\n`);
         if (failed) throw failed;
         rows += page.length;
-        if (page.length < PAGE) break;
       }
       await new Promise<void>((resolve, reject) =>
         out.end((e?: Error | null) => (failed || e ? reject(failed ?? e) : resolve())),
