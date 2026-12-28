@@ -327,6 +327,24 @@ describe('links to actions on SQLite', () => {
       missing: ['device'],
       values: { device: '', count: '3', devices: 'sw-edge-01' },
     });
+    // R3T6-2: what the sender emptied on purpose is empty for who opens the link.
+    const emptied = await call(
+      'mia',
+      'GET',
+      `/api/v2/operations/published/${lb}/link?devices=sw-edge-01&_empty=device,count`,
+    );
+    expect(emptied.body).toMatchObject({
+      given: expect.arrayContaining(['device', 'count']),
+      missing: ['device'],
+      // A number has no empty value: it runs with its start value, as on the form.
+      values: { device: '', count: '3' },
+    });
+    const both = await call(
+      'mia',
+      'GET',
+      `/api/v2/operations/published/${lb}/link?device=x&_empty=device`,
+    );
+    expect(both.body.refused).toMatch(/device a value and says that it is empty/);
     // Values checked as the form checks them: a number, the group.
     const wrong = await call(
       'mia',

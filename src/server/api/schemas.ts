@@ -2217,7 +2217,8 @@ export const ANSWERS = {
       },
       stops: {
         ...str,
-        description: 'The file and line at which Ansible stops reading the inventory: a run will not start',
+        description:
+          'The file and line at which Ansible stops reading the inventory: a run will not start',
       },
       scope: obj({ allow: strings, max: int }, {}, 'AFS-447: the scope the names are cut to'),
     },

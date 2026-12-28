@@ -6,6 +6,7 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import {
   actionEditAddress,
+  EMPTY_PARAM,
   type PublishedStanding,
   publishedWords,
   runnersWords,
@@ -56,8 +57,8 @@ export { actionEditAddress };
 
 /**
  * AFS-201: the full link to an action with these values filled in, to hand to someone. An empty one
- * is left for the person who opens it, unless it has a start value: emptied, it goes as empty, or
- * that value would come back. An action never asks a secret, so none is in it.
+ * is left for the person who opens it, unless it has a start value: emptied, it is named as empty
+ * (EMPTY_PARAM), or that value would come back. An action never asks a secret, so none is in it.
  */
 export function linkWithValues(
   origin: string,
@@ -65,13 +66,18 @@ export function linkWithValues(
   values: Record<string, string>,
   starts: Record<string, string> = {},
 ): string {
-  const query = new URLSearchParams(
-    Object.entries(values)
-      .map(([name, value]) => [name, value.trim()] as [string, string])
-      .filter(([name, value]) => value || starts[name]?.trim()),
-  ).toString();
+  const query = queryOf(values, starts);
   return `${origin}/a/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
 }
+
+function queryOf(values: Record<string, string>, starts: Record<string, string>): string {
+  const given = Object.entries(values).map(([name, value]) => [name, value.trim()] as const);
+  const query = new URLSearchParams(given.filter(([, v]) => v).map(([n, v]) => [n, v]));
+  const emptied = given.filter(([n, v]) => !v && starts[n]?.trim()).map(([n]) => n);
+  if (emptied.length) query.set(EMPTY_PARAM, emptied.join(','));
+  return query.toString();
+}
+
 export const progressAddress = (run: string) => `/operations/runs/${encodeURIComponent(run)}`;
 
 const names = hostNames;
@@ -1000,9 +1006,7 @@ export function ActionFormView({
       // group is, for the question.
       let counts: Record<string, number> | undefined;
       if (f.fields.some((x) => x.type === 'host_list')) {
-        const query = new URLSearchParams(
-          Object.entries(values).filter(([, v]) => v.trim()) as [string, string][],
-        ).toString();
+        const query = queryOf(values, Object.fromEntries(f.fields.map((x) => [x.name, x.text])));
         const checked = await api.actionLink(id, query).catch(() => undefined);
         if (f.seen && checked?.form.seen && checked.form.seen !== f.seen) {
           showMoved(checked.form);

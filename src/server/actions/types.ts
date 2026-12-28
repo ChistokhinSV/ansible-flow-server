@@ -14,6 +14,11 @@ export const SYSTEM_NAME: Record<ActionSystem, string> = { netbox: 'NetBox', zab
  * a Zabbix problem). Not an input: it never reaches the flow.
  */
 export const REPLY_PARAM = '_reply';
+/**
+ * The query name of a link that says which inputs are empty on purpose, by their names between
+ * commas. `count=` alone is NetBox's for a field without a value, and leaves the start value.
+ */
+export const EMPTY_PARAM = '_empty';
 
 /**
  * AFS-176: what a link's `_reply` names, by system: a NetBox object (`dcim.device:1`) or a Zabbix

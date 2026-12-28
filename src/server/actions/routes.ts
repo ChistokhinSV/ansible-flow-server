@@ -57,7 +57,7 @@ import {
 } from '../launch/prepare';
 import { withinLimit } from '../launch/reach';
 import { stepDevicesWords } from '../launch/stepDevices';
-import { valueText } from '../launch/values';
+import { runsWhenEmpty, valueText } from '../launch/values';
 import { getProject, getWorkspace } from '../projects/store';
 import type { VarIndexes } from '../projects/vars';
 import type { RunHub } from '../runs/hub';
@@ -112,6 +112,7 @@ import {
   type ActionPlaceWords,
   type ActionSettings,
   actionEditAddress,
+  EMPTY_PARAM,
   REPLY_PARAM,
   replyObject,
   SYSTEM_NAME,
@@ -637,16 +638,27 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       const given: Record<string, string> = {};
       let refused: string | undefined;
       let replyText: string | undefined;
+      const emptied = request.query?.[EMPTY_PARAM];
+      if (typeof emptied === 'string')
+        for (const name of emptied.split(',').filter(Boolean)) {
+          const field = fields.find((f) => f.name === name);
+          // A number, or yes or no, has no empty value: it runs with its start value, as on the form.
+          given[name] = (field && runsWhenEmpty(field, '')) ?? '';
+        }
       for (const [name, value] of Object.entries(request.query ?? {})) {
         if (Array.isArray(value)) {
           refused ??= `This link gives ${name.slice(0, 60)} more than once: it is not clear which to use. Ask whoever made the link to fix it.`;
           continue;
         }
         if (name === REPLY_PARAM) replyText = value;
+        else if (name === EMPTY_PARAM) continue;
         // AFS-260: an empty value (NetBox's for a device without an address) gives nothing:
         // the input keeps its start value and, when required, the form asks for it.
-        else if (value.trim()) given[name] = value;
-        else if (!fields.some((f) => f.name === name)) given[name] = value;
+        else if (value.trim()) {
+          if (Object.hasOwn(given, name))
+            refused ??= `This link gives ${name.slice(0, 60)} a value and says that it is empty: it is not clear which to use. Ask whoever made the link to fix it.`;
+          else given[name] = value;
+        } else if (!fields.some((f) => f.name === name)) given[name] = value;
       }
       const unknown = Object.keys(given).find((n) => !fields.some((f) => f.name === n));
       if (unknown)
