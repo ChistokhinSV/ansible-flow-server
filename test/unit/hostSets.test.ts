@@ -484,7 +484,7 @@ describe('what a host limit changes', () => {
       { id: 'n4', key: 'ok', title: 'Change board', type: 'approval' },
     ];
     expect(limitRisks(nodes)).toEqual([
-      'Collect report runs on localhost: the host limit skips it unless localhost is one of the hosts',
+      'Collect report runs on the controller (localhost): it runs again whichever hosts are chosen',
       'Open ticket runs once (run_once): only on these hosts, and it sees only them',
       'Failure percentages and rolling batches (Upgrade) count only the hosts in the limit',
     ]);

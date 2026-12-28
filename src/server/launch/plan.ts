@@ -34,6 +34,8 @@ export interface RunPlan {
    * delegates to, or why that is known only when it runs. Absent: no step does.
    */
   stepDevices?: StepDevices[];
+  /** Some steps run on the controller, which is none of its devices (runs/controller.ts). */
+  controllerSteps?: true;
   limit?: string;
   typedHosts?: PreparedLaunch['typedHosts'];
   /**
@@ -96,6 +98,7 @@ export function planOf(launch: PreparedLaunch, form: LaunchForm): RunPlan {
     targets: [...launch.targets],
     ...(launch.devices ? { devices: [...launch.devices] } : {}),
     ...(launch.narrowed ? { narrowed: true as const } : {}),
+    ...(launch.controllerSteps ? { controllerSteps: true as const } : {}),
     ...(stepDevices.length ? { stepDevices } : {}),
     ...(launch.limit ? { limit: launch.limit } : {}),
     ...(launch.typedHosts ? { typedHosts: launch.typedHosts } : {}),

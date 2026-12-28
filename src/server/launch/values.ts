@@ -32,6 +32,19 @@ export function emptyValue(type: string | undefined): unknown {
 }
 
 /**
+ * The start value (or the flow's default) an emptied number, or yes or no, runs with: neither can be
+ * given empty. Left out without it, the inventory's value of that name took its place, or a step
+ * failed half-way on a name nobody had set.
+ */
+export const runsWhenEmpty = (
+  field: { type?: string | undefined; required?: boolean; text: string },
+  text: string | undefined,
+): string | undefined =>
+  text !== undefined && !text.trim() && !field.required && emptyValue(field.type) === undefined
+    ? field.text.trim() || undefined
+    : undefined;
+
+/**
  * The texts of a form as a launch sends them. A field that started empty and stayed so is not given;
  * one that had a value and was emptied is given empty, so its start value does not come back.
  */

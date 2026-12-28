@@ -76,6 +76,7 @@ options:
   inputs:
     description:
       - Input values over the operation's start values. Each is sent as text; lists and dicts as JSON.
+      - An input that is null is not given. An empty text is given empty.
       - Never a secret - the server refuses secret-looking inputs here.
     type: dict
   commit:

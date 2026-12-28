@@ -89,6 +89,8 @@ export interface PlaybookReading {
   prompts?: { name: string; at: string }[];
   /** AFS-463: every name its code may give a value to (more than it does). */
   sets?: Set<string>;
+  /** The names it gives `set_stats`: after an approval they take the place of the run's inputs. */
+  stats?: Set<string>;
 }
 
 /** AFS-463: the code a flow's own steps pull in (roles, task files), as read before the run. */
@@ -103,6 +105,8 @@ export interface CodeReading {
   refused: string[];
   /** Every name the code may give a value to (more than it does). */
   sets: Set<string>;
+  /** The names it gives `set_stats`: after an approval they take the place of the run's inputs. */
+  stats: Set<string>;
 }
 
 /**
@@ -120,6 +124,7 @@ export async function readCode(
     loops: new Set(),
     refused: [],
     sets: new Set(),
+    stats: new Set(),
   };
   const files = codeReader(read, code.why, { ...out, plays: [] }, out, listed);
   if (code.role) await files.role(code.role.name, code.why, code.role);
@@ -127,7 +132,8 @@ export async function readCode(
   return out;
 }
 
-type Reader = (path: string) => Promise<string | undefined>;
+/** A file's text; `unread`: it is there, and why it was not read; undefined: it is not there. */
+export type Reader = (path: string) => Promise<string | { unread: string } | undefined>;
 
 /** The files of a role a step or an include names itself (`tasks_from` and its like), else `main`. */
 export interface RoleFiles {
@@ -184,7 +190,7 @@ export async function readPlaybook(
     controller: [],
     refused: [],
     prompts: [],
-    ...(listed ? { sets: new Set<string>() } : {}),
+    ...(listed ? { sets: new Set<string>(), stats: new Set<string>() } : {}),
   };
   await codeReader(read, path, out, undefined, listed).playbook(
     posix.normalize(path),
@@ -198,7 +204,7 @@ export async function readPlaybook(
  * a delegation is noted for the caller to work out; without, it is refused.
  */
 function codeReader(
-  read: Reader,
+  file: Reader,
   path: string,
   out: PlaybookReading,
   code?: CodeReading,
@@ -207,6 +213,13 @@ function codeReader(
 ) {
   const seen = new Set<string>();
   let count = 0;
+  /** A file that was not read may hold anything: it is refused, never taken as not there. */
+  const read = async (path: string): Promise<string | undefined> => {
+    const got = await file(path);
+    if (typeof got !== 'object') return got;
+    if (!out.refused.includes(got.unread)) out.refused.push(got.unread);
+    return undefined;
+  };
   /** The document being read, for its anchors. */
   let doc: Document | undefined;
   /** Reads `n`'s document with `doc` set to it: a file it pulls in has its own. */
@@ -411,6 +424,9 @@ function codeReader(
     const oneLine = addressIn(line, true);
     if (oneLine)
       out.refused.push(`${where}: it sets ${oneLine}, so it may connect to another device`);
+    const stats = key(item, 'set_stats');
+    const data = isMap(stats) ? stats.get('data', true) : undefined;
+    if (isMap(data)) for (const p of data.items) (code ?? out).stats?.add(text(p.key) ?? '');
     const args = text(item.get('args', true)) ?? '';
     if (
       (fact !== undefined && (TEMPLATED.test(args) || /^\s*\{[{%]/.test(line))) ||

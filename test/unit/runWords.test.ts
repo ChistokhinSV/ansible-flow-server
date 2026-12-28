@@ -52,6 +52,36 @@ describe('a run in words (AFS-147)', () => {
     );
   });
 
+  it('names the controller beside the devices, and does not count it (R2T2-3)', () => {
+    const note = { id: 'n9', title: 'Note', settings: { inventory_target: 'localhost' } };
+    const failed = view({
+      hosts: ['fw-01', 'fw-02', 'localhost'],
+      outcome: { 'fw-01': 'Failed', 'fw-02': 'Failed' },
+      problems: { n9: { localhost: { task: '[note] Note', status: 'failed' } } } as never,
+      nodes: { n9: { failed_hosts: ['fw-01', 'fw-02'] } } as never,
+    });
+    const own = { ...failed, summary: { ...failed.summary, targetFailed: { n9: ['localhost'] } } };
+    expect(failedWhy(own as RunView, [...nodes, note], undefined)).toMatch(
+      /^2 of 2 hosts failed.*, and the controller \(localhost\)$/,
+    );
+    const alone = { ...own, summary: { ...own.summary, outcome: {} } };
+    expect(failedWhy(alone as RunView, [...nodes, note], undefined)).toBe(
+      'The controller (localhost) failed at Note',
+    );
+    // Where the run is for localhost, it is a device.
+    const local = view({ hosts: ['localhost'], outcome: { localhost: 'Failed' } });
+    expect(failedWhy(local, [note], undefined)).toMatch(/^1 of 1 host failed/);
+  });
+
+  it('says a failed task in words, not its whole result (R2T2-12)', () => {
+    expect(
+      exitWords(
+        2,
+        'fatal: [fw-01]: FAILED! => {"changed": true, "cmd": "x", "msg": "non-zero return code", "rc": 1}',
+      ),
+    ).toBe('One or more hosts failed: fw-01: non-zero return code (Ansible ended with code 2)');
+  });
+
   it('says how many hosts failed and where, then the exit code in words', () => {
     const failed = view({
       hosts: ['a', 'b', 'c', 'd'],

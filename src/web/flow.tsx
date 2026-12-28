@@ -1,8 +1,10 @@
 // One flow on the designer's canvas, and editing its draft together (AFS-76). AFS-85: a slim line
 // over the canvas leads to the flow's operations and its latest runs. AFS-265: a debug
 // run started from the canvas is debugged in place: the debug workbench opens around the canvas.
+
 import { Fragment, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { devicesOnly } from '../server/runs/controller';
 import { atLeast, flowLevel, useProjectAccess } from './access';
 import { AnsiText } from './ansi';
 import {
@@ -726,7 +728,13 @@ export function FlowPage({
   };
   // AFS-304: the Problems tab, as on the run's page: why hosts failed, at a failure pause too.
   const shownLines =
-    shownRun && fed.view ? hostLines(fed.view, shownRun.state, shownRun.decidedAgainst) : [];
+    shownRun && fed.view
+      ? hostLines(
+          devicesOnly(fed.view, shownRun.controllerSteps),
+          shownRun.state,
+          shownRun.decidedAgainst,
+        )
+      : [];
   const whys = shownLines.filter((l) => l.why);
   // AFS-284: the debug run's output follows its end, as on the run's page.
   const outputBox = useRef<HTMLPreElement>(null);

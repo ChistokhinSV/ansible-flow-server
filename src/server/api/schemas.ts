@@ -744,6 +744,7 @@ export const SCHEMAS = {
         { count: int, avoidWorker: obj({ id: str, name: str }), reasons: strings },
       ),
       hostLimit: obj({ count: int, hosts: strings }),
+      controllerSteps: bool,
       pausedBefore: {
         ...str,
         description: 'A step-by-step run paused before this step (its title)',

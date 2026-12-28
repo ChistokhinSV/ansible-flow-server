@@ -308,6 +308,8 @@ def test_input_texts():
         "devices": "r1, r2", "n": "30", "dry": "true", "name": "edge", "opts": '{"a": 1}'}
     # Items a comma would split stay JSON (a list input reads it).
     assert input_texts({"words": ["a, b", "c"]}) == {"words": '["a, b", "c"]'}
+    # A variable nobody set is not given; an empty text is.
+    assert input_texts({"n": None, "note": ""}) == {"note": ""}
 
 
 # --- a run's outcome and the wait

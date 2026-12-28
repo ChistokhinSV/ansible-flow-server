@@ -485,6 +485,78 @@ describe('run again', () => {
     );
   });
 
+  it('a step on the controller: localhost is no device, and Run again keeps its step (R2T2-2, R2T2-3)', async () => {
+    const NOTE = '01M6GPM99KC9TX091MCH61REQV';
+    source.commit({
+      'flows/note.flow.yaml': FLOW.replace(
+        '    ref: ansible.builtin.setup\n',
+        '    ref: ansible.builtin.setup\n  settings:\n    inventory_target: localhost\n',
+      ),
+    });
+    await sync.sync(project.id);
+    const commit = (await sync.sync(project.id))?.commit as string;
+    const own = await configs.create(project.id, {
+      name: 'With a note',
+      flowFile: 'flows/note.flow.yaml',
+      mode: 'real',
+      inputs: { devices: ['fw-a'] },
+    });
+    const headers = { authorization: `Bearer ${tokens.dana}`, 'content-type': 'application/json' };
+    const launch = async () => {
+      const check = await fetch(`${url}/api/v2/operations/${own.id}/check`, {
+        method: 'POST',
+        headers,
+        body: '{}',
+      });
+      const { expect: seen, plan } = (await check.json()) as { expect: string; plan: object };
+      const reply = await fetch(`${url}/api/v2/operations/${own.id}/launch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ expect: seen }),
+      });
+      expect(reply.status).toBe(201);
+      return { id: ((await reply.json()) as { id: string }).id, plan };
+    };
+    const { id, plan } = await launch();
+    expect(plan).toMatchObject({ controllerSteps: true });
+    const view = {
+      ...VIEW,
+      summary: {
+        ...VIEW.summary,
+        hosts: ['fw-a', 'localhost'],
+        nodes: { [NOTE]: { failed_hosts: ['fw-a'] } },
+        outcome: { 'fw-a': 'Ended at Stopped (outcome: failed)' },
+        unreachable: [],
+        problems: { [NOTE]: { localhost: { task: '[note] Note', status: 'failed' } } },
+        targetFailed: { [NOTE]: ['localhost'] },
+      },
+    };
+    let job = await queue.claim('w');
+    while (job && job.run.id !== id) {
+      await queue.finish(job.run.id, job.token, 'failed');
+      job = await queue.claim('w');
+    }
+    await queue.finish(id, job?.token as string, 'failed', 'x', new Date(), view);
+    expect(commit).toBeTruthy();
+    expect((await queue.get(id))?.hosts).toEqual({ total: 1, failed: 1 });
+    const get = async (path: string) =>
+      (await (await fetch(`${url}/api/v2/runs/${id}/${path}`, { headers })).json()) as never;
+    expect(
+      ((await get('hosts')) as { hosts: { name: string }[] }).hosts.map((h) => h.name),
+    ).toEqual(['fw-a']);
+    const offer = (await get('relaunch')) as { reasons: { hosts: unknown[] }[]; risks: string[] };
+    expect(JSON.stringify(offer.reasons)).not.toContain('localhost');
+    expect(offer.risks.join()).toMatch(/runs on the controller \(localhost\): it runs again/);
+    // The limit of the run again has localhost, or its step matched no host and failed the devices.
+    // A page of before that ticked localhost still works.
+    for (const hosts of ['failed', ['fw-a', 'localhost']]) {
+      const again = await post(id, { hosts }, tokens.dana);
+      const made = (await again.json()) as { id: string };
+      expect([again.status, made]).toEqual([201, expect.anything()]);
+      expect((await jobOf(made.id))?.limitHosts).toEqual(['fw-a', 'localhost']);
+    }
+  });
+
   it('AFS-438: offers the hosts by reason, preselecting only failures, and runs the reasons named', async () => {
     const run = await ended();
     const offer = (await (

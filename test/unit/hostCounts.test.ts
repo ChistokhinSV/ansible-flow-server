@@ -42,6 +42,22 @@ describe('hostCounts', () => {
     expect(hostCounts(view)).toEqual({ host_count: 3, failed_count: 0 });
   });
 
+  it('counts a device its own step failed on, and those the run never came to (R2T2-10, R2T2-12)', () => {
+    const summary = {
+      hosts: ['fw-01', 'sw-01', 'sw-02'],
+      outcome: { 'fw-01': 'failed' },
+      failures: [],
+      nodes: { drain: { failed_hosts: ['fw-01', 'sw-02'] } },
+      // sw-02 went on from the step, so its end says how it went.
+      targetFailed: { drain: ['sw-01', 'sw-02'] },
+    };
+    expect(hostCounts({ summary })).toEqual({ host_count: 3, failed_count: 2 });
+    expect(hostCounts({ summary, neverReached: ['fw-03', 'fw-01'] })).toEqual({
+      host_count: 4,
+      failed_count: 2,
+    });
+  });
+
   it('gives nothing for a view without a summary, or one that does not parse', () => {
     expect(hostCounts({ state: 'running' })).toEqual({});
     expect(hostCounts('{not json')).toEqual({});

@@ -3,7 +3,8 @@
 // and adding one. AFS-85: the configuration's page in tabs (Launch, Runs, Schedules, Settings).
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { givenTexts } from '../../src/server/launch/values';
+import { givenTexts, runsWhenEmpty } from '../../src/server/launch/values';
+import { valueWords } from '../../src/web/actions';
 import type { Project, Run, User } from '../../src/web/api';
 import { App } from '../../src/web/app';
 import {
@@ -1504,6 +1505,17 @@ describe('what a form gives a run (R1T2-8)', () => {
       backup: '',
       site: 'ams',
     });
+  });
+
+  it('an emptied number or yes or no says the value it runs with (R2T2-6)', () => {
+    const count = { name: 'count', label: 'Count', type: 'integer', text: '5' };
+    expect(runsWhenEmpty(count, '')).toBe('5');
+    expect(runsWhenEmpty(count, '3')).toBeUndefined();
+    expect(runsWhenEmpty({ ...count, required: true }, '')).toBeUndefined();
+    expect(runsWhenEmpty({ ...count, type: 'string' }, '')).toBeUndefined();
+    // The question before an operation runs names it as well.
+    expect(valueWords(count as never, '')).toBe('5');
+    expect(valueWords({ ...count, text: '' } as never, '')).toBe('(none)');
   });
 });
 

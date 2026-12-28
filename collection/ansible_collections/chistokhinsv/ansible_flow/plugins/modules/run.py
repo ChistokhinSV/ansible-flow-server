@@ -50,6 +50,7 @@ options:
     description:
       - Values of the flow's inputs for this run, over the start values of the operation.
       - Each value is sent as text, as the launch form takes it; lists and dicts are sent as JSON.
+      - An input that is null is not given. An empty text is given empty.
     type: dict
     default: {}
   secret_inputs:

@@ -534,7 +534,7 @@ for (const [name, config] of databases) {
         note: '',
         count: 4,
       });
-      // A number has no empty value: it is not given, and nothing takes its place.
+      // A number has no empty value: emptied, it runs with its default, as the form says (R2T2-6).
       expect(
         await inputs({ inputs: { backup_ip: '', servers: '', comment: '', count: '' } }),
       ).toEqual({
@@ -543,6 +543,7 @@ for (const [name, config] of databases) {
         servers: [],
         note: '',
         comment: '',
+        count: 4,
       });
       expect(await inputs({ inputs: { servers: '[]' } })).toMatchObject({ servers: [] });
       // A run again: what the first one did not have is not filled in from today's start values.
@@ -553,6 +554,78 @@ for (const [name, config] of databases) {
       expect(!list.ok && list.problems).toEqual([
         { field: 'devices', message: 'devices is required' },
       ]);
+    });
+
+    it('an emptied number or yes or no runs with its start value; a secret given empty is empty (R2T2-6, R2T2-7)', async () => {
+      source.commit(
+        {
+          'numbers.flow.yaml': fixture('hello.flow.yaml').replace(
+            '    devices:',
+            [
+              '    count: {type: integer, default: 4}',
+              '    dry: {type: boolean, default: true}',
+              '    bare: {type: integer}',
+              '    api_password: {type: string}',
+              '    devices:',
+            ].join('\n'),
+          ),
+        },
+        'Numbers',
+      );
+      await sync.sync(project.id);
+      const config = await configs.create(project.id, {
+        name: 'With numbers',
+        flowFile: 'numbers.flow.yaml',
+        inputs: { devices: ['fw-edge-01'], count: 7 },
+      });
+      const got = await prepareLaunch(deps(), config, {
+        inputs: { count: '', dry: ' ', bare: '', api_password: '' },
+      });
+      if (!got.ok) throw new Error(JSON.stringify(got.problems));
+      expect(got.launch.inputs).toEqual({
+        devices: ['fw-edge-01'],
+        count: 7,
+        dry: true,
+        api_password: '',
+      });
+    });
+
+    it('the plan reads the values the run gets, not a default that does not run (R2T2-4)', async () => {
+      source.commit(
+        {
+          'own.ini': '[edge]\nfw-edge-01\nfw-edge-02\nfw-edge-05\n\n[edge:vars]\nn=5\n',
+          'own.flow.yaml': fixture('hello.flow.yaml')
+            .replace('    devices:', '    n: {type: integer, default: 2}\n    devices:')
+            .replace(
+              '    ref: ansible.builtin.ping\n',
+              '    ref: ansible.builtin.ping\n    keywords:\n      delegate_to: "fw-edge-0{{ n }}"\n',
+            ),
+        },
+        'A step with a device of its own',
+      );
+      await sync.sync(project.id);
+      const config = await configs.create(project.id, {
+        name: 'With an own device',
+        flowFile: 'own.flow.yaml',
+        inventory: 'own.ini',
+        inputs: { devices: ['fw-edge-01'] },
+      });
+      const plan = async (request: Parameters<typeof prepareLaunch>[2]) => {
+        const got = await prepareLaunch(deps(), config, request);
+        if (!got.ok) throw new Error(JSON.stringify(got.problems));
+        return { n: got.launch.inputs.n, steps: got.launch.stepDevices };
+      };
+      // Emptied: the default runs, and is what the plan names.
+      for (const n of [undefined, ''])
+        expect(await plan({ inputs: n === undefined ? {} : { n } })).toMatchObject({
+          n: 2,
+          steps: [{ hosts: ['fw-edge-02'] }],
+        });
+      // Run again of a run without it: the inventory's n=5 counts, so no device is promised.
+      expect(await plan({ inputs: { devices: 'fw-edge-01' }, exact: true })).toMatchObject({
+        n: undefined,
+        steps: [{ hosts: [], unknown: 'its value is known only when it runs' }],
+      });
     });
 
     it('lists everything that stands in the way of a launch', async () => {

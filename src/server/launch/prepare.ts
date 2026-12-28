@@ -27,7 +27,7 @@ import {
   inventoryFs,
   modelOfText,
 } from '../inventories/store';
-import { type Git, GitError, refProblem } from '../projects/git';
+import { type Git, GitError, refProblem, type TreeEntry } from '../projects/git';
 import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
 import type { ProjectSync } from '../projects/sync';
@@ -41,10 +41,11 @@ import { readHostList, wholeLimit } from './hostNames';
 import { insideSteps } from './insideSteps';
 import { askedDevices, narrowed, notAmong } from './narrowed';
 import { stepDevicesOf } from './reach';
+import { commitReader, readInventoryVars } from './reading';
 import { type SavedAt, savedAt } from './savedAt';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
-import { emptyValue, givenValue, valueText } from './values';
+import { emptyValue, givenValue, runsWhenEmpty, valueText } from './values';
 import {
   CONTROLLER,
   type DroppedDevice,
@@ -52,6 +53,9 @@ import {
   readPlaybook,
   wrappedDevices,
 } from './wrapped';
+
+/** The variables a credential gives a run, over an input of the same name (runs/credentials.ts). */
+const SIGN_IN = /^ansible_(user|password|become_(password|method|user))$/;
 
 /** What a launch may say beyond its configuration. */
 export type { TypedHosts } from './typedHosts';
@@ -71,7 +75,10 @@ export interface LaunchRequest {
    * either, and does not take the operation's start value of today.
    */
   exact?: true;
-  /** The inputs as typed: text per input, read as the input's type. An empty one is given empty. */
+  /**
+   * The inputs as typed: text per input, read as the input's type. An empty one is given empty; an
+   * empty number, or yes or no, is not given: its start value, or its default, runs.
+   */
   inputs?: Record<string, string>;
   limit?: string;
   /**
@@ -163,6 +170,10 @@ export interface PreparedLaunch {
   limitHosts?: string[];
   /** The launch named fewer devices than it would run on. */
   narrowed?: true;
+  /** A step runs on the controller: a limit of chosen devices needs localhost beside them. */
+  needsController?: true;
+  /** A step runs on the controller, which neither the inventory nor the launch names as a device. */
+  controllerSteps?: true;
   /** AFS-463: the devices some steps reach besides those the run starts on, before any limit. */
   stepDevices?: StepDevices[];
   /** AFS-463: the hosts the limit names, when it is names and groups: it narrows `stepDevices`. */
@@ -524,7 +535,9 @@ export async function prepareLaunch(
     fields.map((field) => [
       field.name,
       (field.stored ? request.inputs?.[field.name] || stored[field.name] : undefined) ??
-        request.inputs?.[field.name] ??
+        (runsWhenEmpty(field, request.inputs?.[field.name])
+          ? field.text
+          : request.inputs?.[field.name]) ??
         (request.exact && !field.secret ? '' : field.text),
     ]),
   );
@@ -552,9 +565,11 @@ export async function prepareLaunch(
   // An empty value is a value: left out, an inventory's of the same name took its place.
   if ('inputs' in read)
     for (const field of fields) {
-      if (field.secret || texts[field.name]?.trim()) continue;
+      if (texts[field.name]?.trim()) continue;
       const given = request.inputs?.[field.name] !== undefined;
-      const start = config.inputs[field.name] ?? flow.doc.flow.inputs?.[field.name]?.default;
+      const start = field.secret
+        ? undefined
+        : (config.inputs[field.name] ?? flow.doc.flow.inputs?.[field.name]?.default);
       const empty = emptyValue(field.type);
       if (empty !== undefined && (given || (start !== undefined && !request.exact)))
         read.inputs[field.name] = empty;
@@ -626,8 +641,6 @@ export async function prepareLaunch(
 
   // AFS-422: a wrapped playbook names its own hosts: the run is held to the picked devices.
   const targets = targetsOf(flow.doc, read.inputs);
-  const readText = async (path: string) =>
-    (await deps.git.read(project.id, commit, path).catch(() => undefined))?.toString('utf8');
   const scoped = !!(
     await deps.db
       .selectFrom('launch_config')
@@ -636,6 +649,16 @@ export async function prepareLaunch(
       .executeTakeFirst()
   )?.form_scope;
   const files = () => deps.git.files(project.id, commit);
+  let tree: Promise<TreeEntry[]> | undefined;
+  const treeOf = () => {
+    tree ??= deps.git.tree(project.id, commit);
+    return tree;
+  };
+  let reader: ReturnType<typeof commitReader> | undefined;
+  const readText = async (path: string) => {
+    reader ??= commitReader(deps.git, project.id, commit, await treeOf(), { follow: !scoped });
+    return reader(path);
+  };
   let wrapped: { devices: string[]; limitHosts: string[]; narrowed?: true } | undefined;
   const asked = request.devices && askedDevices(request.devices);
   const refuseDevices = (message: string): Prepared => ({
@@ -645,6 +668,7 @@ export async function prepareLaunch(
   });
   if (asked && 'problem' in asked) return refuseDevices(asked.problem);
   const sets = new Set<string>();
+  const stats = new Set<string>();
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
     const readings = await Promise.all(
@@ -652,7 +676,10 @@ export async function prepareLaunch(
         readPlaybook(readText, ref, scoped ? files : undefined),
       ),
     );
-    for (const r of readings) for (const name of r.sets ?? []) sets.add(name);
+    for (const r of readings) {
+      for (const name of r.sets ?? []) sets.add(name);
+      for (const name of r.stats ?? []) stats.add(name);
+    }
     // Ansible gives a prompt nobody answers no value: a template wrote the word "None" on a device.
     // Only an extra variable answers it, and those are the flow's inputs: not a step's own variables.
     const unasked = readings
@@ -716,18 +743,37 @@ export async function prepareLaunch(
   // AFS-463: the devices steps reach on their own. An operation held to a device scope has the
   // roles and task files of its steps read too: a delegation in one leaves the scope as well.
   const secret = new Set(fields.filter((f) => f.secret).map((f) => f.name));
+  // What the run gets: a default stands in `read.inputs` where it applies, and an input that is not
+  // there takes whatever the inventory or a role has of that name. A credential's own variables win.
+  const unsaid = (n: string) => secret.has(n) || (config.credentials.length > 0 && SIGN_IN.test(n));
   const stepDevices = await stepDevicesOf({
     doc: flow.doc,
-    inputs: Object.fromEntries(
-      [
-        // An input not given runs with the flow's own default.
-        ...Object.entries(flow.doc.flow.inputs ?? {}).map(([n, f]) => [n, f?.default] as const),
-        ...Object.entries(read.inputs),
-      ].filter(([n, v]) => !secret.has(n) && v !== undefined),
-    ),
+    inputs: Object.fromEntries(Object.entries(read.inputs).filter(([n]) => !unsaid(n))),
+    hidden: [...Object.keys(read.inputs), ...Object.keys(stored)].filter(unsaid),
     inventory: namesOf,
-    ...(scoped ? { read: readText, files, sets } : {}),
+    ...(scoped
+      ? {
+          read: readText,
+          files,
+          sets,
+          stats,
+          reading: async () =>
+            readInventoryVars(
+              deps.git,
+              project.id,
+              commit,
+              await treeOf(),
+              kept
+                ? { own: (await inventoryFs(kept.text).read(INVENTORY_FILE)) ?? '' }
+                : { inventory: inventory ?? '' },
+              await namesOf(),
+            ),
+        }
+      : {}),
   });
+  const onController = [...effectiveTargets(modelOf(flow.doc)).values()].some((t) =>
+    CONTROLLER.has(t.trim()),
+  );
   if (asked && !playbooks.length) {
     const names = await namesOf();
     const held = narrowed({
@@ -737,13 +783,24 @@ export async function prepareLaunch(
       ...(names ? { inventory: names } : {}),
       ...(typedHosts ? { typedHosts } : {}),
       stepDevices,
-      onController: [...effectiveTargets(modelOf(flow.doc)).values()].some((t) =>
-        CONTROLLER.has(t.trim()),
-      ),
+      onController,
     });
     if ('problem' in held) return refuseDevices(held.problem);
     wrapped = { ...held, narrowed: true };
   }
+  // R2T2-2, R2T2-3: whether localhost has to be in a limit of chosen devices, and whether it is one.
+  const isController = (h: string) => CONTROLLER.has(h);
+  const works = onController || !!wrapped?.limitHosts.some(isController);
+  const inv = works ? await namesOf() : undefined;
+  const starts = !!inv && hostsOf(targets.join(','), inv).hosts.some(isController);
+  const aside =
+    works &&
+    !!inv &&
+    !inv.dynamic &&
+    !inv.cut &&
+    ![...inv.hosts, ...targets, ...(wrapped?.devices ?? []), ...(typedHosts?.hosts ?? [])].some(
+      isController,
+    );
   const limitNames = stepDevices.length && limit ? await namesOf() : undefined;
   const limited = limit && limitNames ? hostsOf(limit, limitNames) : undefined;
   const limitedTo =
@@ -781,6 +838,8 @@ export async function prepareLaunch(
       ...(saved ? { saved } : {}),
       ...(route(config) ?? {}),
       ...(wrapped ?? {}),
+      ...(works && !starts ? { needsController: true as const } : {}),
+      ...(aside ? { controllerSteps: true as const } : {}),
       ...(stepDevices.length ? { stepDevices, ...(limitedTo ? { limitedTo } : {}) } : {}),
     },
   };

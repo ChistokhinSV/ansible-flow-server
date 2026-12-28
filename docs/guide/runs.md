@@ -45,8 +45,10 @@ launch form opens first. Change the operation later to run for real.
 An input given as an empty text or an empty list reaches the run empty: neither the inventory's value
 of that name nor the start value takes its place. On a form, a field that had a value and was emptied
 is given empty; one that started empty and stayed so is not given, so the inventory's value holds. A
-number or a yes or no has no empty value: emptied, it is not given either. **Run again** at the same
-commit gives just what the run had.
+number or a yes or no has no empty value: emptied, it runs with its start value or the flow's
+default, which the form then shows; with neither, it is not given. A secret given as an empty text
+reaches the run empty, unless a value is stored for it. Over the API, `[]` is the input given empty
+and `null` is an input not given. **Run again** at the same commit gives just what the run had.
 
 A host list takes names separated by commas, or a JSON list. A device whose name has a blank in it is
 written `["core 01"]` (in **Limit**: `core 01,`, with a comma after it): Ansible would read `core 01`
@@ -473,11 +475,14 @@ Once a run has ended, operators can open **Run again ▾** in its header:
   no tick nothing runs. The hosts run through a per-host limit file. A finished run's report has
   **Run failed hosts again** beside the menu: the ticked reasons only, asked first, and absent
   when no host failed or was unreachable. Servers before 2.0 offered **Only the N hosts that did
-  not go well** here, which took all of these at once (warning first that steps on `localhost` / controller groups are
+  not go well** here, which took all of these at once (warning first that steps on other hosts are
   skipped unless included, and `run_once`, failure percentages and rolling batches see only the
   limited hosts).
   A flow that runs a playbook whose plays work on the controller keeps `localhost` in that limit
-  file, so those plays still run; `localhost` is never counted as one of the hosts.
+  file, so those plays still run; `localhost` is never counted as one of the hosts. The same holds
+  for a step of its own on `localhost`: it runs again with whichever hosts are chosen. Unless the
+  inventory or the launch names `localhost`, it is not a device of the run: not counted, not listed
+  and not offered here. When its step fails, the run's error names it.
   So does a real run of a flow with approvals, which passes the hosts on from one part of the run
   to the next on `localhost`; a limit typed in the form gets `localhost` added too, unless it has
   `&` or `!` parts. Before Ansible starts, the run asks its inventory whether that `localhost` is

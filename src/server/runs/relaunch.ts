@@ -32,6 +32,7 @@ import { valueText } from '../launch/values';
 import { getProject } from '../projects/store';
 import { notFinished } from './contact';
 import { lostReportOf } from './contactRoutes';
+import { devicesOnly } from './controller';
 import { cutOf, endedShort, type ViewOfEnd } from './cut';
 import {
   named as aHost,
@@ -175,7 +176,9 @@ export function limitRisks(nodes: readonly Node[]): string[] {
   const risks: string[] = [];
   for (const [target, steps] of elsewhere)
     risks.push(
-      `${listed(steps)} ${steps.length === 1 ? 'runs' : 'run'} on ${target}: the host limit skips ${steps.length === 1 ? 'it' : 'them'} unless ${target} is one of the hosts`,
+      CONTROLLERS.has(target)
+        ? `${listed(steps)} ${steps.length === 1 ? 'runs' : 'run'} on the controller (${target}): ${steps.length === 1 ? 'it runs' : 'they run'} again whichever hosts are chosen`
+        : `${listed(steps)} ${steps.length === 1 ? 'runs' : 'run'} on ${target}: the host limit skips ${steps.length === 1 ? 'it' : 'them'} unless ${target} is one of the hosts`,
     );
   if (once.length)
     risks.push(
@@ -235,7 +238,8 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
    * AFS-407: a host a rollback ran for did not go well, whatever end it reached and whatever its
    * recovery: the change did not land, so a run again of the hosts that did not go well takes it.
    */
-  const setsOf = async (run: Run, view: ViewOfHosts | undefined, fallback?: Node[]) => {
+  const setsOf = async (run: Run, seen: ViewOfHosts | undefined, fallback?: Node[]) => {
+    const view = devicesOnly(seen, run.controllerSteps);
     const flow = await docAt(run);
     const nodes = flow?.nodes ?? fallback ?? [];
     // AFS-458: a run that ended before its hosts reached an approval stopped there, as its results
@@ -656,7 +660,7 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
       const hosts = [
         ...new Set(
           [
-            ...(view?.summary?.hosts ?? []),
+            ...(devicesOnly(view, old.controllerSteps)?.summary?.hosts ?? []),
             ...(view?.step?.stopped?.hosts ?? []),
             ...sets.notOk,
             // AFS-469: a lost run's hosts that only its events name.
@@ -675,7 +679,10 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
           'hosts',
         );
       if (Array.isArray(choice)) {
-        names = [...new Set(choice)];
+        // The controller is no device to choose: it runs its steps again whatever is chosen.
+        names = [...new Set(choice)].filter(
+          (n) => !(old.controllerSteps && CONTROLLERS.has(n) && !hosts.includes(n)),
+        );
         const unknown = names.find((n) => !hosts.includes(n));
         if (unknown)
           return refuse(
@@ -722,9 +729,12 @@ export function registerRelaunch(app: FastifyInstance, deps: RelaunchDeps): void
     // AFS-432: the hosts chosen are devices; a wrapped playbook whose plays work on the
     // controller needs localhost in the limit file too, as the launch worked it out at the
     // commit that runs, or those plays would match nothing.
+    // R2T2-2: as does a step whose own target is the controller.
     const limitFile = names && [
       ...names,
-      ...(launch.limitHosts ?? []).filter((h) => CONTROLLERS.has(h) && !names?.includes(h)),
+      ...[...(launch.limitHosts ?? []), ...(launch.needsController ? ['localhost'] : [])].filter(
+        (h, i, all) => CONTROLLERS.has(h) && !names?.includes(h) && all.indexOf(h) === i,
+      ),
     ];
 
     // AFS-471: said here to a check too; the queue holds to it when the run is made.
