@@ -9,6 +9,10 @@ records the waiting state and releases the worker container, so waiting runs con
 slots and survive server restarts. **Check** runs pass approval gates automatically without asking
 or notifying anyone.
 
+Hosts that wait at an approval on one branch of a parallel meet the other branch again only after the
+decision. If the designer version in this server cannot run such a flow that way, it refuses a
+**Real** run and names the step: put the approval before the parallel or after its join.
+
 ![The Approvals page showing a pending decision and consequences](images/approvals.png)
 
 ## Who may decide
