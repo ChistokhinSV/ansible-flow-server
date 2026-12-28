@@ -50,7 +50,13 @@ export type LastGate = Pick<
  * An approval the run reached, as the worker says it (the server opens the gate). AFS-431: no
  * evidence: the server works it out as the gate opens, never takes it from a run.
  */
-export type GateSpec = Omit<NewGate, 'run' | 'deadline' | 'evidence'> & { deadline?: string };
+export type GateSpec = Omit<NewGate, 'run' | 'deadline' | 'evidence'> & {
+  /** By the worker's clock, for a server before R1T3-1; this one counts `timeoutSeconds` itself. */
+  deadline?: string;
+};
+
+/** Says that the run waits: until when, or no time while only the server will know it. */
+export type Announce = (until?: { deadline?: string }) => void;
 
 /** The job's secrets, read once per attempt: never kept past the job. */
 export interface JobSecrets {
@@ -131,7 +137,7 @@ export interface JobLink {
     whole: RunView,
     control: StepRecord['control'] | undefined,
     /** Says in the run's output that it waits, once the wait holds (before watchers are let go). */
-    announce: () => void,
+    announce: Announce,
   ): Promise<{ ok: boolean; view: RunView }>;
   finish(
     outcome: Outcome,
@@ -457,10 +463,10 @@ export class LocalLink implements JobLink {
     gate: GateSpec,
     whole: RunView,
     control: StepRecord['control'] | undefined,
-    announce: () => void,
+    announce: Announce,
   ) {
     const { db, queue } = this.deps;
-    const { deadline, ...rest } = gate;
+    const { deadline: _theirs, ...rest } = gate;
     // AFS-431: kept with the gate as it opens, from the view the run has now (not saved yet).
     const evidence = await gateEvidence(
       db,
@@ -471,7 +477,6 @@ export class LocalLink implements JobLink {
     const opened = await openGate(db, {
       ...rest,
       run: this.id,
-      ...(deadline ? { deadline: new Date(deadline) } : {}),
       ...(evidence ? { evidence } : {}),
     });
     const waiting: RunView = {
@@ -484,7 +489,7 @@ export class LocalLink implements JobLink {
     // AFS-177: what the driver said last goes on in the segment after the decision.
     if (control) await queue.keepControl(this.id, control);
     if (!(await queue.wait(this.id, this.job.token))) return { ok: false, view: waiting };
-    announce();
+    announce(opened.deadline ? { deadline: opened.deadline } : {});
     this.deps.hub?.publish(this.id, { kind: 'view', view: waiting });
     // AFS-147: the run is not going here any more: its view is the record's from now on, so a
     // stop while it waits (which writes the record) is what the canvas shows.

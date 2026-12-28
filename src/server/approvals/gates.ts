@@ -107,6 +107,8 @@ export interface NewGate {
   /** The host sets the segment carried: what the next segment starts with. */
   carried: Record<string, unknown>;
   deadline?: Date;
+  /** R1T3-1: how long to wait for a decision, counted from when the gate opens here. */
+  timeoutSeconds?: number;
   approval?: ApprovalFields;
   /** AFS-146: where each decision sends the waiting hosts, by the next step's title. */
   next?: Gate['next'];
@@ -126,8 +128,22 @@ export interface NewGate {
   evidence?: GateEvidence;
 }
 
-/** A run reached an approval: the gate waits. */
+/** Longer than this (100 years) is no time limit, and no date either. */
+const LONGEST_SECONDS = 100 * 366 * 86_400;
+
+/**
+ * A run reached an approval: the gate waits. Its time to decide counts by this server's clock from
+ * now (R1T3-1): a worker reaches it earlier when it is cut off, and its clock may be wrong. A run
+ * waits at one approval at a time: a gate left open by a report cut short before the run waited
+ * gives way to the one its report sent again opens.
+ */
 export async function openGate(db: Db, input: NewGate, now = new Date()): Promise<Gate> {
+  await closeGates(db, input.run);
+  const seconds = input.timeoutSeconds;
+  const deadline =
+    seconds !== undefined && seconds > 0 && seconds <= LONGEST_SECONDS
+      ? new Date(now.getTime() + seconds * 1000)
+      : input.deadline;
   const row: Row = {
     id: randomUUID(),
     run_id: input.run,
@@ -137,7 +153,7 @@ export async function openGate(db: Db, input: NewGate, now = new Date()): Promis
     segment: input.segment,
     status: 'waiting',
     carried_json: JSON.stringify(input.carried),
-    deadline: input.deadline ? input.deadline.toISOString() : null,
+    deadline: deadline ? deadline.toISOString() : null,
     approval_json:
       input.approval ||
       input.next ||

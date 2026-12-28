@@ -11,6 +11,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { durationSeconds } from '@ansible-flow/core/flow/duration';
 import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
@@ -742,7 +743,9 @@ export class WorkerJobs {
       this.forget(id);
       return;
     }
-    const { deadline, ...rest } = body.gate;
+    const { deadline, timeoutSeconds, ...rest } = body.gate;
+    const seconds =
+      typeof timeoutSeconds === 'number' ? timeoutSeconds : await this.gateSeconds(id, body.gate);
     const masked = body.view ? maskView(body.view, this.masks(id)) : undefined;
     // AFS-431: kept with the gate as it opens, from the server-masked view the worker sends; a
     // verdict of the worker's own is never taken, the server compares.
@@ -756,7 +759,7 @@ export class WorkerJobs {
     const opened = await openGate(db, {
       ...spec,
       run: id,
-      ...(deadline ? { deadline: new Date(deadline) } : {}),
+      ...(seconds ? { timeoutSeconds: seconds } : {}),
       ...(evidence ? { evidence } : {}),
     });
     const waiting: RunView = {
@@ -777,6 +780,33 @@ export class WorkerJobs {
     hub?.ended(id);
     this.deps.approvalWaiting?.(id, opened.id);
     this.forget(id);
+  }
+
+  /**
+   * R1T3-1: a worker of an earlier version sends only the deadline by its own clock, which may have
+   * passed before the gate opens here. The approval's time is read from the flow instead. When it
+   * cannot be (a run of files that are in no commit), the gate waits until someone decides: its
+   * timed out path must not run when nobody was asked.
+   */
+  private async gateSeconds(id: string, gate: GateSpec): Promise<number | undefined> {
+    if (!gate.deadline) return undefined;
+    const run = await this.deps.queue.get(id);
+    const doc =
+      run && !run.dev
+        ? await flowAt(this.deps.git, run.project, run.commit, run.flow.file).then(
+            (f) => f.doc,
+            () => undefined,
+          )
+        : undefined;
+    const seconds = durationSeconds(
+      doc?.nodes.find((n) => n.id === gate.node.id)?.settings?.timeout,
+    );
+    if (!seconds)
+      this.deps.log.warn(
+        { run: id, gate: gate.node.key },
+        "An approval's time limit could not be read: it waits until someone decides",
+      );
+    return seconds;
   }
 
   /** How the job ended: the server writes the record and tells the hub. */
