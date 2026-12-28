@@ -100,6 +100,8 @@ curl -H "Authorization: Bearer $AFS_TOKEN" \
   that is not, an empty list, and a launch whose hosts are a pattern or are known only when it runs
   are refused with 422, and nothing runs. As with a limit, a task a step delegates to another host
   still goes there: the plan's `stepDevices` says so.
+- **MCP arguments**: a tool refuses an argument it does not know, or one of another type
+  (`step: "true"` in place of `true`), and says what it takes. Nothing is dropped and nothing runs.
 - **Pinned publications**: a published operation's `commit` is the commit it runs when pinned
   (`follow: true`: its branch's newest, by choice). `GET /api/v2/operations/<id>/publication/update`
   says what an update brings (the commits since, at most 50, and the files they change);

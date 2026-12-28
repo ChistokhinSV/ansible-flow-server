@@ -37,6 +37,7 @@ import {
 import { ACTIVE, type RunState } from '../runs/queue';
 import { summaryPlain } from '../runs/summaries';
 import { type RunTarget, targetsWords } from '../runs/targets';
+import { argumentProblem } from './args';
 import { READ_TOOLS, ServerFlowIO } from './flowIO';
 import { MCP_CALL, MCP_HEADER } from './mark';
 
@@ -91,7 +92,12 @@ const LAUNCH = {
   inputs: {
     type: 'object',
     description: 'The flow\'s inputs as text, by name: "fw-edge-01, fw-edge-02" is a host list',
-    additionalProperties: { type: 'string' },
+    additionalProperties: {
+      anyOf: [
+        { type: ['string', 'number', 'boolean'] },
+        { type: 'array', items: { type: ['string', 'number'] } },
+      ],
+    },
   },
   step: {
     type: 'boolean',
@@ -1174,8 +1180,11 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
       let answer: Answer;
       try {
         if (READ_TOOLS.includes(name)) answer = await runTool(io, name, input);
-        else if (tools[name]) answer = await tools[name](input);
-        else answer = { text: `No tool ${name} on this server`, isError: true };
+        else if (tools[name]) {
+          const schema = SERVER_TOOLS.find((t) => t.name === name)?.inputSchema;
+          const wrong = schema && argumentProblem(schema, input);
+          answer = wrong ? { text: wrong, isError: true } : await tools[name](input);
+        } else answer = { text: `No tool ${name} on this server`, isError: true };
       } catch (e) {
         answer = { text: `Error: ${(e as Error).message}`, isError: true };
       }
