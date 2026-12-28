@@ -31,6 +31,7 @@ import type { RunFlowHooks, RunFlowRequest } from '@ansible-flow/node/run/runFlo
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/server/app';
+import { gatesOf } from '../../src/server/approvals/gates';
 import { listAudit } from '../../src/server/audit/store';
 import { type Database, openDatabase } from '../../src/server/db/database';
 import { migrate } from '../../src/server/db/migrations';
@@ -228,6 +229,10 @@ beforeAll(async () => {
   source = testRepo({
     'flows/hello.flow.yaml': HELLO,
     'flows/hello.scenarios.yaml': SCENARIOS,
+    'flows/approval.flow.yaml': readFileSync(
+      join(__dirname, '../fixtures/approval.flow.yaml'),
+      'utf8',
+    ),
     'README.md': 'x\n',
   });
   const workspace = (await createWorkspace(db, { key: 'net', name: 'Network' })).id;
@@ -1509,5 +1514,51 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     for (let i = 0; i < 2; i++)
       expect((await post(url, { name: 'start', dir: 'seg-1' }, job.token)).statusCode).toBe(200);
     expect(await queue.segments(run.id)).toHaveLength(1);
+  });
+
+  it("R1T3-1: an approval's time counts from when it opens here, whatever the worker's clock says", async () => {
+    const w = await registered('dc-east-26');
+    const spent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/workers/register',
+      payload: { registration: w.token, version: VERSION, engine: 'docker', os: 'linux' },
+    });
+    const token = spent.json().token as string;
+    const post = (url: string, payload: object, lease?: string) =>
+      app.inject({ method: 'POST', url, headers: headers(token, lease), payload });
+    await post('/api/v1/worker/heartbeat', { free: 2 });
+    /** A run of the flow with a 30 minute approval, reported as reached with this `gate`. */
+    const reach = async (gate: object, change: object = {}) => {
+      const run = await launch(w.id, 'dc-east-26');
+      await database.db
+        .updateTable('run')
+        .set({ flow_file: 'flows/approval.flow.yaml', ...change })
+        .where('id', '=', run.id)
+        .execute();
+      const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
+      await post(`/api/v1/worker/jobs/${run.id}/start`, { dir: 'r-1' }, job.token);
+      const body = {
+        gate: {
+          node: { id: '01JCRBN0000000000000000003', key: 'gate', title: 'Approve the change' },
+          segment: 'start',
+          carried: {},
+          ...gate,
+        },
+      };
+      const answer = await post(`/api/v1/worker/jobs/${run.id}/wait`, body, job.token);
+      expect(answer.statusCode, answer.body).toBe(200);
+      expect(await stateOf(run.id)).toBe('waiting');
+      return (await gatesOf(database.db, run.id))[0]?.deadline;
+    };
+    const minutes = (deadline?: string) => (Date.parse(deadline ?? '') - Date.now()) / 60_000;
+    const past = new Date(Date.now() - 60 * 60_000).toISOString();
+    const ahead = new Date(Date.now() + 90 * 60_000).toISOString();
+    expect(minutes(await reach({ deadline: past, timeoutSeconds: 120 }))).toBeCloseTo(2, 0);
+    // A worker of an earlier version says the deadline alone: the time is the flow's.
+    expect(minutes(await reach({ deadline: past }))).toBeCloseTo(30, 0);
+    expect(minutes(await reach({ deadline: ahead }))).toBeCloseTo(30, 0);
+    // No commit has the flow of a debug run: nobody's clock is trusted, it waits for a person.
+    expect(await reach({ deadline: past }, { dev_bundle: 'b-1' })).toBeUndefined();
+    expect(await reach({})).toBeUndefined();
   });
 });

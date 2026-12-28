@@ -229,8 +229,11 @@ Once runs have gone to more than one worker, the **Runs** list has a **Worker** 
 a phone) and a **Worker** filter (`?worker=dc-east-1`; `GET /api/v2/runs?worker=` takes a worker's
 name or id). Administrators choose from every worker; others from the workers of the runs they
 were shown. The MCP tool `run_status` says why a queued run waits
-(`waits`) and the worker a run ran on (`worker`). Once a remote worker is registered, a run no target took within the queue wait
-(`AFS_QUEUE_WAIT_MINUTES`, 60 minutes) fails, naming the targets and how each stood.
+(`waits`) and the worker a run ran on (`worker`). Once a remote worker is in use, a run no target took within the queue wait
+(`AFS_QUEUE_WAIT_MINUTES`, 60 minutes) fails, naming the targets and how each stood. The queue wait
+is time spent waiting for a worker: while a worker is there and only the project's limit holds the
+run, it does not count, and begins anew when the project has a free place. The list shows the 500
+runs that wait longest and says how many more there are; the API says it as `more`.
 
 | State                              | Meaning                                                                                                                              |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |

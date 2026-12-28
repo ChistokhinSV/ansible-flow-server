@@ -834,18 +834,14 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         const runJson = r.json as {
           state?: string;
           ranOn?: { name: string };
+          waits?: { reason: string };
           contact?: { lostAt: string; limit: string; worker: string };
           lost?: { reason: string; at: string };
           lostReport?: LostReport;
           lateReport?: { receivedAt: string; outcome?: string };
         };
-        const queued =
-          runJson.state === 'queued'
-            ? ((await get('/api/v1/queue')).json as
-                | { runs?: { run: { id: string }; reason: string; targets: unknown[] }[] }
-                | undefined)
-            : undefined;
-        const place = queued?.runs?.find((q) => q.run.id === String(run));
+        // R1T3-5: the run's own answer says it, however long the queue is.
+        const place = runJson.waits;
         return json({
           ...(r.json as object),
           ...(place ? { waits: place.reason.replaceAll('`', '') } : {}),

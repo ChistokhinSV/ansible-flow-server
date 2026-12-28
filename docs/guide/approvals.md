@@ -48,7 +48,9 @@ Before you decide, each gate shows what happens next:
 - **If nobody decides (`settings.timeout`)**: when an approval step configures `settings.timeout`
   and nobody decides in time, the gate times out and sends waiting hosts through its **`timeout`
   port, or through `rejected` when `timeout` is not wired**. A gate with no timeout says it has no
-  time limit and waits until someone decides. A decision sent after the time ran out is refused
+  time limit and waits until someone decides. The time counts from when the approval opens on the
+  server, by the server's clock: when a worker was cut off as its run got there, the approvers still
+  have all of it. A decision sent after the time ran out is refused
   and says so: the run takes the path for no decision, never the approved one.
 - **If the server stops right after a decision**: a run that did not go on before the server
   stopped goes on by itself only when the decision is at most 15 minutes old. An older one ends as

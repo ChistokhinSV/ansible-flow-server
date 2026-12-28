@@ -2177,7 +2177,7 @@ export class Executor implements Stepper {
               node: { id: current.gate, key: node?.key ?? current.gate, title },
               segment: current.name,
               carried: outcome.carried,
-              ...(deadline ? { deadline } : {}),
+              ...(seconds && deadline ? { timeoutSeconds: seconds, deadline } : {}),
               ...gateSummary(
                 outcome.carried,
                 current.gate,
@@ -2191,7 +2191,14 @@ export class Executor implements Stepper {
             },
             maskView(await withChanges(whole), (t) => hide(t, hidden)),
             stepRec && control ? control : undefined,
-            () => line(`Waiting for approval: ${title}${deadline ? ` (until ${deadline})` : ''}`),
+            (until) => {
+              const limit = until?.deadline
+                ? ` (until ${until.deadline})`
+                : seconds && !until
+                  ? ` (time limit ${node?.settings?.timeout}, counted from when the server opens it)`
+                  : '';
+              line(`Waiting for approval: ${title}${limit}`);
+            },
           );
           if (!waited.ok) {
             why ??= 'lost';

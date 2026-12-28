@@ -366,12 +366,40 @@ for (const [name, config] of databases) {
       const again = await q.claim('w3', at(22));
       expect(again?.run).toMatchObject({
         id: gate?.id,
-        attempts: 2,
+        // The part after the decision counts its own (R1T3-6).
+        attempts: 1,
         startedAt: at(11).toISOString(),
       });
       // Waiting runs can be cancelled at once.
       await q.wait(gate?.id as string, again?.token as string, at(23));
       expect((await q.cancel(gate?.id as string, 'dana', at(24)))?.state).toBe('cancelled');
+    });
+
+    it('R1T3-6: each part of a run is given to a worker up to three times, whatever ran before', async () => {
+      const q = queue();
+      const run = await q.enqueue(launchOf(a), {}, DANA, 'Nightly', T0);
+      for (let part = 0; part < 2; part++) {
+        const job = await q.claim('w1', at(part * 100 + 10));
+        await q.start(run.id, job?.token as string, at(part * 100 + 11));
+        await q.wait(run.id, job?.token as string, at(part * 100 + 12));
+        await q.resume(run.id, at(part * 100 + 13));
+      }
+      let now = 1_000;
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        expect((await q.get(run.id))?.state).toBe('queued');
+        await db()
+          .updateTable('run')
+          // A remote worker's: a part of it that never started is given again.
+          .set({ worker_id: 'dc-east-1' })
+          .where('id', '=', (await q.claim('w2', at(now)))?.run.id as string)
+          .execute();
+        now += LEASE_MS;
+        await q.expire(at(now));
+      }
+      expect(await q.get(run.id)).toMatchObject({
+        state: 'lost',
+        error: 'Given to a worker 3 times, and no worker started it',
+      });
     });
 
     it('many workers asking at once get no more than the limits allow', async () => {

@@ -422,6 +422,156 @@ for (const [name, config] of databases) {
       expect((await q.get(waiting.id))?.state).toBe('queued');
     });
 
+    /** A run that worker took at that moment. */
+    const running = async (q: RunQueue, configId: string, at: Date, worker = 'dc-east-1') => {
+      const run = await q.enqueue(launchOf(configId), {}, DANA, undefined, at);
+      const job = await q.claim('afs-worker', at, worker);
+      expect(job?.run.id).toBe(run.id);
+      return { id: run.id, token: job?.token as string };
+    };
+
+    it("R1T3-2: waiting for the project's place alone is no wait for a worker", async () => {
+      limits.perProject = 1;
+      await addWorker('dc-east-1', ['site-a'], { seen: T0, slots: 1 });
+      await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
+      const q = queue(60);
+      const first = await running(q, 'main', T0);
+      const second = await q.enqueue(launchOf('main'), {}, DANA, undefined, min(1));
+      const tick = async (m: number, online = true) => {
+        if (online) await seen('dc-east-1', min(m));
+        return q.advance(min(m));
+      };
+      expect(await tick(2)).toEqual({ moved: 0, failed: 0 });
+      expect(await tick(180)).toEqual({ moved: 0, failed: 0 });
+      expect((await q.get(second.id))?.state).toBe('queued');
+      // The worker went away: from here on it waits for one, and the queue wait counts.
+      expect(await tick(200, false)).toEqual({ moved: 0, failed: 0 });
+      expect((await q.queueView(undefined, min(200)))[0]?.reason).toBe(
+        'the project Edge runs 1 of 1 at once (AFS_MAX_RUNS_PER_PROJECT); dc-east-1 is offline',
+      );
+      expect(await tick(259, false)).toEqual({ moved: 0, failed: 0 });
+      expect(await tick(260, false)).toEqual({ moved: 0, failed: 1 });
+      expect((await q.get(second.id))?.error).toBe(
+        'No target took it in 60 minutes: dc-east-1 (offline)',
+      );
+      expect((await q.get(first.id))?.state).toBe('running');
+    });
+
+    it('R1T3-2: a place that comes free, or a worker that let it go, begins the wait anew', async () => {
+      limits.perProject = 1;
+      await addWorker('dc-east-1', ['site-a'], { seen: T0, slots: 2 });
+      await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
+      const q = queue(60);
+      const first = await running(q, 'main', T0);
+      const second = await q.enqueue(launchOf('main'), {}, DANA, undefined, min(1));
+      await seen('dc-east-1', min(100));
+      await q.advance(min(100));
+      await db()
+        .updateTable('run')
+        .set({ state: 'succeeded', ended_at: min(100.1).toISOString() })
+        .where('id', '=', first.id)
+        .execute();
+      await seen('dc-east-1', min(100.2));
+      expect(await q.advance(min(100.2))).toEqual({ moved: 0, failed: 0 });
+      // Taken near the end of its wait, and never started: given again, not failed at once.
+      await seen('dc-east-1', min(160));
+      expect((await q.claim('afs-worker', min(160), 'dc-east-1'))?.run.id).toBe(second.id);
+      expect((await q.expire(min(165))).requeued).toBe(1);
+      expect(await q.advance(min(166))).toEqual({ moved: 0, failed: 0 });
+      expect(await q.advance(min(225))).toEqual({ moved: 0, failed: 1 });
+    });
+
+    it('R1T3-2: a run approved half-way waits for its place too, and says what ran when it ends', async () => {
+      limits.perProject = 1;
+      await addWorker('dc-east-1', ['site-a'], { seen: T0 });
+      await addConfig('main', [{ worker: 'dc-east-1' }], 'none');
+      const q = queue(1);
+      const half = await running(q, 'main', T0);
+      await q.start(half.id, half.token, T0);
+      await q.wait(half.id, half.token, min(0.1));
+      await running(q, 'main', min(0.2));
+      await q.resume(half.id, min(0.3));
+      await q.advance(min(0.4));
+      await seen('dc-east-1', min(30));
+      expect(await q.advance(min(30))).toEqual({ moved: 0, failed: 0 });
+      await q.advance(min(40));
+      expect(await q.advance(min(41))).toEqual({ moved: 0, failed: 1 });
+      expect((await q.get(half.id))?.error).toBe(
+        'No target took it in 1 minute: dc-east-1 (offline). Its steps before the approval had run, none after it did',
+      );
+    });
+
+    it('R1T3-2: a remote worker that never started brings no queue wait to the built-in one', async () => {
+      limits.maxRuns = 1;
+      await addConfig('there', [{ worker: 'dc-new-1' }], 'none');
+      await addWorker('dc-new-1', ['site-a'], { state: 'waiting' });
+      await db()
+        .updateTable('worker')
+        .set({ last_seen_at: null })
+        .where('id', '=', 'dc-new-1')
+        .execute();
+      const q = queue(60);
+      await running(q, 'none', T0, 'server');
+      const waiting = await q.enqueue(launchOf('none'), {}, DANA, undefined, min(1));
+      const nowhere = await q.enqueue(launchOf('there'), {}, DANA, undefined, min(1));
+      expect(await q.advance(min(60))).toEqual({ moved: 0, failed: 0 });
+      // What names that worker alone still ends.
+      expect(await q.advance(min(61))).toEqual({ moved: 0, failed: 1 });
+      expect((await q.get(nowhere.id))?.state).toBe('failed');
+      expect(await q.advance(min(600))).toEqual({ moved: 0, failed: 0 });
+      expect((await q.get(waiting.id))?.state).toBe('queued');
+      // Once it is in use, the wait counts from then.
+      await seen('dc-new-1', min(601));
+      expect(await q.advance(min(601))).toEqual({ moved: 0, failed: 0 });
+      expect(await q.advance(min(661))).toEqual({ moved: 0, failed: 1 });
+      expect((await q.get(waiting.id))?.error).toMatch(
+        /^No target took it in 60 minutes: `server` \(busy\)/,
+      );
+    });
+
+    it('R1T3-5: however many runs wait for a worker, the ones behind them run, move and are shown', async () => {
+      await addWorker('dc-east-1', ['site-a']);
+      await addConfig('away', [{ worker: 'dc-east-1' }], 'none');
+      await addConfig('moves', [{ worker: 'dc-east-1' }], null, b);
+      const q = queue(60);
+      const model = await q.enqueue(launchOf('away'), {}, DANA, undefined, T0);
+      const row = await db()
+        .selectFrom('run')
+        .selectAll()
+        .where('id', '=', model.id)
+        .executeTakeFirstOrThrow();
+      // Many made in the same millisecond: a page may end in the middle of them.
+      const many = Array.from({ length: 1_100 }, (_, i) => ({
+        ...row,
+        id: `r-${String(i).padStart(5, '0')}`,
+        number: i + 2,
+        created_at: min(i < 300 ? 0 : 1).toISOString(),
+      }));
+      for (let i = 0; i < many.length; i += 100)
+        await db()
+          .insertInto('run')
+          .values(many.slice(i, i + 100))
+          .execute();
+      const free = await q.enqueue(launchOf('none', b), {}, DANA, undefined, min(2));
+      const mover = await q.enqueue(launchOf('moves', b), {}, DANA, undefined, min(3));
+      const only = { workspaces: [], flows: [[b, 'ping.flow.yaml']] as [string, string][] };
+      expect((await q.queueView(only, min(3))).map((r) => r.run.id)).toEqual([free.id, mover.id]);
+      expect((await q.queueView(undefined, min(3), mover.id))[0]?.reason).toContain(
+        'dc-east-1 is offline',
+      );
+      expect(await q.queueView(undefined, min(3))).toHaveLength(500);
+      expect(await q.queuedCount()).toBe(1_103);
+      expect((await q.claim('server:test', min(3)))?.run.id).toBe(free.id);
+      expect(await q.claim('server:test', min(3))).toBeUndefined();
+      await q.advance(min(3));
+      expect(await q.advance(min(8))).toEqual({ moved: 1, failed: 0 });
+      expect((await q.claim('server:test', min(8)))?.run.id).toBe(mover.id);
+      // They all end when their wait is up, some hundreds at a time.
+      let failed = 0;
+      for (let i = 0; i < 4; i++) failed += (await q.advance(min(62))).failed;
+      expect(failed).toBe(1_101);
+    });
+
     it('a remote worker is never given an image built on the server only; the built-in is', async () => {
       const at = T0.toISOString();
       await db()

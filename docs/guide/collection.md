@@ -45,6 +45,11 @@ configured). A flow step can therefore orchestrate child flows with zero connect
 - If a flow calls `run` with `wait: true` on another flow in the _same_ project while
   `AFS_MAX_RUNS_PER_PROJECT` is `1`, it fails immediately with a clear explanation instead of
   deadlocking — place child flows in a separate project or raise the per-project limit.
+- A run that waits for a child (`wait: true`) keeps its worker's slot. When such runs hold **every**
+  slot their children could use, the children cannot start and all of them stand still until
+  `wait_timeout`. The server does not see this coming: keep more slots than runs that wait for a
+  child at once (`AFS_MAX_RUNS` or the worker's slots), or give the child flow's operation another
+  worker as its target.
 
 ## Returning flow outputs
 

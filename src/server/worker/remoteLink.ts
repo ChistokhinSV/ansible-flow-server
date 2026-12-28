@@ -10,7 +10,7 @@ import type { Logger } from '../log';
 import { credentialsFor, signInOf } from '../runs/credentials';
 import { hide } from '../runs/hide';
 import { maskView, secretTexts } from '../runs/hideRun';
-import type { GateSpec, JobLink, JobSecrets, LastGate } from '../runs/jobLink';
+import type { Announce, GateSpec, JobLink, JobSecrets, LastGate } from '../runs/jobLink';
 import type { Outcome, StepRecord } from '../runs/queue';
 import type { Workdir } from '../runs/workdir';
 import type { WorkerJob, WorkerSecrets } from '../workers/jobs';
@@ -335,7 +335,7 @@ export class RemoteLink implements JobLink {
     gate: GateSpec,
     whole: RunView,
     control: StepRecord['control'] | undefined,
-    announce: () => void,
+    announce: Announce,
   ): Promise<{ ok: boolean; view: RunView }> {
     // Said before the wait is sent: after it the job is not this worker's to report on.
     announce();

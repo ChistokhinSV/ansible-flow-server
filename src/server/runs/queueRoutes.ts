@@ -23,7 +23,9 @@ export function registerQueue(
     const me = signedIn(request, reply);
     if (!me) return reply;
     const access = await accessOf(db, request);
-    const runs = await queue.queueView(access?.visible());
+    const visible = access?.visible();
+    const runs = await queue.queueView(visible);
+    const more = Math.max(0, (await queue.queuedCount(visible)) - runs.length);
     // AFS-337: Stop is offered to who may stop the run: operator on its flow (or administrator).
     const projects = [...new Set(runs.map((r) => r.run.project))];
     const workspaceOf = new Map(
@@ -48,6 +50,8 @@ export function registerQueue(
     };
     return {
       runs: runs.map((r) => ({ ...r, run: forReader(r.run, me), mayStop: mayStop(r.run) })),
+      // R1T3-5: the oldest 500 are listed; the answer says when there are more.
+      ...(more ? { more } : {}),
       ...(me.admin ? { workers: await queue.workerSlots() } : {}),
     };
   });
