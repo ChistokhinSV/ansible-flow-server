@@ -23,6 +23,7 @@ import { applyEdits } from '@ansible-flow/core/yaml/edits';
 import { mergeFlowTexts } from '@ansible-flow/node/flowMerge';
 import type { Kysely, Selectable } from 'kysely';
 import type { FlowDraftEditTable, FlowDraftTable, Schema } from '../db/schema';
+import { notReadable } from '../flows';
 import { addDevCommit, type DevBundle } from '../launch/dev';
 import { layoutLevel, shownLayout, shownPositions } from '../layout/autoLayout';
 import type { Logger } from '../log';
@@ -573,8 +574,12 @@ export class Drafts {
     // AFS-503: the draft is this text, and Save writes it back.
     if (!isUtf8(bytes)) throw new DraftError('refused', notUtf8([file]));
     const text = bytes.toString('utf8');
-    if (!parseFlow(text).doc)
-      throw new DraftError('refused', 'The flow cannot be read: fix it in git');
+    const parsed = parseFlow(text);
+    if (!parsed.doc)
+      throw new DraftError(
+        'refused',
+        `The flow cannot be read: ${notReadable(text, parsed.errors).replace(/\.$/, '')}. Fix it in git`,
+      );
     const at = now();
     const id = randomUUID();
     try {

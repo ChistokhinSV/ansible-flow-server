@@ -5,7 +5,7 @@
 // moved merges first (conflicts refuse it unless forced), and someone with read access edits
 // nothing.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -273,6 +273,26 @@ describe('editing a flow together', () => {
     // The branch's other change is kept; the draft's side of the conflict is taken.
     expect(titleIn(saved, PING)).toBe('Ping each host');
     expect(titleIn(saved, HELLO)).toBe('Say hi');
+  });
+
+  it('a flow with the marks of a git merge says so, with the line, where it is opened', async () => {
+    const lines = fixture.split('\n');
+    const at = lines.findIndex((l) => l.startsWith('  name:'));
+    const both = ['<<<<<<< HEAD', '  name: One', '=======', '  name: Two', '>>>>>>> side'];
+    const clone = join(root, 'conflicted');
+    execFileSync('git', ['clone', '--quiet', bare, clone]);
+    const g = (...args: string[]) => execFileSync('git', args, { cwd: clone });
+    writeFileSync(join(clone, 'both.flow.yaml'), lines.toSpliced(at, 1, ...both).join('\n'));
+    g('add', 'both.flow.yaml');
+    g('-c', 'user.name=Sam', '-c', 'user.email=sam@example.net', 'commit', '-q', '-m', 'Merge');
+    g('push', '--quiet', 'origin', 'HEAD:main');
+    project = (await sync.sync(project.id)) as Project;
+    const where = new RegExp(`git merge left both versions .*line ${at + 1}, from "<<<<<<<"`);
+    const opened = await call('mia', 'POST', `/projects/${project.id}/drafts?path=both.flow.yaml`);
+    expect(opened.status).toBe(422);
+    expect(opened.json.message).toMatch(where);
+    const seen = await call('mia', 'GET', `/projects/${project.id}/flows/view?path=both.flow.yaml`);
+    expect(seen.json.message).toMatch(where);
   });
 
   it('Discard drops a draft', async () => {
