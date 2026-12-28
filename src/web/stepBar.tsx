@@ -66,6 +66,8 @@ export function stepLine(
   if (run.state && !GOING.includes(run.state)) return ENDED[run.state] ?? 'The run ended';
   // AFS-358 (R1E3-2): a queued run runs no step yet: it waits for a worker, and says why.
   if (run.state === 'queued') return queuedLine(run.waits, nowMs);
+  // The step "running" then is the approval itself: people decide, and nothing runs meanwhile.
+  if (run.state === 'waiting') return 'Waiting for a decision';
   const pause = step?.paused;
   if (pause)
     return `Paused before ${pauseTitle(pause.play, run.pausedBefore) || 'the next step'} · ${hostsOf(

@@ -386,6 +386,7 @@ export function RunApprovals({
   named,
   changed,
   inputs,
+  onYours,
 }: {
   run: string;
   /** The run, as `runSaid` says it. */
@@ -393,8 +394,16 @@ export function RunApprovals({
   changed: string;
   /** AFS-289: the run's inputs, said on the card as the inbox says them (they sit lower down). */
   inputs?: Record<string, unknown> | undefined;
+  /** The run waits for this person's decision: the page brings this into sight. */
+  onYours?: (() => void) | undefined;
 }) {
   const gates = useLoad(() => api.runApprovals(run), [run, changed]);
+  const asked = gates.data?.find((g) => g.status === 'waiting' && g.mayDecide)?.id;
+  const onYoursRef = useRef(onYours);
+  onYoursRef.current = onYours;
+  useEffect(() => {
+    if (asked) onYoursRef.current?.();
+  }, [asked]);
   // AFS-312: once decided the form goes: the focus goes to the approvals' heading.
   const land = useFocusLanding();
   const heading = useRef<HTMLHeadingElement>(null);

@@ -544,6 +544,7 @@ export function DebugWorkbench({
             {' '}
             · {pauser ? `Paused by ${pauser}. ` : ''}Debugged by {launcher}: only {launcher} or an
             administrator drives it and sees its variables
+            {!!details && run.state === 'waiting' && '; who may decide does it under Details'}
           </span>
         )}
       </>

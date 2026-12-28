@@ -2016,6 +2016,14 @@ export function RunPage({ id, me, theme }: { id: string; me: User; theme: ThemeC
         named={runSaid(run)}
         changed={`${run.state}|${run.attempts}|${run.endedAt ?? ''}`}
         inputs={run.inputs}
+        // A debug run opens on its debug views, folded for who does not drive it: the decision
+        // asked of this person is what the page is for then.
+        onYours={() => {
+          if (!debugRun) return;
+          wb.setSide('details');
+          wb.setSideOpen(true);
+          wb.setTab('side');
+        }}
       />
       {/* AFS-213: after a check run that went well, what it did not test and what comes next. */}
       {run.mode === 'check' && run.state === 'succeeded' && (
