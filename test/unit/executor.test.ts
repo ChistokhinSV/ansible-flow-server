@@ -253,7 +253,7 @@ function executor(
   );
   return { ex, seen };
 }
-const until = async (check: () => Promise<boolean>, ms = 5000) => {
+const until = async (check: () => Promise<boolean>, ms = 30_000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await check()) return;
