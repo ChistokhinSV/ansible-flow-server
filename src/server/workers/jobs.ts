@@ -12,6 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { durationSeconds } from '@ansible-flow/core/flow/duration';
+import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import type { RunApproval, RunView } from '@ansible-flow/core/protocol';
 import { stripAnsi } from '@ansible-flow/core/run/ansi';
 import type { ScenarioResult } from '@ansible-flow/core/scenario/scenarios';
@@ -28,6 +29,7 @@ import type { MetricsSink } from '../ops/metrics';
 import type { Git } from '../projects/git';
 import { missingFiles } from '../projects/notHeld';
 import { getProject } from '../projects/store';
+import { resumedCarry, vetCarried } from '../runs/carry';
 import {
   type ContactRecord,
   hostPlaces,
@@ -224,6 +226,22 @@ export class WorkerJobs {
       // AFS-333: a step-by-step or debug run is driven on the worker, through commands.
       const step = r.step ? await queue.stepRecord(r.id) : undefined;
       const gate = segments.length ? await lastGate(this.deps.db, r.id) : undefined;
+      // An approval that opened before this server looked at what it keeps.
+      const vetted =
+        gate &&
+        resumedCarry(
+          'afd_held' in gate.carried ? undefined : await this.flowOf(r),
+          gate.segment,
+          gate.carried,
+        );
+      if (vetted?.stop) {
+        await queue.finish(r.id, job.token, 'failed', vetted.stop);
+        await appendFile(this.deps.outputFile(r.id), `Error: ${vetted.stop}\n`, {
+          mode: 0o600,
+        }).catch(() => undefined);
+        this.deps.hub?.ended(r.id);
+        return undefined;
+      }
       const earlierEvents = segments.length
         ? await queue.events(
             r.id,
@@ -250,7 +268,7 @@ export class WorkerJobs {
                 status: gate.status,
                 segment: gate.segment,
                 node: gate.node,
-                carried: gate.carried,
+                carried: vetted?.carried ?? gate.carried,
                 ...(gate.decidedBy ? { decidedBy: gate.decidedBy } : {}),
                 ...(gate.decidedByName ? { decidedByName: gate.decidedByName } : {}),
                 ...(gate.comment ? { comment: gate.comment } : {}),
@@ -743,6 +761,25 @@ export class WorkerJobs {
       this.forget(id);
       return;
     }
+    // A worker of an earlier version keeps masked text and names in what its next part starts with.
+    if (!('afd_held' in body.gate.carried)) {
+      const run = await queue.get(id);
+      const vetted = vetCarried(
+        run && (await this.flowOf(run)),
+        body.gate.segment,
+        // The secrets this server gave it, too.
+        JSON.parse(
+          maskEvents(JSON.stringify({ event: 'stats', custom: body.gate.carried }), this.masks(id)),
+        ).custom,
+      );
+      if (vetted.stop)
+        return this.finish(worker, id, token, {
+          outcome: 'failed',
+          error: vetted.stop,
+          ...(body.view ? { view: body.view } : {}),
+        });
+      body.gate.carried = vetted.carried;
+    }
     const { deadline, timeoutSeconds, ...rest } = body.gate;
     const seconds =
       typeof timeoutSeconds === 'number' ? timeoutSeconds : await this.gateSeconds(id, body.gate);
@@ -791,13 +828,7 @@ export class WorkerJobs {
   private async gateSeconds(id: string, gate: GateSpec): Promise<number | undefined> {
     if (!gate.deadline) return undefined;
     const run = await this.deps.queue.get(id);
-    const doc =
-      run && !run.dev
-        ? await flowAt(this.deps.git, run.project, run.commit, run.flow.file).then(
-            (f) => f.doc,
-            () => undefined,
-          )
-        : undefined;
+    const doc = run && (await this.flowOf(run));
     const seconds = durationSeconds(
       doc?.nodes.find((n) => n.id === gate.node.id)?.settings?.timeout,
     );
@@ -807,6 +838,15 @@ export class WorkerJobs {
         "An approval's time limit could not be read: it waits until someone decides",
       );
     return seconds;
+  }
+
+  /** The flow a run runs; undefined when it cannot be read (files that are in no commit). */
+  private async flowOf(run: Run): Promise<FlowDocument | undefined> {
+    if (run.dev) return undefined;
+    return flowAt(this.deps.git, run.project, run.commit, run.flow.file).then(
+      (f) => f.doc,
+      () => undefined,
+    );
   }
 
   /** How the job ended: the server writes the record and tells the hub. */

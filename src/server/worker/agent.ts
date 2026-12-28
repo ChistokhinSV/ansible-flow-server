@@ -23,7 +23,7 @@ import type { Logger } from '../log';
 import { serverMeta } from '../meta';
 import { type Engine, Executor, type ExecutorOptions } from '../runs/executor';
 import { hide } from '../runs/hide';
-import { maskJson } from '../runs/hideRun';
+import { maskInventory } from '../runs/hideRun';
 import type { ProbeSecrets, ProbeSource } from '../runs/probes';
 import type { Job } from '../runs/queue';
 import type { InspectAsk } from '../runs/stepping';
@@ -744,7 +744,7 @@ export class WorkerAgent {
       : await (this.executor as Executor).inventory(q);
     // What the credentials gave a probe is masked out of the answer before it leaves.
     const hidden = [...this.probeHidden];
-    const answer = hidden.length ? maskJson(read, (t) => hide(t, hidden)) : read;
+    const answer = hidden.length ? maskInventory(read, (t) => hide(t, hidden)) : read;
     const tell = (said: InventoryAnswer) =>
       this.client
         .call<{ message?: string }>(

@@ -24,7 +24,7 @@ import { serverMeta } from '../meta';
 import type { Git } from '../projects/git';
 import { keepInspected } from '../runs/debugStore';
 import { hide } from '../runs/hide';
-import { type Mask, maskAnswer, maskJson } from '../runs/hideRun';
+import { type Mask, maskAnswer, maskInventory } from '../runs/hideRun';
 import { type ProbeSecrets, probeSecretsOf } from '../runs/probes';
 import type { RunQueue, StepRecord } from '../runs/queue';
 import { type DriveAsk, type InspectAsk, pauseRefusal } from '../runs/stepping';
@@ -369,7 +369,7 @@ export class WorkerCommands {
   async probeAnswer(worker: Worker, id: string, answer: InventoryAnswer): Promise<void> {
     await this.probeQuestion(worker, id);
     const values = this.probeHidden.get(id);
-    const masked = values?.length ? maskJson(answer, (t) => hide(t, values)) : answer;
+    const masked = values?.length ? maskInventory(answer, (t) => hide(t, values)) : answer;
     await this.keepAnswer(worker, null, id, { answer: masked });
   }
 

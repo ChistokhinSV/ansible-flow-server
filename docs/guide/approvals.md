@@ -13,6 +13,12 @@ Hosts that wait at an approval on one branch of a parallel meet the other branch
 decision. If the designer version in this server cannot run such a flow that way, it refuses a
 **Real** run and names the step: put the approval before the parallel or after its join.
 
+The values that steps after the approval read are kept with the run while it waits, but never one that
+holds the text of a secret. If a later step reads such a value, the run fails before anybody is asked
+and names the step and the output: give that step the secret as an input of its own. A value that is
+only the same as a secret by chance is treated the same way. With the designer version in this server,
+a run also ends there when the name of a waiting device holds the text of a secret.
+
 ![The Approvals page showing a pending decision and consequences](images/approvals.png)
 
 ## Who may decide

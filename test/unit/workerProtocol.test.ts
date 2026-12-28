@@ -1561,4 +1561,35 @@ describe('AFS-472: a refused report, a lost answer, a full disk', () => {
     expect(await reach({ deadline: past }, { dev_bundle: 'b-1' })).toBeUndefined();
     expect(await reach({})).toBeUndefined();
   });
+
+  it('R2T1-1: masked names from a worker of an earlier version open no approval: the run ends', async () => {
+    const w = await registered('dc-east-27');
+    const spent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/workers/register',
+      payload: { registration: w.token, version: VERSION, engine: 'docker', os: 'linux' },
+    });
+    const token = spent.json().token as string;
+    const post = (url: string, payload: object, lease?: string) =>
+      app.inject({ method: 'POST', url, headers: headers(token, lease), payload });
+    await post('/api/v1/worker/heartbeat', { free: 2 });
+    const run = await launch(w.id, 'dc-east-27');
+    await database.db
+      .updateTable('run')
+      .set({ flow_file: 'flows/approval.flow.yaml' })
+      .where('id', '=', run.id)
+      .execute();
+    const job = (await post('/api/v1/worker/claim', { free: 1 })).json();
+    await post(`/api/v1/worker/jobs/${run.id}/start`, { dir: 'r-1' }, job.token);
+    const gate = {
+      node: { id: '01JCRBN0000000000000000003', key: 'gate', title: 'Approve the change' },
+      segment: 'start',
+      carried: { afd_hostsets: { flow_gate_waiting: ['********-sw1'] } },
+    };
+    const answer = await post(`/api/v1/worker/jobs/${run.id}/wait`, { gate }, job.token);
+    expect(answer.statusCode, answer.body).toBe(200);
+    expect(await stateOf(run.id)).toBe('failed');
+    expect((await queue.get(run.id))?.error).toContain('********-sw1');
+    expect(await gatesOf(database.db, run.id)).toEqual([]);
+  });
 });
