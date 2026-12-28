@@ -4,9 +4,11 @@
 //   /api/v1/admin/secret-providers[/:id[/test]]
 //   /api/v1/workspaces/:id/secret-providers        the choices for a credential form
 //   /api/v1/workspaces/:id/secret-refs/test        Test read of a reference not saved yet
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { administrator, inSession } from '../../auth/guards';
+import { refuseChanged, WAS, type Was } from '../../changedSince';
 import type { Schema } from '../../db/schema';
 import { getWorkspace } from '../../projects/store';
 import { testRef } from '../credentials';
@@ -174,13 +176,17 @@ export function registerSecretProviders(
     return { ...found, uses: await providerUses(db, found.key) };
   });
 
-  app.patch<WithId & { Body: Partial<SecretProviderInput> }>(
+  app.patch<WithId & { Body: Partial<SecretProviderInput> & { was?: Was } }>(
     '/api/v1/admin/secret-providers/:id',
     {
       bodyLimit: BODY_LIMIT,
       schema: {
         ...ID,
-        body: { type: 'object', additionalProperties: false, properties: PROVIDER },
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { ...PROVIDER, was: WAS },
+        },
       },
     },
     answering(async (request, reply) => {
@@ -189,10 +195,12 @@ export function registerSecretProviders(
       const before = await getSecretProvider(db, request.params.id);
       if (!before)
         return reply.code(404).send({ error: 'not_found', message: 'No such secret provider' });
-      const changed = await updateSecretProvider(db, key, before.id, request.body);
+      const { was, ...change } = request.body;
+      refuseChanged('The secret provider', was, before);
+      const changed = await updateSecretProvider(db, key, before.id, change);
       // What was changed, never to what: a new secret part is only said to be new. AFS-261: only
       // what differs from before, not every part the form sent back as it was.
-      const differs = changedParts(before, changed, request.body.secret !== undefined);
+      const differs = changedParts(before, changed, change.secret !== undefined);
       request.auditDetail = { changed: differs };
       request.log.info(
         { by: me.login, provider: changed.key, changed: differs },

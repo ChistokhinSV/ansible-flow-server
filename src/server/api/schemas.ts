@@ -2218,7 +2218,13 @@ export const ANSWERS = {
       tokens: listOf(ref('PublicationToken')),
       standing: obj(
         { runners: int },
-        { byRole: int, branch: str, commit: str, pinned: str, unsaved: bool },
+        {
+          byRole: int,
+          branch: str,
+          commit: str,
+          pinned: str,
+          unsaved: bool,
+        },
       ),
       place: obj({
         workspaceKey: str,

@@ -1,10 +1,12 @@
 // AFS-175: actions (ADR-0036). An operation marked as an action, the people and groups
 // who may run it, and what a value given for it means (the fill seam AFS-176's links use).
+
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { LaunchField } from '@ansible-flow/core/run/launch';
 import type { Kysely, Selectable } from 'kysely';
 import { type Access, atLeast } from '../access/grants';
 import { changedSettings, noteChanges } from '../approvals/shapers';
+import { laterThan, Moved } from '../changedSince';
 import type { Schema } from '../db/schema';
 import type {
   Action,
@@ -394,14 +396,16 @@ export async function setAction(
   by: { id: string; login: string },
   /** AFS-436: the commit it runs from now on (null: its operation's); absent: as it was. */
   pin?: { commit: string | null; follow: boolean },
+  /** The publication these settings were made on (null: none): `Moved` when it is another by now. */
+  on?: Pick<Action, 'updatedAt'> | null,
 ): Promise<Action> {
-  const at = now();
   const had = await db
     .selectFrom('launch_config')
     .selectAll()
     .where('id', '=', config)
     .executeTakeFirst();
-  await db
+  const at = laterThan(had?.form_updated_at);
+  const done = await db
     .updateTable('launch_config')
     .set({
       form_title: settings.title,
@@ -422,7 +426,13 @@ export async function setAction(
       ...(had?.form_title == null ? { form_created_at: at } : {}),
     })
     .where('id', '=', config)
-    .execute();
+    .$if(on !== undefined, (q) =>
+      on?.updatedAt
+        ? q.where('form_updated_at', '=', on.updatedAt)
+        : q.where('form_updated_at', 'is', null),
+    )
+    .executeTakeFirst();
+  if (had && Number(done.numUpdatedRows) !== 1) throw new Moved();
   // AFS-493: what a signed link runs, changed by somebody: they do not approve it.
   const has = await db
     .selectFrom('launch_config')
@@ -1231,9 +1241,18 @@ export async function pinAction(
   commit: string,
   by: { id: string; login: string },
 ): Promise<void> {
+  const had = await db
+    .selectFrom('launch_config')
+    .select('form_updated_at')
+    .where('id', '=', config)
+    .executeTakeFirst();
   await db
     .updateTable('launch_config')
-    .set({ form_commit: commit, form_follow: 0, form_updated_at: now() })
+    .set({
+      form_commit: commit,
+      form_follow: 0,
+      form_updated_at: laterThan(had?.form_updated_at),
+    })
     .where('id', '=', config)
     .execute();
   await noteChanges(db, { kind: 'operation', id: config }, ['publication.form_commit'], by);

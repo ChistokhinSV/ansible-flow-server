@@ -162,6 +162,12 @@ describe('secret providers', () => {
         settings: { address: 'https://vault.example.net:8200', auth: 'token' },
         workspaces: ['w1'],
         secret: { token: 'hvs.fictional-token' },
+        was: {
+          key: 'corp-vault',
+          name: 'Corp Vault',
+          settings: { address: 'https://vault.example.net:8200', auth: 'approle', authMount: 'ar' },
+          workspaces: ['w1'],
+        },
       },
     ]);
   });

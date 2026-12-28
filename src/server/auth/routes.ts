@@ -3,8 +3,10 @@
 //   /api/v1/session            sign in (POST), who am I (GET), sign out (DELETE)
 //   /api/v1/session/password   change my password
 //   /api/v1/users, /groups     administrators: people and groups
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
+import { refuseChanged, WAS, type Was } from '../changedSince';
 import type { Schema } from '../db/schema';
 import type { Logger } from '../log';
 import { getWorkspace } from '../projects/store';
@@ -554,6 +556,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
     webhookUrl?: string | null;
     admin?: boolean;
     disabled?: boolean;
+    was?: Was;
   };
   app.patch<{ Params: { id: string }; Body: UserChangeBody }>(
     '/api/v1/users/:id',
@@ -566,16 +569,19 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
           webhookUrl: optional(2000),
           admin: { type: 'boolean' },
           disabled: { type: 'boolean' },
+          was: WAS,
         }),
       },
     },
     answering(async (request, reply) => {
       const me = administrator(request, reply);
       if (!me) return reply;
-      const user = await updateUser(db, request.params.id, request.body);
+      const { was, ...change } = request.body;
+      refuseChanged('The account', was, was && (await getUser(db, request.params.id)));
+      const user = await updateUser(db, request.params.id, change);
       // What changed, by name: a webhook's address can be its secret.
       request.log.info(
-        { by: me.login, login: user.login, changed: Object.keys(request.body).join(',') },
+        { by: me.login, login: user.login, changed: Object.keys(change).join(',') },
         'User changed',
       );
       return user;
@@ -649,36 +655,53 @@ export function registerAuth(app: FastifyInstance, deps: AuthDeps): void {
     },
   );
 
-  type GroupChangeBody = { name?: string; email?: string | null; webhookUrl?: string | null };
+  type GroupChangeBody = {
+    name?: string;
+    email?: string | null;
+    webhookUrl?: string | null;
+    was?: Was;
+  };
   app.patch<{ Params: { id: string }; Body: GroupChangeBody }>(
     '/api/v1/groups/:id',
     {
       schema: {
         ...ID,
-        ...body([], { name: text(64, 1), email: optional(320), webhookUrl: optional(2000) }),
+        ...body([], {
+          name: text(64, 1),
+          email: optional(320),
+          webhookUrl: optional(2000),
+          was: WAS,
+        }),
       },
     },
     answering(async (request, reply) => {
       const me = administrator(request, reply);
       if (!me) return reply;
-      const group = await updateGroup(db, request.params.id, request.body);
+      const { was, ...change } = request.body;
+      refuseChanged('The group', was, was && (await getGroup(db, request.params.id)));
+      const group = await updateGroup(db, request.params.id, change);
       request.log.info({ by: me.login, group: group.name }, 'Group changed');
       return group;
     }),
   );
 
-  app.put<{ Params: { id: string }; Body: { users: string[] } }>(
+  app.put<{ Params: { id: string }; Body: { users: string[]; was?: Was } }>(
     '/api/v1/groups/:id/members',
     {
       schema: {
         ...ID,
-        ...body(['users'], { users: { type: 'array', maxItems: 10_000, items: text(64, 1) } }),
+        ...body(['users'], {
+          users: { type: 'array', maxItems: 10_000, items: text(64, 1) },
+          // `{members: [...]}`: the logins the group had when it was read.
+          was: WAS,
+        }),
       },
     },
     answering(async (request, reply) => {
       const me = administrator(request, reply);
       if (!me) return reply;
       const before = (await getGroup(db, request.params.id))?.members ?? [];
+      refuseChanged('The group', request.body.was, { members: before });
       const group = await setMembers(db, request.params.id, request.body.users);
       // AFS-141: the audit entry says who joined and who left, by login.
       request.auditDetail = {

@@ -10,7 +10,7 @@ const canonical = (v: unknown): string =>
   );
 
 /** null, undefined and '' are one "not set"; the rest compares as JSON. */
-const same = (a: unknown, b: unknown) => {
+export const sameSetting = (a: unknown, b: unknown) => {
   const unset = (v: unknown) => v === undefined || v === null || v === '';
   if (unset(a) || unset(b)) return unset(a) && unset(b);
   return canonical(a) === canonical(b);
@@ -24,5 +24,5 @@ export function changedKeys(
 ): string[] {
   const was = (before ?? {}) as Record<string, unknown>;
   const now = (after ?? {}) as Record<string, unknown>;
-  return Object.keys(body).filter((key) => !same(was[key], now[key]));
+  return Object.keys(body).filter((key) => !sameSetting(was[key], now[key]));
 }

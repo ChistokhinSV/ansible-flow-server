@@ -432,7 +432,7 @@ describe('People and groups', () => {
     fireEvent.change(find, { target: { value: '' } });
     fireEvent.click(within(members).getByRole('button', { name: 'Save members' }));
     await within(members).findByText('Saved.');
-    expect(sent('PUT /groups/g1/members')).toEqual([{ users: ['u1'] }]);
+    expect(sent('PUT /groups/g1/members')).toEqual([{ users: ['u1'], was: { members: ['omar'] } }]);
     expect(heading.textContent).toBe('Members (1)');
 
     // The group's grants, each leading to its workspace.
@@ -456,7 +456,9 @@ describe('People and groups', () => {
     fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'net-ops' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByRole('heading', { name: 'net-ops', level: 1 });
-    expect(sent('PATCH /groups/g1')).toEqual([{ name: 'net-ops', email: null, webhookUrl: null }]);
+    expect(sent('PATCH /groups/g1')).toMatchObject([
+      { name: 'net-ops', email: null, webhookUrl: null, was: { email: null } },
+    ]);
   });
 
   it('is not there for someone who is not an administrator', async () => {

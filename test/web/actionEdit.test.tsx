@@ -202,7 +202,12 @@ describe("an action's launch form", () => {
     fireEvent.change(wait, { target: { value: '45' } });
     fireEvent.click(save);
     await vi.waitFor(() =>
-      expect(patched).toEqual([{ inputs: { wait_s: '45', devices: 'sw-core-09' } }]),
+      expect(patched).toEqual([
+        {
+          inputs: { wait_s: '45', devices: 'sw-core-09' },
+          was: { inputs: { wait_s: 30, devices: 'sw-core-09' } },
+        },
+      ]),
     );
     expect(await screen.findByText(/Saved: the operation and its form/)).toBeTruthy();
     // A value refused is said at its field.
@@ -404,6 +409,61 @@ describe('a pinned publication', () => {
         to: LATEST,
       }),
     );
+  });
+});
+
+// R1T6-2: the later save put back the scope and On that somebody else had just changed.
+describe('a form somebody else saved meanwhile', () => {
+  it('keeps what is typed, says what they changed, and saves it on theirs', async () => {
+    const scope = { allow: ['edge'], max: 1 };
+    let saved: Record<string, unknown> = action;
+    const puts: Record<string, unknown>[] = [];
+    routes = {
+      ...pageRoutes(true),
+      'GET /operations/c1/publication': () => ({
+        body: { publication: saved, place, mayManage: true, grants: [], tokens: [] },
+      }),
+      'PUT /operations/c1/publication': (body) => {
+        const { was, ...sent } = body as { was: Record<string, unknown> };
+        puts.push(body as Record<string, unknown>);
+        if (was.enabled !== saved.enabled)
+          return {
+            status: 409,
+            body: {
+              error: 'changed_since',
+              message: 'It was changed by someone else',
+              now: { enabled: false, scope },
+            },
+          };
+        saved = { ...saved, ...sent };
+        return { body: saved };
+      },
+    };
+    section();
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the form' }));
+    const title = () => screen.getByRole('textbox', { name: /Title/ }) as HTMLInputElement;
+    fireEvent.change(title(), { target: { value: 'Restart one switch' } });
+    saved = { ...action, enabled: false, scope };
+    fireEvent.click(screen.getByRole('button', { name: 'Save the form' }));
+    const notice = await waitFor(() => {
+      const at = document.querySelector<HTMLElement>('[data-changed-since]');
+      if (!at) throw new Error('no notice yet');
+      return at;
+    });
+    expect(title().value).toBe('Restart one switch');
+    expect(notice.textContent).toMatch(/Enabled: on before, off now/);
+    expect(notice.textContent).toMatch(/Device scope: none before, edge, at most one device now/);
+    // Saved again as it is: refused again, never over theirs.
+    fireEvent.click(screen.getByRole('button', { name: 'Save the form' }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep their changes and save mine' }));
+    expect(await screen.findByText('The published operation is changed.')).toBeTruthy();
+    expect(saved).toMatchObject({
+      title: 'Restart one switch',
+      enabled: false,
+      scope,
+      asked: action.asked,
+    });
   });
 });
 

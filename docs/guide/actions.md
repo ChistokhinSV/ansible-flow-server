@@ -18,7 +18,10 @@ operation's ID; the address `/operations/<id>/edit` opens that section). The sam
 the operation's **Launch** tab shows first: see [Launching a run](runs.md#launching-a-run).
 
 - **Title** and **What it does**: plain words shown to runners (_Restart the edge switch_). Whoever
-  saves the form last becomes its **owner**, named to runners when something goes wrong.
+  saves the form last becomes its **owner**, named to runners when something goes wrong. If somebody
+  else saves the form while you have it open, your save is refused and says what they changed:
+  **Keep their changes and save mine**, or **Drop mine, show what is saved**. The operation's other
+  settings, schedules, credentials, people, groups, workers and sign-in work the same way.
 - **What it asks**: tick only the inputs the runner should choose, giving each a friendly label and
   help text. Unticked inputs stay locked to the operation's values (secrets are never asked —
   supply them via [credentials](credentials.md)).

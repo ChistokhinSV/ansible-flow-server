@@ -4,8 +4,10 @@
 //   POST /api/v1/admin/ldap-directories/:id/sync  brings its people in step now
 // Signing in is the password sign-in (auth/routes.ts): a login with no password here is tried
 // against the directories.
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
+import { refuseChanged, WAS, type Was } from '../../changedSince';
 import type { Schema } from '../../db/schema';
 import type { MasterKey } from '../../secrets/masterKey';
 import { administrator, inSession } from '../guards';
@@ -107,17 +109,23 @@ export function registerLdap(
     }),
   );
 
-  app.patch<{ Params: { id: string }; Body: Partial<DirectoryInput> }>(
+  app.patch<{ Params: { id: string }; Body: Partial<DirectoryInput> & { was?: Was } }>(
     '/api/v1/admin/ldap-directories/:id',
     {
       schema: {
         ...ID,
-        body: { type: 'object', additionalProperties: false, properties: DIRECTORY },
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { ...DIRECTORY, was: WAS },
+        },
       },
     },
     answering(async (request, reply) => {
       if (!inSession(request, reply, true)) return reply;
-      return updateDirectory(db, deps.key, request.params.id, request.body);
+      const { was, ...change } = request.body;
+      refuseChanged('The directory', was, was && (await getDirectory(db, request.params.id)));
+      return updateDirectory(db, deps.key, request.params.id, change);
     }),
   );
 
