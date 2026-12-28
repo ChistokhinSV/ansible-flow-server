@@ -94,11 +94,15 @@ are secrets, so the word `False` would be masked wherever it shows in the run's 
 ## What a run hides
 
 The secret values of a run (its credentials, its secret inputs, what it read from a secret provider)
-read `********` in its output, on its page and in what its steps said. So does the base64 of a
-value, alone or inside a longer text (a basic sign-in header `user:password`, a manifest), also in
-its URL form and wrapped over lines. Values shorter than four characters are not hidden, as they
-stand in ordinary words. A value a task changed in another way (reversed, hashed, one part of it, base64
-made twice) is not recognised: use `no_log: true` on a task that handles one.
+read `********` in its output, on its page and in what its steps said, and so in the files the
+server keeps of it. An input is secret when its flow says `secret: true`, whatever its name; one the
+flow says nothing of is secret when its name looks it. Each variable of an environment credential is
+a secret: an ordinary word in one is hidden in messages and values, while the devices, steps and
+results of the run stay readable. The base64 of a value is hidden too, alone or inside a longer text
+(a basic sign-in header `user:password`, a manifest), also in its URL form and wrapped over lines.
+Values shorter than four characters are not hidden, as they stand in ordinary words. A value a task
+changed in another way (reversed, hashed, one part of it, base64 made twice) is not recognised: use
+`no_log: true` on a task that handles one.
 
 ## The master key
 

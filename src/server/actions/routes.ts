@@ -43,6 +43,7 @@ import {
   keepPlan,
   planOf,
   planRefusal,
+  type RunPlan,
   runnerPlan,
 } from '../launch/plan';
 import {
@@ -818,6 +819,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       config: string,
       shown: Record<string, unknown>,
       replyTo: string | undefined,
+      devices: string[] | undefined,
     ) => {
       const since = new Date(Date.now() - TWIN_MS).toISOString();
       const rows = await db
@@ -828,6 +830,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           'run.number',
           'run.created_at',
           'run.inputs_shown_json',
+          'run.plan_json',
           'launch_reply.object',
         ])
         .where('run.requested_by', '=', by)
@@ -841,6 +844,9 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
       return rows.find((r) => {
         if ((r.object ?? undefined) !== replyTo) return false;
         try {
+          // A run held to other devices is not this one.
+          const plan = r.plan_json ? (JSON.parse(r.plan_json) as RunPlan) : undefined;
+          if (plan && canonical(plan.devices ?? []) !== canonical(devices ?? [])) return false;
           return canonical(JSON.parse(r.inputs_shown_json)) === same;
         } catch {
           return false;
@@ -924,12 +930,13 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
           field: 'reply',
           message: `reply is a ${SYSTEM_NAME[system]} ${system === 'netbox' ? 'object (dcim.device:1)' : 'event (event:2048)'}`,
         });
-      // AFS-422: a signed link has nobody to confirm the devices: a partial pick is refused.
-      const devices = signed ? undefined : request.body?.devices;
+      const devices = request.body?.devices;
       const prepared = await prepareLaunch(deps, settled, {
         mode: action.mode,
         inputs: filled.texts,
         ...(devices ? { devices } : {}),
+        // AFS-422: a signed link has nobody to confirm the devices: a partial pick is refused.
+        ...(signed ? { unattended: true } : {}),
       });
       // The repository was looked at again just now: its newest commit may be another.
       if (prepared.form && (await moved(prepared.form))) return undefined;
@@ -968,7 +975,7 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
             link: { type: 'boolean' },
             // AFS-207: run again although the same values ran a moment ago.
             again: { type: 'boolean' },
-            // AFS-422: the devices the person confirmed (a flow that wraps a playbook).
+            // The devices the run is held to, or confirmed ones (AFS-422).
             devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
             // AFS-436: the fingerprint of the plan the runner was shown (`check`).
             expect: { type: 'string', pattern: '^sha256:[0-9a-f]{64}$' },
@@ -1035,7 +1042,13 @@ export function registerActions(app: FastifyInstance, deps: ActionDeps): void {
         const twin =
           signed || request.body?.again
             ? undefined
-            : await twinOf(user.id, config.id, shown, replyTo && system ? replyTo : undefined);
+            : await twinOf(
+                user.id,
+                config.id,
+                shown,
+                replyTo && system ? replyTo : undefined,
+                plan.devices,
+              );
         if (twin) {
           const seconds = Math.max(
             1,

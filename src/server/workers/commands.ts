@@ -24,6 +24,7 @@ import { serverMeta } from '../meta';
 import type { Git } from '../projects/git';
 import { keepInspected } from '../runs/debugStore';
 import { hide } from '../runs/hide';
+import { type Mask, maskAnswer, maskJson } from '../runs/hideRun';
 import { type ProbeSecrets, probeSecretsOf } from '../runs/probes';
 import type { RunQueue, StepRecord } from '../runs/queue';
 import { type DriveAsk, type InspectAsk, pauseRefusal } from '../runs/stepping';
@@ -60,7 +61,7 @@ export interface WorkerCommandsDeps {
   key: MasterKey;
   log: Logger;
   /** Masks a run's text with the secrets this node sent its worker (when it was this node). */
-  mask: (run: string, text: string) => string;
+  mask: (run: string) => Mask;
 }
 
 const answerId = (id: string) => `answer:${id}`;
@@ -173,7 +174,7 @@ export class WorkerCommands {
     if (command.kind === 'inspect') {
       const reply = body as InspectReply;
       // The run masked it; the server masks again with the values it sent.
-      const answer = JSON.parse(this.deps.mask(run, JSON.stringify(reply.answer ?? {})));
+      const answer = maskAnswer(reply.answer ?? {}, this.deps.mask(run));
       kept = { ...reply, answer };
       await keepInspected(
         this.deps.db,
@@ -368,7 +369,7 @@ export class WorkerCommands {
   async probeAnswer(worker: Worker, id: string, answer: InventoryAnswer): Promise<void> {
     await this.probeQuestion(worker, id);
     const values = this.probeHidden.get(id);
-    const masked = values?.length ? JSON.parse(hide(JSON.stringify(answer), values)) : answer;
+    const masked = values?.length ? maskJson(answer, (t) => hide(t, values)) : answer;
     await this.keepAnswer(worker, null, id, { answer: masked });
   }
 

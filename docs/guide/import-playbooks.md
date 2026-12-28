@@ -94,8 +94,8 @@ operation, and after the branch moved, works this out again:
   of the playbook on other hosts skips them. None left: the launch is refused.
 - **A pick that only partly survives** (a name the inventory does not have, a device outside the
   limit) is named, and you confirm: "Run on 1 device: fw-01? Not on fw-07 (not in hosts.yml)."
-  Through the API, send `devices` with exactly the devices that remain. A schedule or a signed link
-  has nobody to confirm, so it is refused.
+  Through the API, send `devices` with the devices that remain (or fewer of them). A schedule or a
+  signed link has nobody to confirm, so it is refused.
 - **The controller is a separate permission.** A play on `localhost`, a task delegated to it or a
   `local_action` runs only when the operation's **Its playbooks may work on the controller** is on;
   otherwise the launch is refused and names the file and line. Work on the controller is never

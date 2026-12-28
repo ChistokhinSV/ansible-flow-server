@@ -2,8 +2,6 @@
 //   POST /api/v1/runs/:id/give-up   Give up on it: an out-of-contact run is lost now, and so is one
 //                                   whose container engine does not answer (AFS-505)
 // and, for GET /api/v1/runs/:id (routes.ts), how far a lost or out-of-contact run got per host.
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { signedIn } from '../auth/guards';
@@ -27,14 +25,9 @@ import { CONTROLLERS, type Run, type RunQueue } from './queue';
 const text = (max: number, min = 0) => ({ type: 'string', minLength: min, maxLength: max });
 const ID = { params: { type: 'object', properties: { id: text(64, 1) }, required: ['id'] } };
 
-/** A run's designer events, segment by segment (AFS-28): the steps' titles are in them. */
+/** A run's designer events without its secrets, segment by segment (AFS-28). */
 export async function eventsOf(queue: RunQueue, id: string): Promise<string> {
-  const segments = await queue.segments(id);
-  const last = await queue.runDir(id);
-  const dirs = segments.length ? segments.map((s) => s.dir) : last ? [last] : [];
-  return (
-    await Promise.all(dirs.map((d) => readFile(join(d, 'events.jsonl'), 'utf8').catch(() => '')))
-  ).join('\n');
+  return (await queue.events(id)).join('\n');
 }
 
 /**

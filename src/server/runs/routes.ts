@@ -22,7 +22,7 @@ import { closeGates, type Gate, gatesOf } from '../approvals/gates';
 import { signedIn } from '../auth/guards';
 import type { Schema } from '../db/schema';
 import { getWorkspace } from '../projects/store';
-import { lostReportOf } from './contactRoutes';
+import { eventsOf, lostReportOf } from './contactRoutes';
 import { readBefore } from './cursor';
 import type { RunHub, RunNews } from './hub';
 import { withNames } from './people';
@@ -120,15 +120,6 @@ export function registerRuns(
         ...(decided ? { decidedAgainst: decided } : {}),
       };
     });
-  };
-  /** A run's events: a run of a flow with approvals ran in segments, a folder each (AFS-28). */
-  const eventsOf = async (id: string): Promise<string> => {
-    const segments = await queue.segments(id);
-    const last = await queue.runDir(id);
-    const dirs = segments.length ? segments.map((s) => s.dir) : last ? [last] : [];
-    return (
-      await Promise.all(dirs.map((d) => readFile(join(d, 'events.jsonl'), 'utf8').catch(() => '')))
-    ).join('\n');
   };
   /** AFS-147: one run as its page shows it: what it ran with, named. */
   const nameOne = async (run: Run | undefined) => {
@@ -269,7 +260,7 @@ export function registerRuns(
     async (request, reply) => {
       if (!signedIn(request, reply)) return reply;
       if (!(await queue.get(request.params.id))) return reply.code(404).send(NONE);
-      const events = await eventsOf(request.params.id);
+      const events = await eventsOf(queue, request.params.id);
       return { entries: hostOutput(events, request.params.node, request.params.host) };
     },
   );
@@ -298,10 +289,10 @@ export function registerRuns(
       // waited at (and how it was decided) after the segment that ended there.
       const segments = await queue.segments(id);
       const gates = db && segments.length ? await gatesOf(db, id) : [];
-      if (!gates.length) return { steps: hostSteps(await eventsOf(id), host) };
+      if (!gates.length) return { steps: hostSteps(await eventsOf(queue, id), host) };
       const steps: ReturnType<typeof hostSteps> = [];
       for (const segment of segments) {
-        const events = await readFile(join(segment.dir, 'events.jsonl'), 'utf8').catch(() => '');
+        const [events = ''] = await queue.events(id, [segment.dir]);
         steps.push(...hostSteps(events, host));
         for (const gate of gates)
           if (gate.segment === segment.name && gate.hosts?.includes(host))

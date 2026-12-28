@@ -2,7 +2,7 @@
 // makes of it, and ordinary words stay as they are.
 import { describe, expect, it } from 'vitest';
 import { hide } from '../../src/server/runs/hide';
-import { maskSummaries } from '../../src/server/runs/summaries';
+import { maskAnswer, maskEvents, maskView, secretTexts } from '../../src/server/runs/hideRun';
 
 const b64 = (text: string) => Buffer.from(text).toString('base64');
 const SECRET = 'Fict1onal-pass';
@@ -60,7 +60,7 @@ describe('hide', () => {
 
   it('hides it in what a failed task said, in the run a page shows', () => {
     const msg = `refused: ${b64(SECRET)}`;
-    const view = maskSummaries(
+    const view = maskView(
       {
         summary: {
           problems: { A: { 'fw-01': { task: 'Push', status: 'failed', msg } } },
@@ -76,5 +76,64 @@ describe('hide', () => {
       msg: 'refused: ********',
     });
     expect(view.summary.failures[0]?.host).toBe('fw-01');
+  });
+});
+
+describe('what a run did, masked', () => {
+  // An environment credential can hold ordinary words.
+  const mask = (t: string) => hide(t, ['failed', 'sw-edge-01', 'result', '48151623']);
+
+  it('keeps the results, devices and steps whatever word is a secret', () => {
+    const event = {
+      event: 'result',
+      status: 'failed',
+      host: 'sw-edge-01',
+      node: 'A',
+      task: '[a] route failed',
+      action: 'ansible.builtin.group_by',
+      group: 'flow_a_failed',
+      msg: 'login failed on sw-edge-01',
+    };
+    const stats = {
+      event: 'stats',
+      hosts: { 'sw-edge-01': { failures: 1 } },
+      custom: {
+        afd_hostsets: { flow_gate_waiting: ['sw-edge-01'] },
+        afd_outputs: { 'sw-edge-01': { result: 48151623, note: 'pin 48151623' } },
+      },
+    };
+    const [one, two] = maskEvents(`${JSON.stringify(event)}\n${JSON.stringify(stats)}\n`, mask)
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+    expect(one).toEqual({ ...event, msg: 'login ******** on ********' });
+    expect(two).toEqual({
+      ...stats,
+      custom: {
+        ...stats.custom,
+        afd_outputs: { 'sw-edge-01': { result: '********', note: 'pin ********' } },
+      },
+    });
+    const view = {
+      summary: {
+        hosts: ['sw-edge-01'],
+        nodes: { A: { failed: ['sw-edge-01'] } },
+        problems: { A: { 'sw-edge-01': { task: 'T', status: 'failed', msg: 'it failed' } } },
+      },
+    };
+    expect(maskView(view, mask).summary).toEqual({
+      ...view.summary,
+      problems: { A: { 'sw-edge-01': { task: 'T', status: 'failed', msg: 'it ********' } } },
+    });
+  });
+
+  it('takes a list or an object of secrets by its parts, and leaves short ones', () => {
+    expect(secretTexts([{ pin: 48151623, user: 'dana.w', on: true }, 'abc'])).toEqual([
+      '48151623',
+      'dana.w',
+    ]);
+    expect(maskAnswer({ children: [{ name: 'pin', type: 'int', value: 48151623 }] }, mask)).toEqual(
+      { children: [{ name: 'pin', type: 'int', value: '********' }] },
+    );
   });
 });

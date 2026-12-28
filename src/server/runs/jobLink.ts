@@ -95,6 +95,11 @@ export interface JobLink {
   runServer(): Promise<{ url: string; verifyTls: boolean; token: string } | undefined>;
   /** The run begins to change anything: false when the worker no longer holds it. */
   start(dir: string): Promise<boolean>;
+  /**
+   * What nobody may read in the events the engine writes into `dir`, before it starts. Absent on a
+   * remote worker, whose folders nobody else reads and which masks what it sends.
+   */
+  guard?(dir: string, hidden: readonly string[]): Promise<void>;
   addSegment(segment: { name: string; dir: string }): Promise<boolean>;
   /** AFS-177: a step-by-step run's pause (null: going on), with the view so far. */
   paused(title: string | null, after: boolean, view?: RunView): void;
@@ -173,6 +178,8 @@ export class LocalLink implements JobLink {
   private readonly out: OutputFile;
   /** The newest view not kept yet, when one was kept, and the keeping of it. */
   private last: RunView | undefined;
+  /** The folders whose events may hold values the engine does not know as secrets. */
+  private readonly guarded: string[] = [];
   private keptAt = 0;
   private later: NodeJS.Timeout | undefined;
   private keeping: Promise<void> = Promise.resolve();
@@ -266,6 +273,8 @@ export class LocalLink implements JobLink {
   }
 
   async leave(): Promise<void> {
+    // Its container may still write them: they stay as they are, masked for who reads them.
+    this.guarded.length = 0;
     this.keepLast();
     await this.keeping;
   }
@@ -382,6 +391,11 @@ export class LocalLink implements JobLink {
     return this.deps.queue.start(this.id, this.job.token, new Date(), dir);
   }
 
+  async guard(dir: string, hidden: readonly string[]): Promise<void> {
+    await this.deps.queue.guardEvents(this.id, dir, hidden);
+    this.guarded.push(dir);
+  }
+
   addSegment(segment: { name: string; dir: string }) {
     return this.deps.queue.addSegment(this.id, this.job.token, segment);
   }
@@ -429,8 +443,9 @@ export class LocalLink implements JobLink {
 
   async earlierEvents(): Promise<string[]> {
     const before = await this.patiently(() => this.deps.queue.segments(this.id));
-    return Promise.all(
-      before.map((b) => readFile(join(b.dir, 'events.jsonl'), 'utf8').catch(() => '')),
+    return this.deps.queue.events(
+      this.id,
+      before.map((b) => b.dir),
     );
   }
 
@@ -502,5 +517,14 @@ export class LocalLink implements JobLink {
     // AFS-116: the run's token ends with this turn (a run waiting for a person gets a new one).
     await revokeRunTokens(this.deps.db, this.id).catch(() => undefined);
     await this.out.end();
+    for (const dir of this.guarded)
+      await this.deps.queue
+        .settleEvents(this.id, dir)
+        .catch((e) =>
+          this.deps.log.warn(
+            { err: e, run: this.id },
+            "A run's events could not be written again without its secrets: they are masked when read",
+          ),
+        );
   }
 }

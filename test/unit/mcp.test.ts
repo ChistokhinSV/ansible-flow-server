@@ -242,6 +242,36 @@ for (const [name, config] of databases) {
           .isError,
       ).toBe(true);
 
+      // What a tool does not take is refused, never dropped, and nothing starts.
+      const runs = async () =>
+        (await db().selectFrom('run').select('id').execute()).map((r) => r.id);
+      const before = await runs();
+      const of = { operation: 'net/edge/Change', mode: 'check' };
+      for (const [tool, args, words] of [
+        ['run_launch', { ...of, step: 'true' }, 'step must be true or false'],
+        ['run_launch', { ...of, step: 1 }, 'step must be true or false'],
+        ['run_launch', { ...of, step: 'yes' }, 'step must be true or false'],
+        ['run_launch', { ...of, hosts: ['fw-edge-01'] }, 'Unknown argument hosts: it takes'],
+        ['run_launch', { ...of, limit: ['fw-edge-01'] }, 'limit must be text'],
+        ['run_launch', { ...of, devices: 'fw-edge-01' }, 'devices must be a list of text'],
+        ['run_launch', { ...of, inputs: { devices: {} } }, 'inputs.devices must be text'],
+        ['run_check', { mode: 'check' }, 'operation is needed: text'],
+        ['run_list', { project: {} }, 'project must be text'],
+        ['run_list', { mine: 'true' }, 'mine must be true or false'],
+        ['run_list', { flow: 'x' }, 'Unknown argument flow'],
+        ['inbox', { workspace: 5 }, 'workspace must be text'],
+        ['project_list', { workspace: 'net' }, 'Unknown argument workspace: it takes none'],
+      ] as const) {
+        const r = await call(omar, tool, args);
+        expect(r.isError, `${tool} ${JSON.stringify(args)}: ${r.text}`).toBe(true);
+        expect(r.text).toContain(words);
+      }
+      expect(await runs()).toEqual(before);
+      const held = await json(omar, 'run_check', { ...of, devices: ['fw-edge-01'] });
+      expect(held.plan.devices).toEqual(['fw-edge-01']);
+      const typed = await json(omar, 'run_check', { ...of, inputs: { devices: ['fw-edge-01'] } });
+      expect(typed.targets).toEqual(['fw-edge-01']);
+
       const launched = await json(omar, 'run_launch', { operation: 'net/edge/Change' });
       expect(launched).toMatchObject({ state: 'queued', flow: 'Engine test · approval segments' });
       // AFS-338: where it may go, in the queue's words: the default tags, then the last resort.

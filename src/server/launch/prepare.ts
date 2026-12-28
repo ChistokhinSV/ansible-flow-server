@@ -2,6 +2,8 @@
 // commit, the flow, the inputs read as the flow's types, the hosts it targets. Nothing runs
 // here; the answer is what a run is made from, or everything that stands in its way.
 
+import { effectiveTargets } from '@ansible-flow/core/engine/targets';
+import { modelOf } from '@ansible-flow/core/flow/model';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
 import {
@@ -36,16 +38,17 @@ import { approvalProblem } from './approvalPlaces';
 import { type ConfigTarget, flowAt, fullCommit, type LaunchConfig, type RunMode } from './configs';
 import { type Happens, happensOf } from './happens';
 import { insideSteps } from './insideSteps';
+import { askedDevices, narrowed, notAmong } from './narrowed';
 import { stepDevicesOf } from './reach';
 import { type SavedAt, savedAt } from './savedAt';
 import type { StepDevices } from './stepDevices';
 import { type TypedHosts, typedHostsOf } from './typedHosts';
 import { givenValue, valueText } from './values';
 import {
+  CONTROLLER,
   type DroppedDevice,
   playbookSteps,
   readPlaybook,
-  sameDevices,
   wrappedDevices,
 } from './wrapped';
 
@@ -77,11 +80,13 @@ export interface LaunchRequest {
   environment?: string;
   inventory?: string;
   /**
-   * AFS-422: a flow that wraps a playbook: the devices the person confirmed, when the pick only
-   * partly survives the inventory and the limit. It must be exactly the devices the launch works
-   * out now; a schedule or a link never gives it, so such a launch is refused.
+   * The devices the run is held to: each one the launch would reach without it, else it is
+   * refused. AFS-422: for a flow that wraps a playbook it also confirms a pick that only partly
+   * survives the inventory and the limit.
    */
   devices?: string[];
+  /** AFS-422: nobody is there to confirm such a pick (a signed link): it is refused. */
+  unattended?: boolean;
   /**
    * AFS-426: read the operation's dynamic workspace inventory again before the run, for a device
    * just added to its source; else the run takes its newest good answer.
@@ -144,11 +149,14 @@ export interface PreparedLaunch {
   /** AFS-177: run step by step (launch pages, API, MCP; never a schedule or an action). */
   step?: StepAsked;
   /**
-   * AFS-422: a flow that wraps a playbook: the devices it runs on, and what its limit file holds
-   * (the devices, and localhost when the operation lets the playbook work on the controller).
+   * AFS-422: a flow that wraps a playbook, or a launch that named its devices: the devices it runs
+   * on, and what its limit file holds (the devices, and localhost when work on the controller
+   * belongs to it).
    */
   devices?: string[];
   limitHosts?: string[];
+  /** The launch named fewer devices than it would run on. */
+  narrowed?: true;
   /** AFS-463: the devices some steps reach besides those the run starts on, before any limit. */
   stepDevices?: StepDevices[];
   /** AFS-463: the hosts the limit names, when it is names and groups: it narrows `stepDevices`. */
@@ -604,7 +612,14 @@ export async function prepareLaunch(
       .executeTakeFirst()
   )?.form_scope;
   const files = () => deps.git.files(project.id, commit);
-  let wrapped: { devices: string[]; limitHosts: string[] } | undefined;
+  let wrapped: { devices: string[]; limitHosts: string[]; narrowed?: true } | undefined;
+  const asked = request.devices && askedDevices(request.devices);
+  const refuseDevices = (message: string): Prepared => ({
+    ok: false,
+    problems: [{ field: 'devices', message }],
+    form,
+  });
+  if (asked && 'problem' in asked) return refuseDevices(asked.problem);
   const sets = new Set<string>();
   const playbooks = playbookSteps(flow.doc);
   if (playbooks.length) {
@@ -631,7 +646,8 @@ export async function prepareLaunch(
         form,
       };
     form.devices = { run: held.devices, dropped: held.dropped };
-    if (held.dropped.length && !(request.devices && sameDevices(request.devices, held.devices))) {
+    const other = asked?.names.filter((n) => !held.devices.includes(n)) ?? [];
+    if (held.dropped.length && (!asked || other.length || request.unattended)) {
       const not = held.dropped.map((d) => `${d.name} (${d.why})`).join(', ');
       return {
         ok: false,
@@ -645,7 +661,14 @@ export async function prepareLaunch(
         error: 'confirm_devices',
       };
     }
-    wrapped = { devices: held.devices, limitHosts: held.limit };
+    if (other.length) return refuseDevices(notAmong(other, held.devices));
+    const runs = asked ? held.devices.filter((d) => asked.names.includes(d)) : held.devices;
+    if (asked) form.devices = { run: runs, dropped: held.dropped };
+    wrapped = {
+      devices: runs,
+      limitHosts: held.limit.filter((h) => runs.includes(h) || CONTROLLER.has(h)),
+      ...(runs.length < held.devices.length ? { narrowed: true as const } : {}),
+    };
   }
 
   // AFS-463: the devices steps reach on their own. An operation held to a device scope has the
@@ -663,6 +686,22 @@ export async function prepareLaunch(
     inventory: namesOf,
     ...(scoped ? { read: readText, files, sets } : {}),
   });
+  if (asked && !playbooks.length) {
+    const names = await namesOf();
+    const held = narrowed({
+      names: asked.names,
+      targets,
+      ...(limit ? { limit } : {}),
+      ...(names ? { inventory: names } : {}),
+      ...(typedHosts ? { typedHosts } : {}),
+      stepDevices,
+      onController: [...effectiveTargets(modelOf(flow.doc)).values()].some((t) =>
+        CONTROLLER.has(t.trim()),
+      ),
+    });
+    if ('problem' in held) return refuseDevices(held.problem);
+    wrapped = { ...held, narrowed: true };
+  }
   const limitNames = stepDevices.length && limit ? await namesOf() : undefined;
   const limited = limit && limitNames ? hostsOf(limit, limitNames) : undefined;
   const limitedTo =

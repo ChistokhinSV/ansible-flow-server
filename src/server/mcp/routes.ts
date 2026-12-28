@@ -39,6 +39,7 @@ import { ACTIVE, type RunState } from '../runs/queue';
 import { summaryPlain } from '../runs/summaries';
 import { type RunTarget, targetsWords } from '../runs/targets';
 import { playTitle } from '../runs/words';
+import { argumentProblem } from './args';
 import { READ_TOOLS, ServerFlowIO } from './flowIO';
 import { MCP_CALL, MCP_HEADER } from './mark';
 
@@ -83,10 +84,22 @@ const LAUNCH = {
   ref: str('Another branch to run the newest commit of (needs rw on the flow)'),
   commit: str('A commit to run, its id: 7 to 40 hex digits (needs rw on the flow)'),
   limit: str("Ansible's --limit, in place of the operation's; empty: no limit"),
+  devices: {
+    type: 'array',
+    items: { type: 'string' },
+    minItems: 1,
+    description:
+      'Host names the run is held to: fewer than it would run on by its inputs. It is refused when a name is not one of those',
+  },
   inputs: {
     type: 'object',
     description: 'The flow\'s inputs as text, by name: "fw-edge-01, fw-edge-02" is a host list',
-    additionalProperties: { type: 'string' },
+    additionalProperties: {
+      anyOf: [
+        { type: ['string', 'number', 'boolean'] },
+        { type: 'array', items: { type: ['string', 'number'] } },
+      ],
+    },
   },
   step: {
     type: 'boolean',
@@ -1193,8 +1206,11 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
       let answer: Answer;
       try {
         if (READ_TOOLS.includes(name)) answer = await runTool(io, name, input);
-        else if (tools[name]) answer = await tools[name](input);
-        else answer = { text: `No tool ${name} on this server`, isError: true };
+        else if (tools[name]) {
+          const schema = SERVER_TOOLS.find((t) => t.name === name)?.inputSchema;
+          const wrong = schema && argumentProblem(schema, input);
+          answer = wrong ? { text: wrong, isError: true } : await tools[name](input);
+        } else answer = { text: `No tool ${name} on this server`, isError: true };
       } catch (e) {
         answer = { text: `Error: ${(e as Error).message}`, isError: true };
       }

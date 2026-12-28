@@ -919,7 +919,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'signed in',
     C,
   )(
-    'What a launch would run, or what stands in its way (422). `plan` is the facts it would run with (commit, flow, mode, targets and devices in order, inventory and its version, inputs with secrets only as given or stored, credentials, image, approvals, steps that change devices in a check); `expect` is their fingerprint, to launch with',
+    'What a launch would run, or what stands in its way (422). `plan` is the facts it would run with (commit, flow, mode, targets and devices in order, inventory and its version, inputs with secrets only as given or stored, credentials, image, approvals, steps that change devices in a check); `expect` is their fingerprint, to launch with. Send `devices` (host names) to hold the run to fewer devices than its inputs name: each must be one the launch would run on, else 422 and nothing runs',
     json(ANSWERS.launchCheck),
   ),
   'POST /api/v1/operations/:id/facts': S(
@@ -943,7 +943,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'administrators',
     C,
   )(
-    'Launch: the run goes in the queue. `expect` (from `check` with the same body) runs only that plan: when its facts changed, 409 `plan_changed` with the plan now, and nothing runs; a real run by a token at /api/v2 must send it (428 `plan_expected`). `readInventory` true reads a dynamic workspace inventory again first; `typedHosts` {hosts, group} adds hosts no inventory has to its inventory for this check run, in one of its groups (rw on the workspace)',
+    'Launch: the run goes in the queue. `expect` (from `check` with the same body) runs only that plan: when its facts changed, 409 `plan_changed` with the plan now, and nothing runs; a real run by a token at /api/v2 must send it (428 `plan_expected`). `readInventory` true reads a dynamic workspace inventory again first; `typedHosts` {hosts, group} adds hosts no inventory has to its inventory for this check run, in one of its groups (rw on the workspace). `devices` (host names) holds the run to fewer devices than its inputs name: each must be one the launch would run on, else 422 and nothing runs',
     one('Run', 201),
   ),
 
@@ -992,7 +992,7 @@ export const ROUTES: Record<string, RouteDoc> = {
     'may run the published operation',
     C,
   )(
-    "`expect` (from `check` with the same body) runs only that plan: 409 `plan_changed` with the plan now when it moved; a real run by a person's token at /api/v2 must send it (428), a signed link need not. `seen` (from the form) runs only what that form showed: 409 `operation_changed` with the `form` now when the mode, the commit, the inventory or the form moved; a real run by a signed-in page must send `seen` or `expect` (428 `page_outdated`). Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only",
+    "`expect` (from `check` with the same body) runs only that plan: 409 `plan_changed` with the plan now when it moved; a real run by a person's token at /api/v2 must send it (428), a signed link need not. `seen` (from the form) runs only what that form showed: 409 `operation_changed` with the `form` now when the mode, the commit, the inventory or the form moved; a real run by a signed-in page must send `seen` or `expect` (428 `page_outdated`). Run a published operation with the values it asks (inputs by name); an input it does not ask is refused. `devices` (host names) holds it to fewer devices, as for a launch. The run goes in the queue. `reply` (a NetBox object `dcim.device:1`, a Zabbix event `event:2048`) is where its result goes back when the operation says so. A system with no person runs it with a signed link: `Authorization: Bearer afsl_…`, in the header only",
     json(ANSWERS.publishedRunStarted, 201),
   ),
   'GET /api/v1/operations/published/runs/:id': S(

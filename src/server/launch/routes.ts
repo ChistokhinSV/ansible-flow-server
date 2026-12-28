@@ -158,7 +158,7 @@ const REQUEST = {
     environment: text(64, 1),
     inventory: text(500, 1),
     limit: text(500),
-    // AFS-422: the devices a person confirmed for a flow that wraps a playbook.
+    // The devices the run is held to; AFS-422: also what a person confirmed of a partial pick.
     devices: { type: 'array', maxItems: 10_000, items: text(255, 1) },
     // AFS-426: read the dynamic workspace inventory again first.
     readInventory: { type: 'boolean' },
