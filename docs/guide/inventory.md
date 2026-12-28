@@ -16,8 +16,9 @@ then the inventories the project's operations run with ("used by Edge lab hosts"
 the files that look like inventories: `hosts`, `inventory.*` at the top of the repository, the files
 and folders under `inventory/` or `inventories/`, and any other INI or YAML file at the top of the
 repository that reads as an inventory, such as `lab.ini` (a playbook, a `tox.ini` or a variables
-file does not). The tab starts at the one `ansible.cfg` names, else one an operation uses,
-else the first.
+file does not). When `ansible.cfg` names several, the first choice is all of them together, as a run
+reads them: of a variable written in two, it shows the value of the last. The tab starts at what
+`ansible.cfg` names, else the one an operation uses, else the first.
 
 A folder is read as Ansible reads a directory inventory: every file in it, `.ini` files too, with
 `host_vars/` and `group_vars/` beside it. Notes, backups and `.cfg` files are skipped, or what
@@ -38,6 +39,12 @@ A project with no inventory offers **New inventory**: an empty YAML inventory at
     inventory file, in `host_vars/` or in `group_vars/` (a file, or a file in a folder named after
     the host or group). Written in several of them, it has a row for each, and the last row is the
     value a run uses.
+
+A host has the name Ansible gives it: `sw-01:2222` and `"sw-01"` in a file are the device `sw-01`,
+and `[2001:db8::2]:22` is `2001:db8::2`. Use that name in a launch, a limit and a published
+operation; a rename keeps the port that is written with it. A name YAML reads as a number, a date or
+yes and no (`10:`) needs quotes (`"10":`): Ansible refuses a file with one, so a launch and a
+workspace inventory refuse it too and name the line.
 
 Problems Ansible would refuse in the files (a host written in two forms, a range it cannot read such
 as `sw[01-04]` for `sw[01:04]`, a group name Ansible warns

@@ -1012,6 +1012,8 @@ export interface InventoryNames {
   dynamic?: boolean;
   /** Not every file was read. */
   cut?: string;
+  /** Why Ansible reads none of the hosts of one of its files: the name of a host is a number. */
+  refused?: string;
   /** Its variables' definitions, where they were read. */
   defs?: Record<
     string,

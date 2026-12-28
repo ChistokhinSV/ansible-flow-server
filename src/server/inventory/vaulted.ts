@@ -3,13 +3,13 @@
 // the planner places a stand-in word, and the tagged text takes that word's place in its files.
 import { randomBytes } from 'node:crypto';
 import type { InventoryData } from '@ansible-flow/core/inventory/files';
-import {
-  type InventoryChangeOp,
-  type InventoryPlan,
-  type InventoryPlanError,
-  planInventoryChanges,
+import type {
+  InventoryChangeOp,
+  InventoryPlan,
+  InventoryPlanError,
 } from '@ansible-flow/core/inventory/plan';
 import { parseDocument, visit } from 'yaml';
+import { planNamed } from './ansibleNames';
 import { isVaultText } from './vaultText';
 
 interface StandIn {
@@ -84,7 +84,7 @@ function otherFile(
   return undefined;
 }
 
-/** `planInventoryChanges`, with a `set_var` whose value is a vaulted text written as `!vault`. */
+/** `planNamed`, with a `set_var` whose value is a vaulted text written as `!vault`. */
 export function planWithVaulted(
   data: InventoryData,
   ops: readonly InventoryChangeOp[],
@@ -102,7 +102,7 @@ export function planWithVaulted(
     });
     return { ...op, value: word };
   });
-  const plan = planInventoryChanges(data, plain);
+  const plan = planNamed(data, plain);
   if ('error' in plan) return plan;
   const elsewhere = otherFile(ops, plan);
   if (elsewhere) return elsewhere;

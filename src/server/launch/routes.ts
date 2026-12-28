@@ -12,7 +12,7 @@
 
 import { modelOf } from '@ansible-flow/core/flow/model';
 import { flowInputUses } from '@ansible-flow/core/flow/origin';
-import { buildVarIndex, indexInputs } from '@ansible-flow/core/inventory/varIndex';
+import { indexInputs } from '@ansible-flow/core/inventory/varIndex';
 import { checkInputs } from '@ansible-flow/core/run/launch';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { accessOf, atLeast } from '../access/grants';
@@ -33,6 +33,7 @@ import {
   inventoryTextAt,
   PROBE_INVENTORY,
 } from '../inventories/store';
+import { namesIndex } from '../inventory/ansibleNames';
 import { Overlay, refusedInventory } from '../inventory/inventory';
 import { rangeProblem } from '../inventory/ranges';
 import { GitError } from '../projects/git';
@@ -225,10 +226,11 @@ export async function inputOrigins(
     own && repo && deps.db
       ? await inventoryTextAt(deps.db, own.id, own.version, own.read).catch(() => undefined)
       : undefined;
-  const inventoryProblem = text
-    ? (await buildVarIndex(inventoryFs(text), { inventory: INVENTORY_FILE })).hosts
-        .map(rangeProblem)
-        .find((p) => p)
+  const named = text
+    ? await namesIndex(inventoryFs(text), { inventory: INVENTORY_FILE })
+    : undefined;
+  const inventoryProblem = named
+    ? (named.refused ?? named.hosts.map(rangeProblem).find((p) => p))
     : repo && !own
       ? await repoRefusal(deps, config.project, form)
       : undefined;

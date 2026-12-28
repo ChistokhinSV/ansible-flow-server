@@ -319,8 +319,9 @@ export function InventoryPage({
                   : [{ path: inventory }, ...data.inventories]
                 ).map((c) => (
                   <option key={c.path} value={c.path}>
-                    {c.path}
-                    {'named' in c && c.named ? ' · named by ansible.cfg' : ''}
+                    {'all' in c && c.all
+                      ? `${c.all.join(' + ')} · together, as ansible.cfg names them`
+                      : `${c.path}${'named' in c && c.named ? ' · named by ansible.cfg' : ''}`}
                     {'usedBy' in c && c.usedBy?.length ? ` · ${usedByWords(c.usedBy)}` : ''}
                   </option>
                 ))}
@@ -351,7 +352,9 @@ export function InventoryPage({
             restartLabel: 'Begin from the branch now',
             restartWords:
               'Take back the changes to those files, or begin them again from where the branch is now.',
-            ini: iniFile(inventory),
+            ini: (data.inventories.find((c) => c.path === inventory)?.all ?? [inventory]).some(
+              iniFile,
+            ),
             hostOf: async (name) =>
               (await inventoryApi.view(id, inventory, name)).model?.hosts.find(
                 (h) => h.name === name,

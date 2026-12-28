@@ -55,6 +55,21 @@ beforeAll(() => {
 });
 
 describe('the variables of an inventory, for a device scope', () => {
+  it('a host is the one Ansible names, with a port or in quotes too (R2T5-4)', async () => {
+    const ini = '[edge]\nlocalhost:22 ansible_host=192.0.2.7\n"fw-01" ansible_host=192.0.2.8\n';
+    const yaml = 'edge:\n  hosts:\n    "[::1]:22": { ansible_host: 192.0.2.9 }\n';
+    const { project, commit, tree } = await commitOf({ 'inv/a': ini, 'inv/b.yml': yaml });
+    const { defs } = await readInventoryVars(
+      git,
+      project,
+      commit,
+      tree,
+      { inventory: 'inv' },
+      NAMES,
+    );
+    expect(defs.ansible_host?.map((d) => d.scope.host)).toEqual(['localhost', 'fw-01', '::1']);
+  });
+
   it('ordinary files are read, whole, and nothing is refused', async () => {
     const { project, commit, tree } = await commitOf({
       'hosts.ini': `${INI}\n[edge:vars]\nansible_user=ops\n`,

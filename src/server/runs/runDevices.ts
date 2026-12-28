@@ -1,11 +1,11 @@
 // The devices a run was for, by its launch and its inventory at its commit. Asked only where the
 // run itself never said a word of its hosts (its worker or its server was killed in its first
 // seconds): it may have changed any of them, so they are named as not known, not left out.
-import { buildVarIndex } from '@ansible-flow/core/inventory/varIndex';
 import type { Kysely } from 'kysely';
 import { hostsOf, type InventoryNames } from '../actions/store';
 import type { Schema } from '../db/schema';
 import { INVENTORY_FILE, inventoryFs, inventoryTextAt } from '../inventories/store';
+import { namesIndex } from '../inventory/ansibleNames';
 import type { VarIndexes } from '../projects/vars';
 import { globbed, wantedNames } from './inventoryCheck';
 import type { Run } from './queue';
@@ -22,7 +22,7 @@ async function namesFor(
   const text = await inventoryTextAt(deps.db, own.id, own.version, own.read);
   return text === undefined
     ? undefined
-    : buildVarIndex(inventoryFs(text), { inventory: INVENTORY_FILE });
+    : namesIndex(inventoryFs(text), { inventory: INVENTORY_FILE });
 }
 
 /**

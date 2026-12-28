@@ -178,4 +178,44 @@ describe('a launch form reads the operation’s workspace inventory (AFS-429)', 
     });
     expect(check.status).toBe(200);
   });
+  it('offers and takes a device by the name Ansible gives it, never by its word in the file', async () => {
+    const text =
+      'all:\n  children:\n    branch:\n      hosts:\n        sw-09:2222:\n        "[2001:db8::2]:22":\n    core:\n      hosts:\n        fw-01:22:\n';
+    const saved = await call('dana', 'POST', `/inventories/${inventory}/changes`, {
+      base: 2,
+      text,
+    });
+    expect(saved.status).toBe(201);
+    const hosts = await call('otto', 'GET', `/operations/published/${operation}/hosts`);
+    expect(hosts.body.inGroup).toEqual({ branch: ['2001:db8::2', 'sw-09'] });
+    const check = (devices: string) =>
+      call('otto', 'POST', `/operations/${operation}/check`, { inputs: { devices } });
+    expect((await check('sw-09, 2001:db8::2')).status).toBe(200);
+    for (const other of ['fw-01', 'fw-01:22', 'sw-09:2222', '[2001:db8::2]:22']) {
+      const refused = await check(other);
+      expect([other, refused.status]).toEqual([other, 400]);
+      expect(refused.body.problems[0]).toMatchObject({ field: 'devices' });
+    }
+  });
+
+  it('a name YAML reads as a number is refused when saved, and by a launch when it is there', async () => {
+    const text = 'branch:\n  hosts:\n    sw-09:\n    10:\n';
+    const url = `/inventories/${inventory}/changes`;
+    const refused = await call('dana', 'POST', url, { base: 3, text });
+    expect(refused.status).toBe(422);
+    expect(refused.body.message).toMatch(/line 4: The host 10: .*Write it in quotes: "10"/);
+    // One saved by an older server.
+    await db()
+      .updateTable('workspace_inventory')
+      .set({ text })
+      .where('id', '=', inventory)
+      .execute();
+    const check = await call('otto', 'POST', `/operations/${operation}/check`, {
+      inputs: { devices: 'sw-09' },
+    });
+    expect(check.status).toBe(422);
+    expect(JSON.stringify(check.body)).toMatch(
+      /Ansible refuses the inventory: .*line 4: The host 10/,
+    );
+  });
 });

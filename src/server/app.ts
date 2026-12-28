@@ -39,6 +39,7 @@ import { WorkspaceInventories } from './inventories/store';
 import { registerInventory } from './inventory/routes';
 import { flowAt, LaunchConfigs } from './launch/configs';
 import { type InventoryReader, registerLaunch } from './launch/routes';
+import { layouts } from './layout/autoLayout';
 import { registerLibrarySave } from './library/routes';
 import type { Logger } from './log';
 import { registerMcp } from './mcp/routes';
@@ -213,6 +214,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (closing) setImmediate(() => app.server.closeIdleConnections());
   });
 
+  layouts.onFailure = (e) =>
+    deps.log.warn({ err: e }, 'Steps of a flow without positions are shown in one column');
   // First: their hooks see every route. The catalog describes and scopes them, the audit log
   // records what they change.
   // AFS-435: before the catalog, so a route gone from v1 says where it went, not a refusal.

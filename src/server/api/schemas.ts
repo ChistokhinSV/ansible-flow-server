@@ -2541,7 +2541,7 @@ export const ANSWERS = {
     {
       branch: str,
       commit: str,
-      inventories: listOf(obj({ path: str }, { named: bool, usedBy: strings })),
+      inventories: listOf(obj({ path: str }, { named: bool, all: strings, usedBy: strings })),
       mayChange: bool,
     },
     {

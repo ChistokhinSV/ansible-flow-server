@@ -20,11 +20,12 @@ import { diffFlows } from '@ansible-flow/core/flow/semanticDiff';
 import type { FlowDocument } from '@ansible-flow/core/flow/types';
 import { type PasteOptions, pasteSource } from '@ansible-flow/core/import/pasteTasks';
 import { applyEdits } from '@ansible-flow/core/yaml/edits';
-import { layoutLevel, shownLayout, shownPositions } from '@ansible-flow/node/autoLayout';
 import { mergeFlowTexts } from '@ansible-flow/node/flowMerge';
 import type { Kysely, Selectable } from 'kysely';
 import type { FlowDraftEditTable, FlowDraftTable, Schema } from '../db/schema';
+import { notReadable } from '../flows';
 import { addDevCommit, type DevBundle } from '../launch/dev';
+import { layoutLevel, shownLayout, shownPositions } from '../layout/autoLayout';
 import type { Logger } from '../log';
 import { FLOW_FILE } from '../projects/flows';
 import type { Git } from '../projects/git';
@@ -573,8 +574,12 @@ export class Drafts {
     // AFS-503: the draft is this text, and Save writes it back.
     if (!isUtf8(bytes)) throw new DraftError('refused', notUtf8([file]));
     const text = bytes.toString('utf8');
-    if (!parseFlow(text).doc)
-      throw new DraftError('refused', 'The flow cannot be read: fix it in git');
+    const parsed = parseFlow(text);
+    if (!parsed.doc)
+      throw new DraftError(
+        'refused',
+        `The flow cannot be read: ${notReadable(text, parsed.errors).replace(/\.$/, '')}. Fix it in git`,
+      );
     const at = now();
     const id = randomUUID();
     try {
@@ -815,7 +820,9 @@ export class Drafts {
     if (!found) throw new DraftError('not_found', 'No such level');
     return this.apply(id, by, {
       kind: 'tidyUp',
-      positions: await layoutLevel(found),
+      positions: await layoutLevel(found).catch((e: Error) => {
+        throw new DraftError('refused', `The steps could not be arranged: ${e.message}`);
+      }),
     } as FlowCommand);
   }
 

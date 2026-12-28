@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import type { InventoryModel } from '@ansible-flow/core/inventory/model';
 import { expandRange } from '@ansible-flow/core/inventory/origins';
 import type { InventoryChangeOp } from '@ansible-flow/core/inventory/plan';
-import { planInventoryChanges } from '@ansible-flow/core/inventory/plan';
 import type { Kysely } from 'kysely';
 import {
   isAlias,
@@ -21,6 +20,8 @@ import {
   type YAMLMap,
 } from 'yaml';
 import type { Schema } from '../db/schema';
+import { planNamed } from '../inventory/ansibleNames';
+import { hostWord } from '../inventory/hostName';
 import type { Revealed } from '../secrets/credentials';
 import { KIND_NAME } from '../secrets/kinds';
 import { type AnswerChange, answerToRead, changedAnswer, isAnswer } from './answer';
@@ -178,8 +179,13 @@ function connectionsOf(
     for (const [key, pair] of pairsOf(map))
       if (key === 'vars') vars(pair.value, { group: name });
       else if (key === 'hosts')
-        for (const [host, at] of pairsOf(pair.value))
-          vars(at.value, { hosts: expandRange(host) ?? [host] });
+        for (const [host, at] of pairsOf(pair.value)) {
+          const { name, port } = hostWord(host);
+          const hosts = expandRange(name) ?? [name];
+          // Another port is another address, as if it were written as the variable.
+          if (port) each?.({ hosts }, 'ansible_port', String(port));
+          vars(at.value, { hosts });
+        }
       else if (key === 'children')
         for (const [child, at] of pairsOf(pair.value)) group(child, at.value);
     inside.delete(map);
@@ -623,7 +629,7 @@ export async function runInventory(
   let places = read.places;
   if (ops.length && !isAnswer(text)) {
     const written = withAll(text);
-    const plan = planInventoryChanges(
+    const plan = planNamed(
       (written === text ? data : (await readData(written)).data) as never,
       ops,
     );

@@ -12,6 +12,7 @@ import { ignoredInFolder, iniHostWords } from '@ansible-flow/core/inventory/orig
 import { parseDocument } from 'yaml';
 import type { InventoryNames } from '../actions/store';
 import { INVENTORY_FILE } from '../inventories/store';
+import { hostWord, iniHost } from '../inventory/hostName';
 import { type Git, MAX_FILE_BYTES, type TreeEntry } from '../projects/git';
 import { gitFs, VARS_MAX_FILE_BYTES } from '../projects/vars';
 
@@ -171,7 +172,7 @@ async function readNow(
     if (isMap(given.hosts))
       for (const [host, vars] of Object.entries(given.hosts))
         for (const [k, v] of Object.entries(isMap(vars) ? vars : {}))
-          add(k, v, { kind: 'host', host });
+          add(k, v, { kind: 'host', host: hostWord(host).name });
     if (isMap(given.children)) for (const inner of Object.values(given.children)) group(inner);
   };
   for (const s of inv.sources) {
@@ -289,7 +290,8 @@ function iniVars(
       if (eq > 0) add(line.slice(0, eq).trim(), line.slice(eq + 1).trim(), { kind: 'group' });
       continue;
     }
-    const [host = '', ...words] = iniHostWords(line) ?? line.split(/\s+/);
+    const [, ...words] = iniHostWords(line) ?? line.split(/\s+/);
+    const host = iniHost(line).name;
     for (const word of words) {
       const eq = word.indexOf('=');
       if (eq > 0) add(word.slice(0, eq), word.slice(eq + 1), { kind: 'host', host });

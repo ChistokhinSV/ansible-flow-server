@@ -4,6 +4,7 @@
 //
 // The designer has them from 2.0.0 (`rangeProblem`); a line it names already is not named twice.
 import { isAlias, isMap, isScalar, parseDocument } from 'yaml';
+import { hostWord } from './hostName';
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 /** An IPv6 address with a port: its brackets are no range. */
@@ -34,7 +35,8 @@ function firstRange(name: string): { why: string } | { next: string } | undefine
 }
 
 export function rangeProblem(name: string): string | undefined {
-  let left = name;
+  // The brackets of `[192.0.2.7]:22` are no range.
+  let left = hostWord(name).name;
   for (let n = 0; n < 20; n++) {
     const range = firstRange(left);
     if (!range) return undefined;
