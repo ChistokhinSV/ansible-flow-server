@@ -10,10 +10,10 @@ import type { Schema, WorkspaceInventoryTable } from '../db/schema';
 import { hiddenValues } from '../inventory/mask';
 import type { Logger } from '../log';
 import { revealAll } from '../runs/credentials';
-import { hide } from '../runs/hide';
 import type { Revealed } from '../secrets/credentials';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
+import { hideSaid, secretShower } from '../secrets/said';
 import { ANSWER_FORM, answerText } from './answer';
 import { readProblem, sourceFile } from './source';
 import { neededByRuns } from './store';
@@ -258,6 +258,7 @@ export class InventoryReads {
     const every = row.every_minutes ?? 0;
     const next = every > 0 ? new Date(started.getTime() + every * 60_000).toISOString() : null;
     let secrets: string[] = [];
+    let given: string[] = [];
     try {
       const { image, why } = await this.deps.imageFor(row.environment_id);
       if (!image) throw new Error(why ?? 'No image to read it in');
@@ -272,7 +273,8 @@ export class InventoryReads {
         });
         try {
           credentials = await revealAll(db, this.deps.key, ids, resolver);
-          secrets = resolver.hidden();
+          given = resolver.hidden();
+          secrets = [...given];
         } finally {
           await resolver.close();
         }
@@ -285,7 +287,12 @@ export class InventoryReads {
       const out = await this.deps.read({ image, file, text: row.text, script, env });
       if (Buffer.byteLength(out) > ANSWER_MAX_BYTES)
         throw new Error('The answer is larger than 32 MiB');
-      const answer = answerText(out);
+      // The values the credentials keep secret, not an address: a source may give one back as a
+      // variable whose name does not say so. A run gets it; the pages do not show it.
+      const answer = answerText(
+        out,
+        secretShower([...given, ...credentials.flatMap((c) => Object.values(c.secret))]),
+      );
       const kept = await this.keep(row, answer, next, started);
       return { ok: true, ...kept, hosts: answer.hosts, groups: answer.groups };
     } catch (e) {
@@ -293,10 +300,7 @@ export class InventoryReads {
       // Hidden before it is cut: half a secret is one too. AFS-488: those of its text as well.
       const error = shortError(
         readProblem(
-          hide(
-            (e as Error).message,
-            [...secrets, ...hiddenValues(row.text)].filter((v) => v.length >= 4),
-          ),
+          hideSaid((e as Error).message, [...secrets, ...hiddenValues(row.text)]),
           row.text,
         ),
       );

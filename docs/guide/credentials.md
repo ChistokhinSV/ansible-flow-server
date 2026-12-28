@@ -104,6 +104,12 @@ Values shorter than four characters are not hidden, as they stand in ordinary wo
 changed in another way (reversed, hashed, one part of it, base64 made twice) is not recognised: use
 `no_log: true` on a task that handles one.
 
+What a program says outside a run (reading a dynamic inventory, fetching a repository, pushing an
+environment, a directory's or a stream's test) is hidden the same way before it is shown or kept,
+and so are single lines of a secret of several lines, such as a private key. Lines shorter than eight
+characters of such a secret are left, as they stand in ordinary text too. Where a dynamic inventory
+gives back a credential it reads with, the page shows that value as hidden; runs still get it.
+
 ## The master key
 
 Stored secrets, sealed run inputs, the operations' stored secret inputs, TLS private

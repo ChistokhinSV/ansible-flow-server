@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { hideSaid } from '../secrets/said';
 import type { Engine } from './executor';
 
 export interface RegistrySignIn {
@@ -83,8 +84,7 @@ export async function pullWithSignIn(
   if (wanted !== host && !(host === 'docker.io' && /(^|\.)docker\.io$/.test(wanted)))
     return `registry "${signIn.name}" is for ${wanted}; the image is from ${host}: not used`;
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const clean = (text: string) =>
-    text.split(signIn.password).join('***').trim().split('\n').at(-1) ?? '';
+  const clean = (text: string) => hideSaid(text, [signIn.password]).trim().split('\n').at(-1) ?? '';
   try {
     const login = loginArgs(command, dir, signIn.username, wanted);
     const signedIn = await engine(command, login, signIn.password, 120_000);

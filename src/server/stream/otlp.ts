@@ -7,11 +7,20 @@ import https from 'node:https';
 import { gzipSync } from 'node:zlib';
 import type { RunSummary } from '@ansible-flow/core/run/events';
 import type { AuditEntry } from '../audit/store';
+import { hideSaid } from '../secrets/said';
 import { auditLine, type RunFacts } from './syslog';
 import { problemOf } from './words';
 
 const hex = (text: string, chars: number) =>
   createHash('sha256').update(text).digest('hex').slice(0, chars);
+/** The secret inside a sign-in header: a token after its scheme, a user and password in base64. */
+function signInOf(value: string): string[] {
+  const [, scheme, given] = /^\s*(\w+)\s+(\S+)\s*$/.exec(value) ?? [];
+  if (!scheme || !given) return [];
+  if (scheme.toLowerCase() !== 'basic') return [given];
+  const pair = Buffer.from(given, 'base64').toString('utf8');
+  return [given, pair, pair.slice(pair.indexOf(':') + 1)];
+}
 /** The run's trace id: the same run sent twice is one trace. */
 export const traceIdOf = (runId: string) => hex(`afs-run:${runId}`, 32);
 /** A span id of the run: the root (`run`), `queue`, or a step's node id. */
@@ -345,6 +354,12 @@ export function post(
   const json = JSON.stringify(payload);
   const body = o.gzip === false ? Buffer.from(json) : gzipSync(json);
   const timeoutMs = o.timeoutMs ?? 10_000;
+  // A collector that refuses may quote what it was sent.
+  const clean = (said: string) =>
+    hideSaid(
+      said,
+      Object.values(o.headers ?? {}).flatMap((v) => [v, ...signInOf(v)]),
+    );
   const client = url.protocol === 'https:' ? https : http;
   return new Promise((resolve) => {
     const request = client.request(
@@ -377,7 +392,7 @@ export function post(
               const partial = (text ? JSON.parse(text) : {}).partialSuccess;
               rejectedCount = Number(partial?.rejectedLogRecords || partial?.rejectedSpans) || 0;
               if (rejectedCount)
-                rejected = `${rejectedCount} rejected: ${String(partial.errorMessage ?? '').slice(0, 300)}`;
+                rejected = `${rejectedCount} rejected: ${clean(String(partial.errorMessage ?? '')).slice(0, 300)}`;
             } catch {}
             resolve({
               ok: true,
@@ -391,7 +406,7 @@ export function post(
             ok: false,
             retry: !MAY_BE_PAYLOAD.has(status),
             status,
-            error: `HTTP ${status}${text ? `: ${text.replace(/\s+/g, ' ').slice(0, 300)}` : ''}`,
+            error: `HTTP ${status}${text ? `: ${clean(text).replace(/\s+/g, ' ').slice(0, 300)}` : ''}`,
           });
         });
         response.on('error', (e) => resolve({ ok: false, retry: true, error: problemOf(e) }));

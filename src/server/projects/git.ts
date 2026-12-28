@@ -24,7 +24,7 @@ import {
   parseLog,
 } from '@ansible-flow/node/history/gitLog';
 import * as tar from 'tar';
-import { hide } from '../runs/hide';
+import { hideSaid } from '../secrets/said';
 import { refProblem } from './refName';
 
 /** How long a fetch may take. */
@@ -264,11 +264,9 @@ export function sshHost(url: string): string | undefined {
 
 /** The host's own words are shown: what the server signed in with is taken out of them. */
 function withoutAuth(e: unknown, auth: GitAuth | undefined): unknown {
-  const secrets = (isKey(auth) ? [auth.passphrase] : [auth?.password]).filter(
-    (s): s is string => !!s && s.length >= 4,
-  );
-  if (!(e instanceof GitError) || !secrets.length) return e;
-  const clean = (text: string) => hide(text, secrets);
+  if (!(e instanceof GitError) || !auth) return e;
+  const secrets = isKey(auth) ? [auth.passphrase, auth.privateKey] : [auth.password];
+  const clean = (text: string) => hideSaid(text, secrets);
   return new GitError(clean(e.message), clean(e.detail), e.hostKeyChanged);
 }
 

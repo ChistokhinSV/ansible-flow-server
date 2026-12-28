@@ -449,6 +449,47 @@ describe('dynamic workspace inventories', () => {
     expect(job?.inventoryText).toContain('192.0.2.10');
   });
 
+  it('hides a credential in the read error and in what the source gives back, not from runs', async () => {
+    const lines = ['ZmljdGlvbmFsLWxpbmUtb25l', 'ZmljdGlvbmFsLWxpbmUtdHdv'];
+    const pem = `-----BEGIN KEY-----\n${lines.join('\n')}\n-----END KEY-----\n`;
+    const { id } = await createCredential(db(), key, workspace, {
+      name: 'source-key',
+      kind: 'env',
+      secret: { SOURCE_KEY: pem, SOURCE_WORD: 'größe-fict1onal' },
+    } as never);
+    const made = await call('POST', `/workspaces/${workspace}/inventories`, {
+      name: 'Keyed source',
+      kind: 'dynamic',
+      credentials: [id],
+    });
+    held = async () => {
+      throw new Error(
+        `Inventory script returned non-zero exit code 1: ${lines[1]} and gr\\u00f6\\u00dfe-fict1onal, yes }`,
+      );
+    };
+    const failed = await call('POST', `/inventories/${made.json.id}/read`);
+    expect(failed.json.outcome.error).toBe(
+      'Inventory script returned non-zero exit code 1: ******** and ********, yes }',
+    );
+    held = async () =>
+      JSON.stringify({
+        _meta: { hostvars: { 'fw-01': { ansible_host: '192.0.2.10', motd: `hi ${lines[0]}` } } },
+        edge: { hosts: ['fw-01'], vars: { banner: pem, ntp_server: '192.0.2.1' } },
+      });
+    expect((await call('POST', `/inventories/${made.json.id}/read`)).json.outcome.ok).toBe(true);
+    held = undefined;
+    const shown = await call('GET', `/inventories/${made.json.id}?host=fw-01`);
+    const text = JSON.stringify(shown.json.model);
+    for (const line of lines) expect(text).not.toContain(line);
+    expect(text).toContain('banner');
+    expect(text).toContain('(hidden: a secret of a credential the inventory reads with)');
+    expect(text).toContain('192.0.2.1');
+    // The run gets the values, as JSON.
+    const run = JSON.parse((await inventoryTextAt(db(), made.json.id, 1, 1)) ?? '');
+    expect(run.all.children.edge.vars.banner).toBe(pem);
+    expect((await call('DELETE', `/inventories/${made.json.id}`)).status).toBe(200);
+  });
+
   it('reads again before a launch that asks, for a device just added at the source', async () => {
     answer = { 'fw-01': '192.0.2.10', 'sw-edge-01': '192.0.2.21' };
     // Without asking, the last good answer: the new device is not there yet.

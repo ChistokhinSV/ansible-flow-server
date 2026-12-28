@@ -17,6 +17,7 @@ import { itemPattern } from '../launch/hostNames';
 import type { Logger } from '../log';
 import type { MasterKey } from '../secrets/masterKey';
 import { SecretResolver } from '../secrets/providers/resolver';
+import { hideSaid } from '../secrets/said';
 import { inventoryEnv, registrySignIn } from './credentials';
 import type { Engine } from './executor';
 import { rewriteMounts, type ToHost } from './hostPaths';
@@ -34,6 +35,8 @@ interface Probe {
   workdir: Workdir;
   timer?: NodeJS.Timeout;
   usedAt: number;
+  /** The secrets it reads with. */
+  given: string[];
 }
 
 /**
@@ -139,6 +142,24 @@ export class InventoryProbes {
 
   /** The facts for these inputs, and the groups when asked; never throws. */
   async ask(q: InventoryQuestion): Promise<InventoryAnswer> {
+    const { given, ...answer } = await this.answer(q);
+    // A dynamic inventory's script or plugin may print what it signs in with. What was typed for
+    // the launch (a device's name) is said back as typed.
+    const typed = `${q.limit ?? ''} ${JSON.stringify(q.inputs)}`;
+    const clean = (said: string) =>
+      hideSaid(
+        said,
+        given.filter((s) => !typed.includes(s)),
+      );
+    return {
+      ...answer,
+      ...(answer.factsError ? { factsError: clean(answer.factsError) } : {}),
+      ...(answer.groupsError ? { groupsError: clean(answer.groupsError) } : {}),
+    };
+  }
+
+  /** `given`: the secrets it was read with. */
+  private async answer(q: InventoryQuestion): Promise<InventoryAnswer & { given: string[] }> {
     const environment = `${q.image} (${this.options.engine() ?? 'no container engine'})`;
     let probe: Probe;
     try {
@@ -149,6 +170,7 @@ export class InventoryProbes {
         factsError: why,
         ...(q.groups ? { groups: [], groupHosts: {}, groupsError: why } : {}),
         environment,
+        given: [],
       };
     }
     const runProbe = { client: namedTargets(probe.client), label: probe.label };
@@ -179,6 +201,7 @@ export class InventoryProbes {
         ...(limited ? { limited } : {}),
         ...(groups ? { groups: groups.groups, groupHosts: groups.hosts } : {}),
         environment: probe.label,
+        given: probe.given,
       };
     } finally {
       this.idle(this.keyOf(q), probe);
@@ -229,6 +252,7 @@ export class InventoryProbes {
     if (!engine) throw new Error('no container engine answers on this server');
     const id = `probe-${Date.now().toString(36)}-${(this.next++).toString(36)}`;
     const { signIn, vars } = await this.options.source.secrets(q);
+    const given = Object.values(vars.processEnv);
     if (signIn)
       await pullWithSignIn(
         engine,
@@ -262,10 +286,10 @@ export class InventoryProbes {
         this.options.log.debug({ probe: id }, line),
       );
       await client.start();
-      return { client, label: env.label, workdir, usedAt: Date.now() };
+      return { client, label: env.label, workdir, usedAt: Date.now(), given };
     } catch (e) {
       await workdir.release();
-      throw e;
+      throw new Error(hideSaid((e as Error).message, given));
     }
   }
 
